@@ -741,7 +741,7 @@ $$
 \\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}
 $$
 
-Sources: the refapp timeline[^1] and [Refkit's tool chips](https://example.com/refkit).
+Sources: the acme timeline[^1] and [Refkit's tool chips](https://example.com/refkit).
 
 [^1]: \`apps/web/src/components/chat/MessagesTimeline.tsx\``;
 
