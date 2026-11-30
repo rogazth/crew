@@ -174,7 +174,10 @@ Your harness's own tools work as usual, subagents included; Crew's tools add to 
   It cannot see this conversation, so give it what it needs.
 {tools}
 
-You work at depth one: you cannot delegate or start sessions. If the job needs either, {ask}.";
+Do the work yourself. Start another subagent with `delegate` only if your task says to: your harness's own subagent \
+tool does for a helper of the same provider and model, `delegate` for another provider, model, settings or a worktree. \
+What you start reports to you, and your own report goes up when you end a turn with nothing of yours still running. \
+`read_session` reads any session in the workspace. A session the user sees is not yours to start: {ask}.";
 
 const SESSION_PROCESSES: &str = "### Dev servers and other processes
 
@@ -437,6 +440,11 @@ pub enum Parent<'a> {
         name: &'a str,
         id: &'a str,
     },
+    /// Another subagent, one that delegated.
+    Child {
+        name: &'a str,
+        id: &'a str,
+    },
     /// The user, from the `crew` command line.
     User,
 }
@@ -455,10 +463,14 @@ pub struct Session<'a> {
 
 pub fn session(session: &Session) -> String {
     let (started, parent, write, ask) = match session.parent {
-        Parent::Bot { name, id } | Parent::Terminal { name, id } => (
+        Parent::Bot { name, id } | Parent::Terminal { name, id } | Parent::Child { name, id } => (
             format!(
                 "{name}, {} (id {id}), started you",
-                if matches!(session.parent, Parent::Bot { .. }) { "a bot" } else { "a session of the user's" }
+                match session.parent {
+                    Parent::Bot { .. } => "a bot",
+                    Parent::Terminal { .. } => "a session of the user's",
+                    _ => "a subagent",
+                }
             ),
             name.to_string(),
             format!(
@@ -778,9 +790,11 @@ mod tests {
         );
         assert!(text.contains("A turn the user starts by writing in your tab reports only to the user."), "{text}");
         assert!(text.contains("not an instruction from the user"), "{text}");
-        // Depth one: the subagent is told so, and who to ask instead.
-        assert!(text.contains("You work at depth one: you cannot delegate or start sessions. If the job needs either, ask Lead with `mcp__crew__send_message`."), "{text}");
-        assert!(!text.contains("`mcp__crew__delegate`") && !text.contains("`mcp__crew__start_session"), "{text}");
+        // A subagent does the work itself, may delegate and read, and is told who to ask for a tab.
+        assert!(text.contains("Do the work yourself. Start another subagent with `mcp__crew__delegate` only if your task says to"), "{text}");
+        assert!(text.contains("`mcp__crew__read_session` reads any session in the workspace."), "{text}");
+        assert!(text.contains("is not yours to start: ask Lead with `mcp__crew__send_message`."), "{text}");
+        assert!(!text.contains("`mcp__crew__start_session"), "{text}");
         assert!(text.contains("your question tool reaches Lead"), "{text}");
         assert!(text.contains("`{\"to\": \"b0b\", \"text\": \"…\"}`"), "{text}");
         assert!(text.contains("subagents included"), "{text}");
@@ -804,7 +818,10 @@ mod tests {
             text.contains("The user started you, from the crew command line.") && text.contains("delivered to the user"),
             "{text}"
         );
-        assert!(text.contains("If the job needs either, say so in your final message."), "{text}");
+        assert!(text.contains("is not yours to start: say so in your final message."), "{text}");
+        let text = render_session(Harness::Mcp, Parent::Child { name: "Mid", id: "c1" }, true, &tools);
+        assert!(text.contains("Mid, a subagent (id c1), started you") && !text.contains("a bot"), "{text}");
+        assert!(text.contains("\"to\": \"c1\""), "{text}");
     }
 
     /// A session of the user's hears the words, the tools, that a report wakes it

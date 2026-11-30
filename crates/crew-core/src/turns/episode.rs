@@ -72,7 +72,13 @@ impl TurnHost {
             persona: &persona,
             at: now,
         };
-        let mut decision = bot_episode::decide(episode.as_ref(), &next, window);
+        // Where the provider compacts by itself, as its last reading said: the
+        // cap stays under it (a reading comes only from a provider that says it).
+        let limits = bot_episode::Limits {
+            setting: bot_episode::context_cap(&self.store),
+            auto_compact_at: self.context(&session.id).and_then(|reading| reading.auto_compact_at),
+        };
+        let mut decision = bot_episode::decide(episode.as_ref(), &next, window, limits);
         // Claude resumes from its own file: one that is gone cannot be carried on.
         if let (Decision::Carry { .. }, Some(id)) = (&decision, session.provider_session_id.as_deref()) {
             let up = self.agents.running().iter().any(|running| running == &session.id);

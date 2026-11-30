@@ -114,12 +114,14 @@ A bot carries one provider session on, an episode, while that costs less than st
 | Before the turn | Then |
 |---|---|
 | no episode, the last turn failed, or the model, effort, folder or persona changed | cut |
-| context past the cap (150k tokens, or 60% of a smaller window) | cut |
+| context past the cap: the least of the setting (`bots:context-cap`, 200k by default, 100k to 1M), 90% of the model's window, and 90% of where its provider compacts by itself when that is known | cut |
 | idle less than the cache's window | carry on |
 | idle past the window, under 50k tokens of context | carry on: writing it again costs about a new session's prefix |
 | otherwise | cut |
 
-A cut lets go of the provider session and its process, says why in the chat, and the turn starts a clean session with the tail, as every bot turn once did. Crew never lets a provider compact a bot: the cap is under every provider's own threshold, which stays as a safety net for a turn that grows past it.
+A cut lets go of the provider session and its process, says why in the chat, and the turn starts a clean session with the tail, as every bot turn once did. Crew never lets a provider compact a bot: the cap is under every provider's own threshold, which stays as a safety net for a turn that grows past it. (Claude's 200k window compacts near 167k, so its cap lands near 150k; a 1M model is held by the setting.)
+
+A subagent is the opposite: nothing cuts it, so Claude compacts it. A subagent's Claude is launched with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set to the setting `sessions:compact-window` (200k by default, 100k to 1M, or "off" to leave the variable unset). Read at launch: a change reaches each subagent the next time its process starts, and does not relaunch the idle ones.
 
 The window is how long the provider keeps its prompt cache after the last request, less a minute:
 

@@ -12,7 +12,7 @@
 //! costs about what a new session's prefix costs, and nothing is lost.
 //!
 //! Crew never lets the provider compact a bot's conversation: past
-//! [`CONTEXT_CAP`] the episode is cut instead.
+//! [`cap`] the episode is cut instead.
 //!
 //! How long a cache stays warm is the provider's to say. Claude says it with
 //! every request it writes (`ephemeral_5m`, `ephemeral_1h`). OpenAI documents
@@ -50,13 +50,19 @@ CREATE TABLE IF NOT EXISTS cache_windows (
   PRIMARY KEY (provider, model)
 );";
 
-/// Past this much context an episode ends, warm or not. Every request of a
-/// turn reads the whole context again, at a tenth of the price when cached:
-/// a turn of thirty tool calls on 500k tokens reads 15M.
-pub const CONTEXT_CAP: u64 = 150_000;
-/// The share of a smaller model's window an episode may fill: the providers
-/// compact past 80 to 90% of it, and a turn's own growth must fit under that.
-pub const WINDOW_SHARE: (u64, u64) = (3, 5);
+/// Where Settings keeps the most context a bot's episode may hold. Every
+/// request of a turn reads the whole context again, at a tenth of the price
+/// when cached: a turn of thirty tool calls on 500k tokens reads 15M.
+pub const CONTEXT_CAP_KEY: &str = "bots:context-cap";
+/// What the setting is when nobody chose.
+pub const CONTEXT_CAP_DEFAULT: u64 = 200_000;
+/// The values the context settings take (the bot's cap here, and the window a
+/// subagent compacts at, `session::compact_window`): what duskbot and t3code accept.
+pub const CONTEXT_RANGE: std::ops::RangeInclusive<u64> = 100_000..=1_000_000;
+/// The share of a model's window, and of the point where its provider
+/// compacts by itself, an episode may fill: a turn's own growth must fit
+/// under what is left.
+pub const CAP_SHARE: (u64, u64) = (9, 10);
 /// Under this much context an episode carries on with its cache cold:
 /// writing it again costs about what a new session's own prefix (the
 /// harness's prompt and tools) costs, and nothing of the conversation is lost.
@@ -202,8 +208,8 @@ impl Decision {
 }
 
 /// Carry on or cut, before a turn. `window_ms` is how long the episode's
-/// cache stays warm (see [`window_ms`]).
-pub fn decide(episode: Option<&Episode>, next: &Next, window_ms: i64) -> Decision {
+/// cache stays warm (see [`window_ms`]); `limits` hold its context (see [`cap`]).
+pub fn decide(episode: Option<&Episode>, next: &Next, window_ms: i64, limits: Limits) -> Decision {
     let (Some(episode), Some(_)) = (episode, next.conversation.filter(|id| !id.is_empty())) else {
         return Decision::Cut(Cut::First);
     };
@@ -219,7 +225,7 @@ pub fn decide(episode: Option<&Episode>, next: &Next, window_ms: i64) -> Decisio
     if episode.persona != next.persona {
         return Decision::Cut(Cut::Persona);
     }
-    if let Some(used) = episode.context_used.filter(|used| *used >= cap(episode.context_window)) {
+    if let Some(used) = episode.context_used.filter(|used| *used >= cap(limits, episode.context_window)) {
         return Decision::Cut(Cut::Full { used });
     }
     let idle_ms = (next.at - episode.last_request_at).max(0);
@@ -231,12 +237,43 @@ pub fn decide(episode: Option<&Episode>, next: &Next, window_ms: i64) -> Decisio
     Decision::Cut(Cut::Cold { idle_ms, window_ms, used: episode.context_used.unwrap_or(0) })
 }
 
-/// The most context an episode carries on with, for a model of `window`.
-pub fn cap(window: Option<u64>) -> u64 {
-    match window {
-        Some(window) if window > 0 => CONTEXT_CAP.min(window * WINDOW_SHARE.0 / WINDOW_SHARE.1),
-        _ => CONTEXT_CAP,
+/// The context cap Settings holds: a number in [`CONTEXT_RANGE`], else the
+/// default. Absent and unreadable are the default; a number out of range is
+/// brought into it.
+pub fn context_cap_of(raw: Option<&str>) -> u64 {
+    raw.and_then(|raw| raw.trim().parse::<u64>().ok())
+        .map_or(CONTEXT_CAP_DEFAULT, |cap| cap.clamp(*CONTEXT_RANGE.start(), *CONTEXT_RANGE.end()))
+}
+
+pub fn context_cap(store: &Store) -> u64 {
+    context_cap_of(crate::settings::get(store, CONTEXT_CAP_KEY).ok().flatten().as_deref())
+}
+
+/// What an episode's cap is held under: `setting` (see [`context_cap`]), and
+/// for a model whose limits are known, [`CAP_SHARE`] of its `window` and of
+/// the context where its provider compacts by itself (`auto_compact_at`).
+/// Claude's 200k window compacts near 167k, so its cap lands near 150k; a
+/// model of 1M is held by the setting alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    pub setting: u64,
+    pub auto_compact_at: Option<u64>,
+}
+
+impl Limits {
+    pub fn of(setting: u64) -> Self {
+        Self { setting, auto_compact_at: None }
     }
+}
+
+/// The most context an episode carries on with, for a model of `window`.
+pub fn cap(limits: Limits, window: Option<u64>) -> u64 {
+    let share = |limit: u64| limit * CAP_SHARE.0 / CAP_SHARE.1;
+    [Some(limits.setting), window.filter(|w| *w > 0).map(share), limits.auto_compact_at.filter(|at| *at > 0).map(share)]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(limits.setting)
 }
 
 /// How long a provider's cache stays warm after its last request, less the
@@ -446,10 +483,11 @@ mod tests {
     }
 
     const HOUR: i64 = 3_600_000;
+    const LIMITS: Limits = Limits { setting: CONTEXT_CAP_DEFAULT, auto_compact_at: None };
 
     #[test]
     fn a_warm_episode_carries_on() {
-        let decision = decide(Some(&episode()), &next(1_000_000 + 10 * 60_000), HOUR - MARGIN_MS);
+        let decision = decide(Some(&episode()), &next(1_000_000 + 10 * 60_000), HOUR - MARGIN_MS, LIMITS);
         assert_eq!(decision, Decision::Carry { idle_ms: 10 * 60_000, window_ms: HOUR - MARGIN_MS });
         assert!(decision.warm());
     }
@@ -458,44 +496,81 @@ mod tests {
     fn a_cold_large_episode_is_cut_and_a_cold_small_one_carries_on() {
         let late = next(1_000_000 + 2 * HOUR);
         assert_eq!(
-            decide(Some(&episode()), &late, HOUR - MARGIN_MS),
+            decide(Some(&episode()), &late, HOUR - MARGIN_MS, LIMITS),
             Decision::Cut(Cut::Cold { idle_ms: 2 * HOUR, window_ms: HOUR - MARGIN_MS, used: 80_000 })
         );
         let small = Episode { context_used: Some(30_000), ..episode() };
-        let decision = decide(Some(&small), &late, HOUR - MARGIN_MS);
+        let decision = decide(Some(&small), &late, HOUR - MARGIN_MS, LIMITS);
         assert_eq!(decision, Decision::Carry { idle_ms: 2 * HOUR, window_ms: HOUR - MARGIN_MS });
         assert!(!decision.warm());
         // Unmeasured, it is not known to be small: cut when cold, carried on when warm.
         let unknown = Episode { context_used: None, ..episode() };
         assert_eq!(
-            decide(Some(&unknown), &late, HOUR - MARGIN_MS),
+            decide(Some(&unknown), &late, HOUR - MARGIN_MS, LIMITS),
             Decision::Cut(Cut::Cold { idle_ms: 2 * HOUR, window_ms: HOUR - MARGIN_MS, used: 0 })
         );
-        assert!(decide(Some(&unknown), &next(1_000_001), HOUR).warm());
+        assert!(decide(Some(&unknown), &next(1_000_001), HOUR, LIMITS).warm());
     }
 
     #[test]
     fn a_full_episode_is_cut_however_warm() {
-        let full = Episode { context_used: Some(CONTEXT_CAP), ..episode() };
-        assert_eq!(decide(Some(&full), &next(1_000_001), HOUR), Decision::Cut(Cut::Full { used: CONTEXT_CAP }));
-        // A small model's window caps it sooner.
-        let small = Episode { context_used: Some(80_000), context_window: Some(128_000), ..episode() };
-        assert_eq!(decide(Some(&small), &next(1_000_001), HOUR), Decision::Cut(Cut::Full { used: 80_000 }));
-        assert_eq!(cap(Some(200_000)), 120_000);
-        assert_eq!(cap(None), CONTEXT_CAP);
+        // Without a window known, the setting is the cap: 200k by default.
+        let full = Episode { context_used: Some(CONTEXT_CAP_DEFAULT), context_window: None, ..episode() };
+        assert_eq!(decide(Some(&full), &next(1_000_001), HOUR, LIMITS), Decision::Cut(Cut::Full { used: CONTEXT_CAP_DEFAULT }));
+        let under = Episode { context_used: Some(CONTEXT_CAP_DEFAULT - 1), ..full.clone() };
+        assert!(decide(Some(&under), &next(1_000_001), HOUR, LIMITS).warm());
+        // A higher setting lets it grow; a lower one cuts sooner.
+        let held = Episode { context_used: Some(300_000), ..full.clone() };
+        assert!(decide(Some(&held), &next(1_000_001), HOUR, Limits::of(400_000)).warm());
+        assert_eq!(decide(Some(&held), &next(1_000_001), HOUR, Limits::of(250_000)), Decision::Cut(Cut::Full { used: 300_000 }));
+        // A small model's window caps it sooner: 90% of 128k.
+        let small = Episode { context_used: Some(115_200), context_window: Some(128_000), ..episode() };
+        assert_eq!(decide(Some(&small), &next(1_000_001), HOUR, LIMITS), Decision::Cut(Cut::Full { used: 115_200 }));
+        let fits = Episode { context_used: Some(115_199), ..small };
+        assert!(decide(Some(&fits), &next(1_000_001), HOUR, LIMITS).warm());
+    }
+
+    #[test]
+    fn the_cap_is_the_least_of_the_setting_the_window_and_where_the_provider_compacts() {
+        // Nothing known of the model: the setting.
+        assert_eq!(cap(LIMITS, None), 200_000);
+        assert_eq!(cap(Limits::of(1_000_000), None), 1_000_000);
+        // A window of 1M leaves the setting in charge; 200k holds it to 180k.
+        assert_eq!(cap(LIMITS, Some(1_000_000)), 200_000);
+        assert_eq!(cap(Limits::of(1_000_000), Some(1_000_000)), 900_000);
+        assert_eq!(cap(LIMITS, Some(200_000)), 180_000);
+        assert_eq!(cap(LIMITS, Some(128_000)), 115_200);
+        assert_eq!(cap(Limits::of(100_000), Some(128_000)), 100_000);
+        // Claude's 200k window compacts near 167k: about 150k, what it was.
+        let claude = Limits { setting: CONTEXT_CAP_DEFAULT, auto_compact_at: Some(167_000) };
+        assert_eq!(cap(claude, Some(200_000)), 150_300);
+        assert_eq!(cap(Limits { auto_compact_at: Some(167_000), ..Limits::of(1_000_000) }, Some(1_000_000)), 150_300);
+        // Unknown or zero readings do not hold it down to nothing.
+        assert_eq!(cap(Limits { auto_compact_at: Some(0), ..LIMITS }, Some(0)), 200_000);
+    }
+
+    #[test]
+    fn the_setting_is_a_number_in_range_or_the_default() {
+        assert_eq!(context_cap_of(None), 200_000);
+        assert_eq!(context_cap_of(Some("350000")), 350_000);
+        assert_eq!(context_cap_of(Some(" 350000 ")), 350_000);
+        assert_eq!(context_cap_of(Some("50")), 100_000);
+        assert_eq!(context_cap_of(Some("9000000")), 1_000_000);
+        assert_eq!(context_cap_of(Some("off")), 200_000);
+        assert_eq!(context_cap_of(Some("")), 200_000);
     }
 
     #[test]
     fn what_the_episode_started_under_must_still_hold() {
         let at = 1_000_001;
-        assert_eq!(decide(None, &next(at), HOUR), Decision::Cut(Cut::First));
-        assert_eq!(decide(Some(&episode()), &Next { conversation: None, ..next(at) }, HOUR), Decision::Cut(Cut::First));
+        assert_eq!(decide(None, &next(at), HOUR, LIMITS), Decision::Cut(Cut::First));
+        assert_eq!(decide(Some(&episode()), &Next { conversation: None, ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::First));
         let failed = Episode { failed: true, ..episode() };
-        assert_eq!(decide(Some(&failed), &next(at), HOUR), Decision::Cut(Cut::Failed));
-        assert_eq!(decide(Some(&episode()), &Next { model: "sonnet", ..next(at) }, HOUR), Decision::Cut(Cut::Model));
-        assert_eq!(decide(Some(&episode()), &Next { effort: "low", ..next(at) }, HOUR), Decision::Cut(Cut::Model));
-        assert_eq!(decide(Some(&episode()), &Next { cwd: "/other", ..next(at) }, HOUR), Decision::Cut(Cut::Moved));
-        assert_eq!(decide(Some(&episode()), &Next { persona: "p2", ..next(at) }, HOUR), Decision::Cut(Cut::Persona));
+        assert_eq!(decide(Some(&failed), &next(at), HOUR, LIMITS), Decision::Cut(Cut::Failed));
+        assert_eq!(decide(Some(&episode()), &Next { model: "sonnet", ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::Model));
+        assert_eq!(decide(Some(&episode()), &Next { effort: "low", ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::Model));
+        assert_eq!(decide(Some(&episode()), &Next { cwd: "/other", ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::Moved));
+        assert_eq!(decide(Some(&episode()), &Next { persona: "p2", ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::Persona));
     }
 
     #[test]
@@ -577,7 +652,7 @@ mod tests {
             Cut::Cold { idle_ms: 75 * 60_000, window_ms: 0, used: 80_123 }.note().unwrap(),
             "New session: the cache went cold after 75 minutes idle, with 81k tokens to write again."
         );
-        assert_eq!(Cut::Full { used: 150_000 }.note().unwrap(), "New session: the last one held 150k tokens.");
+        assert_eq!(Cut::Full { used: 200_000 }.note().unwrap(), "New session: the last one held 200k tokens.");
         assert_eq!(
             Cut::Cold { idle_ms: 600_000, window_ms: 0, used: 0 }.note().unwrap(),
             "New session: the cache went cold after 10 minutes idle."

@@ -484,11 +484,11 @@ function runsOf(evs: Ev[]): Ev[][] {
 }
 
 /** Agents started together: a count in ink, then a branch per agent. */
-export function StartBlock({ evs }: { evs: Ev[] }) {
+export function StartBlock({ evs, marked = null }: { evs: Ev[]; marked?: string | null }) {
   return (
     <div className="flex flex-col gap-1.5">
       {runsOf(evs).map((run) => (
-        <StartRun key={`${run[0]!.rowId}-${run[0]!.agent}`} evs={run} />
+        <StartRun key={`${run[0]!.rowId}-${run[0]!.agent}`} evs={run} marked={marked} />
       ))}
     </div>
   );
@@ -530,17 +530,28 @@ function AgentLine({ ev }: { ev: Ev }) {
 }
 
 /** Always the count over the branches, one agent too: every start reads the same. */
-function StartRun({ evs }: { evs: Ev[] }) {
+function StartRun({ evs, marked }: { evs: Ev[]; marked: string | null }) {
+  // The lines one call made are one block to a search hit: it marks them together.
+  const calls: Ev[][] = [];
+  for (const ev of evs) {
+    const last = calls.at(-1);
+    if (last && last[0]!.rowId === ev.rowId) last.push(ev);
+    else calls.push([ev]);
+  }
   return (
     <div className="flex flex-col">
       <div className="flex h-7 items-center text-[13px] text-text-muted">
         Started <span className="mx-1 font-medium text-text">{evs.length}</span> {nounOf(evs)}
         {evs[0]!.rel === "launch" ? <span className="ml-1">for you</span> : null}
       </div>
-      {evs.map((ev, i) => (
-        <Branch key={`${ev.rowId}-${ev.agent}`} last={i === evs.length - 1}>
-          <AgentLine ev={ev} />
-        </Branch>
+      {calls.map((call) => (
+        <div key={call[0]!.rowId} data-block={call[0]!.rowId} className={call[0]!.rowId === marked ? "crew-found" : undefined}>
+          {call.map((ev) => (
+            <Branch key={`${ev.rowId}-${ev.agent}`} last={ev === evs.at(-1)}>
+              <AgentLine ev={ev} />
+            </Branch>
+          ))}
+        </div>
       ))}
     </div>
   );
@@ -559,10 +570,10 @@ const LETTER: Record<"brief" | "out" | "ask" | "in", { icon: LucideIcon; lead: s
  * message as an icon, which way in words, then who. What it says opens on a
  * click. `failed`: a send Crew refused, with a failed tool's red cross.
  */
-export function Letter({ ev, failed = false }: { ev: Ev; failed?: boolean }) {
+export function Letter({ ev, failed = false, marked = null }: { ev: Ev; failed?: boolean; marked?: string | null }) {
   const { icon, lead } = LETTER[ev.act === "brief" ? "brief" : ev.act === "out" ? "out" : ev.act === "ask" ? "ask" : "in"];
   return (
-    <StepLine icon={icon} failed={failed} open={ev.open} id={ev.rowId} letter={ev.letter} title={failed ? ev.note : undefined}>
+    <StepLine icon={icon} failed={failed} open={ev.open} id={ev.rowId} marked={marked} letter={ev.letter} title={failed ? ev.note : undefined}>
       <span className="shrink-0">{failed ? "Couldn't message" : lead}</span>
       <Who peer={ev.peer} />
     </StepLine>
@@ -604,7 +615,7 @@ export function NoteBeat({ beat }: { beat: NoteBeatOf }) {
 }
 
 /** A send Crew refused: the letter's own line with a failed tool's red cross. Why is on hover; the words stay out. */
-export function RefusedLetter({ block }: { block: Block }) {
+export function RefusedLetter({ block, marked = null }: { block: Block; marked?: string | null }) {
   const ctx = useOrchCtx();
   const detail = block.tool?.detail;
   if (detail?.kind !== "message") return null;
@@ -612,7 +623,7 @@ export function RefusedLetter({ block }: { block: Block }) {
   const id = detail.toId ?? ctx.sessions.find((r) => r.id === detail.to)?.id;
   const name = detail.toName ?? botLabel(detail.to);
   const ev: Ev = { rowId: block.id, agent: id ?? name, rel: relOf(ctx, id), act: "out", peer: peerOf(ctx.sessions, id, name), note: detail.error, open: opener(ctx, id, name) };
-  return <Letter ev={ev} failed />;
+  return <Letter ev={ev} failed marked={marked} />;
 }
 
 /** A later line's icon, as the transcript's own control rows wear them; a report is a message. */
@@ -620,11 +631,11 @@ const LATER_ICON: Partial<Record<Ev["act"], LucideIcon>> = { finish: MessageSqua
 const LATER: Partial<Record<Ev["act"], string>> = { finish: "Reported", fail: "Ended", stop: "Stopped", read: "Read", list: "Listed", interrupt: "Interrupted" };
 
 /** A later line about an agent this chat started: what happened to it, nothing more. */
-export function LaterLine({ ev }: { ev: Ev }) {
+export function LaterLine({ ev, marked = null }: { ev: Ev; marked?: string | null }) {
   // A look at the workspace names no one: its own sentence is the whole line.
   const lead = ev.act === "other" || ev.act === "list" ? ev.sentence : LATER[ev.act];
   return (
-    <StepLine icon={LATER_ICON[ev.act] ?? InfoIcon} failed={ev.act === "fail"} open={ev.open} id={ev.rowId} suffix={ev.suffix}>
+    <StepLine icon={LATER_ICON[ev.act] ?? InfoIcon} failed={ev.act === "fail"} open={ev.open} id={ev.rowId} marked={marked} suffix={ev.suffix}>
       {lead ? <span className="shrink-0">{lead.charAt(0).toUpperCase() + lead.slice(1)}</span> : null}
       {ev.peer.name ? <Who peer={ev.peer} /> : null}
       {ev.note ? <span className="shrink-0">{ev.note}</span> : null}
