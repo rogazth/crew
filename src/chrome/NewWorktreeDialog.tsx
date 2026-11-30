@@ -1,14 +1,12 @@
 import { useCallback, useState } from "react";
-import { Button, Footer, Overlay } from "./kit";
-import { SUBMIT_KEYS } from "../lib/hotkey";
-import type { Workspace, Worktree } from "../lib/types";
+import { DialogFooter, DialogHeader } from "./DialogParts";
+import { Button, Overlay, TextInput } from "./kit";
+import type { Workspace } from "../lib/types";
 import { shortenPath } from "../lib/workspaces";
-import { branchError, worktreeLabel } from "../lib/worktrees";
+import { branchError } from "../lib/worktrees";
 
 type Props = {
   workspace: Workspace;
-  /** The worktree on screen; a new branch starts from the main checkout's HEAD. */
-  from: Worktree | undefined;
   onCreate: (branch: string, withBot: boolean) => Promise<void>;
   onClose: () => void;
 };
@@ -21,7 +19,7 @@ function preview(workspace: Workspace, branch: string): string {
 }
 
 /** A branch name and nothing else; ↵ makes the worktree, ⌘↵ makes it and a bot to work in it. */
-export function NewWorktreeDialog({ workspace, from, onCreate, onClose }: Props) {
+export function NewWorktreeDialog({ workspace, onCreate, onClose }: Props) {
   const [branch, setBranch] = useState("feat/");
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,14 +44,13 @@ export function NewWorktreeDialog({ workspace, from, onCreate, onClose }: Props)
 
   return (
     <Overlay onClose={onClose}>
-      <div className="flex flex-col gap-3 p-4">
-        <div className="text-[14px] font-semibold">New worktree</div>
-        <input
+      <DialogHeader mark={null} title="New worktree" onClose={onClose} />
+      <div className="flex flex-col gap-3 px-5 pb-5">
+        <TextInput
           ref={input}
           value={branch}
           aria-label="Branch"
           placeholder="Branch"
-          spellCheck={false}
           disabled={busy}
           onChange={(event) => {
             setBranch(event.target.value);
@@ -67,29 +64,22 @@ export function NewWorktreeDialog({ workspace, from, onCreate, onClose }: Props)
             event.nativeEvent.stopImmediatePropagation();
             void submit(event.metaKey || event.ctrlKey);
           }}
-          className="h-9 rounded-md bg-canvas px-3 ring ring-border outline-none focus:ring-focus/50"
         />
         <div className="flex flex-col gap-1 text-[12px] text-text-muted">
-          <span>
-            From <span className="text-text">{from ? worktreeLabel(from) : "HEAD"}</span>
-          </span>
           <span className="truncate font-mono text-[11px]" title={workspace.path}>
             {shortenPath(preview(workspace, branch))}
           </span>
           {failure && <span data-error className="text-danger">{failure}</span>}
         </div>
       </div>
-      <Footer>
-        <Button variant="ghost" className="text-[12px]" disabled={busy} onClick={onClose}>
+      <DialogFooter>
+        <Button variant="ghost" disabled={busy} onClick={onClose}>
           Cancel
         </Button>
-        <Button title={SUBMIT_KEYS} className="text-[12px]" disabled={Boolean(invalid) || busy} onClick={() => void submit(true)}>
-          Create + bot
-        </Button>
-        <Button variant="primary" title="↵" className="text-[12px]" loading={busy} disabled={Boolean(invalid)} onClick={() => void submit(false)}>
+        <Button variant="primary" title="↵" loading={busy} disabled={Boolean(invalid)} onClick={() => void submit(false)}>
           Create
         </Button>
-      </Footer>
+      </DialogFooter>
     </Overlay>
   );
 }

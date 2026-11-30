@@ -1,7 +1,6 @@
 // How long a terminal on another machine takes to show its first bytes, in the
 // ways one opens: ⌘T in a remote workspace (cold and warm), on a slow link,
-// after the machine comes back, after a reload, and "Open terminal on
-// machine". Every RPC the window sends is traced so a slow open says which
+// after the machine comes back and after a reload. Every RPC the window sends is traced so a slow open says which
 // call it waited on.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -276,27 +275,6 @@ for (const latencyMs of [0, 60]) {
     }
   });
 }
-
-test("Open terminal on machine shows a shell's first bytes quickly", async () => {
-  const crew = await launchCrew();
-  let remote: RemoteDaemon | null = null;
-  try {
-    remote = await addRemote(crew, "devbox", { latencyMs: 30 });
-    const window = crew.window;
-    await pressChord(crew, `${MOD}+,`);
-    await window.getByText("Environments", { exact: true }).first().click();
-    await window.getByRole("button", { name: "More for devbox" }).click();
-    await trace(window);
-    await takeTrace(window);
-    const start = await now(window);
-    await window.getByRole("menuitem", { name: /Open terminal/ }).click();
-    const ms = await firstFrame(crew, remote.dialPort, start, "Open terminal on machine, 30ms");
-    assert.ok(ms < FAST_MS + 60 * 8, `first bytes after ${ms.toFixed(0)}ms`);
-  } finally {
-    await remote?.stop();
-    await crew.close();
-  }
-});
 
 // Against a real machine, when one is given:
 //   E2E_REMOTE=100.x.y.z:17877 E2E_REMOTE_TOKEN_FILE=/path/token E2E_REMOTE_DIR=/home/me/repo npm run e2e -- remote-terminal-timing

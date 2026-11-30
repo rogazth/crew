@@ -13,8 +13,7 @@ import {
   gitBranches,
   gitWorktrees,
   launchCrew,
-  WORKTREE_MOD,
-  pressChord,
+  openNewWorktree,
   returnToWindow,
   waitFor,
   worktreeHeader,
@@ -31,10 +30,10 @@ after(async () => {
   await crew?.close();
 });
 
-/** ⌃⌘N with `branch`, ↵, and the dialog left open with whatever it says. */
+/** New worktree with `branch`, ↵, and the dialog left open with whatever it says. */
 async function tryWorktree(branch: string) {
   const page = crew.window;
-  await pressChord(crew, `${WORKTREE_MOD}+n`);
+  await openNewWorktree(crew);
   const input = page.getByRole("textbox", { name: "Branch" });
   await input.waitFor();
   await input.fill(branch);

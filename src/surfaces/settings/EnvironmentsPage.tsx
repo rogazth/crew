@@ -10,21 +10,20 @@ import {
   CircleAlertIcon,
   CopyIcon,
   EllipsisIcon,
-  FolderOpenIcon,
   LoaderCircleIcon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
   RotateCwIcon,
   ScrollTextIcon,
-  SquareTerminalIcon,
   Trash2Icon,
   TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { EnvGlyph } from "../../chrome/EnvBits";
-import { Alert, Button, Field, Footer, IconButton, Overlay, PANEL, ROW, Switch, TextInput, Tooltip } from "../../chrome/kit";
+import { ConfirmDialog, type Confirm } from "../../chrome/ConfirmDialog";
+import { Alert, AlertActions, Button, Field, IconButton, Overlay, PANEL, ROW, Switch, TextInput, Tooltip } from "../../chrome/kit";
 import { useEnvLinks } from "../../hooks/useEnvLinks";
 import { useMachineMetrics } from "../../hooks/useMachineMetrics";
 import * as api from "../../lib/api";
@@ -33,23 +32,23 @@ import { whereOf } from "../../lib/envText";
 import { openUrl, remotesHost } from "../../lib/host";
 import type { MachineSample } from "../../lib/protocol";
 import { compareVersions, errorText as message, type RemoteUpdateState, type Tailnet } from "../../lib/remotes";
-import { openWorkspaceOn, subscribeAdd, takeAddRequest } from "../../lib/remoteUi";
+import { subscribeAdd, takeAddRequest } from "../../lib/remoteUi";
 import { READS, keep, useKept } from "../../lib/settingsReads";
 import type { Workspace } from "../../lib/types";
 import { AddMachineFlow, TAILSCALE_DOWNLOAD } from "./AddMachineFlow";
 import { manageProviders } from "./route";
 import { RowAction } from "./integrations/bits";
+import { DialogFooter, DialogHeader } from "../../chrome/DialogParts";
 import { Chip, Group, Row, SettingsPage, toast, type Tone } from "./ui";
 
 type Props = {
   workspaces: Workspace[];
-  onOpenTerminal: (envId: string) => Promise<void>;
 };
 
 /** A daemon job running from a card's menu, shown on the card until it ends. */
 type Busy = { label: string };
 
-export function EnvironmentsPage({ workspaces, onOpenTerminal }: Props) {
+export function EnvironmentsPage({ workspaces }: Props) {
   const links = useEnvLinks();
   const host = remotesHost();
   // "Add a machine…" from the machine picker lands here, as on the shipped page.
@@ -137,8 +136,6 @@ export function EnvironmentsPage({ workspaces, onOpenTerminal }: Props) {
       await host?.restart(link.id);
       reconnect(link.id);
     });
-  const terminal = (link: EnvLink) =>
-    onOpenTerminal(link.id).catch((reason: unknown) => toast(message(reason), "danger"));
 
   const noTailscale = tailnet?.state === "missing";
 
@@ -148,26 +145,17 @@ export function EnvironmentsPage({ workspaces, onOpenTerminal }: Props) {
     const waiting = pending[link.id] ?? null;
     const job =
       busy[link.id] ?? (waiting?.state === "updating" ? { label: "Updating" } : null);
-    const up = link.status === "online" && !link.mismatch && !job;
     const manage = { label: "Manage providers", icon: BotIcon, run: () => manageProviders(link.id) };
     const actions: Action[] = isLocal
       ? [
-          { label: "Open terminal", icon: SquareTerminalIcon, run: () => void terminal(link), disabled: !up },
-          { label: "Open workspace…", icon: FolderOpenIcon, run: () => openWorkspaceOn(link.id), disabled: !up },
           manage,
           { label: "Restart", icon: RotateCwIcon, run: () => void restart(link), disabled: !host || job !== null },
           { label: "View logs", icon: ScrollTextIcon, run: () => setLogs(link), disabled: !host },
         ]
       : [
           { label: "Reconnect", icon: RefreshCwIcon, run: () => reconnect(link.id), disabled: job !== null },
-          { label: "Open terminal", icon: SquareTerminalIcon, run: () => void terminal(link), disabled: !up },
-          { label: "Open workspace…", icon: FolderOpenIcon, run: () => openWorkspaceOn(link.id), disabled: !up },
-          {
-            label: newer ? `Update to ${newer}` : "Reinstall",
-            icon: ArrowUpCircleIcon,
-            run: () => void update(link),
-            disabled: !host || job !== null,
-          },
+          // A newer version is offered on the card itself; the menu keeps only a reinstall of the same one.
+          ...(newer ? [] : [{ label: "Reinstall", icon: ArrowUpCircleIcon, run: () => void update(link), disabled: !host || job !== null }]),
           { label: "Restart", icon: RotateCwIcon, run: () => void restart(link), disabled: !host || job !== null },
           { label: "View logs", icon: ScrollTextIcon, run: () => setLogs(link), disabled: !host },
           { label: "Edit…", icon: PencilIcon, run: () => setEditing(link) },
@@ -263,7 +251,7 @@ export function EnvironmentsPage({ workspaces, onOpenTerminal }: Props) {
             const { warning } = await host.remove(removing.id, wipe);
             await refreshRemotes();
             readTailnet();
-            toast(warning ?? `${removing.name} removed`, warning ? "danger" : "success");
+            toast(warning ?? `Removed ${removing.name}.`, warning ? "warning" : "success");
           }}
         />
       )}
@@ -598,7 +586,7 @@ function TailnetState({ tailnet, available }: { tailnet: Tailnet | null; availab
 
 type Edit = { name: string; ssh: string; user: string };
 
-/** A machine's name, and how ssh reaches it: a Host from ~/.ssh/config, or an address. */
+/** A machine's name, and how ssh reaches it: a host name or an address. */
 function EditDialog({ link, onClose, onSave }: { link: EnvLink; onClose: () => void; onSave: (edit: Edit) => Promise<void> }) {
   const [name, setName] = useState(link.name);
   const [ssh, setSsh] = useState(link.ssh ?? link.host ?? "");
@@ -630,32 +618,32 @@ function EditDialog({ link, onClose, onSave }: { link: EnvLink; onClose: () => v
           void save();
         }}
       >
-        <Field label="Name" hint="Shown in the rail, ⌘O and notifications.">
+        <Field label="Name" hint="How it appears in Crew.">
           <TextInput value={name} onChange={(event) => setName(event.target.value)} autoFocus onFocus={(event) => event.currentTarget.select()} />
         </Field>
         <div className="grid grid-cols-[1fr_8rem] gap-3">
-          <Field label="SSH host" hint="A Host from ~/.ssh/config, or an address.">
+          <Field label="SSH host" hint="A host name or IP address.">
             <TextInput value={ssh} onChange={(event) => setSsh(event.target.value)} className="font-mono text-[12.5px]" />
           </Field>
-          <Field label="SSH user" hint="Blank: from the config.">
+          <Field label="SSH user" hint="Leave blank for the default.">
             <TextInput value={user} onChange={(event) => setUser(event.target.value)} />
           </Field>
         </div>
         <button type="submit" hidden />
       </form>
-      <Footer>
+      <AlertActions>
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" loading={saving} onClick={() => void save()}>
           Save
         </Button>
-      </Footer>
+      </AlertActions>
     </Alert>
   );
 }
 
-/** An update asked for while sessions work there: now breaks off their turns, later waits for them. */
+/** An update asked for while sessions work there: it waits for their turns unless told not to. */
 function UpdateDialog({
   link,
   working,
@@ -669,26 +657,34 @@ function UpdateDialog({
   onNow: () => void;
   onLater: () => void;
 }) {
+  const [waiting, setWaiting] = useState(true);
   return (
     <Alert
       open
       onDismiss={onClose}
-      title={`Update ${link.name} now?`}
-      description={`${plural(working, "session")} ${working === 1 ? "is" : "are"} working there. Updating breaks off ${working === 1 ? "its turn" : "their turns"}.`}
+      title={`Update ${link.name}?`}
+      description={`${plural(working, "session")} ${working === 1 ? "is" : "are"} working there.`}
     >
-      <Footer>
+      <label className="mx-4 mb-4 flex cursor-pointer items-center gap-4 rounded-xl bg-card px-3.5 py-2.5">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span>Wait for {working === 1 ? "it" : "them"} to finish</span>
+          <span className="text-[12px] text-text-muted">Otherwise {working === 1 ? "its turn stops" : "their turns stop"} now.</span>
+        </span>
+        <Switch checked={waiting} onChange={setWaiting} />
+      </label>
+      <AlertActions>
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button onClick={onNow}>Update now</Button>
-        <Button variant="primary" onClick={onLater}>
-          When {working === 1 ? "it finishes" : "they finish"}
+        <Button variant="primary" onClick={waiting ? onLater : onNow}>
+          Update
         </Button>
-      </Footer>
+      </AlertActions>
     </Alert>
   );
 }
 
+/** The app's confirmation, with the one thing removing also decides: whether ~/.crew goes too. */
 function RemoveDialog({
   link,
   workspaces,
@@ -701,48 +697,36 @@ function RemoveDialog({
   onRemove: (wipe: boolean) => Promise<void>;
 }) {
   const [wipe, setWipe] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Read when it runs: the confirmation stays the same object while the switch moves.
+  const wiping = useRef(false);
+  const [confirm] = useState<Confirm>(() => ({
+    title: `Remove ${link.name}?`,
+    // One line: what stays, then what goes.
+    description: `Files on ${link.name} stay.${
+      workspaces === 1 ? " Its workspace is removed." : workspaces > 1 ? ` Its ${workspaces} workspaces are removed.` : ""
+    }`,
+    action: "Remove",
+    onConfirm: () =>
+      onRemove(wiping.current).catch((reason: unknown) => {
+        throw new Error(message(reason));
+      }),
+  }));
   return (
-    <Alert
-      open
-      onDismiss={onClose}
-      title={`Remove ${link.name}?`}
-      description={
-        <>
-          Removes the machine from this list; its files stay on it.
-          {workspaces > 0 && ` Its ${plural(workspaces, "workspace")} leave the rail.`}
-        </>
-      }
-      error={error}
-    >
+    <ConfirmDialog confirm={confirm} onAsk={onClose} onClose={onClose}>
       <label className="mx-4 mb-4 flex cursor-pointer items-center gap-4 rounded-xl bg-card px-3.5 py-2.5">
         <span className="flex min-w-0 flex-1 flex-col">
-          <span>Also delete ~/.crew</span>
-          <span className="text-[12px] text-text-muted">Sessions, transcripts and routines. Can't be undone.</span>
+          <span>Delete app data</span>
+          <span className="text-[12px] text-text-muted">Sessions, transcripts and routines.</span>
         </span>
-        <Switch checked={wipe} onChange={setWipe} />
-      </label>
-      <Footer>
-        <Button variant="ghost" onClick={onClose}>
-          Keep
-        </Button>
-        <Button
-          variant="danger"
-          loading={removing}
-          onClick={() => {
-            setRemoving(true);
-            setError(null);
-            void onRemove(wipe).then(onClose, (reason: unknown) => {
-              setError(message(reason));
-              setRemoving(false);
-            });
+        <Switch
+          checked={wipe}
+          onChange={(next) => {
+            wiping.current = next;
+            setWipe(next);
           }}
-        >
-          Remove
-        </Button>
-      </Footer>
-    </Alert>
+        />
+      </label>
+    </ConfirmDialog>
   );
 }
 
@@ -783,13 +767,21 @@ function LogsDialog({ link, onClose }: { link: EnvLink; onClose: () => void }) {
 
   return (
     <Overlay onClose={onClose} width="w-[760px]" label={`${link.name} daemon logs`}>
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-hairline px-4">
-        <ScrollTextIcon className="size-4 text-icon" />
-        <span className="font-medium">{link.name}</span>
-        <span className="text-[12px] text-text-muted">Logs</span>
-        <span className="flex-1" />
-        <Chip tone={state.tone} dot={false}>{state.label}</Chip>
-      </div>
+      <DialogHeader
+        onClose={onClose}
+        mark={
+          <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-card">
+            <ScrollTextIcon className="size-5 text-icon" />
+          </span>
+        }
+        title={link.name}
+        subtitle={
+          <span className="flex items-center gap-2">
+            Logs
+            <Chip tone={state.tone} dot={false}>{state.label}</Chip>
+          </span>
+        }
+      />
       <div ref={body} tabIndex={-1} className="min-h-40 flex-1 overflow-auto bg-canvas px-4 py-3 outline-none">
         {error ? (
           <p className="text-[12px] text-danger">{error}</p>
@@ -801,7 +793,7 @@ function LogsDialog({ link, onClose }: { link: EnvLink; onClose: () => void }) {
           </pre>
         )}
       </div>
-      <Footer>
+      <DialogFooter>
         <Button variant="ghost" icon={RefreshCwIcon} onClick={load}>
           Refresh
         </Button>
@@ -816,7 +808,7 @@ function LogsDialog({ link, onClose }: { link: EnvLink; onClose: () => void }) {
         >
           {copied ? "Copied" : "Copy"}
         </Button>
-      </Footer>
+      </DialogFooter>
     </Overlay>
   );
 }
