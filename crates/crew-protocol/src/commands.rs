@@ -29,6 +29,13 @@ pub struct CommandEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub path: Option<String>,
+    /// Where the menu shows it. Absent, it is listed; `more`, it waits behind
+    /// the menu's one closed row until that is opened or a search finds it
+    /// (what came with the CLI or a plugin, not the user's own); `hidden`, the
+    /// menu never lists it, yet typed in full it still runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "\"more\" | \"hidden\"")]
+    pub place: Option<String>,
 }
 
 /// A session's `/` menu as it stood when it was read.
@@ -100,7 +107,7 @@ mod tests {
         let raw = r#"{"name":"compact","description":"Compact the conversation","kind":"command"}"#;
         let entry: CommandEntry = serde_json::from_str(raw).expect("entry");
         assert_eq!(serde_json::to_string(&entry).expect("json"), raw);
-        assert_eq!((entry.argument_hint, entry.aliases, entry.path), (None, None, None));
+        assert_eq!((entry.argument_hint, entry.aliases, entry.path, entry.place), (None, None, None, None));
     }
 
     /// A skill with every field set goes on the wire under camel-case names
@@ -114,6 +121,7 @@ mod tests {
             aliases: Some(vec!["rv".into()]),
             kind: "skill".into(),
             path: Some("/repo/.claude/skills/review/SKILL.md".into()),
+            place: Some("more".into()),
         };
         let wire = serde_json::to_value(&entry).expect("json");
         assert_eq!(
@@ -124,7 +132,8 @@ mod tests {
                 "argumentHint": "<branch>",
                 "aliases": ["rv"],
                 "kind": "skill",
-                "path": "/repo/.claude/skills/review/SKILL.md"
+                "path": "/repo/.claude/skills/review/SKILL.md",
+                "place": "more"
             })
         );
         assert_eq!(serde_json::from_value::<CommandEntry>(wire).expect("entry"), entry);

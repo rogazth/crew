@@ -94,12 +94,19 @@ export function slashAt(text: string, cursor: number): { start: number; end: num
 /**
  * What the menu lists for a query. A provider's command only works as the
  * message's first word, so anywhere else the menu offers skills and Crew's
- * actions alone. The name and each alias are matched the way files are, and
- * with no query everything comes in the catalog's own order.
+ * actions alone. What the daemon placed `hidden` is never listed (typed in
+ * full it still runs), and what it placed `more` comes after the rest. The
+ * name and each alias are matched the way files are. A hidden
+ * command typed in full lists nothing, so the menu closes and Enter sends it.
+ * With no query everything comes in the catalog's own order.
  */
 export function searchCommands(entries: readonly CommandEntry[], query: string, atStart: boolean): CommandEntry[] {
-  const offered = atStart ? entries : entries.filter((entry) => entry.kind !== "command");
-  if (!query) return [...offered];
+  // A hidden command typed in full closes the menu, so Enter sends it rather than picking a near match.
+  const named = (entry: CommandEntry) => entry.name === query || (entry.aliases ?? []).includes(query);
+  if (atStart && query && entries.some((entry) => entry.place === "hidden" && named(entry))) return [];
+  const offered = entries.filter((entry) => entry.place !== "hidden" && (atStart || entry.kind !== "command"));
+  const later = (entry: CommandEntry) => (entry.place === "more" ? 1 : 0);
+  if (!query) return offered.filter((entry) => !later(entry)).concat(offered.filter(later));
   const hits: Array<{ entry: CommandEntry; score: number }> = [];
   for (const entry of offered) {
     let best: number | null = null;
@@ -109,8 +116,25 @@ export function searchCommands(entries: readonly CommandEntry[], query: string, 
     }
     if (best !== null) hits.push({ entry, score: best });
   }
-  hits.sort((a, b) => b.score - a.score);
+  hits.sort((a, b) => later(a.entry) - later(b.entry) || b.score - a.score);
   return hits.map((hit) => hit.entry);
+}
+
+/** A row of the `/` menu: an entry, or the one closed row over what came with the CLI and its plugins. */
+export type SlashRow = { kind: "entry"; entry: CommandEntry } | { kind: "more"; count: number };
+
+/**
+ * The menu's rows. Before anything is typed, what the daemon placed `more`
+ * waits behind one closed row, so the menu opens on Crew's actions and the
+ * user's own; opened, or once a query is typed, those entries are listed
+ * after the rest.
+ */
+export function slashRows(entries: readonly CommandEntry[], query: string, atStart: boolean, moreOpen: boolean): SlashRow[] {
+  const found = searchCommands(entries, query, atStart);
+  const rows = (list: CommandEntry[]): SlashRow[] => list.map((entry) => ({ kind: "entry", entry }));
+  if (query || moreOpen) return rows(found);
+  const more = found.filter((entry) => entry.place === "more").length;
+  return [...rows(found.filter((entry) => entry.place !== "more")), ...(more > 0 ? [{ kind: "more", count: more } as const] : [])];
 }
 
 /** Whether the slash at `start` opens the message: only blanks come before it. */
@@ -130,8 +154,8 @@ function tokensOf(text: string, entries: readonly CommandEntry[]): Found[] {
   }
   const found: Found[] = [];
   for (const match of text.matchAll(TOKEN)) {
-    // A sentence can end on the name: "use /writing-for-agents."
     const typed = match[2]!;
+    // A sentence can end on the name: "use /writing-for-agents."
     const name = byName.has(typed) ? typed : typed.replace(/\.+$/, "");
     const entry = byName.get(name);
     const start = (match.index ?? 0) + match[1]!.length;

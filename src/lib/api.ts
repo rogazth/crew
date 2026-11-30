@@ -17,7 +17,6 @@ import type {
   WorkspaceIcon,
   WorkspaceIconSet,
   BrowserLeases,
-  CommandCatalog,
   Connector,
   ConnectorAccount,
   ConnectorAdd,
@@ -274,13 +273,6 @@ export const mcpReconnect = (sessionId: string, name: string): Promise<McpStatus
   client.request("mcp_reconnect", { sessionId, name });
 
 /** Claude only: switches one of a live session's servers on or off, now. Answers the servers as they stand after. */
-
-/**
- * Asks the provider to read a session's commands, skills and servers again,
- * for files that changed on disk. Answers the catalog it ends with.
- */
-export const commandsReload = (sessionId: string): Promise<CommandCatalog> =>
-  client.request("commands_reload", { sessionId });
 
 /**
  * Restarts a session's CLI where it left off: the next message resumes it.

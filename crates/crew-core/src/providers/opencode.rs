@@ -614,6 +614,7 @@ fn entries(listed: &Value, name: &str, kind: &str) -> Vec<CommandEntry> {
                 aliases: None,
                 kind: kind.into(),
                 path: entry.get("path").and_then(Value::as_str).map(str::to_string),
+                place: None,
             })
         })
         .collect()
@@ -629,6 +630,7 @@ pub fn crew_commands() -> Vec<CommandEntry> {
         aliases: None,
         kind: "command".into(),
         path: None,
+        place: None,
     }]
 }
 
@@ -816,10 +818,7 @@ mod tests {
         assert_eq!(full, [("*".into(), "allow".into()), ("crew_*".into(), "allow".into())]);
         // Auto has no reviewer here: edits go, a command asks.
         let auto = effects(Autonomy::Auto, false);
-        assert!(
-            !auto.iter().any(|(action, _)| action == "edit") && auto.contains(&("shell".into(), "ask".into())),
-            "{auto:?}"
-        );
+        assert!(!auto.iter().any(|(action, _)| action == "edit") && auto.contains(&("shell".into(), "ask".into())), "{auto:?}");
         let bot = effects(Autonomy::Full, true);
         assert!(bot.contains(&("question".into(), "deny".into())), "{bot:?}");
         for rules in [full, auto, bot] {

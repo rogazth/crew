@@ -59,6 +59,7 @@ export function DefaultChatSurface({
   }
   // A retired provider's session reads in full and takes nothing new.
   const retired = isRetiredProvider(session.provider);
+  const empty = blocks.length === 0;
   const quiet = finding !== null || (focusId !== null && focusId === left);
   const pickStarter = (text: string) => {
     onDraft(text);
@@ -79,7 +80,7 @@ export function DefaultChatSurface({
             </span>
           </div>
         )}
-        {blocks.length === 0 ? (
+        {empty ? (
           <div className="flex min-h-0 flex-[4] flex-col items-center justify-end overflow-hidden">
             {!loading && <IntroHead session={session} />}
           </div>
@@ -104,7 +105,7 @@ export function DefaultChatSurface({
         ) : !readOnly && (
           <Composer
             escBack={inThread}
-            centered={blocks.length === 0}
+            centered={empty}
             ref={field}
             session={session}
             draft={draft}
@@ -127,7 +128,7 @@ export function DefaultChatSurface({
             switchProvider={switchProvider}
           />
         )}
-        {blocks.length === 0 && (
+        {empty && (
           <div className="min-h-0 flex-[6] overflow-y-auto">
             {!loading && !readOnly && !retired && <IntroWays session={session} onPick={pickStarter} />}
           </div>

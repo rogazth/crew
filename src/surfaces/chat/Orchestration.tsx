@@ -6,18 +6,26 @@
  * thread the letters are that thread's words, so they stay drawn in full.
  */
 import {
+  CheckIcon,
   CircleStopIcon,
   EyeIcon,
   HandIcon,
+  InfoIcon,
+  MessageCircleQuestionIcon,
+  MessageSquareIcon,
   PencilIcon,
+  SendIcon,
+  SquareIcon,
   Trash2Icon,
   UsersIcon,
+  XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Block } from "../../lib/blocks";
 import { botLabel } from "../../lib/botNames";
 import { checkpointOf, letterIdOf, resolveParty, USER, type ThreadBlock } from "../../lib/letters";
+import { opener, peerOf, relOf, standingOf, type Ev, type NoteBeatOf, type Standing } from "../../lib/orchestrationEvents";
 import { clock } from "../../lib/time";
 import {
   controlOf,
@@ -32,10 +40,11 @@ import {
 } from "../../lib/orchestration";
 import type { CrewTarget } from "../../lib/protocol";
 import { agentDetail, entryOfCall, resumesEntry } from "../../lib/subagent";
-import { useChatActions, useLetterScope, WorkContext } from "./context";
+import { useChatActions, useLetterScope, useOrchCtx, WorkContext } from "./context";
 import { Note, UserMessage } from "./Message";
-import type { Session } from "../../lib/types";
 import { Beat, PeerMark, type Peer } from "./Beat";
+import { ProviderIcon } from "../../chrome/ProviderIcon";
+import { StatusDot } from "../../chrome/StatusDot";
 
 /** streamdown is half a megabyte: a long text loads it when it is first drawn. */
 const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markdown })));
@@ -69,17 +78,6 @@ export function ToolLine({
       {suffix ? <span className="min-w-0 flex-1 truncate text-[11px] text-placeholder">{suffix}</span> : null}
     </div>
   );
-}
-
-/** A session or a bot as the chat's sessions know it: by id, else by name when the call named it by name only. */
-function peerOf(sessions: readonly Session[], id: string | undefined, name: string, provider?: string): Peer {
-  const session = id ? sessions.find((row) => row.id === id) : sessions.find((row) => row.name === name);
-  return {
-    id: id ?? session?.id,
-    name: session?.name ?? name,
-    provider: session?.provider ?? provider,
-    bot: session ? session.kind === "bot" : undefined,
-  };
 }
 
 function usePeer(id: string | undefined, name: string, provider?: string): Peer {
@@ -326,14 +324,12 @@ export const ControlRow = memo(function ControlRow({ block, marked }: { block: B
   const icon = CONTROL_ICON[control.icon];
   return (
     <ToolLine icon={icon} id={block.id} marked={marked} suffix={control.suffix}>
-      {control.before}
-      {target ? (
-        <>
-          {" "}
-          <PeerName peer={peer} />
-        </>
-      ) : null}
-      {control.after}
+      {/* The agent is named the way a letter's line names it: its mark and name, a word's space each side. */}
+      <span className="flex min-w-0 items-center gap-1">
+        <span className="shrink-0">{control.before}</span>
+        {target ? <Who peer={peer} /> : null}
+        {control.after ? <span className="shrink-0">{control.after}</span> : null}
+      </span>
     </ToolLine>
   );
 });
@@ -471,3 +467,235 @@ export const LetterRow = memo(function LetterRow({ block, marked }: { block: Blo
   if (block.role === "user" && block.fromBot) return <LetterIn block={block} marked={marked} />;
   return <WroteLine block={block} marked={marked} />;
 });
+
+// ── Orchestration rows drawn from events (lib/orchestrationEvents) ──────────
+// How it ended takes colour only at the glyph (done green, failed red; stopped
+// and the words stay grey; what waits on you is in ink). Nothing folds, one
+// agent is one line, and a letter is one line too: what it says opens on a click.
+
+function Clickable({ open, className, children }: { open?: (() => void) | undefined; className: string; children: ReactNode }) {
+  return open ? (
+    <button type="button" onClick={open} className={`${className} text-left transition-colors hover:bg-hover`}>
+      {children}
+    </button>
+  ) : (
+    <div className={className}>{children}</div>
+  );
+}
+
+/** Stopped: one quiet word, well clear of the model. Done and failed say nothing: the green check and the red cross say it. */
+function StateWord({ st }: { st: Standing }) {
+  if (!st.text || st.kind === "done" || st.kind === "failed") return null;
+  return <span className="ml-4 shrink-0 text-placeholder">{st.text}</span>;
+}
+
+/** A state as a glyph: a slow dashed ring at work, a green check, a red cross, a grey square; a ring with a dot, in ink, when it waits on you. */
+function StateGlyph({ st }: { st: Standing }) {
+  switch (st.kind) {
+    case "working":
+      return <span className="size-3 animate-[spin_4s_linear_infinite] rounded-full border-[1.5px] border-dashed border-text-muted" />;
+    case "done":
+      return <CheckIcon className="size-3.5 text-success" strokeWidth={2.25} />;
+    case "failed":
+      return <XIcon className="size-3.5 text-danger" strokeWidth={2.25} />;
+    case "stopped":
+      return <span className="size-2 rounded-[1.5px] bg-text-muted" />;
+    case "waiting":
+      return <StatusDot status="needs-input" />;
+  }
+}
+
+const nounOf = (evs: Ev[]) => (evs[0]!.rel === "launch" ? (evs.length === 1 ? "session" : "sessions") : evs.length === 1 ? "agent" : "agents");
+
+/** Split a run of starts: sessions started for the user are their own group. */
+function runsOf(evs: Ev[]): Ev[][] {
+  const runs: Ev[][] = [];
+  for (const ev of evs) {
+    const last = runs.at(-1);
+    if (last && (last[0]!.rel === "launch") === (ev.rel === "launch")) last.push(ev);
+    else runs.push([ev]);
+  }
+  return runs;
+}
+
+/** Agents started together: a count in ink, then a branch per agent. */
+export function StartBlock({ evs }: { evs: Ev[] }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      {runsOf(evs).map((run) => (
+        <StartRun key={`${run[0]!.rowId}-${run[0]!.agent}`} evs={run} />
+      ))}
+    </div>
+  );
+}
+
+/** Opaque, so where the trunk and a curve overlap the line does not darken. */
+const TREE_LINE = "color-mix(in oklch, var(--color-text) 18%, var(--color-canvas))";
+
+/** One agent under its count, joined to the trunk by a hairline elbow. */
+function Branch({ last, children }: { last: boolean; children: ReactNode }) {
+  return (
+    <div className="relative pl-[22px]">
+      {/* The trunk runs on past this branch unless it is the last; the branch leaves it on a curve. */}
+      {last ? null : <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px" style={{ background: TREE_LINE }} />}
+      <span aria-hidden className="absolute top-0 left-[7px] h-[15px] w-[12px] rounded-bl-[6px] border-b border-l" style={{ borderColor: TREE_LINE }} />
+      {children}
+    </div>
+  );
+}
+
+/** An agent's line: its state as the glyph, its name, then the model that runs it. */
+function AgentLine({ ev }: { ev: Ev }) {
+  const st = standingOf(ev);
+  return (
+    <Clickable open={ev.open} className="-mx-1.5 flex h-7 w-[calc(100%+12px)] min-w-0 items-center overflow-hidden rounded-md px-1.5 text-[13px] leading-[18px]">
+      <span className="grid size-4 shrink-0 place-items-center">
+        <StateGlyph st={st} />
+      </span>
+      <span className="ml-1.5 max-w-[60%] shrink-0 truncate font-medium text-text">{ev.peer.name}</span>
+      {/* The model with its provider's mark, both in grey: what runs it, next to what it is called. */}
+      {ev.meta ? (
+        <span className="ml-2 flex min-w-[7ch] shrink-[2] items-center gap-1 text-placeholder">
+          {ev.peer.provider ? <ProviderIcon provider={ev.peer.provider} className="size-3 shrink-0" /> : null}
+          <span className="truncate">{ev.meta}</span>
+        </span>
+      ) : null}
+      <StateWord st={st} />
+    </Clickable>
+  );
+}
+
+/** Always the count over the branches, one agent too: every start reads the same. */
+function StartRun({ evs }: { evs: Ev[] }) {
+  return (
+    <div className="flex flex-col">
+      <div className="flex h-7 items-center text-[13px] text-text-muted">
+        Started <span className="mx-1 font-medium text-text">{evs.length}</span> {nounOf(evs)}
+        {evs[0]!.rel === "launch" ? <span className="ml-1">for you</span> : null}
+      </div>
+      {evs.map((ev, i) => (
+        <Branch key={`${ev.rowId}-${ev.agent}`} last={i === evs.length - 1}>
+          <AgentLine ev={ev} />
+        </Branch>
+      ))}
+    </div>
+  );
+}
+
+/** What kind of message a letter is: its icon and which way it reads. */
+const LETTER: Record<"brief" | "out" | "ask" | "in", { icon: LucideIcon; lead: string }> = {
+  brief: { icon: InfoIcon, lead: "Started by" },
+  out: { icon: SendIcon, lead: "Sent to" },
+  ask: { icon: MessageCircleQuestionIcon, lead: "Question from" },
+  in: { icon: MessageSquareIcon, lead: "Message from" },
+};
+
+/**
+ * A letter is one line, always in the same order, like a step: what kind of
+ * message as an icon, which way in words, then who. What it says opens on a
+ * click. `failed`: a send Crew refused, with a failed tool's red cross.
+ */
+export function Letter({ ev, failed = false }: { ev: Ev; failed?: boolean }) {
+  const { icon, lead } = LETTER[ev.act === "brief" ? "brief" : ev.act === "out" ? "out" : ev.act === "ask" ? "ask" : "in"];
+  return (
+    <StepLine icon={icon} failed={failed} open={ev.open} title={failed ? ev.note : undefined}>
+      <span className="shrink-0">{failed ? "Couldn't message" : lead}</span>
+      <Who peer={ev.peer} />
+    </StepLine>
+  );
+}
+
+/**
+ * A failed call's cross. Lucide's X fills half its box where the other icons
+ * fill most of theirs, so at their size it reads smaller and further from the
+ * words: drawn at 16px with the stroke a 14px icon has, it sits closer to their ink.
+ */
+export function FailedCross() {
+  return <XIcon className="size-4 shrink-0 text-danger" strokeWidth={1.75} />;
+}
+
+/**
+ * The one-line row of orchestration: the transcript's step slot (a 14px icon,
+ * or a failed call's red cross at the same size), then the sentence. One
+ * layout, so a letter, a later line and a refused send line up alike.
+ */
+function StepLine({ icon: Glyph, glyph, failed = false, open, title, children }: { icon?: LucideIcon; glyph?: ReactNode; failed?: boolean; open?: (() => void) | undefined; title?: string | undefined; children: ReactNode }) {
+  const body = (
+    <>
+      <span className="crew-node">{failed ? <FailedCross /> : (glyph ?? (Glyph ? <Glyph className="size-3.5" /> : null))}</span>
+      <span className="flex min-w-0 items-center gap-1 transition-colors group-hover:text-text" title={title}>
+        {children}
+      </span>
+    </>
+  );
+  const row = "group flex min-h-6 w-full min-w-0 items-center gap-2 text-left text-[13px] leading-[18px] text-text-muted";
+  return open ? (
+    <button type="button" onClick={open} className={row}>
+      {body}
+    </button>
+  ) : (
+    <div className={row}>{body}</div>
+  );
+}
+
+/** An agent named inside a sentence: its mark and its name, a word's space on each side of the mark. */
+function Who({ peer }: { peer: Peer }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <PeerMark peer={peer} className="size-3.5 shrink-0" />
+      <span className="truncate font-medium text-text">{peer.name}</span>
+    </span>
+  );
+}
+
+/** An agent known only by the name a note gave: its mark and name, as `Who` draws them. */
+export function NamedAgent({ name }: { name: string }) {
+  const { sessions } = useLetterScope();
+  return <Who peer={peerOf(sessions, undefined, name)} />;
+}
+
+/** A session note that says what another agent did to this one (`noteBeatOf`), drawn as the step it is. */
+export function NoteBeat({ beat }: { beat: NoteBeatOf }) {
+  if (beat.kind === "created")
+    return (
+      <StepLine icon={InfoIcon}>
+        <span className="shrink-0">Started by</span>
+        <NamedAgent name={beat.by} />
+      </StepLine>
+    );
+  return (
+    // The Stop button's own square: what was pressed, by someone else.
+    <StepLine glyph={<SquareIcon className="size-2.5 fill-current" />}>
+      <span className="shrink-0">Stopped by</span>
+      <NamedAgent name={beat.by} />
+    </StepLine>
+  );
+}
+
+/** A send Crew refused: the letter's own line with a failed tool's red cross. Why is on hover; the words stay out. */
+export function RefusedLetter({ block }: { block: Block }) {
+  const ctx = useOrchCtx();
+  const detail = block.tool?.detail;
+  if (detail?.kind !== "message") return null;
+  // `to` is what the model passed: an id or a name. The row names whom it meant, as the old row did.
+  const id = detail.toId ?? ctx.sessions.find((r) => r.id === detail.to)?.id;
+  const name = detail.toName ?? botLabel(detail.to);
+  const ev: Ev = { rowId: block.id, agent: id ?? name, rel: relOf(ctx, id), act: "out", peer: peerOf(ctx.sessions, id, name), note: detail.error, open: opener(ctx, id, name) };
+  return <Letter ev={ev} failed />;
+}
+
+/** A later line's icon, as the transcript's own control rows wear them; a report is a message. */
+const LATER_ICON: Partial<Record<Ev["act"], LucideIcon>> = { finish: MessageSquareIcon, stop: CircleStopIcon, read: EyeIcon, list: UsersIcon, interrupt: HandIcon };
+const LATER: Partial<Record<Ev["act"], string>> = { finish: "Reported", fail: "Ended", stop: "Stopped", read: "Read", list: "Listed", interrupt: "Interrupted" };
+
+/** A later line about an agent this chat started: what happened to it, nothing more. */
+export function LaterLine({ ev }: { ev: Ev }) {
+  const lead = ev.act === "other" ? ev.sentence : LATER[ev.act];
+  return (
+    <StepLine icon={LATER_ICON[ev.act] ?? InfoIcon} failed={ev.act === "fail"} open={ev.open}>
+      {lead ? <span className="shrink-0">{lead.charAt(0).toUpperCase() + lead.slice(1)}</span> : null}
+      <Who peer={ev.peer} />
+      {ev.note ? <span className="ml-0.5 shrink-0 text-placeholder">· {ev.note}</span> : null}
+    </StepLine>
+  );
+}

@@ -4,6 +4,7 @@ import { describeApproval } from "../../lib/approvals";
 import type { ApprovalDecision, Block } from "../../lib/blocks";
 import { approvalIcon } from "./approvalIcon";
 import { ApprovalTitle } from "./ApprovalTitle";
+import { approvalBy } from "../../lib/transcriptRows";
 import { AlwaysAllow } from "./context";
 
 /** The diff renderer is ~300 kB and most turns never raise a card; it loads with the first one. */
@@ -36,7 +37,7 @@ export const ApprovalCard = memo(function ApprovalCard({ block, onApprove }: Pro
         <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-warning/15 text-warning">
           <Icon className="size-4" />
         </span>
-        <ApprovalTitle view={view} />
+        <ApprovalTitle view={view} passed={approvalBy(block).passedBy ? { by: approvalBy(block).passedBy!, why: approvalBy(block).passedWhy } : undefined} />
         <span className="flex shrink-0 items-center gap-1.5">
           <Button className="h-7 px-2.5" onClick={() => onApprove(requestId, "deny")}>
             Deny

@@ -1,5 +1,5 @@
 import { Collapsible } from "@base-ui/react/collapsible";
-import { BotIcon, ChevronRightIcon, FileTextIcon, GlobeIcon, ListChecksIcon, MessageCircleMoreIcon, NotebookTextIcon, PencilIcon, PlugIcon, SearchIcon, SendIcon, SparklesIcon, TerminalIcon, WrenchIcon, XIcon, type LucideIcon as Icon } from "lucide-react";
+import { BotIcon, ChevronRightIcon, FileTextIcon, GlobeIcon, ListChecksIcon, MessageCircleMoreIcon, NotebookTextIcon, PencilIcon, PlugIcon, SearchIcon, SendIcon, SparklesIcon, TerminalIcon, WrenchIcon, type LucideIcon as Icon } from "lucide-react";
 import { createElement, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { OrbState } from "thinking-orbs";
 import { TypingDots } from "../../chrome/StatusDot";
@@ -18,7 +18,8 @@ import { useNow } from "../../hooks/useNow";
 import { duration } from "../../lib/time";
 import { capturesOf } from "../../lib/attachments";
 import { controlOf, isPeek } from "../../lib/orchestration";
-import { ControlRow } from "./Orchestration";
+import { approvalBy } from "../../lib/transcriptRows";
+import { ControlRow, FailedCross, NamedAgent } from "./Orchestration";
 import { answerSummary, awaitsUser, isOpen, type Answers, type ApprovalDecision, type AttachedFile, type Block } from "../../lib/blocks";
 import { useImageSrc } from "../../hooks/useImageSrc";
 import { glyphKind, hasBody, toolLine, type ToolGlyphKind } from "../../lib/toolDetail";
@@ -467,7 +468,8 @@ function ToolGlyph({
   icon?: Icon | undefined;
 }) {
   if (pending) return <TypingDots />;
-  if (failed) return <XIcon className="size-3 text-danger" />;
+  // The cross at an icon's size, so a failed row lines up with the rest.
+  if (failed) return <FailedCross />;
   const caret = (
     <ChevronRightIcon
       className={`size-3 transition-[opacity,transform] duration-150 ${open ? "rotate-90" : ""}${icon ? " absolute opacity-0 group-hover:opacity-100" : ""}`}
@@ -483,7 +485,8 @@ function ToolGlyph({
 }
 
 function toneOf(failed: boolean, denied: boolean): string {
-  if (failed) return "text-danger";
+  // A failed call says so with its red cross alone; its words stay grey.
+  void failed;
   if (denied) return "text-placeholder line-through";
   return "text-text-muted group-hover:text-text";
 }
@@ -513,7 +516,14 @@ function ToolLine({
         {line.text}
       </span>
       {line.suffix ? (
-        <span className={`shrink-0 text-[11px] ${failed ? "text-danger" : "text-placeholder"}`}>{line.suffix}</span>
+        <span className="shrink-0 text-[11px] text-placeholder">{line.suffix}</span>
+      ) : null}
+      {/* Another agent settled this approval: who, on the call's own line. */}
+      {approvalBy(block).by ? (
+        <span className="flex min-w-0 shrink-0 items-center gap-1 text-text-muted">
+          <span className="shrink-0">· {approvalBy(block).verb} by{approvalBy(block).by === "The user" ? " you" : ""}</span>
+          {approvalBy(block).by === "The user" ? null : <NamedAgent name={approvalBy(block).by!} />}
+        </span>
       ) : null}
     </>
   );

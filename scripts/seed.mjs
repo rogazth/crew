@@ -1018,6 +1018,14 @@ const conductorBlocks = [
     fromKind: "session",
   }),
 ];
+// A peer bot in the same transcript as the subagents, a letter each way: the two kinds of party read differently.
+{
+  const ask = "Could you review the W1 fix once Flake hunter pushes it? It touches the e2e harness, which you know better than I do.";
+  const [out] = letter(conductor, reviewer, ask, 11 * MIN, "queued");
+  const reply = "Yes. Ping me with the commit. I'll check the lock wait doesn't hide a real hang.";
+  const at = conductorBlocks.findIndex((b) => b.letter_kind === "report");
+  conductorBlocks.splice(at, 0, out, received(reviewer, reply, mail(reviewer, conductor, reply, 10 * MIN), 10 * MIN));
+}
 const PORT_FAIL = "Its turn failed: grok exited with code 1\nWhat it said last:\n\nThe container has no `xkbcommon`, so the layout tests can't load a keymap. Installing it next.";
 conductorBlocks.push(
   received(port, PORT_FAIL, mail(port, conductor, PORT_FAIL, 6 * MIN, { kind: "report", fromKind: "session" }), 6 * MIN, { letterKind: "report", fromKind: "session" }),

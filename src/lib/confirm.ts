@@ -37,16 +37,16 @@ export function closePrompt(count: number, unsaved: string[]): Prompt | null {
 const NAMED_RUNNING = 4;
 
 /**
- * What restarting a session asks while work it started runs in the background:
+ * What reloading a session asks while work it started runs in the background:
  * that work stops with the CLI, and the conversation is kept. `running` names
  * each entry as the panel does.
  */
-export function restartPrompt(running: string[]): Prompt {
+export function reloadPrompt(running: string[]): Prompt {
   const named = running.slice(0, NAMED_RUNNING).join(", ");
   const more = running.length > NAMED_RUNNING ? ` and ${running.length - NAMED_RUNNING} more` : "";
   return {
-    title: "Restart this session?",
-    description: `Running in the background: ${named}${more}. It stops with the CLI; the conversation is kept.`,
-    action: "Restart",
+    title: "Reload this session?",
+    description: `Running in the background: ${named}${more}. It stops when the session reloads, and the conversation is kept.`,
+    action: "Reload",
   };
 }

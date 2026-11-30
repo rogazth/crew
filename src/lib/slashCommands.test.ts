@@ -15,11 +15,13 @@ const entry = (name: string, kind: CommandEntry["kind"], extra: Partial<CommandE
 
 const ENTRIES: CommandEntry[] = [
   entry("model", "crew"),
-  entry("restart", "crew"),
+  entry("reload", "crew", { aliases: ["restart"] }),
   entry("writing-for-agents", "skill", { path: "/w/.claude/skills/writing-for-agents/SKILL.md" }),
   entry("prototype", "skill"),
   entry("compact", "command", { argumentHint: "<hint>" }),
-  entry("usage", "command", { aliases: ["cost"] }),
+  entry("goal", "command"),
+  entry("loop", "skill", { place: "more" }),
+  entry("usage", "command", { aliases: ["cost"], place: "hidden" }),
 ];
 
 const names = (found: CommandEntry[]) => found.map((hit) => hit.name);
@@ -62,10 +64,10 @@ describe("slashAt", () => {
 });
 
 describe("searchCommands", () => {
-  it("lists everything at the start of a message, and without commands anywhere else", async () => {
+  it("lists all but the hidden at the start of a message, and without commands anywhere else", async () => {
     const { searchCommands } = await slash();
-    expect(names(searchCommands(ENTRIES, "", true))).toEqual(["model", "restart", "writing-for-agents", "prototype", "compact", "usage"]);
-    expect(names(searchCommands(ENTRIES, "", false))).toEqual(["model", "restart", "writing-for-agents", "prototype"]);
+    expect(names(searchCommands(ENTRIES, "", true))).toEqual(["model", "reload", "writing-for-agents", "prototype", "compact", "goal", "loop"]);
+    expect(names(searchCommands(ENTRIES, "", false))).toEqual(["model", "reload", "writing-for-agents", "prototype", "loop"]);
     expect(names(searchCommands(ENTRIES, "comp", false))).toEqual([]);
     expect(names(searchCommands(ENTRIES, "comp", true))).toEqual(["compact"]);
   });
@@ -73,13 +75,63 @@ describe("searchCommands", () => {
   it("matches the way files do: letters in order, the best first", async () => {
     const { searchCommands } = await slash();
     expect(names(searchCommands(ENTRIES, "wfa", true))).toEqual(["writing-for-agents"]);
-    expect(names(searchCommands(ENTRIES, "r", true))[0]).toBe("restart");
+    expect(names(searchCommands(ENTRIES, "rel", true))[0]).toBe("reload");
     expect(searchCommands(ENTRIES, "zzz", true)).toEqual([]);
   });
 
   it("matches an alias, and shows the entry it names", async () => {
     const { searchCommands } = await slash();
-    expect(names(searchCommands(ENTRIES, "cost", true))).toEqual(["usage"]);
+    expect(names(searchCommands(ENTRIES, "restart", true))).toEqual(["reload"]);
+  });
+
+  it("never lists what the daemon hid, not even by its alias", async () => {
+    const { searchCommands } = await slash();
+    expect(searchCommands(ENTRIES, "usage", true)).toEqual([]);
+    expect(searchCommands(ENTRIES, "cost", true)).toEqual([]);
+  });
+
+  it("puts what came with the CLI after the rest", async () => {
+    const { searchCommands } = await slash();
+    expect(names(searchCommands(ENTRIES, "o", true)).at(-1)).toBe("loop");
+  });
+});
+
+describe("hidden commands", () => {
+  const LIST: CommandEntry[] = [
+    entry("writing-for-agents", "skill"),
+    entry("update-config", "skill", { place: "more" }),
+    entry("agents", "command", { place: "hidden" }),
+    entry("config", "command", { place: "hidden", aliases: ["settings"] }),
+  ];
+
+  it("closes the menu on a hidden command typed in full, so Enter sends it", async () => {
+    const { searchCommands } = await slash();
+    expect(searchCommands(LIST, "agents", true)).toEqual([]);
+    expect(searchCommands(LIST, "settings", true)).toEqual([]);
+    expect(names(searchCommands(LIST, "agen", true))).toEqual(["writing-for-agents"]);
+    expect(names(searchCommands(LIST, "config", false))).toEqual(["update-config"]);
+  });
+
+});
+
+describe("slashRows", () => {
+  const rowNames = (rows: import("./slashCommands").SlashRow[]) =>
+    rows.map((row) => (row.kind === "more" ? `more:${row.count}` : row.entry.name));
+
+  it("keeps what came with the CLI behind one closed row until it is opened", async () => {
+    const { slashRows } = await slash();
+    expect(rowNames(slashRows(ENTRIES, "", true, false))).toEqual(["model", "reload", "writing-for-agents", "prototype", "compact", "goal", "more:1"]);
+    expect(rowNames(slashRows(ENTRIES, "", true, true))).toEqual(["model", "reload", "writing-for-agents", "prototype", "compact", "goal", "loop"]);
+  });
+
+  it("lists it among the matches once something is typed", async () => {
+    const { slashRows } = await slash();
+    expect(rowNames(slashRows(ENTRIES, "loo", true, false))).toEqual(["loop"]);
+  });
+
+  it("has no closed row when nothing waits behind it", async () => {
+    const { slashRows } = await slash();
+    expect(rowNames(slashRows(ENTRIES.filter((e) => e.place !== "more"), "", true, false)).at(-1)).toBe("goal");
   });
 });
 

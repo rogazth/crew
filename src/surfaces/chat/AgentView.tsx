@@ -205,7 +205,9 @@ export function AgentView({
       <p className="py-0.5 text-[12.5px] text-text-muted">Steps are in the parent transcript.</p>
     </div>
   );
-  const footer = !entry.writable && <ReadOnlyFooter entry={entry} parent={parent?.name ?? 'the session'} stoppable={stoppable} />;
+  // No footer. Where its report goes and the keys it answers to added nothing.
+  const footer = null;
+  void ReadOnlyFooter;
 
   // The pill names this thread only: a Crew session by its name, a native subagent by its type, never the prompt it was sent.
   const name = entry.kind === 'subagent' && entry.origin === 'native' ? detail?.agentType || 'Subagent' : entry.title;
@@ -220,9 +222,15 @@ export function AgentView({
             <ChevronLeftIcon className="size-3.5" />
           </button>
           <EntryIcon entry={entry} className="size-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{name}</span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-[13.5px] leading-[18px] font-medium">{name}</span>
+            {/* What it runs on, what it used, how long it ran. */}
+            <span className="truncate text-[11.5px] leading-4 text-text-muted tabular-nums">
+              {[model, tokens, elapsed].filter(Boolean).join(' · ')}
+            </span>
+          </span>
           {stoppable && (
-            <button type="button" title="Stop (x)" onClick={onStop} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-chrome px-1.5 text-[12px] text-text-muted transition-colors hover:text-danger">
+            <button type="button" title="Stop" onClick={onStop} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-chrome px-1.5 text-[12px] text-text-muted transition-colors hover:text-danger">
               <SquareIcon className="size-2.5 fill-current" />
               Stop
             </button>
@@ -258,7 +266,7 @@ export function AgentView({
           {stoppable && (
             <button
               type="button"
-              title="Stop (x)"
+              title="Stop"
               onClick={onStop}
               className="group/stop ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] text-text outline-none transition-colors hover:bg-danger/10 hover:text-danger focus-visible:ring-2 focus-visible:ring-focus/50"
             >

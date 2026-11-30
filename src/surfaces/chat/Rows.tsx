@@ -14,6 +14,9 @@ import { isSignedInNote } from "../../lib/auth";
 import { agentDetail } from "../../lib/subagent";
 import { waitedReport } from "../../lib/orchestration";
 import { SettledCard } from "./SettledCard";
+import { StartBlock, LaterLine, Letter, RefusedLetter } from "./Orchestration";
+import { eventsOf, hiddenEv, isLetterEv, settledBy, type Ev } from "../../lib/orchestrationEvents";
+import { useLetterScope, useOrchCtx } from "./context";
 
 type Props = {
   rows: Row[];
@@ -35,8 +38,57 @@ function signedAfter(rows: Row[], index: number): boolean {
 
 /** The transcript's rows, in order. A fold holds rows of its own and draws them the same way. */
 export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFold = false }: Props) {
-  return <>{rows.map((row, index) => {
-    const className = gapBefore(rows[index - 1], row);
+  const { inThread } = useLetterScope();
+  const ctx = useOrchCtx();
+  const proto = !inThread && !inFold;
+  const settled = proto ? settledBy(rows) : new Map();
+  const evsAt = proto
+    ? rows.map((row, index) => eventsOf(row, rows[index + 1], ctx)?.map((ev) => (ev.starts && settled.has(ev.agent) ? { ...ev, state: settled.get(ev.agent) } : ev)) ?? null)
+    : [];
+  /** A row that starts agents: its own subagents, or sessions it launched for the user. */
+  const childStart = (index: number) => {
+    const evs = evsAt[index];
+    const row = rows[index];
+    return Boolean(row && evs && evs.length > 0 && (row.kind === "started" || row.kind === "subagent") && evs.every((e) => e.starts));
+  };
+  /** A row that reads as one step: a run of calls, something sent to the background, a letter or a later line about an agent. */
+  const stepLike = (index: number) => {
+    const row = rows[index];
+    if (!row) return false;
+    if (row.kind === "activity" || row.kind === "background" || row.kind === "refused") return true;
+    return Boolean(evsAt[index] && !childStart(index) && evsAt[index]!.every((ev) => !ev.starts));
+  };
+  if (proto) {
+    return <>{rows.map((row, index) => {
+      const prev = rows[index - 1];
+      // Steps in a row sit 32px apart, centre to centre, whatever kind each is.
+      const gap = stepLike(index) && stepLike(index - 1) ? "mt-2" : gapBefore(prev, row);
+      const evs = evsAt[index];
+      if (row.kind === "report" && reportAfter(prev, row)) return null;
+      // A refused send: the letter's line in red, not the prompt and the error.
+      if (row.kind === "refused") return <div key={rowKey(row)} className={gap}><RefusedLetter block={row.block} /></div>;
+      if (!evs) return <div key={rowKey(row)}>{renderRow(row, index, gap)}</div>;
+      let content: ReactNode;
+      if (childStart(index)) {
+        if (index > 0 && childStart(index - 1)) return null;
+        const run: Ev[] = [];
+        for (let at = index; at < rows.length && childStart(at); at++) run.push(...evsAt[at]!);
+        content = <StartBlock evs={run} />;
+      } else {
+        const shown = evs.filter((ev) => !hiddenEv(ev));
+        if (shown.length === 0) return null;
+        content = (
+          <div className="flex flex-col gap-2">
+            {shown.map((ev: Ev) => (isLetterEv(ev) ? <Letter key={ev.agent} ev={ev} /> : ev.starts ? <StartBlock key={ev.agent} evs={[ev]} /> : <LaterLine key={ev.agent} ev={ev} />))}
+          </div>
+        );
+      }
+      return <div key={rowKey(row)} className={gap}>{content}</div>;
+    })}</>;
+  }
+  return <>{rows.map((row, index) => renderRow(row, index, gapBefore(rows[index - 1], row)))}</>;
+
+  function renderRow(row: Row, index: number, className: string): ReactNode {
     switch (row.kind) {
       case "activity":
         return (
@@ -166,8 +218,10 @@ export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFol
         );
       }
     }
-  })}</>;
+  }
 }
+
+const rowKey = (row: Row): string => ("block" in row ? row.block.id : row.id);
 
 /**
  * A finished turn's work, behind the line that says how long it took. Opens

@@ -8,6 +8,7 @@ import type { TreeMention } from "../../lib/agentMentions";
 import type { ProviderId } from "../../lib/providers";
 import type { ProjectFile, Session } from "../../lib/types";
 import type { QueueScope } from "./Queue";
+import type { OrchCtx } from "../../lib/orchestrationEvents";
 
 /** What a chat surface can ask of the shell without a prop for every level. */
 export type ChatActions = {
@@ -113,6 +114,14 @@ export function useLetterScope(): LetterScope {
  * the transcript for a subagent or a session started say what the sheet says.
  */
 export const WorkContext = createContext<readonly PanelEntry[]>([]);
+
+/** What `eventsOf` (lib/orchestrationEvents) reads about this chat: its sessions, its work list and where a click goes. */
+export function useOrchCtx(): OrchCtx {
+  const { sessions, owner, openThread } = useLetterScope();
+  const entries = useContext(WorkContext);
+  const { openAgent } = useChatActions();
+  return { sessions, ownerId: owner?.id, ownerName: owner?.name ?? "", entries, openAgent, openThread, owner };
+}
 
 /** The user's queue, for what the transcript's foot offers on each waiting message. Null: it offers nothing. */
 export const QueueContext = createContext<QueueScope | null>(null);

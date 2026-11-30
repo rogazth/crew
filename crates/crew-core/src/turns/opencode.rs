@@ -201,6 +201,13 @@ impl OpencodeLive {
 }
 
 /// How a turn takes its binding.
+/// What reloading opencode's server came to: done, or not started because
+/// the sessions named wait on an answer the reload would cancel.
+pub(crate) enum OpencodeReload {
+    Done,
+    Waiting(Vec<String>),
+}
+
 enum Arm {
     /// The binding the last turn left, run with these settings until now.
     Kept(Launch),
@@ -643,7 +650,8 @@ impl TurnHost {
     ) -> Result<(), String> {
         let typed = typed_by_user(&from);
         let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
-        let sent = crate::providers::with_files(self.steer_text_all(session_id, &from, text, letter.as_deref(), &rest).trim(), &paths);
+        let sent =
+            crate::providers::with_files(self.steer_text_all(session_id, &from, text, letter.as_deref(), &rest).trim(), &paths);
         let oc = {
             let mut map = self.lock();
             let Some(Live::Opencode(live)) = map.get_mut(session_id) else {
@@ -945,7 +953,7 @@ impl TurnHost {
                     }
                 }
                 "session.compaction.ended" => {
-                    events.push(HarnessEvent::SessionNote { message: "Compacted the conversation.".into() });
+                    events.push(HarnessEvent::SessionNote { message: "Context compacted".into() });
                     stale = true;
                 }
                 "session.execution.succeeded" => {
@@ -1297,32 +1305,34 @@ impl TurnHost {
         });
     }
 
-    /// `/reload` on opencode: the server reads every folder's config,
-    /// commands, skills and servers again (`location/reload`). That cancels
-    /// what every session on it is asking, so it is done only when no other
-    /// session has an ask open, and says why otherwise.
-    pub(super) fn reload_opencode(&self, session: &session::Session, cwd: &str) -> Result<String, String> {
-        let waiting: Vec<String> = self
-            .lock()
-            .iter()
-            .filter(|(id, live)| {
-                *id != &session.id
-                    && matches!(live, Live::Opencode(live) if !live.approvals.is_empty() || !live.questions.is_empty())
-            })
-            .filter_map(|(id, _)| session::get(&self.store, id.clone()).ok().flatten().map(|row| row.name))
-            .collect();
+    /// Reloading opencode: the server reads every folder's config, commands,
+    /// skills and servers again (`location/reload`). That cancels what every
+    /// session on it is asking, so it is done only when no other session has
+    /// an ask open, and names those that do otherwise.
+    pub(super) fn reload_opencode(&self, session: &session::Session, cwd: &str) -> Result<OpencodeReload, String> {
+        let waiting = self.opencode_waiting(session);
         if !waiting.is_empty() {
-            return Ok(format!(
-                "Not reloaded: {} waits on an answer, and a reload would cancel it. Reload once it is answered.",
-                waiting.join(", ")
-            ));
+            return Ok(OpencodeReload::Waiting(waiting));
         }
         let conn = self.opencode_conn(None)?;
         ok(conn.client().post_json_in("/api/location/reload", None, cwd), "reload")?;
         if session.kind != "bot" {
             self.opencode_menu(Some(&session.id), cwd)?;
         }
-        Ok(self.reloaded("Reloaded commands, skills and MCP servers", "opencode", cwd))
+        Ok(OpencodeReload::Done)
+    }
+
+    /// The other opencode sessions with an ask open, by name: a reload of the
+    /// shared server would cancel what they ask.
+    pub(super) fn opencode_waiting(&self, session: &session::Session) -> Vec<String> {
+        self.lock()
+            .iter()
+            .filter(|(id, live)| {
+                *id != &session.id
+                    && matches!(live, Live::Opencode(live) if !live.approvals.is_empty() || !live.questions.is_empty())
+            })
+            .filter_map(|(id, _)| session::get(&self.store, id.clone()).ok().flatten().map(|row| row.name))
+            .collect()
     }
 
     /// Reads a folder's MCP servers as opencode says them (`GET /api/mcp` in

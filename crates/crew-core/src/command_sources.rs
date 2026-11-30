@@ -15,6 +15,7 @@ fn command(name: &str, description: &str, argument_hint: Option<&str>) -> Comman
         aliases: None,
         kind: "command".into(),
         path: None,
+        place: None,
     }
 }
 
@@ -37,9 +38,17 @@ pub fn codex_skills(response: &Value) -> Vec<CommandEntry> {
                 aliases: None,
                 kind: "skill".into(),
                 path: Some(skill.get("path")?.as_str()?.into()),
+                place: came_with_codex(skill).then(|| "more".to_string()),
             })
         })
         .collect()
+}
+
+/// Whether a Codex skill is not the user's own: one Codex ships (`system`),
+/// one an admin put there, or a plugin's. It waits behind the menu's closed row.
+fn came_with_codex(skill: &Value) -> bool {
+    matches!(skill.get("scope").and_then(Value::as_str), Some("system" | "admin"))
+        || skill.get("pluginId").is_some_and(|id| !id.is_null())
 }
 
 /// The line the menu shows for a skill: the short one its author wrote, or
@@ -91,6 +100,7 @@ pub fn acp_commands(update: &Value) -> Vec<CommandEntry> {
                 aliases: None,
                 kind: "command".into(),
                 path: None,
+                place: None,
             })
         })
         .collect()
@@ -148,6 +158,32 @@ mod tests {
         })
     }
 
+    /// A skill Codex ships, one an admin put there, or a plugin's waits
+    /// behind the menu's closed row; the user's and the repo's are listed.
+    #[test]
+    fn a_codex_skill_that_came_with_it_or_a_plugin_waits_behind_the_closed_row() {
+        let skill = |name: &str, scope: &str, plugin: Value| json!({"name": name, "description": "d", "enabled": true, "path": format!("/s/{name}/SKILL.md"), "scope": scope, "pluginId": plugin});
+        let answer = json!({"data": [{"cwd": "/w", "skills": [
+            skill("mine", "user", Value::Null),
+            skill("repo", "repo", Value::Null),
+            skill("imagegen", "system", Value::Null),
+            skill("policy", "admin", Value::Null),
+            skill("docs", "user", json!("plugin-1")),
+        ]}]});
+        let placed: Vec<_> = codex_skills(&answer).into_iter().map(|entry| (entry.name, entry.place)).collect();
+        let more = Some("more".to_string());
+        assert_eq!(
+            placed,
+            [
+                ("mine".to_string(), None),
+                ("repo".to_string(), None),
+                ("imagegen".to_string(), more.clone()),
+                ("policy".to_string(), more.clone()),
+                ("docs".to_string(), more),
+            ]
+        );
+    }
+
     /// An enabled skill goes on the menu as a skill, with the short line its
     /// author wrote and the file Codex needs to name it.
     #[test]
@@ -162,6 +198,7 @@ mod tests {
                 aliases: None,
                 kind: "skill".into(),
                 path: Some("/work/crew/.agents/skills/review-pr/SKILL.md".into()),
+                place: None,
             }
         );
     }
@@ -225,6 +262,7 @@ mod tests {
                     aliases: None,
                     kind: "command".into(),
                     path: None,
+                    place: None,
                 },
                 CommandEntry {
                     name: "copy-request-id".into(),
@@ -233,6 +271,7 @@ mod tests {
                     aliases: None,
                     kind: "command".into(),
                     path: None,
+                    place: None,
                 },
                 CommandEntry {
                     name: "clear".into(),
@@ -241,6 +280,7 @@ mod tests {
                     aliases: None,
                     kind: "command".into(),
                     path: None,
+                    place: None,
                 },
             ]
         );

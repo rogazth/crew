@@ -22,12 +22,12 @@ use crate::providers::claude::{
     assistant_context, assistant_text_blocks, assistant_tool_uses, build_claude_dispatch_message, build_claude_spawn_args,
     build_claude_user_message, build_control_request, build_control_response, get_context_usage_request, get_task_output_request,
     input_json_delta_from_event, is_compact_boundary, is_message_start, is_subagent_message, parse_context_usage,
-    parse_control_cancel_id, parse_control_request, parse_control_response, parse_questions,
-    reload_plugins_request, reload_skills_request, result_context_window, session_id_from_message, stop_task_request,
-    stream_text_delta, to_permission_result, to_question_result, tool_detail as claude_tool_detail,
-    tool_label as claude_tool_label, tool_result_detail as claude_tool_result_detail,
-    tool_result_files as claude_tool_result_files, tool_results_from_user_message, tool_start_from_event, try_parse_json_record,
-    turn_failed as claude_turn_failed, turn_usage as claude_turn_usage, ClaudeControlRequest, ClaudeSpawn, Subagents,
+    parse_control_cancel_id, parse_control_request, parse_control_response, parse_questions, reload_plugins_request,
+    reload_skills_request, result_context_window, session_id_from_message, stop_task_request, stream_text_delta,
+    to_permission_result, to_question_result, tool_detail as claude_tool_detail, tool_label as claude_tool_label,
+    tool_result_detail as claude_tool_result_detail, tool_result_files as claude_tool_result_files,
+    tool_results_from_user_message, tool_start_from_event, try_parse_json_record, turn_failed as claude_turn_failed,
+    turn_usage as claude_turn_usage, ClaudeControlRequest, ClaudeSpawn, Subagents,
 };
 use crate::providers::parse_json_line;
 use crate::providers::{string_field, Autonomy};
@@ -53,7 +53,7 @@ pub(crate) use grok::fake_grok;
 use grok::GrokLive;
 #[cfg(test)]
 pub(crate) use opencode::fake_opencode_server;
-use opencode::OpencodeLive;
+use opencode::{OpencodeLive, OpencodeReload};
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a provider may stay silent before its first line.
@@ -839,6 +839,11 @@ pub struct TurnHost {
 #[cfg(test)]
 type Hook = Box<dyn FnOnce() + Send>;
 
+/// Why opencode was not reloaded: the sessions named wait on an answer the reload would cancel.
+fn opencode_waiting_error(names: &[String]) -> String {
+    format!("{} waits on an answer, and reloading now would cancel it. Reload once it is answered.", names.join(", "))
+}
+
 impl TurnHost {
     pub fn new(agents: AgentHost, store: Store, transcripts: TranscriptHub, bridge: Bridge) -> Self {
         // What the last daemon left on the boards comes back here, its running
@@ -1590,21 +1595,23 @@ impl TurnHost {
     }
 
     /// The catalog as the session's window shows it now, without reading
-    /// anything: a bot's is Crew's actions alone.
+    /// anything: a bot's is Crew's actions alone, but `reload`.
     fn menu_of(&self, session: &session::Session, cwd: &str) -> crew_protocol::CommandCatalog {
         if session.kind == "bot" {
             return crew_protocol::CommandCatalog {
-                entries: crate::commands::crew_actions(offers_fast(&session.provider)),
+                entries: crate::commands::bot_actions(offers_fast(&session.provider)),
                 at: crate::store::now_millis(),
             };
         }
         self.commands_catalog(&session.provider, cwd)
     }
 
-    /// Reads a session's commands, skills and servers again, for what changed
-    /// on disk since its CLI started (`/reload`), and says what it did in the
-    /// transcript. The catalog is the one the windows now hold, which a
-    /// change also reaches as a push.
+    /// Reads a session's commands, skills and servers again in its running
+    /// CLI, for what changed on disk since it started, and answers the menu
+    /// the windows now hold (a change also reaches them as a push). It writes
+    /// nothing in the transcript. The `/` menu's `reload` restarts the CLI
+    /// instead ([`Self::session_restart`]), which reads everything; this is
+    /// the lighter read, for a window that predates it.
     /// - Claude with a process: `reload_plugins`, then `reload_skills`.
     /// - Claude with none: a CLI is started with no turn, as the first list
     ///   does, past the age that list trusts.
@@ -1621,34 +1628,30 @@ impl TurnHost {
         if session::is_retired_provider(&session.provider) {
             return Ok(self.menu_of(&session, &cwd));
         }
-        let note = match session.provider.as_str() {
+        match session.provider.as_str() {
             "claude" => self.reload_claude(&session, &cwd)?,
-            "codex" => self.reload_codex(&session, &cwd)?,
-            "opencode" => self.reload_opencode(&session, &cwd)?,
-            other => {
-                let name = match other {
-                    "grok" => "Grok",
-                    other => other,
-                };
-                format!("{name} reads its commands and skills again when the session restarts. Use /restart.")
+            "codex" => self.reload_codex(&session)?,
+            "opencode" => {
+                if let OpencodeReload::Waiting(names) = self.reload_opencode(&session, &cwd)? {
+                    return Err(opencode_waiting_error(&names));
+                }
             }
-        };
-        self.transcripts.append_system(session_id, &note);
+            _ => {}
+        }
         Ok(self.menu_of(&session, &cwd))
     }
 
-    fn reload_claude(&self, session: &session::Session, cwd: &str) -> Result<String, String> {
+    fn reload_claude(&self, session: &session::Session, cwd: &str) -> Result<(), String> {
         // A bot runs without the user's settings, so there is nothing of theirs to read again.
         if session.kind == "bot" {
-            return Ok("A bot reads its commands and skills when its session starts.".into());
+            return Ok(());
         }
         let up = match self.lock().get(&session.id) {
             Some(Live::Claude(live)) => Some(live.menu_cwd.clone()),
             _ => None,
         };
         let Some(menu_cwd) = up else {
-            self.probe_claude_commands(&session.id, cwd, true)?;
-            return Ok(self.reloaded("Read the commands and skills again", "claude", cwd));
+            return self.probe_claude_commands(&session.id, cwd, true);
         };
         // Plugins first: they bring commands and skills of their own, and the
         // skill list is read after them. A CLI too old for `reload_skills`
@@ -1657,40 +1660,32 @@ impl TurnHost {
         let skills = self.claude_control(&session.id, reload_skills_request()).ok();
         // Plugins bring servers of their own, and the CLI connects them now.
         self.ask_claude_mcp(&session.id, true);
-        let Some(menu_cwd) = menu_cwd else {
-            return Ok("Reloaded plugins and skills.".into());
-        };
-        self.learn_commands(
-            &session.id,
-            &menu_cwd,
-            plugins.get("commands").map(crate::commands::claude_entries),
-            skills.map(|answer| crate::commands::claude_skill_names(answer.get("skills").unwrap_or(&Value::Null))),
-        );
-        Ok(self.reloaded("Reloaded plugins and skills", "claude", &menu_cwd))
-    }
-
-    fn reload_codex(&self, session: &session::Session, cwd: &str) -> Result<String, String> {
-        if !matches!(self.lock().get(&session.id), Some(Live::Codex(_))) {
-            return Ok("Codex reads its skills and servers when its thread opens, with the next message.".into());
+        if let Some(menu_cwd) = menu_cwd {
+            self.learn_commands(
+                &session.id,
+                &menu_cwd,
+                plugins.get("commands").map(crate::commands::claude_entries),
+                skills.map(|answer| crate::commands::claude_skill_names(answer.get("skills").unwrap_or(&Value::Null))),
+            );
         }
-        self.codex_reload(&session.id)?;
-        Ok(self.reloaded("Reloaded skills and MCP servers", "codex", cwd))
+        Ok(())
     }
 
-    /// `head`, with how many commands and skills the folder's catalog holds
-    /// now, as the transcript's line for a reload.
-    fn reloaded(&self, head: &str, provider: &str, cwd: &str) -> String {
-        let catalog = self.commands_catalog(provider, cwd);
-        let count = |kind: &str, noun: &str| {
-            let n = catalog.entries.iter().filter(|entry| entry.kind == kind).count();
-            format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
-        };
-        format!("{head}: {}, {}.", count("command", "command"), count("skill", "skill"))
+    fn reload_codex(&self, session: &session::Session) -> Result<(), String> {
+        if matches!(self.lock().get(&session.id), Some(Live::Codex(_))) {
+            self.codex_reload(&session.id)?;
+        }
+        Ok(())
     }
 
     /// Ends a session's CLI so its next message starts it again on the same
-    /// conversation (`/restart`): the new process reads the skills, plugins
-    /// and servers afresh. Only between turns, and what the board shows
+    /// conversation (`/reload`, which answers to `/restart` too): the new
+    /// process reads the skills, plugins, settings and servers afresh. It
+    /// leaves no line in the transcript, since the conversation goes on as
+    /// it was; the window says it with a toast. A Claude session's menu is
+    /// taken as stale, so the next time it is listed a CLI of its own reads
+    /// it again, and a skill made on disk is in the `/` menu before the next
+    /// message. Only between turns, and what the board shows
     /// running in the background goes with the process, so that needs `force`;
     /// the refusal names it.
     ///
@@ -1718,6 +1713,13 @@ impl TurnHost {
         if !force && !running.is_empty() {
             return Err(format!("Still running in the background: {}. Restarting stops it.", running.join(", ")));
         }
+        // Asked before anything is let go: a refusal leaves the session as it was.
+        if session.provider == "opencode" {
+            let waiting = self.opencode_waiting(&session);
+            if !waiting.is_empty() {
+                return Err(opencode_waiting_error(&waiting));
+            }
+        }
         // Claimed like a turn, so none starts under the release.
         {
             let mut turns = self.running.lock().unwrap_or_else(|e| e.into_inner());
@@ -1738,18 +1740,25 @@ impl TurnHost {
         self.running.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
         if session.provider == "opencode" {
             let cwd = if session.kind == "bot" { String::new() } else { session::cwd(&self.store, &session)? };
-            let note = self.reload_opencode(&session, &cwd)?;
-            self.transcripts.append_system(session_id, signed_in.unwrap_or(&note));
-            return Ok(());
+            return match self.reload_opencode(&session, &cwd)? {
+                OpencodeReload::Done => {
+                    if let Some(note) = signed_in {
+                        self.transcripts.append_system(session_id, note);
+                    }
+                    Ok(())
+                }
+                OpencodeReload::Waiting(names) => Err(opencode_waiting_error(&names)),
+            };
         }
-        let note = if let Some(note) = signed_in {
-            note
-        } else if had {
-            "Restarted. The CLI starts again with the next message."
-        } else {
-            "Nothing was running; the CLI starts with the next message."
-        };
-        self.transcripts.append_system(session_id, note);
+        if let Some(note) = signed_in {
+            self.transcripts.append_system(session_id, note);
+        }
+        // The restart is done: a folder that cannot be read only leaves the menu as fresh as it was.
+        if session.provider == "claude" && session.kind != "bot" {
+            if let Ok(cwd) = session::cwd(&self.store, &session) {
+                self.commands.expire("claude", &cwd);
+            }
+        }
         Ok(())
     }
 
@@ -3568,7 +3577,14 @@ impl TurnHost {
     /// A batch of letters written into a running turn as one message: each
     /// under its own envelope, one after the other, as a turn would be handed
     /// them. `letter` is the first one's, whose kind picks its envelope.
-    fn steer_text_all(&self, session_id: &str, from: &crew_protocol::BotRef, text: &str, letter: Option<&str>, rest: &[Extra]) -> String {
+    fn steer_text_all(
+        &self,
+        session_id: &str,
+        from: &crew_protocol::BotRef,
+        text: &str,
+        letter: Option<&str>,
+        rest: &[Extra],
+    ) -> String {
         let kind = letter.and_then(|id| mailbox::letter_kind(&self.store, id));
         let mut all = self.steer_envelope(session_id, from, text, kind.as_ref());
         for extra in rest {
@@ -3580,7 +3596,13 @@ impl TurnHost {
 
     /// A letter's envelope in a running turn, by its kind, as the start of a
     /// turn would hand it: a report reads as a report, not as a message.
-    fn steer_envelope(&self, session_id: &str, from: &crew_protocol::BotRef, text: &str, kind: Option<&crew_protocol::LetterKind>) -> String {
+    fn steer_envelope(
+        &self,
+        session_id: &str,
+        from: &crew_protocol::BotRef,
+        text: &str,
+        kind: Option<&crew_protocol::LetterKind>,
+    ) -> String {
         use crew_protocol::LetterKind;
         match kind {
             Some(LetterKind::Report) => mailbox::report_envelope(from, text),
@@ -4316,13 +4338,18 @@ impl TurnHost {
                                 }
                             }
                             // Only a replay that is all steers: one that is not is the turn's own message.
-                            if found.len() == parts.len() && parts.len() > 1 { found } else { Vec::new() }
+                            if found.len() == parts.len() && parts.len() > 1 {
+                                found
+                            } else {
+                                Vec::new()
+                            }
                         }
                     };
                     if !matched.is_empty() {
                         // Taken in the order they were replayed in; the rest stay, in theirs.
                         let mut slots: Vec<Option<Steer>> = std::mem::take(&mut live.steers).into_iter().map(Some).collect();
-                        let taken: Vec<Steer> = matched.iter().filter_map(|&at| slots.get_mut(at).and_then(Option::take)).collect();
+                        let taken: Vec<Steer> =
+                            matched.iter().filter_map(|&at| slots.get_mut(at).and_then(Option::take)).collect();
                         live.steers = slots.into_iter().flatten().collect();
                         for steer in taken {
                             let read = steer.read();
