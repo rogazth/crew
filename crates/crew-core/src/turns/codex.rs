@@ -866,7 +866,8 @@ impl TurnHost {
         let typed = typed_by_user(&from);
         // Files go in the text, as a turn's do.
         let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
-        let sent = crate::providers::with_files(self.steer_text_all(session_id, &from, text, letter.as_deref(), &rest).trim(), &paths);
+        let sent =
+            crate::providers::with_files(self.steer_text_all(session_id, &from, text, letter.as_deref(), &rest).trim(), &paths);
         let (thread, turn) = {
             let mut map = self.lock();
             let Some(Live::Codex(live)) = map.get_mut(session_id) else {
@@ -2224,6 +2225,7 @@ mod catalog_tests {
             aliases: None,
             kind: "skill".into(),
             path: Some(path.into()),
+            place: None,
         }
     }
 
@@ -2461,7 +2463,7 @@ mod catalog_tests {
     }
 
     /// A reload asks for the skills past Codex's cache and has its MCP servers
-    /// start again, then says what the catalog holds.
+    /// start again, and writes nothing in the transcript.
     #[test]
     fn a_reload_asks_codex_for_its_skills_past_the_cache_and_for_its_servers_again() {
         let (host, session, log, cwd) = started("hello");
@@ -2471,25 +2473,17 @@ mod catalog_tests {
         assert_eq!(sent(&log, "skills/list").last(), Some(&json!({ "cwds": [cwd], "forceReload": true })));
         assert_eq!(sent(&log, "config/mcpServer/reload").len(), 1);
         assert!(menu.entries.iter().any(|entry| entry.name == "review-pr" && entry.kind == "skill"), "{menu:?}");
-        assert!(
-            said(&host, &session).contains("Reloaded skills and MCP servers: 4 commands, 1 skill."),
-            "{}",
-            said(&host, &session)
-        );
+        assert!(!said(&host, &session).contains("Reloaded"), "{}", said(&host, &session));
     }
 
     /// With no app server up, its thread reads the skills as it opens: a
-    /// reload has nothing to ask and says so.
+    /// reload has nothing to ask, and says nothing.
     #[test]
     fn a_reload_with_no_codex_process_leaves_it_to_the_next_message() {
         let host = TurnHost::test_new();
         let (session, _) = codex_session(&host, "terminal");
         host.commands_reload(&session).expect("reload");
-        assert!(
-            said(&host, &session).contains("Codex reads its skills and servers when its thread opens"),
-            "{}",
-            said(&host, &session)
-        );
+        assert_eq!(said(&host, &session), "");
     }
 }
 

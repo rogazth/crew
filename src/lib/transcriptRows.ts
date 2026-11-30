@@ -102,7 +102,103 @@ export function isShared(block: Block): boolean {
  * it, so a folded turn still shows where it started. A subagent call and a
  * Crew call that started something are drawn the same way.
  */
+/** Who settled an approval for this session, carried on the approval itself. */
+export type ApprovalBy = { by?: string; verb?: "allowed" | "denied"; passedBy?: string; passedWhy?: string };
+export const approvalBy = (block: Block): ApprovalBy => (block.approval ?? {}) as ApprovalBy;
+
+/** Notes that say nothing the transcript does not already show, or that are Crew's own housekeeping. */
+const QUIET_NOTES: readonly RegExp[] = [
+  /^Turn ended$/,
+  /^Ended after \d+ minutes? idle\./,
+  // What woke the agent when background work ended: the subagents panel and the start rows already say it.
+  /^Agent ".*" (finished|failed|was stopped)$/,
+  /^A background task finished$/,
+  /^Created bot .+ \(.+\)$/,
+  /^Crew restarted mid-turn; the turn carries on\.$/,
+  /^Description updated by itself$/,
+  // A routine firing, or set up or taken away by someone else: the Routines page has it.
+  /^Routine · /,
+  // A bot starting afresh because its cache went cold: it happens too often to say each time.
+  /^New session: the cache went cold after /,
+  /^Stopped$/,
+  // opencode's word for the same: the user pressed Esc.
+  /^Interrupted$/,
+  /^opencode \S+ is newer than \S+, the last one Crew was tested with\./,
+  /^opencode is moving its sessions to 2\.x/,
+  /^opencode finished moving its sessions to 2\.x\.$/,
+  // What /restart and /reload used to write: /reload restarts the CLI now and says so with a toast.
+  /^Restarted\. The CLI starts again with the next message\.$/,
+  /^Nothing was running; the CLI starts with the next message\.$/,
+  /^(Read the commands and skills again|Reloaded plugins and skills|Reloaded skills and MCP servers|Reloaded commands, skills and MCP servers): \d+ commands?, \d+ skills?\.$/,
+  /^Reloaded plugins and skills\.$/,
+  /^\w+ reads its commands and skills again when the session restarts\. Use \/restart\.$/,
+  /^A bot reads its commands and skills when its session starts\.$/,
+  /^Codex reads its skills and servers when its thread opens, with the next message\.$/,
+  /^Not reloaded: .+ waits on an answer, and a reload would cancel it\. Reload once it is answered\.$/,
+];
+
+/**
+ * The notes the transcript no longer draws, dropped;
+ * who decided or passed on an approval, moved onto that approval; one word for compaction.
+ */
+export function tidyNotes(blocks: Block[]): Block[] {
+  const out: Block[] = [];
+  /** A dropped note may be the turn's last block, which carries its usage: it goes to the block before. */
+  const drop = (block: Block) => {
+    const last = out.at(-1);
+    if (block.usage && last && !last.usage) out[out.length - 1] = { ...last, usage: block.usage };
+  };
+  const withApproval = (i: number, more: ApprovalBy) => {
+    const target = out[i]!;
+    out[i] = { ...target, approval: { ...target.approval!, ...more } as NonNullable<Block["approval"]> };
+  };
+  /** The latest approval that `want`s it and whose title closes or opens the note exactly; none, and the note stays a note. */
+  const find = (want: (b: Block) => boolean) => {
+    for (let i = out.length - 1; i >= 0; i--) if (out[i]!.approval !== undefined && want(out[i]!)) return i;
+    return -1;
+  };
+  for (const block of blocks) {
+    if (block.role !== "system" || block.letterId) {
+      out.push(block);
+      continue;
+    }
+    const text = block.text;
+    if (QUIET_NOTES.some((re) => re.test(text))) {
+      drop(block);
+      continue;
+    }
+    if (text === "Compacted the conversation.") {
+      out.push({ ...block, text: "Context compacted" });
+      continue;
+    }
+    // "{by} allowed: {title}", on a settled approval with that very title.
+    const decided = find((b) => b.approval!.decided !== undefined && approvalBy(b).by === undefined && /^.+ (allowed|denied): $/.test(text.slice(0, text.length - b.text.length)) && text.endsWith(`: ${b.text}`));
+    if (decided >= 0) {
+      const head = /^(.+) (allowed|denied): $/.exec(text.slice(0, text.length - out[decided]!.text.length))!;
+      withApproval(decided, { by: head[1]!, verb: head[2] as "allowed" | "denied" });
+      drop(block);
+      continue;
+    }
+    // "{by} asked the user: {title}[. {why}]", on an approval still open with that very title.
+    const passedAt = find((b) => b.approval!.decided === undefined && approvalBy(b).passedBy === undefined && new RegExp(`^.+ asked the user: ${escape(b.text)}(\\. |$)`).test(text));
+    if (passedAt >= 0) {
+      const title = out[passedAt]!.text;
+      const head = new RegExp(`^(.+) asked the user: ${escape(title)}(?:\\. (.*))?$`, "s").exec(text);
+      if (head) {
+        withApproval(passedAt, { passedBy: head[1]!, ...(head[2]?.trim() ? { passedWhy: head[2].trim() } : {}) });
+        drop(block);
+        continue;
+      }
+    }
+    out.push(block);
+  }
+  return out;
+}
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export function groupRows(blocks: Block[], background?: ReadonlySet<string>): Row[] {
+  blocks = tidyNotes(blocks);
   const rows: Row[] = [];
   let activity: Block[] = [];
   let lastAt: number | undefined;
@@ -128,8 +224,6 @@ export function groupRows(blocks: Block[], background?: ReadonlySet<string>): Ro
     }
   };
   for (const block of blocks) {
-    // The daemon marks a child's turn end for whoever reads it as text; the chat already shows it ended.
-    if (block.role === "system" && block.text === "Turn ended") continue;
     if (isQueued(block)) {
       flush();
       queued.push(block);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, TurnUsage } from "./blocks";
-import { foldTurns, gapBefore, groupRows, reportAfter, speaker, splitQueued, threadRows, turnStart, underway, type Row } from "./transcriptRows";
+import { approvalBy, foldTurns, gapBefore, groupRows, reportAfter, speaker, splitQueued, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
 
 const COST: TurnUsage = { costUsd: 0.02 };
 
@@ -395,19 +395,18 @@ describe("foldTurns with turns the agent was woken into", () => {
   const said = (rows: Row[]) =>
     rows.flatMap((row) => (row.kind === "message" ? [`${row.block.role}: ${row.block.text}`] : []));
 
-  it("leaves every reply out of the folds, each under what woke it", () => {
+  // What woke the agent is no longer drawn; each reply still stays out of the folds.
+  it("leaves every reply out of the folds", () => {
     const rows = foldTurns(groupRows(conversation()), false);
     expect(kinds(rows)).toEqual([
       "date", "message", "fold", "message", "footer",
-      "message", "fold", "message", "footer",
-      "message", "fold", "message", "footer",
+      "fold", "message", "footer",
+      "fold", "message", "footer",
     ]);
     expect(said(rows)).toEqual([
       "user: plan it",
       "assistant: sent two agents",
-      'system: Agent "Backend" finished',
       "assistant: the backend says",
-      'system: Agent "UI" finished',
       "assistant: the UI says",
     ]);
   });
@@ -704,5 +703,47 @@ describe("reportAfter", () => {
     expect(reportAfter(start, other)).toBeUndefined();
     expect(reportAfter(start, undefined)).toBeUndefined();
     expect(reportAfter({ kind: "message", block: call }, report)).toBeUndefined();
+  });
+});
+
+// The notes the transcript drops or moves onto an approval.
+describe("tidyNotes", () => {
+  const note = (id: string, text: string, extra: Partial<Block> = {}): Block => ({ id, role: "system", text, ...extra });
+  const approval = (id: string, title: string, decided?: "allow" | "deny"): Block => ({
+    id,
+    role: "approval",
+    text: title,
+    approval: { requestId: 1, name: "Bash", ...(decided ? { decided } : {}) },
+  });
+
+  it("moves who decided onto the approval with that very title", () => {
+    const out = tidyNotes([approval("a", "rm -rf dist", "allow"), note("n", "Conductor allowed: rm -rf dist")]);
+    expect(out.map((b) => b.id)).toEqual(["a"]);
+    expect(approvalBy(out[0]!)).toMatchObject({ by: "Conductor", verb: "allowed" });
+  });
+
+  it("leaves a note alone when no approval has its title", () => {
+    const rule = 'Rule added: "Force pushes are denied: ask first"';
+    const out = tidyNotes([approval("a", "git push", "allow"), note("r", rule), note("e", "ssh: Permission denied: publickey")]);
+    expect(out.map((b) => b.text)).toEqual(["git push", rule, "ssh: Permission denied: publickey"]);
+    expect(approvalBy(out[0]!).by).toBeUndefined();
+  });
+
+  it("puts a pass-on and its reason on the open approval only", () => {
+    const out = tidyNotes([
+      approval("done", "rm -rf node_modules", "allow"),
+      approval("open", "rm -rf node_modules"),
+      note("n", "Conductor asked the user: rm -rf node_modules. It frees 2 GB."),
+    ]);
+    expect(out.map((b) => b.id)).toEqual(["done", "open"]);
+    expect(approvalBy(out[0]!).passedBy).toBeUndefined();
+    expect(approvalBy(out[1]!)).toMatchObject({ passedBy: "Conductor", passedWhy: "It frees 2 GB." });
+  });
+
+  it("keeps the turn's usage when the note that carried it goes", () => {
+    const usage = { durationMs: 1000 };
+    const out = tidyNotes([{ id: "r", role: "assistant", text: "done" }, note("s", "Stopped", { usage })]);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.usage).toEqual(usage);
   });
 });

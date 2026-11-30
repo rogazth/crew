@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closePrompt, restartPrompt, settle, unsavedCost } from "./confirm";
+import { closePrompt, reloadPrompt, settle, unsavedCost } from "./confirm";
 
 describe("settle", () => {
   it("is done when the action resolves to nothing", async () => {
@@ -48,17 +48,17 @@ describe("closePrompt", () => {
   });
 });
 
-describe("restartPrompt", () => {
-  it("names what runs in the background and that it stops with the CLI", () => {
-    expect(restartPrompt(["npm run dev", "pytest -x"])).toEqual({
-      title: "Restart this session?",
-      description: "Running in the background: npm run dev, pytest -x. It stops with the CLI; the conversation is kept.",
-      action: "Restart",
+describe("reloadPrompt", () => {
+  it("names what runs in the background and that it stops when the session reloads", () => {
+    expect(reloadPrompt(["npm run dev", "pytest -x"])).toEqual({
+      title: "Reload this session?",
+      description: "Running in the background: npm run dev, pytest -x. It stops when the session reloads, and the conversation is kept.",
+      action: "Reload",
     });
   });
 
   it("counts the entries past the fourth instead of listing them", () => {
-    expect(restartPrompt(["a", "b", "c", "d", "e", "f"]).description).toContain("a, b, c, d and 2 more.");
+    expect(reloadPrompt(["a", "b", "c", "d", "e", "f"]).description).toContain("a, b, c, d and 2 more.");
   });
 });
 

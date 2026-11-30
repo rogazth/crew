@@ -15,7 +15,7 @@ import { completeMention, mentionAt, rememberMention } from "../../lib/mentions"
 import type { CommandEntry } from "../../lib/protocol";
 import { effortsOf, fitChoice, selectedEffort, toggledFast, type AgentChoice } from "../../lib/providers";
 import { nextEffort } from "../../lib/sessionOptions";
-import { completeSlash, opensMessage, removeSlash, searchCommands, slashAt } from "../../lib/slashCommands";
+import { completeSlash, opensMessage, removeSlash, slashAt, slashRows, type SlashRow } from "../../lib/slashCommands";
 import type { ProjectFile, Session } from "../../lib/types";
 import { AttachmentStrip } from "./Attachments";
 import { AttachMenu } from "./ComposerParts";
@@ -48,6 +48,10 @@ type Props = {
   onSlash?: () => void;
   /** A Crew action the well does not run itself (it runs model, effort, access and fast). */
   onAction?: (name: string) => void;
+  /** Crew actions that cannot run now, each with why: the menu shows them dimmed, and picking one does nothing. */
+  unavailable?: Readonly<Record<string, string>> | undefined;
+  /** The provider whose CLI and plugins the menu's closed row holds the skills of. */
+  provider?: string | undefined;
   /** The chips; absent, the well has none. */
   choice?: AgentChoice | undefined;
   onChoice?: ((next: AgentChoice) => void) | undefined;
@@ -85,6 +89,8 @@ export function PromptWell({
   commands,
   onSlash,
   onAction,
+  unavailable,
+  provider,
   choice,
   onChoice,
   lockProvider = false,
@@ -158,9 +164,12 @@ export function PromptWell({
   // The same for a `/`: a provider's commands only open a message, so the menu depends on where the slash is.
   const slash = mention || agentMention || treeMention ? null : slashAt(draft, cursor);
   const slashStarts = slash ? opensMessage(draft, slash.start) : false;
+  // The closed row, once opened, stays open for the slash that opened it.
+  const [moreAt, setMoreAt] = useState<number | null>(null);
+  const moreOpen = slash !== null && moreAt === slash.start;
   const slashResults = useMemo(
-    () => (slash ? searchCommands(commands, slash.query, slashStarts) : []),
-    [slash?.query, slashStarts, commands], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (slash ? slashRows(commands, slash.query, slashStarts, moreOpen) : []),
+    [slash?.query, slashStarts, commands, moreOpen], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const typingSlash = slash !== null;
   const onSlashNow = useRef(onSlash);
@@ -169,6 +178,8 @@ export function PromptWell({
   });
   useEffect(() => {
     if (typingSlash) onSlashNow.current?.();
+    // A menu that closed takes its opened row with it: the next `/` opens folded again.
+    else setMoreAt(null);
   }, [typingSlash]);
   // The agents' menu has more rows than its matches: Files, and Worktrees when the repo has any.
   const choices = fileMention
@@ -266,8 +277,15 @@ export function PromptWell({
     place(next.cursor);
   };
 
-  // A command or skill stays in the draft as `/name `; a Crew action runs and leaves nothing.
-  const pickSlash = (entry: CommandEntry) => {
+  // A command or skill stays in the draft as `/name `; a Crew action runs and leaves nothing. The closed row
+  // opens in place, and an action that cannot run now stays where it is.
+  const pickSlash = (row: SlashRow) => {
+    if (row.kind === "more") {
+      if (slash) setMoreAt(slash.start);
+      return;
+    }
+    const { entry } = row;
+    if (entry.kind === "crew" && unavailable?.[entry.name]) return;
     const el = field.current;
     if (!el) return;
     const acts = entry.kind === "crew";
@@ -432,6 +450,8 @@ export function PromptWell({
       {slashResults.length > 0 && (
         <SlashPicker
           results={slashResults}
+          unavailable={unavailable}
+          provider={provider}
           active={Math.min(active, slashResults.length - 1)}
           onHover={setActive}
           onPick={pickSlash}

@@ -536,7 +536,14 @@ kind: "command" | "skill" | "crew",
  * Where a skill is defined on disk. Codex needs it to name the skill as
  * an input item, so it is kept for every skill the catalog reads.
  */
-path?: string, };
+path?: string, 
+/**
+ * Where the menu shows it. Absent, it is listed; `more`, it waits behind
+ * the menu's one closed row until that is opened or a search finds it
+ * (what came with the CLI or a plugin, not the user's own); `hidden`, the
+ * menu never lists it, yet typed in full it still runs.
+ */
+place?: "more" | "hidden", };
 
 /**
  * Pushed as `commands-changed` when a session's catalog changes. It carries

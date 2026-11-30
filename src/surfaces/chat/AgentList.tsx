@@ -28,7 +28,8 @@ import { StatusDot } from "../../chrome/StatusDot";
 import { modelLine, tokensLabel, tokensTitle, type ConversationEntry, type PanelEntry } from "../../lib/backgroundPanel";
 import { PROVIDERS } from "../../lib/providers";
 import type { ThreadRef } from "../../lib/letters";
-import { elapsed } from "../../lib/time";
+import { duration, elapsed } from "../../lib/time";
+import { useNow } from "../../hooks/useNow";
 import type { Session } from "../../lib/types";
 import { Face } from "./Letters";
 import { QuietStop } from "./Panel";
@@ -152,8 +153,11 @@ export function AgentList({
           <FindField value={query} label="Find sub-agents" onChange={setQuery} onClose={closeSearch} />
         ) : (
           <div className="flex h-8 items-center gap-0.5 pl-1.5">
-            <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">Sub-agents</span>
-            <span className="pr-1.5 text-[12px] text-text-muted tabular-nums">{listed === total ? total : `${listed} of ${total}`}</span>
+            {/* No total in the header; only what the filters left, beside the word. */}
+            <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+              <span className="truncate text-[13.5px] font-medium">Sub-agents</span>
+              {listed !== total ? <span className="shrink-0 text-[12px] text-text-muted tabular-nums">{listed} of {total}</span> : null}
+            </span>
             <button type="button" aria-label="Find" title="Find" onClick={() => setSearching(true)} className="grid size-6 shrink-0 place-items-center rounded-md text-icon transition-colors hover:bg-hover hover:text-text">
               <SearchIcon className="size-4" />
             </button>
@@ -224,6 +228,7 @@ export function AgentList({
 function AgentItem({ entry, last, error, onOpen, onStop }: { entry: PanelEntry; last: number; error: string | undefined; onOpen: (entry: PanelEntry) => void; onStop: (entry: PanelEntry) => void }) {
   const model = modelLine(entry);
   const tokens = tokensLabel(entry);
+  const now = useNow(1000, entry.state === "running");
   const asks = entry.attention === "approval" ? "Needs approval" : entry.attention ? "Waiting for an answer" : null;
   const ended = entry.state === "failed" ? "Failed" : entry.state === "stopped" ? "Stopped" : null;
   return (
@@ -242,7 +247,8 @@ function AgentItem({ entry, last, error, onOpen, onStop }: { entry: PanelEntry; 
       <span className="flex min-w-0 items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px] font-medium">{entry.title}</span>
         {entry.state === "running" && entry.stoppable ? <QuietStop entry={entry} onStop={() => onStop(entry)} /> : null}
-        <span className="shrink-0 text-[12px] text-text-muted tabular-nums">{elapsed(last)}</span>
+        {/* How long it ran, not how long ago. */}
+        <span className="shrink-0 text-[12px] text-text-muted tabular-nums">{duration((entry.endedAt ?? (entry.state === "running" ? now : last)) - entry.startedAt)}</span>
         {entry.attention ? <StatusDot status="needs-input" /> : entry.state === "running" ? <StatusDot status="working" /> : null}
       </span>
       <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-text-muted">
@@ -252,7 +258,6 @@ function AgentItem({ entry, last, error, onOpen, onStop }: { entry: PanelEntry; 
           {ended ? <span className={entry.state === "failed" ? "text-danger" : ""}>{ended} · </span> : null}
           {model ?? (entry.kind === "session" ? "Session" : "Sub-agent")}
           {tokens ? <span title={tokensTitle(entry)}> · {tokens}</span> : null}
-          {entry.state === "running" && entry.activity ? <span className="text-placeholder"> · {entry.activity}</span> : null}
           {error ? <span title={error} className="text-danger"> · {error}</span> : null}
         </span>
       </span>

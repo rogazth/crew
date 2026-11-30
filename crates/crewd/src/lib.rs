@@ -4408,7 +4408,7 @@ time.sleep(600)
         assert!(response.ok, "{:?}", response.error);
         let catalog: proto::CommandCatalog = serde_json::from_value(response.result.expect("catalog")).expect("catalog");
         let kinds: Vec<_> = catalog.entries.iter().map(|entry| (entry.name.as_str(), entry.kind.as_str())).collect();
-        assert_eq!(&kinds[kinds.len() - 2..], [("prototype", "skill"), ("compact", "command")], "{kinds:?}");
+        assert_eq!(&kinds[kinds.len() - 2..], [("compact", "command"), ("prototype", "skill")], "{kinds:?}");
         assert!(kinds.contains(&("model", "crew")) && kinds.contains(&("reload", "crew")), "{kinds:?}");
         let pushed = pushed.unwrap();
         assert_eq!(pushed.session_id, sessions[0]);
@@ -4449,7 +4449,7 @@ time.sleep(600)
         assert!(reloaded.ok, "{:?}", reloaded.error);
         let catalog: proto::CommandCatalog = serde_json::from_value(reloaded.result.expect("catalog")).expect("catalog");
         let kinds: Vec<_> = catalog.entries.iter().map(|entry| (entry.name.as_str(), entry.kind.as_str())).collect();
-        assert_eq!(&kinds[kinds.len() - 2..], [("prototype", "skill"), ("compact", "command")], "{kinds:?}");
+        assert_eq!(&kinds[kinds.len() - 2..], [("compact", "command"), ("prototype", "skill")], "{kinds:?}");
 
         for (id, params) in [
             (4, serde_json::json!({ "sessionId": session.id })),

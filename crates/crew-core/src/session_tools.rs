@@ -3723,10 +3723,10 @@ while True:
         let menu = w.turns.commands_list(&id).expect("menu");
         assert_eq!(
             provider_entries(&menu),
-            [("prototype".to_string(), "skill".to_string()), ("compact".to_string(), "command".to_string())]
+            [("compact".to_string(), "command".to_string()), ("prototype".to_string(), "skill".to_string())]
         );
         let actions: Vec<_> = menu.entries.iter().filter(|e| e.kind == "crew").map(|e| e.name.as_str()).collect();
-        assert!(["model", "effort", "access", "restart", "reload"].iter().all(|name| actions.contains(name)), "{actions:?}");
+        assert!(["model", "effort", "access", "reload"].iter().all(|name| actions.contains(name)), "{actions:?}");
         {
             let heard = heard.lock().unwrap();
             let last = heard.last().expect("a push");
@@ -3812,7 +3812,7 @@ time.sleep(600)
         let menu = w.turns.commands_list(&one).expect("menu");
         assert_eq!(
             provider_entries(&menu),
-            [("prototype".to_string(), "skill".to_string()), ("compact".to_string(), "command".to_string())]
+            [("compact".to_string(), "command".to_string()), ("prototype".to_string(), "skill".to_string())]
         );
         assert_eq!(provider_entries(&w.turns.commands_list(&two).expect("menu")), provider_entries(&menu));
         let launches = launched(&w.dir.join("menu-launch.log"));
@@ -3945,7 +3945,7 @@ time.sleep(600)
 
     /// A live Claude is asked for its plugins and then its skills, and what it
     /// says replaces the folder's menu: the windows hear it, nothing is
-    /// launched, and the transcript says what was read.
+    /// launched, and the transcript is left as it was.
     #[test]
     fn a_reload_asks_a_live_claude_for_its_plugins_then_its_skills_and_the_menu_follows() {
         let w = world();
@@ -3954,10 +3954,10 @@ time.sleep(600)
         w.say(&mine, "hello");
         let skill = |name: &str| (name.to_string(), "skill".to_string());
         let command = |name: &str| (name.to_string(), "command".to_string());
-        assert_eq!(provider_entries(&w.turns.commands_list(&mine.id).expect("menu")), [skill("prototype"), command("compact")]);
+        assert_eq!(provider_entries(&w.turns.commands_list(&mine.id).expect("menu")), [command("compact"), skill("prototype")]);
 
         let menu = w.turns.commands_reload(&mine.id).expect("reload");
-        assert_eq!(provider_entries(&menu), [skill("prototype"), command("compact"), skill("fresh")]);
+        assert_eq!(provider_entries(&menu), [command("compact"), skill("prototype"), skill("fresh")]);
         assert_eq!(provider_entries(&w.turns.commands_list(&mine.id).expect("menu")), provider_entries(&menu));
         assert_eq!(
             w.claude_control().iter().map(|line| line.trim_end()).collect::<Vec<_>>(),
@@ -3965,9 +3965,9 @@ time.sleep(600)
         );
         assert_eq!(provider_entries(&heard.lock().unwrap().last().expect("a push").catalog), provider_entries(&menu));
         assert!(
-            says(&w, &mine.id, "Reloaded plugins and skills: 1 command, 2 skills."),
+            !w.blocks(&mine.id).iter().any(|block| block.role == crew_protocol::BlockRole::System),
             "{:?}",
-            w.blocks(&mine.id).iter().map(|block| block.text.clone()).collect::<Vec<_>>()
+            w.blocks(&mine.id)
         );
         assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1, "a reload started a CLI");
         w.turns.release(&mine.id);
@@ -4293,7 +4293,7 @@ time.sleep(600)
         std::fs::write(w.dir.join("refuse-reload_skills"), "").expect("refuse");
         let menu = w.turns.commands_reload(&mine.id).expect("reload");
         let kinds: Vec<_> = provider_entries(&menu).into_iter().map(|(name, kind)| format!("{name} {kind}")).collect();
-        assert_eq!(kinds, ["prototype skill", "compact command", "fresh command"]);
+        assert_eq!(kinds, ["compact command", "prototype skill", "fresh command"]);
         w.turns.release(&mine.id);
     }
 
@@ -4322,15 +4322,14 @@ time.sleep(600)
         let menu = w.turns.commands_reload(&id).expect("reload");
         assert_eq!(launched(&w.dir.join("menu-launch.log")).len(), 2);
         assert_eq!(provider_entries(&menu).len(), 2);
-        let said = w.blocks(&id).into_iter().map(|block| block.text).collect::<Vec<_>>();
-        assert!(said.contains(&"Read the commands and skills again: 1 command, 1 skill.".to_string()), "{said:?}");
+        assert!(w.blocks(&id).is_empty(), "{:?}", w.blocks(&id));
     }
 
     /// A bot reads its folder when its session starts, so a reload has nothing
-    /// to read and starts nothing; a CLI that lists nothing says it does so
-    /// when the session restarts.
+    /// to read and starts nothing; nor does a CLI that lists nothing. Neither
+    /// writes in the transcript.
     #[test]
-    fn a_reload_of_a_bot_or_a_cli_with_no_listing_starts_nothing_and_says_when_it_reads() {
+    fn a_reload_of_a_bot_or_a_cli_with_no_listing_starts_nothing_and_says_nothing() {
         let w = world();
         w.turns.override_binary("claude", w.dir.join("absent").to_string_lossy().into_owned());
         let bot = session::create(
@@ -4347,7 +4346,8 @@ time.sleep(600)
         .id;
         let menu = w.turns.commands_reload(&bot).expect("reload");
         assert!(menu.entries.iter().all(|entry| entry.kind == "crew"), "{menu:?}");
-        assert!(w.blocks(&bot).iter().any(|block| block.text == "A bot reads its commands and skills when its session starts."));
+        assert!(!menu.entries.iter().any(|entry| entry.name == "reload"), "a bot has no reload");
+        assert!(w.blocks(&bot).is_empty());
 
         let id = session::create(
             w.turns.store(),
@@ -4362,13 +4362,13 @@ time.sleep(600)
         .expect("session")
         .id;
         w.turns.commands_reload(&id).expect("reload");
-        let said = w.blocks(&id).into_iter().map(|block| block.text).collect::<Vec<_>>();
-        assert_eq!(said, ["Grok reads its commands and skills again when the session restarts. Use /restart."]);
+        assert!(w.blocks(&id).is_empty(), "{:?}", w.blocks(&id));
         assert!(w.turns.commands_reload("nobody").is_err());
     }
 
     /// A restart lets go of the idle process and keeps the conversation: the
-    /// next message launches another on it with `--resume`.
+    /// next message launches another on it with `--resume`. The transcript is
+    /// left as it was, and the folder's menu is read again when next listed.
     #[test]
     fn a_restart_lets_go_of_the_idle_process_and_the_next_message_resumes_the_conversation() {
         let w = world();
@@ -4381,7 +4381,13 @@ time.sleep(600)
         w.turns.session_restart(&mine.id, false).expect("restart");
         assert!(w.turns.test_agents().running().is_empty(), "the process stayed");
         assert!(w.turns.idle_since(&mine.id).is_none());
-        assert!(says(&w, &mine.id, "Restarted. The CLI starts again with the next message."));
+        assert!(
+            !w.blocks(&mine.id).iter().any(|block| block.role == crew_protocol::BlockRole::System),
+            "{:?}",
+            w.blocks(&mine.id)
+        );
+        let cwd = session::cwd(w.turns.store(), &mine).expect("cwd");
+        assert!(!w.turns.commands().is_fresh("claude", &cwd, crate::store::now_millis()), "the menu stayed fresh");
 
         w.say(&mine, "what number?");
         assert!(says(&w, &mine.id, "report: what number?"));
@@ -4392,13 +4398,13 @@ time.sleep(600)
         w.turns.release(&mine.id);
     }
 
-    /// A session with no process has nothing to let go of, and says so.
+    /// A session with no process has nothing to let go of, and says nothing.
     #[test]
-    fn a_restart_of_a_session_with_no_process_says_there_was_nothing_to_restart() {
+    fn a_restart_of_a_session_with_no_process_says_nothing() {
         let w = world();
         let mine = users_claude(&w);
         w.turns.session_restart(&mine.id, false).expect("restart");
-        assert!(says(&w, &mine.id, "Nothing was running; the CLI starts with the next message."));
+        assert!(w.blocks(&mine.id).is_empty(), "{:?}", w.blocks(&mine.id));
         assert!(w.turns.session_restart("nobody", false).is_err());
     }
 
@@ -4409,7 +4415,7 @@ time.sleep(600)
         let mine = users_claude(&w);
         w.turns.session_signed_in(&mine.id).expect("restart");
         assert!(says(&w, &mine.id, "Signed in. Send a message to continue."));
-        assert!(!says(&w, &mine.id, "Nothing was running; the CLI starts with the next message."));
+        assert_eq!(w.blocks(&mine.id).len(), 1);
     }
 
     /// A turn that stopped on a login goes again once the login is done: the

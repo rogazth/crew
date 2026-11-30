@@ -7,7 +7,7 @@ import type { TreeMention } from "../../lib/agentMentions";
 import type { CommandEntry } from "../../lib/protocol";
 import { refreshCommands } from "../../lib/slashCommands";
 import type { Session } from "../../lib/types";
-import { crewAction } from "../../lib/turnRuntime";
+import { reloadSession } from "../../lib/turnRuntime";
 import type { Upload } from "../../hooks/useUploads";
 import { usePanePlace } from "./panePlace";
 import { ConnectorsSegment } from "./Connectors";
@@ -73,6 +73,9 @@ const NO_AGENTS: readonly Session[] = [];
 const NO_TREES: readonly TreeMention[] = [];
 
 /** A control well in the chrome's dialect: hairline, radius 16, plus and model left, send right. */
+/** While the agent answers, reloading would take the process out from under it. */
+const RELOAD_LATER = { reload: "Available when the reply finishes" } as const;
+
 export function Composer({
   ref,
   session,
@@ -121,7 +124,7 @@ export function Composer({
 
   const movable = usePanePlace(session.id) !== null;
   const runAction = (name: string) => {
-    if (name === "restart" || name === "reload") void crewAction(session.id, name, confirm);
+    if (name === "reload") void reloadSession(session, confirm);
   };
   // Stopping is its own act: only the Stop button, never a key. How a message goes while a turn runs is the
   // provider's to decide and nobody's to read: sending is sending. ⌘↵ waits for the turn, for whoever knows it.
@@ -167,6 +170,8 @@ export function Composer({
         commands={entries}
         onSlash={readCommands}
         onAction={runAction}
+        unavailable={working ? RELOAD_LATER : undefined}
+        provider={session.provider}
         choice={onOptions && !escBack ? choiceOf(session) : undefined}
         onChoice={escBack ? undefined : onOptions}
         lockedChoice={escBack ? choiceOf(session) : undefined}

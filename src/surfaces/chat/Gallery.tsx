@@ -384,6 +384,120 @@ const EXAMPLES: Example[] = [
       },
     ],
   },
+
+  // The notices the cleanup took out or turned into something else, in a transcript around them.
+  {
+    group: "Cleanup",
+    title: "Taken out",
+    blocks: [
+      ask("cx1", "Audit the bundle, set up a standup and make a bot for the notes."),
+      { id: "cx1-a", role: "system", text: "Crew restarted mid-turn; the turn carries on.", at: at(2) },
+      { id: "cx1-b", role: "system", text: 'Agent "Audit bundle size" finished', at: at(2) },
+      { id: "cx1-c", role: "assistant", text: "The audit is in: streamdown and mermaid are 1.3 MB of the chat bundle.", at: at(2) },
+      { id: "cx1-d", role: "system", text: "Created bot Scribe (4f2a9c1e)", at: at(2) },
+      { id: "cx1-e", role: "system", text: "Description updated by itself", at: at(2) },
+      { id: "cx1-f", role: "system", text: "Routine · Standup set up by Conductor", at: at(2) },
+      { id: "cx1-g", role: "system", text: "Routine · Standup removed by you", at: at(2) },
+      { id: "cx1-h", role: "system", text: "opencode 1.4.2 is newer than 1.3.0, the last one Crew was tested with. Its API is still moving: if something misbehaves, that may be why.", at: at(2) },
+      { id: "cx1-i", role: "system", text: "opencode is moving its sessions to 2.x, once (sessions: 12 of 40).", at: at(2) },
+      { id: "cx1-j", role: "system", text: "Stopped", at: at(1) },
+      { id: "cx1-k", role: "assistant", text: "Scribe is set up and the standup is gone.", at: at(1) },
+    ],
+  },
+  {
+    group: "Cleanup",
+    title: "Started and stopped by another agent",
+    blocks: [
+      { id: "cy1-a", role: "system", text: "Created by Conductor", at: at(3) },
+      { id: "cy1-b", role: "assistant", text: "Looking at the harness first.", at: at(2) },
+      { id: "cy1-c", role: "system", text: "Stopped by Conductor. The session has exited; its transcript stays here.", at: at(1) },
+    ],
+  },
+  {
+    group: "Cleanup",
+    title: "Approvals another agent decided",
+    blocks: [
+      ask("cz1", "Clean the build."),
+      { id: "cz1-a", role: "approval", text: "rm -rf dist", at: at(2), approval: { requestId: 31, name: "Bash", input: { command: "rm -rf dist" }, decided: "allow" } },
+      { id: "cz1-b", role: "system", text: "Conductor allowed: rm -rf dist", at: at(2) },
+      { id: "cz1-c", role: "approval", text: "git push --force", at: at(2), approval: { requestId: 32, name: "Bash", input: { command: "git push --force" }, decided: "deny" } },
+      { id: "cz1-d", role: "system", text: "Conductor denied: git push --force", at: at(2) },
+      { id: "cz1-e", role: "approval", text: "rm -rf node_modules", at: at(1), approval: { requestId: 33, name: "Bash", input: { command: "rm -rf node_modules" } } },
+      { id: "cz1-f", role: "system", text: "Conductor asked the user: rm -rf node_modules. It frees 2 GB before the build.", at: at(1) },
+    ],
+  },
+  {
+    group: "Cleanup",
+    title: "Compaction",
+    blocks: [
+      ask("cw1", "Keep going."),
+      { id: "cw1-a", role: "system", text: "Compacted the conversation.", at: at(2) },
+    ],
+  },
+  // Every generic notice the transcript draws, one example each.
+  {
+    group: "Notices",
+    title: "Turn and session",
+    blocks: [
+      { id: "nt0-0", role: "system", text: "Stopped", at: at(2) },
+      { id: "nt0-1", role: "system", text: "Stopped by Conductor. The session has exited; its transcript stays here.", at: at(2) },
+      { id: "nt0-2", role: "system", text: "Crew restarted mid-turn; the turn carries on.", at: at(2) },
+      { id: "nt0-5", role: "system", text: "Signed in. Send a message to continue.", at: at(2) },
+    ],
+  },
+  {
+    group: "Notices",
+    title: "A bot's own changes",
+    blocks: [
+      { id: "nt1-0", role: "system", text: "New session: the cache went cold after 75 minutes idle, with 81k tokens to write again.", at: at(2) },
+      { id: "nt1-1", role: "system", text: "Description updated by itself", at: at(2) },
+      { id: "nt1-2", role: "system", text: "Rule added: \"Answer in Spanish\"", at: at(2) },
+      { id: "nt1-3", role: "system", text: "Rule removed: \"Answer in Spanish\"", at: at(2) },
+      { id: "nt1-4", role: "system", text: "Created by Conductor", at: at(2) },
+      { id: "nt1-5", role: "system", text: "Created bot Scribe (4f2a…)", at: at(2) },
+    ],
+  },
+  {
+    group: "Notices",
+    title: "Routines and approvals",
+    blocks: [
+      { id: "nt2-0", role: "system", text: "Routine · Standup", at: at(2) },
+      { id: "nt2-1", role: "system", text: "Routine · Standup set up by Conductor", at: at(2) },
+      { id: "nt2-2", role: "system", text: "Routine · Standup removed by you", at: at(2) },
+    ],
+  },
+  {
+    group: "Notices",
+    title: "Context and commands",
+    blocks: [
+      { id: "nt3-0", role: "system", text: "Context compacted", at: at(2) },
+      { id: "nt3-2", role: "system", text: "Agent \"Audit bundle size\" finished", at: at(2) },
+      { id: "nt3-5", role: "system", text: "Total cost: $0.12\nTotal duration (API): 41s", at: at(2) },
+      { id: "nt3-6", role: "system", text: "Fast mode is not available: the model does not support it. The turn ran at standard speed.", at: at(2) },
+    ],
+  },
+  {
+    group: "Notices",
+    title: "Provider specifics",
+    blocks: [
+      { id: "nt4-0", role: "system", text: "No goal is set.", at: at(2) },
+      { id: "nt4-1", role: "system", text: "MCP servers\n- notion\n- chrome-devtools", at: at(2) },
+      { id: "nt4-2", role: "system", text: "Rolled back the last 2 turns", at: at(2) },
+      { id: "nt4-3", role: "system", text: "Cursor could not load this session's conversation (not found): it starts a new one.", at: at(2) },
+      { id: "nt4-4", role: "system", text: "Cursor now runs over ACP: this session starts a new conversation.", at: at(2) },
+      { id: "nt4-5", role: "system", text: "Grok stopped: the reply hit the model's output limit.", at: at(2) },
+      { id: "nt4-6", role: "system", text: "opencode 1.4.2 is newer than 1.3.0, the last one Crew was tested with. Its API is still moving: if something misbehaves, that may be why.", at: at(2) },
+    ],
+  },
+  {
+    group: "Notices",
+    title: "Errors",
+    blocks: [
+      { id: "nt5-0", role: "system", text: "Interrupted", at: at(2) },
+      { id: "nt5-1", role: "system", text: "Turn failed", at: at(2) },
+      { id: "nt5-2", role: "system", text: "Grok is rate limited.", at: at(2) },
+    ],
+  },
 ];
 
 /**

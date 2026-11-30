@@ -2,9 +2,11 @@ import * as api from "./api";
 import { access } from "./browser/access";
 import { client } from "./client";
 import { type Answers, type ApprovalDecision, type AttachedFile, type HarnessEvent } from "./blocks";
-import { restartPrompt, type Prompt } from "./confirm";
+import { reloadPrompt, type Prompt } from "./confirm";
 import { announceSession, type NotificationSource } from "./notifications";
+import { showToast } from "./toasts";
 import * as transcript from "./transcript";
+import { providerName } from "./usageData";
 import type { Session, SessionStatus } from "./types";
 import type { SessionStatusEvent, TranscriptApply, TurnStart, UserAsked } from "./protocol";
 
@@ -183,25 +185,36 @@ export async function pass(
 export type Ask = (confirm: Prompt & { onConfirm: () => Promise<void> }) => void;
 
 /**
- * `/reload` and `/restart`: what the daemon refuses (a turn still running, a
- * build that does not route them yet) is a note in the chat, and what it did
- * is a note the daemon writes. A restart while the session's background work
- * runs asks first, naming it, since that stops with the CLI; without `ask`
- * the daemon's refusal says so instead.
+ * `/reload` (which `/restart` names too): the session's CLI is let go, and the
+ * next message starts it again on the same conversation, reading its skills,
+ * settings and servers afresh. It leaves nothing in the transcript, since the
+ * conversation goes on as it was: a toast says it was done, and what the
+ * daemon refuses (a turn still running) is a note in the chat. While the
+ * session's background work runs it asks first, naming it, since that stops
+ * with the CLI; without `ask` the daemon's refusal says so instead.
  */
-export async function crewAction(id: string, action: "reload" | "restart", ask?: Ask): Promise<void> {
+export async function reloadSession(session: Pick<Session, "id" | "provider" | "workspaceId">, ask?: Ask): Promise<void> {
+  const { id } = session;
+  const reload = async (force: boolean) => {
+    await api.sessionRestart(id, force);
+    // opencode's sessions share one server, which reads everything again at once; another CLI waits for the next message.
+    const now = session.provider === "opencode";
+    showToast({
+      title: now ? `${providerName(session.provider)} reloaded` : `${providerName(session.provider)} reloads with your next message`,
+      body: now ? "It read its skills and settings again." : "It reads its skills and settings again.",
+      source: "done",
+      target: { workspaceId: session.workspaceId, sessionId: id },
+      key: `reload:${id}`,
+    });
+  };
   try {
-    if (action === "reload") {
-      await api.commandsReload(id);
-      return;
-    }
     const running = ask ? (await api.backgroundList(id)).commands.filter((command) => command.state === "running") : [];
     if (ask && running.length > 0) {
       const names = running.map((command) => command.description?.trim() || command.command);
-      ask({ ...restartPrompt(names), onConfirm: () => api.sessionRestart(id, true) });
+      ask({ ...reloadPrompt(names), onConfirm: () => reload(true) });
       return;
     }
-    await api.sessionRestart(id);
+    await reload(false);
   } catch (error) {
     transcript.apply(id, { type: "session.error", message: error instanceof Error ? error.message : String(error) });
   }

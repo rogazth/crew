@@ -19,6 +19,8 @@ import { Beat } from "./Beat";
 import { useChatActions, useChatSession, type ChatSession } from "./context";
 import { CopyButton } from "./CopyButton";
 import { clock } from "../../lib/time";
+import { NoteBeat } from "./Orchestration";
+import { noteBeatOf } from "../../lib/orchestrationEvents";
 
 /** streamdown and its parsers are half a megabyte; the window opens without them. */
 const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markdown })));
@@ -171,9 +173,12 @@ export const SharedFiles = memo(function SharedFiles({ block }: { block: Block }
 /** Something the session itself said: a quiet line with a mark, not a message. */
 export const Note = memo(function Note({ block }: { block: Block }) {
   return (
+    // The step's slot, so a note lines up with every other one-line row.
     <p className="flex items-start gap-2 text-[13px] leading-[19px] text-text-muted">
-      <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-icon" />
-      {block.text}
+      <span className="crew-node">
+        <InfoIcon className="size-3.5 text-icon" />
+      </span>
+      <span className="min-w-0">{block.text}</span>
     </p>
   );
 });
@@ -262,7 +267,9 @@ export const AuthNote = memo(function AuthNote({ block, session }: { block: Bloc
 export function SystemLine({ block, signedIn = false }: { block: Block; signedIn?: boolean }) {
   const session = useChatSession();
   if (session && isAuthFailure(block.text)) return signedIn ? null : <AuthNote block={block} session={session} />;
-  return <Note block={block} />;
+  // A note about what another agent did to this one reads as that step.
+  const beat = noteBeatOf(block.text);
+  return beat ? <NoteBeat beat={beat} /> : <Note block={block} />;
 }
 
 /** A day turning over: a hairline with the day on it, as chat apps mark one. The time of each message waits on its hover. */

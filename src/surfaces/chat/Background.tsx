@@ -38,20 +38,16 @@ export const BackgroundMarker = memo(function BackgroundMarker({ block }: { bloc
       type="button"
       onClick={() => open(command.id)}
       title="Open its output"
-      className="group flex min-h-[26px] w-full items-center gap-2 py-0.5 text-left text-[13px] leading-[18px]"
+      className="group flex min-h-6 w-fit max-w-[75%] items-center gap-2 text-left text-[13px] leading-[18px]"
     >
       <span className="crew-node">
         <KindIcon kind={command.kind} className="size-3.5" />
       </span>
-      <span className="shrink-0 text-text-muted transition-colors group-hover:text-text">
-        {command.kind === "subagent" ? "Sent a subagent to the background" : "Sent to the background"}
-      </span>
+      {/* The verb is what the agent did; how it stands is the right panel's. No dot, no rule, no clock. */}
+      <span className="shrink-0 text-text-muted transition-colors group-hover:text-text">Started</span>
       <span className="flex h-5 min-w-0 items-center gap-1.5 rounded-md bg-card px-1.5 font-mono text-[11.5px] text-text-muted transition-colors group-hover:text-text">
-        <CommandDot command={command} />
         <span className="truncate">{command.command}</span>
       </span>
-      <span className="h-px min-w-4 flex-1 bg-hairline" />
-      <span className="shrink-0 text-[11px] text-placeholder tabular-nums">{clock(command.startedAt)}</span>
     </button>
   );
 });
@@ -109,7 +105,8 @@ export function ShellOutput({ sessionId, command, live }: { sessionId: string; c
     >
       <div className="mx-auto w-full max-w-chat px-6 pt-4 pb-10">
         <p className="mb-2 px-1 text-[12px] text-text-muted">
-          Started {clock(command.startedAt)} · {following ? 'following its output' : 'its last output'}
+          {/* An ended command's output is just its output. */}
+          Started {clock(command.startedAt)}{following ? ' · following its output' : ''}
           {output?.truncated ? ' · only the end' : ''}
         </p>
         {error && <p className="mb-2 px-1 text-[12px] text-danger">{error}</p>}

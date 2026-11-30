@@ -65,6 +65,15 @@ impl CommandsHost {
         self.age(provider, cwd).is_some_and(|at| now - at <= MAX_AGE_MS)
     }
 
+    /// Takes a folder's catalog as old, so the next list reads it again; it
+    /// is still answered meanwhile.
+    pub fn expire(&self, provider: &str, cwd: &str) {
+        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(reported) = map.get_mut(&(provider.to_string(), cwd.to_string())) {
+            reported.at = reported.at.min(1);
+        }
+    }
+
     /// Whether any catalog is held, however old.
     pub fn holds(&self, provider: &str, cwd: &str) -> bool {
         self.age(provider, cwd).is_some()
@@ -120,33 +129,105 @@ impl CommandsHost {
         }
     }
 
-    /// The catalog as a window shows it: the provider's entries, each a
-    /// command or a skill, after Crew's `actions`. An entry that shares a name
-    /// with an action is dropped, so `/model` is one thing: Crew changes the
-    /// model, and the CLI's own never sees it. So is the CLI's `/fast` where
-    /// Crew lists none: Claude's cannot work under Crew ("not available in
-    /// the Agent SDK"), and an account without fast mode has nothing to switch.
+    /// The catalog as a window shows it: Crew's `actions`, then the
+    /// provider's entries, each a command or a skill and placed by
+    /// [`curate`]. An entry that shares a name with an action is dropped, so
+    /// `/model` is one thing: Crew changes the model, and the CLI's own never
+    /// sees it. So is the CLI's `/fast` where Crew lists none: Claude's cannot
+    /// work under Crew ("not available in the Agent SDK"), and an account
+    /// without fast mode has nothing to switch.
     pub fn catalog(&self, provider: &str, cwd: &str, actions: Vec<CommandEntry>, now: i64) -> CommandCatalog {
         let reported = {
             let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             map.get(&(provider.to_string(), cwd.to_string())).cloned().unwrap_or_default()
         };
-        let named: HashSet<&str> = actions.iter().map(|action| action.name.as_str()).chain(["fast"]).collect();
+        let named: HashSet<&str> = actions
+            .iter()
+            .flat_map(|action| std::iter::once(action.name.as_str()).chain(action.aliases.iter().flatten().map(String::as_str)))
+            .chain(["fast"])
+            .collect();
+        let mut provided: Vec<CommandEntry> = reported
+            .entries
+            .iter()
+            .filter(|entry| !named.contains(entry.name.as_str()))
+            .map(|entry| {
+                let is_skill = reported.skills.contains(&entry.name)
+                    || entry.aliases.iter().flatten().any(|alias| reported.skills.contains(alias));
+                curate(provider, CommandEntry { kind: if is_skill { "skill" } else { "command" }.into(), ..entry.clone() })
+            })
+            .collect();
+        // The provider's commands the menu keeps, then the user's own, then
+        // what waits behind the closed row, then what is never listed; in the
+        // order the provider gave within each.
+        provided.sort_by_key(|entry| match entry.place.as_deref() {
+            None if entry.kind == "command" && keeps(provider, &entry.name) => 0,
+            None => 1,
+            Some("more") => 2,
+            _ => 3,
+        });
         let mut entries = actions.clone();
-        entries.extend(reported.entries.iter().filter(|entry| !named.contains(entry.name.as_str())).map(|entry| {
-            let is_skill = reported.skills.contains(&entry.name)
-                || entry.aliases.iter().flatten().any(|alias| reported.skills.contains(alias));
-            CommandEntry { kind: if is_skill { "skill" } else { "command" }.into(), ..entry.clone() }
-        }));
+        entries.extend(provided);
         // A catalog nothing was read for says when it was asked, not zero: the
         // reader tells a stale menu by this time.
         CommandCatalog { entries, at: if reported.at == 0 { now } else { reported.at } }
     }
 }
 
+/// What every provider that can compact says for it, so the one command
+/// reads the same wherever it is offered.
+pub const COMPACT_DESCRIPTION: &str = "Summarize the conversation to free up context";
+
+/// What `compact` says it takes, wherever the provider says it takes
+/// something: its own hint is a sentence, too long for the menu's row.
+const COMPACT_HINT: &str = "[instructions]";
+
+/// Whether the menu lists the provider's command of that name.
+fn keeps(provider: &str, name: &str) -> bool {
+    name == "compact" || listed_commands(provider).contains(&name)
+}
+
+/// The provider's own commands the menu lists, besides `compact`. A list of
+/// what is kept rather than of what is not, because a CLI adds commands with
+/// each release, and most of them are its terminal's (a prompt colour, a
+/// heap dump), its account's, or what Crew does with its own controls.
+fn listed_commands(provider: &str) -> &'static [&'static str] {
+    match provider {
+        "claude" => &["goal"],
+        "codex" => &["review", "goal"],
+        _ => &[],
+    }
+}
+
+/// Where the menu shows one of the provider's entries:
+/// - `compact` is listed, with the one description.
+/// - A command is listed when [`listed_commands`] keeps it, or when the
+///   reader already placed it (Claude says which commands are the user's own:
+///   see [`claude_entries`]); any other is hidden, and runs if typed in full.
+/// - A skill keeps where its reader placed it, except one that came with the
+///   CLI, which waits behind the closed row rather than being hidden.
+fn curate(provider: &str, entry: CommandEntry) -> CommandEntry {
+    if entry.kind == "skill" {
+        let place = match entry.place.as_deref() {
+            Some("hidden") => Some("more".to_string()),
+            _ => entry.place.clone(),
+        };
+        return CommandEntry { place, ..entry };
+    }
+    if entry.name == "compact" {
+        let argument_hint = entry.argument_hint.as_ref().map(|_| COMPACT_HINT.to_string());
+        return CommandEntry { description: COMPACT_DESCRIPTION.into(), argument_hint, place: None, ..entry };
+    }
+    if listed_commands(provider).contains(&entry.name.as_str()) {
+        return CommandEntry { place: None, ..entry };
+    }
+    let placed = provider == "claude" && entry.place.as_deref() != Some("hidden");
+    CommandEntry { place: if placed { entry.place.clone() } else { Some("hidden".into()) }, ..entry }
+}
+
 /// Crew's own actions, the same for every provider. `fast` is whether the
 /// provider and account offer a fast mode at all: an action that would have
-/// nothing to switch is not listed.
+/// nothing to switch is not listed. `reload` answers to `/restart` too, the
+/// name the CLIs and Crew's older menu gave it.
 pub fn crew_actions(fast: bool) -> Vec<CommandEntry> {
     let action = |name: &str, description: &str| CommandEntry {
         name: name.into(),
@@ -155,6 +236,7 @@ pub fn crew_actions(fast: bool) -> Vec<CommandEntry> {
         aliases: None,
         kind: "crew".into(),
         path: None,
+        place: None,
     };
     let mut actions = vec![
         action("model", "Change the model"),
@@ -164,15 +246,30 @@ pub fn crew_actions(fast: bool) -> Vec<CommandEntry> {
     if fast {
         actions.push(action("fast", "Turn fast mode on or off"));
     }
-    actions.push(action("restart", "Restart its CLI; the conversation is kept"));
-    actions.push(action("reload", "Read its commands, skills and servers again"));
+    actions.push(CommandEntry {
+        aliases: Some(vec!["restart".into()]),
+        ..action("reload", "Reload its skills, settings and MCP servers")
+    });
     actions
+}
+
+/// What a bot's menu offers: Crew's actions but `reload`. A bot starts a new
+/// conversation by itself when its context goes cold or fills, so it has
+/// nothing to reload or compact by hand.
+pub fn bot_actions(fast: bool) -> Vec<CommandEntry> {
+    crew_actions(fast).into_iter().filter(|action| action.name != "reload").collect()
 }
 
 /// The entries of a Claude `commands` array: the `initialize` answer's, the
 /// `commands_changed` push's, and each item of `reload_skills`' `skills` have
 /// the same shape. Names Claude keeps for its own plumbing (`__remote-workflow`)
 /// are left out, and a hint or alias list that says nothing is absent.
+///
+/// Each is placed by where it came from, which Claude says: `builtin` for
+/// what ships with the CLI (hidden, unless the catalog keeps it), a closing
+/// `(user)` or `(project)` for the user's own (listed, the mark taken off),
+/// and anything else, a plugin's or one synced from claude.ai, behind the
+/// closed row.
 pub fn claude_entries(list: &Value) -> Vec<CommandEntry> {
     let Some(list) = list.as_array() else { return Vec::new() };
     list.iter()
@@ -187,13 +284,24 @@ pub fn claude_entries(list: &Value) -> Vec<CommandEntry> {
                 .and_then(Value::as_array)
                 .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
+            let description = text("description").unwrap_or_default();
+            let own = ["(user)", "(project)"].iter().find_map(|mark| description.strip_suffix(mark));
+            let builtin = item.get("builtin").and_then(Value::as_bool) == Some(true);
+            let place = if builtin {
+                Some("hidden")
+            } else if own.is_some() {
+                None
+            } else {
+                Some("more")
+            };
             Some(CommandEntry {
                 name: name.to_string(),
-                description: text("description").unwrap_or_default().to_string(),
+                description: own.map_or(description, str::trim_end).to_string(),
                 argument_hint: text("argumentHint").map(str::to_string),
                 aliases: Some(aliases).filter(|aliases| !aliases.is_empty()),
                 kind: "command".into(),
                 path: None,
+                place: place.map(str::to_string),
             })
         })
         .collect()
@@ -235,6 +343,7 @@ mod tests {
             aliases: None,
             kind: kind.into(),
             path: None,
+            place: None,
         }
     }
 
@@ -299,11 +408,99 @@ mod tests {
                 ("effort", "crew"),
                 ("access", "crew"),
                 ("fast", "crew"),
-                ("restart", "crew"),
                 ("reload", "crew"),
                 ("compact", "command"),
             ]
         );
+    }
+
+    /// `/reload` is the one action that reads everything again, and answers
+    /// to `/restart` too; a bot has neither, nor any of the provider's.
+    #[test]
+    fn reload_answers_to_restart_and_a_bot_has_no_reload() {
+        let reload = crew_actions(false).into_iter().find(|action| action.name == "reload").expect("reload");
+        assert_eq!(reload.aliases, Some(vec!["restart".to_string()]));
+        assert!(!crew_actions(false).iter().any(|action| action.name == "restart"));
+        let names: Vec<_> = bot_actions(true).into_iter().map(|action| action.name).collect();
+        assert_eq!(names, ["model", "effort", "access", "fast"]);
+
+        let host = CommandsHost::default();
+        host.learn("claude", "/repo", Some(vec![entry("restart", "command")]), None, 1);
+        assert!(!host.catalog("claude", "/repo", crew_actions(false), 2).entries.iter().any(|entry| entry.kind == "command"));
+    }
+
+    /// Claude says where each entry came from, and the menu places it by
+    /// that: the user's own are listed without their mark, what ships with
+    /// the CLI is hidden but `goal` and `compact`, its skills wait behind the
+    /// closed row, and so does a plugin's or a synced skill.
+    #[test]
+    fn claudes_entries_are_placed_by_where_they_came_from() {
+        let list = json!([
+            {"name": "cold-run", "description": "Walk a flow. (user)", "argumentHint": ""},
+            {"name": "prototype", "description": "Build a prototype. (project)", "argumentHint": ""},
+            {"name": "figma:figma-use", "description": "(figma) Use Figma.", "argumentHint": "", "aliases": ["figma-use"]},
+            {"name": "pdf", "description": "Read PDFs. (claude.ai sync)", "argumentHint": ""},
+            {"name": "loop", "description": "Run on an interval", "argumentHint": "", "builtin": true},
+            {"name": "compact", "description": "Free up context", "argumentHint": "<instructions>", "builtin": true},
+            {"name": "goal", "description": "Set a goal", "argumentHint": "", "builtin": true},
+            {"name": "usage", "description": "Show usage", "argumentHint": "", "aliases": ["cost"], "builtin": true},
+            {"name": "heapdump", "description": "Dump the heap", "argumentHint": "", "builtin": true}
+        ]);
+        let host = CommandsHost::default();
+        let skills = HashSet::from(["prototype".to_string(), "figma-use".to_string(), "pdf".to_string(), "loop".to_string()]);
+        host.learn("claude", "/repo", Some(claude_entries(&list)), Some(skills), 1);
+        let catalog = host.catalog("claude", "/repo", Vec::new(), 2);
+        let placed: Vec<_> = catalog.entries.iter().map(|entry| (entry.name.as_str(), entry.place.as_deref())).collect();
+        assert_eq!(
+            placed,
+            [
+                ("compact", None),
+                ("goal", None),
+                ("cold-run", None),
+                ("prototype", None),
+                ("figma:figma-use", Some("more")),
+                ("pdf", Some("more")),
+                ("loop", Some("more")),
+                ("usage", Some("hidden")),
+                ("heapdump", Some("hidden")),
+            ]
+        );
+        let get = |name: &str| catalog.entries.iter().find(|entry| entry.name == name).expect(name);
+        assert_eq!(get("cold-run").description, "Walk a flow.");
+        assert_eq!(get("prototype").description, "Build a prototype.");
+        assert_eq!(get("compact").description, COMPACT_DESCRIPTION);
+        assert_eq!(get("compact").argument_hint.as_deref(), Some(COMPACT_HINT));
+    }
+
+    /// Past Claude, a provider's commands are hidden but those the catalog
+    /// keeps, and its skills are listed as their reader placed them.
+    #[test]
+    fn other_providers_keep_only_the_commands_the_catalog_lists() {
+        let host = CommandsHost::default();
+        let codex = crate::command_sources::codex_commands();
+        host.learn("codex", "/repo", Some(codex), None, 1);
+        let placed: Vec<_> =
+            host.catalog("codex", "/repo", Vec::new(), 2).entries.into_iter().map(|entry| (entry.name, entry.place)).collect();
+        assert_eq!(
+            placed,
+            [
+                ("compact".to_string(), None),
+                ("review".to_string(), None),
+                ("goal".to_string(), None),
+                ("mcp".to_string(), Some("hidden".to_string())),
+            ]
+        );
+
+        host.learn(
+            "cursor",
+            "/repo",
+            Some(vec![entry("summarize", "command"), entry("search", "command")]),
+            Some(HashSet::from(["search".to_string()])),
+            1,
+        );
+        let cursor = host.catalog("cursor", "/repo", Vec::new(), 2).entries;
+        assert_eq!((cursor[0].kind.as_str(), cursor[0].place.as_deref()), ("skill", None));
+        assert_eq!((cursor[1].name.as_str(), cursor[1].place.as_deref()), ("summarize", Some("hidden")));
     }
 
     /// Where there is no fast mode, there is no `/fast`.
