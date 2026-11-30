@@ -13,12 +13,12 @@ import {
   RotateCwIcon,
   ScaleIcon,
   TriangleAlertIcon,
-  XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { CrewGlyph } from "../../chrome/CrewGlyph";
-import { Button, IconButton, Overlay } from "../../chrome/kit";
+import { DialogHeader } from "../../chrome/DialogParts";
+import { Button, Overlay } from "../../chrome/kit";
 import { useAppInfo, useReleases, useUpdateActions, useUpdateState } from "../../hooks/useUpdate";
 import { useNow } from "../../hooks/useNow";
 import type { AppInfo } from "../../lib/appInfo";
@@ -453,10 +453,7 @@ const CREDITS: { what: string; who: string; license: string; href: string }[] = 
 function Credits({ onClose }: { onClose: () => void }) {
   return (
     <Overlay onClose={onClose} label="Acknowledgements" width="w-[380px]">
-      <div className="flex items-center gap-2 px-4 pt-3.5 pb-2">
-        <h2 className="flex-1 text-[14px] font-semibold">Acknowledgements</h2>
-        <IconButton icon={XIcon} label="Close" className="size-7" onClick={onClose} />
-      </div>
+      <DialogHeader mark={null} title="Acknowledgements" onClose={onClose} />
       <ul className="mx-2 mb-2 flex flex-col">
         {CREDITS.map((credit) => (
           <li key={credit.what}>

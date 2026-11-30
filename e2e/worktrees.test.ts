@@ -9,7 +9,7 @@ import type { Session } from "../src/lib/types.ts";
 import {
   gitWorktrees as listWorktrees,
   launchCrew,
-  WORKTREE_MOD,
+  openNewWorktree,
   returnToWindow,
   sessions,
   startChat,
@@ -38,8 +38,8 @@ test("W1: a worktree is made, worked in, dirtied and removed", async () => {
   const repo = workspace.path;
   const tree = path.join(crew.worktrees, "app/feat-login");
 
-  // ⌃⌘N: the branch typed over whatever the dialog offers, ↵ makes it.
-  await page.keyboard.press(`${WORKTREE_MOD}+n`);
+  // New worktree: the branch typed over whatever the dialog offers, ↵ makes it.
+  await openNewWorktree(crew);
   const branch = page.getByRole("textbox", { name: "Branch" });
   await branch.waitFor();
   await branch.fill("feat/login");

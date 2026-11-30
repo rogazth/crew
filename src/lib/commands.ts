@@ -59,7 +59,7 @@ export const COMMANDS = {
   // Making things. ⌘T's blank tab makes every kind of tab, so these stay in ⌘K, unbound until someone binds them.
   "new-bot": { label: "New bot" },
   "new-session": { label: "New session" },
-  "new-worktree": { label: "New worktree", keys: { key: "N", ctrl: true, meta: true } },
+  "new-worktree": { label: "New worktree" },
   "new-browser-tab": { label: "New browser tab" },
   "new-incognito-tab": { label: "New incognito tab" },
 

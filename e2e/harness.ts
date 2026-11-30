@@ -50,9 +50,6 @@ export type Modifier = "Shift" | "Control" | "Alt" | "Meta";
 /** The app's command modifier, as Playwright spells it: ⌘ on macOS, Ctrl elsewhere. */
 export const MOD: Modifier = process.platform === "darwin" ? "Meta" : "Control";
 
-/** The worktree chord (⌃⌘N) holds both keys on every platform. */
-export const WORKTREE_MOD = "Control+Meta";
-
 export type Repo = { name: string; files?: Record<string, string> };
 
 export type LaunchOptions = {
@@ -801,10 +798,19 @@ export async function openPalette(crew: Crew, tab: "Chats" | "Files" | "Workspac
   await palette.getByRole("tab", { name: tab, exact: true }).click();
 }
 
-/** ⌃⌘N, the branch typed over the dialog's "feat/", ↵: the dialog closes once the worktree exists. */
+/** New worktree from ⌘K's Commands, the only way in: it has no chord. */
+export async function openNewWorktree(crew: Crew): Promise<void> {
+  await openPalette(crew, "Commands");
+  const palette = crew.window.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("textbox", { name: "Search" }).fill("New worktree");
+  await palette.getByRole("button", { name: /^New worktree/ }).first().click();
+  await palette.waitFor({ state: "detached" });
+}
+
+/** New worktree, the branch typed over the dialog's "feat/", ↵: the dialog closes once the worktree exists. */
 export async function newWorktree(crew: Crew, branch: string): Promise<void> {
   const page = crew.window;
-  await pressChord(crew, `${WORKTREE_MOD}+n`);
+  await openNewWorktree(crew);
   const input = page.getByRole("textbox", { name: "Branch" });
   await input.waitFor();
   await input.fill(branch);

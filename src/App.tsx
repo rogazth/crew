@@ -743,7 +743,6 @@ export function App() {
       {dialog === "new-worktree" && active && (
         <NewWorktreeDialog
           workspace={active}
-          from={worktrees.list.find((tree) => tree.main)}
           onClose={() => setDialog(null)}
           onCreate={async (branch, withBot) => {
             const tree = await worktrees.create(branch);

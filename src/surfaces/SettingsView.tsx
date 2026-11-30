@@ -65,7 +65,7 @@ function Page({ section, workspaces, onOpenTerminal, onOpenSignIn, session }: Pr
         </Framed>
       );
     case "environments":
-      return <EnvironmentsPage workspaces={workspaces} onOpenTerminal={onOpenTerminal} />;
+      return <EnvironmentsPage workspaces={workspaces} />;
     case "providers":
       return <ProvidersPage workspaces={workspaces} onOpenTerminal={onOpenTerminal} />;
     case "about":

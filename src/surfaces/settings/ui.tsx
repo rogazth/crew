@@ -3,7 +3,8 @@
 // lands the nav's search on a single row.
 import { CheckIcon, CircleAlertIcon, CircleCheckIcon, CopyIcon, InfoIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Alert, Button, Card, IconButton, PageFrame, Toggle } from "../../chrome/kit";
+import { ConfirmDialog as AppConfirmDialog } from "../../chrome/ConfirmDialog";
+import { Card, IconButton, PageFrame, Toggle } from "../../chrome/kit";
 
 /** The raised level: a hairline and a soft drop, the chat cards' recipe. */
 export const RAISED =
@@ -348,8 +349,8 @@ export function Toasts() {
   const { icon: Glyph, ink } = TOAST_GLYPHS[front.tone];
   const behind = items.slice(0, -1);
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-4 z-[90] flex justify-center">
-      <div className="relative">
+    <div className="pointer-events-none absolute inset-x-0 top-4 z-[90] flex justify-center px-4">
+      <div className="relative max-w-[32rem] min-w-0">
         {behind.map((item, index) => {
           const depth = behind.length - index;
           return (
@@ -363,10 +364,11 @@ export function Toasts() {
         })}
         <div
           key={front.id}
-          className="relative flex h-10 items-center gap-2.5 rounded-xl bg-surface px-3.5 shadow-float motion-safe:animate-[settings-toast_180ms_var(--ease-out,ease-out)]"
+          className="relative flex min-h-10 items-center gap-2.5 rounded-xl bg-surface px-3.5 py-2 shadow-float motion-safe:animate-[settings-toast_180ms_var(--ease-out,ease-out)]"
         >
           <Glyph className={`size-4 shrink-0 ${ink}`} aria-hidden />
-          <span>{front.text}</span>
+          {/* Two lines at most: a toast says what happened, the detail belongs in the logs. */}
+          <span className="line-clamp-2 min-w-0 break-words">{front.text}</span>
         </div>
       </div>
       <style>{`@keyframes settings-toast { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }`}</style>
@@ -376,27 +378,11 @@ export function Toasts() {
 
 /* ── Confirm ────────────────────────────────────────────────────────── */
 
-export type ConfirmAsk = { title: string; description: string; action: string; onConfirm: () => void };
+export type ConfirmAsk = { title: string; description: string; action: string; tone?: "danger" | "primary"; onConfirm: () => void };
 
+/** Settings' confirmations, in the app's one confirmation dialog. */
 export function ConfirmDialog({ ask, onClose }: { ask: ConfirmAsk | null; onClose: () => void }) {
-  return (
-    <Alert open={ask !== null} onDismiss={onClose} title={ask?.title ?? ""} description={ask?.description}>
-      <div className="flex justify-end gap-2 px-4 pb-4">
-        <Button variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button
-          variant="danger"
-          onClick={() => {
-            ask?.onConfirm();
-            onClose();
-          }}
-        >
-          {ask?.action}
-        </Button>
-      </div>
-    </Alert>
-  );
+  return <AppConfirmDialog confirm={ask} onAsk={onClose} onClose={onClose} />;
 }
 
 /* ── Jump: the nav's search lands on one row ────────────────────────── */

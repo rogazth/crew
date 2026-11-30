@@ -156,6 +156,20 @@ export function RowAction({ label, onClick }: { label: string; onClick: () => vo
   );
 }
 
+/** A directory row's Install: a soft pill that installs without opening the row it sits on. */
+export function InstallButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(event) => (event.stopPropagation(), onClick())}
+      onKeyDown={(event) => event.stopPropagation()}
+      className="flex h-7 shrink-0 items-center rounded-full bg-card px-3 text-[12.5px] font-medium outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/50"
+    >
+      Install
+    </button>
+  );
+}
+
 /** A row whose name flips its switch too. */
 export function SwitchRow({
   label,

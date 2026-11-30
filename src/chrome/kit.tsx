@@ -599,7 +599,7 @@ export function IconButton({
 /**
  * A question the app waits on, centred in the palette's frame. Focus stays in it
  * and goes back where it was after; Escape calls `onDismiss`, a press outside does nothing.
- * `error` is what went wrong answering it, under the description. `children` is its Footer.
+ * `error` is what went wrong answering it, under the description. `children` ends in its AlertActions.
  */
 export function Alert({
   open,
@@ -630,20 +630,26 @@ export function Alert({
           onKeyDown={onKeyDown}
           className={`fixed top-1/2 left-1/2 z-50 flex w-[400px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden outline-none transition-[opacity,transform] duration-180 ease-(--ease-out) data-starting-style:opacity-0 data-starting-style:[transform:translateY(4px)_scale(0.995)] data-ending-style:opacity-0 data-ending-style:[transform:translateY(2px)] data-ending-style:duration-140 motion-reduce:transition-none ${SURFACE}`}
         >
-          <div className="flex flex-col gap-1.5 p-4">
-            <AlertDialog.Title className="text-[14px] font-semibold">{title}</AlertDialog.Title>
+          {/* The description hangs right under the title, as in a sheet's header. */}
+          <div className="flex flex-col gap-0.5 p-4">
+            <AlertDialog.Title className="text-[14px] leading-5 font-semibold">{title}</AlertDialog.Title>
             {description && (
               <AlertDialog.Description render={<div />} className="break-words text-text-muted">
                 {description}
               </AlertDialog.Description>
             )}
-            {error && <div data-error className="text-[12px] break-words text-danger">{error}</div>}
+            {error && <div data-error className="mt-1 text-[12px] break-words text-danger">{error}</div>}
           </div>
           {children}
         </AlertDialog.Popup>
       </AlertDialog.Portal>
     </AlertDialog.Root>
   );
+}
+
+/** An Alert's answers, right-aligned under its text: no rule over them, they answer the question rather than sit in a bar. */
+export function AlertActions({ children }: { children: ReactNode }) {
+  return <div className="flex justify-end gap-2 px-4 pt-1 pb-3.5">{children}</div>;
 }
 
 /** A quiet label that shows after a beat over `render`, which becomes the trigger. */

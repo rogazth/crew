@@ -9,6 +9,7 @@ import { Button, Tooltip } from '../../../chrome/kit';
 import { openLink } from '../../../lib/external';
 import type { BuiltinConnector } from '../../../lib/protocol';
 import type { Brand } from './brand';
+import { InstallButton } from './bits';
 import { Dialog, DialogFooter, DialogGroup, DialogHeader, DialogRow } from './dialog';
 import { openConnector, ui } from './lib';
 import { ServiceMark } from './mark';
@@ -94,14 +95,7 @@ function BuiltinRow({ builtin, installed }: { builtin: BuiltinConnector; install
           Not set up
         </Tooltip>
       ) : (
-        <button
-          type="button"
-          onClick={(event) => (event.stopPropagation(), install(builtin))}
-          onKeyDown={(event) => event.stopPropagation()}
-          className="flex h-7 shrink-0 items-center rounded-full bg-card px-3 text-[12.5px] font-medium outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/50"
-        >
-          Install
-        </button>
+        <InstallButton onClick={() => install(builtin)} />
       )}
     </div>
   );

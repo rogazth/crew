@@ -17,6 +17,7 @@ import { SettingsPage } from '../ui';
 import { Dialog, DialogFooter, DialogGroup, DialogHeader, DialogRow } from './dialog';
 import { hostOf, openConnector, ui, useEscape, useUi } from './lib';
 import { brandOfServer } from './brand';
+import { InstallButton } from './bits';
 import { ServiceMark } from './mark';
 import { useRegistry } from './registry';
 import { refusalDocsOf, refusalOf, useIntegrations } from './store';
@@ -165,14 +166,7 @@ function DirectoryRow({
           Installed
         </span>
       ) : (
-        <button
-          type="button"
-          onClick={(event) => (event.stopPropagation(), installFromRow(server))}
-          onKeyDown={(event) => event.stopPropagation()}
-          className="flex h-7 shrink-0 items-center rounded-full bg-card px-3 text-[12.5px] font-medium outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/50"
-        >
-          Install
-        </button>
+        <InstallButton onClick={() => installFromRow(server)} />
 
       )}
     </div>

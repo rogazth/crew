@@ -11,8 +11,8 @@ import {
   XIcon,
   type LucideIcon as Icon,
 } from "lucide-react";
-import { useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Button, Field, TextInput } from "../../chrome/kit";
+import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Button, Field, Switch, TextInput } from "../../chrome/kit";
 import { usePagePrompts } from "../../hooks/useBrowserSignals";
 import { changeSitePermissions } from "../../hooks/useSitePermissions";
 import type { PagePrompt as Prompt, PromptAnswer } from "../../lib/browser/bridge";
@@ -99,7 +99,7 @@ function PagePrompt({ prompt, waiting, onAnswer }: Props) {
         <Glyph prompt={prompt} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className="font-medium break-words">{title(prompt)}</p>
-          {waiting > 0 && <p className="text-[11px] text-text-muted">{waiting} more waiting</p>}
+          {waiting > 0 && <p className="text-[12px] text-text-muted">{waiting} more waiting</p>}
         </div>
         <button
           type="button"
@@ -170,40 +170,46 @@ function Actions({ children }: { children: ReactNode }) {
   return <div className="flex items-center justify-end gap-2">{children}</div>;
 }
 
+/** What the site asks for, and an answer; a device it uses while open can be let in just this time. */
+function PermissionBody({ prompt, onAnswer }: { prompt: Extract<Prompt, { kind: "permission" }>; onAnswer: (answer: PromptAnswer) => void }) {
+  // Letting a site in for one visit only makes sense for a device it uses while it is open.
+  const once = prompt.permissions.every((kind) => kind === "camera" || kind === "microphone");
+  const [onlyNow, setOnlyNow] = useState(false);
+  return (
+    <>
+      <ul className="flex flex-col gap-1.5 pl-[38px]">
+        {prompt.permissions.map((kind) => {
+          const RowGlyph = GLYPHS[kind];
+          return (
+            <li key={kind} className="flex items-center gap-2 text-text-muted">
+              <RowGlyph className="size-3.5 shrink-0 text-icon" />
+              {PERMISSION_LABELS[kind].does}
+            </li>
+          );
+        })}
+      </ul>
+      {once && (
+        <label className="flex cursor-pointer items-center gap-3 pl-[38px]">
+          <span className="min-w-0 flex-1">Only this time</span>
+          <Switch checked={onlyNow} onChange={setOnlyNow} />
+        </label>
+      )}
+      <Actions>
+        <Button variant="ghost" className="text-[12px]" onClick={() => onAnswer({ allow: false, remember: true })}>
+          Block
+        </Button>
+        <Button variant="primary" className="text-[12px]" onClick={() => onAnswer({ allow: true, remember: !(once && onlyNow) })}>
+          Allow
+        </Button>
+      </Actions>
+    </>
+  );
+}
+
 function Body({ prompt, onAnswer }: { prompt: Prompt; onAnswer: (answer: PromptAnswer) => void }) {
   switch (prompt.kind) {
-    case "permission": {
-      // Letting a site in for one visit only makes sense for a device it uses while it is open.
-      const once = prompt.permissions.every((kind) => kind === "camera" || kind === "microphone");
-      return (
-        <>
-          <ul className="flex flex-col gap-1.5 pl-[38px]">
-            {prompt.permissions.map((kind) => {
-              const RowGlyph = GLYPHS[kind];
-              return (
-                <li key={kind} className="flex items-center gap-2 text-text-muted">
-                  <RowGlyph className="size-3.5 shrink-0 text-icon" />
-                  {PERMISSION_LABELS[kind].does}
-                </li>
-              );
-            })}
-          </ul>
-          <Actions>
-            <Button variant="ghost" className="text-[12px]" onClick={() => onAnswer({ allow: false, remember: true })}>
-              Block
-            </Button>
-            {once && (
-              <Button className="text-[12px]" onClick={() => onAnswer({ allow: true, remember: false })}>
-                Allow once
-              </Button>
-            )}
-            <Button variant="primary" className="text-[12px]" onClick={() => onAnswer({ allow: true, remember: true })}>
-              Allow
-            </Button>
-          </Actions>
-        </>
-      );
-    }
+    case "permission":
+      return <PermissionBody prompt={prompt} onAnswer={onAnswer} />;
     case "external":
       return (
         <>
