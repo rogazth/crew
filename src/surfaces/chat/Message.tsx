@@ -14,7 +14,7 @@ import { chatLogin, signsInHere } from "../../lib/agentAccounts";
 import { useSignIn, waitingHint } from "../../hooks/useSignIn";
 import { LoginCode, PasteCodeDialog } from "../settings/LoginParts";
 import { LOCAL, envOfSession } from "../../lib/client/registry";
-import { providerOf } from "../../lib/providers";
+import { providerLabel } from "../../lib/providers";
 import { Beat } from "./Beat";
 import { useChatActions, useChatSession, type ChatSession } from "./context";
 import { CopyButton } from "./CopyButton";
@@ -197,7 +197,7 @@ export const AuthNote = memo(function AuthNote({ block, session }: { block: Bloc
   const { provider } = session;
   const here = signsInHere(provider);
   const command = here ? null : loginArgv(provider, remote);
-  const label = providerOf(provider)?.label ?? provider;
+  const label = providerLabel(provider);
   const signIn = useSignIn(envId, chatLogin(session.id), provider, session.id);
   const { login, flow, start, cancel, openPage, unopened, waiting } = signIn;
   const [title, subtitle] = !login

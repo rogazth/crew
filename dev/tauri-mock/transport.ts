@@ -88,8 +88,10 @@ const sessions: Row[] = [
   session("s3", "w1", "terminal", "claude", "claude", "claude-sonnet-5", "working"),
   session("s4", "w1", "terminal", "claude 2", "claude", "claude-sonnet-5", "done", SOCKET_REPLAY),
   session("s5", "w2", "terminal", "claude", "claude", "", "idle"),
-  session("s6", "w3", "bot", "Bookkeeper", "cursor", "cursor-grok-4.6", "idle"),
+  session("s6", "w3", "bot", "Bookkeeper", "grok", "grok-4.6", "idle"),
   session("s8", "w1", "bot", "Grok", "grok", "", "idle"),
+  // A session from before Cursor became Grok Build: it reads, and takes nothing new.
+  { ...session("s9", "w1", "terminal", "Changelog tidy", "cursor", "auto", "idle"), cursor: 4, userSeen: 4, updatedAt: now - 9 * 86_400e3 },
   // Orchestration: Lead and the sessions it started, one it handed to the user.
   session("s7", "w1", "bot", "Lead", "claude", "claude-opus-5", "idle"),
   child("c1", "Auth refactor", "claude", "working", null, 0, `${MOCK_WORKTREES}/crew/feat-auth-refactor`),
@@ -975,17 +977,16 @@ const inventory: MockInventory[] = [
     checking: false,
   },
   {
-    provider: "cursor",
+    provider: "grok",
     installed: true,
     servers: [
-      mockServer("cursor", "context7", "http", CONTEXT7, "user", "connected", 2),
-      mockServer("cursor", "figma-nerb", "http", FIGMA, "user", "needs_auth", null),
+      mockServer("grok", "context7", "http", CONTEXT7, "user", "connected", 2),
+      mockServer("grok", "figma-nerb", "http", FIGMA, "user", "needs_auth", null),
     ],
     error: null,
     checkedAt: now - 6e5,
     checking: false,
   },
-  { provider: "grok", installed: true, servers: [], error: null, checkedAt: now - 6e5, checking: false },
   { provider: "opencode", installed: false, servers: [], error: null, checkedAt: now - 6e5, checking: false },
 ];
 /** A remote beside this Mac, so Connectors shows servers from two machines. */
@@ -1019,7 +1020,6 @@ const studioInventory: MockInventory[] = [
     checkedAt: now - 3e5,
     checking: false,
   },
-  { provider: "cursor", installed: false, servers: [], error: null, checkedAt: now - 3e5, checking: false },
   { provider: "opencode", installed: false, servers: [], error: null, checkedAt: now - 3e5, checking: false },
 ];
 const inventories: Record<string, MockInventory[]> = { local: inventory, [STUDIO]: studioInventory };
@@ -1086,7 +1086,7 @@ function serverCallback({ state, url }: Row) {
 function mcpStatus(sessionId: string) {
   const row = sessions.find((x) => x.id === sessionId);
   const provider = row?.provider as string | undefined;
-  if (provider !== "claude") return { servers: [], reported: provider !== "cursor" && provider !== "grok" };
+  if (provider !== "claude") return { servers: [], reported: provider !== "grok" };
   const off = toggledOff.get(sessionId) ?? new Set<string>();
   const servers = (inventory.find((i) => i.provider === "claude")?.servers ?? [])
     .filter((x) => !x.offInCrew)
@@ -1116,13 +1116,13 @@ function mockUsage() {
     readings: [
       reading("claude", "max", [window("five_hour", "5 hours", 5, 300, 235), window("seven_day", "Weekly", 70, 10080, 2 * 1440)]),
       reading("codex", "plus", [window("primary", "5 hours", 48, 300, 240), window("secondary", "Weekly", 100, 10080, 3 * 1440 + 300)]),
-      reading("cursor", "premium", [window("weekly", "Weekly", 3, 10080, 6 * 1440)]),
+      reading("grok", "SuperGrok", [window("credits", "Weekly", 3, 10080, 6 * 1440)]),
       { ...reading("opencode", undefined, []), tokens: 20_400_000, cost: 1.25 },
     ],
     history: [
       ["claude", [12, 24, 31, 40, 52, 61, 70]],
       ["codex", [8, 30, 55, 70, 88, 100, 100]],
-      ["cursor", [0, 0, 0, 0, 0, 1, 3]],
+      ["grok", [0, 0, 0, 0, 0, 1, 3]],
     ].flatMap(([provider, highs]) =>
       (highs as number[]).map((percent, index) => ({
         provider,
@@ -1355,7 +1355,6 @@ const commands: Record<string, (args: Row) => unknown> = {
       methods: ["npm", "brew"],
       account: { signedIn: true, email: "me@personal.dev", plan: "plus" },
     },
-    { id: "cursor", binary: "cursor-agent", installed: false, updateAvailable: false, methods: ["script"] },
     { id: "opencode", binary: "opencode", installed: false, updateAvailable: false, methods: ["npm", "brew"] },
     { id: "grok", binary: "grok", installed: false, updateAvailable: false, methods: ["script"] },
   ],
@@ -1917,6 +1916,13 @@ function step(id: string, name: string, title: string, detail: Row, status = "co
 const START = 40 * 60e3;
 /** Lead's chat and its children's: every piece of the orchestration UI, once. */
 const ORCHESTRATION: Record<string, Row[]> = {
+  s9: [
+    { id: "cu-u1", role: "user", at: now - 9 * 86_400e3, text: "Tidy CHANGELOG.md: one line per change, newest first." },
+    { id: "cu-a1", role: "assistant", text: "Reading the changelog first." },
+    { id: "cu-t1", role: "tool", text: "Read CHANGELOG.md", tool: { callId: "cu-c1", name: "read", title: "Read CHANGELOG.md", status: "completed", detail: { kind: "file", path: "/Users/me/Developer/experiments/crew/CHANGELOG.md" } } },
+    { id: "cu-t2", role: "tool", text: "Edit CHANGELOG.md", tool: { callId: "cu-c2", name: "edit", title: "Edit CHANGELOG.md", status: "completed" } },
+    { id: "cu-a2", role: "assistant", text: "Done. Every entry is one line now, newest first, and the two duplicates under 0.3.2 are merged." },
+  ],
   s7: [
     { id: "o-u1", role: "user", at: now - START - 6e4, text: "Split the auth refactor and the billing tests between two sessions, and keep me posted." },
     { id: "o-r1", role: "reasoning", text: "Two independent jobs: auth in its own worktree, billing tests in place." },

@@ -77,7 +77,6 @@ fn brew_package(provider: &str) -> Option<(bool, &'static str)> {
 fn install_script(provider: &str) -> Option<&'static str> {
     match provider {
         "claude" => Some("curl -fsSL https://claude.ai/install.sh | bash"),
-        "cursor" => Some("curl https://cursor.com/install -fsS | bash"),
         "opencode" => Some("curl -fsSL https://opencode.ai/install | bash"),
         "grok" => Some("curl -fsSL https://x.ai/cli/install.sh | bash"),
         _ => None,
@@ -233,11 +232,6 @@ fn uninstall_command(
             }
             let (data, extra) = match spec.id {
                 "claude" => ("$HOME/.local/share/claude", String::new()),
-                // `agent` is removed only when it links into cursor-agent.
-                "cursor" => (
-                    "$HOME/.local/share/cursor-agent",
-                    " && case \"$(readlink \"$HOME/.local/bin/agent\" 2>/dev/null)\" in *cursor-agent*) rm -f \"$HOME/.local/bin/agent\";; esac".to_string(),
-                ),
                 // The installer keeps the binary in ~/.grok/downloads and links
                 // ~/.grok/bin plus ~/.local/bin. Sessions and auth stay in ~/.grok.
                 "grok" => (
@@ -255,7 +249,6 @@ fn logout_command(spec: &Spec) -> Result<String, String> {
     match spec.id {
         "claude" => Ok("claude auth logout".into()),
         "codex" => Ok("codex logout".into()),
-        "cursor" => Ok("cursor-agent logout".into()),
         "grok" => Ok("grok logout".into()),
         // `opencode auth logout` opens an account picker; it needs a terminal.
         _ => Err("opencode asks which account to sign out of; run `opencode auth logout` in a terminal".into()),
@@ -673,7 +666,6 @@ mod tests {
         use ProviderJobAction::Install;
         let claude = start("claude", Install, None, None).unwrap();
         assert_eq!(commands(&claude), ["curl -fsSL https://claude.ai/install.sh | bash"]);
-        assert_eq!(commands(&start("cursor", Install, None, None).unwrap()), ["curl https://cursor.com/install -fsS | bash"]);
         assert_eq!(commands(&start("opencode", Install, None, None).unwrap()), ["curl -fsSL https://opencode.ai/install | bash"]);
         assert_eq!(commands(&start("codex", Install, None, None).unwrap()), ["npm install -g @openai/codex"]);
         assert_eq!(commands(&start("grok", Install, None, None).unwrap()), ["curl -fsSL https://x.ai/cli/install.sh | bash"]);
@@ -687,8 +679,8 @@ mod tests {
         assert_eq!(commands(&start("opencode", Install, Some(Npm), None).unwrap()), ["npm install -g @opencode/cli"]);
         assert_eq!(commands(&start("claude", Install, Some(Brew), None).unwrap()), ["brew install --cask claude-code"]);
         assert_eq!(commands(&start("opencode", Install, Some(Brew), None).unwrap()), ["brew install anomalyco/tap/opencode-v2"]);
-        assert!(start("cursor", Install, Some(Npm), None).is_err());
-        assert!(start("cursor", Install, Some(Brew), None).is_err());
+        assert!(start("grok", Install, Some(Npm), None).is_err());
+        assert!(start("grok", Install, Some(Brew), None).is_err());
         assert!(start("codex", Install, Some(Script), None).is_err());
         assert!(start("codex", Install, Some(Native), None).is_err());
         assert!(start("nope", Install, None, None).is_err());
@@ -701,15 +693,14 @@ mod tests {
         let at = Some("/usr/local/bin/x");
         assert_eq!(commands(&start("claude", Update, None, at).unwrap()), ["claude update"]);
         assert_eq!(commands(&start("codex", Update, None, at).unwrap()), ["codex update"]);
-        assert_eq!(commands(&start("cursor", Update, None, at).unwrap()), ["cursor-agent update"]);
         assert_eq!(commands(&start("opencode", Update, None, at).unwrap()), ["opencode upgrade"]);
         assert_eq!(commands(&start("grok", Update, None, at).unwrap()), ["grok update"]);
         assert_eq!(commands(&start("codex", Update, Some(Npm), at).unwrap()), ["npm install -g @openai/codex@latest"]);
         assert_eq!(commands(&start("codex", Update, Some(Brew), at).unwrap()), ["brew upgrade codex"]);
         assert_eq!(commands(&start("claude", Update, Some(Brew), at).unwrap()), ["brew upgrade --cask claude-code"]);
         assert_eq!(
-            commands(&start("cursor", Update, Some(Script), at).unwrap()),
-            ["curl https://cursor.com/install -fsS | bash"]
+            commands(&start("grok", Update, Some(Script), at).unwrap()),
+            ["curl -fsSL https://x.ai/cli/install.sh | bash"]
         );
         assert_eq!(start("claude", Update, None, None).unwrap_err(), "claude is not installed");
     }
@@ -746,10 +737,6 @@ mod tests {
             ["rm -f '/Users/me/.local/bin/claude' && rm -rf \"$HOME/.local/share/claude\""]
         );
         assert_eq!(
-            commands(&start("cursor", Uninstall, None, Some("/Users/me/.local/bin/cursor-agent")).unwrap()),
-            ["rm -f '/Users/me/.local/bin/cursor-agent' && case \"$(readlink \"$HOME/.local/bin/agent\" 2>/dev/null)\" in *cursor-agent*) rm -f \"$HOME/.local/bin/agent\";; esac && rm -rf \"$HOME/.local/share/cursor-agent\""]
-        );
-        assert_eq!(
             commands(&start("opencode", Uninstall, Some(ProviderJobMethod::Script), script).unwrap()),
             ["opencode uninstall --force"]
         );
@@ -782,7 +769,6 @@ mod tests {
         let at = Some("/x/bin/y");
         assert_eq!(commands(&start("claude", Logout, None, at).unwrap()), ["claude auth logout"]);
         assert_eq!(commands(&start("codex", Logout, None, at).unwrap()), ["codex logout"]);
-        assert_eq!(commands(&start("cursor", Logout, None, at).unwrap()), ["cursor-agent logout"]);
         assert!(start("opencode", Logout, None, at).unwrap_err().contains("opencode auth logout"));
         assert_eq!(commands(&start("grok", Logout, None, at).unwrap()), ["grok logout"]);
     }
@@ -798,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn a_script_uninstall_never_reaches_into_cursor_data_for_other_clis() {
+    fn a_script_uninstall_never_reaches_into_another_clis_data() {
         let at = Some("/Users/me/.local/bin/codex");
         let home = "/Users/me";
         let spec = super::spec("codex").unwrap();
@@ -806,16 +792,6 @@ mod tests {
             let err = uninstall_command(&spec, method, Path::new(at.unwrap()), Some(home), NpmPrefix::Global).unwrap_err();
             assert!(err.contains("by hand"), "{err}");
         }
-        let cursor = super::spec("cursor").unwrap();
-        let command = uninstall_command(
-            &cursor,
-            ProviderJobMethod::Script,
-            Path::new("/Users/me/.local/bin/cursor-agent"),
-            Some(home),
-            NpmPrefix::Global,
-        )
-        .unwrap();
-        assert!(command.contains("cursor-agent\"") && command.contains("readlink"), "{command}");
         let claude = super::spec("claude").unwrap();
         let command = uninstall_command(
             &claude,
@@ -825,7 +801,7 @@ mod tests {
             NpmPrefix::Global,
         )
         .unwrap();
-        assert!(!command.contains("cursor-agent") && !command.contains("agent\""), "{command}");
+        assert!(!command.contains("grok") && !command.contains("agent\""), "{command}");
         let grok = super::spec("grok").unwrap();
         let command = uninstall_command(
             grok,
@@ -945,8 +921,8 @@ mod tests {
     fn one_job_per_provider_and_cancel_ends_the_process_group() {
         let jobs = ProviderJobs::new();
         let first =
-            jobs.start_plan("cursor", ProviderJobAction::Update, plan_of(&[("Updating", "echo started; sleep 30")])).unwrap();
-        let err = jobs.start_plan("cursor", ProviderJobAction::Update, plan_of(&[("Updating", "echo no")])).unwrap_err();
+            jobs.start_plan("grok", ProviderJobAction::Update, plan_of(&[("Updating", "echo started; sleep 30")])).unwrap();
+        let err = jobs.start_plan("grok", ProviderJobAction::Update, plan_of(&[("Updating", "echo no")])).unwrap_err();
         assert!(err.contains("already running"), "{err}");
         // Another provider is not blocked.
         let other = jobs.start_plan("opencode", ProviderJobAction::Update, plan_of(&[("Updating", "true")])).unwrap();
@@ -965,6 +941,6 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
         assert!(jobs.cancel("missing").is_err());
         // It can run again.
-        assert!(jobs.start_plan("cursor", ProviderJobAction::Update, plan_of(&[("Updating", "true")])).is_ok());
+        assert!(jobs.start_plan("grok", ProviderJobAction::Update, plan_of(&[("Updating", "true")])).is_ok());
     }
 }

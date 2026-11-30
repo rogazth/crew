@@ -204,9 +204,9 @@ pub struct ProviderAccount {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
 pub struct ProviderStatus {
-    /// Crew's provider id: `claude`, `cursor`, `codex`, `opencode`.
+    /// Crew's provider id: `claude`, `codex`, `opencode`, `grok`.
     pub id: String,
-    /// The CLI's name on PATH: `cursor-agent` for `cursor`.
+    /// The CLI's name on PATH.
     pub binary: String,
     pub installed: bool,
     /// The resolved binary.

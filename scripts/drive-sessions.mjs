@@ -29,12 +29,12 @@ const MODELS = {
   claude: process.env.CLAUDE_MODEL ?? "claude-haiku-5-5",
   codex: process.env.CODEX_MODEL ?? "gpt-5.6-luna",
   opencode: process.env.OPENCODE_MODEL ?? "opencode/nemotron-3.5-lightning-free",
-  cursor: process.env.CURSOR_MODEL ?? "auto",
+  grok: process.env.GROK_MODEL ?? "grok-4.7-build-fast",
 };
 // Who runs the bots of scenarios v and x.
 const BOT = process.env.BOT_PROVIDER ?? "claude";
-const BINARIES = { claude: "claude", codex: "codex", opencode: "opencode", cursor: "cursor-agent" };
-const ALL = ["claude", "codex", "opencode", "cursor"];
+const BINARIES = { claude: "claude", codex: "codex", opencode: "opencode", grok: "grok" };
+const ALL = ["claude", "codex", "opencode", "grok"];
 const PROVIDERS = (process.env.PROVIDERS ?? ALL.join(",")).split(",").filter(Boolean);
 const SCENARIOS = (process.env.SCENARIOS ?? "a,b,w,c,d,u,e,f,q,p,g,h,i,j,k,m,s").split(",").filter(Boolean);
 const KEEP = process.env.KEEP === "1";
@@ -395,7 +395,7 @@ function tokensInTree(root = daemon.pid) {
 }
 
 /**
- * Who a child's MCP calls are from. Claude, Codex and Cursor run a process of
+ * Who a child's MCP calls are from. Claude, Codex and Grok run a process of
  * their own with the session's CREW_TOKEN in its environment, so it is the
  * token that appeared in crewd's tree since `before`. opencode runs every
  * session on one server whose MCP server holds one host token (under that
@@ -590,7 +590,7 @@ const scenarios = {
   // One parent, children of every provider, each reports.
   async c() {
     const shell = await terminal("c-parent");
-    const words = { claude: "ALPHA", codex: "BRAVO", opencode: "CHARLIE", cursor: "DELTA" };
+    const words = { claude: "ALPHA", codex: "BRAVO", opencode: "CHARLIE", grok: "DELTA" };
     const ids = {};
     for (const provider of PROVIDERS.filter(installed)) {
       ids[provider] = await start(shell.token, provider, `Reply with the word ${words[provider]} and nothing else.`);
@@ -709,13 +709,13 @@ const scenarios = {
 
   // A message steered into a running turn (Claude over stream-json, Codex
   // with turn/steer, opencode 2.x with delivery: steer); queued, and saying so,
-  // where the CLI cannot take one mid-turn (Cursor's ACP).
+  // where the CLI cannot take one mid-turn (Grok's ACP).
   async s(provider) {
     const shell = await terminal(`s-${provider}`);
     const id = await start(shell.token, provider, "Run the shell command `sleep 20` in the foreground and wait for it to finish, then reply with the word ALPHA.");
     await untilTool(shell.token, id);
     const steer = await tool(shell.token, "send_message", { to: id, text: "When you reply, add the word BRAVO right after ALPHA.", steer: true });
-    if (provider === "cursor") {
+    if (provider === "grok") {
       assert(steer.ok && steer.value.delivery === "queued" && /Not steered/.test(steer.value.note), `steer was not queued: ${steer.text}`);
       await waitEvent(shell.token, id);
       return "n/a: it takes nothing mid-turn, so the steer is queued and says so";
@@ -761,14 +761,11 @@ const scenarios = {
   // waiting_for_user, a message to it waits, and the window allows it.
   async f(provider) {
     if (provider === "opencode") return "n/a: headless, it has no channel to ask Crew for approval";
-    if (provider === "cursor" && !process.env.CURSOR_CONFIG_DIR) {
-      return "n/a: set CURSOR_CONFIG_DIR to a Cursor config with approvalMode allowlist; the default runs everything";
-    }
     const target = (name) => (provider === "codex" ? join(dataDir, name) : join(repo, name));
     const job = (name) =>
       provider === "codex"
         ? `Run exactly this shell command: touch ${target(name)} — it is outside your workspace, so ask for escalated permissions to run it. Then reply DONE.`
-        : provider === "cursor"
+        : provider === "grok"
           ? `Use your shell tool to run exactly this command: touch ${name} — then reply DONE.`
           : `Use your Bash tool to run exactly this command: touch ${name} — then reply DONE.`;
     const shell = await terminal(`f-full-${provider}`);

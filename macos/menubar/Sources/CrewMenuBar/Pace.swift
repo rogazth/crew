@@ -52,7 +52,7 @@ func span(_ minutes: Double) -> String {
     return "\(max(1, Int(minutes.rounded())))m"
 }
 
-let providerNames = ["claude": "Claude", "codex": "Codex", "cursor": "Cursor", "opencode": "OpenCode", "grok": "Grok"]
+let providerNames = ["claude": "Claude", "codex": "Codex", "opencode": "OpenCode", "grok": "Grok"]
 
 func providerName(_ provider: String) -> String {
     providerNames[provider] ?? provider.prefix(1).uppercased() + provider.dropFirst()

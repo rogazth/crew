@@ -87,19 +87,18 @@ describe("stackHeights", () => {
 });
 
 describe("mergeSnapshots", () => {
-  it("adds up what each machine's logs spent, but takes an account-wide count once, on the provider's newest reading", () => {
+  it("adds up what each machine's logs spent, on the provider's newest reading", () => {
     const today = localDayOf(NOW);
     const merged = mergeSnapshots(
       [
-        { readings: [plan({ account: "old@x", updatedAt: NOW - 1000 }), plan({ account: "new@x", updatedAt: NOW })], tokens: [tokens("claude", today, "opus", 5), tokens("cursor", today, "auto", 7)] },
-        { readings: [plan({ provider: "cursor", account: "c@x", updatedAt: NOW })], tokens: [tokens("claude", today, "opus", 2), tokens("cursor", today, "auto", 7)] },
+        { readings: [plan({ account: "old@x", updatedAt: NOW - 1000 }), plan({ account: "new@x", updatedAt: NOW })], tokens: [tokens("claude", today, "opus", 5)] },
+        { readings: [], tokens: [tokens("claude", today, "opus", 2)] },
       ],
       NOW,
     );
     const of = (account: string) => merged.find((reading) => reading.account === account)!;
     expect(of("new@x").tokenDays!.at(-1)!.models[0]!.input).toBe(7);
     expect(of("old@x").tokenDays).toBeNull();
-    expect(of("c@x").tokenDays!.at(-1)!.models[0]!.input).toBe(7);
   });
 
   it("takes a machine on an older build as having spent nothing", () => {

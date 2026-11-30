@@ -229,8 +229,43 @@ pub fn row_to_session(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Sessio
     })
 }
 
-/// A row written without a model runs its provider's default. Cursor, Codex,
-/// opencode and Grok use the one their CLI has selected; Claude's is fixed.
+/// Providers Crew drove once and no longer does. A session left on one stays,
+/// read only: its transcript is Crew's own and shows in full, and nothing new
+/// reaches it (see [`refuse_retired`]).
+const RETIRED_PROVIDERS: [&str; 1] = ["cursor"];
+
+/// What anything sent to a Cursor session is told.
+pub const CURSOR_RETIRED: &str =
+    "Cursor is no longer available. It is now Grok Build: start a new session with Grok to keep going.";
+
+/// Whether `provider` is one Crew no longer drives.
+pub fn is_retired_provider(provider: &str) -> bool {
+    RETIRED_PROVIDERS.contains(&provider)
+}
+
+/// Why nothing can be sent to a session of `provider`, when it is retired.
+pub fn retired_refusal(provider: &str) -> Option<String> {
+    match provider {
+        "cursor" => Some(CURSOR_RETIRED.into()),
+        other if is_retired_provider(other) => {
+            Some(format!("{other} is no longer available. Start a new session to keep going."))
+        }
+        _ => None,
+    }
+}
+
+/// The one check every write to a session goes through (a turn, a message,
+/// a queued or steered letter, a send now, an interrupt, a restart): a
+/// session on a retired provider refuses it, read only.
+pub fn refuse_retired(session: &Session) -> Result<(), String> {
+    match retired_refusal(&session.provider) {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
+
+/// A row written without a model runs its provider's default. Codex, opencode
+/// and Grok use the one their CLI has selected; Claude's is fixed.
 fn or_default_model(provider: &str, model: String) -> String {
     if model.is_empty() {
         crate::tools::unnamed_model(provider)
@@ -621,6 +656,7 @@ pub fn switch_provider(
     autonomy: String,
 ) -> Result<(), String> {
     let row = get(store, id.clone())?.ok_or("Session not found")?;
+    refuse_retired(&row)?;
     if row.kind != "terminal" {
         return Err("Only a session's provider can be switched".into());
     }
@@ -852,9 +888,7 @@ fn is_disposable_in(store: &Store, id: String, dirs: &ClaudeDirs) -> Result<bool
         return Ok(false);
     };
     let claude = crate::agent_accounts::session_claude_dir(store, &session.id).or_else(|| dirs.claude.clone());
-    Ok(disposable(&session, &cwd, dirs.home.as_deref(), claude.as_deref())
-        && !has_transcript(store, &session.id)?
-        && !awaits_cursor_note(store, &session.id)?)
+    Ok(disposable(&session, &cwd, dirs.home.as_deref(), claude.as_deref()) && !has_transcript(store, &session.id)?)
 }
 
 /// Whether anything was said in the session: Crew kept it, or its provider
@@ -867,16 +901,9 @@ pub fn has_conversation(store: &Store, id: &str) -> Result<bool, String> {
 
 /// Whether Crew keeps anything said in the session. A session's
 /// conversation is in Crew's transcript as well as in the provider's own
-/// store, which not every provider's can be read for (a Cursor chat made over
-/// ACP shows as empty there).
+/// store, which not every provider's can be read for.
 fn has_transcript(store: &Store, id: &str) -> Result<bool, String> {
     Ok(store.with(|conn| crate::messages::count(conn, id))? > 0)
-}
-
-/// Whether the session is one a Cursor terminal became (migration 37): its old
-/// chat could not come along, and the row stays for the user to read and delete.
-fn awaits_cursor_note(store: &Store, id: &str) -> Result<bool, String> {
-    Ok(crate::store::get(store, format!("{}{id}", crate::store::CURSOR_ACP_NOTE))?.is_some())
 }
 
 /// Deletes the disposable terminals no tab holds: the ones closed before the
@@ -917,7 +944,6 @@ fn sweep_disposable_in(store: &Store, dirs: &ClaudeDirs) -> Result<usize, String
                 crate::agent_accounts::session_claude_dir(store, &session.id).or_else(|| dirs.claude.clone()).as_deref(),
             )
             && !has_transcript(store, &session.id)?
-            && !awaits_cursor_note(store, &session.id)?
         {
             delete(store, session.id)?;
             swept += 1;
@@ -1173,36 +1199,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cursor_session_without_a_model_uses_the_cli_selection() {
-        let (store, workspace) = world();
-        let named = create(
-            &store,
-            workspace.clone(),
-            "terminal".into(),
-            "cursor 1".into(),
-            "cursor".into(),
-            "grok-4.7-xhigh".into(),
-            String::new(),
-            "ask".into(),
-        )
-        .expect("named");
-        assert_eq!(named.model, "grok-4.7-xhigh");
-        let unnamed = create(
-            &store,
-            workspace,
-            "terminal".into(),
-            "cursor 2".into(),
-            "cursor".into(),
-            String::new(),
-            String::new(),
-            "ask".into(),
-        )
-        .expect("unnamed");
-        assert_eq!(unnamed.model, crate::tools::unnamed_model("cursor"));
-        assert_ne!(unnamed.model, "");
-    }
-
-    #[test]
     fn switching_a_new_sessions_provider_renames_it_and_forgets_the_old_cli() {
         let (store, workspace) = world();
         let s = terminal(&store, &workspace, "claude 2", "claude");
@@ -1214,7 +1210,7 @@ mod tests {
         assert_eq!(read.provider_session_id, None);
         // A name typed by hand stays whatever runs under it.
         rename(&store, s.id.clone(), "Mine".into()).expect("rename");
-        switch_provider(&store, s.id.clone(), "cursor".into(), String::new(), String::new(), String::new(), "ask".into())
+        switch_provider(&store, s.id.clone(), "grok".into(), String::new(), String::new(), String::new(), "ask".into())
             .expect("switch");
         assert_eq!(name_of(&store, &s.id), "Mine");
         assert!(switch_provider(
@@ -1428,7 +1424,7 @@ mod tests {
         };
         let claude = make("terminal", "claude");
         let opencode = make("terminal", "opencode");
-        let bot = make("bot", "cursor");
+        let bot = make("bot", "grok");
         age(&store, &claude.id, 1000);
 
         let changed = set_access_everywhere(&store, "full").expect("set");
@@ -1527,7 +1523,7 @@ mod tests {
     }
 
     /// What was said in a session is in Crew's transcript, which the
-    /// provider's own store does not always show (Cursor's ACP chats).
+    /// provider's own store does not always show.
     #[test]
     fn a_session_with_a_transcript_of_its_own_is_never_swept() {
         let (store, workspace) = world();
@@ -1544,16 +1540,34 @@ mod tests {
         assert!(get(&store, chat.id).unwrap().is_some());
     }
 
-    /// A Cursor terminal that became a chat (migration 38) has no transcript yet
-    /// and no conversation bound, but the note it waits to write keeps its row.
+    /// A session left on a provider Crew no longer drives has nothing Crew can
+    /// read of its CLI's conversation, so it counts as spoken and stays for
+    /// the user to read, move or delete.
     #[test]
-    fn a_cursor_session_waiting_to_say_its_chat_did_not_come_along_is_never_swept() {
+    fn a_cursor_session_is_never_swept() {
         let (store, workspace) = world();
-        let waiting = terminal(&store, &workspace, "cursor", "cursor");
-        crate::store::set(&store, format!("{}{}", crate::store::CURSOR_ACP_NOTE, waiting.id), "old-chat".into()).unwrap();
-        assert!(!is_disposable(&store, waiting.id.clone()).unwrap());
+        let left = terminal(&store, &workspace, "cursor", "cursor");
+        assert!(!is_disposable(&store, left.id.clone()).unwrap());
         assert_eq!(sweep_disposable(&store).unwrap(), 0);
-        assert!(get(&store, waiting.id).unwrap().is_some());
+        assert!(get(&store, left.id).unwrap().is_some());
+    }
+
+    /// Cursor is retired: its sessions refuse anything sent to them with one
+    /// message, and cannot move to another provider either. The others pass.
+    #[test]
+    fn a_retired_providers_session_is_read_only() {
+        assert!(is_retired_provider("cursor"));
+        assert!(!crate::tools::provider_names().iter().any(|id| is_retired_provider(id)), "no retired provider is offered");
+        assert_eq!(retired_refusal("cursor").as_deref(), Some(CURSOR_RETIRED));
+        assert_eq!(retired_refusal("grok"), None);
+        let (store, workspace) = world();
+        let left = terminal(&store, &workspace, "cursor", "cursor");
+        assert_eq!(refuse_retired(&left).unwrap_err(), CURSOR_RETIRED);
+        assert!(refuse_retired(&terminal(&store, &workspace, "grok", "grok")).is_ok());
+        let refused =
+            switch_provider(&store, left.id.clone(), "grok".into(), String::new(), String::new(), String::new(), "ask".into());
+        assert_eq!(refused.unwrap_err(), CURSOR_RETIRED);
+        assert_eq!(get(&store, left.id).unwrap().unwrap().provider, "cursor");
     }
 
     fn branched(store: &Store, workspace: &str, tree: &str) -> Session {

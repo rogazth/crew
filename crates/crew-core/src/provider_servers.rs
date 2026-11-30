@@ -14,14 +14,12 @@
 //!   which reaches it on its next launch. A partial entry is dropped, so the
 //!   stub is a whole local entry (measured on 2.1.2, with the user's config in
 //!   the old format and in the new one).
-//! - Cursor and Grok have no per-spawn way: Off in Crew is the CLI's own
-//!   `mcp disable`, so it is off outside Crew too. Grok's is the user's
-//!   config; Cursor's is per project, so it is run in each folder Crew's
-//!   Cursor sessions work in.
+//! - Grok has no per-spawn way: Off in Crew is the CLI's own `mcp disable`,
+//!   in the user's config, so it is off outside Crew too.
 //!
 //! Signing in runs through the CLI on this machine, so its credential stays
 //! in the CLI's store. Claude takes Crew's redirect and is handed the caught
-//! URL; Codex, opencode and Cursor listen on their own loopback, which the
+//! URL; Codex and opencode listen on their own loopback, which the
 //! caught URL is sent to from here. A URL that carries a code is never logged.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -42,7 +40,7 @@ use crate::providers::{as_record, string_field};
 use crate::store::{now_millis, Store};
 
 /// Every provider whose servers Crew lists, in the page's order.
-pub const PROVIDERS: [&str; 5] = ["claude", "codex", "opencode", "cursor", "grok"];
+pub const PROVIDERS: [&str; 4] = ["claude", "codex", "opencode", "grok"];
 
 /// Where a Claude sign-in sends the browser: the redirect Crew's sign-in
 /// window catches. Claude falls back to its own loopback for a server with a
@@ -66,9 +64,6 @@ const TOGGLE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The `app_state` key, before a provider, of the names off in Crew.
 const OFF_KEY: &str = "provider_servers:off:";
-/// The folders a Cursor server was disabled in by Crew, by name: turning it
-/// back on enables it in each.
-const CURSOR_DIRS_KEY: &str = "provider_servers:cursor_dirs";
 
 pub type Listener = Arc<dyn Fn(Vec<ProviderInventory>) + Send + Sync>;
 
@@ -367,80 +362,6 @@ pub fn parse_opencode(sources: &Value, status: &Value, home: &str) -> Vec<Provid
             out
         })
         .collect()
-}
-
-/// `cursor-agent mcp list`, one `name: status` line each, and what
-/// `~/.cursor/mcp.json` says each is. Cursor counts no tools here.
-pub fn parse_cursor(text: &str, config: Option<&Value>) -> Vec<ProviderServer> {
-    let entries = config.and_then(|c| c.get("mcpServers")).and_then(as_record);
-    text.lines()
-        .map(strip_ansi)
-        .filter_map(|line| {
-            let (name, status) = line.trim().split_once(": ")?;
-            let name = name.trim();
-            if name.is_empty() || name.contains(' ') {
-                return None;
-            }
-            let mut out = server("cursor", name.to_string());
-            let status = status.trim();
-            out.state = match status {
-                "ready" => McpState::Connected,
-                "requires_authentication" => McpState::NeedsAuth,
-                "loading" => McpState::Pending,
-                "disabled" => McpState::Disabled,
-                _ if status.starts_with("not loaded") => McpState::Unknown,
-                _ => McpState::Failed,
-            };
-            if out.state == McpState::Failed {
-                out.error = Some(clip(status.strip_prefix("Error: ").unwrap_or(status)));
-            } else if out.state == McpState::Unknown {
-                out.error = Some("Waiting for its approval in Cursor.".into());
-            }
-            match entries.and_then(|e| e.get(name)).and_then(as_record) {
-                Some(entry) => {
-                    out.scope = Some("user".into());
-                    out.can_remove = true;
-                    match string_field(Some(entry), "url") {
-                        Some(url) => {
-                            out.transport = if string_field(Some(entry), "type").as_deref() == Some("sse") {
-                                "sse".into()
-                            } else {
-                                "http".into()
-                            };
-                            out.target = url;
-                        }
-                        None => {
-                            out.transport = "stdio".into();
-                            out.target = command_line(string_field(Some(entry), "command").as_deref(), entry.get("args"));
-                        }
-                    }
-                }
-                None => out.scope = Some("project".into()),
-            }
-            out.can_sign_in = out.transport == "http" || out.transport == "sse" || out.state == McpState::NeedsAuth;
-            Some(out)
-        })
-        .collect()
-}
-
-fn strip_ansi(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for c in chars.by_ref() {
-                    if c.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// `grok mcp list --json`: each `{name, url | command, args, enabled, scope}`.
@@ -783,83 +704,6 @@ impl Drop for ClaudeProbe {
     }
 }
 
-/* ── A Cursor login ──────────────────────────────────────────────────── */
-
-/// `cursor-agent mcp login <name>` with no terminal, its output read line by
-/// line. Dropped, its process group ends.
-struct CursorLogin {
-    child: Child,
-    lines: mpsc::Receiver<String>,
-    /// The last line it said that was not the page: why, when it fails.
-    last: Option<String>,
-}
-
-impl CursorLogin {
-    fn start(bin: &str, name: &str) -> Result<Self, String> {
-        let shim = no_browser()?;
-        let mut child = Command::new(bin)
-            .args(["mcp", "login", name])
-            .env("PATH", format!("{}:{}", shim.display(), crate::shell_path::joined()))
-            .env("BROWSER", shim.join("open"))
-            .current_dir(home())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .map_err(|e| format!("Cursor did not start: {e}"))?;
-        let Some(stdout) = child.stdout.take() else {
-            let _ = child.kill();
-            return Err("Cursor did not start.".into());
-        };
-        let (tx, lines) = mpsc::channel();
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok(Self { child, lines, last: None })
-    }
-
-    /// Whether it exited signed in, once it has; `None` if it is still running.
-    fn wait(&mut self, timeout: Duration) -> Option<bool> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Ok(Some(status)) = self.child.try_wait() {
-                return Some(status.success());
-            }
-            if Instant::now() >= deadline {
-                return None;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-    }
-}
-
-impl Drop for CursorLogin {
-    fn drop(&mut self) {
-        unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
-        let _ = self.child.wait();
-    }
-}
-
-/// A folder whose `open` and `xdg-open` do nothing, first on a login's PATH:
-/// the page the CLI would open in the user's browser opens in Crew's window.
-fn no_browser() -> Result<PathBuf, String> {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join("crew-no-browser");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Crew could not prepare the sign-in: {e}"))?;
-    for name in ["open", "xdg-open"] {
-        let path = dir.join(name);
-        std::fs::write(&path, "#!/bin/sh\nexit 0\n")
-            .and_then(|()| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)))
-            .map_err(|e| format!("Crew could not prepare the sign-in: {e}"))?;
-    }
-    Ok(dir)
-}
-
 /* ── Readers ─────────────────────────────────────────────────────────── */
 
 /// The folder the CLIs list their servers in: the user's home, whose project
@@ -930,24 +774,6 @@ fn read_opencode(bin: &str) -> Result<Vec<ProviderServer>, String> {
     }
 }
 
-fn cursor_file() -> PathBuf {
-    home().join(".cursor").join("mcp.json")
-}
-
-fn cursor_config() -> Option<Value> {
-    let text = std::fs::read_to_string(cursor_file()).ok()?;
-    serde_json::from_str(&text).ok()
-}
-
-fn read_cursor(bin: &str) -> Result<Vec<ProviderServer>, String> {
-    let text = crate::provider_status::run_in(Path::new(bin), &["mcp", "list"], Some(&home()), LIST_TIMEOUT)
-        .ok_or("Cursor did not answer.")?;
-    if text.trim_start().starts_with("Failed to list") {
-        return Err(clip(text.trim()));
-    }
-    Ok(parse_cursor(&text, cursor_config().as_ref()))
-}
-
 /// Grok's servers, each remote one that is on checked with `grok mcp
 /// doctor`, all at once, since its list says nothing of how they stand. A
 /// check that does not answer leaves its server Unknown.
@@ -979,12 +805,9 @@ fn read_grok(bin: &str) -> Result<Vec<ProviderServer>, String> {
     Ok(servers)
 }
 
-/// The binary a provider runs as.
+/// The binary a provider runs as: its own id, for every CLI Crew drives.
 pub fn binary_name(provider: &str) -> &str {
-    match provider {
-        "cursor" => "cursor-agent",
-        other => other,
-    }
+    provider
 }
 
 /* ── Sign-in flows ───────────────────────────────────────────────────── */
@@ -1085,7 +908,7 @@ impl ProviderServers {
         let mut lists = lock(&self.inner.lists).clone();
         for inventory in &mut lists {
             let off = off_names(&self.inner.store, &inventory.provider);
-            let cli_off = matches!(inventory.provider.as_str(), "cursor" | "grok");
+            let cli_off = inventory.provider == "grok";
             for server in &mut inventory.servers {
                 server.off_in_crew = off.contains(&server.name) || (cli_off && server.state == McpState::Disabled);
             }
@@ -1153,15 +976,14 @@ impl ProviderServers {
                 "claude" => read_claude(bin),
                 "codex" => read_codex(bin),
                 "opencode" => read_opencode(bin),
-                "cursor" => read_cursor(bin),
                 "grok" => read_grok(bin),
                 other => Err(format!("Crew does not list {other}'s servers.")),
             },
         };
-        // The CLI's own disable is what off is for these two: what it says
-        // is what is kept, whoever changed it.
+        // The CLI's own disable is what off is for Grok: what it says is
+        // what is kept, whoever changed it.
         if let Ok(servers) = &read {
-            if matches!(provider, "cursor" | "grok") && bin.is_some() {
+            if provider == "grok" && bin.is_some() {
                 let disabled: BTreeSet<String> =
                     servers.iter().filter(|s| s.state == McpState::Disabled).map(|s| s.name.clone()).collect();
                 if let Err(error) = write_off(&self.inner.store, provider, &disabled) {
@@ -1211,9 +1033,8 @@ impl ProviderServers {
 
     /* ── Off in Crew ── */
 
-    /// Turns a server off in Crew for its provider, or back on. Cursor and
-    /// Grok have only their CLI's disable, which this runs; it holds outside
-    /// Crew too. The others are left out of each spawn from now on.
+    /// Turns a server off in Crew for its provider, or back on. Grok has
+    /// only its CLI's disable, which this runs; it holds outside Crew too. The others are left out of each spawn from now on.
     pub fn set_off(&self, provider: &str, name: &str, off: bool) -> Result<(), String> {
         if !PROVIDERS.contains(&provider) {
             return Err(format!("Crew does not know the provider {provider}."));
@@ -1221,10 +1042,8 @@ impl ProviderServers {
         if name.trim().is_empty() || name == "crew" {
             return Err("That server is not one of the CLI's.".into());
         }
-        match provider {
-            "cursor" => self.cursor_toggle(name, off)?,
-            "grok" => self.grok_toggle(name, off)?,
-            _ => {}
+        if provider == "grok" {
+            self.grok_toggle(name, off)?;
         }
         let mut names = off_names(&self.inner.store, provider);
         if off {
@@ -1234,7 +1053,7 @@ impl ProviderServers {
         }
         write_off(&self.inner.store, provider, &names)?;
         self.notify();
-        if matches!(provider, "cursor" | "grok") {
+        if provider == "grok" {
             self.refresh(&[provider]);
         }
         Ok(())
@@ -1249,101 +1068,6 @@ impl ProviderServers {
             Ok(())
         } else {
             Err(clip(said.trim()))
-        }
-    }
-
-    fn cursor_run(bin: &str, verb: &str, name: &str, dir: &Path) -> Result<(), String> {
-        let said = crate::provider_status::run_in(Path::new(bin), &["mcp", verb, name], Some(dir), TOGGLE_TIMEOUT)
-            .ok_or("Cursor did not answer.")?;
-        if said.contains("Failed") || said.contains("not found") {
-            Err(clip(said.trim()))
-        } else {
-            Ok(())
-        }
-    }
-
-    fn cursor_dirs(&self) -> BTreeMap<String, BTreeSet<String>> {
-        crate::store::get(&self.inner.store, CURSOR_DIRS_KEY.into())
-            .ok()
-            .flatten()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
-    }
-
-    fn write_cursor_dirs(&self, dirs: &BTreeMap<String, BTreeSet<String>>) {
-        let dirs: BTreeMap<_, _> = dirs.iter().filter(|(_, set)| !set.is_empty()).collect();
-        let _ = match dirs.is_empty() {
-            true => crate::store::delete(&self.inner.store, CURSOR_DIRS_KEY.into()),
-            false => {
-                crate::store::set(&self.inner.store, CURSOR_DIRS_KEY.into(), serde_json::to_string(&dirs).unwrap_or_default())
-            }
-        };
-    }
-
-    /// Cursor keeps what is disabled per project: off runs its disable in the
-    /// home folder the list is read in and in every workspace's folder, and
-    /// on runs its enable wherever Crew disabled it.
-    fn cursor_toggle(&self, name: &str, off: bool) -> Result<(), String> {
-        let bin = self.resolve("cursor").ok_or("Cursor is not on this machine.")?;
-        let home = home();
-        let mut dirs = self.cursor_dirs();
-        let mut places: BTreeSet<String> = dirs.get(name).cloned().unwrap_or_default();
-        places.insert(home.to_string_lossy().into_owned());
-        if off {
-            for workspace in crate::workspace::list(&self.inner.store).unwrap_or_default() {
-                if Path::new(&workspace.path).is_dir() {
-                    places.insert(workspace.path);
-                }
-            }
-        }
-        let verb = if off { "disable" } else { "enable" };
-        Self::cursor_run(&bin, verb, name, &home)?;
-        let others: Vec<_> = places
-            .iter()
-            .filter(|dir| Path::new(dir.as_str()) != home)
-            .map(|dir| {
-                let (bin, verb, name, dir) = (bin.clone(), verb, name.to_string(), dir.clone());
-                thread::spawn(move || (Self::cursor_run(&bin, verb, &name, Path::new(&dir)).is_ok(), dir))
-            })
-            .collect();
-        let done: BTreeSet<String> =
-            others.into_iter().filter_map(|t| t.join().ok()).filter(|(ok, _)| *ok).map(|(_, dir)| dir).collect();
-        if off {
-            let mut kept = done;
-            kept.insert(home.to_string_lossy().into_owned());
-            dirs.insert(name.to_string(), kept);
-        } else {
-            dirs.remove(name);
-        }
-        self.write_cursor_dirs(&dirs);
-        Ok(())
-    }
-
-    /// Before a Cursor session starts in `cwd`: what is off is disabled there
-    /// too, once per folder, since Cursor keeps it per project.
-    pub fn cursor_prepare(&self, cwd: &str) {
-        let off = off_names(&self.inner.store, "cursor");
-        if off.is_empty() || cwd.is_empty() {
-            return;
-        }
-        let Some(bin) = self.resolve("cursor") else { return };
-        let mut dirs = self.cursor_dirs();
-        let mut changed = false;
-        for name in off {
-            let places = dirs.entry(name.clone()).or_default();
-            if places.contains(cwd) {
-                continue;
-            }
-            match Self::cursor_run(&bin, "disable", &name, Path::new(cwd)) {
-                Ok(()) => {
-                    places.insert(cwd.to_string());
-                    changed = true;
-                }
-                Err(error) => eprintln!("[provider-servers] cursor: {name} stays on in this folder: {error}"),
-            }
-        }
-        if changed {
-            self.write_cursor_dirs(&dirs);
         }
     }
 
@@ -1385,7 +1109,7 @@ impl ProviderServers {
 
     /// Removes a server from its CLI's config, through the CLI where it has a
     /// command for it (Claude, Codex, Grok), or from the one file it lives in
-    /// (Cursor's `~/.cursor/mcp.json`, the user's opencode config). What is
+    /// (the user's opencode config). What is
     /// off in Crew forgets it too.
     pub fn remove(&self, provider: &str, name: &str) -> Result<(), String> {
         let server = self.server(provider, name).ok_or("Crew has not listed that server here; list again.")?;
@@ -1407,7 +1131,6 @@ impl ProviderServers {
                 Some(scope @ ("user" | "project")) => cli(&["mcp", "remove", name, "-s", scope])?,
                 _ => cli(&["mcp", "remove", name])?,
             },
-            "cursor" => remove_from_file(&cursor_file(), &["mcpServers"], name)?,
             "opencode" => {
                 let home = home();
                 let sources = run_json(&bin, &["api", "GET", "/api/config"], &home, "opencode")?;
@@ -1422,12 +1145,6 @@ impl ProviderServers {
         let mut off = off_names(&self.inner.store, provider);
         if off.remove(name) {
             write_off(&self.inner.store, provider, &off)?;
-        }
-        if provider == "cursor" {
-            let mut dirs = self.cursor_dirs();
-            if dirs.remove(name).is_some() {
-                self.write_cursor_dirs(&dirs);
-            }
         }
         // Gone from the list now, not when the CLI is next read: a window that
         // lists before then must not get it back.
@@ -1448,7 +1165,7 @@ impl ProviderServers {
         self.inventory(provider)?.servers.into_iter().find(|s| s.name == name)
     }
 
-    /// Starts signing in to one of a CLI's servers. Claude, Codex and Cursor
+    /// Starts signing in to one of a CLI's servers. Claude, Codex and Grok
     /// answer the page for Crew's sign-in window.
     /// opencode's is started by the turns, which hold its server
     /// ([`ProviderServers::loopback_flow`]).
@@ -1457,7 +1174,6 @@ impl ProviderServers {
         match provider {
             "claude" => self.claude_sign_in(name),
             "codex" => self.codex_sign_in(name),
-            "cursor" => self.cursor_sign_in(name),
             "grok" => self.grok_sign_in(name),
             other => Err(format!("Crew does not sign in to {other}'s servers.")),
         }
@@ -1596,67 +1312,6 @@ impl ProviderServers {
         });
         self.add_flow(&state, "grok", redirect, Answer::Process(tx));
         Ok(ProviderSignIn::Browser { state, auth_url, redirect_uri: redirect.to_string() })
-    }
-
-    /// Cursor has no sign-in to ask for but `cursor-agent mcp login`, which
-    /// needs no terminal: it prints the page, opens it with `open` (which Crew
-    /// stands in for, so the page opens in Crew's window only), listens on its
-    /// own loopback, and exits once the redirect is in.
-    fn cursor_sign_in(&self, name: &str) -> Result<ProviderSignIn, String> {
-        let bin = self.resolve("cursor").ok_or("Cursor is not on this machine.")?;
-        let mut login = CursorLogin::start(&bin, name)?;
-        let deadline = Instant::now() + SIGN_IN_TIMEOUT;
-        let auth_url = loop {
-            let wait = deadline.checked_duration_since(Instant::now()).ok_or("Cursor did not start a sign-in.")?;
-            match login.lines.recv_timeout(wait) {
-                Ok(line) => {
-                    let line = line.trim();
-                    if line.starts_with("https://") && auth_url_parts(line).is_some() {
-                        break line.to_string();
-                    }
-                    login.last = Some(line.to_string()).filter(|l| !l.is_empty());
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => return Err("Cursor did not start a sign-in.".into()),
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    let ok = login.wait(FINISH_TIMEOUT).unwrap_or(false);
-                    self.refresh(&["cursor"]);
-                    return Err(match ok {
-                        true => format!("Cursor is already signed in to {name}."),
-                        false => login.last.as_deref().map(clip).unwrap_or_else(|| format!("Cursor did not sign in to {name}.")),
-                    });
-                }
-            }
-        };
-        let (state, redirect_uri) = auth_url_parts(&auth_url).ok_or("Cursor's sign-in page names no redirect.")?;
-        let parsed = url::Url::parse(&redirect_uri).map_err(|_| "Cursor's sign-in page names no redirect.".to_string())?;
-        if !loopback(&parsed) {
-            return Err("Cursor's sign-in redirects off this machine, which Crew cannot hand over.".into());
-        }
-        let (tx, rx) = mpsc::channel::<FlowMsg>();
-        let host = self.clone();
-        let key = state.clone();
-        thread::spawn(move || {
-            // The process lives until its redirect is in, or the flow ends.
-            if let Ok(FlowMsg::Callback { url, reply }) = rx.recv_timeout(FLOW_TTL) {
-                let done = loopback_get(&url).and_then(|()| {
-                    let exited = login.wait(FINISH_TIMEOUT);
-                    // Its last words say why, if it did not sign in.
-                    for line in login.lines.try_iter() {
-                        login.last = Some(line.trim().to_string()).filter(|l| !l.is_empty()).or(login.last.take());
-                    }
-                    match exited {
-                        Some(true) => Ok(()),
-                        Some(false) => Err(login.last.as_deref().map(clip).unwrap_or_else(|| "Cursor did not sign in.".into())),
-                        None => Err("Cursor did not finish the sign-in.".into()),
-                    }
-                });
-                let _ = reply.send(done);
-            }
-            drop(login);
-            lock(&host.inner.flows).remove(&key);
-        });
-        self.add_flow(&state, "cursor", &redirect_uri, Answer::Process(tx));
-        Ok(ProviderSignIn::Browser { state, auth_url, redirect_uri })
     }
 
     /// A sign-in whose CLI listens on its own loopback with nothing for Crew

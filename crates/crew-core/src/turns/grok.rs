@@ -1,7 +1,6 @@
 //! The Grok driver: one `grok agent stdio` for a child's or the user's own
 //! session, spoken to in the Agent Client Protocol over its stdio. The process
-//! and its ACP session stay up between turns, as Cursor's do (see
-//! `keeps_process`). A stop cancels the prompt and kills the process group;
+//! and its ACP session stay up between turns (see `keeps_process`). A stop cancels the prompt and kills the process group;
 //! the next turn loads the session. A bot starts a clean process and session
 //! every turn, with the tail Crew hands it.
 //!
@@ -29,7 +28,7 @@ use super::{
     carries_conversation, conversation_to_resume, offers_fast, path_list, Harness, Launch, Live, QuestionReply, TurnHost,
     TurnOutcome, INIT_TIMEOUT, NEXT_EPOCH,
 };
-use crate::command_sources::cursor_commands;
+use crate::command_sources::acp_commands;
 use crate::providers::grok::{
     build_grok_prompt, build_grok_spawn_args, cancel_params, classify_request, content_text, initialize_params, isolation_env,
     mcp_servers, new_session_id, permission_answer, permission_response, plan_response, prompt_params, questions_response,
@@ -821,7 +820,7 @@ impl TurnHost {
                 Some(Live::Grok(live)) => live.cwd.clone(),
                 _ => return,
             };
-            self.grok_catalog(session_id, &cwd, cursor_commands(params.get("update").unwrap_or(&Value::Null)));
+            self.grok_catalog(session_id, &cwd, acp_commands(params.get("update").unwrap_or(&Value::Null)));
             return;
         }
         let mut events = Vec::new();

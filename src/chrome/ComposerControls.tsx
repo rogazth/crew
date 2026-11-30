@@ -87,7 +87,7 @@ export function ModelControls({ value, onChange, lockProvider = false, openers }
 }
 
 /**
- * Speed control: a one-click toggle when it is on/off (Cursor's `-fast`
+ * Speed control: a one-click toggle when it is on/off (a `-fast` model
  * variant, Claude's fast mode), a menu only when there are several tiers to
  * pick from (Codex). Nothing when the model has neither.
  */

@@ -524,8 +524,28 @@ fn trace_unwritten(letter: &Letter, error: &str) {
     );
 }
 
+/// Why no letter may go to `to_session`: it is on a retired provider, read
+/// only (see [`crate::session::refuse_retired`]). None for any other session.
+pub(crate) fn retired_target(conn: &rusqlite::Connection, to_session: &str) -> rusqlite::Result<Option<String>> {
+    let provider: Option<String> = conn
+        .prepare_cached("SELECT provider FROM sessions WHERE id = ?1")?
+        .query_row(params![to_session], |row| row.get(0))
+        .optional()?;
+    Ok(provider.and_then(|provider| crate::session::retired_refusal(&provider)))
+}
+
+/// Refuses a letter for a retired provider's session before it is written,
+/// so nothing piles up in a box no turn will ever drain.
+fn refuse_retired(store: &Store, to_session: &str) -> Result<(), String> {
+    match store.with(|conn| retired_target(conn, to_session))? {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
+
 /// Drop a letter of any kind in its box.
 pub fn put(store: &Store, letter: Letter) -> Result<Letter, String> {
+    refuse_retired(store, &letter.to_session)?;
     store.with(|conn| insert(conn, &letter)).inspect_err(|error| trace_unwritten(&letter, error))?;
     trace_written(&letter, "queued");
     store.mailbox_changed(&letter.to_session);
@@ -550,6 +570,7 @@ pub fn record_claimed_with_files(
     files: Vec<AttachedFile>,
     dispatch: Option<Dispatch>,
 ) -> Result<Letter, String> {
+    refuse_retired(store, to_session)?;
     let mut letter = Letter::new(to_session, from, text, MESSAGE, None);
     letter.files = files;
     letter.dispatch = dispatch;
@@ -567,6 +588,7 @@ pub fn record_claimed_with_files(
 /// A message that was read the moment it was written: an answer to a
 /// question the reader stopped on.
 pub fn record_delivered(store: &Store, to_session: &str, from: &BotRef, text: &str) -> Result<Letter, String> {
+    refuse_retired(store, to_session)?;
     let letter = Letter::new(to_session, from, text, MESSAGE, None);
     store
         .with(|conn| {

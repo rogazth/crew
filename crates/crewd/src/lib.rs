@@ -1860,6 +1860,9 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         }
         "session_create" => {
             let p: SessionCreate = parse(params)?;
+            if let Some(refusal) = session::retired_refusal(&p.provider) {
+                return Err(refusal);
+            }
             let store = hosts.store.clone();
             let row = block(move || {
                 let mut row = session::create_in_worktree(
@@ -1920,6 +1923,10 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let store = hosts.store.clone();
             let turns = hosts.turns.clone();
             let row = block(move || {
+                // A retired provider's session says so first: it is read only, talked to or not.
+                if let Some(row) = session::get(&store, p.id.clone())? {
+                    session::refuse_retired(&row)?;
+                }
                 if session::has_conversation(&store, &p.id)? {
                     return Err("This session already has a conversation; start a new session for another provider".into());
                 }
@@ -2442,7 +2449,6 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                 let flow = match provider.as_str() {
                     "codex" => logins.start_codex(),
                     "grok" => logins.start_grok(),
-                    "cursor" => logins.start_cursor(),
                     "claude" => {
                         // From a chat: the account its workspace runs on, which may not be the default.
                         let account = match (account, &session_id) {
@@ -2486,7 +2492,6 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let proto::AgentModels { provider } = parse(params)?;
             let models = match provider.as_str() {
                 "claude" => block(|| Ok::<_, String>(provider_session::claude_models())).await?,
-                "cursor" => block(|| Ok::<_, String>(provider_session::cursor_models())).await?,
                 "codex" => block(|| Ok::<_, String>(provider_session::codex_models())).await?,
                 "opencode" => block(|| Ok::<_, String>(provider_session::opencode_models())).await?,
                 "grok" => block(|| Ok::<_, String>(provider_session::grok_models())).await?,
@@ -4460,10 +4465,49 @@ time.sleep(600)
         handle.shutdown();
     }
 
+    /// A Cursor session is read only: switching it says why, whether or not
+    /// anything was said in it, and no new one can be made.
+    #[tokio::test]
+    async fn a_cursor_session_cannot_switch_and_none_is_made() {
+        let dir = test_dir("retired-switch");
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let workspace: proto::Workspace = serde_json::from_value(
+            rpc(&mut ws, 1, "workspace_create", serde_json::json!({ "name": "w", "path": dir.to_string_lossy() }))
+                .await
+                .result
+                .expect("ws"),
+        )
+        .expect("workspace");
+        let params = |provider: &str| {
+            serde_json::json!({
+                "workspaceId": workspace.id, "kind": "terminal", "name": "x", "provider": provider,
+                "model": "", "description": "", "autonomy": "ask"
+            })
+        };
+        let refused = rpc(&mut ws, 2, "session_create", params("cursor")).await;
+        assert_eq!(refused.error.as_deref(), Some(session::CURSOR_RETIRED));
+        let made = rpc(&mut ws, 3, "session_create", params("claude")).await;
+        let row: proto::Session = serde_json::from_value(made.result.expect("session")).expect("session");
+        handle
+            .turns
+            .store()
+            .with(|conn| {
+                conn.execute("UPDATE sessions SET provider = 'cursor', provider_session_id = 'chat-1' WHERE id = ?1", [&row.id])
+            })
+            .expect("left on cursor");
+        let switch = serde_json::json!({
+            "id": row.id, "provider": "grok", "model": "", "effort": "", "serviceTier": "", "autonomy": "ask"
+        });
+        let switched = rpc(&mut ws, 4, "session_switch_provider", switch).await;
+        assert_eq!(switched.error.as_deref(), Some(session::CURSOR_RETIRED), "not the conversation refusal");
+        handle.shutdown();
+    }
+
     /// `mcp_list` answers a session's servers as its provider last said them,
     /// and the window hears a change as `mcp-changed`; `mcp_login` answers
     /// what the user does to sign in, `mcp_reconnect` asks the running CLI,
-    /// and Cursor, which says nothing of its servers, is not reported. All
+    /// and Grok, whose servers Crew does not read, is not reported. All
     /// three refuse a session that does not exist.
     #[tokio::test]
     async fn mcp_list_login_and_reconnect_answer_a_sessions_servers() {
@@ -4478,7 +4522,7 @@ time.sleep(600)
         )
         .expect("workspace");
         let mut sessions = Vec::new();
-        for (id, provider) in [(2, "claude"), (3, "cursor")] {
+        for (id, provider) in [(2, "claude"), (3, "grok")] {
             let params = serde_json::json!({
                 "workspaceId": workspace.id, "kind": "terminal", "name": provider, "provider": provider,
                 "model": "", "description": "", "autonomy": "ask"
@@ -4517,9 +4561,9 @@ time.sleep(600)
         let down = rpc(&mut ws, 8, "mcp_reconnect", named(&sessions[0], "sentry")).await;
         assert!(!down.ok, "no CLI is running, so there is nothing to reconnect");
 
-        let cursor = rpc(&mut ws, 9, "mcp_list", serde_json::json!({ "sessionId": sessions[1] })).await;
-        let cursor: proto::McpStatus = serde_json::from_value(cursor.result.expect("status")).expect("status");
-        assert_eq!(cursor, proto::McpStatus { servers: Vec::new(), reported: false });
+        let grok = rpc(&mut ws, 9, "mcp_list", serde_json::json!({ "sessionId": sessions[1] })).await;
+        let grok: proto::McpStatus = serde_json::from_value(grok.result.expect("status")).expect("status");
+        assert_eq!(grok, proto::McpStatus { servers: Vec::new(), reported: false });
         for (id, method) in [(10, "mcp_list"), (11, "mcp_login"), (12, "mcp_reconnect")] {
             let unknown = rpc(&mut ws, id, method, named("nobody", "x")).await;
             assert!(!unknown.ok, "{method} took a session that does not exist");
@@ -4584,7 +4628,7 @@ elif args[:2] == ["mcp", "enable"]:
         let dir = test_dir("provider-servers");
         let _ = std::fs::remove_file(dir.join("grok-off"));
         let handle = test_serve(&dir);
-        for name in ["claude", "codex", "opencode", "cursor-agent"] {
+        for name in ["claude", "codex", "opencode"] {
             handle.override_agent_binary(name, dir.join("missing").to_string_lossy());
         }
         handle.override_agent_binary("grok", write_fake_grok_mcp(&dir).to_string_lossy());
@@ -4593,14 +4637,14 @@ elif args[:2] == ["mcp", "enable"]:
         let first = rpc(&mut ws, 1, "provider_servers_list", serde_json::json!({ "refresh": false })).await;
         let lists: Vec<proto::ProviderInventory> = serde_json::from_value(first.result.expect("lists")).expect("lists");
         let providers: Vec<_> = lists.iter().map(|list| list.provider.as_str()).collect();
-        assert_eq!(providers, ["claude", "codex", "opencode", "cursor", "grok"]);
+        assert_eq!(providers, ["claude", "codex", "opencode", "grok"]);
         assert!(lists.iter().all(|list| list.checked_at.is_none() && !list.checking), "nothing is read unasked here");
 
         let refreshed = rpc(&mut ws, 2, "provider_servers_list", serde_json::json!({ "refresh": true })).await;
         assert!(refreshed.ok, "{:?}", refreshed.error);
         let heard = wait_event(&mut ws, "provider-servers").await;
         let pushed: Vec<proto::ProviderInventory> = serde_json::from_value(heard.payload).expect("push");
-        assert_eq!(pushed.len(), 5);
+        assert_eq!(pushed.len(), 4);
         let mut id = 10;
         let lists = provider_lists_until(&mut ws, &mut id, "grok", |list| list.servers.len() == 2).await;
         let grok = lists.iter().find(|list| list.provider == "grok").unwrap();
@@ -4638,9 +4682,9 @@ elif args[:2] == ["mcp", "enable"]:
         let grok_sign_in =
             rpc(&mut ws, 7, "provider_server_sign_in", serde_json::json!({ "provider": "grok", "name": "a" })).await;
         assert!(!grok_sign_in.ok, "a command server has no sign-in");
-        let cursor =
-            rpc(&mut ws, 8, "provider_server_sign_in", serde_json::json!({ "provider": "cursor", "name": "figma" })).await;
-        assert!(!cursor.ok, "no Cursor on this machine");
+        let unknown =
+            rpc(&mut ws, 8, "provider_server_sign_in", serde_json::json!({ "provider": "nobody", "name": "figma" })).await;
+        assert!(!unknown.ok, "no such provider");
         let stray = serde_json::json!({ "state": "nope", "url": "http://127.0.0.1:17899/callback?code=x&state=nope" });
         assert!(!rpc(&mut ws, 9, "provider_server_callback", stray).await.ok, "no sign-in waits for it");
         assert!(rpc(&mut ws, 10, "provider_server_sign_in_cancel", serde_json::json!({ "state": "nope" })).await.ok);

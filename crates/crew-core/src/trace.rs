@@ -353,13 +353,13 @@ mod tests {
     fn a_failed_connection_names_its_step_and_one_line_of_why() {
         capture::install();
         let session = format!("connect-{}", uuid::Uuid::new_v4());
-        connect_failed("cursor", &session, "authenticate", "login needed\nsecond line SECRET");
+        connect_failed("grok", &session, "authenticate", "login needed\nsecond line SECRET");
         let line = capture::expect("provider.connect_failed", "session_id", &session);
         assert_eq!(
             (line.get("stage"), line.get("error"), line.level),
             (Some("authenticate"), Some("login needed"), tracing::Level::WARN)
         );
-        connected("cursor", &session, true, std::time::Instant::now());
+        connected("grok", &session, true, std::time::Instant::now());
         let up = capture::expect("provider.connected", "session_id", &session);
         assert_eq!(up.get("resumed"), Some("true"));
     }
@@ -368,7 +368,7 @@ mod tests {
     fn an_address_in_an_error_is_not_recorded_and_the_words_around_it_are() {
         assert_eq!(error_text("https://example.com/releases/latest.json answered 503"), "<url> answered 503");
         assert_eq!(
-            error_text("error sending request for url (https://cursor.com/api/x?token=SECRET): timed out"),
+            error_text("error sending request for url (https://api.example.com/x?token=SECRET): timed out"),
             "error sending request for url (<url>): timed out"
         );
         assert_eq!(error_text("tried ws://127.0.0.1:1 and wss://host/p then gave up"), "tried <url> and <url> then gave up");

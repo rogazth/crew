@@ -2,7 +2,7 @@ import { useCallback, useEffect } from "react";
 import { requestRoute, routeAgent } from "../lib/agentRoute";
 import * as api from "../lib/api";
 import { fileView } from "../lib/browser/files";
-import { providerOf } from "../lib/providers";
+import { providerLabel } from "../lib/providers";
 import { fileTabId, newBrowserTab, newFileBrowserTab, newSignInTab, newTerminalTab, processTabId, sessionTabId, stubTabId } from "../lib/tabs";
 import { discardEdits, fileName, unsavedTabs } from "../lib/unsavedEdits";
 import type { Process } from "../lib/processes";
@@ -144,7 +144,7 @@ export function useNavigation({ tabs, sessions, confirms, removeSession, closePa
       const session = sessions.find((row) => row.id === sessionId);
       if (!session) return;
       closePage();
-      const label = providerOf(provider)?.label ?? provider;
+      const label = providerLabel(provider);
       const tab = newSignInTab(session.worktree, { sessionId, command }, `Sign in to ${label}`);
       tabs.open(tab);
     },

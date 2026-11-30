@@ -1094,7 +1094,7 @@ export type McpState = "connected" | "pending" | "failed" | "needs_auth" | "disa
 
 /**
  * A session's MCP servers. `reported` is false when its provider does not
- * say (Cursor), which is not the same as having none.
+ * say (Grok), which is not the same as having none.
  */
 export type McpStatus = { servers: Array<McpServer>, reported: boolean, };
 
@@ -1363,7 +1363,7 @@ export type ProviderJobPhase = "running" | "done" | "failed" | "cancelled";
  */
 export type ProviderJobStart = { 
 /**
- * `claude`, `codex`, `cursor`, `opencode`, `grok`.
+ * `claude`, `codex`, `opencode`, `grok`.
  */
 provider: string, action: ProviderJobAction, method?: ProviderJobMethod, };
 
@@ -1463,8 +1463,8 @@ scope: string | null, state: McpState, error: string | null,
 tools: number | null, 
 /**
  * Left out of Crew's sessions of this provider on this machine. For
- * cursor and grok, which have no per-spawn way, it is the CLI's own
- * disable, so it is off outside Crew too.
+ * grok, which has no per-spawn way, it is the CLI's own disable, so it
+ * is off outside Crew too.
  */
 offInCrew: boolean, 
 /**
@@ -1514,11 +1514,11 @@ redirectUri: string, } | { "kind": "terminal", command: Array<string>, };
  */
 export type ProviderStatus = { 
 /**
- * Crew's provider id: `claude`, `cursor`, `codex`, `opencode`.
+ * Crew's provider id: `claude`, `codex`, `opencode`, `grok`.
  */
 id: string, 
 /**
- * The CLI's name on PATH: `cursor-agent` for `cursor`.
+ * The CLI's name on PATH.
  */
 binary: string, installed: boolean, 
 /**

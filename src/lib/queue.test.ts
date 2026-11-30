@@ -23,7 +23,7 @@ describe("what Enter does while a turn runs", () => {
     expect(whileWorkingOf("claude")).toBe("steer");
     expect(whileWorkingOf("codex")).toBe("steer");
     expect(whileWorkingOf("opencode")).toBe("queue");
-    expect(whileWorkingOf("cursor")).toBe("queue");
+    expect(whileWorkingOf("grok")).toBe("queue");
   });
 });
 

@@ -194,7 +194,7 @@ function listen() {
 }
 
 /** The CLIs whose login the machine runs with no terminal; OpenCode's asks which service, in one. */
-export const signsInHere = (provider: string) => ["claude", "codex", "cursor", "grok"].includes(provider);
+export const signsInHere = (provider: string) => ["claude", "codex", "grok"].includes(provider);
 
 /** Where the sign-in a chat's card started is kept: the chat's own, whatever account it turns out to be. */
 export const chatLogin = (sessionId: string) => `chat:${sessionId}`;

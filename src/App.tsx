@@ -41,6 +41,8 @@ import { isBlankTab, isTerminalTab, newBlankTab, paneId, sessionTabId, tabFile }
 import { worktreeLabel } from "./lib/worktrees";
 import { Pages } from "./surfaces/Pages";
 import { useConnectorsAlert } from "./surfaces/settings/integrations/alert";
+import { setProvidersEnv } from "./surfaces/settings/route";
+import { requestJump } from "./surfaces/settings/ui";
 import { usePages } from "./hooks/usePages";
 import { useProcesses } from "./hooks/useProcesses";
 import { liveRuns, startableIn } from "./lib/processes";
@@ -62,7 +64,7 @@ import { useUpdateWiring } from "./hooks/useUpdate";
 import type { Process } from "./lib/processes";
 import { PanePlaceContext } from "./surfaces/chat/panePlace";
 import { WorkspaceStart, focusWorkspaceStart } from "./surfaces/WorkspaceStart";
-import type { AgentChoice } from "./lib/providers";
+import type { AgentChoice, ProviderId } from "./lib/providers";
 import type { NavPlace } from "./chrome/WorkspacePlaces";
 import { WorkspaceSettingsPage } from "./surfaces/WorkspaceSettingsPage";
 import { focus as focusBlock } from "./lib/transcript";
@@ -204,6 +206,14 @@ export function App() {
   // A session's Connectors chip: the app's Connectors, with what that session's project has on top.
   const openConnectors = useCallback((sessionId: string) => openSettings("connectors", sessionId), [openSettings]);
   const openUsage = useCallback(() => openSettings("usage"), [openSettings]);
+  const openProvider = useCallback(
+    (provider: string, envId: string) => {
+      setProvidersEnv(envId);
+      requestJump(`provider-${provider}`);
+      openSettings("providers");
+    },
+    [openSettings],
+  );
   // Settings lives in the sidebar, so opening it opens the sidebar; leaving puts back a closed one.
   // Adjusted while rendering, on the page opening or closing, not on a toggle while it is open.
   const settingsOpen = settings !== null;
@@ -323,6 +333,12 @@ export function App() {
       window.setTimeout(focusWorkspaceStart, 0);
     },
   });
+
+  // A chat that can take nothing new (a retired provider's) offers the start screen, in its own worktree.
+  const startSessionIn = useCallback(
+    (provider: ProviderId, worktree: string | null) => startSession(provider, worktree ?? undefined),
+    [startSession],
+  );
 
   // ⌘T and the plus open a blank tab, which becomes what is picked in it, in its seat. On one already, ⌘T
   // selects what was typed there instead of piling up another.
@@ -681,6 +697,8 @@ export function App() {
               onOpenConnectors={openConnectors}
               onOpenUsage={openUsage}
               onOpenLogin={nav.openLogin}
+              onStartSession={startSessionIn}
+              onOpenProvider={openProvider}
             />
             </PanePlaceContext>
             </div>

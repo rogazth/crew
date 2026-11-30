@@ -26,7 +26,6 @@ function inv(provider: string, servers: ProviderServer[], installed = true): Pro
 }
 
 const MAC: ProviderInventory[] = [
-  inv("grok", []),
   inv("claude", [
     server("claude", "context7", "connected"),
     server("claude", "chrome-devtools", "connected", { transport: "stdio", target: "npx chrome-devtools-mcp" }),
@@ -34,7 +33,7 @@ const MAC: ProviderInventory[] = [
     server("claude", "plugin:figma:figma", "needs_auth", { scope: "plugin" }),
   ]),
   inv("codex", [server("codex", "context7", "needs_auth"), server("codex", "figma-nerb", "needs_auth"), server("codex", "chrome-devtools", "connected")]),
-  inv("cursor", [server("cursor", "context7", "connected"), server("cursor", "figma-nerb", "needs_auth")]),
+  inv("grok", [server("grok", "context7", "connected"), server("grok", "figma-nerb", "needs_auth")]),
   inv("opencode", [], false),
 ];
 
@@ -53,7 +52,7 @@ describe("groupsOf", () => {
   it("makes one group per name, its copies in the CLIs' order, what needs the person first", () => {
     const groups = groupsOf(MAC);
     expect(groups.map((g) => g.name)).toEqual(["context7", "figma-nerb", "figma", "chrome-devtools", "Notion"]);
-    expect(groups[0]!.servers.map((x) => x.provider)).toEqual(["claude", "codex", "cursor"]);
+    expect(groups[0]!.servers.map((x) => x.provider)).toEqual(["claude", "codex", "grok"]);
   });
 
   it("makes one group of the copies the registry knows as one server, under its name", () => {
@@ -68,7 +67,7 @@ describe("groupsOf", () => {
     const figma = { name: "com.figma.mcp/mcp", title: "Figma", description: "", publisher: "figma.com", remoteUrl: "https://mcp.figma.com/mcp", iconUrl: null, firstParty: true, updatedAt: "" };
     const at = { target: "https://mcp.figma.com/mcp" };
     const groups = groupsOf(
-      [inv("codex", [server("codex", "figma-nerb", "connected", at)]), inv("cursor", [server("cursor", "figma-nerb", "connected", at), server("cursor", "figma-cuddles", "connected", at)])],
+      [inv("codex", [server("codex", "figma-nerb", "connected", at)]), inv("grok", [server("grok", "figma-nerb", "connected", at), server("grok", "figma-cuddles", "connected", at)])],
       () => figma,
     );
     expect(groups.map((g) => [g.name, g.servers.length]).sort()).toEqual([["figma-cuddles", 1], ["figma-nerb", 2]]);
@@ -115,12 +114,12 @@ describe("rowStatus", () => {
   });
 
   it("says what failed and offers a new try", () => {
-    expect(rowStatus(server("cursor", "pw", "failed", { error: "npx exited 1" }), null)).toMatchObject({ text: "Failed to start · npx exited 1", fix: "retry" });
+    expect(rowStatus(server("grok", "pw", "failed", { error: "npx exited 1" }), null)).toMatchObject({ text: "Failed to start · npx exited 1", fix: "retry" });
   });
 
-  it("says where Cursor's and Grok's off reaches", () => {
+  it("says where Grok's off reaches", () => {
     expect(rowStatus(server("claude", "a", "connected", { offInCrew: true }), null).text).toBe("Off");
-    expect(rowStatus(server("cursor", "a", "connected", { offInCrew: true }), null).text).toBe("Off, also outside the app");
+    expect(rowStatus(server("grok", "a", "connected", { offInCrew: true }), null).text).toBe("Off, also outside the app");
     expect(rowStatus(server("grok", "a", "disabled"), null).text).toBe("Disabled in Grok Build");
   });
 
@@ -165,7 +164,7 @@ describe("services across machines", () => {
   it("merges a server's groups from every machine, each machine with its own copies", () => {
     const context7 = services.find((s) => s.key === "context7")!;
     expect(context7.machines.map((m) => [m.envId, m.servers.map((x) => x.provider)])).toEqual([
-      ["local", ["claude", "codex", "cursor"]],
+      ["local", ["claude", "codex", "grok"]],
       ["studio", ["claude"]],
     ]);
     expect(context7.servers).toHaveLength(4);
@@ -180,7 +179,7 @@ describe("services across machines", () => {
 
   it("finds the copies whose switch doesn't follow the choice", () => {
     const local = groupsOf(MAC).find((g) => g.key === "context7")!;
-    expect(drifted(local, false).map((x) => x.provider)).toEqual(["claude", "codex", "cursor"]);
+    expect(drifted(local, false).map((x) => x.provider)).toEqual(["claude", "codex", "grok"]);
     expect(drifted(local, true)).toEqual([]);
     const away = groupsOf(studio).find((g) => g.key === "context7")!;
     expect(drifted(away, true).map((x) => x.provider)).toEqual(["claude"]);
@@ -190,9 +189,9 @@ describe("services across machines", () => {
 describe("machines in a sentence", () => {
   it("names two machines and counts more, by CLI", () => {
     expect(copiesPhrase([{ cli: "Grok Build", machine: "Studio" }])).toBe("Grok Build on Studio");
-    expect(copiesPhrase([{ cli: "Cursor", machine: "this Mac" }, { cli: "Grok Build", machine: "Studio" }])).toBe("Cursor on this Mac and Grok Build on Studio");
+    expect(copiesPhrase([{ cli: "Codex", machine: "this Mac" }, { cli: "Grok Build", machine: "Studio" }])).toBe("Codex on this Mac and Grok Build on Studio");
     const many = ["a", "b", "c", "d", "e"].map((machine) => ({ cli: "Grok Build", machine }));
-    expect(copiesPhrase([{ cli: "Cursor", machine: "this Mac" }, ...many])).toBe("Cursor on this Mac and Grok Build on 5 machines");
+    expect(copiesPhrase([{ cli: "Codex", machine: "this Mac" }, ...many])).toBe("Codex on this Mac and Grok Build on 5 machines");
   });
 
   it("says machines away once", () => {

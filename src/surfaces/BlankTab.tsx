@@ -18,7 +18,7 @@ import { browserHistorySuggest } from "../lib/api";
 import { blankRows, KIND_TITLES, SETUP_TITLE, type BlankRow, type Kind } from "../lib/blankTab";
 import { holdBlankTab } from "../lib/blankTabFocus";
 import type { HistoryEntry } from "../lib/protocol";
-import { defaultModelOf, modelLabel, providerOf, type AgentChoice, type ProviderId } from "../lib/providers";
+import { defaultModelOf, modelLabel, providerLabel, type AgentChoice, type ProviderId } from "../lib/providers";
 import type { Session } from "../lib/types";
 import { SiteIcon } from "./chat/SiteIcon";
 import { terminalView } from "./load";
@@ -92,8 +92,6 @@ function pasteOneLine(event: ClipboardEvent<HTMLInputElement>) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-const providerName = (id: string) => providerOf(id)?.label ?? id;
-
 /** "Opus 5.5": the model a pick runs, its provider's default when it names none. */
 function modelName(choice: Pick<AgentChoice, "provider" | "model">): string {
   const model = choice.model || defaultModelOf(choice.provider);
@@ -149,7 +147,7 @@ export function BlankTab({ paneId, visible, agents, onPick }: Props) {
     switch (row.kind) {
       case "new":
         if (row.what === "session") {
-          return { ...base, icon: KIND_ICONS.session, title: KIND_TITLES.session, hint: `${providerName(effective.provider)} ${modelName(effective)}`, pick: { kind: "session", choice: effective } };
+          return { ...base, icon: KIND_ICONS.session, title: KIND_TITLES.session, hint: `${providerLabel(effective.provider)} ${modelName(effective)}`, pick: { kind: "session", choice: effective } };
         }
         return { ...base, icon: KIND_ICONS[row.what], title: KIND_TITLES[row.what], hint: KIND_HINTS[row.what], pick: kindPick(row.what) };
       case "setup":
@@ -158,8 +156,8 @@ export function BlankTab({ paneId, visible, agents, onPick }: Props) {
         const { choice } = row;
         const icon = <ProviderIcon provider={choice.provider} className="size-[18px]" />;
         return row.by === "provider"
-          ? { ...base, icon, title: providerName(choice.provider), hint: `New session with ${modelName(choice)}`, pick: { kind: "session", choice } }
-          : { ...base, icon, title: modelName(choice), hint: `New session with ${providerName(choice.provider)}`, pick: { kind: "session", choice } };
+          ? { ...base, icon, title: providerLabel(choice.provider), hint: `New session with ${modelName(choice)}`, pick: { kind: "session", choice } }
+          : { ...base, icon, title: modelName(choice), hint: `New session with ${providerLabel(choice.provider)}`, pick: { kind: "session", choice } };
       }
       case "existing": {
         const { session } = row;
@@ -168,7 +166,7 @@ export function BlankTab({ paneId, visible, agents, onPick }: Props) {
           ...base,
           icon: bot ? <BotAvatar seed={session.id} bare className="size-4" /> : <ProviderIcon provider={session.provider} className="size-4" />,
           title: session.name,
-          hint: bot ? "Bot" : `${providerName(session.provider)} session`,
+          hint: bot ? "Bot" : `${providerLabel(session.provider)} session`,
           pick: { kind: "existing", session },
         };
       }

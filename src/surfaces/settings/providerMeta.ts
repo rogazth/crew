@@ -38,12 +38,6 @@ export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
       script: "curl -fsSL https://opencode.ai/install | bash",
     },
   },
-  cursor: {
-    name: "Cursor",
-    vendor: "Anysphere",
-    blurb: "Models from many vendors, one subscription",
-    install: { script: "curl https://cursor.com/install -fsS | bash" },
-  },
   grok: {
     name: "Grok Build",
     vendor: "xAI",

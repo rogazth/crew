@@ -156,9 +156,9 @@ export function Pair({ first, second }: { first: ReactNode; second: ReactNode })
 }
 
 /**
- * A page the agent fetched. Claude and cursor hand back markdown (Claude's is
- * its own summary of the page), opencode the raw HTML: markdown reads as
- * prose, HTML as source that wraps instead of running off the side.
+ * A page the agent fetched. Claude hands back markdown (its own summary
+ * of the page), opencode the raw HTML: markdown reads as prose, HTML as
+ * source that wraps instead of running off the side.
  */
 export function FetchBody({ text, failed }: { text: string; failed: boolean }) {
   if (/^\s*<(?:!doctype|html)\b/i.test(text)) return <Pre head="page" text={text} wrap {...(failed ? { danger: true } : {})} />;

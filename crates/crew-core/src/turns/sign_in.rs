@@ -39,10 +39,9 @@ pub(crate) fn is_auth_failure(text: &str) -> bool {
         // Codex: its token could not be refreshed, whatever the reason that follows.
         "sign in again",
         "codex login",
-        // Cursor: ACP's auth-required error, and the handshake's own line.
+        // An ACP agent's auth-required error, and a handshake's own line.
         "authentication required",
         "could not log in",
-        "cursor-agent login",
         // Grok: its rejected sign-in, and a refresh it could not make.
         "grok login",
         "sign-in was rejected",
@@ -240,7 +239,7 @@ mod tests {
             "OAuth token has been revoked",
             "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
             "OAuth refresh token was rejected: invalid_grant",
-            "Cursor Agent could not log in (run `cursor-agent login` in a terminal): Authentication required",
+            "The agent could not log in: Authentication required",
             "Authentication required: token expired",
             "Your team sign-in was rejected. It may have expired or lack access. Run `grok login` to sign in again.",
             "Grok did not start: auth refresh failed",

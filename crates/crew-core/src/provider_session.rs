@@ -21,307 +21,8 @@ fn is_chat_id(id: &str) -> bool {
 }
 
 const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
-/// Cursor adds models without a release of Crew; a new one shows up within this.
+/// A CLI adds models without a release of Crew; a new one shows up within this.
 const MODELS_TTL: Duration = Duration::from_secs(10 * 60);
-
-static CURSOR_MODELS: Mutex<Option<(Instant, Vec<ListedModel>)>> = Mutex::new(None);
-/// Held while the CLI is asked, so callers that find nothing yet wait for
-/// that one answer instead of asking again.
-static CURSOR_LISTING: Mutex<()> = Mutex::new(());
-static CURSOR_REFRESHING: AtomicBool = AtomicBool::new(false);
-
-/// Lists cursor's models off the caller's thread when its CLI is installed,
-/// so the first model picker opened already has them.
-pub fn prewarm_cursor_models() {
-    thread::spawn(|| {
-        if shell_path::resolve("cursor-agent").is_some() {
-            cursor_models();
-        }
-    });
-}
-
-/// Every model `cursor-agent models` lists for this account, each effort and
-/// fast variant its own id (`grok-4.7-high-fast`). The CLI takes about a
-/// second, so only the first call waits for it: past `MODELS_TTL` the last
-/// answer is returned while a new one is read behind it. Empty when the CLI
-/// is missing or fails, and then asked again next time.
-pub fn cursor_models() -> Vec<ListedModel> {
-    if let Some((at, models)) = cached_cursor_models() {
-        if at.elapsed() >= MODELS_TTL && !CURSOR_REFRESHING.swap(true, Ordering::SeqCst) {
-            thread::spawn(|| {
-                refresh_cursor_models();
-                CURSOR_REFRESHING.store(false, Ordering::SeqCst);
-            });
-        }
-        return models;
-    }
-    let _listing = CURSOR_LISTING.lock().unwrap_or_else(|e| e.into_inner());
-    match cached_cursor_models() {
-        Some((_, models)) => models,
-        None => refresh_cursor_models(),
-    }
-}
-
-fn cached_cursor_models() -> Option<(Instant, Vec<ListedModel>)> {
-    CURSOR_MODELS.lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
-
-fn refresh_cursor_models() -> Vec<ListedModel> {
-    let models = list_cursor_models().unwrap_or_else(|err| {
-        tracing::warn!(error = %crate::trace::error_text(&err.to_string()), "models.read_failed");
-        Vec::new()
-    });
-    if !models.is_empty() {
-        *CURSOR_MODELS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), models.clone()));
-    }
-    models
-}
-
-fn list_cursor_models() -> Result<Vec<ListedModel>, String> {
-    let binary = shell_path::resolve("cursor-agent").ok_or_else(|| "`cursor-agent` was not found on your PATH.".to_string())?;
-    let mut child = Command::new(binary)
-        .arg("models")
-        .env("PATH", shell_path::joined())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("cursor-agent models: {e}"))?;
-    // Read while it runs: the list is bigger than a pipe holds on some systems.
-    let mut stdout = child.stdout.take().ok_or("cursor-agent models: no stdout")?;
-    let reader = thread::spawn(move || {
-        let mut out = String::new();
-        let _ = stdout.read_to_string(&mut out);
-        out
-    });
-    let deadline = Instant::now() + MODELS_TIMEOUT;
-    let status = loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) => break status,
-            None if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
-            None => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("cursor-agent models did not answer".into());
-            }
-        }
-    };
-    let out = reader.join().unwrap_or_default();
-    if !status.success() {
-        return Err(format!("cursor-agent models exited with {status}"));
-    }
-    Ok(parse_cursor_models(&out))
-}
-
-/// How cursor spells an effort on a variant id, longest suffix first, and the
-/// token Crew compares. `extra-high` and `xhigh` are one effort.
-const EFFORT_SUFFIXES: &[(&str, &str)] = &[
-    ("extra-high", "xhigh"),
-    ("xhigh", "xhigh"),
-    ("minimal", "minimal"),
-    ("medium", "medium"),
-    ("none", "none"),
-    ("high", "high"),
-    ("low", "low"),
-    ("max", "max"),
-];
-
-struct VariantParts {
-    base: String,
-    effort: Option<&'static str>,
-    fast: bool,
-}
-
-/// `grok-4.7-xhigh-fast` is `grok-4.7` at extra high, fast. The same split
-/// `splitVariant` does in `src/lib/providers.ts`.
-fn split_variant(id: &str) -> VariantParts {
-    let (rest, fast) = match id.strip_suffix("-fast") {
-        Some(rest) => (rest, true),
-        None => (id, false),
-    };
-    for (suffix, token) in EFFORT_SUFFIXES {
-        if let Some(base) = rest.strip_suffix(&format!("-{suffix}")) {
-            return VariantParts { base: base.to_string(), effort: Some(*token), fast };
-        }
-        if let Some(head) = rest.strip_suffix(&format!("-{suffix}-thinking")) {
-            return VariantParts { base: format!("{head}-thinking"), effort: Some(*token), fast };
-        }
-    }
-    VariantParts { base: rest.to_string(), effort: None, fast }
-}
-
-fn effort_token(value: &str) -> Option<&'static str> {
-    match value {
-        "xhigh" | "extra-high" | "extra_high" => Some("xhigh"),
-        "max" => Some("max"),
-        "high" => Some("high"),
-        "medium" => Some("medium"),
-        "low" => Some("low"),
-        "minimal" => Some("minimal"),
-        "none" => Some("none"),
-        _ => None,
-    }
-}
-
-fn is_auto_model(id: &str) -> bool {
-    id.is_empty() || id == "auto" || id == "default"
-}
-
-fn param_string(value: &serde_json::Value) -> Option<String> {
-    match value {
-        serde_json::Value::String(text) => Some(text.clone()),
-        serde_json::Value::Bool(on) => Some(on.to_string()),
-        serde_json::Value::Number(number) => Some(number.to_string()),
-        _ => None,
-    }
-}
-
-fn parameters_of(value: Option<&serde_json::Value>) -> Vec<(String, String)> {
-    value
-        .and_then(|value| value.as_array())
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| {
-                    let id = row.get("id").and_then(|id| id.as_str())?;
-                    let value = param_string(row.get("value")?)?;
-                    Some((id.to_string(), value))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// `selectedModel` is what the terminal last picked. Older files only have
-/// `model`, with the same parameters under `modelParameters`.
-fn selection_of(value: &serde_json::Value) -> Option<(String, Vec<(String, String)>)> {
-    if let Some(selected) = value.get("selectedModel").filter(|value| value.is_object()) {
-        let id = selected.get("modelId").and_then(|id| id.as_str()).unwrap_or("");
-        if !id.is_empty() {
-            return Some((id.to_string(), parameters_of(selected.get("parameters"))));
-        }
-    }
-    let id = value.get("model").and_then(|model| model.get("modelId")).and_then(|id| id.as_str())?;
-    let params =
-        value.get("modelParameters").and_then(|all| all.get(id)).map(|rows| parameters_of(Some(rows))).unwrap_or_default();
-    Some((id.to_string(), params))
-}
-
-fn same_family(base: &str, model_id: &str) -> bool {
-    if base == model_id || base.strip_suffix("-thinking") == Some(model_id) {
-        return true;
-    }
-    let prefixed = format!("cursor-{model_id}");
-    base == prefixed || base.strip_suffix("-thinking") == Some(prefixed.as_str())
-}
-
-/// The listed id for this selection: same family, same fast flag, and the
-/// effort when one was saved. An effort the list does not have is left unmatched.
-fn listed_variant<'a>(model_id: &str, effort: Option<&str>, fast: bool, listed: &'a [&'a str]) -> Option<&'a str> {
-    let mut hits: Vec<&str> = listed
-        .iter()
-        .copied()
-        .filter(|id| {
-            let variant = split_variant(id);
-            if !same_family(&variant.base, model_id) || variant.fast != fast {
-                return false;
-            }
-            match effort {
-                Some(wanted) => variant.effort == Some(wanted),
-                None => true,
-            }
-        })
-        .collect();
-    if hits.is_empty() {
-        return None;
-    }
-    hits.sort_by_key(|id| {
-        let variant = split_variant(id);
-        let exact = if variant.base == model_id { 0 } else { 1 };
-        let rank = if effort.is_some() {
-            0
-        } else {
-            match variant.effort {
-                None => 0,
-                Some("medium") => 1,
-                Some(_) => 2,
-            }
-        };
-        (exact, rank, id.len())
-    });
-    hits.first().copied()
-}
-
-fn synthesize_variant(model_id: &str, effort: Option<&str>, fast: bool) -> String {
-    let mut id = match effort {
-        Some(token) => format!("{model_id}-{token}"),
-        None => model_id.to_string(),
-    };
-    if fast {
-        id.push_str("-fast");
-    }
-    id
-}
-
-/// The `--model` id for what `cli-config.json` has selected. `auto` and the
-/// CLI's own `default` are Crew's `auto`. A parameterized id (`grok-4.7`) with
-/// its effort and fast flag becomes the variant `cursor-agent models` lists
-/// (`grok-4.7-xhigh`). `listed` is those ids; without them the variant is spelled
-/// from the parameters.
-pub fn cursor_selection(config: &str, listed: &[&str]) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(config).ok()?;
-    let (model_id, params) = selection_of(&value)?;
-    if is_auto_model(&model_id) {
-        return Some("auto".into());
-    }
-    let effort = params.iter().find_map(|(id, value)| {
-        if id == "reasoning_effort" || id == "effort" || id == "reasoning" {
-            effort_token(value)
-        } else {
-            None
-        }
-    });
-    let fast = params.iter().any(|(id, value)| id == "fast" && value == "true");
-    if let Some(id) = listed_variant(&model_id, effort, fast, listed) {
-        return Some(id.to_string());
-    }
-    Some(synthesize_variant(&model_id, effort, fast))
-}
-
-struct ConfigCache {
-    modified: SystemTime,
-    model: String,
-}
-
-static CURSOR_CONFIG: Mutex<Option<ConfigCache>> = Mutex::new(None);
-
-fn cached_listed_ids() -> Vec<String> {
-    cached_cursor_models().map(|(_, models)| models.into_iter().map(|model| model.id).collect()).unwrap_or_default()
-}
-
-/// The model cursor-agent has selected, as an id `--model` accepts. Missing
-/// or unreadable config is `auto`, which is the CLI's own stand-in.
-pub fn cursor_configured_model() -> String {
-    let Some(path) = home().map(|dir| dir.join(".cursor/cli-config.json")) else {
-        return "auto".into();
-    };
-    let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
-        return "auto".into();
-    };
-    {
-        let cache = CURSOR_CONFIG.lock().unwrap_or_else(|err| err.into_inner());
-        if let Some(hit) = cache.as_ref() {
-            if hit.modified == modified {
-                return hit.model.clone();
-            }
-        }
-    }
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let listed = cached_listed_ids();
-    let refs: Vec<&str> = listed.iter().map(String::as_str).collect();
-    let model = cursor_selection(&text, &refs).unwrap_or_else(|| "auto".into());
-    *CURSOR_CONFIG.lock().unwrap_or_else(|err| err.into_inner()) = Some(ConfigCache { modified, model: model.clone() });
-    model
-}
 
 /// Efforts Crew can hand Codex. Anything else (`ultra`, `persistent`) is left
 /// blank so the caller uses Codex's own default instead of a flag it would drop.
@@ -1692,21 +1393,6 @@ fn opencode_selected_model() -> String {
     model
 }
 
-/// `id - Label` lines between a heading and a tip. Labels carry zero-width
-/// spaces and doubled spaces the terminal hides; they go.
-fn parse_cursor_models(out: &str) -> Vec<ListedModel> {
-    out.lines()
-        .filter_map(|line| {
-            let (id, label) = line.trim().split_once(" - ")?;
-            if id.is_empty() || id.chars().any(char::is_whitespace) {
-                return None;
-            }
-            let label = label.replace('\u{200b}', "").split_whitespace().collect::<Vec<_>>().join(" ");
-            Some(ListedModel { id: id.to_string(), label, tiers: Some(Vec::new()), ..Default::default() })
-        })
-        .collect()
-}
-
 /// Where Claude keeps its transcripts: under `home`. Tests hand in their own.
 #[derive(Clone, Debug, Default)]
 pub struct ClaudeDirs {
@@ -1726,10 +1412,6 @@ impl ClaudeDirs {
 pub fn title(provider: &str, id: &str) -> Option<String> {
     let title = match provider {
         "codex" => codex_title(&codex_home()?.join("session_index.jsonl"), id),
-        "cursor" => {
-            let cursor = home()?.join(".cursor");
-            cursor_acp_title(&cursor.join("acp-sessions"), id).or_else(|| cursor_title(&cursor.join("chats"), id))
-        }
         "opencode" => opencode_title(&opencode_db()?, id),
         "grok" => grok_title(&grok_home()?.join("sessions"), id),
         _ => None,
@@ -1756,7 +1438,6 @@ pub fn has_conversation(
     }
     let Some(home) = home else { return true };
     match provider {
-        "cursor" => bound.is_some_and(|id| cursor_has_conversation(&home.join(".cursor/chats"), id)),
         "codex" | "opencode" => bound.is_some(),
         "grok" => grok_root(Some(home), std::env::var("GROK_HOME").ok().as_deref())
             .is_some_and(|root| bound.is_some_and(|id| grok_has_conversation(&root.join("sessions"), id))),
@@ -1781,21 +1462,6 @@ fn claude_has_turn(transcript: &Path) -> bool {
         .any(|record| record.get("type").and_then(|t| t.as_str()) == Some("user"))
 }
 
-/// `create-chat` writes nothing; the TUI writes `hasConversation: false` on
-/// open and flips it with the first message.
-fn cursor_has_conversation(chats: &Path, id: &str) -> bool {
-    if !is_chat_id(id) {
-        return false;
-    }
-    sorted_dirs(chats).into_iter().any(|folder| {
-        std::fs::read_to_string(folder.join(id).join("meta.json"))
-            .ok()
-            .and_then(|meta| serde_json::from_str::<serde_json::Value>(&meta).ok())
-            .and_then(|meta| meta.get("hasConversation")?.as_bool())
-            .unwrap_or(false)
-    })
-}
-
 /// Append-only: a `/rename` lands as a later line for the same id.
 pub(crate) fn codex_title(index: &Path, id: &str) -> Option<String> {
     let text = std::fs::read_to_string(index).ok()?;
@@ -1805,29 +1471,6 @@ pub(crate) fn codex_title(index: &Path, id: &str) -> Option<String> {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|entry| entry.get("id").and_then(|v| v.as_str()) == Some(id))
         .and_then(|entry| entry.get("thread_name")?.as_str().map(str::to_string))
-}
-
-/// Chats sit under a folder hashed from the cwd, so the id alone finds them.
-fn cursor_title(chats: &Path, id: &str) -> Option<String> {
-    if !is_chat_id(id) {
-        return None;
-    }
-    sorted_dirs(chats).into_iter().find_map(|folder| {
-        let meta = std::fs::read_to_string(folder.join(id).join("meta.json")).ok()?;
-        let value: serde_json::Value = serde_json::from_str(&meta).ok()?;
-        value.get("title")?.as_str().map(str::to_string)
-    })
-}
-
-/// A chat driven over ACP keeps its store in `acp-sessions/<id>`, where
-/// Cursor writes the title it gives it after the first turn.
-fn cursor_acp_title(sessions: &Path, id: &str) -> Option<String> {
-    if !is_chat_id(id) {
-        return None;
-    }
-    let meta = std::fs::read_to_string(sessions.join(id).join("meta.json")).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&meta).ok()?;
-    value.get("title")?.as_str().map(str::to_string)
 }
 
 /// opencode 2.x keeps its sessions in `session_v2`, and 1.x ones in
@@ -1866,9 +1509,10 @@ pub fn opencode_db() -> Option<PathBuf> {
     Some(data.join("opencode/opencode.db"))
 }
 
-/// Where cursor-agent wrote chat `id`'s transcript: under a folder hashed from
-/// the cwd, so the id alone finds it.
-pub fn cursor_transcript(id: &str) -> Option<PathBuf> {
+/// Legacy, read only: where cursor-agent wrote chat `id`'s transcript, under
+/// a folder hashed from the cwd, so the id alone finds it. Read once to bring
+/// a retired Cursor session's history into Crew (`history_import`).
+pub fn legacy_cursor_transcript(id: &str) -> Option<PathBuf> {
     if !is_chat_id(id) {
         return None;
     }
@@ -1971,48 +1615,6 @@ mod tests {
 
     use super::*;
     use crew_protocol::{ListedModel, ListedTier};
-
-    #[test]
-    fn a_terminal_selection_becomes_the_variant_the_cli_lists() {
-        let grok = r#"{"selectedModel":{"modelId":"grok-4.7","parameters":[
-            {"id":"context","value":"256k"},
-            {"id":"reasoning_effort","value":"xhigh"},
-            {"id":"fast","value":"false"}
-        ]}}"#;
-        let listed = [
-            "auto",
-            "grok-4.7-high",
-            "grok-4.7-xhigh",
-            "grok-4.7-xhigh-fast",
-            "cursor-grok-4.6-high",
-            "gpt-5.5-high",
-            "gpt-5.5-extra-high",
-        ];
-        assert_eq!(cursor_selection(grok, &listed).as_deref(), Some("grok-4.7-xhigh"));
-
-        let fast = r#"{"selectedModel":{"modelId":"grok-4.7","parameters":[
-            {"id":"reasoning_effort","value":"high"},
-            {"id":"fast","value":"true"}
-        ]}}"#;
-        assert_eq!(cursor_selection(fast, &listed).as_deref(), Some("grok-4.7-high-fast"));
-
-        // The parameterized id is `grok-4.6`; the listed one is prefixed.
-        let older = r#"{"model":{"modelId":"grok-4.6"},"modelParameters":{"grok-4.6":[{"id":"effort","value":"high"}]}}"#;
-        assert_eq!(cursor_selection(older, &listed).as_deref(), Some("cursor-grok-4.6-high"));
-
-        // `extra-high` and `xhigh` are the same effort; the list says which spelling it uses.
-        let sol = r#"{"selectedModel":{"modelId":"gpt-5.5","parameters":[{"id":"reasoning","value":"xhigh"}]}}"#;
-        assert_eq!(cursor_selection(sol, &listed).as_deref(), Some("gpt-5.5-extra-high"));
-    }
-
-    #[test]
-    fn auto_and_a_missing_list_still_name_a_model() {
-        let auto = r#"{"selectedModel":{"modelId":"default","parameters":[]},"model":{"displayModelId":"auto"}}"#;
-        assert_eq!(cursor_selection(auto, &[]).as_deref(), Some("auto"));
-        let grok = r#"{"selectedModel":{"modelId":"grok-4.7","parameters":[{"id":"reasoning_effort","value":"xhigh"}]}}"#;
-        assert_eq!(cursor_selection(grok, &[]).as_deref(), Some("grok-4.7-xhigh"));
-        assert!(cursor_selection("not json", &[]).is_none());
-    }
 
     #[test]
     fn codex_config_names_the_model_and_its_effort() {
@@ -2193,21 +1795,6 @@ note
         assert_eq!(grok_model_from(Some("  "), config, "grok-4.7"), "grok-4.5");
         assert_eq!(grok_model_from(None, config, "grok-4.7"), "grok-4.5");
         assert_eq!(grok_model_from(None, "[cli]\nauto_update = true\n", "grok-4.7"), "grok-4.7");
-    }
-
-    #[test]
-    fn cursor_models_are_read_from_the_listing_and_its_labels_cleaned() {
-        let out = "Available models\n\nauto - Auto (default)\ngrok-4.7-low-fast - Grok 4.7  Low Fast\u{200b}\u{200b}\n\
-                   claude-opus-5-5-medium - Claude Opus 5.5 1M\n\nTip: use --model <id> (or /model <id> in interactive mode) to switch.\n";
-        let ids: Vec<(String, String)> = parse_cursor_models(out).into_iter().map(|m| (m.id, m.label)).collect();
-        assert_eq!(
-            ids,
-            [
-                ("auto".to_string(), "Auto (default)".to_string()),
-                ("grok-4.7-low-fast".to_string(), "Grok 4.7 Low Fast".to_string()),
-                ("claude-opus-5-5-medium".to_string(), "Claude Opus 5.5 1M".to_string()),
-            ]
-        );
     }
 
     /// The CLI's reasons, as Crew shows them: the ones that rule the account
@@ -2412,34 +1999,6 @@ time.sleep(600)
     }
 
     #[test]
-    fn cursor_acp_title_reads_the_sessions_store() {
-        let root = temp_dir("cursor-acp-title");
-        std::fs::create_dir_all(root.join("f046c807-c613")).unwrap();
-        std::fs::write(root.join("f046c807-c613/meta.json"), r#"{"schemaVersion":1,"cwd":"/x","title":"Lisbon Trip Planner"}"#)
-            .unwrap();
-        std::fs::create_dir_all(root.join("untitled")).unwrap();
-        std::fs::write(root.join("untitled/meta.json"), r#"{"schemaVersion":1,"cwd":"/x"}"#).unwrap();
-        assert_eq!(cursor_acp_title(&root, "f046c807-c613").as_deref(), Some("Lisbon Trip Planner"));
-        assert_eq!(cursor_acp_title(&root, "untitled"), None);
-        assert_eq!(cursor_acp_title(&root, "../escape"), None);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn cursor_title_finds_the_chat_in_any_folder() {
-        let root = temp_dir("cursor-title");
-        let chat = root.join("0eaad84c/5e047119-f117");
-        std::fs::create_dir_all(&chat).unwrap();
-        std::fs::write(chat.join("meta.json"), r#"{"title":"Spanish Project"}"#).unwrap();
-        std::fs::create_dir_all(root.join("0eaad84c/untitled")).unwrap();
-        std::fs::write(root.join("0eaad84c/untitled/meta.json"), r#"{"hasConversation":false}"#).unwrap();
-        assert_eq!(cursor_title(&root, "5e047119-f117").as_deref(), Some("Spanish Project"));
-        assert_eq!(cursor_title(&root, "untitled"), None);
-        assert_eq!(cursor_title(&root, "../escape"), None);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn opencode_title_skips_the_placeholder() {
         let root = temp_dir("opencode-title");
         let db = root.join("opencode.db");
@@ -2490,22 +2049,6 @@ time.sleep(600)
         let cwd = "/Users/me/a😀b";
         let transcript = claude_transcript(&root.join(".claude"), cwd, "s");
         assert!(transcript.ends_with(".claude/projects/-Users-me-a--b/s.jsonl"), "{}", transcript.display());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_cursor_chat_counts_once_its_meta_says_so() {
-        let root = temp_dir("cursor-conversation");
-        let write = |id: &str, meta: &str| {
-            let chat = root.join("0eaad84c").join(id);
-            std::fs::create_dir_all(&chat).unwrap();
-            std::fs::write(chat.join("meta.json"), meta).unwrap();
-        };
-        write("spoken", r#"{"hasConversation":true}"#);
-        write("opened", r#"{"hasConversation":false}"#);
-        assert!(cursor_has_conversation(&root, "spoken"));
-        assert!(!cursor_has_conversation(&root, "opened"));
-        assert!(!cursor_has_conversation(&root, "reserved"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

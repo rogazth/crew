@@ -113,8 +113,8 @@ const RINGS_KEY = "usage:rings";
 /** Where the redesign's dev build kept the setup, in this browser, before it lived in the store. */
 const LEGACY_RINGS_KEY = "crew.proto.usageRings.v2";
 /** The providers that report a plan, in the order a fresh setup shows them. */
-const PLANS = ["claude", "codex", "cursor", "grok"];
-const DEFAULT_COLORS: Record<string, RingColorId> = { claude: "clay", codex: "blue", cursor: "teal", grok: "violet" };
+const PLANS = ["claude", "codex", "grok"];
+const DEFAULT_COLORS: Record<string, RingColorId> = { claude: "clay", codex: "blue", grok: "violet" };
 const FALLBACK: RingConfig = { order: PLANS, shown: PLANS.slice(0, MAX_RINGS), colors: DEFAULT_COLORS };
 let ringsLoaded = false;
 

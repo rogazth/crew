@@ -15,7 +15,7 @@ describe("isAuthFailure", () => {
   it("knows the other CLIs' sign-in failures", () => {
     expect(isAuthFailure("Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.")).toBe(true);
     expect(isAuthFailure("OAuth refresh token was rejected: invalid_grant")).toBe(true);
-    expect(isAuthFailure("Cursor Agent could not log in (run `cursor-agent login` in a terminal): Authentication required")).toBe(true);
+    expect(isAuthFailure("The agent could not log in: Authentication required")).toBe(true);
     expect(isAuthFailure("Authentication required: token expired")).toBe(true);
     expect(isAuthFailure("Your team sign-in was rejected. It may have expired or lack access. Run `grok login` to sign in again.")).toBe(true);
     expect(isAuthFailure("Grok did not start: auth refresh failed")).toBe(true);
@@ -31,7 +31,6 @@ describe("loginArgv", () => {
   it("runs each CLI's own login", () => {
     expect(loginArgv("claude", false)).toEqual(["claude", "auth", "login"]);
     expect(loginArgv("codex", false)).toEqual(["codex", "login"]);
-    expect(loginArgv("cursor", true)).toEqual(["cursor-agent", "login"]);
     expect(loginArgv("opencode", false)).toEqual(["opencode", "auth", "login"]);
     expect(loginArgv("grok", false)).toEqual(["grok", "login"]);
   });

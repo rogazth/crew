@@ -5,6 +5,7 @@ import type { Process } from "../../lib/processes";
 import type { BackgroundCommand } from "../../lib/protocol";
 import type { Ask } from "../../lib/turnRuntime";
 import type { TreeMention } from "../../lib/agentMentions";
+import type { ProviderId } from "../../lib/providers";
 import type { ProjectFile, Session } from "../../lib/types";
 import type { QueueScope } from "./Queue";
 
@@ -42,6 +43,10 @@ export type ChatActions = {
   openLogin: (sessionId: string, provider: string, command: string[]) => void;
   /** Asks the shell's dialog before something that costs the session work: a restart over running background work. */
   confirm: Ask;
+  /** The start screen with this provider picked, in that worktree (null is the main checkout). */
+  startSession?: (provider: ProviderId, worktree: string | null) => void;
+  /** Settings' Providers page on that machine, at this provider's row: its install and sign-in. */
+  openProvider?: (provider: ProviderId, envId: string) => void;
 };
 
 export const ChatContext = createContext<ChatActions>({

@@ -388,6 +388,8 @@ export function ConfirmDialog({ ask, onClose }: { ask: ConfirmAsk | null; onClos
 /* ── Jump: the nav's search lands on one row ────────────────────────── */
 
 let target: string | null = null;
+/** How long a jump waits for its row to appear. */
+const JUMP_WAIT_MS = 3000;
 const jumpListeners = new Set<() => void>();
 
 /** Asks the page that opens next to scroll to the row marked `data-setting={id}` and light it. */
@@ -406,8 +408,16 @@ function useJumpLanding(root: React.RefObject<HTMLDivElement | null>) {
   );
   useEffect(() => {
     if (!wanted) return;
-    const frame = requestAnimationFrame(() => {
-      const el = root.current?.querySelector<HTMLElement>(`[data-setting="${CSS.escape(wanted)}"]`);
+    // A row the page is still reading (a machine's providers) lands once it is there, for a few seconds.
+    const until = performance.now() + JUMP_WAIT_MS;
+    let frame = 0;
+    const land = () => {
+      // `~=`: one element may stand for several ids, as the install button does for every CLI not installed.
+      const el = root.current?.querySelector<HTMLElement>(`[data-setting~="${CSS.escape(wanted)}"]`);
+      if (!el && performance.now() < until) {
+        frame = requestAnimationFrame(land);
+        return;
+      }
       target = null;
       if (!el) return;
       const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -428,7 +438,8 @@ function useJumpLanding(root: React.RefObject<HTMLDivElement | null>) {
         ],
         { duration: 1600, easing: "ease-out" },
       );
-    });
+    };
+    frame = requestAnimationFrame(land);
     return () => cancelAnimationFrame(frame);
   }, [wanted, root]);
 }

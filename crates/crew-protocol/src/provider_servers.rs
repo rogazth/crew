@@ -28,8 +28,8 @@ pub struct ProviderServer {
     /// How many tools it has, when the CLI says.
     pub tools: Option<u32>,
     /// Left out of Crew's sessions of this provider on this machine. For
-    /// cursor and grok, which have no per-spawn way, it is the CLI's own
-    /// disable, so it is off outside Crew too.
+    /// grok, which has no per-spawn way, it is the CLI's own disable, so it
+    /// is off outside Crew too.
     pub off_in_crew: bool,
     /// Crew can start its sign-in from here.
     pub can_sign_in: bool,

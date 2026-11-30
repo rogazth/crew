@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blankRows, engineName, type BlankContext, type BlankRow } from "./blankTab";
-import { PROVIDERS, type ProviderId } from "./providers";
+import { PROVIDERS, setListedModels, type ProviderId } from "./providers";
 import type { Session } from "./types";
 
 const installed = (...ids: ProviderId[]) => PROVIDERS.filter((provider) => ids.includes(provider.id));
@@ -14,7 +14,7 @@ const GOOGLE = "https://www.google.com/search?q=%s";
 
 function ctx(over: Partial<BlankContext> = {}): BlankContext {
   return {
-    installed: installed("claude", "codex", "grok", "cursor"),
+    installed: installed("claude", "codex", "grok", "opencode"),
     choiceOf: (provider) => ({ provider, model: "", effort: "", access: "full" }),
     agents: [],
     history: [],
@@ -52,7 +52,8 @@ describe("blankRows", () => {
   });
 
   it("finds models when no provider or kind answers, the named provider's own first", () => {
-    for (const provider of ["claude", "cursor"] as const) {
+    setListedModels("opencode", [{ id: "opencode/claude-opus-5-5", label: "Claude Opus 5.5" }]);
+    for (const provider of ["claude", "opencode"] as const) {
       const first = blankRows(`${provider} opus`, ctx()).find((row) => row.kind === "agent");
       expect(first).toMatchObject({ by: "model", choice: { provider } });
     }

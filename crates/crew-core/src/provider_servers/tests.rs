@@ -72,14 +72,6 @@ const OPENCODE_MCP: &str = r#"{"location":{"directory":"/Users/me"},"data":[
   {"name":"repo-tool","status":{"status":"failed","error":"Connection closed: exited with code 1"}}
 ]}"#;
 
-// As cursor-agent 2026.10.19 prints `mcp list`, each status as its code writes it.
-const CURSOR_LIST: &str = "context7: ready\nfigma: requires_authentication\nslow: loading\noff: disabled\nnew: not loaded (needs approval)\nbad: Error: Connection failed\n";
-const CURSOR_CONFIG: &str = r#"{"mcpServers":{
-  "context7":{"url":"https://mcp.context7.com/mcp","headers":{"CONTEXT7_API_KEY":"header-secret"}},
-  "figma":{"url":"https://mcp.figma.com/mcp"},
-  "off":{"command":"npx","args":["-y","off-mcp"],"env":{"KEY":"env-secret"}}
-}}"#;
-
 // As grok 1.0.70 answers `mcp list --json`.
 const GROK_LIST: &str = r#"[
   {"url":"https://example.com/mcp","headers":{"Authorization":"Bearer header-secret"},"enabled":true,"name":"webby","scope":"project"},
@@ -180,31 +172,6 @@ fn opencodes_servers_join_its_config_and_how_its_service_has_them() {
     let repo = named(&servers, "repo-tool");
     assert_eq!((repo.scope.as_deref(), repo.state), (Some("project"), McpState::Failed));
     assert_eq!(repo.error.as_deref(), Some("Connection closed: exited with code 1"));
-}
-
-#[test]
-fn cursors_lines_are_read_with_its_config_beside_them() {
-    let servers = parse_cursor(CURSOR_LIST, Some(&value(CURSOR_CONFIG)));
-    no_secrets(&servers);
-    let states: Vec<_> = servers.iter().map(|s| (s.name.as_str(), s.state)).collect();
-    assert_eq!(
-        states,
-        [
-            ("context7", McpState::Connected),
-            ("figma", McpState::NeedsAuth),
-            ("slow", McpState::Pending),
-            ("off", McpState::Disabled),
-            ("new", McpState::Unknown),
-            ("bad", McpState::Failed),
-        ]
-    );
-    assert_eq!(named(&servers, "bad").error.as_deref(), Some("Connection failed"));
-    assert_eq!(named(&servers, "off").target, "npx -y off-mcp");
-    assert_eq!((named(&servers, "figma").transport.as_str(), named(&servers, "figma").can_sign_in), ("http", true));
-    assert_eq!(named(&servers, "slow").scope.as_deref(), Some("project"), "not in the user's file");
-    assert!(named(&servers, "off").can_remove && !named(&servers, "slow").can_remove);
-    assert!(parse_cursor("No MCP servers configured (expected in .cursor/mcp.json or ~/.cursor/mcp.json)", None).is_empty());
-    assert_eq!(parse_cursor("\u{1b}[32mx: ready\u{1b}[39m", None)[0].state, McpState::Connected);
 }
 
 #[test]
@@ -492,78 +459,6 @@ fn codexs_sign_in_requests_the_caught_redirect_from_its_own_listener() {
     assert!(redirect_uri.starts_with("http://127.0.0.1:") && redirect_uri.ends_with("/callback"), "{redirect_uri}");
     assert!(servers.callback(&state, "http://127.0.0.1:1/callback?code=good&state=cx-1").is_err(), "not its listener");
     servers.callback(&state, &format!("{redirect_uri}?code=good&state=cx-1")).expect("signed in");
-}
-
-// As cursor-agent 2026.10.19 says `mcp login` with no terminal: the page on a
-// line of its own, `open` run on it, then its listener until the redirect.
-const FAKE_CURSOR: &str = r#"#!/usr/bin/env python3
-import os, shutil, socket, subprocess, sys
-name = sys.argv[3]
-here = os.path.dirname(os.path.abspath(sys.argv[0]))
-print("MCP Login\nPreparing MCP login for %s..." % name, flush=True)
-if name == "ready":
-    print("✓ MCP login successful\nMCP 'ready' is ready.", flush=True)
-    sys.exit(0)
-if name == "nope":
-    print("✗ MCP login failed\nFailed to load MCP 'nope': MCP client \"nope\" not found in config", flush=True)
-    sys.exit(1)
-listener = socket.socket()
-listener.bind(("127.0.0.1", 0))
-listener.listen(1)
-port = listener.getsockname()[1]
-url = "https://www.figma.com/oauth/mcp?state=cu-1&redirect_uri=http%3A%2F%2Flocalhost%3A" + str(port) + "%2Fcallback"
-print("Opening your browser...\n" + url + "\n", flush=True)
-# Which `open` the PATH finds: Crew's, which opens nothing.
-open(os.path.join(here, "cursor-open"), "w").write(shutil.which("open") or "")
-subprocess.run(["open", url])
-print("Listening on http://localhost:%d/callback for the OAuth callback..." % port, flush=True)
-while True:
-    conn, _ = listener.accept()
-    request = b""
-    while b"\r\n\r\n" not in request:
-        chunk = conn.recv(4096)
-        if not chunk:
-            break
-        request += chunk
-    request = request.decode(errors="replace")
-    if request.startswith("GET /callback"):
-        break
-    conn.close()
-conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-conn.close()
-if "code=good" in request.split("\r\n")[0]:
-    print("✓ MCP login successful", flush=True)
-    sys.exit(0)
-print("✗ MCP login failed\nToken exchange failed: bad code", flush=True)
-sys.exit(1)
-"#;
-
-/// Cursor signs in with `mcp login` and no terminal: the page it prints opens
-/// in Crew's window, not the user's browser, and the caught redirect is
-/// requested from its listener; its exit says how it went.
-#[test]
-fn cursors_login_runs_without_a_terminal_and_takes_the_redirect_on_its_listener() {
-    let store = store();
-    let dir = temp_dir();
-    let servers = host(&store, &dir, &[("cursor-agent", FAKE_CURSOR)]);
-    let ProviderSignIn::Browser { state, auth_url, redirect_uri } = servers.sign_in("cursor", "figma").unwrap() else {
-        panic!("not a page")
-    };
-    assert_eq!(state, "cu-1");
-    assert!(auth_url.starts_with("https://www.figma.com/oauth/mcp"));
-    assert!(redirect_uri.starts_with("http://localhost:") && redirect_uri.ends_with("/callback"), "{redirect_uri}");
-    servers.callback(&state, &format!("{redirect_uri}?code=good&state=cu-1")).expect("signed in");
-    let opener = std::fs::read_to_string(dir.join("cursor-open")).unwrap();
-    assert!(opener.ends_with("crew-no-browser/open"), "{opener}");
-
-    let ProviderSignIn::Browser { state, redirect_uri, .. } = servers.sign_in("cursor", "figma").unwrap() else {
-        panic!("not a page")
-    };
-    let failed = servers.callback(&state, &format!("{redirect_uri}?code=bad&state=cu-1")).unwrap_err();
-    assert_eq!(failed, "Token exchange failed: bad code");
-
-    assert_eq!(servers.sign_in("cursor", "ready").unwrap_err(), "Cursor is already signed in to ready.");
-    assert!(servers.sign_in("cursor", "nope").unwrap_err().contains("not found in config"));
 }
 
 const FAKE_GROK: &str = r#"#!/usr/bin/env python3

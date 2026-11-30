@@ -59,11 +59,6 @@ const PROVIDER_ASKS: Ask[] = [
   { provider: "opencode", label: "Webfetch", ask: "Check the page.", name: "webfetch", title: "Fetch https://example.com", input: { url: "https://example.com", format: "markdown" } },
   { provider: "opencode", label: "Read outside", ask: "Compare with the other repo.", name: "read", title: "Read x.rs", input: { filePath: "/other/x.rs" } },
   { provider: "opencode", label: "Outside the project", ask: "Look in the other repo.", name: "external_directory", title: "/other/dir/*", input: { resources: ["/other/dir/*"] } },
-  // Cursor: `classify_request` (providers/cursor.rs).
-  { provider: "cursor", label: "Shell", ask: "Make the file.", name: "bash", title: "touch made.txt", input: { command: "touch made.txt", reason: "Shell allowlist is empty" } },
-  { provider: "cursor", label: "Edit", ask: "Change b.", name: "edit", title: "Edit b.txt", input: { path: "/repo/b.txt" } },
-  { provider: "cursor", label: "Delete", ask: "Remove b.", name: "delete", title: "Delete b.txt", input: { path: "/repo/b.txt" } },
-  { provider: "cursor", label: "MCP", ask: "Echo it.", name: "mcp__spike__echo", title: "spike · echo", input: { text: "hi" } },
   // Grok: `classify_request` (providers/grok.rs).
   { provider: "grok", label: "Shell", ask: "Say hi.", name: "bash", title: "printf hi", input: { variant: "bash", command: "printf hi" } },
   { provider: "grok", label: "Edit", ask: "Change a.", name: "edit", title: "Edit a.txt", input: { path: "/repo/a.txt" } },
@@ -86,7 +81,7 @@ const HEREDOC = [
 ].join("\n");
 const BIG_BEFORE = Array.from({ length: 40 }, (_, i) => `export const setting${i} = readSetting("workspace.${i}", { fallback: ${i}, scope: "global", validate: (value) => typeof value === "number" && value >= 0 });`).join("\n");
 const BIG_AFTER = Array.from({ length: 46 }, (_, i) => `export const setting${i} = readSetting("workspace.${i}", { fallback: ${i * 2}, scope: "workspace", validate: isNonNegativeNumber, migrate: (old) => old * 2 });`).join("\n");
-const MANY_PATHS = Array.from({ length: 24 }, (_, i) => `/Users/me/Developer/crew/crates/crew-core/src/providers/${["claude", "codex", "opencode", "cursor", "grok", "shared"][i % 6]}/handlers/permission_request_${i}.rs`);
+const MANY_PATHS = Array.from({ length: 24 }, (_, i) => `/Users/me/Developer/crew/crates/crew-core/src/providers/${["claude", "codex", "opencode", "grok", "runtime", "shared"][i % 6]}/handlers/permission_request_${i}.rs`);
 const LONG_PLAN = [
   "# Move sessions to the new store",
   "",
@@ -139,7 +134,7 @@ function toExample(item: Ask): Example {
   };
 }
 
-const PROVIDER_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", cursor: "Cursor", grok: "Grok" };
+const PROVIDER_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", grok: "Grok" };
 
 /** A browser call waiting on the person, as the daemon's request and the provider's pending row show it. */
 const browserAsk = (id: string, title: string, browser: NonNullable<Example["browser"]>, name = "browser_snapshot"): Example => ({

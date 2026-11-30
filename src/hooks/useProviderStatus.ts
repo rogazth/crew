@@ -35,7 +35,7 @@ const asking = new Map<string, Promise<ProviderStatus | null>>();
 /**
  * Asks machine `envId` about one CLI again, past the daemon's caches, and
  * folds the answer into what is known of that machine. Quick: a job that ended
- * does not wait on the other CLIs (cursor-agent's lookups take seconds).
+ * does not wait on the other CLIs (some take seconds to answer).
  */
 export function refreshProvider(envId: string, provider: string): Promise<ProviderStatus | null> {
   const key = `${envId}\n${provider}`;

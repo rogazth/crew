@@ -12,7 +12,7 @@ import {
   PROVIDERS,
   modelLabel,
   modelsOf,
-  providerOf,
+  providerLabel,
   searchModels,
   type Model,
   type ModelMatch,
@@ -177,7 +177,7 @@ export function ModelPicker({ ref, provider, model, trigger = "field", row, comp
       ) : chip ? (
         <Popover.Trigger
           disabled={disabled}
-          title={`${providerOf(provider)?.label ?? provider} ${modelLabel(provider, model)}`}
+          title={`${providerLabel(provider)} ${modelLabel(provider, model)}`}
           className="flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] leading-4 text-text ring-1 ring-hairline outline-none transition-colors duration-100 hover:bg-hover focus-visible:ring-focus/50 disabled:text-text-muted disabled:hover:bg-transparent data-popup-open:bg-hover"
         >
           <ProviderIcon provider={provider} className="size-3.5" />
@@ -187,7 +187,7 @@ export function ModelPicker({ ref, provider, model, trigger = "field", row, comp
         <Popover.Trigger className="flex h-8 w-full items-center gap-2 rounded-md bg-canvas px-2.5 text-text ring ring-border outline-none transition-[box-shadow] hover:ring-border-strong focus-visible:ring-[1.5px] focus-visible:ring-focus/50 data-popup-open:ring-[1.5px] data-popup-open:ring-focus/50">
           <ProviderIcon provider={provider} className="size-4" />
           <span className="min-w-0 flex-1 truncate text-left">
-            {providerOf(provider)?.label} {modelLabel(provider, model)}
+            {providerLabel(provider)} {modelLabel(provider, model)}
           </span>
           <ChevronsUpDownIcon className="size-3.5 shrink-0 text-icon" />
         </Popover.Trigger>
@@ -292,7 +292,7 @@ export function ModelPicker({ ref, provider, model, trigger = "field", row, comp
                 </div>
 
                 <div ref={measure} role="tabpanel" onScroll={fade} className="crew-scroll-shadow flex min-w-0 flex-1 flex-col overflow-y-auto p-1.5 [--fade-size:32px]">
-                  <span className="px-2 pt-1 pb-1.5 text-[11px] text-text-muted">{providerOf(tab)?.label} models</span>
+                  <span className="px-2 pt-1 pb-1.5 text-[11px] text-text-muted">{providerLabel(tab)} models</span>
                   {rows.map((row, index) => (
                     <ModelRow
                       key={row.model.id}

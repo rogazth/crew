@@ -37,7 +37,6 @@ use crate::transcript::TranscriptHub;
 use crate::working_set;
 
 mod codex;
-mod cursor;
 mod episode;
 mod grok;
 mod mcp;
@@ -48,10 +47,9 @@ mod sign_in;
 #[cfg(test)]
 pub(crate) use codex::fake_codex;
 use codex::CodexLive;
-use cursor::CursorLive;
-#[cfg(test)]
-pub(crate) use cursor::{fake_cursor, ACP_NOTE as CURSOR_ACP_NOTE};
 use episode::{EpisodeTurn, Memory};
+#[cfg(test)]
+pub(crate) use grok::fake_grok;
 use grok::GrokLive;
 #[cfg(test)]
 pub(crate) use opencode::fake_opencode_server;
@@ -96,7 +94,7 @@ fn offers_fast(provider: &str) -> bool {
     match provider {
         "claude" => crate::provider_session::claude_fast_mode_cached()
             .is_some_and(|mode| matches!(mode.availability, Available | Cooldown)),
-        "codex" | "cursor" => true,
+        "codex" => true,
         _ => false,
     }
 }
@@ -230,6 +228,13 @@ fn dispatch_of(params: &TurnStart) -> Option<mailbox::Dispatch> {
 
 /// What `begin` answers when the session has a turn already.
 const ALREADY_RUNNING: &str = "Turn already running";
+
+/// Why a turn cannot run on a provider Crew does not drive. A retired one
+/// (Cursor) is refused before this, in `begin`; this is for anything else.
+fn unavailable_provider(provider: &str) -> String {
+    session::retired_refusal(provider)
+        .unwrap_or_else(|| format!("{provider} is not available in Crew. Start a new session with another agent."))
+}
 
 /// Whether `session` carries on the provider's own conversation: the next
 /// turn resumes it by its provider id and is handed no tail. A bot does while
@@ -736,7 +741,6 @@ impl ClaudeLive {
 enum Live {
     Claude(Box<ClaudeLive>),
     Codex(Box<CodexLive>),
-    Cursor(Box<CursorLive>),
     Grok(Box<GrokLive>),
     Opencode(Box<OpencodeLive>),
 }
@@ -754,12 +758,6 @@ pub struct TurnHost {
     mcp_exe: Arc<Mutex<Option<String>>>,
     /// Where Claude keeps its conversations, when not under `$HOME`.
     claude_home: Arc<Mutex<Option<std::path::PathBuf>>>,
-    /// Where Cursor keeps its ACP sessions' stores (`~/.cursor/acp-sessions`),
-    /// when not under `$HOME`.
-    cursor_acp_sessions: Arc<Mutex<Option<std::path::PathBuf>>>,
-    /// Where Cursor keeps its installed plugins (`~/.cursor/plugins/cache`),
-    /// when not under `$HOME`. Its skills are read from there.
-    cursor_plugins: Arc<Mutex<Option<std::path::PathBuf>>>,
     runtime: Arc<Mutex<Option<tokio::runtime::Handle>>>,
     cancelled: Arc<Mutex<HashSet<String>>>,
     /// Questions answered, by session and request: the second answer to one,
@@ -859,8 +857,6 @@ impl TurnHost {
             #[cfg(test)]
             mcp_exe: Arc::new(Mutex::new(None)),
             claude_home: Arc::new(Mutex::new(None)),
-            cursor_acp_sessions: Arc::new(Mutex::new(None)),
-            cursor_plugins: Arc::new(Mutex::new(None)),
             runtime: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(Mutex::new(HashSet::new())),
             answered: Arc::new(Mutex::new(HashSet::new())),
@@ -1028,7 +1024,7 @@ impl TurnHost {
             tools: &tools,
             // Claude's AskUserQuestion, Codex's user-input requests,
             // opencode's question forms and Grok's `ask_user_question` reach
-            // the parent. Cursor offers none.
+            // the parent.
             question_tool: matches!(session.provider.as_str(), "claude" | "codex" | "opencode" | "grok"),
             workspace: workspace.as_ref(),
         }))
@@ -1046,18 +1042,6 @@ impl TurnHost {
     #[cfg(test)]
     pub fn override_mcp_exe(&self, path: impl Into<String>) {
         *self.mcp_exe.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.into());
-    }
-
-    /// Look for Cursor's ACP session stores in `dir` instead of
-    /// `~/.cursor/acp-sessions`.
-    pub fn override_cursor_acp_sessions(&self, dir: impl Into<std::path::PathBuf>) {
-        *self.cursor_acp_sessions.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.into());
-    }
-
-    /// Look for Cursor's installed plugins in `dir` instead of
-    /// `~/.cursor/plugins/cache`.
-    pub fn override_cursor_plugins(&self, dir: impl Into<std::path::PathBuf>) {
-        *self.cursor_plugins.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.into());
     }
 
     /// Look for Claude's conversations under `home` instead of `$HOME`.
@@ -1193,6 +1177,8 @@ impl TurnHost {
     pub fn start_by_user(&self, mut params: TurnStart) -> Result<TurnStarted, String> {
         params.letter_id = None;
         let session = session::get(&self.store, params.session_id.clone())?.ok_or_else(|| "Session not found".to_string())?;
+        // Read only: nothing is queued or written for a retired provider's session.
+        session::refuse_retired(&session)?;
         let drive = driven(&session);
         if drive.is_none() || params.hidden == Some(true) || params.from_bot.is_some() {
             return self.start(params);
@@ -1305,6 +1291,7 @@ impl TurnHost {
     /// behind it, only later.
     pub fn send_now(&self, session_id: &str, letter_id: &str) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or_else(|| "Session not found".to_string())?;
+        session::refuse_retired(&session)?;
         if driven(&session).is_none() {
             return Err(format!("{} has no queue of the user's to send from.", session.name));
         }
@@ -1317,6 +1304,7 @@ impl TurnHost {
     /// one turn headed by it, as for Send now.
     pub fn interrupt_with(&self, session_id: &str, letter_id: &str) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or_else(|| "Session not found".to_string())?;
+        session::refuse_retired(&session)?;
         if driven(&session).is_none() {
             return Err(format!("{} is not a session Crew drives.", session.name));
         }
@@ -1369,6 +1357,8 @@ impl TurnHost {
     /// when this turn ends.
     fn begin(&self, mut params: TurnStart, letters: Vec<mailbox::Letter>) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, params.session_id.clone())?.ok_or_else(|| "Session not found".to_string())?;
+        // Every turn starts here, whoever asked: a retired provider's session takes none.
+        session::refuse_retired(&session)?;
         let Some(drive) = driven(&session) else {
             return Err(format!("{} is not a session Crew drives.", session.name));
         };
@@ -1377,7 +1367,6 @@ impl TurnHost {
             let live = self.lock().get(&params.session_id).is_some_and(|live| match live {
                 Live::Claude(row) => row.active,
                 Live::Codex(row) => row.active,
-                Live::Cursor(row) => row.active,
                 Live::Grok(row) => row.active,
                 Live::Opencode(row) => row.active,
             });
@@ -1623,18 +1612,21 @@ impl TurnHost {
     ///   `config/mcpServer/reload`. Without one its thread reads them as it opens.
     /// - opencode: its server reads every folder again (`location/reload`),
     ///   unless another session has an ask open that it would cancel.
-    /// - Cursor lists nothing a running CLI could be asked to read again: it
+    /// - Grok lists nothing a running CLI could be asked to read again: it
     ///   does when the session restarts.
     pub fn commands_reload(&self, session_id: &str) -> Result<crew_protocol::CommandCatalog, String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or("No such session")?;
         let cwd = if session.kind == "bot" { String::new() } else { session::cwd(&self.store, &session)? };
+        // Read only: a retired provider's session has nothing to read again, and says nothing.
+        if session::is_retired_provider(&session.provider) {
+            return Ok(self.menu_of(&session, &cwd));
+        }
         let note = match session.provider.as_str() {
             "claude" => self.reload_claude(&session, &cwd)?,
             "codex" => self.reload_codex(&session, &cwd)?,
             "opencode" => self.reload_opencode(&session, &cwd)?,
             other => {
                 let name = match other {
-                    "cursor" => "Cursor",
                     "grok" => "Grok",
                     other => other,
                 };
@@ -1714,6 +1706,7 @@ impl TurnHost {
     /// restart's own (see `turns/sign_in.rs`).
     fn restart(&self, session_id: &str, force: bool, signed_in: Option<&str>) -> Result<(), String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or("No such session")?;
+        session::refuse_retired(&session)?;
         let running: Vec<String> = self
             .background
             .list(session_id)
@@ -1731,7 +1724,6 @@ impl TurnHost {
             let active = self.lock().get(session_id).is_some_and(|live| match live {
                 Live::Claude(row) => row.active,
                 Live::Codex(row) => row.active,
-                Live::Cursor(row) => row.active,
                 Live::Grok(row) => row.active,
                 Live::Opencode(row) => row.active,
             });
@@ -2071,7 +2063,6 @@ impl TurnHost {
         let key = (session_id.to_string(), request_id);
         let decided = format!("{decision:?}");
         let taken = self.codex_respond(session_id, request_id, decision.clone()).is_some()
-            || self.cursor_respond(session_id, request_id, decision.clone()).is_some()
             || self.grok_respond(session_id, request_id, decision.clone()).is_some()
             || self.opencode_respond(session_id, request_id, decision.clone()).is_some()
             || {
@@ -2128,7 +2119,6 @@ impl TurnHost {
         let key = (session_id.to_string(), request_id);
         let dismissed = answers.is_none();
         let taken = self.codex_answer(session_id, request_id, answers.clone()).is_some()
-            || self.cursor_answer(session_id, request_id, answers.clone()).is_some()
             || self.grok_answer(session_id, request_id, answers.clone()).is_some()
             || self.opencode_answer(session_id, request_id, answers.clone()).is_some()
             || {
@@ -2176,7 +2166,6 @@ impl TurnHost {
                 let stderr = match live {
                     Live::Claude(row) => &mut row.stderr,
                     Live::Codex(row) => &mut row.stderr,
-                    Live::Cursor(row) => &mut row.stderr,
                     Live::Grok(row) => &mut row.stderr,
                     // A binding on the server has no process of its own.
                     Live::Opencode(_) => return,
@@ -2207,7 +2196,6 @@ impl TurnHost {
         let provider = match live {
             Live::Claude(_) => "Claude Code",
             Live::Codex(_) => "Codex",
-            Live::Cursor(_) => "Cursor Agent",
             Live::Grok(_) => "Grok",
             Live::Opencode(_) => "opencode",
         };
@@ -2216,7 +2204,6 @@ impl TurnHost {
         let (mid_turn, asked) = match &*live {
             Live::Claude(row) => (row.active, row.cancelled),
             Live::Codex(row) => (row.active, row.cancelled || (row.active && row.settled)),
-            Live::Cursor(row) => (row.active, row.cancelled || (row.active && row.settled)),
             Live::Grok(row) => (row.active, row.cancelled || (row.active && row.settled)),
             Live::Opencode(_) => (false, true),
         };
@@ -2270,27 +2257,6 @@ impl TurnHost {
                 self.transcripts.apply(session_id, HarnessEvent::SessionEnded { code });
                 self.signal(session_id, TurnOutcome::Failed(exit_message(provider, code, &stderr)));
             }
-            Live::Cursor(row) => {
-                row.release();
-                // No turn is running: a process a child kept died while idle.
-                // Its entry goes, so the next message spawns one and loads the
-                // session.
-                if !row.active {
-                    drop(map);
-                    self.detach(session_id);
-                    return;
-                }
-                if row.cancelled || row.settled {
-                    return;
-                }
-                let mid = row.active;
-                let stderr = row.stderr.clone();
-                if mid {
-                    drop(map);
-                    self.transcripts.apply(session_id, HarnessEvent::SessionEnded { code });
-                    self.signal(session_id, TurnOutcome::Failed(exit_message(provider, code, &stderr)));
-                }
-            }
             Live::Grok(row) => {
                 row.release();
                 if !row.active {
@@ -2323,13 +2289,6 @@ impl TurnHost {
                         let _ = tx.send(outcome);
                     }
                 }
-                Live::Cursor(row) => {
-                    row.active = false;
-                    row.settled = true;
-                    if let Some(tx) = row.turn_tx.take() {
-                        let _ = tx.send(outcome);
-                    }
-                }
                 Live::Grok(row) => {
                     row.active = false;
                     row.settled = true;
@@ -2355,13 +2314,9 @@ impl TurnHost {
     fn cancel(&self, session_id: &str, kill: bool, reason: &'static str) {
         tracing::info!(session_id, kill, reason, "turn.stop_requested");
         self.mark_stop(session_id);
-        // Codex and Cursor are asked to stop their turn, and its end ends
-        // this one. Without a turn to interrupt, it settles here.
-        if self.codex_interrupt(session_id)
-            || self.cursor_interrupt(session_id)
-            || self.grok_interrupt(session_id)
-            || self.opencode_interrupt(session_id)
-        {
+        // Codex, Grok and opencode are asked to stop their turn, and its end
+        // ends this one. Without a turn to interrupt, it settles here.
+        if self.codex_interrupt(session_id) || self.grok_interrupt(session_id) || self.opencode_interrupt(session_id) {
             return;
         }
         // Claude is interrupted, never told to stop its tasks: `initialize`
@@ -2406,15 +2361,6 @@ impl TurnHost {
                         }
                     }
                     Live::Codex(row) => {
-                        row.cancelled = true;
-                        row.active = false;
-                        row.settled = true;
-                        row.release();
-                        if let Some(tx) = row.turn_tx.take() {
-                            let _ = tx.send(TurnOutcome::Stopped);
-                        }
-                    }
-                    Live::Cursor(row) => {
                         row.cancelled = true;
                         row.active = false;
                         row.settled = true;
@@ -2641,10 +2587,9 @@ impl TurnHost {
         let outcome = match session.provider.as_str() {
             "claude" => self.run_claude(session, params, history),
             "codex" => self.run_codex(session, params, history),
-            "cursor" => self.run_cursor(session, params, history),
             "grok" => self.run_grok(session, params, history),
             "opencode" => self.run_opencode(session, params, history),
-            other => TurnOutcome::Failed(format!("{other} agents are not wired up yet. Pick Claude for now.")),
+            other => TurnOutcome::Failed(unavailable_provider(other)),
         };
         trace_turn_end(&outcome, started);
         self.finish_turn(row, outcome, carried);
@@ -2853,7 +2798,7 @@ impl TurnHost {
     }
 
     /// The provider read the letters its turn was handed (Claude replayed the
-    /// message, Codex started the turn, opencode and Cursor took the prompt):
+    /// message, Codex started the turn, opencode and Grok took the prompt):
     /// they are delivered now, not when the turn ends (plan decision 18).
     pub(crate) fn confirm_carried(&self, session_id: &str) {
         let read = self.carrying.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
@@ -2882,6 +2827,10 @@ impl TurnHost {
         let Some(drive) = driven(&session) else {
             return false;
         };
+        // Read only: what waits for a retired provider's session stays as it is.
+        if session::refuse_retired(&session).is_err() {
+            return false;
+        }
         if drive == Driven::Bot {
             return self.drain_mailbox(session_id);
         }
@@ -2945,9 +2894,9 @@ impl TurnHost {
     /// interrupting a tool. A message waits for the turn's end: a
     /// `send_message` steers by default, so what is left here is one sent with
     /// `steer: false`, one sent while the session was paused, the user's own
-    /// (they chose to queue), one with a command, and anything for Cursor,
-    /// which would cancel the turn: they wait for its end, which hands them
-    /// over as one turn.
+    /// (they chose to queue), one with a command, and anything for Grok,
+    /// which takes no steer: they wait for its end, which hands them over as
+    /// one turn.
     fn steer_waiting(&self, session: &crate::session::Session, pending: &[mailbox::Letter]) -> bool {
         if !STEERABLE.contains(&session.provider.as_str())
             || pending.iter().any(|letter| {
@@ -3240,6 +3189,12 @@ impl TurnHost {
         };
         for row in rows.into_iter().filter(|row| row.kind == "child" && row.status == "starting") {
             if self.is_running(&row.id) {
+                continue;
+            }
+            // Read only: a retired provider's subagent takes no turn. It is
+            // settled quietly, with no note and no report to its parent.
+            if session::is_retired_provider(&row.provider) {
+                self.transcripts.set_status(&row.id, "exited", None);
                 continue;
             }
             let cwd = session::cwd(&self.store, &row).unwrap_or_default();
@@ -3543,22 +3498,17 @@ impl TurnHost {
         rest: Vec<Extra>,
     ) -> Result<(), String> {
         // The kind first, out of the lock: `codex_steer` takes it again.
-        let (codex, cursor, opencode, grok) = match self.lock().get(session_id) {
-            Some(Live::Codex(_)) => (true, false, false, false),
-            Some(Live::Cursor(_)) => (false, true, false, false),
-            Some(Live::Opencode(_)) => (false, false, true, false),
-            Some(Live::Grok(_)) => (false, false, false, true),
-            _ => (false, false, false, false),
+        let (codex, opencode, grok) = match self.lock().get(session_id) {
+            Some(Live::Codex(_)) => (true, false, false),
+            Some(Live::Opencode(_)) => (false, true, false),
+            Some(Live::Grok(_)) => (false, false, true),
+            _ => (false, false, false),
         };
         if codex {
             return self.codex_steer(session_id, text, from, letter, files, rest);
         }
         if opencode {
             return self.opencode_steer(session_id, text, from, letter, files, rest);
-        }
-        if cursor {
-            // No `session/steer`, and a second prompt cancels the first.
-            return Err("Cursor cannot take a message in the middle of a turn".into());
         }
         if grok {
             return Err("Grok cannot take a message in the middle of a turn".into());
@@ -3962,7 +3912,6 @@ impl TurnHost {
                 let map = host.lock();
                 match map.get(&id) {
                     Some(Live::Codex(live)) => live.active && !live.saw_output && !live.cancelled,
-                    Some(Live::Cursor(live)) => live.active && !live.saw_output && !live.cancelled,
                     Some(Live::Grok(live)) => live.active && !live.saw_output && !live.cancelled,
                     Some(Live::Opencode(live)) => live.active && !live.saw_output && !live.cancelled,
                     _ => false,
@@ -3986,7 +3935,6 @@ impl TurnHost {
             let mut map = self.lock();
             match map.get_mut(session_id) {
                 Some(Live::Codex(live)) => live.saw_output = true,
-                Some(Live::Cursor(live)) => live.saw_output = true,
                 // Grok's handshake and `available_commands_update` are not the
                 // model speaking. The driver sets this on a real update.
                 Some(Live::Grok(_)) => {}
@@ -3998,7 +3946,6 @@ impl TurnHost {
             match map.get(session_id) {
                 Some(Live::Claude(_)) => "claude",
                 Some(Live::Codex(_)) => "codex",
-                Some(Live::Cursor(_)) => "cursor",
                 Some(Live::Grok(_)) => "grok",
                 Some(Live::Opencode(_)) | None => return,
             }
@@ -4006,7 +3953,6 @@ impl TurnHost {
         match kind {
             "claude" => self.handle_claude_line(session_id, line),
             "codex" => self.handle_codex_line(session_id, line),
-            "cursor" => self.handle_cursor_line(session_id, line),
             "grok" => self.handle_grok_line(session_id, line),
             _ => {}
         }
@@ -4909,10 +4855,6 @@ impl TurnHost {
 
     pub(crate) fn test_install_codex(&self, id: &str) {
         self.lock().insert(id.to_string(), Live::Codex(Box::new(CodexLive::new(None, Launch::none()))));
-    }
-
-    pub(crate) fn test_install_cursor(&self, id: &str) {
-        self.lock().insert(id.to_string(), Live::Cursor(Box::new(CursorLive::new(None))));
     }
 
     pub(crate) fn test_install_grok(&self, id: &str) {

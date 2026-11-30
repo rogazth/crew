@@ -187,7 +187,7 @@ function ServerPage({ groupKey }: { groupKey: string }) {
   if (!service) return null;
   const first = service.servers[0]!;
   const on = serviceOn(service, v.choices);
-  // Cursor and Grok have no per-session way to leave a server out: off in Crew writes their own config.
+  // Grok has no per-session way to leave a server out: off in Crew writes its own config.
   const outside = service.machines.flatMap((m) =>
     m.servers
       .filter((x) => !perSpawn(x.provider) && !x.offInCrew)

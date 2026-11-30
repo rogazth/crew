@@ -1,5 +1,5 @@
 //! Signing in. The daemon hosts the sign-in itself, with no terminal: Claude
-//! Code, Grok and Cursor run their own `login` in the background
+//! Code and Grok run their own `login` in the background
 //! ([`ProviderLogins::start_cli`]), and Codex keeps a `codex app-server` alive
 //! while the user approves a device code. Either way the page is opened in a
 //! browser and the `provider-login` event says how it ended. OpenCode asks
@@ -32,7 +32,6 @@ pub fn command(provider: &str) -> Result<ProviderLoginCommand, String> {
     let (login, logout) = match provider {
         "claude" => ("claude auth login", "claude auth logout"),
         "codex" => ("codex login", "codex logout"),
-        "cursor" => ("cursor-agent login", "cursor-agent logout"),
         "opencode" => ("opencode auth login", "opencode auth logout"),
         "grok" => ("grok login", "grok logout"),
         other => return Err(format!("unknown provider `{other}`")),
@@ -58,12 +57,6 @@ fn grok_device(line: &str) -> Option<(String, String)> {
     let (_, query) = url.split_once('?')?;
     let code = query.split('&').find_map(|pair| pair.strip_prefix("user_code="))?;
     (!code.is_empty()).then(|| (url.to_string(), code.to_string()))
-}
-
-/// The page `cursor-agent login` prints and waits on:
-/// `Open a browser and navigate to this link: https://cursor.com/loginDeepControl?…`.
-fn cursor_login_url(line: &str) -> Option<String> {
-    link_in(line).filter(|url| url.contains("cursor.com/login")).map(str::to_string)
 }
 
 /// A CLI's own login, run in the background: how to start it and how to read
@@ -216,14 +209,6 @@ impl ProviderLogins {
         let mut cli = CliLogin::new("grok", "Grok", "grok", &["login", "--device-auth"])?;
         cli.command.envs(crate::providers::grok::isolation_env());
         cli.page = grok_device;
-        self.start_cli(cli)
-    }
-
-    /// Starts `cursor-agent login`: it opens its page where it can and finishes
-    /// once the page is approved; Cursor's server, not the machine, takes the answer.
-    pub fn start_cursor(&self) -> Result<ProviderLoginFlow, String> {
-        let mut cli = CliLogin::new("cursor", "Cursor", "cursor-agent", &["login"])?;
-        cli.page = |line| cursor_login_url(line).map(|url| (url, String::new()));
         self.start_cli(cli)
     }
 
@@ -451,7 +436,6 @@ mod tests {
         let claude = command("claude").unwrap();
         assert_eq!((claude.login.as_str(), claude.logout.as_str()), ("claude auth login", "claude auth logout"));
         assert_eq!(command("codex").unwrap().login, "codex login");
-        assert_eq!(command("cursor").unwrap().logout, "cursor-agent logout");
         assert_eq!(command("opencode").unwrap().login, "opencode auth login");
         assert_eq!(
             (command("grok").unwrap().login.as_str(), command("grok").unwrap().logout.as_str()),
@@ -481,14 +465,6 @@ mod tests {
         );
         assert_eq!(grok_device("To sign in, open this URL in your browser:"), None);
         assert_eq!(grok_device("see https://docs.x.ai/grok for help"), None);
-    }
-
-    #[test]
-    fn cursors_page_is_read_off_its_line() {
-        let line = "Open a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=c&uuid=u&mode=login";
-        assert_eq!(cursor_login_url(line).as_deref(), Some("https://cursor.com/loginDeepControl?challenge=c&uuid=u&mode=login"));
-        assert_eq!(cursor_login_url("Waiting for browser authentication..."), None);
-        assert_eq!(cursor_login_url("see https://docs.cursor.com/cli"), None);
     }
 
     /// A login that prints `printed` then runs `then`, as a CLI's would.
@@ -554,7 +530,7 @@ mod tests {
         let ended = listening(&logins);
         let page = "https://accounts.x.ai/oauth2/device?user_code=AB-12\\n";
         let first = logins.start_cli(fake("grok", page, "sleep 30")).unwrap();
-        let other = logins.start_cli(fake("cursor", page, "sleep 30")).unwrap();
+        let other = logins.start_cli(fake("claude", page, "sleep 30")).unwrap();
         let second = logins.start_cli(fake("grok", page, "sleep 30")).unwrap();
         let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!((event.login_id.as_str(), event.phase), (first.login_id.as_str(), ProviderLoginPhase::Cancelled));

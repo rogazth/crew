@@ -7,7 +7,7 @@ flowchart TB
   UI["Window (Electron, React)"]
   Daemon["crewd"]
   Store[("SQLite")]
-  CLI["claude, codex, cursor-agent, opencode, grok"]
+  CLI["claude, codex, opencode, grok"]
   Bridge["Bridge (UNIX socket)"]
   User["crew command"]
 
@@ -128,7 +128,6 @@ The window is how long the provider keeps its prompt cache after the last reques
 | Claude | the lifetime its last write was given (`ephemeral_5m` or `ephemeral_1h`); bots ask for an hour (`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`) |
 | Codex | 25 minutes on GPT-5.6 and later (OpenAI keeps a prefix at least 30), else 4 |
 | Grok, opencode | learned, from 4 minutes |
-| Cursor | what the model's maker documents: it reports no cache |
 
 A learned window grows when a small episode carried on past it finds its cache still warm, and shrinks when one carried on within it finds the cache gone (`cache_windows` in the store). A bot's idle process goes when its window closes.
 

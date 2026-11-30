@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from "react";
 import { awaitsUser } from "../../lib/blocks";
+import { isRetiredProvider } from "../../lib/providers";
 import { ChatFind } from "./ChatFind";
 import { ChatSessionContext, QueueContext } from "./context";
 import { Composer } from "./Composer";
 import { PausedRow } from "./ComposerParts";
+import { RetiredRow } from "./RetiredRow";
 import { IntroHead, IntroWays } from "./SessionIntro";
 import { Transcript } from "./Transcript";
 import type { ChatSurfaceProps } from "./surface";
@@ -55,6 +57,8 @@ export function DefaultChatSurface({
     setWasFinding(finding !== null);
     if (finding === null) setLeft(focusId);
   }
+  // A retired provider's session reads in full and takes nothing new.
+  const retired = isRetiredProvider(session.provider);
   const quiet = finding !== null || (focusId !== null && focusId === left);
   const pickStarter = (text: string) => {
     onDraft(text);
@@ -92,10 +96,12 @@ export function DefaultChatSurface({
             onApprove={onApprove}
             onAnswer={onAnswer}
             sent={sent}
-            foot={session.paused ? <PausedRow sessionId={session.id} /> : null}
+            foot={session.paused && !retired ? <PausedRow sessionId={session.id} /> : null}
           />
         )}
-        {!readOnly && (
+        {retired ? (
+          !readOnly && <RetiredRow session={session} />
+        ) : !readOnly && (
           <Composer
             escBack={inThread}
             centered={blocks.length === 0}
@@ -123,7 +129,7 @@ export function DefaultChatSurface({
         )}
         {blocks.length === 0 && (
           <div className="min-h-0 flex-[6] overflow-y-auto">
-            {!loading && !readOnly && <IntroWays session={session} onPick={pickStarter} />}
+            {!loading && !readOnly && !retired && <IntroWays session={session} onPick={pickStarter} />}
           </div>
         )}
         {finding !== null && onCloseFind && blocks.length > 0 && (

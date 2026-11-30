@@ -3,7 +3,7 @@
 //
 //   npm run app:design                              → seeds on first run, then opens the app
 //   npm run app:design -- --reseed                  → wipes the profile and seeds it again
-//   npm run app:design -- --missing=cursor,opencode → those CLIs read as not installed
+//   npm run app:design -- --missing=grok,opencode   → those CLIs read as not installed
 //
 // Next to the app it brings up what the seed cannot leave running
 // (seed-live.json): devbox, a second crewd served the way a remote machine's
@@ -29,7 +29,7 @@ if (!linked) env.CREW_PORT ||= "1421";
 if (linked) env.CREW_DEVBOX_PORT ||= String(await freePort());
 
 // Providers by id, as Settings names them; the daemon checks binaries.
-const BINARIES = { claude: "claude", codex: "codex", cursor: "cursor-agent", opencode: "opencode", grok: "grok" };
+const BINARIES = { claude: "claude", codex: "codex", opencode: "opencode", grok: "grok" };
 const missing = process.argv.find((arg) => arg.startsWith("--missing="))?.slice("--missing=".length);
 if (missing) env.CREW_MISSING_PROVIDERS = missing.split(",").map((id) => BINARIES[id.trim()] ?? id.trim()).join(",");
 
