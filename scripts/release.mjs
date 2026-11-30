@@ -1,11 +1,13 @@
 // Cuts a release from any machine: `npm run release -- <patch|minor|major|X.Y.Z>`.
-// Bumps the version everywhere it lives, commits, tags and pushes master and the
+// Pushes master and waits for Audit to pass on it (scripts/release-audit.mjs), then
+// bumps the version everywhere it lives, commits, tags and pushes master and the
 // tag together. The tag starts .github/workflows/release.yml, which builds the app
 // on a macOS runner and publishes the GitHub release (scripts/release-publish.mjs).
-// Needs only node, git and push access: no Rust, zig or Mac.
+// Needs only node, git and push access, and gh to ask Audit: no Rust, zig or Mac.
 import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { auditCommit, canAskAudit } from "./release-audit.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const BRANCH = "master";
@@ -84,25 +86,21 @@ const behind = await run("git", ["rev-list", "--count", `HEAD..origin/${BRANCH}`
 if (behind !== "0") fail(`${BRANCH} is ${behind} commits behind origin. Pull first.`);
 if (await run("git", ["tag", "--list", tag], { capture: true })) fail(`${tag} already exists.`);
 
-// The Release workflow refuses to publish while Audit fails, so a red Audit on master
-// would only burn the version. CI is the real gate; this asks before tagging, when gh is there.
-async function lastAudit() {
-  try {
-    const out = await run(
-      "gh",
-      ["run", "list", "--workflow", "audit.yml", "--branch", BRANCH, "--status", "completed", "--limit", "1",
-        "--json", "conclusion,url"],
-      { capture: true },
-    );
-    return JSON.parse(out)[0] ?? null;
-  } catch {
-    return undefined;
+// The Release workflow refuses to publish while Audit fails, so a tag on a commit Audit
+// rejects only burns the version. Audit is asked about this very commit before it is
+// tagged: its last run on master knows nothing of commits made since, nor of an advisory
+// published after it. The commits go up first, without the tag, so Audit can read them;
+// a red Audit then leaves master ahead and no version spent.
+if (await canAskAudit()) {
+  const head = await run("git", ["rev-parse", "HEAD"], { capture: true });
+  const ahead = await run("git", ["rev-list", "--count", `origin/${BRANCH}..HEAD`], { capture: true });
+  if (ahead !== "0") await run("git", ["push", "origin", BRANCH]);
+  const audit = await auditCommit(head, BRANCH, { pushed: ahead !== "0" });
+  if (!audit.passed) {
+    fail(`${audit.reason} Nothing was tagged, and the Release workflow publishes nothing until Audit passes.${audit.url ? `\n  ${audit.url}` : ""}`);
   }
-}
-const audit = await lastAudit();
-if (audit === undefined) console.warn("Could not ask GitHub for the last Audit run (is gh installed and signed in?). Releasing anyway.");
-else if (audit && audit.conclusion !== "success") {
-  fail(`The last Audit on ${BRANCH} ended in ${audit.conclusion}, and the Release workflow will not publish until it passes:\n  ${audit.url}`);
+} else {
+  console.warn("Could not ask GitHub's Audit about this commit (is gh installed and signed in?). Releasing anyway.");
 }
 
 await edit("package.json", (text) =>
