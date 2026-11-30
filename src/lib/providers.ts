@@ -65,11 +65,6 @@ export type ProviderDef = {
    * cleared. Settings offers that as "CLI default".
    */
   cliEffort?: boolean;
-  /**
-   * The sign-in to type on a remote machine, where a browser login has
-   * nowhere to finish. Absent, the daemon's login command is used everywhere.
-   */
-  remoteLogin?: string;
 };
 
 export const PROVIDERS: ProviderDef[] = [
@@ -184,7 +179,6 @@ export const PROVIDERS: ProviderDef[] = [
     listsModels: true,
     cliModel: true,
     cliEffort: true,
-    remoteLogin: "grok login --device-auth",
     defaultModel: "",
     models: [],
   },

@@ -42,6 +42,7 @@ const ELECTRON: string = createRequire(import.meta.url)("electron");
 const FAKE_CLAUDE = path.join(ROOT, "e2e/bin/claude");
 const FAKE_CODEX = path.join(ROOT, "e2e/bin/codex");
 const FAKE_OPENCODE = path.join(ROOT, "e2e/bin/opencode");
+const FAKE_GROK = path.join(ROOT, "e2e/bin/grok");
 const SSH_WRAPPER = path.join(ROOT, "e2e/bin/ssh");
 const run = promisify(execFile);
 
@@ -419,6 +420,14 @@ export async function installFakeCodex(crew: Crew): Promise<void> {
   const source = await readFile(FAKE_CODEX, "utf8");
   await writeFile(codex, source.replace(/^#!.*\n/, `#!${process.execPath}\n`));
   await chmod(codex, 0o755);
+}
+
+/** Puts the fake Grok (e2e/bin/grok), which only signs in, first on the sandbox's PATH. */
+export async function installFakeGrok(crew: Crew): Promise<void> {
+  const grok = path.join(crew.home, ".local/bin/grok");
+  const source = await readFile(FAKE_GROK, "utf8");
+  await writeFile(grok, source.replace(/^#!.*\n/, `#!${process.execPath}\n`));
+  await chmod(grok, 0o755);
 }
 
 /**

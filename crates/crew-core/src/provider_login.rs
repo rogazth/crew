@@ -1,7 +1,10 @@
-//! Signing in. Every CLI signs in through a terminal tab: [`command`] says
-//! what to type. Codex also has a device-code flow the daemon can host
-//! itself: it keeps a `codex app-server` alive while the user approves the
-//! code in a browser, and says how it ended.
+//! Signing in. The daemon hosts the sign-in itself, with no terminal: Claude
+//! Code, Grok and Cursor run their own `login` in the background
+//! ([`ProviderLogins::start_cli`]), and Codex keeps a `codex app-server` alive
+//! while the user approves a device code. Either way the page is opened in a
+//! browser and the `provider-login` event says how it ended. OpenCode asks
+//! which service to sign in to, so it still signs in through a terminal tab:
+//! [`command`] says what to type.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -37,11 +40,61 @@ pub fn command(provider: &str) -> Result<ProviderLoginCommand, String> {
     Ok(ProviderLoginCommand { provider: provider.into(), login: login.into(), logout: logout.into() })
 }
 
+/// The first link on a line.
+fn link_in(line: &str) -> Option<&str> {
+    let at = line.find("https://")?;
+    line[at..].split_whitespace().next()
+}
+
 /// The link `claude auth login` prints for signing in from anywhere.
 fn claude_login_url(line: &str) -> Option<String> {
-    let at = line.find("https://")?;
-    let url = line[at..].split_whitespace().next()?;
-    url.contains("oauth").then(|| url.to_string())
+    link_in(line).filter(|url| url.contains("oauth")).map(str::to_string)
+}
+
+/// The page `grok login --device-auth` prints, and the code it carries:
+/// `https://accounts.x.ai/oauth2/device?user_code=2MGV-88XV`.
+fn grok_device(line: &str) -> Option<(String, String)> {
+    let url = link_in(line)?;
+    let (_, query) = url.split_once('?')?;
+    let code = query.split('&').find_map(|pair| pair.strip_prefix("user_code="))?;
+    (!code.is_empty()).then(|| (url.to_string(), code.to_string()))
+}
+
+/// The page `cursor-agent login` prints and waits on:
+/// `Open a browser and navigate to this link: https://cursor.com/loginDeepControl?…`.
+fn cursor_login_url(line: &str) -> Option<String> {
+    link_in(line).filter(|url| url.contains("cursor.com/login")).map(str::to_string)
+}
+
+/// A CLI's own login, run in the background: how to start it and how to read
+/// the page to sign in on (and its device code, if any) off a line it prints.
+struct CliLogin {
+    provider: &'static str,
+    /// What it is called in a sentence: "Claude Code".
+    name: &'static str,
+    command: Command,
+    page: fn(&str) -> Option<(String, String)>,
+    /// Its page shows a code to paste back ([`ProviderLogins::submit_code`]).
+    takes_code: bool,
+    /// The account it signs in to and that account's config folder; Claude's only.
+    account: Option<String>,
+    dir: Option<PathBuf>,
+}
+
+impl CliLogin {
+    fn new(provider: &'static str, name: &'static str, binary: &str, args: &[&str]) -> Result<Self, String> {
+        let bin = shell_path::resolve(binary).ok_or_else(|| format!("{name} is not installed"))?;
+        let mut command = Command::new(bin);
+        command.args(args).env("PATH", shell_path::joined()).env("NO_COLOR", "1");
+        Ok(Self { provider, name, command, page: |_| None, takes_code: false, account: None, dir: None })
+    }
+}
+
+/// A flow waiting on a browser: whose it is, and how to stop it.
+struct Active {
+    provider: String,
+    account: Option<String>,
+    stop: Sender<()>,
 }
 
 /// The device code out of a `account/login/start` result.
@@ -54,6 +107,7 @@ pub fn parse_flow(result: &Value) -> Option<ProviderLoginFlow> {
         verification_url: text("verificationUrl")?,
         account: None,
         takes_code: false,
+        opens_page: false,
     })
 }
 
@@ -76,6 +130,7 @@ pub fn parse_completed(message: &Value, login_id: &str) -> Option<ProviderLoginE
         account: None,
         phase: if ok { ProviderLoginPhase::Done } else { ProviderLoginPhase::Failed },
         error: if ok { None } else { Some(error.unwrap_or_else(|| "Codex did not sign in".into())) },
+        session_id: None,
     })
 }
 
@@ -83,10 +138,12 @@ pub type Listener = Arc<dyn Fn(&ProviderLoginEvent) + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct ProviderLogins {
-    /// The flows waiting on a browser, by login id: how to stop each.
-    active: Arc<Mutex<HashMap<String, Sender<()>>>>,
-    /// Where a Claude sign-in takes the code its page shows, by login id.
+    /// The flows waiting on a browser, by login id.
+    active: Arc<Mutex<HashMap<String, Active>>>,
+    /// Where a sign-in that `takes_code` (Claude's) takes the code its page shows, by login id.
     codes: Arc<Mutex<HashMap<String, ChildStdin>>>,
+    /// The chat each sign-in was started from, by login id; its end names it.
+    sessions: Arc<Mutex<HashMap<String, String>>>,
     listener: Arc<Mutex<Option<Listener>>>,
 }
 
@@ -100,10 +157,23 @@ impl ProviderLogins {
     }
 
     fn emit(&self, event: &ProviderLoginEvent) {
+        let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&event.login_id);
+        let event = ProviderLoginEvent { session_id: session, ..event.clone() };
         let listener = self.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(listener) = listener {
-            listener(event);
+            listener(&event);
         }
+    }
+
+    /// Notes that `login_id` was started from chat `session_id`, which its end
+    /// names; false when that sign-in is already over.
+    pub fn for_session(&self, login_id: &str, session_id: &str) -> bool {
+        let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if !active.contains_key(login_id) {
+            return false;
+        }
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(login_id.into(), session_id.into());
+        true
     }
 
     /// Starts Codex's device-code sign-in. Another flow still waiting is cancelled first.
@@ -114,11 +184,8 @@ impl ProviderLogins {
             .call("account/login/start", Some(json!({ "type": "chatgptDeviceCode" })), START_TIMEOUT)
             .ok_or("Codex did not answer the sign-in request")?;
         let flow = parse_flow(&result).ok_or("Codex did not give a sign-in code")?;
-        for id in self.active_ids() {
-            self.cancel(&id);
-        }
-        let (stop, stopped) = mpsc::channel();
-        self.active.lock().unwrap_or_else(|e| e.into_inner()).insert(flow.login_id.clone(), stop);
+        self.cancel_others("codex", None);
+        let stopped = self.hold(&flow.login_id, "codex", None);
         let host = self.clone();
         let login_id = flow.login_id.clone();
         thread::spawn(move || host.wait(server, &login_id, stopped));
@@ -130,23 +197,51 @@ impl ProviderLogins {
     /// finishes when the page comes back; the URL it prints is for anywhere else,
     /// and that page shows a code to paste back ([`Self::submit_code`]).
     pub fn start_claude(&self, dir: Option<PathBuf>, account: Option<String>) -> Result<ProviderLoginFlow, String> {
-        let bin = shell_path::resolve("claude").ok_or("Claude Code is not installed")?;
-        let mut command = Command::new(bin);
-        command
-            .args(["auth", "login"])
-            .env("PATH", shell_path::joined())
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut cli = CliLogin::new("claude", "Claude Code", "claude", &["auth", "login"])?;
         if let Some(dir) = &dir {
-            command.env(crate::agent_accounts::CLAUDE_ENV, dir);
+            cli.command.env(crate::agent_accounts::CLAUDE_ENV, dir);
         }
-        let mut child = command.spawn().map_err(|e| format!("claude auth login: {e}"))?;
+        cli.page = |line| claude_login_url(line).map(|url| (url, String::new()));
+        cli.takes_code = true;
+        cli.account = account;
+        cli.dir = dir;
+        self.start_cli(cli)
+    }
+
+    /// Starts `grok login --device-auth`: it opens the page with its code filled
+    /// in where it can, and finishes once the code is approved there. A device
+    /// code rather than its default loopback login, so it also signs in on a
+    /// machine whose browser is not the one in front of the user.
+    pub fn start_grok(&self) -> Result<ProviderLoginFlow, String> {
+        let mut cli = CliLogin::new("grok", "Grok", "grok", &["login", "--device-auth"])?;
+        cli.command.envs(crate::providers::grok::isolation_env());
+        cli.page = grok_device;
+        self.start_cli(cli)
+    }
+
+    /// Starts `cursor-agent login`: it opens its page where it can and finishes
+    /// once the page is approved; Cursor's server, not the machine, takes the answer.
+    pub fn start_cursor(&self) -> Result<ProviderLoginFlow, String> {
+        let mut cli = CliLogin::new("cursor", "Cursor", "cursor-agent", &["login"])?;
+        cli.page = |line| cursor_login_url(line).map(|url| (url, String::new()));
+        self.start_cli(cli)
+    }
+
+    /// Runs a CLI's login with no terminal until it prints the page to sign in
+    /// on; [`Self::wait_cli`] then holds it until it exits. Another flow for the
+    /// same account is cancelled first: two logins would fight over its credentials.
+    fn start_cli(&self, cli: CliLogin) -> Result<ProviderLoginFlow, String> {
+        let CliLogin { provider, name, mut command, page, takes_code, account, dir } = cli;
+        self.cancel_others(provider, account.as_deref());
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|e| format!("{name}: {e}"))?;
         let (lines_tx, lines) = mpsc::channel::<String>();
-        for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as _)]
-            .into_iter()
-            .flatten()
+        for pipe in [
+            child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+            child.stderr.take().map(|p| Box::new(p) as _),
+        ]
+        .into_iter()
+        .flatten()
         {
             let tx = lines_tx.clone();
             // The prompt for a code ends without a newline: split on it too.
@@ -154,7 +249,8 @@ impl ProviderLogins {
                 let mut reader = BufReader::new(pipe);
                 let mut buffer = Vec::new();
                 while reader.read_until(b'\n', &mut buffer).map(|n| n > 0).unwrap_or(false) {
-                    let _ = tx.send(String::from_utf8_lossy(&buffer).trim().to_string());
+                    let line = provider_status::strip_ansi(&String::from_utf8_lossy(&buffer));
+                    let _ = tx.send(line.trim().to_string());
                     buffer.clear();
                 }
             });
@@ -162,12 +258,12 @@ impl ProviderLogins {
         drop(lines_tx);
         let deadline = Instant::now() + START_TIMEOUT;
         let mut said = Vec::new();
-        let url = loop {
+        let (url, user_code) = loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match lines.recv_timeout(left) {
                 Ok(line) => {
-                    if let Some(url) = claude_login_url(&line) {
-                        break url;
+                    if let Some(found) = page(&line) {
+                        break found;
                     }
                     said.push(line);
                 }
@@ -175,26 +271,26 @@ impl ProviderLogins {
                     let _ = child.kill();
                     let _ = child.wait();
                     let said = said.into_iter().rfind(|line| !line.is_empty());
-                    return Err(said.unwrap_or_else(|| "Claude Code did not give a sign-in link".into()));
+                    return Err(said.unwrap_or_else(|| format!("{name} did not give a sign-in link")));
                 }
             }
         };
         let login_id = uuid::Uuid::new_v4().to_string();
-        if let Some(stdin) = child.stdin.take() {
+        if let Some(stdin) = child.stdin.take().filter(|_| takes_code) {
             self.codes.lock().unwrap_or_else(|e| e.into_inner()).insert(login_id.clone(), stdin);
         }
-        let (stop, stopped) = mpsc::channel();
-        self.active.lock().unwrap_or_else(|e| e.into_inner()).insert(login_id.clone(), stop);
+        let stopped = self.hold(&login_id, provider, account.as_deref());
         let host = self.clone();
         let (id, who) = (login_id.clone(), account.clone());
-        thread::spawn(move || host.wait_claude(child, lines, &id, who, dir, stopped));
+        thread::spawn(move || host.wait_cli(child, lines, provider, name, &id, who, dir, stopped));
         Ok(ProviderLoginFlow {
-            provider: "claude".into(),
+            provider: provider.into(),
             login_id,
-            user_code: String::new(),
+            user_code,
             verification_url: url,
             account,
-            takes_code: true,
+            takes_code,
+            opens_page: true,
         })
     }
 
@@ -205,11 +301,14 @@ impl ProviderLogins {
         writeln!(stdin, "{}", code.trim()).and_then(|_| stdin.flush()).map_err(|e| format!("claude auth login: {e}"))
     }
 
-    /// Holds `claude auth login` until it exits, is cancelled or times out.
-    fn wait_claude(
+    /// Holds a CLI's login until it exits, is cancelled or times out.
+    #[allow(clippy::too_many_arguments)]
+    fn wait_cli(
         &self,
         mut child: std::process::Child,
         lines: Receiver<String>,
+        provider: &str,
+        name: &str,
         login_id: &str,
         account: Option<String>,
         dir: Option<PathBuf>,
@@ -217,20 +316,24 @@ impl ProviderLogins {
     ) {
         let deadline = Instant::now() + FLOW_TIMEOUT;
         let event = |phase, error: Option<String>| ProviderLoginEvent {
-            provider: "claude".into(),
+            provider: provider.into(),
             login_id: login_id.into(),
             account: account.clone(),
             phase,
             error,
+            session_id: None,
         };
         let mut last = None;
+        let mut heard = |line: String| {
+            // What it says after its prompt for a code shares the prompt's line.
+            let said = line.rsplit_once("prompted >").map_or(line.as_str(), |(_, after)| after).trim();
+            if !said.is_empty() {
+                last = Some(said.to_string());
+            }
+        };
         let ended = loop {
             while let Ok(line) = lines.try_recv() {
-                // What it says after its prompt for a code shares the prompt's line.
-                let said = line.rsplit_once("prompted >").map_or(line.as_str(), |(_, after)| after).trim();
-                if !said.is_empty() {
-                    last = Some(said.to_string());
-                }
+                heard(line);
             }
             if !matches!(stopped.try_recv(), Err(TryRecvError::Empty)) {
                 let _ = child.kill();
@@ -243,7 +346,14 @@ impl ProviderLogins {
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => break event(ProviderLoginPhase::Done, None),
                 Ok(Some(_)) => {
-                    break event(ProviderLoginPhase::Failed, Some(last.take().unwrap_or_else(|| "Claude Code did not sign in".into())))
+                    // Its last words can still be on their way from the pipes.
+                    while let Ok(line) = lines.recv_timeout(Duration::from_millis(500)) {
+                        heard(line);
+                    }
+                    break event(
+                        ProviderLoginPhase::Failed,
+                        Some(last.take().unwrap_or_else(|| format!("{name} did not sign in"))),
+                    );
                 }
                 Ok(None) => thread::sleep(TICK),
                 Err(error) => break event(ProviderLoginPhase::Failed, Some(error.to_string())),
@@ -253,20 +363,41 @@ impl ProviderLogins {
         self.codes.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
         self.active.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
         provider_status::invalidate();
-        crate::agent_accounts::forget_status(dir.as_deref());
+        if provider == "claude" {
+            crate::agent_accounts::forget_status(dir.as_deref());
+        }
         self.emit(&ended);
     }
 
-    fn active_ids(&self) -> Vec<String> {
-        self.active.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
+    /// Notes a flow as waiting; what it is given is how it is told to stop.
+    fn hold(&self, login_id: &str, provider: &str, account: Option<&str>) -> Receiver<()> {
+        let (stop, stopped) = mpsc::channel();
+        let active = Active { provider: provider.into(), account: account.map(str::to_string), stop };
+        self.active.lock().unwrap_or_else(|e| e.into_inner()).insert(login_id.into(), active);
+        stopped
     }
 
-    /// Stops waiting for `login_id`; the app-server goes with it.
+    /// Cancels the flows still waiting for `provider`'s `account`.
+    fn cancel_others(&self, provider: &str, account: Option<&str>) {
+        let ids: Vec<String> = self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, active)| active.provider == provider && active.account.as_deref() == account)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.cancel(&id);
+        }
+    }
+
+    /// Stops waiting for `login_id`; the CLI or app-server goes with it.
     pub fn cancel(&self, login_id: &str) -> bool {
-        let stop = self.active.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
-        match stop {
-            Some(stop) => {
-                let _ = stop.send(());
+        let active = self.active.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
+        match active {
+            Some(active) => {
+                let _ = active.stop.send(());
                 true
             }
             None => false,
@@ -282,6 +413,7 @@ impl ProviderLogins {
             account: None,
             phase,
             error: error.map(str::to_string),
+            session_id: None,
         };
         let ended = loop {
             if !matches!(stopped.try_recv(), Err(TryRecvError::Empty)) {
@@ -334,6 +466,104 @@ mod tests {
         assert_eq!(claude_login_url(line).as_deref(), Some("https://claude.com/cai/oauth/authorize?code=true&state=x"));
         assert_eq!(claude_login_url("Opening browser to sign in…"), None);
         assert_eq!(claude_login_url("see https://docs.anthropic.com for help"), None);
+    }
+
+    #[test]
+    fn grok_gives_its_device_page_and_the_code_on_it() {
+        let line = "  https://accounts.x.ai/oauth2/device?user_code=2MGV-88XV";
+        assert_eq!(
+            grok_device(line),
+            Some(("https://accounts.x.ai/oauth2/device?user_code=2MGV-88XV".into(), "2MGV-88XV".into()))
+        );
+        assert_eq!(
+            grok_device("https://accounts.x.ai/oauth2/device?a=1&user_code=AB-12&b=2").map(|(_, code)| code).as_deref(),
+            Some("AB-12")
+        );
+        assert_eq!(grok_device("To sign in, open this URL in your browser:"), None);
+        assert_eq!(grok_device("see https://docs.x.ai/grok for help"), None);
+    }
+
+    #[test]
+    fn cursors_page_is_read_off_its_line() {
+        let line = "Open a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=c&uuid=u&mode=login";
+        assert_eq!(cursor_login_url(line).as_deref(), Some("https://cursor.com/loginDeepControl?challenge=c&uuid=u&mode=login"));
+        assert_eq!(cursor_login_url("Waiting for browser authentication..."), None);
+        assert_eq!(cursor_login_url("see https://docs.cursor.com/cli"), None);
+    }
+
+    /// A login that prints `printed` then runs `then`, as a CLI's would.
+    fn fake(provider: &'static str, printed: &str, then: &str) -> CliLogin {
+        let mut command = Command::new("sh");
+        command.args(["-c", &format!("printf '%b' '{printed}'; {then}")]);
+        CliLogin { provider, name: "Fake", command, page: grok_device, takes_code: false, account: None, dir: None }
+    }
+
+    fn listening(logins: &ProviderLogins) -> Receiver<ProviderLoginEvent> {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        logins.set_listener(Arc::new(move |event| {
+            let _ = tx.lock().unwrap().send(event.clone());
+        }));
+        rx
+    }
+
+    #[test]
+    fn a_cli_login_hands_over_its_page_and_says_how_it_ended() {
+        let logins = ProviderLogins::new();
+        let ended = listening(&logins);
+        let page = "Opening...\\n\\033[90mhttps://accounts.x.ai/oauth2/device?user_code=AB-12\\033[0m\\n";
+        let flow = logins.start_cli(fake("grok", page, "sleep 0.3; echo Signed in")).unwrap();
+        assert_eq!((flow.provider.as_str(), flow.user_code.as_str()), ("grok", "AB-12"));
+        assert_eq!(flow.verification_url, "https://accounts.x.ai/oauth2/device?user_code=AB-12");
+        assert!(flow.opens_page && !flow.takes_code);
+        let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((event.login_id.as_str(), event.phase, event.error), (flow.login_id.as_str(), ProviderLoginPhase::Done, None));
+
+        let flow = logins.start_cli(fake("grok", page, "sleep 0.2; echo 'Device code expired' >&2; exit 1")).unwrap();
+        let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(event.login_id, flow.login_id);
+        assert_eq!((event.phase, event.error.as_deref()), (ProviderLoginPhase::Failed, Some("Device code expired")));
+    }
+
+    #[test]
+    fn a_login_started_from_a_chat_names_it_when_it_ends() {
+        let logins = ProviderLogins::new();
+        let ended = listening(&logins);
+        let page = "https://accounts.x.ai/oauth2/device?user_code=AB-12\\n";
+        let flow = logins.start_cli(fake("grok", page, "sleep 0.3")).unwrap();
+        assert!(logins.for_session(&flow.login_id, "s1"));
+        let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((event.phase, event.session_id.as_deref()), (ProviderLoginPhase::Done, Some("s1")));
+        assert!(!logins.for_session(&flow.login_id, "s1"), "an ended sign-in takes no chat");
+
+        let flow = logins.start_cli(fake("grok", page, "sleep 0.3")).unwrap();
+        let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((event.login_id, event.session_id), (flow.login_id, None), "one from Settings names none");
+    }
+
+    #[test]
+    fn a_cli_login_with_no_page_fails_with_what_it_said() {
+        let logins = ProviderLogins::new();
+        let error = logins.start_cli(fake("grok", "Not signed in: network down\\n", "exit 1")).unwrap_err();
+        assert_eq!(error, "Not signed in: network down");
+    }
+
+    #[test]
+    fn cancelling_stops_the_cli_and_a_new_login_cancels_the_old_one() {
+        let logins = ProviderLogins::new();
+        let ended = listening(&logins);
+        let page = "https://accounts.x.ai/oauth2/device?user_code=AB-12\\n";
+        let first = logins.start_cli(fake("grok", page, "sleep 30")).unwrap();
+        let other = logins.start_cli(fake("cursor", page, "sleep 30")).unwrap();
+        let second = logins.start_cli(fake("grok", page, "sleep 30")).unwrap();
+        let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((event.login_id.as_str(), event.phase), (first.login_id.as_str(), ProviderLoginPhase::Cancelled));
+        assert!(logins.cancel(&second.login_id));
+        assert!(!logins.cancel(&second.login_id));
+        let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((event.login_id.as_str(), event.phase), (second.login_id.as_str(), ProviderLoginPhase::Cancelled));
+        assert!(logins.cancel(&other.login_id), "another CLI's login is left alone");
+        ended.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 
     #[test]

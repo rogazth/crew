@@ -1,12 +1,14 @@
 // The accounts each agent CLI signs in to, per machine: the CLI's own and the
 // ones Crew added, each a config folder of its own. A workspace runs on the one
 // it picked, or on the default. Only Claude Code has more than one for now.
-// Signing in runs on the machine (`claude auth login` in the account's folder);
-// the card it was asked from shows how it goes, and the window stays put.
+// Signing in runs on the machine (`claude auth login` in the account's folder,
+// and the other CLIs' own logins); the card it was asked from shows how it
+// goes, and the window stays put.
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import * as api from "./api";
 import type { AgentAccount, ProviderLoginFlow } from "./protocol";
 import { refreshProvider } from "../hooks/useProviderStatus";
+import { openUrl } from "./host";
 import { toast } from "../surfaces/settings/ui";
 
 /** The CLI's own account, in its own config folder. */
@@ -123,25 +125,28 @@ export async function makeDefault(envId: string, accountId: string, provider = "
 /* ── Signing in ── */
 
 /**
- * A sign-in for one account: opening (asking the machine), waiting on the
- * browser, or failed. It lives as long as its dialog: closed, it is given up.
+ * A sign-in for one account of one CLI: opening (asking the machine), waiting
+ * on the browser, failed, or done a moment. Cancelled or dismissed on its card,
+ * it is given up. CLIs with one account sign in to `OWN_ACCOUNT`.
  */
 export type Login = {
-  phase: "opening" | "waiting" | "failed";
+  provider: string;
+  /** The chat it was started from, whose card shows it; none from Settings. */
+  sessionId?: string;
+  phase: "opening" | "waiting" | "failed" | "done";
   flow: ProviderLoginFlow | null;
   error: string | null;
   sending: boolean;
 };
 
 const logins = new Map<string, Login>();
+const loginKey = (envId: string, provider: string, accountId: string) => `${envId}\n${provider}\n${accountId}`;
 const loginWatchers = new Set<() => void>();
-let loginList: [string, Login][] = [];
 let listening = false;
 
 function putLogin(key: string, login: Login | null) {
   if (login) logins.set(key, login);
   else logins.delete(key);
-  loginList = [...logins.entries()];
   loginWatchers.forEach((watch) => watch());
 }
 
@@ -152,63 +157,91 @@ function subscribeLogins(watch: () => void) {
   };
 }
 
-/** How a sign-in ended: signed in, it is over; failed, its dialog says why. */
+/**
+ * How long a card says it signed in: a chat's, while the chat starts again and
+ * retires the card; a Settings card's, long enough to read beside its new account.
+ */
+const DONE_SHOWN_MS = { chat: 10_000, settings: 3_000 };
+
+/** How a sign-in ended, on the card that started it: signed in a moment, or why it failed. */
 function listen() {
   if (listening) return;
   listening = true;
   api.onProviderLogin((event, envId) => {
-    if (event.provider !== "claude") return;
     const prefix = `${envId}\n`;
     const found = [...logins].find(([key, login]) => key.startsWith(prefix) && login.flow?.loginId === event.loginId);
     if (!found) return;
     const [key, login] = found;
-    void loadAccounts(envId, "claude", true);
-    void refreshProvider(envId, "claude");
-    if (event.phase === "done") {
+    if (event.provider === "claude") void loadAccounts(envId, "claude", true);
+    void refreshProvider(envId, event.provider);
+    if (event.phase === "done" && key === loginKey(envId, "claude", NEW_ACCOUNT)) {
+      // Its card gives way to the account's own.
       putLogin(key, null);
-      toast(key === keyOf(envId, NEW_ACCOUNT) ? "Account added" : "Signed in");
+      toast("Account added");
+    } else if (event.phase === "done") {
+      const done: Login = { ...login, phase: "done" };
+      putLogin(key, done);
+      setTimeout(
+        () => {
+          if (logins.get(key) === done) putLogin(key, null);
+        },
+        login.sessionId ? DONE_SHOWN_MS.chat : DONE_SHOWN_MS.settings,
+      );
     } else if (event.phase === "failed") {
       putLogin(key, { ...login, phase: "failed", error: event.error ?? "Sign-in failed", sending: false });
     } else putLogin(key, null);
   });
 }
 
+/** The CLIs whose login the machine runs with no terminal; OpenCode's asks which service, in one. */
+export const signsInHere = (provider: string) => ["claude", "codex", "cursor", "grok"].includes(provider);
+
+/** Where the sign-in a chat's card started is kept: the chat's own, whatever account it turns out to be. */
+export const chatLogin = (sessionId: string) => `chat:${sessionId}`;
+
 /**
- * Starts signing account `accountId` in on machine `envId`, its dialog up; the
- * CLI opens the browser where it can. `NEW_ACCOUNT` signs a new one in, added
- * once it is.
+ * Starts signing account `accountId` of `provider` in on machine `envId`, its
+ * card following it (`useSignIn`). The CLI opens the browser where it can; where it cannot (Codex's
+ * device code), the page opens here. `NEW_ACCOUNT` signs a new Claude account
+ * in, added once it is. With `sessionId`, the chat's card shows it instead
+ * (under `chatLogin`), the machine picks the chat's account, and the chat goes
+ * on once it is done.
  */
-export async function startLogin(envId: string, accountId: string) {
+export async function startLogin(envId: string, accountId: string, provider = "claude", sessionId?: string) {
   listen();
-  const key = keyOf(envId, accountId);
+  const key = loginKey(envId, provider, accountId);
   const before = logins.get(key);
   if (before?.flow && before.phase !== "failed") void api.providerLoginCancel(envId, before.flow.loginId);
-  const started: Login = { phase: "opening", flow: null, error: null, sending: false };
+  const started: Login = { provider, ...(sessionId && { sessionId }), phase: "opening", flow: null, error: null, sending: false };
   putLogin(key, started);
   // Given up on, or started again, while it was opening: the machine still started this one.
   const stale = () => logins.get(key) !== started;
   try {
     const flow =
       accountId === NEW_ACCOUNT
-        ? await api.addProviderAccount(envId, "claude")
-        : await api.providerLoginStart(envId, "claude", accountId === OWN_ACCOUNT ? undefined : accountId);
+        ? await api.addProviderAccount(envId, provider)
+        : await api.providerLoginStart(envId, provider, accountId === OWN_ACCOUNT || sessionId ? undefined : accountId, sessionId);
     if (stale()) void api.providerLoginCancel(envId, flow.loginId);
-    else putLogin(key, { ...started, phase: "waiting", flow });
+    else {
+      putLogin(key, { ...started, phase: "waiting", flow });
+      if (!flow.opensPage) void openUrl(flow.verificationUrl).catch(() => {});
+    }
   } catch (reason) {
     if (!stale()) putLogin(key, { ...started, phase: "failed", error: reason instanceof Error ? reason.message : String(reason) });
   }
 }
 
 /** Gives the sign-in up, its dialog with it; one still opening is cancelled once the machine answers. */
-export async function cancelLogin(envId: string, accountId: string) {
-  const login = logins.get(keyOf(envId, accountId));
-  putLogin(keyOf(envId, accountId), null);
+export async function cancelLogin(envId: string, accountId: string, provider = "claude") {
+  const key = loginKey(envId, provider, accountId);
+  const login = logins.get(key);
+  putLogin(key, null);
   if (login?.flow && login.phase !== "failed") await api.providerLoginCancel(envId, login.flow.loginId);
 }
 
-/** Hands the sign-in the code its page showed; its end arrives as the event. */
+/** Hands Claude's sign-in the code its page showed; its end arrives as the event. */
 export async function sendCode(envId: string, accountId: string, code: string) {
-  const key = keyOf(envId, accountId);
+  const key = loginKey(envId, "claude", accountId);
   const login = logins.get(key);
   if (!login?.flow) return;
   putLogin(key, { ...login, sending: true });
@@ -220,13 +253,6 @@ export async function sendCode(envId: string, accountId: string, code: string) {
   }
 }
 
-export function useLogin(envId: string, accountId: string): Login | null {
-  return useSyncExternalStore(subscribeLogins, () => logins.get(keyOf(envId, accountId)) ?? null);
-}
-
-/** The sign-ins under way on machine `envId`, by account id; each has its dialog up. */
-export function useLogins(envId: string): [string, Login][] {
-  const all = useSyncExternalStore(subscribeLogins, () => loginList);
-  const prefix = `${envId}\n`;
-  return all.filter(([key]) => key.startsWith(prefix)).map(([key, login]) => [key.slice(prefix.length), login]);
+export function useLogin(envId: string, accountId: string, provider = "claude"): Login | null {
+  return useSyncExternalStore(subscribeLogins, () => logins.get(loginKey(envId, provider, accountId)) ?? null);
 }

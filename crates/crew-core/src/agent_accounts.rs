@@ -523,6 +523,17 @@ pub fn set_workspace(store: &Store, workspace_id: &str, provider: &str, id: Opti
     Ok(())
 }
 
+/// The account a workspace runs `provider` on: its own pick, else the default;
+/// None for the CLI's own.
+pub fn workspace_account(store: &Store, workspace_id: &str, provider: &str) -> Result<Option<String>, String> {
+    store.with(|conn| {
+        let rows = read_rows(conn, provider)?;
+        let (default, picked) = effective(conn, provider, &rows)?;
+        let id = picked.get(workspace_id).unwrap_or(&default);
+        Ok((id != OWN).then(|| id.clone()))
+    })
+}
+
 /// The config folder of the account a workspace runs Claude on; None for the CLI's own.
 pub fn workspace_claude(store: &Store, workspace_id: &str) -> Result<Option<PathBuf>, String> {
     store.with(|conn| {
@@ -660,8 +671,10 @@ mod tests {
         assert_eq!(workspace_claude(&store, &ws.id).unwrap(), None, "the CLI's own is the default at first");
         assert_eq!(set_default(&store, "claude", "acct").unwrap(), vec![ws.id.clone()], "it moves with the default");
         assert_eq!(workspace_claude(&store, &ws.id).unwrap(), Some(PathBuf::from("/x/.claude-acct")));
+        assert_eq!(workspace_account(&store, &ws.id, "claude").unwrap().as_deref(), Some("acct"));
         set_workspace(&store, &ws.id, "claude", Some(OWN)).unwrap();
         assert_eq!(workspace_claude(&store, &ws.id).unwrap(), None, "its own pick stands");
+        assert_eq!(workspace_account(&store, &ws.id, "claude").unwrap(), None);
         assert!(set_default(&store, "claude", OWN).unwrap().is_empty(), "a workspace with a pick does not move");
         set_workspace(&store, &ws.id, "claude", Some("acct")).unwrap();
         set_default(&store, "claude", "acct").unwrap();
