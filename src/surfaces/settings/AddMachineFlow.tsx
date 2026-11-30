@@ -1,8 +1,8 @@
-// Adding a machine, as a guided dialog in three steps:
+// Adding a machine, as a guided dialog in two steps:
 // a device on the tailnet (reached through its Host in ~/.ssh/config when it has
-// one), the setup walking live through the backend's own steps (reach,
+// one), then the setup walking live through the backend's own steps (reach,
 // sign in, look for a crewd, upload, service, pair, agent CLIs) with a clear
-// way past each failure, then its name. Everything here is real: ~/.ssh/config and Tailscale are read on
+// way past each failure, ending on that it is ready. It goes by its host's name, which Edit… changes. Everything here is real: ~/.ssh/config and Tailscale are read on
 // open, and the install is `remotesHost().install` with its progress events.
 import {
   CheckIcon,
@@ -17,13 +17,10 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Field, Overlay, TextInput } from "../../chrome/kit";
-import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { bareHost } from "../../lib/envText";
 import { useEnvLinks } from "../../hooks/useEnvLinks";
-import * as api from "../../lib/api";
 import { refreshRemotes } from "../../lib/client/registry";
 import { openUrl, remotesHost } from "../../lib/host";
-import { PROVIDERS } from "../../lib/providers";
 import {
   DEFAULT_PORT,
   INSTALL_JOB,
@@ -38,11 +35,10 @@ import {
   type TailscaleDevice,
 } from "../../lib/remotes";
 import { openWorkspaceOn } from "../../lib/remoteUi";
-import { DialogFooter, DialogHeader } from "./integrations/dialog";
-import { manageProviders } from "./route";
+import { DialogFooter, DialogHeader } from "../../chrome/DialogParts";
 import { ProgressBar } from "./ui";
 
-type Stage = "connect" | "setup" | "name" | "done";
+type Stage = "connect" | "setup" | "done";
 
 
 /** A machine the first step can offer, and why not when it can't. */
@@ -58,7 +54,7 @@ type Choice = {
   user: string;
   /** The SSH port ~/.ssh/config sets for it. */
   sshPort: number | null;
-  /** The name the machine gets until it is named. */
+  /** The name the machine gets; Edit… in its menu changes it. */
   label: string;
   icon: LucideIcon;
   relay?: boolean;
@@ -101,9 +97,6 @@ export function AddMachineFlow({
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [created, setCreated] = useState<RemoteEnv | null>(null);
-  const [name, setName] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
   // Which install the events and results belong to; Back makes the running one stale.
   const run = useRef(0);
   const running = useRef(false);
@@ -205,7 +198,7 @@ export function AddMachineFlow({
           if (mine !== run.current) return;
           running.current = false;
           setCreated(env);
-          setName(env.name);
+          setStage("done");
           void refreshRemotes();
         },
         (reason: unknown) => {
@@ -238,47 +231,36 @@ export function AddMachineFlow({
     onClose();
   };
 
-  const finish = async () => {
-    if (!created) return;
-    const next = name.trim();
-    setSaveError(null);
-    if (next && next !== created.name) {
-      setSaving(true);
-      try {
-        const renamed = await api.upsertRemote({ ...created, name: next });
-        setCreated(renamed);
-        await refreshRemotes();
-      } catch (reason) {
-        setSaveError(errorText(reason));
-        return;
-      } finally {
-        setSaving(false);
-      }
-    }
-    setStage("done");
-  };
-
   const found = foundClis(steps);
-  const missing = PROVIDERS.filter((provider) => !found.includes(provider.binary));
-  const absent = PROVIDERS.length - found.length;
   const head =
     stage === "connect"
       ? { title: "Add a machine", subtitle: "Pick a device on your Tailscale network." }
-      : stage === "setup"
-        ? failure
-          ? { title: `Couldn't set up ${target?.label ?? "the machine"}`, subtitle: undefined }
-          : { title: `Setting up ${target?.label ?? "the machine"}`, subtitle: "This takes a minute." }
-        : stage === "name"
-          ? { title: "Name this machine", subtitle: "You can change this later." }
-          : {
-              title: `${created?.name ?? "It"} is ready`,
-              subtitle:
-                absent === PROVIDERS.length
-                  ? "No agent found. Install and sign in to one."
-                  : absent > 0
-                    ? `${absent} agent${absent === 1 ? "" : "s"} not installed.`
-                    : "Open a workspace to start.",
-            };
+      : failure
+        ? { title: `Couldn't set up ${target?.label ?? "the machine"}`, subtitle: undefined }
+        : { title: `Setting up ${target?.label ?? "the machine"}`, subtitle: "This takes a minute." };
+
+  // The end reads as its own small sheet, sized to what it says: done, a warning when the service left one, and the next step.
+  if (stage === "done" && created) {
+    return (
+      <Overlay onClose={close} width="w-[460px]" label="Add a machine">
+        <DoneStep
+          name={created.name}
+          // The service step only says something when lingering could not be turned on; a skipped one says "Already running".
+          lingerOff={steps.service?.state === "done" && !!steps.service.detail}
+          onClose={onClose}
+          // With no agent there is nothing to open a workspace for yet: Providers, on that machine, is where one is installed.
+          onOpen={
+            found.length > 0
+              ? () => {
+                  onClose();
+                  openWorkspaceOn(created.id);
+                }
+              : null
+          }
+        />
+      </Overlay>
+    );
+  }
 
   return (
     <Overlay onClose={close} width="w-[460px]" label="Add a machine">
@@ -286,7 +268,7 @@ export function AddMachineFlow({
         onClose={close}
         mark={
           <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-card">
-            {stage === "done" ? <CheckIcon className="size-5 text-success" /> : <ServerIcon className="size-5 text-icon" />}
+            <ServerIcon className="size-5 text-icon" />
           </span>
         }
         title={head.title}
@@ -306,10 +288,6 @@ export function AddMachineFlow({
           />
         )}
         {stage === "setup" && <SetupStepView steps={steps} failure={failure} advanced={advanced} onAdvanced={setAdvanced} portOk={portOk} />}
-        {stage === "name" && created && (
-          <NameStep name={name} onName={setName} env={created} steps={steps} found={found} error={saveError} onSubmit={() => void finish()} />
-        )}
-        {stage === "done" && created && <DoneStep found={found} warning={steps.service?.detail ?? null} />}
       </div>
       {stage === "connect" && (
         <DialogFooter>
@@ -325,7 +303,7 @@ export function AddMachineFlow({
         <DialogFooter
           start={
             <Button variant="ghost" disabled={cancelling} onClick={() => void back()}>
-              {created || failure ? "Back" : cancelling ? "Cancelling…" : "Cancel"}
+              {failure ? "Back" : cancelling ? "Cancelling…" : "Cancel"}
             </Button>
           }
         >
@@ -334,49 +312,10 @@ export function AddMachineFlow({
               Try again
             </Button>
           ) : (
-            <Button variant="primary" disabled={!created} onClick={() => setStage("name")}>
-              {created ? "Continue" : "Setting up…"}
+            <Button variant="primary" disabled>
+              Setting up…
             </Button>
           )}
-        </DialogFooter>
-      )}
-      {stage === "name" && (
-        <DialogFooter
-          start={
-            <Button variant="ghost" onClick={() => setStage("setup")}>
-              Back
-            </Button>
-          }
-        >
-          <Button variant="primary" disabled={!name.trim() || saving} onClick={() => void finish()}>
-            {saving ? "Saving…" : "Add machine"}
-          </Button>
-        </DialogFooter>
-      )}
-      {stage === "done" && created && (
-        <DialogFooter>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              onClose();
-              openWorkspaceOn(created.id);
-            }}
-          >
-            Open workspace…
-          </Button>
-          {missing.length > 0 && (
-            <Button
-              onClick={() => {
-                onClose();
-                manageProviders(created.id);
-              }}
-            >
-              Install agents
-            </Button>
-          )}
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
         </DialogFooter>
       )}
     </Overlay>
@@ -648,95 +587,39 @@ function FailureCard({ failure, children }: { failure: InstallFailure; children?
   );
 }
 
-/* ── 3. Name ────────────────────────────────────────────────────────── */
-
-function NameStep({
-  name,
-  onName,
-  env,
-  steps,
-  found,
-  error,
-  onSubmit,
-}: {
-  name: string;
-  onName: (name: string) => void;
-  env: RemoteEnv;
-  steps: Steps;
-  found: string[];
-  error: string | null;
-  onSubmit: () => void;
-}) {
-  return (
-    <div className="flex flex-col gap-4 px-4 pb-5">
-      <Field label="Name" error={error}>
-        <TextInput
-          value={name}
-          onChange={(event) => onName(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && name.trim()) onSubmit();
-          }}
-          autoFocus
-          onFocus={(event) => event.currentTarget.select()}
-        />
-      </Field>
-      <div className="flex flex-col gap-1">
-        <p className="px-1 text-[13px] text-text-muted">Detected</p>
-        <dl className="rounded-xl bg-card px-3.5 [&>*+*]:border-t [&>*+*]:border-hairline">
-          <Line label="Machine">
-            {env.ssh || env.host}
-          </Line>
-          <Line label="Version">{steps.pair?.detail ?? "Paired"}</Line>
-          <Line label="Agents">
-            <FoundAgents found={found} />
-          </Line>
-        </dl>
-      </div>
-    </div>
-  );
-}
-
-function FoundAgents({ found }: { found: string[] }) {
-  const missing = PROVIDERS.filter((p) => !found.includes(p.binary));
-  return (
-    <span className="flex min-w-0 flex-col gap-1 py-1">
-      <span className="flex items-center gap-1">
-        {PROVIDERS.map((p) => (
-          <span key={p.id} className={`grid size-6 place-items-center rounded-md ${found.includes(p.binary) ? "bg-canvas" : ""}`}>
-            <ProviderIcon provider={p.id} className={`size-3.5 ${found.includes(p.binary) ? "" : "opacity-40 grayscale"}`} />
-          </span>
-        ))}
-      </span>
-      {missing.length > 0 && <span className="text-[12px] text-text-muted">Missing: {missing.map((p) => p.label).join(", ")}</span>}
-    </span>
-  );
-}
-
-function Line({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid min-h-11 grid-cols-[72px_minmax(0,1fr)] items-center gap-3 py-1">
-      <dt className="text-[12px] text-text-muted">{label}</dt>
-      <dd className="flex min-w-0 flex-wrap items-center gap-x-1.5">{children}</dd>
-    </div>
-  );
-}
-
 /* ── Done ───────────────────────────────────────────────────────────── */
 
-// `warning`: what the service step said, which it only does when lingering is off.
-function DoneStep({ found, warning }: { found: string[]; warning: string | null }) {
+/** Done, sized to what it says. Lingering off gets a short line here; the full warning, with the admin's command, shows on its setup step. */
+function DoneStep({
+  name,
+  lingerOff,
+  onClose,
+  onOpen,
+}: {
+  name: string;
+  lingerOff: boolean;
+  onClose: () => void;
+  /** Null when the machine has no agent yet: Done is then all there is. */
+  onOpen: (() => void) | null;
+}) {
   return (
-    <div className="flex flex-col gap-3 px-4 pb-5">
-      <div className="rounded-xl bg-card px-3.5">
-        <Line label="Agents">
-          <FoundAgents found={found} />
-        </Line>
-      </div>
-      {warning && (
-        <p className="flex items-start gap-1.5 px-1 text-[12px] text-text-muted">
-          <CircleAlertIcon className="mt-0.5 size-3 shrink-0 text-warning" /> {warning}
-        </p>
-      )}
-    </div>
+    <>
+      <DialogHeader
+        onClose={onClose}
+        mark={
+          <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-card">
+            <CheckIcon className="size-5 text-success" />
+          </span>
+        }
+        title={`${name} is ready`}
+        subtitle={lingerOff ? `Crew may stop when you log out of ${name}.` : undefined}
+        wrap
+      />
+      <DialogFooter>
+        <Button variant="primary" onClick={onOpen ?? onClose}>
+          {onOpen ? "Open workspace…" : "Done"}
+        </Button>
+      </DialogFooter>
+    </>
   );
 }
