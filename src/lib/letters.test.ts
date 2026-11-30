@@ -4,6 +4,7 @@ import {
   checkpointOf,
   childState,
   childrenOf,
+  descendantsOf,
   failedUnseen,
   isLetter,
   mergeLetters,
@@ -103,12 +104,12 @@ describe("queuedLetters", () => {
     queue: "waiting",
   });
 
-  it("drops one a turn already carries and keeps the rest as queued blocks", () => {
+  it("keeps the person's own still waiting as queued blocks, and none from agents", () => {
     const held: Block[] = [{ id: "u", role: "user", text: "x", letterId: "claimed", fromBot: AUTH }];
     const out = queuedLetters([letter("claimed", AUTH), letter("waiting", AUTH), letter("mine", { id: "", name: "You", kind: "user" })], held);
-    expect(out.map((block) => block.letterId)).toEqual(["waiting", "mine"]);
-    expect(out[0]).toMatchObject({ role: "user", streaming: true, fromBot: AUTH });
-    expect(out[1]!.fromBot).toBeUndefined();
+    expect(out.map((block) => block.letterId)).toEqual(["mine"]);
+    expect(out[0]).toMatchObject({ role: "user", streaming: true });
+    expect(out[0]!.fromBot).toBeUndefined();
   });
 
   it("carries the files of a letter still in the box", () => {
@@ -133,6 +134,18 @@ describe("children", () => {
     ];
     expect(childrenOf(list).get("lead")?.map((s) => s.id)).toEqual(["a", "b"]);
     expect(childrenOf(list).size).toBe(1);
+  });
+
+  it("finds every subagent under a session, however deep, each before the ones it started, and none of a handoff's", () => {
+    const list = [
+      session("grand", { parentId: "a", createdAt: 3 }),
+      session("b", { parentId: "lead", createdAt: 2 }),
+      session("a", { parentId: "lead", createdAt: 1 }),
+      session("h", { kind: "terminal", launchedBy: "lead" }),
+      session("other", { parentId: "elsewhere", createdAt: 4 }),
+    ];
+    expect(descendantsOf(list, "lead").map((s) => s.id)).toEqual(["a", "grand", "b"]);
+    expect(descendantsOf(list, "nobody")).toEqual([]);
   });
 
   it("is unread past what the user saw, and a failure only until then", () => {

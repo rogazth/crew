@@ -47,7 +47,6 @@ pub fn build_cursor_spawn_args(input: &CursorSpawn) -> Vec<String> {
     match input.autonomy {
         Autonomy::Full => args.push("--force".into()),
         Autonomy::Auto => args.push("--auto-review".into()),
-        Autonomy::Ask | Autonomy::Edits => {}
     }
     for dir in &input.add_dirs {
         args.push("--add-dir".into());
@@ -438,7 +437,7 @@ pub enum CursorAsk {
 
 /// Read an agent request. `tools` are the calls the turn has seen, by id: a
 /// permission request names its call, and the call's updates said what it is.
-pub fn classify_request(method: &str, params: &Value, tools: &HashMap<String, AcpTool>, autonomy: &Autonomy) -> CursorAsk {
+pub fn classify_request(method: &str, params: &Value, tools: &HashMap<String, AcpTool>) -> CursorAsk {
     match method {
         "session/request_permission" => {
             let call = params.get("toolCall").and_then(as_record);
@@ -466,7 +465,7 @@ pub fn classify_request(method: &str, params: &Value, tools: &HashMap<String, Ac
             let allow = option("allow_once");
             let reject = option("reject_once");
             if let Some(allow) = allow.clone() {
-                if tool.is_crew() || (*autonomy == Autonomy::Edits && tool.kind == "edit") {
+                if tool.is_crew() {
                     return CursorAsk::Allow(allow);
                 }
             }
@@ -788,13 +787,12 @@ mod tests {
         };
         assert_eq!(args(Autonomy::Full), ["--model", "gpt-5.6-sol-medium", "--force", "--disable-codebase-ref", "acp"]);
         assert_eq!(args(Autonomy::Auto), ["--model", "gpt-5.6-sol-medium", "--auto-review", "--disable-codebase-ref", "acp"]);
-        assert_eq!(args(Autonomy::Ask), ["--model", "gpt-5.6-sol-medium", "--disable-codebase-ref", "acp"]);
         assert_eq!(
-            build_cursor_spawn_args(&CursorSpawn { model: None, autonomy: Autonomy::Edits, add_dirs: Vec::new() }),
-            ["--disable-codebase-ref", "acp"]
+            build_cursor_spawn_args(&CursorSpawn { model: None, autonomy: Autonomy::Auto, add_dirs: Vec::new() }),
+            ["--auto-review", "--disable-codebase-ref", "acp"]
         );
-        let folder = CursorSpawn { model: None, autonomy: Autonomy::Ask, add_dirs: vec!["/w/bots/brisa".into()] };
-        assert_eq!(build_cursor_spawn_args(&folder), ["--add-dir", "/w/bots/brisa", "--disable-codebase-ref", "acp"]);
+        let folder = CursorSpawn { model: None, autonomy: Autonomy::Auto, add_dirs: vec!["/w/bots/brisa".into()] };
+        assert_eq!(build_cursor_spawn_args(&folder), ["--auto-review", "--add-dir", "/w/bots/brisa", "--disable-codebase-ref", "acp"]);
     }
 
     #[test]
@@ -857,7 +855,7 @@ mod tests {
             "content": [{ "type": "content", "content": { "type": "text", "text": "Shell allowlist is empty" } }]
         }));
         let CursorAsk::Approval { name, title, input, allow, reject } =
-            classify_request("session/request_permission", &shell, &tools, &Autonomy::Ask)
+            classify_request("session/request_permission", &shell, &tools)
         else {
             panic!("not an approval")
         };
@@ -874,19 +872,19 @@ mod tests {
     /// Crew's own tools are pre-approved (§7e.5): known by the call's earlier
     /// update, or by the `crew-` the request titles it with.
     #[test]
-    fn crews_own_calls_and_edits_under_edits_are_allowed_at_once() {
+    fn crews_own_calls_are_allowed_at_once_and_the_rest_asks() {
         let mut tools = HashMap::new();
         let call = tool(json!({ "toolCallId": "m1", "title": "crew: list_agents", "rawInput": {
             "providerIdentifier": "crew", "toolName": "list_agents", "args": {} } }));
         tools.insert("m1".to_string(), call);
         let asked = permission(json!({ "toolCallId": "m1", "title": "crew-crew: list_agents", "kind": "other" }));
         assert_eq!(
-            classify_request("session/request_permission", &asked, &tools, &Autonomy::Ask),
+            classify_request("session/request_permission", &asked, &tools),
             CursorAsk::Allow("allow-once".into())
         );
         let unseen = permission(json!({ "toolCallId": "m2", "title": "crew-crew: list_routines", "kind": "other" }));
         assert_eq!(
-            classify_request("session/request_permission", &unseen, &tools, &Autonomy::Ask),
+            classify_request("session/request_permission", &unseen, &tools),
             CursorAsk::Allow("allow-once".into())
         );
 
@@ -897,7 +895,7 @@ mod tests {
             "providerIdentifier": "spike", "toolName": "echo", "args": { "text": "hi" } } })),
         );
         let CursorAsk::Approval { name, title, input, .. } =
-            classify_request("session/request_permission", &other, &tools, &Autonomy::Ask)
+            classify_request("session/request_permission", &other, &tools)
         else {
             panic!("someone else's MCP tool asks")
         };
@@ -906,13 +904,9 @@ mod tests {
         let edit = permission(
             json!({ "toolCallId": "e1", "title": "Edit `/w/b.txt`", "kind": "edit", "locations": [{ "path": "/w/b.txt" }] }),
         );
-        assert_eq!(
-            classify_request("session/request_permission", &edit, &tools, &Autonomy::Edits),
-            CursorAsk::Allow("allow-once".into())
-        );
-        let CursorAsk::Approval { title, .. } = classify_request("session/request_permission", &edit, &tools, &Autonomy::Ask)
+        let CursorAsk::Approval { title, .. } = classify_request("session/request_permission", &edit, &tools)
         else {
-            panic!("an edit under ask asks")
+            panic!("an edit Cursor asks about is a card")
         };
         assert_eq!(title, "Edit b.txt");
     }
@@ -925,7 +919,7 @@ mod tests {
             { "id": "extras", "prompt": "Extras?", "allowMultiple": true, "options": [
                 { "id": "x", "label": "Comments" }, { "id": "y", "label": "Schema" } ] }
         ] });
-        let CursorAsk::Questions(questions) = classify_request("cursor/ask_question", &asked, &HashMap::new(), &Autonomy::Ask)
+        let CursorAsk::Questions(questions) = classify_request("cursor/ask_question", &asked, &HashMap::new())
         else {
             panic!("not questions")
         };
@@ -954,7 +948,7 @@ mod tests {
     fn a_plan_is_accepted_and_kept() {
         let asked = json!({ "toolCallId": "p1", "name": "Add hello.txt", "overview": "One file.", "plan": "# Add hello.txt\n\nhi", "todos": [] });
         assert_eq!(
-            classify_request("cursor/create_plan", &asked, &HashMap::new(), &Autonomy::Ask),
+            classify_request("cursor/create_plan", &asked, &HashMap::new()),
             CursorAsk::Plan {
                 call_id: Some("p1".into()),
                 title: "Plan: Add hello.txt".into(),
@@ -962,7 +956,7 @@ mod tests {
             }
         );
         assert_eq!(plan_accepted(), json!({ "outcome": { "outcome": "accepted" } }));
-        assert_eq!(classify_request("fs/read_text_file", &json!({}), &HashMap::new(), &Autonomy::Ask), CursorAsk::Unsupported);
+        assert_eq!(classify_request("fs/read_text_file", &json!({}), &HashMap::new()), CursorAsk::Unsupported);
     }
 
     /// The calls of the spike's turns (cursor-agent 2026.10.01), each read as

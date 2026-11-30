@@ -866,7 +866,7 @@ impl TurnHost {
         let typed = typed_by_user(&from);
         // Files go in the text, as a turn's do.
         let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
-        let sent = crate::providers::with_files(self.steer_text_all(session_id, &from, text, &rest).trim(), &paths);
+        let sent = crate::providers::with_files(self.steer_text_all(session_id, &from, text, letter.as_deref(), &rest).trim(), &paths);
         let (thread, turn) = {
             let mut map = self.lock();
             let Some(Live::Codex(live)) = map.get_mut(session_id) else {

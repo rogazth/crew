@@ -413,7 +413,6 @@ function StepRow({
   return (
     <ToolRow
       block={block}
-      hot={hot}
       marked={marked}
       onApprove={onApprove}
       icon={iconFor(block, KIND_ICON[phaseKind(block)])}
@@ -497,13 +496,11 @@ function ToolLine({
 
 function ToolRow({
   block,
-  hot,
   marked,
   onApprove,
   icon,
 }: {
   block: Block;
-  hot: string | undefined;
   marked: string | null;
   onApprove: (requestId: number, decision: ApprovalDecision) => void;
   /** Standalone rows carry the kind glyph; inside a phase the rail is the bullet. */
@@ -511,7 +508,7 @@ function ToolRow({
 }) {
   const [open, setOpen] = useState(false);
   if (block.role === "approval" && isOpen(block)) {
-    return <ApprovalCard block={block} hot={hot === block.id} onApprove={onApprove} />;
+    return <ApprovalCard block={block} onApprove={onApprove} />;
   }
   const row = !hasBody(block) ? (
     <div className={`${ROW}${lit(block.id, marked)}`} data-block={block.id}>

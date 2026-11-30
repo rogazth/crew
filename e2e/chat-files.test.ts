@@ -15,7 +15,7 @@ before(async () => {
   crew = await launchCrew();
   await crew.request("settings_set", {
     key: "providers:default", scope: "global",
-    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "ask" }),
+    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "auto" }),
   });
   const repo = await crew.makeRepo("files", { ".gitignore": "reference/\n", "README.md": "# files\n" });
   // More than the index takes of a folder git ignores.

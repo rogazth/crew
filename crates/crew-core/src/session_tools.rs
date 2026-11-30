@@ -106,13 +106,19 @@ pub struct SessionTools {
     retirement: OnceLock<Retirement>,
 }
 
-/// What a caller may ask a session to run with, least first.
+/// Said to a parent that still names `ask_user`.
+const ASK_USER_GONE: &str = "decision is allow or deny. There is no ask_user: what your subagent waits on that you cannot \
+     decide went to the user by itself, and they decide it in Crew. To ask the user something yourself, use your own question tool.";
+
+/// What a subagent waits on that is the user's to decide.
+const WAITS_ON_USER: &str = "It waits on the user, who decides it in Crew; nothing you send decides it. Its report wakes you when its turn ends.";
+
+/// What a caller may ask a session to run with, least first. `ask` and
+/// `edits`, which Crew no longer has, are auto.
 fn autonomy_rank(autonomy: &str) -> Option<u8> {
     match autonomy {
-        "ask" => Some(0),
-        "edits" => Some(1),
-        "auto" => Some(2),
-        "full" => Some(3),
+        "auto" | "ask" | "edits" => Some(0),
+        "full" => Some(1),
         _ => None,
     }
 }
@@ -257,6 +263,13 @@ impl SessionTools {
         }
     }
 
+    /// Whether what `row` waits on for approval is `caller`'s to decide: the
+    /// user's always, a parent's only when its autonomy covers it. What a
+    /// parent cannot decide went to the user, not to it.
+    fn decides(&self, caller: &Caller, row: &Session, request: &Value) -> bool {
+        Self::acts_on(caller, row) && self.may_decide(caller, row, request)
+    }
+
     /// Whether `row` is a subagent of `caller`'s, and so has it to answer to.
     fn is_parent(caller: &Caller, row: &Session) -> bool {
         row.kind == "child" && row.parent_id.is_some() && caller.session_id() == row.parent_id.as_deref()
@@ -269,12 +282,10 @@ impl SessionTools {
 
     /// How `caller` can act on an approval `row` waits on.
     fn approval_note(&self, caller: &Caller, row: &Session, request: &Value) -> String {
-        if matches!(caller, Caller::User { .. }) {
+        if self.decides(caller, row, request) {
             format!("send_message to {} with decision allow or deny.", row.id)
-        } else if self.may_decide(caller, row, request) {
-            format!("send_message to {} with decision allow or deny, or ask_user to have the user decide it.", row.id)
         } else {
-            format!("Your autonomy does not cover it: send_message to {} with decision deny or ask_user. Only the user can allow it, in Crew.", row.id)
+            WAITS_ON_USER.to_string()
         }
     }
 
@@ -283,7 +294,9 @@ impl SessionTools {
     fn peer_status(&self, caller: &Caller, row: &Session) -> String {
         match row.status.as_str() {
             "needs-input" if self.pending_question(row).is_some() => "question".into(),
-            "needs-input" if self.pending_approval(row).is_some() && Self::acts_on(caller, row) => "approval".into(),
+            "needs-input" if self.pending_approval(row).is_some_and(|request| self.decides(caller, row, &request)) => {
+                "approval".into()
+            }
             "needs-input" => "waiting_for_user".into(),
             "starting" => "working".into(),
             "done" => "idle".into(),
@@ -439,23 +452,20 @@ impl SessionTools {
             ),
             Some(_) => return Err("answers is a list: one answer per question, in the order they were asked".into()),
         };
-        let chosen = text(args.get("decision"));
-        let ask_user = chosen.as_deref() == Some("ask_user");
-        let decision = match chosen.as_deref() {
-            None | Some("ask_user") => None,
+        let decision = match text(args.get("decision")).as_deref() {
+            None => None,
             Some("allow") => Some(ApprovalDecision::Allow),
             Some("deny") => Some(ApprovalDecision::Deny),
-            Some(other) => return Err(format!("decision is allow, deny or ask_user, not \"{other}\"")),
+            // Gone: what a parent cannot decide reaches the user without it.
+            Some("ask_user") => return Err(ASK_USER_GONE.into()),
+            Some(other) => return Err(format!("decision is allow or deny, not \"{other}\"")),
         };
         let body = text(args.get("text"));
-        if body.is_none() && answers.is_none() && decision.is_none() && !ask_user {
+        if body.is_none() && answers.is_none() && decision.is_none() {
             return Err("text is required".into());
         }
         let target = self.find_peer(caller, &to)?;
         self.may_send(caller, &target)?;
-        if ask_user {
-            return self.ask_user(caller, &target, body.as_deref());
-        }
         if let Some(decision) = decision {
             return self.decide(caller, &target, decision, body.as_deref());
         }
@@ -644,50 +654,58 @@ impl SessionTools {
         Ok(json!({ "to": target.name, "id": target.id, "letter_id": letter.id, "delivery": "answered", "note": note }))
     }
 
-    /// `send_message` with the decision ask_user: a parent passes what its
-    /// subagent waits on to the user. The answer is the user's own, on the
-    /// card in Crew: a parent saying they agreed would let it allow anything.
-    /// `text`, if any, stands beside that card.
-    fn ask_user(&self, caller: &Caller, target: &Session, text: Option<&str>) -> Result<Value, String> {
-        if !Self::is_parent(caller, target) {
+    /// A decision on a subagent's request to use the user's browser. Letting
+    /// it in is the user's, or a parent's with full autonomy; anyone who
+    /// drives it may say no.
+    fn decide_browser(
+        &self,
+        caller: &Caller,
+        target: &Session,
+        request: &crew_protocol::BrowserAccessRequest,
+        allow: bool,
+        note: Option<&str>,
+    ) -> Result<Value, String> {
+        use crate::browser_access::Answerer;
+        let access = self.turns.browser_access().ok_or("The browser is not available")?;
+        if allow && !self.may_decide(caller, target, &json!({ "kind": "browser" })) {
             return Err(format!(
-                "{} ({}) is not a session you started: ask_user is only for an approval your own session waits on.",
-                target.name, target.id
+                "Only a session with full autonomy may let {} into the user's browser. Nothing was decided: deny it, or \
+                 leave it to the user, who can answer it in Crew.",
+                target.name
             ));
         }
-        let me = caller.session().ok_or("Only a session can ask the user")?;
-        let title = if let Some(request) = self.pending_approval(target) {
-            request
-                .get("title")
-                .and_then(Value::as_str)
-                .filter(|title| !title.trim().is_empty())
-                .or_else(|| request.get("tool").and_then(Value::as_str))
-                .unwrap_or("its request")
-                .to_string()
-        } else {
-            return Err(format!(
-                "{} is not waiting on an approval: it was already answered (the user may have decided it in Crew), or \
-                 it never asked. Nobody was asked.",
-                target.name
-            ));
+        let name = caller.session().map(|me| me.name.clone()).unwrap_or_default();
+        let by = match caller {
+            Caller::User { .. } => Answerer::User,
+            _ => Answerer::Parent(&name),
         };
-        self.store.user_asked(&me.id, &target.id, "approval", &format!("{} wants to run: {title}", target.name));
-        let why = text.map(str::trim).filter(|text| !text.is_empty()).map(|text| format!(". {text}")).unwrap_or_default();
-        self.turns.transcripts().apply(
-            &target.id,
-            crew_protocol::HarnessEvent::SessionNote { message: format!("{} asked the user: {title}{why}", me.name) },
-        );
-        self.saw(caller, target, target.cursor);
-        Ok(json!({
-            "to": target.name,
-            "id": target.id,
-            "delivery": "asked_user",
-            "note": format!(
-                "Crew notified the user, who decides it there, and it goes straight to {}: nothing they tell you counts \
-                 as allowing it. If they are away it waits. Its report wakes you when its turn ends.",
+        access.answer(&request.id, allow, by).map_err(|_| {
+            format!(
+                "{}'s request to use the user's browser was already answered (the user may have decided it in Crew). \
+                 Nothing was decided.",
                 target.name
             )
-        }))
+        })?;
+        let who = if matches!(by, Answerer::User) { "The user" } else { name.as_str() };
+        let verb = if allow { "let it use the user's browser" } else { "said no to its use of the user's browser" };
+        self.turns
+            .transcripts()
+            .apply(&target.id, crew_protocol::HarnessEvent::SessionNote { message: format!("{who} {verb}") });
+        self.saw(caller, target, target.cursor);
+        let mut out = json!({ "to": target.name, "id": target.id, "delivery": "answered" });
+        let mut text =
+            if allow { format!("{} may use the user's browser. It carries on.", target.name) } else { format!("{} was told no. It carries on.", target.name) };
+        if let Some(note) = note.filter(|note| !note.trim().is_empty()) {
+            let queued = mailbox::enqueue(&self.store, &target.id, &caller.sender(), note)?;
+            self.turns.deliver_to(target);
+            out["message_letter_id"] = json!(queued.id);
+            text.push_str(" Your text follows as a message, read when its current turn ends.");
+        }
+        if Self::woken_by_reports(caller) {
+            text.push_str(" Its report wakes you when its turn ends.");
+        }
+        out["note"] = json!(text);
+        Ok(out)
     }
 
     /// `send_message` with a decision: allow or deny the approval a child is
@@ -713,7 +731,7 @@ impl SessionTools {
         let refused = |what: &str| {
             format!(
                 "Your autonomy is {mine}: you would have to ask before doing {what} yourself, so it is not yours to \
-                 allow for {}. Nothing was decided: deny it, or use the decision ask_user to have the user decide it in Crew.",
+                 allow for {}. Nothing was decided: deny it, or leave it to the user, who can answer it in Crew.",
                 target.name
             )
         };
@@ -875,19 +893,20 @@ impl SessionTools {
         // Never more than the caller has: a parent that has to ask before a
         // command could otherwise start a child that does not, and hand it
         // the command.
-        let mine = caller.autonomy().to_string();
+        let mine = if caller.full_autonomy() { "full" } else { "auto" }.to_string();
         let ceiling = autonomy_rank(&mine).unwrap_or(0);
         let autonomy = match text(args.get("autonomy")) {
             None => mine.clone(),
             Some(wanted) => match autonomy_rank(&wanted) {
-                None => return Err(format!("autonomy is ask, edits, auto or full, not \"{wanted}\"")),
+                None => return Err(format!("autonomy is auto or full, not \"{wanted}\"")),
                 Some(rank) if rank > ceiling => {
                     return Err(format!(
                         "Your autonomy is {mine}, so a session you start cannot have {wanted}: it would be allowed \
-                         more than you. Leave autonomy out, or ask for {mine} or less."
+                         more than you. Leave autonomy out, or ask for {mine}."
                     ))
                 }
-                Some(_) => wanted,
+                Some(0) => "auto".to_string(),
+                Some(_) => "full".to_string(),
             },
         };
         let name = text(args.get("name")).unwrap_or_else(|| default_name(&provider, &prompt));
@@ -1150,14 +1169,20 @@ impl SessionTools {
                     let event = &out["sessions"][0];
                     if event["event"] == "needs-input" {
                         let request = &event["request"];
-                        if request["kind"] == "approval" {
-                            if !Self::acts_on(caller, &now) {
-                                // Not this caller's to act on. Keep waiting.
-                                continue;
+                        if matches!(request["kind"].as_str(), Some("approval" | "browser")) {
+                            // Not this caller's to decide: it went to the user, and the wait would only
+                            // hold the caller until the user is back.
+                            if !self.decides(caller, &now, request) {
+                                return Ok(json!({ "status": "waiting_for_user", "note": WAITS_ON_USER }));
                             }
+                            let asked = if request["kind"] == "browser" {
+                                mailbox::browser_text(request)
+                            } else {
+                                mailbox::approval_text(request)
+                            };
                             return Ok(json!({
                                 "status": "approval",
-                                "approval": mailbox::approval_text(request),
+                                "approval": asked,
                                 "note": format!("It waits on an approval. {}", self.approval_note(caller, &now, request))
                             }));
                         }
@@ -1169,8 +1194,8 @@ impl SessionTools {
                             "questions": request["questions"],
                             "note": format!(
                                 "It stopped to ask. Answer with send_message to {}: text answers a single question, \
-                                 answers gives one per question in order. If the decision is the user's, say so; the \
-                                 user can answer it in Crew.",
+                                 answers gives one per question in order. If you do not know, ask the user with your own \
+                                 question tool, then answer it.",
                                 row.id
                             )
                         }));
@@ -2099,7 +2124,7 @@ fn start_schema(wait: bool) -> Value {
         "model": crate::tools::model_property(),
         "worktree": { "type": "string", "description": "current (the default), new, or a branch name or worktree path." },
         "name": { "type": "string", "description": "What it is listed as. Defaults to the provider and the first words of the prompt." },
-        "autonomy": { "type": "string", "enum": ["ask", "edits", "auto", "full"], "description": "Defaults to yours. Never more than yours." }
+        "autonomy": { "type": "string", "enum": ["auto", "full"], "description": "Defaults to yours. Never more than yours." }
     });
     properties["request_id"] = request_id_property();
     if wait {
@@ -2128,7 +2153,7 @@ pub fn catalog() -> Vec<Tool> {
                 "It arrives as a turn, in an envelope naming you: your name and id, and that a model wrote it. Idle, the reader starts on it now. Busy, it goes into the running turn and is read at the reader's next step, without interrupting a tool, so the turn's answer takes it into account (Claude, Codex and opencode); Cursor and Grok read it when their turn ends. ",
                 "steer: false holds it until the current turn ends instead, for something that must not touch the work in progress. ",
                 "To a subagent that is waiting on a question, it answers the question, from anyone who may write to it: text answers a single question (free text is fine), answers gives one answer per question, in order. ",
-                "To a subagent you started that is waiting on an approval: decision allow, if you could do the same yourself; deny; or ask_user, to have the user decide it in Crew (text, if any, follows as a message, or with ask_user stands beside their card). ",
+                "To a subagent you started that is waiting on an approval you were told of (only full autonomy hears of them): decision allow or deny (text, if any, follows as a message). What you cannot decide goes to the user, not to you. ",
                 "The result says how it went: delivery started, queued, steered or answered. A reply, if any, reaches you as a message of its own, if your CLI has turns to put it in."
             ),
             schema: json!({
@@ -2138,7 +2163,7 @@ pub fn catalog() -> Vec<Tool> {
                     "text": { "type": "string", "description": "What to say. Give it everything it needs; it cannot see your conversation." },
                     "steer": { "type": "boolean", "description": "True by default: into its running turn, read at its next step without interrupting a tool (Claude, Codex, opencode); if nothing runs, it starts a turn; Cursor and Grok read it when their turn ends. false: held until the turn ends, for something that must not touch the work in progress." },
                     "answers": { "type": "array", "items": { "type": "string" }, "description": "To a subagent waiting on several questions: one answer per question, in the order asked." },
-                    "decision": { "type": "string", "enum": ["allow", "deny", "ask_user"], "description": "To a subagent you started that waits on an approval (a command, an edit): allow it, only if you could do it yourself without asking; deny it; or ask_user, to have the user decide it in Crew." }
+                    "decision": { "type": "string", "enum": ["allow", "deny"], "description": "To a subagent you started that waits on an approval you were told of (a command, an edit, the user's browser): allow or deny it." }
                 },
                 "required": ["to"]
             }),
@@ -2150,7 +2175,7 @@ pub fn catalog() -> Vec<Tool> {
             description: concat!(
                 "Hand one job to a subagent: a provider CLI (claude, codex, opencode, cursor or grok) working on prompt, in this workspace, for you, as a harness's own subagent would. It is nested under you. It sees nothing of your conversation: put everything it needs in the prompt. ",
                 "Each time it ends a turn you started, its final message, its report, comes back to you; a bot or a session is woken by it as a turn of its own (reports that come close together are one turn), so end your turn rather than wait or poll. A turn the user starts in its tab reports only to the user. read_session reads what it did, send_message gives it more or answers its question, stop_session ends it. ",
-                "wait: true blocks here until its turn ends and returns the report, or returns early with its questions if it asks one; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
+                "wait: true blocks here until its turn ends and returns the report, or returns early with its questions if it asks one, or when it waits on the user; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
                 "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. A subagent keeps its conversation: one that finished, sat idle or was stopped picks up where it left off on your next send_message, so give it follow-up work rather than start another. ",
                 "request_id makes the call safe to retry: the same id from you returns the subagent the first call made. Use start_session instead when the user wants a separate session they can see and talk to. A bot outlives its sessions: to hand work to a bot, use send_message."
             ),
@@ -2192,7 +2217,7 @@ pub fn catalog() -> Vec<Tool> {
                                 "model": { "type": "string", "description": "Required, as in start_session." },
                                 "worktree": { "type": "string" },
                                 "name": { "type": "string" },
-                                "autonomy": { "type": "string", "enum": ["ask", "edits", "auto", "full"] },
+                                "autonomy": { "type": "string", "enum": ["auto", "full"] },
                                 "effort": crate::tools::effort_property()
                             },
                             "required": ["prompt", "model", "effort"]
@@ -2659,6 +2684,18 @@ while True:
         interrupted.wait(float(m.group(1)))
     if stopped():
         continue
+    # MERGE reads what was sent meanwhile as the CLI does when several came
+    # close together: one user message, a text block each.
+    if "MERGE" in heard[0]:
+        merged = []
+        while True:
+            more = take_user()
+            if more is None:
+                break
+            merged.append(more)
+        if merged and replay:
+            out({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": t} for t in merged]}, "session_id": sid})
+        heard.extend(merged)
     # STUBBORN never looks up before it answers: what is sent meanwhile stays
     # queued, and the CLI starts a turn of its own on it afterwards.
     while "STUBBORN" not in heard[0]:
@@ -4378,16 +4415,16 @@ time.sleep(600)
     }
 
     /// What the CLI takes while it idles is told to it between turns, on the
-    /// process that is up: the model, the effort and the autonomy between Ask,
-    /// Edits and Auto each get their control request, and nothing is launched.
+    /// process that is up: the model and the effort each get their control
+    /// request, and nothing is launched.
     #[test]
     fn a_claude_session_whose_settings_changed_is_told_so_on_the_process_it_keeps() {
         let w = world();
         let parent = w.session("terminal", "shell", "full");
-        let (id, log) = w.claude_as(&parent, "one", Some("ask"));
+        let (id, log) = w.claude_as(&parent, "one", Some("auto"));
         w.wait(&parent, &id, json!({}));
         let row = w.settle(&id);
-        session::set_options(w.turns.store(), id.clone(), "opus".into(), "medium".into(), row.service_tier, "edits".into())
+        session::set_options(w.turns.store(), id.clone(), "opus".into(), "medium".into(), row.service_tier, "auto".into())
             .expect("options");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
@@ -4404,16 +4441,14 @@ time.sleep(600)
             [
                 "set_model opus",
                 r#"apply_flag_settings {"effortLevel": "medium"}"#,
-                "set_permission_mode acceptEdits",
                 r#"apply_flag_settings {"effortLevel": "xhigh"}"#,
-                "set_permission_mode auto",
             ]
         );
         // Nothing changed: nothing is said.
         w.settle(&id);
         w.call(&parent, "send_message", json!({ "to": id, "text": "four" })).expect("send");
         assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: four");
-        assert_eq!(w.claude_control().len(), 5);
+        assert_eq!(w.claude_control().len(), 3);
         assert_eq!(launched(&log).len(), 1);
     }
 
@@ -4428,7 +4463,7 @@ time.sleep(600)
         let row = w.settle(&id);
         let bound = row.provider_session_id.clone().expect("bound");
         assert_eq!(row.autonomy, "full");
-        session::set_options(w.turns.store(), id.clone(), row.model, row.effort, row.service_tier, "ask".into())
+        session::set_options(w.turns.store(), id.clone(), row.model, row.effort, row.service_tier, "auto".into())
             .expect("options");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
@@ -4437,7 +4472,7 @@ time.sleep(600)
         let launches = launched(&log);
         assert_eq!(launches.len(), 2, "{launches:?}");
         assert_eq!(after_flag(&launches[1], "--resume"), Some(bound));
-        assert_eq!(after_flag(&launches[1], "--permission-mode"), Some("default".to_string()));
+        assert_eq!(after_flag(&launches[1], "--permission-mode"), Some("auto".to_string()));
         assert!(w.claude_control().is_empty(), "{:?}", w.claude_control());
         // The new process is the one kept now.
         w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
@@ -5199,8 +5234,8 @@ time.sleep(600)
         assert_eq!(done["sessions"][0]["report"], "report: ASK + decision: allow-once", "{done}");
         assert_eq!(
             launches_of(&log)[0],
-            json!(["--model", "composer-2.5", "--disable-codebase-ref", "acp"]),
-            "ask runs without --force"
+            json!(["--model", "composer-2.5", "--auto-review", "--disable-codebase-ref", "acp"]),
+            "auto runs with Cursor's reviewer, not --force"
         );
         let answered: Vec<Value> = std::fs::read_to_string(&log)
             .unwrap()
@@ -6195,17 +6230,17 @@ time.sleep(600)
     #[test]
     fn a_session_never_has_more_autonomy_than_whoever_started_it() {
         let w = world();
-        let careful = w.session("terminal", "careful", "ask");
+        let careful = w.session("terminal", "careful", "auto");
         let full = w.call(&careful, "delegate", json!({ "provider": "opencode", "prompt": "x", "autonomy": "full" }));
         assert!(full.is_err_and(|e| e.contains("cannot have full")));
         let id = w.start(&careful, "x");
-        assert_eq!(w.row(&id).autonomy, "ask");
+        assert_eq!(w.row(&id).autonomy, "auto");
         let trusted = w.session("terminal", "trusted", "full");
         let inherits = w.start(&trusted, "y");
         assert_eq!(w.row(&inherits).autonomy, "full");
         let lowered =
-            w.call(&trusted, "delegate", json!({ "provider": "opencode", "prompt": "z", "autonomy": "ask" })).expect("start");
-        assert_eq!(lowered["autonomy"], "ask");
+            w.call(&trusted, "delegate", json!({ "provider": "opencode", "prompt": "z", "autonomy": "auto" })).expect("start");
+        assert_eq!(lowered["autonomy"], "auto");
         for id in [id, inherits, lowered["id"].as_str().unwrap().to_string()] {
             w.settle(&id);
         }
@@ -6852,7 +6887,9 @@ time.sleep(600)
         assert!(woke.contains(&format!("{{\"to\": \"{id}\", \"decision\": \"allow\"}}")), "{woke}");
         let request = session_events::latest(w.turns.store(), &id).unwrap().unwrap().request.unwrap();
         let bad = w.call(&bot, "send_message", json!({ "to": id, "decision": "maybe" }));
-        assert!(bad.is_err_and(|e| e.contains("allow, deny or ask_user")));
+        assert!(bad.is_err_and(|e| e.contains("allow or deny")));
+        let gone = w.call(&bot, "send_message", json!({ "to": id, "decision": "ask_user" }));
+        assert!(gone.is_err_and(|e| e.contains("There is no ask_user")));
         let decided = w.call(&bot, "send_message", json!({ "to": id, "decision": "allow" })).expect("allow");
         assert_eq!(decided["delivery"], "answered", "{decided}");
         let late = w.turns.respond(&id, request["request_id"].as_u64().unwrap(), ApprovalDecision::Deny);
@@ -6866,40 +6903,12 @@ time.sleep(600)
         w.settle(&me);
     }
 
-    /// A parent that would have to ask for the same thing itself still hears
-    /// of it, since its subagent answers to it, but cannot allow it: autonomy
-    /// is not borrowed. It can deny it.
+    /// An approval its parent could not decide goes to the user, not to the
+    /// parent: no letter wakes it, the user is told in the chat they drive,
+    /// the parent reads it as waiting on the user and cannot allow it, and the
+    /// user's answer reaches the subagent straight.
     #[test]
-    fn an_approval_past_a_parents_autonomy_reaches_it_but_it_cannot_allow_it() {
-        let w = world();
-        let bot = w.session("bot", "Careful", "edits");
-        let me = bot.session_id().unwrap().to_string();
-        let (id, _) = w.codex(&bot, "ASK", Some("ask"));
-        until_asking(&w, &id);
-        assert_eq!(w.peer(&bot, &id)["status"], "approval");
-        let read = w.call(&bot, "read_session", json!({ "session": id })).expect("read");
-        assert!(read["note"].as_str().unwrap().contains("ask_user"), "{read}");
-        assert_eq!(letters_from(&w, &id, "approval"), 1, "the parent was not told");
-        w.heard(&me, &id);
-        let refused = w.call(&bot, "send_message", json!({ "to": id, "decision": "allow" }));
-        assert!(refused.is_err_and(|e| e.contains("Your autonomy is edits") && e.contains("ask_user")));
-        assert_eq!(w.row(&id).status, "needs-input", "a refused allow moved it");
-        // A message to it waits for its turn; it is not taken for a decision.
-        let sent = w.call(&bot, "send_message", json!({ "to": id, "text": "the user said yes" })).expect("send");
-        assert_eq!(sent["delivery"], "queued", "{sent}");
-        assert_eq!(w.row(&id).status, "needs-input", "a claim of the user's word moved it");
-        // Denying gives nothing away.
-        let denied = w.call(&bot, "send_message", json!({ "to": id, "decision": "deny" })).expect("deny");
-        assert_eq!(denied["delivery"], "answered", "{denied}");
-        w.settle(&id);
-        w.settle(&me);
-    }
-
-    /// ask_user tells the user under the parent's name and leaves the card
-    /// theirs: the parent still cannot allow it, and the user's decision
-    /// reaches the subagent straight.
-    #[test]
-    fn ask_user_tells_the_window_and_leaves_the_decision_to_the_user() {
+    fn an_approval_past_a_parents_autonomy_goes_to_the_user() {
         let w = world();
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = asked.clone();
@@ -6908,33 +6917,62 @@ time.sleep(600)
                 sink.lock().unwrap().push((session.to_string(), subagent.to_string(), text.to_string()));
             }
         }));
-        let bot = w.session("bot", "Careful", "edits");
+        let bot = w.session("bot", "Careful", "auto");
         let me = bot.session_id().unwrap().to_string();
-        let (id, _) = w.codex(&bot, "ASK", Some("ask"));
+        let (id, _) = w.codex(&bot, "ASK", Some("auto"));
         until_asking(&w, &id);
-        w.heard(&me, &id);
-        let stranger = w.session("bot", "Stranger", "full");
-        let refused = w.call(&stranger, "send_message", json!({ "to": id, "decision": "ask_user" }));
-        assert!(refused.is_err_and(|e| e.contains("not a session you started")));
-        assert!(asked.lock().unwrap().is_empty(), "a stranger asked the user");
-        let out = w.call(&bot, "send_message", json!({ "to": id, "decision": "ask_user" })).expect("ask");
-        assert_eq!(out["delivery"], "asked_user", "{out}");
+        assert_eq!(letters_from(&w, &id, "approval"), 0, "the parent was woken for what it cannot decide");
         {
             let heard = asked.lock().unwrap();
             assert_eq!(heard.len(), 1, "{heard:?}");
-            assert_eq!(heard[0].0, me);
-            assert_eq!(heard[0].1, id, "it opens the subagent's card");
+            assert_eq!((heard[0].0.as_str(), heard[0].1.as_str()), (me.as_str(), id.as_str()));
             assert!(heard[0].2.contains("touch asked.txt"), "{heard:?}");
         }
-        assert_eq!(w.row(&id).status, "needs-input", "asking decided it");
+        assert_eq!(w.peer(&bot, &id)["status"], "waiting_for_user");
+        let read = w.call(&bot, "read_session", json!({ "session": id })).expect("read");
+        assert!(read["note"].as_str().unwrap().contains("waiting for the user to approve"), "{read}");
+        assert_eq!(w.row(&id).last_event.and_then(|event| event.asks_of).as_deref(), Some("user"));
         let refused = w.call(&bot, "send_message", json!({ "to": id, "decision": "allow" }));
-        assert!(refused.is_err_and(|e| e.contains("Your autonomy is edits")), "asking lent the parent the user's say");
+        assert!(refused.is_err_and(|e| e.contains("Your autonomy is auto")));
+        assert_eq!(w.row(&id).status, "needs-input", "a refused allow moved it");
         let request = session_events::latest(w.turns.store(), &id).unwrap().unwrap().request.unwrap();
         w.turns.respond(&id, request["request_id"].as_u64().unwrap(), ApprovalDecision::Allow).expect("the user allows");
         w.settle(&id);
-        let late = w.call(&bot, "send_message", json!({ "to": id, "decision": "ask_user" }));
-        assert!(late.is_err_and(|e| e.contains("not waiting on an approval")));
         w.settle(&me);
+    }
+
+    /// A question goes to the parent whatever its autonomy: it wrote the task.
+    #[test]
+    fn a_question_goes_to_a_parent_on_auto_too() {
+        let w = world();
+        let bot = w.session("bot", "Careful", "auto");
+        let me = bot.session_id().unwrap().to_string();
+        let (id, _) = w.codex(&bot, "QUESTION", Some("auto"));
+        until_asking(&w, &id);
+        assert_eq!(letters_from(&w, &id, "question"), 1, "the parent was not asked");
+        assert_eq!(w.row(&id).last_event.and_then(|event| event.asks_of).as_deref(), Some("parent"));
+        assert_eq!(w.peer(&bot, &id)["status"], "question");
+        w.heard(&me, &id);
+        w.settle(&me);
+    }
+
+    /// A parent waiting on its child with wait: true that cannot decide what
+    /// it asks hears at once that it waits on the user, not at the timeout.
+    #[test]
+    fn a_wait_returns_at_once_when_the_child_waits_on_the_user() {
+        let w = world();
+        let (fake, _) = crate::turns::fake_codex(&w.dir);
+        w.turns.override_binary("codex", fake);
+        let bot = w.session("bot", "Lead", "auto");
+        let out = w
+            .call(&bot, "delegate", json!({ "provider": "codex", "model": "gpt-5.6-luna", "prompt": "ASK", "wait": true, "timeout_s": 20 }))
+            .expect("start");
+        assert_eq!(out["status"], "waiting_for_user", "{out}");
+        let id = out["id"].as_str().unwrap().to_string();
+        let request = session_events::latest(w.turns.store(), &id).unwrap().unwrap().request.unwrap();
+        w.turns.respond(&id, request["request_id"].as_u64().unwrap(), ApprovalDecision::Deny).expect("deny");
+        w.settle(&id);
+        w.settle(bot.session_id().unwrap());
     }
 
     /// A parent that cannot be woken would never act, so what its subagent
@@ -6965,8 +7003,9 @@ time.sleep(600)
         w.settle(&id);
     }
 
-    /// A session of the user's that started a subagent answers for it as a
-    /// bot does: reports wake it, so nothing has to wait on the user first.
+    /// A session of the user's that started a subagent decides for it what
+    /// its autonomy covers. This one is paused, so the approval went to the
+    /// user and wakes nobody; the parent may still decide it.
     #[test]
     fn a_terminal_parent_decides_what_its_autonomy_covers() {
         let w = world();
@@ -6974,7 +7013,7 @@ time.sleep(600)
         let (id, _) = w.codex(&shell, "ASK", Some("ask"));
         until_asking(&w, &id);
         assert_eq!(w.peer(&shell, &id)["status"], "approval");
-        assert_eq!(letters_from(&w, &id, "approval"), 1, "the parent was not told");
+        assert_eq!(letters_from(&w, &id, "approval"), 0, "a paused parent was woken");
         let out = w.call(&shell, "send_message", json!({ "to": id, "decision": "allow" })).expect("allow");
         assert_eq!(out["delivery"], "answered", "{out}");
         w.settle(&id);
@@ -7145,19 +7184,20 @@ time.sleep(600)
     #[test]
     fn autonomy_is_never_above_the_callers() {
         let w = world();
-        let edits = w.session("terminal", "edits", "edits");
-        let auto = w.call(&edits, "delegate", json!({ "provider": "opencode", "prompt": "x", "autonomy": "auto" }));
-        assert!(auto.is_err_and(|e| e.contains("Your autonomy is edits, so a session you start cannot have auto")));
-        let odd = w.call(&edits, "delegate", json!({ "provider": "opencode", "prompt": "x", "autonomy": "yolo" }));
-        assert!(odd.is_err_and(|e| e.contains("ask, edits, auto or full")));
+        let auto = w.session("terminal", "auto", "auto");
+        let full = w.call(&auto, "delegate", json!({ "provider": "opencode", "prompt": "x", "autonomy": "full" }));
+        assert!(full.is_err_and(|e| e.contains("Your autonomy is auto, so a session you start cannot have full")));
+        let odd = w.call(&auto, "delegate", json!({ "provider": "opencode", "prompt": "x", "autonomy": "yolo" }));
+        assert!(odd.is_err_and(|e| e.contains("auto or full")));
+        // Levels Crew no longer has are auto, from a model that still names them.
         for wanted in ["ask", "edits"] {
             let out =
-                w.call(&edits, "delegate", json!({ "provider": "opencode", "prompt": "x", "autonomy": wanted })).expect("start");
-            assert_eq!(out["autonomy"], wanted);
+                w.call(&auto, "delegate", json!({ "provider": "opencode", "prompt": "x", "autonomy": wanted })).expect("start");
+            assert_eq!(out["autonomy"], "auto");
             w.settle(out["id"].as_str().unwrap());
         }
-        let inherits = w.start(&edits, "y");
-        assert_eq!(w.row(&inherits).autonomy, "edits");
+        let inherits = w.start(&auto, "y");
+        assert_eq!(w.row(&inherits).autonomy, "auto");
         w.settle(&inherits);
     }
 
@@ -7343,6 +7383,37 @@ time.sleep(600)
         let page = mailbox::thread(w.turns.store(), parent.session_id().unwrap(), &id, None, None).expect("thread");
         let steer = page.letters.iter().find(|l| l.id == letter).expect("in the thread");
         assert_eq!(steer.state, "delivered");
+    }
+
+    /// Steers that came close together are replayed by Claude as one message,
+    /// a text block each: each letter is still delivered, and shows where it
+    /// was read, under the envelope of its kind.
+    #[test]
+    fn steers_replayed_as_one_message_are_each_delivered() {
+        let w = world();
+        w.turns.override_binary("claude", fake_claude(&w.dir));
+        let parent = w.session("terminal", "shell", "full");
+        let started = w.call(&parent, "delegate", json!({ "provider": "claude", "prompt": "SLEEP 2 MERGE" })).expect("start");
+        let id = started["id"].as_str().unwrap().to_string();
+        for _ in 0..400 {
+            if w.row(&id).provider_session_id.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let first = w.call(&parent, "send_message", json!({ "to": id, "text": "first note", "steer": true })).expect("steer");
+        let second = w.call(&parent, "send_message", json!({ "to": id, "text": "second note", "steer": true })).expect("steer");
+        assert_eq!((first["delivery"].as_str(), second["delivery"].as_str()), (Some("steered"), Some("steered")));
+        w.settle(&id);
+        let blocks = w.turns.transcripts().since(&id, 0).0;
+        for (text, sent) in [("first note", &first), ("second note", &second)] {
+            let letter = sent["letter_id"].as_str().expect("a letter id");
+            let block = blocks.iter().find(|b| b.text == text).unwrap_or_else(|| panic!("{text} was read: {blocks:?}"));
+            assert_eq!(block.letter_id.as_deref(), Some(letter));
+            let page = mailbox::thread(w.turns.store(), parent.session_id().unwrap(), &id, None, None).expect("thread");
+            assert_eq!(page.letters.iter().find(|l| l.id == letter).expect("in the thread").state, "delivered", "{text}");
+        }
     }
 
     // ---- The user's own session: a session of the user's, driven by Crew ----
@@ -10181,11 +10252,11 @@ time.sleep(600)
         let lead = w.session("bot", "Lead", "full");
         let other = w.session("bot", "Other", "full");
         let out =
-            w.call(&lead, "delegate", json!({ "provider": "opencode", "prompt": "x", "autonomy": "ask" })).expect("delegate");
+            w.call(&lead, "delegate", json!({ "provider": "opencode", "prompt": "x", "autonomy": "auto" })).expect("delegate");
         let id = out["id"].as_str().unwrap().to_string();
         w.settle(&id);
         let kid = Caller::from_session(w.row(&id));
-        assert_eq!(kid.autonomy(), "ask");
+        assert_eq!(kid.autonomy(), "auto");
         let to_parent = w.call(&kid, "send_message", json!({ "to": lead.session_id().unwrap(), "text": "a question" }));
         assert!(to_parent.is_ok(), "{to_parent:?}");
         assert_eq!(w.peer(&kid, lead.session_id().unwrap())["write"], json!(true));

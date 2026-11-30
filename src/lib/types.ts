@@ -20,11 +20,10 @@ export type SessionKind = "bot" | "terminal" | "child";
 export type SessionStatus = "starting" | "idle" | "working" | "needs-input" | "done" | "error" | "exited";
 
 /**
- * What it may do without asking: "ask" routes every tool through Allow/Deny,
- * "edits" lets file edits through, "auto" leaves routine actions to the
- * provider's own reviewer, "full" runs unattended.
+ * What it may do without asking: "auto" leaves routine actions to the
+ * provider's own reviewer and asks for the risky ones, "full" runs unattended.
  */
-export type Autonomy = "ask" | "edits" | "auto" | "full";
+export type Autonomy = "auto" | "full";
 
 export type Session = {
   id: string;

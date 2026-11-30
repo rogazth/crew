@@ -5,27 +5,28 @@ import { Menu } from "@base-ui/react/menu";
 import {
   ArrowUpIcon,
   AtSignIcon,
-  BotIcon,
+  ChevronUpIcon,
   GaugeIcon,
+  GlobeIcon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
   PaperclipIcon,
   PauseIcon,
   PlusIcon,
   ServerIcon,
-  ShieldCheckIcon,
+  ShieldQuestionIcon,
   SlashIcon,
   SquareIcon,
   TriangleAlertIcon,
   WorkflowIcon,
-  XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { pickerKeyDown } from "../../chrome/promptKeys";
-import { PANEL, ROW } from "../../chrome/kit";
-import { ProviderIcon } from "../../chrome/ProviderIcon";
+import { Button, PANEL, ROW } from "../../chrome/kit";
+import { WorkOrb } from "../../chrome/WorkOrb";
 import { sessionResume } from "../../lib/api";
+import { hostOf, type AccessRequest } from "../../lib/browser/access";
 import type { PanelEntry } from "../../lib/backgroundPanel";
 import { tokenCount, useContextMeter } from "../../lib/contextMeter";
 import { providerOf } from "../../lib/providers";
@@ -36,7 +37,18 @@ import { useChatActions } from "./context";
 import { branchOf, useWhere, type Where } from "./where";
 
 /** Something an agent needs of the user: it waits on an answer, or it failed and nobody has looked. */
-export type AgentNoticeItem = { key: string; entry: PanelEntry; asks: "question" | "approval" | "failed" };
+export type AgentNoticeItem = {
+  key: string;
+  /** Its row in the panel, when it is one this chat started; one deeper down opens by its id. */
+  entry?: PanelEntry;
+  sessionId: string;
+  name: string;
+  asks: "question" | "approval" | "browser" | "failed";
+  /** An approval, answerable from the clip. */
+  approval?: { requestId: number; title: string };
+  /** A request to use the user's browser, answerable from the clip. */
+  access?: AccessRequest;
+};
 
 /** The chat's agents, as the clip over the prompt draws them. */
 export type AgentsLine = {
@@ -48,8 +60,10 @@ export type AgentsLine = {
   any: boolean;
   /** The right panel is showing the list. */
   open: boolean;
-  onOpenNotice: () => void;
-  onDismiss: () => void;
+  /** Opens the agent a notice is about: where its card is, when this chat does not draw it. */
+  onOpenNotice: (notice: AgentNoticeItem) => void;
+  /** Allows or denies what a notice asks, from the clip: an approval or a request for the user's browser. */
+  onDecide: (notice: AgentNoticeItem, allow: boolean) => void;
   onToggleList: () => void;
 };
 
@@ -82,52 +96,162 @@ export function ActionWord({ children, onClick, disabled = false, plain = false 
   );
 }
 
-const ASK_ICON = { failed: TriangleAlertIcon, question: MessageCircleQuestionIcon, approval: ShieldCheckIcon };
-const ASK_ACTION = { failed: "Open", question: "Answer", approval: "Review" };
+type SummaryPart = { kind: "working" | "need" | "failed"; text: string };
+
+/** Where the clip lives: a line of no height on the prompt's top edge, the clip above it. */
+function ClipDock({ children }: { children: ReactNode }) {
+  return <div className="ds-clip-dock">{children}</div>;
+}
+
+/** How long the clip keeps its last line when its counts drop to nothing. */
+const CLIP_HOLD_MS = 900;
+
+/** "1 agent working", "3 agents need you", "1 agent failed": what there is, in that order. */
+function agentsSummary(working: number, need: number, failed: number): SummaryPart[] {
+  const agents = (n: number) => `${n} ${n === 1 ? "agent" : "agents"}`;
+  const parts: SummaryPart[] = [];
+  if (working > 0) parts.push({ kind: "working", text: `${agents(working)} working` });
+  if (need > 0) parts.push({ kind: "need", text: `${agents(need)} ${need === 1 ? "needs" : "need"} you` });
+  if (failed > 0) parts.push({ kind: "failed", text: `${agents(failed)} failed` });
+  return parts;
+}
 
 /**
- * On the prompt's top edge, only while an agent is owed a look: what wants the
- * user, else who works. It opens the agent that asks, or the right panel with
- * everyone; the x waves what asks away until the next time. At rest it is gone:
- * the line under the prompt keeps the way to the list.
+ * On the prompt's top edge while any agent works or is owed a look: how many
+ * work, how many need the person, how many failed, in that order. The mark
+ * says the most pressing: what asks, then what failed, else the orb.
+ *
+ * What the person can decide from here (an approval, a request for their
+ * browser) opens the clip upward into a row each, with Deny and Allow: a click
+ * on the line opens it and closes it. A question is answered where it was
+ * asked: its row opens the agent in the right panel. With nothing to decide,
+ * a click opens the oldest that asks, else the one that failed, else the list.
+ *
+ * It takes no room: it rises from behind the prompt's top edge, on a spring,
+ * over the foot of the transcript, and sinks back behind it, so nothing moves
+ * as it comes or goes, and it opens upward over the transcript. A count that
+ * drops to nothing for a moment (an agent between working and asking, its
+ * status ahead of its event) holds the last line a beat instead of sinking and
+ * rising again.
  */
 export function AgentsClip({ line }: { line: AgentsLine }) {
-  const { notices, agents, working, open } = line;
-  const [only] = notices;
-  if (!only && working === 0) return null;
-  const several = notices.length > 1;
+  const live = line.notices.length > 0 || line.working > 0;
+  const [last, setLast] = useState(line);
+  const [lingering, setLingering] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  if (live && last !== line) setLast(line);
+  useEffect(() => {
+    if (live) return setLingering(false);
+    setLingering(true);
+    const timer = setTimeout(() => setLingering(false), CLIP_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [live]);
+  const shown = live ? line : lingering ? last : null;
+  const notices = shown?.notices ?? [];
+  const working = shown?.working ?? 0;
+  const asking = notices.filter((one) => one.asks !== "failed");
+  const decidable = asking.some(isDecidable);
+  // Nothing left to decide: it closes by itself, and opens closed next time.
+  if (expanded && !decidable) setExpanded(false);
+  if (notices.length === 0 && working === 0) return <ClipDock><div aria-hidden className="ds-clip" data-empty /></ClipDock>;
+  const { open } = line;
+  const failed = notices.filter((one) => one.asks === "failed");
+  const [first] = asking.length > 0 ? asking : failed;
+  const parts = agentsSummary(working, asking.length, failed.length);
+  const Mark = asking.length > 0 ? MessageCircleQuestionIcon : TriangleAlertIcon;
+  // What can be decided here opens the rows; else the oldest that asks opens where its card is; else the list.
+  const go = () => (decidable ? setExpanded((was) => !was) : first ? line.onOpenNotice(first) : line.onToggleList());
   return (
-    <div data-agent-clip {...(only ? { "data-notice": "" } : {})} className={`ds-clip ${open ? "ds-clip-on" : ""}`}>
-      <div className="flex h-[30px] items-center gap-2 pr-1 pl-2 whitespace-nowrap">
+    <ClipDock>
+      <div
+        data-agent-clip
+        {...(first ? { "data-notice": "" } : {})}
+        {...(expanded ? { "data-expanded": "" } : {})}
+        className={`ds-clip ${open ? "ds-clip-on" : ""}`}
+      >
+        {decidable && (
+          <div className="ds-clip-rows" aria-hidden={!expanded} inert={!expanded}>
+            <ul aria-label="Agents that need you" className="min-h-0 overflow-y-auto px-1 pt-1">
+              {asking.map((notice) => (
+                <NoticeRow key={notice.key} notice={notice} line={line} />
+              ))}
+            </ul>
+          </div>
+        )}
         <button
           type="button"
-          aria-expanded={open}
-          {...(only ? { "data-agent-notice": "" } : { "data-agents-working": "" })}
-          onClick={only ? line.onOpenNotice : line.onToggleList}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left transition-colors hover:text-text"
+          {...(decidable ? { "aria-expanded": expanded } : { "aria-expanded": open })}
+          {...(first ? { "data-agent-notice": "" } : { "data-agents-working": "" })}
+          onClick={go}
+          className="flex h-[30px] w-full min-w-0 shrink-0 items-center gap-2 rounded-md px-2 text-left whitespace-nowrap transition-colors hover:text-text"
         >
-          {only ? (
-            <Disc tone={notices.some((one) => one.asks === "failed") ? "danger" : "warning"} icon={several ? BotIcon : ASK_ICON[only.asks]} />
+          {first ? (
+            // The colour is the mark's alone: the words stay the line's own.
+            <Mark aria-hidden className={`size-3.5 shrink-0 ${asking.length > 0 ? "text-warning" : "text-danger"}`} />
           ) : (
-            <span className="flex shrink-0 -space-x-1">
-              {agents.length === 0 && <BotIcon className="size-3.5" aria-hidden />}
-              {agents.slice(0, 3).map((one) => (
-                <span key={one.id} className="grid size-[18px] place-items-center rounded-full bg-surface ring-2 ring-fill">
-                  {one.provider ? <ProviderIcon provider={one.provider} className="size-3" /> : <BotIcon className="size-3" aria-hidden />}
-                </span>
-              ))}
-            </span>
+            <WorkOrb state="breathing" label="Working" />
           )}
-          <span className={`min-w-0 truncate ${only ? "font-medium text-text" : ""}`}>{only ? (several ? `${notices.length} agents` : only.entry.title) : `${working} working`}</span>
+          <span className="min-w-0 flex-1 truncate">
+            {parts.map((part, i) => (
+              <span key={part.kind}>
+                {i > 0 ? ", " : ""}
+                {part.text}
+              </span>
+            ))}
+          </span>
+          {decidable && <ChevronUpIcon aria-hidden className="ds-clip-chevron size-3.5 shrink-0 text-icon" />}
         </button>
-        {only && <ActionWord onClick={line.onOpenNotice}>{several ? "Review" : ASK_ACTION[only.asks]}</ActionWord>}
-        {only && (
-          <button type="button" data-notice-dismiss aria-label="Dismiss" title="Dismiss" onClick={line.onDismiss} className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:text-text">
-            <XIcon className="size-3" />
-          </button>
-        )}
       </div>
-    </div>
+    </ClipDock>
+  );
+}
+
+/** Whether the clip can decide what a notice asks: an approval with its card's id, or a request for the user's browser. */
+function isDecidable(notice: AgentNoticeItem): boolean {
+  return notice.approval !== undefined || notice.access !== undefined;
+}
+
+const NOTICE_ICONS: Record<Exclude<AgentNoticeItem["asks"], "failed">, LucideIcon> = {
+  approval: ShieldQuestionIcon,
+  browser: GlobeIcon,
+  question: MessageCircleQuestionIcon,
+};
+
+/** What a notice asks, after the agent's name. */
+function noticeText(notice: AgentNoticeItem): string {
+  if (notice.access) return `wants to use your browser on ${hostOf(notice.access.url) || notice.access.url}`;
+  if (notice.approval) return notice.approval.title ? `wants to run ${notice.approval.title}` : "wants your approval";
+  return notice.asks === "question" ? "asked you something" : "wants your approval";
+}
+
+/** One agent that needs the person: its name and what it asks open it; Deny and Allow answer it, with a click only. */
+function NoticeRow({ notice, line }: { notice: AgentNoticeItem; line: AgentsLine }) {
+  const Glyph = NOTICE_ICONS[notice.asks === "failed" ? "question" : notice.asks];
+  const what = noticeText(notice);
+  return (
+    <li data-clip-row className="flex h-8 min-w-0 items-center gap-1.5 pr-1">
+      <button
+        type="button"
+        title={`${notice.name} ${what}`}
+        onClick={() => line.onOpenNotice(notice)}
+        className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left transition-colors hover:text-text"
+      >
+        <Glyph aria-hidden className="size-3.5 shrink-0 text-warning" />
+        <span className="min-w-0 truncate">
+          <span className="text-text">{notice.name}</span> {what}
+        </span>
+      </button>
+      {isDecidable(notice) && (
+        <span className="flex shrink-0 items-center gap-1">
+          <Button size="sm" className="h-6 px-2 text-[12px]" onClick={() => line.onDecide(notice, false)}>
+            Deny
+          </Button>
+          <Button size="sm" variant="primary" className="h-6 px-2 text-[12px]" onClick={() => line.onDecide(notice, true)}>
+            Allow
+          </Button>
+        </span>
+      )}
+    </li>
   );
 }
 

@@ -33,6 +33,7 @@ crates/crew-protocol/  the messages; generates src/lib/protocol.ts
 These are said the same way here, in the MCP `instructions()` and in every session tool's description.
 
 - **Bot**: a persistent identity with a name, a description, an autonomy, a mailbox and a history. It outlives its sessions.
+- **Autonomy**: `auto` or `full`, Crew's own, which the daemon says in each CLI's terms. Auto is the provider's auto mode, whose reviewer asks only for risky actions (opencode has none: Crew lets its edits through and has its commands ask); full runs without asking. A stored `ask` or `edits`, from before Crew had two, reads as auto.
 - **Session**: one provider CLI running a conversation, driven over the provider's protocol. It belongs to a bot, to the session that started it, or to the user.
 - **Subagent**: a session started with `delegate` to do one job for its parent. Nested, reports to its parent, and keeps its conversation: a message resumes it.
 - **Independent session**: a session started with `start_session`. It belongs to the user and reports to nobody. `launched_by` records who started it and grants nothing.
@@ -133,7 +134,7 @@ A learned window grows when a small episode carried on past it finds its cache s
 
 ## Sessions a caller starts
 
-`delegate` starts a subagent. Its report wakes the parent, or answers a `wait: true`. A subagent stopped on a question or an approval wakes its parent too, and notifies nobody else. The parent allows only what its own autonomy covers; past that it denies, or passes it to the user with `ask_user`, who decides on the subagent's card in Crew, so a parent cannot allow anything by claiming the user agreed.
+`delegate` starts a subagent. Its report wakes the parent, or answers a `wait: true`. What a subagent's own CLI asks goes to whoever can decide it, and wakes the parent only when that is the parent: a question always does (the parent wrote the task; if it does not know, it asks the user with its own question tool), an approval only when the parent runs with full autonomy, which allows or denies it. An approval the parent cannot decide, or anything a paused parent would sit on, goes to the user instead: they are notified in the chat they drive, however deep the subagent, and a `wait: true` on it returns `waiting_for_user` at once. Either way the card stays on the subagent's transcript, and the first answer counts. The event says whom it asked (`asksOf`), so the chat's agent clip counts as needing the user only what is theirs; it opens upward into a row each, with Deny and Allow for an approval or a request for the user's browser, while a question opens its agent. At start, questions and approvals still waiting in a box are disposed: their subagent asks again as it carries on.
 
 ```mermaid
 sequenceDiagram

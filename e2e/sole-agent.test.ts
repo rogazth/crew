@@ -38,7 +38,7 @@ test("the clip opens the one subagent at work straight away", async () => {
   await composer().press("Enter");
 
   await segment().waitFor({ timeout: 20_000 });
-  await waitFor(async () => /^1 working$/.test(await segment().innerText()), { timeout: 20_000, message: "the clip says one works" });
+  await waitFor(async () => /^1 agent working$/.test(await segment().innerText()), { timeout: 20_000, message: "the clip says one works" });
   await segment().click();
   await page().waitFor();
   await page().getByText("echo child").first().waitFor();

@@ -20,7 +20,7 @@ import { useRules } from "../hooks/useRules";
 import { useSettingsDialog } from "../hooks/useSettingsDialog";
 import { BOT_AVATARS, dealSeeds, type BotFace } from "../lib/botAvatar";
 import { SUBMIT_KEYS } from "../lib/hotkey";
-import { DEFAULT_PROVIDER, accessesOf, defaultModelOf, type ProviderId } from "../lib/providers";
+import { DEFAULT_PROVIDER, defaultModelOf, type ProviderId } from "../lib/providers";
 import { describeSchedule, parseSchedule } from "../lib/routines";
 import type { Autonomy, Session } from "../lib/types";
 
@@ -167,8 +167,8 @@ function NewBot({ sheet, frame }: { sheet: Sheet; frame: Frame }) {
     model: effective.model || defaultModelOf(effective.provider ?? DEFAULT_PROVIDER),
     description: "",
     notifications: true,
-    // The access picked in Settings, where this provider offers it.
-    autonomy: accessesOf(effective.provider ?? DEFAULT_PROVIDER).includes(effective.access) ? effective.access : "ask",
+    // The access picked in Settings: every provider has both.
+    autonomy: effective.access,
     // A new bot has no id to draw from yet, so it starts on a seed of its own.
     face: { seed: dealSeeds(1)[0]! },
   }));
@@ -280,11 +280,7 @@ function RunsOn({
         provider={provider}
         model={model}
         onChange={(next: ProviderId, nextModel) =>
-          onChange({
-            provider: next,
-            model: nextModel,
-            ...(accessesOf(next).includes(autonomy) ? {} : { autonomy: "ask" }),
-          })
+          onChange({ provider: next, model: nextModel })
         }
       />
       <AccessPicker

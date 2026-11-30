@@ -2,7 +2,7 @@ import { useCallback, useImperativeHandle, useRef, useState, type Ref } from "re
 import { useCommands } from "../../hooks/useCommands";
 import type { AttachedFile } from "../../lib/blocks";
 import { composerHints } from "../../lib/composerHints";
-import { effortsOf, fitChoice, type Access, type AgentChoice, type Effort, type ProviderId } from "../../lib/providers";
+import { effortsOf, fitChoice, toAccess, type AgentChoice, type Effort, type ProviderId } from "../../lib/providers";
 import type { TreeMention } from "../../lib/agentMentions";
 import type { CommandEntry } from "../../lib/protocol";
 import { refreshCommands } from "../../lib/slashCommands";
@@ -63,7 +63,7 @@ const choiceOf = (session: Session): AgentChoice => ({
   model: session.model,
   effort: session.effort as Effort | "",
   serviceTier: session.serviceTier ?? "",
-  access: session.autonomy as Access,
+  access: toAccess(session.autonomy),
 });
 
 /** The menu before the daemon has answered: nothing to list or to paint. */

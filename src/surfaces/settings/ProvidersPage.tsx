@@ -1,10 +1,9 @@
 // Providers: the default agent for new sessions (provider, model, effort) and
 // what it may do without asking, then one card per CLI on the machine picked,
 // with its version, account and the jobs that install, update and sign it in.
-import { CheckIcon, FilePenLineIcon, HandIcon, SparklesIcon, ZapIcon, type LucideIcon } from "lucide-react";
+import { CheckIcon, SparklesIcon, ZapIcon, type LucideIcon } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ProviderList } from "./ProviderList";
-import { PROVIDER_META } from "./providerMeta";
 import { Select } from "../../chrome/kit";
 import { ModelPicker } from "../../chrome/ModelPicker";
 import { useDefaultAgent } from "../../hooks/useDefaultAgent";
@@ -15,7 +14,6 @@ import { setSetting } from "../../lib/settingsEngine/store";
 import {
   ACCESSES,
   EFFORT_LABELS,
-  accessesOf,
   effortsOf,
   fitChoice,
   listedModelsVersion,
@@ -37,8 +35,8 @@ export function ProvidersPage({
   const [settled, setSettled] = useState(0);
   return (
     <SettingsPage title="Providers">
-      <Permissions />
       <DefaultAgent refresh={settled} />
+      <Permissions />
       <ProviderList workspaces={workspaces} onOpenTerminal={onOpenTerminal} onSettled={() => setSettled((n) => n + 1)} />
     </SettingsPage>
   );
@@ -58,7 +56,7 @@ function DefaultAgent({ refresh }: { refresh: number }) {
   const efforts = effortsOf(preferred.provider, preferred.model);
   return (
     <section className="flex flex-col gap-2" data-setting="default-agent">
-      <Heading title="Preferred model" description="Default for new sessions and bots." />
+      <Heading title="Preferred model" />
       <div className="rounded-xl bg-card px-4" data-setting="default-model">
         <Row label="Model" description="What a new session runs on.">
           <div className="w-56">
@@ -94,26 +92,20 @@ function DefaultAgent({ refresh }: { refresh: number }) {
 /* ── Permissions ────────────────────────────────────────────────────── */
 
 const ACCESS_ICONS: Record<Access, LucideIcon> = {
-  ask: HandIcon,
-  edits: FilePenLineIcon,
   auto: SparklesIcon,
   full: ZapIcon,
 };
 
 /** The tiles' own words: short enough for two lines at their narrowest. */
 const ACCESS_HINTS: Record<Access, string> = {
-  ask: "Asks before edits and commands.",
-  edits: "Edits freely, asks for commands.",
   auto: "Asks only when risky.",
   full: "Never asks.",
 };
 
-/** What every session and bot may do without asking: four tiles that never change size, whichever is picked. */
+/** What every session and bot may do without asking, whatever runs it: tiles that keep the size they had with four, whichever is picked. */
 function Permissions() {
   const { preferred, update, setDraft } = useDefaultAgent();
   const [ask, setAsk] = useState<ConfirmAsk | null>(null);
-  const supported = accessesOf(preferred.provider);
-  const name = PROVIDER_META[preferred.provider].name;
 
   const apply = (access: Access) => {
     update({ ...preferred, access });
@@ -140,7 +132,6 @@ function Permissions() {
       <div role="radiogroup" aria-label="Access for every session" className="grid grid-cols-2 gap-2 @[620px]:grid-cols-4">
         {ACCESSES.map((a) => {
           const on = a.id === preferred.access;
-          const off = !supported.includes(a.id);
           const Icon = ACCESS_ICONS[a.id];
           return (
             <button
@@ -148,30 +139,28 @@ function Permissions() {
               type="button"
               role="radio"
               aria-checked={on}
-              disabled={off}
-              title={off ? `Not supported by ${name}` : undefined}
               onClick={() => choose(a.id)}
-              className={`group flex flex-col gap-2.5 rounded-xl p-3 text-left outline-none transition-[background-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-focus/50 disabled:cursor-default ${
+              className={`group flex flex-col gap-2.5 rounded-xl p-3 text-left outline-none transition-[background-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-focus/50 ${
                 on
                   ? "bg-card shadow-[inset_0_0_0_1.5px_var(--color-text)]"
-                  : "bg-card shadow-[0_0_0_1px_var(--color-hairline)] enabled:hover:bg-hover"
+                  : "bg-card shadow-[0_0_0_1px_var(--color-hairline)] hover:bg-hover"
               }`}
             >
               <span className="flex items-center justify-between">
-                <Icon className={`size-4 ${on ? "text-text" : off ? "text-placeholder" : "text-icon"}`} />
+                <Icon className={`size-4 ${on ? "text-text" : "text-icon"}`} />
                 <span
                   className={`grid size-4 place-items-center rounded-full transition-colors ${
-                    on ? "bg-accent text-inverse" : "ring-1 ring-border-strong group-disabled:opacity-0"
+                    on ? "bg-accent text-inverse" : "ring-1 ring-border-strong"
                   }`}
                 >
                   {on && <CheckIcon className="size-2.5" strokeWidth={3} />}
                 </span>
               </span>
               <span className="flex min-w-0 flex-col gap-0.5">
-                <span className={`truncate font-medium ${off ? "text-text-muted" : ""}`}>{a.label}</span>
-                {/* Two lines, always: a short description never pulls the row up. */}
-                <span className="line-clamp-2 min-h-[2lh] text-[12px] text-text-muted">
-                  {off ? `Not on ${name}` : ACCESS_HINTS[a.id]}
+                <span className="truncate font-medium">{a.label}</span>
+                {/* Tiles in a row stretch to the tallest, so one that wraps keeps them even. */}
+                <span className="line-clamp-2 text-[12px] text-text-muted">
+                  {ACCESS_HINTS[a.id]}
                 </span>
               </span>
             </button>

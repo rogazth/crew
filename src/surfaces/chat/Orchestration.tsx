@@ -372,14 +372,15 @@ function LetterBeat({ block, marked }: { block: Block; marked: string | null }) 
     if (entries.some((one) => one.id === `session:${from.id}`)) return openAgent(from.id, focus);
     if (owner) openThread({ a: owner, b: resolveParty({ id: from.id, name: from.name }, sessions, owner.id), ...(focus ?? {}) });
   };
+  // A subagent's question or approval is answered in its own thread: the clip over the prompt says it waits and opens it there.
+  if (asks) return null;
   return (
     <Beat
       id={block.id}
       marked={marked}
       letter={letter}
       first={peer}
-      verb={asks ? "asked" : "wrote"}
-      waiting={asks && child?.status === "needs-input"}
+      verb="wrote"
       onOpen={child || sessions.some((row) => row.id === from.id) ? open : undefined}
       peek={{ title: `Message from ${peer.name}`, text: words }}
     />

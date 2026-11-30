@@ -6,7 +6,6 @@ import { botLabel } from "../../lib/botNames";
 import type { Block } from "../../lib/blocks";
 import { refusalOf, USER, type Party } from "../../lib/letters";
 import type { Session } from "../../lib/types";
-import { useLetterScope } from "./context";
 import { QueuedBubble } from "./Queue";
 
 /** A bot is its face; a session is its CLI's mark; the user is the person glyph. */
@@ -41,25 +40,13 @@ export const RefusedRow = memo(function RefusedRow({ block }: { block: Block }) 
   );
 });
 
-/**
- * What waits for the next turn: the user's own messages as their bubbles,
- * dimmed, and letters from others as one line each, under one label for all.
- */
+/** What waits for the next turn: the person's own messages as their bubbles, dimmed, under one label. */
 export const QueuedGroup = memo(function QueuedGroup({ blocks }: { blocks: Block[] }) {
-  const { sessions } = useLetterScope();
   return (
     <div className="flex flex-col items-end gap-1.5">
-      {blocks.map((block) =>
-        block.fromBot ? (
-          <div key={block.id} className="flex max-w-[78%] items-center gap-1.5 text-[13px] leading-[18px] opacity-60">
-            <Face party={{ id: block.fromBot.id, name: block.fromBot.name, ...(block.fromBot.kind ? { kind: block.fromBot.kind } : {}) }} sessions={sessions} className="size-4" />
-            <span className="min-w-0 truncate font-medium">{block.fromBot.name}</span>
-            <span className="shrink-0 text-text-muted">wrote</span>
-          </div>
-        ) : (
-          <QueuedBubble key={block.id} block={block} />
-        ),
-      )}
+      {blocks.map((block) => (
+        <QueuedBubble key={block.id} block={block} />
+      ))}
       <span className="text-[11px] text-text-muted opacity-60">Queued</span>
     </div>
   );

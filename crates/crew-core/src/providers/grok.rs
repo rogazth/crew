@@ -57,8 +57,8 @@ pub const ALLOW_EDITS_SESSION: &str = "allow-edits-session";
 /// `grok --no-auto-update [--permission-mode default|auto] agent
 /// [--always-approve] --no-leader stdio`. `--permission-mode` is before
 /// `agent`: on the root after it, the flag does not reach the agent.
-/// Ask and Edits both launch as `default`. Edits then approves edit requests
-/// itself. Full access is `agent --always-approve`, with no permission mode.
+/// Auto launches as `auto`. Full access is `agent --always-approve`, with no
+/// permission mode.
 /// The model and the effort are not on argv.
 pub fn build_grok_spawn_args(autonomy: &Autonomy) -> Vec<String> {
     let mut args = vec!["--no-auto-update".into()];
@@ -76,11 +76,9 @@ pub fn build_grok_spawn_args(autonomy: &Autonomy) -> Vec<String> {
 }
 
 /// The root flag. Full is `agent --always-approve` instead: the root
-/// `--always-approve` does not reach the agent subcommand. Edits is `default`
-/// too: grok treats `acceptEdits` as ask.
+/// `--always-approve` does not reach the agent subcommand.
 fn permission_flag(autonomy: &Autonomy) -> Option<&'static str> {
     match autonomy {
-        Autonomy::Ask | Autonomy::Edits => Some("default"),
         Autonomy::Auto => Some("auto"),
         Autonomy::Full => None,
     }
@@ -605,11 +603,7 @@ pub fn classify_request(method: &str, params: &Value, tools: &HashMap<String, Ac
     if *autonomy == Autonomy::Full {
         return GrokAsk::Allow(allow.clone().unwrap_or_else(|| "allow-once".into()));
     }
-    if let Some(option) = session_edits
-        .clone()
-        .filter(|_| *autonomy == Autonomy::Edits && tool.kind_of() == "edit")
-        .or_else(|| allow.clone().filter(|_| tool.is_crew() || (*autonomy == Autonomy::Edits && tool.kind_of() == "edit")))
-    {
+    if let Some(option) = allow.clone().filter(|_| tool.is_crew()) {
         return GrokAsk::Allow(option);
     }
     let mut input = match tool.use_tool() {
@@ -796,14 +790,9 @@ mod tests {
     fn spawn_args_follow_autonomy_and_leave_the_model_off_argv() {
         let full = build_grok_spawn_args(&Autonomy::Full);
         assert_eq!(full, vec!["--no-auto-update", "agent", "--always-approve", "--no-leader", "stdio"]);
-        let ask = build_grok_spawn_args(&Autonomy::Ask);
-        assert_eq!(ask, vec!["--no-auto-update", "--permission-mode", "default", "agent", "--no-leader", "stdio"]);
-        let edits = build_grok_spawn_args(&Autonomy::Edits);
-        assert_eq!(edits, ask, "edits launches as default: {edits:?}");
         let auto = build_grok_spawn_args(&Autonomy::Auto);
-        assert!(auto.windows(2).any(|pair| pair == ["--permission-mode", "auto"]), "{auto:?}");
-        assert_eq!(auto[0], "--no-auto-update");
-        for args in [&full, &ask, &edits, &auto] {
+        assert_eq!(auto, vec!["--no-auto-update", "--permission-mode", "auto", "agent", "--no-leader", "stdio"]);
+        for args in [&full, &auto] {
             assert!(!args.iter().any(|arg| arg == "--model" || arg == "--reasoning-effort" || arg == "acceptEdits"), "{args:?}");
         }
     }
@@ -913,7 +902,7 @@ mod tests {
                 { "kind": "reject_once", "optionId": "reject-once", "name": "No" }
             ]
         });
-        match classify_request("session/request_permission", &params, &HashMap::new(), &Autonomy::Ask) {
+        match classify_request("session/request_permission", &params, &HashMap::new(), &Autonomy::Auto) {
             GrokAsk::Approval { name, allow, reject, .. } => {
                 assert_eq!(name, "bash");
                 assert_eq!(allow.as_deref(), Some("allow-once"));
@@ -930,7 +919,7 @@ mod tests {
             "options": [{ "kind": "allow_once", "optionId": "allow-once", "name": "Yes" }]
         });
         assert_eq!(
-            classify_request("session/request_permission", &crew, &HashMap::new(), &Autonomy::Ask),
+            classify_request("session/request_permission", &crew, &HashMap::new(), &Autonomy::Auto),
             GrokAsk::Allow("allow-once".into())
         );
     }
@@ -1003,7 +992,7 @@ mod tests {
     }
 
     #[test]
-    fn edits_approve_only_edits_and_full_access_allows_once() {
+    fn an_edit_offers_the_session_and_full_access_allows_once() {
         let edit = json!({
             "toolCall": { "toolCallId": "e", "kind": "edit", "title": "edit file", "rawInput": { "path": "a.txt" } },
             "options": [
@@ -1013,12 +1002,8 @@ mod tests {
                 { "kind": "reject_once", "optionId": "reject-once", "name": "No" }
             ]
         });
-        assert_eq!(
-            classify_request("session/request_permission", &edit, &HashMap::new(), &Autonomy::Edits),
-            GrokAsk::Allow("allow-edits-session".into())
-        );
         assert!(matches!(
-            classify_request("session/request_permission", &edit, &HashMap::new(), &Autonomy::Ask),
+            classify_request("session/request_permission", &edit, &HashMap::new(), &Autonomy::Auto),
             GrokAsk::Approval { session_edits: Some(id), .. } if id == "allow-edits-session"
         ));
         let shell = json!({

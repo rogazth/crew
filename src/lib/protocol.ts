@@ -1680,7 +1680,21 @@ kind: "report" | "stopped" | "question" | "approval" | "failed" | "exited", at: 
 /**
  * Its position: the session's `cursor` when it is the last one.
  */
-cursor: number, };
+cursor: number, 
+/**
+ * For a question or an approval, whoever was asked: the user, or the
+ * parent (one with full autonomy, for an approval). Absent from a daemon
+ * that predates it, which asked the parent.
+ */
+asksOf?: "user" | "parent", 
+/**
+ * For an approval: the id its card answers with.
+ */
+requestId?: number, 
+/**
+ * For an approval: what it wants to do, in a line.
+ */
+title?: string, };
 
 export type SessionLine = { sessionId: string, line: string, };
 

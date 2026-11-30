@@ -171,7 +171,8 @@ function fromChild(session: Session, kind: "subagent" | "session"): PanelEntry {
     state,
     startedAt: session.createdAt,
     ...present({
-      attention: ATTENTION[reason],
+      // What its parent decides is not the person's to look at.
+      attention: session.lastEvent?.asksOf === "parent" ? undefined : ATTENTION[reason],
       endedAt: state === "running" ? undefined : (session.lastEvent?.at ?? session.updatedAt),
       model: session.model || undefined,
       effort: session.effort || undefined,

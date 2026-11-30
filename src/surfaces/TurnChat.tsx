@@ -19,7 +19,7 @@ import { extensionFor, pathSource, upload } from "../lib/upload";
 import { markedCalls, turnTray } from "../lib/background";
 import { commandEntryId, conversationsOf, isAgentEntry, type PanelEntry } from "../lib/backgroundPanel";
 import type { ThreadRef } from "../lib/letters";
-import { queuedLetters, sessionParty, withLetters } from "../lib/letters";
+import { descendantsOf, queuedLetters, sessionParty, withLetters } from "../lib/letters";
 import { clearFirstPrompt, forgetUnsent, noteUnsent, peekFirstFiles, peekFirstPrompt, takeCarried } from "../lib/firstPrompt";
 import { agentNote, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
 import { mentionedFiles, mentionTokens, wasPicked } from "../lib/mentions";
@@ -320,20 +320,39 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
   );
 
   const agentEntries = useMemo(() => panel.all.filter(isAgentEntry), [panel.all]);
-  const [dismissed, setDismissed] = useState<readonly string[]>([]);
   const openedId = output?.sessionId === session.id ? output.id : null;
-  const notices = useMemo<AgentNoticeItem[]>(
-    () =>
-      agentEntries.flatMap((entry): AgentNoticeItem[] => {
-        if (entry.id === openedId) return [];
-        const child = entry.source.type === "session" ? sessions.find((row) => row.id === entry.source.id) : undefined;
-        const asks = entry.attention ?? (entry.state === "failed" && child?.lastEvent && child.lastEvent.cursor > (child.userSeen ?? 0) ? "failed" : null);
-        if (!asks) return [];
-        const key = `${entry.id}@${child?.lastEvent?.cursor ?? entry.startedAt}`;
-        return dismissed.includes(key) ? [] : [{ key, entry, asks }];
-      }),
-    [agentEntries, dismissed, openedId, sessions],
-  );
+  const accessRequests = useAccessRequests();
+  const notices = useMemo<AgentNoticeItem[]>(() => {
+    const opened = openedId?.startsWith("session:") ? openedId.slice("session:".length) : null;
+    const entryOf = (id: string) => agentEntries.find((entry) => entry.source.type === "session" && entry.source.id === id);
+    // What every subagent under this chat asks of the person, however deep: what its parent decides is not theirs.
+    const asked = descendantsOf(sessions, session.id).flatMap((child): AgentNoticeItem[] => {
+      if (child.id === opened) return [];
+      const entry = entryOf(child.id);
+      const base = { sessionId: child.id, name: child.name, ...(entry ? { entry } : {}) };
+      const access = accessRequests.find((request) => request.sessionId === child.id && isTheirs(request));
+      if (access) return [{ ...base, key: `access:${access.env}:${access.id}`, asks: "browser", access }];
+      const event = child.lastEvent;
+      if (child.status !== "needs-input" || !event || event.asksOf === "parent") return [];
+      if (event.kind !== "question" && event.kind !== "approval") return [];
+      const approval = event.kind === "approval" && event.requestId !== undefined ? { approval: { requestId: event.requestId, title: event.title ?? "" } } : {};
+      return [{ ...base, key: `${child.id}@${event.cursor}`, asks: event.kind, ...approval }];
+    });
+    const told = new Set(asked.map((notice) => notice.sessionId));
+    // This chat's own rows: a session it launched that asks, and one that failed and nobody has looked at.
+    const own = agentEntries.flatMap((entry): AgentNoticeItem[] => {
+      if (entry.id === openedId || entry.source.type !== "session") return [];
+      const id = entry.source.id;
+      if (told.has(id)) return [];
+      const child = sessions.find((row) => row.id === id);
+      const asks =
+        (entry.kind === "session" ? entry.attention : undefined) ??
+        (entry.state === "failed" && child?.lastEvent && child.lastEvent.cursor > (child.userSeen ?? 0) ? "failed" : null);
+      if (!asks) return [];
+      return [{ key: `${entry.id}@${child?.lastEvent?.cursor ?? entry.startedAt}`, entry, sessionId: id, name: entry.title, asks }];
+    });
+    return [...asked, ...own];
+  }, [accessRequests, agentEntries, openedId, session.id, sessions]);
   const closePanel = useCallback(() => {
     setOutput(null);
     setListOpen(false);
@@ -353,22 +372,24 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
       notices,
       agents: agentEntries,
       open: (listOpen && !output) || soleOpen,
-      working: agentEntries.filter((entry) => entry.state === "running" && !entry.attention).length,
+      // One that asks the person is counted there, not as working too.
+      working: agentEntries.filter(
+        (entry) => entry.state === "running" && !entry.attention && !notices.some((notice) => notice.entry?.id === entry.id),
+      ).length,
       any: agentEntries.length + conversations.length > 0,
-      onOpenNotice: () => {
-        const [only] = notices;
-        // In a thread there is no list to open: the first that wants the user.
-        if (only && (notices.length === 1 || embedded)) openEntry(only.entry);
-        else showList();
+      onOpenNotice: (notice) => (notice.entry ? openEntry(notice.entry) : openAgent(notice.sessionId)),
+      onDecide: (notice, allow) => {
+        if (notice.access) return void answerAccess(notice.access, allow);
+        const child = sessions.find((row) => row.id === notice.sessionId);
+        if (child && notice.approval) respond(child, notice.approval.requestId, allow ? "allow" : "deny");
       },
-      onDismiss: () => setDismissed((was) => [...was, ...notices.map((one) => one.key)]),
       onToggleList: () => {
         if ((listOpen && !output) || soleOpen) closePanel();
         else if (sole) openEntry(sole);
         else showList();
       },
     }),
-    [agentEntries, closePanel, conversations.length, embedded, listOpen, notices, openEntry, output, showList, sole, soleOpen],
+    [agentEntries, closePanel, conversations.length, listOpen, notices, openAgent, openEntry, output, sessions, showList, sole, soleOpen],
   );
 
   const queue = useMemo<QueueScope>(

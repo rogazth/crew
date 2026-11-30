@@ -2,7 +2,7 @@
 // tools over crewd's relay to Electron main and a tab's guest, and the process
 // tools over the supervised PTYs. Three callers, as the bridge tells them
 // apart: the user (the window's RPC and the `crew` CLI with daemon.json), and
-// a terminal session (its own token, with autonomy full and then ask).
+// a terminal session (its own token, with autonomy full and then auto).
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer, type Server } from "node:http";
@@ -203,7 +203,7 @@ test("T3: a session drives the browser and processes with its own token, gated b
   assert.ok(workspace);
   const shell = await newSession(crew, workspace.id);
   const cwd = shell.worktree ?? workspace.path;
-  const setAutonomy = (autonomy: "full" | "ask") =>
+  const setAutonomy = (autonomy: "full" | "auto") =>
     crew.request("session_update", {
       id: shell.id,
       name: shell.name,
@@ -264,7 +264,7 @@ test("T3: a session drives the browser and processes with its own token, gated b
     /in use by/,
   );
 
-  await setAutonomy("ask");
+  await setAutonomy("auto");
   const ask = await inSession([
     `echo "== evaluate"; '${CREW}' tabs eval 1+1; echo "exit=$?"`,
     `echo "== snapshot"; '${CREW}' tabs snapshot >/dev/null && echo snapshot-ok`,

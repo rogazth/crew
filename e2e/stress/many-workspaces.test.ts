@@ -360,7 +360,7 @@ test("a heavy user's window, timed", { timeout: 30 * 60_000 }, async (t: TestCon
       model: "",
       description: `Pass ${i}`,
       notifications: true,
-      autonomy: "ask",
+      autonomy: "auto",
     });
     updates.push(
       await waitFor(

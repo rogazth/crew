@@ -274,7 +274,7 @@ pub fn question_envelope(from: &BotRef, body: &str) -> String {
     } else {
         format!(
             "\n\nAnswer with send_message to {}: text answers a single question, answers gives one per question in \
-             order. If the decision is the user's, say so in your reply instead; the user can answer it in Crew.",
+             order. If you do not know, ask the user with your own question tool first, then answer it.",
             from.id
         )
     };
@@ -288,9 +288,8 @@ pub fn approval_envelope(from: &BotRef, body: &str) -> String {
         String::new()
     } else {
         format!(
-            "\n\nAct on it with send_message to {id}: {{\"to\": \"{id}\", \"decision\": \"allow\"}} if your autonomy \
-             covers it, \"deny\", or \"ask_user\" to have the user decide it in Crew. It reaches them only if you do \
-             that, and what they tell you does not count as allowing it.",
+            "\n\nDecide it with send_message to {id}: {{\"to\": \"{id}\", \"decision\": \"allow\"}} or \"deny\". The \
+             user can answer it in Crew too; the first answer counts.",
             id = from.id
         )
     };
@@ -355,9 +354,6 @@ pub fn questions_text(request: &serde_json::Value) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-
-/// Told to a parent whose own autonomy does not reach what its subagent wants.
-pub const BEYOND_AUTONOMY: &str = "\n\nYour autonomy does not cover this, so you cannot allow it: deny it, or use ask_user.";
 
 /// What a child's approval request asks, as its parent reads it: the tool,
 /// what it would do, why (when the CLI said), and its input.
@@ -988,6 +984,17 @@ pub fn dispose_approvals(store: &Store, to_session: &str, from_session: &str) ->
     dispose_kind(store, to_session, from_session, APPROVAL)
 }
 
+/// Every question and approval still waiting in a box, at start: what asked
+/// stopped with the daemon, and asks again when it carries on.
+pub fn dispose_asks(store: &Store) -> Result<usize, String> {
+    store.with(|conn| {
+        conn.prepare_cached(&format!(
+            "UPDATE mailbox SET disposed_at = ?1 WHERE kind IN (?2, ?3) AND {PENDING}"
+        ))?
+        .execute(params![now_millis(), QUESTION, APPROVAL])
+    })
+}
+
 fn dispose_kind(store: &Store, to_session: &str, from_session: &str, kind: &str) -> Result<usize, String> {
     store
         .with(|conn| {
@@ -1396,7 +1403,7 @@ mod tests {
             "input": { "command": "npm test", "description": "Run the unit tests" } });
         let out = render(&Letter::new("p1", &from, &approval_text(&request), APPROVAL, Some(3)), None);
         assert!(out.starts_with("## Approval from session claude: build (c1)\n\nIt wants to use Bash: npm test\nWhy: Run the unit tests\nInput: {"), "{out}");
-        assert!(out.contains(r#"{"to": "c1", "decision": "allow"}"#) && out.contains("ask_user"), "{out}");
+        assert!(out.contains(r#"{"to": "c1", "decision": "allow"}"#) && !out.contains("ask_user"), "{out}");
     }
 
     #[test]
@@ -1408,7 +1415,7 @@ mod tests {
         ] });
         let out = render(&Letter::new("p1", &from, &questions_text(&request), QUESTION, Some(3)), None);
         assert!(out.starts_with("## Question from session codex: fix (c1)\n\n1. Which color?\n   Options: Red (warm); Blue\n2. Ship it?\n   Options (several allowed"), "{out}");
-        assert!(out.ends_with("the user can answer it in Crew."), "{out}");
+        assert!(out.ends_with("ask the user with your own question tool first, then answer it."), "{out}");
         assert!(out.contains("send_message to c1"), "{out}");
     }
 

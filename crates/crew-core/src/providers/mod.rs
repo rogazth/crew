@@ -353,7 +353,12 @@ pub fn crew_tool_detail(name: &str, input: &Map<String, Value>) -> Option<crew_p
         // A decision on an approval may come with no text: the row says it.
         text: match (string_field(Some(&input), "text"), string_field(Some(&input), "decision")) {
             (Some(text), _) => text,
-            (None, Some(decision)) => format!("Decision: {decision}"),
+            (None, Some(decision)) => match decision.as_str() {
+                "allow" => "Allowed it".into(),
+                "deny" => "Denied it".into(),
+                "ask_user" => "Passed it to you".into(),
+                other => format!("Decision: {other}"),
+            },
             (None, None) => String::new(),
         },
         letter_id: None,
@@ -967,10 +972,8 @@ mod tests {
             })
         };
         let pair = |args: &[String], flag: &str, value: &str| args.windows(2).any(|w| w[0] == flag && w[1] == value);
-        assert!(pair(&claude(Autonomy::Edits), "--permission-mode", "acceptEdits"));
         assert!(pair(&claude(Autonomy::Auto), "--permission-mode", "auto"));
-        assert!(pair(&claude(Autonomy::Ask), "--permission-mode", "default"));
-        assert!(pair(&claude(Autonomy::Ask), "--effort", "xhigh"));
+        assert!(pair(&claude(Autonomy::Auto), "--effort", "xhigh"));
         assert!(!claude(Autonomy::Full).iter().any(|a| a == "--permission-mode"));
         let (_, codex) = codex::thread_request(&codex_thread(None, Some("high")));
         assert_eq!(codex["config"]["model_reasoning_effort"], "high", "{codex}");
@@ -983,7 +986,7 @@ mod tests {
             model: Some("gpt".into()),
             effort: effort.map(str::to_string),
             service_tier: None,
-            autonomy: Autonomy::Ask,
+            autonomy: Autonomy::Auto,
             mcp: None,
             mcp_env: Vec::new(),
             connectors: Vec::new(),
@@ -1005,15 +1008,15 @@ mod tests {
                 replay_user_messages: false,
                 asks_questions: false,
                 system_prompt: Some("persona".into()),
-                autonomy: Autonomy::Ask,
+                autonomy: Autonomy::Auto,
                 mcp_config: None,
                 user_settings: false,
                 fast: false,
                 add_dirs: Vec::new(),
                 denied_mcp: Vec::new(),
             }),
-            cursor::build_cursor_spawn_args(&cursor::CursorSpawn { model: None, autonomy: Autonomy::Ask, add_dirs: Vec::new() }),
-            grok::build_grok_spawn_args(&Autonomy::Ask),
+            cursor::build_cursor_spawn_args(&cursor::CursorSpawn { model: None, autonomy: Autonomy::Auto, add_dirs: Vec::new() }),
+            grok::build_grok_spawn_args(&Autonomy::Auto),
         ];
         for args in runs {
             for arg in &args {
@@ -1042,7 +1045,7 @@ mod tests {
             replay_user_messages: true,
             asks_questions: false,
             system_prompt: None,
-            autonomy: Autonomy::Ask,
+            autonomy: Autonomy::Auto,
             mcp_config: None,
             user_settings: false,
             fast: false,

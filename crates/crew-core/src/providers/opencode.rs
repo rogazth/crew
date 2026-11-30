@@ -111,21 +111,15 @@ fn crew_rule() -> Value {
 /// last, whatever the rest says, as the other drivers do. A bot has nobody
 /// to put a question to: its question tool is denied, as Claude's is left out.
 /// - Full: everything.
-/// - Edits, and auto (which has no reviewer here): edits go, a command, a
-///   fetch or a file outside the folder asks.
-/// - Ask: edits ask too.
+/// - Auto, which has no reviewer here: edits go, a command, a fetch or a
+///   file outside the folder asks.
 ///
 /// A bot's folder is outside the session's folder and is its own: going there
 /// does not ask (what it does there still asks as anywhere else).
 pub fn permission_rules(autonomy: &Autonomy, bot: bool, folder: Option<&str>) -> Value {
     let mut rules = match autonomy {
         Autonomy::Full => vec![rule("*", "allow")],
-        Autonomy::Edits | Autonomy::Auto => {
-            vec![rule("shell", "ask"), rule("webfetch", "ask"), rule("external_directory", "ask")]
-        }
-        Autonomy::Ask => {
-            vec![rule("edit", "ask"), rule("shell", "ask"), rule("webfetch", "ask"), rule("external_directory", "ask")]
-        }
+        Autonomy::Auto => vec![rule("shell", "ask"), rule("webfetch", "ask"), rule("external_directory", "ask")],
     };
     if bot {
         rules.push(rule("question", "deny"));
@@ -820,21 +814,19 @@ mod tests {
         };
         let full = effects(Autonomy::Full, false);
         assert_eq!(full, [("*".into(), "allow".into()), ("crew_*".into(), "allow".into())]);
-        let ask = effects(Autonomy::Ask, false);
-        assert!(ask.contains(&("edit".into(), "ask".into())) && ask.contains(&("shell".into(), "ask".into())), "{ask:?}");
-        let edits = effects(Autonomy::Edits, false);
+        // Auto has no reviewer here: edits go, a command asks.
+        let auto = effects(Autonomy::Auto, false);
         assert!(
-            !edits.iter().any(|(action, _)| action == "edit") && edits.contains(&("shell".into(), "ask".into())),
-            "{edits:?}"
+            !auto.iter().any(|(action, _)| action == "edit") && auto.contains(&("shell".into(), "ask".into())),
+            "{auto:?}"
         );
-        assert_eq!(effects(Autonomy::Auto, false), edits);
         let bot = effects(Autonomy::Full, true);
         assert!(bot.contains(&("question".into(), "deny".into())), "{bot:?}");
-        for rules in [full, ask, edits, bot] {
+        for rules in [full, auto, bot] {
             assert_eq!(rules.last().unwrap(), &("crew_*".to_string(), "allow".to_string()));
         }
         // A bot's folder is its own: going there does not ask.
-        let folder = permission_rules(&Autonomy::Ask, true, Some("/w/bots/brisa"));
+        let folder = permission_rules(&Autonomy::Auto, true, Some("/w/bots/brisa"));
         let rules = folder.as_array().unwrap();
         assert_eq!(
             rules[rules.len() - 2],

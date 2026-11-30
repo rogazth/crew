@@ -220,10 +220,10 @@ user.";
 /// What a session is told of its subagents' reports: they wake it.
 const REPORTS_WAKE: &str = " and wakes you as a turn of your own, even after this turn has ended, so end your turn \
 instead of polling with `read_session`; reports that arrive close together come as one turn. Use \"wait\": true only \
-when you need the answer to carry on in this turn. A question or an approval of a subagent wakes you too, and is yours \
-to deal with, since it does not reach the user unless you ask: answer a question with `send_message`, and allow or deny \
-an approval with its decision, or pass it to the user with the decision `ask_user`. A session pauses after 20 \
-turns in a row that letters started, until the user writes to it.";
+when you need the answer to carry on in this turn. A question of a subagent wakes you too: answer it with \
+`send_message`, and if you do not know, ask the user with your own question tool first. An approval of a subagent wakes \
+you only when your autonomy is full, to allow or deny with its decision; otherwise it goes to the user. A session \
+pauses after 20 turns in a row that letters started, until the user writes to it.";
 
 const TERMINAL_CHAT: &str = ", which Crew drives in the chat, a turn at a time. A message sent to you arrives \
 as a turn, so bots and sessions you write to can write back with `send_message`. {renders}";

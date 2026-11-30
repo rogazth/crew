@@ -43,7 +43,7 @@ const bot = {
   worktree: null,
   description: "",
   notifications: true,
-  autonomy: "ask" as const,
+  autonomy: "auto" as const,
   status: "idle" as const,
   createdAt: 0,
   updatedAt: 0,

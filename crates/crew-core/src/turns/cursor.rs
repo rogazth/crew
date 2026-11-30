@@ -71,7 +71,6 @@ pub(super) struct CursorLive {
     usage_seen: bool,
     /// The folder the session was opened in, which its commands are for.
     cwd: String,
-    autonomy: Autonomy,
     next_id: u64,
     /// Requests Crew sent, waiting for their answer.
     calls: HashMap<u64, mpsc::Sender<Result<Value, String>>>,
@@ -102,14 +101,13 @@ pub(super) struct CursorLive {
 }
 
 impl CursorLive {
-    pub(super) fn new(turn_tx: Option<oneshot::Sender<TurnOutcome>>, autonomy: Autonomy) -> Self {
+    pub(super) fn new(turn_tx: Option<oneshot::Sender<TurnOutcome>>) -> Self {
         Self {
             turn_epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             applied: None,
             acp_session: None,
             usage_seen: false,
             cwd: String::new(),
-            autonomy,
             next_id: 1,
             calls: HashMap::new(),
             prompt_id: None,
@@ -365,7 +363,7 @@ impl TurnHost {
         };
         // Another launch on the same ACP session: its `session/load` follows.
         self.agents.kill(session_id);
-        let mut live = CursorLive::new(Some(tx), self.autonomy(session));
+        let mut live = CursorLive::new(Some(tx));
         live.applied = Some(applied);
         self.lock().insert(session_id.to_string(), Live::Cursor(Box::new(live)));
         self.idle.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
@@ -765,7 +763,7 @@ impl TurnHost {
             let Some(Live::Cursor(live)) = map.get(session_id) else {
                 return;
             };
-            (classify_request(method, &params, &live.tools, &live.autonomy), live.cancelled || live.settled)
+            (classify_request(method, &params, &live.tools), live.cancelled || live.settled)
         };
         match ask {
             CursorAsk::Unsupported => self.cursor_reply_error(session_id, &rpc_id, unsupported_error(method)),
