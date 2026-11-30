@@ -220,6 +220,8 @@ async function installDaemonSteps(opts: {
   };
   // Pairing with a crewd on the machine's loopback goes through a tunnel of the install's own.
   const tunnels = new Tunnels();
+  // Set once this install touches the service: from then on a cancel has a crewd of its own to stop.
+  let serviceTouched = false;
   const dial = async (ip: string, port: number) => {
     if (!isLoopback(ip)) return { host: ip, port };
     return { host: LOOPBACK, port: (await tunnels.ensure("install", opts.target, port)).port };
@@ -291,6 +293,7 @@ async function installDaemonSteps(opts: {
     // Not fatal: crewd runs either way, and the warning says what is missing.
     let warning: string | null = null;
     await step(report, "service", async () => {
+      serviceTouched = true;
       // First, as it always was: lingering also starts the user's systemd
       // manager, which `systemctl --user` below needs.
       const linger = await ssh(target, LINGER_COMMAND, control).catch((error: unknown) =>
@@ -332,11 +335,17 @@ async function installDaemonSteps(opts: {
       pairedDetail,
     );
     await step(report, "clis", async () => (paired.installed.length > 0 ? paired.installed.join(", ") : "none found"));
+    // Cancelled after the last step: still cancelled, so the crewd it started goes too.
+    signal?.throwIfAborted();
     return { ...paired, ip, warning };
   } catch (error) {
     if (!signal?.aborted) throw error;
-    // Best effort: the half-uploaded binary goes; a service already started is left as it is.
+    // Best effort, without the aborted signal: the half-uploaded binary goes, and a crewd this install started
+    // is stopped and disabled. Left running, the next install would pair with it as already there and skip every step.
     await ssh({ ...opts.target }, `rm -f "$HOME/${home}/bin/crewd.new"`, control).catch(() => {});
+    if (serviceTouched) {
+      await ssh({ ...opts.target }, userctl(`systemctl --user disable --now ${unit} 2>/dev/null || true`), control).catch(() => {});
+    }
     throw new InstallCancelled();
   } finally {
     // The connection stays for the next command; only the install's own tunnel goes.

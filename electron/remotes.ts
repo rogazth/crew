@@ -335,21 +335,23 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
   ipcMain.handle("remotes:remove", async (_event, id: unknown, wipe: unknown) => {
     const row = await requireRow(getDaemon, id);
     let warning: string | null = null;
+    let clean = true;
     busy.add(row.id);
     try {
       await removeDaemon(targetOf(row), wipe === true, layout());
       tunnels.close(row.id);
     } catch (error) {
       trace.warn("machine.remove_incomplete", { machine: row.id, wipe: wipe === true, error: errorText(error) });
-      const reason = error instanceof Error ? error.message : String(error);
-      warning = `Removed, but it may still be running on ${row.name}: ${reason}`;
+      clean = false;
+      // The reason is in the trace above; the toast only says what the user asked for and didn't get.
+      if (wipe === true) warning = `Removed ${row.name}. Its data wasn't deleted because it's offline.`;
     } finally {
       busy.delete(row.id);
     }
     await dropToken(row.id);
     await localRpc(getDaemon, "remote_delete", { id: row.id });
     machinesChanged();
-    trace.info("machine.removed", { machine: row.id, wipe: wipe === true, clean: warning === null });
+    trace.info("machine.removed", { machine: row.id, wipe: wipe === true, clean });
     return { warning };
   });
 
