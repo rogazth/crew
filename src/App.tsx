@@ -744,13 +744,12 @@ export function App() {
         <NewWorktreeDialog
           workspace={active}
           onClose={() => setDialog(null)}
-          onCreate={async (branch, withBot) => {
+          onCreate={async (branch) => {
             const tree = await worktrees.create(branch);
             setDialog(null);
             closePage();
-            // The new worktree's start screen, or its bot: no worktree is switched to apart from what is on screen.
-            if (withBot) sheet.newBot(tree.path);
-            else startSession(undefined, tree.path);
+            // The new worktree's start screen: no worktree is switched to apart from what is on screen.
+            startSession(undefined, tree.path);
           }}
         />
       )}

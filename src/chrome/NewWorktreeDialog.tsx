@@ -7,7 +7,7 @@ import { branchError } from "../lib/worktrees";
 
 type Props = {
   workspace: Workspace;
-  onCreate: (branch: string, withBot: boolean) => Promise<void>;
+  onCreate: (branch: string) => Promise<void>;
   onClose: () => void;
 };
 
@@ -18,7 +18,7 @@ function preview(workspace: Workspace, branch: string): string {
   return `~/.crew/worktrees/${repo}/${slug}`;
 }
 
-/** A branch name and nothing else; ↵ makes the worktree, ⌘↵ makes it and a bot to work in it. */
+/** A branch name and nothing else; ↵ makes the worktree. */
 export function NewWorktreeDialog({ workspace, onCreate, onClose }: Props) {
   const [branch, setBranch] = useState("feat/");
   const [failure, setFailure] = useState<string | null>(null);
@@ -31,11 +31,11 @@ export function NewWorktreeDialog({ workspace, onCreate, onClose }: Props) {
 
   const invalid = branchError(branch);
 
-  async function submit(withBot: boolean) {
+  async function submit() {
     if (invalid || busy) return;
     setBusy(true);
     try {
-      await onCreate(branch.trim(), withBot);
+      await onCreate(branch.trim());
     } catch (error) {
       setFailure(String(error).replace(/^Error:\s*/, ""));
       setBusy(false);
@@ -58,11 +58,11 @@ export function NewWorktreeDialog({ workspace, onCreate, onClose }: Props) {
           }}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
-            // The bot sheet this can open listens for ⌘↵ too; the press is spent here.
+            // The press is spent here, so nothing behind the dialog hears it.
             event.preventDefault();
             event.stopPropagation();
             event.nativeEvent.stopImmediatePropagation();
-            void submit(event.metaKey || event.ctrlKey);
+            void submit();
           }}
         />
         <div className="flex flex-col gap-1 text-[12px] text-text-muted">
@@ -76,7 +76,7 @@ export function NewWorktreeDialog({ workspace, onCreate, onClose }: Props) {
         <Button variant="ghost" disabled={busy} onClick={onClose}>
           Cancel
         </Button>
-        <Button variant="primary" title="↵" loading={busy} disabled={Boolean(invalid)} onClick={() => void submit(false)}>
+        <Button variant="primary" title="↵" loading={busy} disabled={Boolean(invalid)} onClick={() => void submit()}>
           Create
         </Button>
       </DialogFooter>
