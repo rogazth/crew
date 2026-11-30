@@ -14,6 +14,8 @@
     "app:design": "node scripts/app-design.mjs",
     "web:design": "node scripts/web-design.mjs",
     "seed": "node scripts/seed.mjs",
+    "perf": "node scripts/perf/run.mjs",
+    "perf:seed": "node scripts/seed-heavy.mjs",
     "app:build": "node scripts/app-build.mjs",
     "icon": "node scripts/icon.mjs",
     "licenses": "node scripts/licenses.mjs",

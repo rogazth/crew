@@ -55,6 +55,17 @@ const EMPTY: ThreadSnapshot = {
 const threads = new Map<string, Thread>();
 let hooked = false;
 
+/** Perf suite only (scripts/perf, VITE_CREW_PERF): what the runtime holds, to watch it grow. */
+export function threadStats() {
+  let blocks = 0;
+  let listeners = 0;
+  for (const row of threads.values()) {
+    blocks += row.blocks.length;
+    listeners += row.listeners.size;
+  }
+  return { threads: threads.size, blocks, listeners };
+}
+
 function ensureBridge() {
   if (hooked) return;
   hooked = true;
