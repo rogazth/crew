@@ -216,10 +216,12 @@ export function SystemLine({ block, signedIn = false }: { block: Block; signedIn
 /** A day turning over: a hairline with the day on it, as chat apps mark one. The time of each message waits on its hover. */
 export const DateBreak = memo(function DateBreak({ label }: { label: string }) {
   return (
-    <p className="flex items-center gap-3 text-[11px] leading-4 font-medium text-text-muted">
-      <span className="h-px flex-1 bg-hairline" />
+    // Short rules that fade out toward the edges: the day marks the spot
+    // without cutting the conversation in two.
+    <p className="flex items-center justify-center gap-3 text-[11px] leading-4 font-medium text-text-muted">
+      <span className="h-px w-20 bg-linear-to-l from-text-muted/30 to-transparent" />
       {label}
-      <span className="h-px flex-1 bg-hairline" />
+      <span className="h-px w-20 bg-linear-to-r from-text-muted/30 to-transparent" />
     </p>
   );
 });
