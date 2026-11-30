@@ -882,7 +882,22 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     provider_jobs.set_listener(Arc::new(move |job| job_events.emit("provider-job", job)));
     let provider_logins = crew_core::provider_login::ProviderLogins::new();
     let login_events = hub.clone();
-    provider_logins.set_listener(Arc::new(move |event| login_events.emit("provider-login", event)));
+    let login_store = config.store.clone();
+    provider_logins.set_listener(Arc::new(move |event| {
+        // An account being added is one only once its sign-in succeeds.
+        let mut event = event.clone();
+        let ended = event.phase != proto::ProviderLoginPhase::Pending;
+        if let Some(id) = event.account.clone().filter(|_| ended) {
+            let signed_in = event.phase == proto::ProviderLoginPhase::Done;
+            if let Some(Err(error)) = crew_core::agent_accounts::settle(&login_store, &id, signed_in) {
+                if signed_in {
+                    event.phase = proto::ProviderLoginPhase::Failed;
+                    event.error = Some(error);
+                }
+            }
+        }
+        login_events.emit("provider-login", &event);
+    }));
     let hosts = Hosts {
         hub: hub.clone(),
         pty: config.pty,
@@ -2275,16 +2290,106 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         }
         "provider_job_list" => json(hosts.provider_jobs.list()),
         "provider_login" => {
-            let proto::ProviderRef { provider } = parse(params)?;
-            json(crew_core::provider_login::command(&provider)?)
+            let proto::ProviderRef { provider, account } = parse(params)?;
+            let store = hosts.store.clone();
+            json(block(move || crew_core::agent_accounts::login_command(&store, &provider, account.as_deref())).await?)
+        }
+        "provider_accounts" => {
+            let proto::AgentAccountsRequest { provider, refresh } = parse(params)?;
+            let store = hosts.store.clone();
+            json(block(move || crew_core::agent_accounts::list(&store, &provider, refresh)).await?)
+        }
+        "provider_account_create" => {
+            let proto::AgentAccountCreate { provider } = parse(params)?;
+            let (store, logins) = (hosts.store.clone(), hosts.provider_logins.clone());
+            json(
+                block(move || {
+                    let (id, dir) = crew_core::agent_accounts::begin(&provider)?;
+                    logins.start_claude(Some(dir), Some(id.clone())).inspect_err(|_| {
+                        crew_core::agent_accounts::settle(&store, &id, false);
+                    })
+                })
+                .await?,
+            )
+        }
+        "provider_account_rename" => {
+            let proto::AgentAccountRename { provider, id, name } = parse(params)?;
+            let store = hosts.store.clone();
+            block(move || crew_core::agent_accounts::rename(&store, &provider, &id, &name)).await?;
+            Ok(Value::Null)
+        }
+        "provider_account_remove" => {
+            let proto::AgentAccountRef { id } = parse(params)?;
+            let store = hosts.store.clone();
+            let turns = hosts.turns.clone();
+            block(move || {
+                for workspace in crew_core::agent_accounts::remove(&store, &id)? {
+                    release_claude(&store, &turns, &workspace);
+                }
+                Ok::<_, String>(())
+            })
+            .await?;
+            Ok(Value::Null)
+        }
+        "provider_account_default" => {
+            let proto::AgentAccountDefault { provider, id } = parse(params)?;
+            let store = hosts.store.clone();
+            let turns = hosts.turns.clone();
+            block(move || {
+                for workspace in crew_core::agent_accounts::set_default(&store, &provider, &id)? {
+                    release_claude(&store, &turns, &workspace);
+                }
+                Ok::<_, String>(())
+            })
+            .await?;
+            Ok(Value::Null)
+        }
+        "provider_account_logout" => {
+            let proto::AgentAccountRef { id } = parse(params)?;
+            let store = hosts.store.clone();
+            block(move || crew_core::agent_accounts::logout(&store, &id)).await?;
+            Ok(Value::Null)
+        }
+        "workspace_account_set" => {
+            let proto::WorkspaceAccountSet { workspace_id, provider, account_id } = parse(params)?;
+            let store = hosts.store.clone();
+            let turns = hosts.turns.clone();
+            block(move || {
+                crew_core::agent_accounts::set_workspace(&store, &workspace_id, &provider, account_id.as_deref())?;
+                release_claude(&store, &turns, &workspace_id);
+                Ok::<_, String>(())
+            })
+            .await?;
+            Ok(Value::Null)
         }
         "provider_login_start" => {
-            let proto::ProviderRef { provider } = parse(params)?;
-            if provider != "codex" {
-                return Err(format!("{provider} signs in through a terminal; there is no in-app flow"));
-            }
+            let proto::ProviderRef { provider, account } = parse(params)?;
             let logins = hosts.provider_logins.clone();
-            json(block(move || logins.start_codex()).await?)
+            match provider.as_str() {
+                "codex" => json(block(move || logins.start_codex()).await?),
+                "claude" => {
+                    let store = hosts.store.clone();
+                    json(
+                        block(move || {
+                            let account = account.filter(|id| id != crew_core::agent_accounts::OWN);
+                            let dir = account
+                                .as_deref()
+                                .map(|id| crew_core::agent_accounts::account_dir(&store, id))
+                                .transpose()?
+                                .flatten();
+                            logins.start_claude(dir, account)
+                        })
+                        .await?,
+                    )
+                }
+                _ => Err(format!("{provider} signs in through a terminal; there is no in-app flow")),
+            }
+        }
+        "provider_login_code" => {
+            let proto::ProviderLoginCode { login_id, code } = parse(params)?;
+            let logins = hosts.provider_logins.clone();
+            block(move || logins.submit_code(&login_id, &code)).await?;
+            Ok(Value::Null)
         }
         "provider_login_cancel" => {
             let proto::ProviderLoginCancel { login_id } = parse(params)?;
@@ -2864,6 +2969,18 @@ pub fn random_token() -> String {
     let mut bytes = [0u8; 16];
     rand::fill(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Lets go of the Claude processes a workspace keeps between turns, so the
+/// next turn starts on the account it runs on now. One mid-turn finishes on
+/// the account it started with.
+fn release_claude(store: &crew_core::store::Store, turns: &crew_core::turns::TurnHost, workspace_id: &str) {
+    let Ok(sessions) = session::list(store, workspace_id.to_string()) else { return };
+    for session in sessions.iter().filter(|session| session.provider == "claude") {
+        if !turns.is_running(&session.id) {
+            turns.release(&session.id);
+        }
+    }
 }
 
 #[cfg(test)]

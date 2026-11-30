@@ -124,7 +124,8 @@ export function useProviderJobs(envId: string, onSettled?: (job: ProviderJob) =>
       if (job.phase !== "running") settled.current?.(job);
     });
     const offLogin = api.onProviderLogin((event, env) => {
-      if (env !== envId || !alive) return;
+      // Claude's sign-ins end in its account's card (lib/agentAccounts).
+      if (env !== envId || !alive || event.provider !== "codex") return;
       if (flowRef.current?.loginId === event.loginId) flowRef.current = null;
       setFlow((current) => (current?.loginId === event.loginId ? null : current));
       setLoginEnd(event);

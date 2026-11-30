@@ -27,6 +27,12 @@ pub fn scrub(cmd: &mut Command) {
             cmd.env_remove(OsStr::new(&key));
         }
     }
+    // An empty one is no folder: Claude would take it for the working directory.
+    if !own.iter().any(|set| set == "CLAUDE_CONFIG_DIR")
+        && std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|dir| dir.is_empty())
+    {
+        cmd.env_remove("CLAUDE_CONFIG_DIR");
+    }
 }
 
 #[cfg(test)]

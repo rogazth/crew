@@ -157,24 +157,28 @@ function Groups({ section, onSelect }: { section: SettingsSectionId; onSelect: (
             const page = PAGES[id];
             const Glyph = page.icon;
             const on = id === section;
+            // A dot on the icon, as on the rail's: amber where something needs you, blue for an update.
+            const dot =
+              id === "connectors" && connectorsAlert
+                ? { label: "Needs you", tone: "bg-warning" }
+                : id === "providers" && attention.signedOut
+                  ? { label: "Signed out", tone: "bg-warning" }
+                  : id === "providers" && attention.update
+                    ? { label: "Update available", tone: "bg-info" }
+                    : null;
             return (
               <NavRow
                 key={id}
                 label={page.label}
                 active={on}
                 icon={
-                  // Connectors' dot on its icon, as on the rail's.
                   <span className="relative grid size-4 shrink-0 place-items-center">
                     <Glyph className={`size-4 ${on ? "text-text" : "text-icon"}`} />
-                    {id === "connectors" && connectorsAlert && (
-                      <span
-                        aria-label="Needs you"
-                        className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-warning ring-2 ring-sidebar"
-                      />
+                    {dot && (
+                      <span aria-label={dot.label} title={dot.label} className={`absolute -top-0.5 -right-0.5 size-1.5 rounded-full ${dot.tone} ring-2 ring-sidebar`} />
                     )}
                   </span>
                 }
-                end={id === "providers" && attention.count > 0 ? <AttentionBadge attention={attention} /> : undefined}
                 onClick={() => {
                   requestJump(null);
                   onSelect(id);
@@ -185,20 +189,6 @@ function Groups({ section, onSelect }: { section: SettingsSectionId; onSelect: (
         </div>
       ))}
     </div>
-  );
-}
-
-/** Updates waiting and signed-out CLIs, on the Providers row. */
-function AttentionBadge({ attention }: { attention: { count: number; signedOut: boolean } }) {
-  return (
-    <span
-      title={attention.signedOut ? "Updates available or signed out" : "Updates available"}
-      className={`grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-semibold tabular-nums ${
-        attention.signedOut ? "bg-warning/20 text-warning" : "bg-info/15 text-info"
-      }`}
-    >
-      {attention.count}
-    </span>
   );
 }
 

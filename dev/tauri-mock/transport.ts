@@ -54,6 +54,31 @@ const workspaces: Row[] = [
 ];
 // `?first=1` is a fresh install: no projects, so the window lands in home.
 if (typeof location !== "undefined" && new URLSearchParams(location.search).get("first") === "1") workspaces.length = 0;
+type MockAccount = {
+  id: string;
+  provider: string;
+  name: string;
+  dir: string;
+  default: boolean;
+  status: { signedIn: boolean; email?: string; plan?: string };
+};
+const mockAccounts: MockAccount[] =
+  typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "0"
+    ? []
+    : [
+        {
+          id: "acct-1",
+          provider: "claude",
+          name: "Work",
+          dir: "/Users/me/.claude-6f1c2a9e-3b7d-4e51-9a0c-2d8e4f7b1c35",
+          default: false,
+          status: { signedIn: true, email: "gabriel@company.com", plan: "team" },
+        },
+      ];
+/** The account workspaces with none of their own run on, and what the CLI's own is called. */
+const mockDefault = { id: "own", ownName: "Main" };
+/** Workspace id → the account it runs Claude on; absent is the default. */
+const mockAccountOf = new Map<string, string>([["w2", "acct-1"]]);
 const MOCK_WORKTREES = "/Users/me/.crew/worktrees";
 const AVATARS = `${MOCK_WORKTREES}/crew/feat-avatars`;
 const SOCKET_REPLAY = `${MOCK_WORKTREES}/crew/fix-socket-replay`;
@@ -1304,6 +1329,101 @@ const commands: Record<string, (args: Row) => unknown> = {
     const account = needAccount(accountId);
     account.toolsOff = on ? account.toolsOff.filter((x) => x !== tool) : [...new Set([...account.toolsOff, tool as string])];
     emitConnectors();
+    return null;
+  },
+  // Settings › Providers: Claude and Codex installed, Claude with a second account (`?accounts=0` for none).
+  provider_status: () => [
+    {
+      id: "claude",
+      binary: "claude",
+      installed: true,
+      path: "/mock/bin/claude",
+      version: "2.1.326",
+      latest: "2.1.326",
+      updateAvailable: false,
+      methods: ["npm", "script"],
+      account: { signedIn: true, email: "me@personal.dev", plan: "max" },
+    },
+    {
+      id: "codex",
+      binary: "codex",
+      installed: true,
+      path: "/mock/bin/codex",
+      version: "0.160.0",
+      latest: "0.161.0",
+      updateAvailable: true,
+      methods: ["npm", "brew"],
+      account: { signedIn: true, email: "me@personal.dev", plan: "plus" },
+    },
+    { id: "cursor", binary: "cursor-agent", installed: false, updateAvailable: false, methods: ["script"] },
+    { id: "opencode", binary: "opencode", installed: false, updateAvailable: false, methods: ["npm", "brew"] },
+    { id: "grok", binary: "grok", installed: false, updateAvailable: false, methods: ["script"] },
+  ],
+  provider_job_list: () => [],
+  provider_login: ({ provider, account }) => {
+    const dir = mockAccounts.find((a) => a.id === account)?.dir;
+    const prefix = dir ? `CLAUDE_CONFIG_DIR=${dir} ` : "";
+    return { provider, login: `${prefix}${provider} auth login`, logout: `${prefix}${provider} auth logout` };
+  },
+  provider_accounts: () => {
+    const fallback = mockDefault.id;
+    const on = (id: string) => workspaces.filter((w) => (mockAccountOf.get(w.id as string) ?? fallback) === id).map((w) => w.id as string);
+    return [
+      {
+        id: "own",
+        provider: "claude",
+        name: mockDefault.ownName,
+        dir: "/Users/me/.claude",
+        own: true,
+        default: fallback === "own",
+        workspaces: on("own"),
+        status: { signedIn: true, email: "me@personal.dev", plan: "max" },
+      },
+      ...mockAccounts.map((a) => ({ ...a, own: false, default: fallback === a.id, workspaces: on(a.id) })),
+    ];
+  },
+  provider_account_default: ({ id }) => {
+    mockDefault.id = id as string;
+    return null;
+  },
+  provider_login_start: ({ provider, account }) => ({
+    provider,
+    loginId: crypto.randomUUID(),
+    userCode: "",
+    verificationUrl: "https://claude.com/cai/oauth/authorize?code=true&state=mock",
+    ...(account ? { account } : {}),
+    takesCode: true,
+  }),
+  provider_login_code: () => null,
+  provider_login_cancel: () => true,
+  // The account is added once its sign-in succeeds, which the mock never hears of.
+  provider_account_create: ({ provider }) => ({
+    provider,
+    loginId: crypto.randomUUID(),
+    userCode: "",
+    verificationUrl: "https://claude.com/cai/oauth/authorize?code=true&state=mock",
+    account: crypto.randomUUID(),
+    takesCode: true,
+  }),
+  provider_account_rename: ({ id, name }) => {
+    if (id === "own") mockDefault.ownName = name as string;
+    const found = mockAccounts.find((a) => a.id === id);
+    if (found) found.name = name as string;
+    return null;
+  },
+  provider_account_remove: ({ id }) => {
+    mockAccounts.splice(mockAccounts.findIndex((a) => a.id === id), 1);
+    for (const [ws, account] of mockAccountOf) if (account === id) mockAccountOf.delete(ws);
+    return null;
+  },
+  provider_account_logout: ({ id }) => {
+    const found = mockAccounts.find((a) => a.id === id);
+    if (found) found.status = { signedIn: false };
+    return null;
+  },
+  workspace_account_set: ({ workspaceId, accountId }) => {
+    if (!accountId) mockAccountOf.delete(workspaceId as string);
+    else mockAccountOf.set(workspaceId as string, accountId as string);
     return null;
   },
   workspace_list: () => workspaces,

@@ -35,8 +35,13 @@ pub fn claude_request(description: &str) -> Value {
 /// Has a Claude CLI name conversation `id`, which it resumes in `cwd` only to
 /// be asked: no message goes in, and it reads none of the user's settings or
 /// MCP servers. Returns the name it wrote into the transcript.
-pub fn name_claude(binary: &Path, cwd: &Path, id: &str, description: &str) -> Result<String, String> {
-    let mut child = Command::new(binary)
+/// `config` is the account's folder the conversation is in; None for the default.
+pub fn name_claude(binary: &Path, cwd: &Path, config: Option<&Path>, id: &str, description: &str) -> Result<String, String> {
+    let mut command = Command::new(binary);
+    if let Some(config) = config {
+        command.env(crate::agent_accounts::CLAUDE_ENV, config);
+    }
+    let mut child = command
         .args([
             "-p",
             "--input-format",

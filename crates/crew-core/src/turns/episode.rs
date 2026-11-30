@@ -76,7 +76,7 @@ impl TurnHost {
         // Claude resumes from its own file: one that is gone cannot be carried on.
         if let (Decision::Carry { .. }, Some(id)) = (&decision, session.provider_session_id.as_deref()) {
             let up = self.agents.running().iter().any(|running| running == &session.id);
-            if session.provider == "claude" && !up && !self.claude_holds(cwd, id) {
+            if session.provider == "claude" && !up && !self.claude_holds(self.claude_dir_of(&session.id).as_deref(), cwd, id) {
                 decision = Decision::Cut(Cut::Lost);
             }
         }

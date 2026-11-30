@@ -72,7 +72,7 @@ While open, the window checks every two seconds and follows a restarted daemon. 
 
 ## Environments
 
-The data dir is the environment: installed app, dev build, linked checkout, e2e sandbox and remote build each have their own, and Crew writes nothing of its own outside it (`crates/crew-core/src/paths.rs`). It holds the database, socket, logs, `trace/`, media and `tmp/`. The work dir holds what the user works in: worktrees and, by default, the Home workspace's folder. `layout.json` in the data dir says where the work dir is. Every process Crew starts gets `CREW_DATA_DIR`, so `crew` reaches the daemon that started it. The provider CLIs' own state (`~/.claude`, `~/.codex`, ...) stays theirs.
+The data dir is the environment: installed app, dev build, linked checkout, e2e sandbox and remote build each have their own, and Crew writes nothing of its own outside it (`crates/crew-core/src/paths.rs`). It holds the database, socket, logs, `trace/`, media and `tmp/`. The work dir holds what the user works in: worktrees and, by default, the Home workspace's folder. `layout.json` in the data dir says where the work dir is. Every process Crew starts gets `CREW_DATA_DIR`, so `crew` reaches the daemon that started it. The provider CLIs' own state (`~/.claude`, `~/.codex`, ...) stays theirs. A second Claude Code account is a second config folder of its own, sharing nothing (`~/.claude-<uuid>`, `crates/crew-core/src/agent_accounts.rs`): a workspace runs on one, its sessions get `CLAUDE_CONFIG_DIR`, and a session's conversation moves to the folder of the account its workspace runs on when its CLI next starts.
 
 ## A turn
 

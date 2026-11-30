@@ -4,6 +4,9 @@
 //! code in a browser, and says how it ended.
 
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -34,6 +37,13 @@ pub fn command(provider: &str) -> Result<ProviderLoginCommand, String> {
     Ok(ProviderLoginCommand { provider: provider.into(), login: login.into(), logout: logout.into() })
 }
 
+/// The link `claude auth login` prints for signing in from anywhere.
+fn claude_login_url(line: &str) -> Option<String> {
+    let at = line.find("https://")?;
+    let url = line[at..].split_whitespace().next()?;
+    url.contains("oauth").then(|| url.to_string())
+}
+
 /// The device code out of a `account/login/start` result.
 pub fn parse_flow(result: &Value) -> Option<ProviderLoginFlow> {
     let text = |key: &str| result.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
@@ -42,6 +52,8 @@ pub fn parse_flow(result: &Value) -> Option<ProviderLoginFlow> {
         login_id: text("loginId")?,
         user_code: text("userCode")?,
         verification_url: text("verificationUrl")?,
+        account: None,
+        takes_code: false,
     })
 }
 
@@ -61,6 +73,7 @@ pub fn parse_completed(message: &Value, login_id: &str) -> Option<ProviderLoginE
     Some(ProviderLoginEvent {
         provider: "codex".into(),
         login_id: login_id.into(),
+        account: None,
         phase: if ok { ProviderLoginPhase::Done } else { ProviderLoginPhase::Failed },
         error: if ok { None } else { Some(error.unwrap_or_else(|| "Codex did not sign in".into())) },
     })
@@ -72,6 +85,8 @@ pub type Listener = Arc<dyn Fn(&ProviderLoginEvent) + Send + Sync>;
 pub struct ProviderLogins {
     /// The flows waiting on a browser, by login id: how to stop each.
     active: Arc<Mutex<HashMap<String, Sender<()>>>>,
+    /// Where a Claude sign-in takes the code its page shows, by login id.
+    codes: Arc<Mutex<HashMap<String, ChildStdin>>>,
     listener: Arc<Mutex<Option<Listener>>>,
 }
 
@@ -110,6 +125,138 @@ impl ProviderLogins {
         Ok(flow)
     }
 
+    /// Starts `claude auth login` for the account in config folder `dir` (the
+    /// default's without one). The CLI opens the browser itself where it can and
+    /// finishes when the page comes back; the URL it prints is for anywhere else,
+    /// and that page shows a code to paste back ([`Self::submit_code`]).
+    pub fn start_claude(&self, dir: Option<PathBuf>, account: Option<String>) -> Result<ProviderLoginFlow, String> {
+        let bin = shell_path::resolve("claude").ok_or("Claude Code is not installed")?;
+        let mut command = Command::new(bin);
+        command
+            .args(["auth", "login"])
+            .env("PATH", shell_path::joined())
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(dir) = &dir {
+            command.env(crate::agent_accounts::CLAUDE_ENV, dir);
+        }
+        let mut child = command.spawn().map_err(|e| format!("claude auth login: {e}"))?;
+        let (lines_tx, lines) = mpsc::channel::<String>();
+        for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as _)]
+            .into_iter()
+            .flatten()
+        {
+            let tx = lines_tx.clone();
+            // The prompt for a code ends without a newline: split on it too.
+            thread::spawn(move || {
+                let mut reader = BufReader::new(pipe);
+                let mut buffer = Vec::new();
+                while reader.read_until(b'\n', &mut buffer).map(|n| n > 0).unwrap_or(false) {
+                    let _ = tx.send(String::from_utf8_lossy(&buffer).trim().to_string());
+                    buffer.clear();
+                }
+            });
+        }
+        drop(lines_tx);
+        let deadline = Instant::now() + START_TIMEOUT;
+        let mut said = Vec::new();
+        let url = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match lines.recv_timeout(left) {
+                Ok(line) => {
+                    if let Some(url) = claude_login_url(&line) {
+                        break url;
+                    }
+                    said.push(line);
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let said = said.into_iter().rfind(|line| !line.is_empty());
+                    return Err(said.unwrap_or_else(|| "Claude Code did not give a sign-in link".into()));
+                }
+            }
+        };
+        let login_id = uuid::Uuid::new_v4().to_string();
+        if let Some(stdin) = child.stdin.take() {
+            self.codes.lock().unwrap_or_else(|e| e.into_inner()).insert(login_id.clone(), stdin);
+        }
+        let (stop, stopped) = mpsc::channel();
+        self.active.lock().unwrap_or_else(|e| e.into_inner()).insert(login_id.clone(), stop);
+        let host = self.clone();
+        let (id, who) = (login_id.clone(), account.clone());
+        thread::spawn(move || host.wait_claude(child, lines, &id, who, dir, stopped));
+        Ok(ProviderLoginFlow {
+            provider: "claude".into(),
+            login_id,
+            user_code: String::new(),
+            verification_url: url,
+            account,
+            takes_code: true,
+        })
+    }
+
+    /// Hands a Claude sign-in the code its page showed.
+    pub fn submit_code(&self, login_id: &str, code: &str) -> Result<(), String> {
+        let mut codes = self.codes.lock().unwrap_or_else(|e| e.into_inner());
+        let stdin = codes.get_mut(login_id).ok_or("That sign-in is over")?;
+        writeln!(stdin, "{}", code.trim()).and_then(|_| stdin.flush()).map_err(|e| format!("claude auth login: {e}"))
+    }
+
+    /// Holds `claude auth login` until it exits, is cancelled or times out.
+    fn wait_claude(
+        &self,
+        mut child: std::process::Child,
+        lines: Receiver<String>,
+        login_id: &str,
+        account: Option<String>,
+        dir: Option<PathBuf>,
+        stopped: Receiver<()>,
+    ) {
+        let deadline = Instant::now() + FLOW_TIMEOUT;
+        let event = |phase, error: Option<String>| ProviderLoginEvent {
+            provider: "claude".into(),
+            login_id: login_id.into(),
+            account: account.clone(),
+            phase,
+            error,
+        };
+        let mut last = None;
+        let ended = loop {
+            while let Ok(line) = lines.try_recv() {
+                // What it says after its prompt for a code shares the prompt's line.
+                let said = line.rsplit_once("prompted >").map_or(line.as_str(), |(_, after)| after).trim();
+                if !said.is_empty() {
+                    last = Some(said.to_string());
+                }
+            }
+            if !matches!(stopped.try_recv(), Err(TryRecvError::Empty)) {
+                let _ = child.kill();
+                break event(ProviderLoginPhase::Cancelled, None);
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                break event(ProviderLoginPhase::Failed, Some("The sign-in link expired".into()));
+            }
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => break event(ProviderLoginPhase::Done, None),
+                Ok(Some(_)) => {
+                    break event(ProviderLoginPhase::Failed, Some(last.take().unwrap_or_else(|| "Claude Code did not sign in".into())))
+                }
+                Ok(None) => thread::sleep(TICK),
+                Err(error) => break event(ProviderLoginPhase::Failed, Some(error.to_string())),
+            }
+        };
+        let _ = child.wait();
+        self.codes.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
+        self.active.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
+        provider_status::invalidate();
+        crate::agent_accounts::forget_status(dir.as_deref());
+        self.emit(&ended);
+    }
+
     fn active_ids(&self) -> Vec<String> {
         self.active.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
     }
@@ -132,6 +279,7 @@ impl ProviderLogins {
         let event = |phase, error: Option<&str>| ProviderLoginEvent {
             provider: "codex".into(),
             login_id: login_id.into(),
+            account: None,
             phase,
             error: error.map(str::to_string),
         };
@@ -178,6 +326,14 @@ mod tests {
             ("grok login", "grok logout")
         );
         assert!(command("gemini").is_err());
+    }
+
+    #[test]
+    fn claudes_sign_in_link_is_read_off_its_line() {
+        let line = "If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&state=x";
+        assert_eq!(claude_login_url(line).as_deref(), Some("https://claude.com/cai/oauth/authorize?code=true&state=x"));
+        assert_eq!(claude_login_url("Opening browser to sign in…"), None);
+        assert_eq!(claude_login_url("see https://docs.anthropic.com for help"), None);
     }
 
     #[test]

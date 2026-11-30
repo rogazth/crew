@@ -635,6 +635,21 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (54, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 55 {
+        let tx = conn.unchecked_transaction()?;
+        // The accounts a CLI signs in to besides its own, the one each workspace runs on,
+        // and the config folder each session's Claude conversation is in.
+        crate::agent_accounts::migrate_v55(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (55, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
+    if current < 56 {
+        let tx = conn.unchecked_transaction()?;
+        // A workspace may pick the CLI's own account, which no row of agent_accounts names.
+        crate::agent_accounts::migrate_v56(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (56, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

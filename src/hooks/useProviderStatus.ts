@@ -98,13 +98,13 @@ export function useProviderStatus(envId: string): ProviderStatusState {
 }
 
 export type Attention = {
-  /** CLIs with an update waiting, plus CLIs installed but signed out, on machines that are connected. */
-  count: number;
-  /** One of them is signed out: the row asks for more than a nudge. */
+  /** An installed CLI on a connected machine has an update waiting. */
+  update: boolean;
+  /** An installed CLI on a connected machine is signed out: more than a nudge. */
   signedOut: boolean;
 };
 
-/** What the nav's Providers row counts, across every connected machine. */
+/** What the nav's Providers row flags, across every connected machine. */
 export function useProviderAttention(): Attention {
   const links = useEnvStates();
   useSyncExternalStore(watch, () => version);
@@ -127,15 +127,14 @@ export function useProviderAttention(): Attention {
     });
     return offJob;
   }, [key]);
-  let count = 0;
+  let update = false;
   let signedOut = false;
   for (const envId of reachable) {
     for (const p of known.get(envId) ?? []) {
       if (!p.installed) continue;
-      const out = p.account?.signedIn === false;
-      if (out) signedOut = true;
-      if (out || p.updateAvailable) count += 1;
+      if (p.account?.signedIn === false) signedOut = true;
+      if (p.updateAvailable) update = true;
     }
   }
-  return { count, signedOut };
+  return { update, signedOut };
 }

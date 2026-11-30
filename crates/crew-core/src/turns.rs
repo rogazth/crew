@@ -1023,27 +1023,55 @@ impl TurnHost {
         *self.claude_home.lock().unwrap_or_else(|e| e.into_inner()) = Some(home.into());
     }
 
-    /// Whether Claude already holds conversation `id` for a run in `cwd`: its
-    /// file is under the project folder it files `cwd` in, whether `cwd` is
-    /// written as given or as the path it resolves to (what the CLI sees).
-    /// The folder Claude keeps `.claude` under.
-    fn claude_home_dir(&self) -> Option<std::path::PathBuf> {
-        self.claude_home
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .or_else(|| std::env::var_os("HOME").filter(|home| !home.is_empty()).map(std::path::PathBuf::from))
+    /// Claude's own config folder: `.claude` under the home a test handed in,
+    /// else the CLI's default.
+    fn claude_default_dir(&self) -> Option<std::path::PathBuf> {
+        match self.claude_home.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            Some(home) => Some(home.join(".claude")),
+            None => crate::agent_accounts::default_claude_dir(),
+        }
     }
 
-    fn claude_holds(&self, cwd: &str, id: &str) -> bool {
-        let Some(home) = self.claude_home_dir() else {
+    /// The config folder session `id`'s Claude conversation is in.
+    fn claude_dir_of(&self, session_id: &str) -> Option<std::path::PathBuf> {
+        crate::agent_accounts::session_claude_dir(&self.store, session_id).or_else(|| self.claude_default_dir())
+    }
+
+    /// `cwd` as given, and as the path it resolves to (what the CLI sees).
+    fn claude_cwds(cwd: &str) -> Vec<String> {
+        let resolved = std::fs::canonicalize(cwd).ok().map(|path| path.to_string_lossy().into_owned());
+        let mut cwds = vec![cwd.to_string()];
+        cwds.extend(resolved.filter(|resolved| resolved != cwd));
+        cwds
+    }
+
+    /// Whether Claude already holds conversation `id` for a run in `cwd`, in
+    /// config folder `dir`: its file is under the project folder it files `cwd` in.
+    fn claude_holds(&self, dir: Option<&std::path::Path>, cwd: &str, id: &str) -> bool {
+        let Some(dir) = dir else {
             return false;
         };
-        let resolved = std::fs::canonicalize(cwd).ok().map(|path| path.to_string_lossy().into_owned());
-        [Some(cwd.to_string()), resolved]
-            .into_iter()
-            .flatten()
-            .any(|cwd| crate::provider_session::claude_transcript(&home, &cwd, id).is_file())
+        Self::claude_cwds(cwd).iter().any(|cwd| crate::provider_session::claude_transcript(dir, cwd, id).is_file())
+    }
+
+    /// The config folder session's workspace runs Claude on now (None: the
+    /// default), with its conversation brought there from wherever it was.
+    fn claude_account(&self, session: &crate::session::Session, cwd: &str, ids: &[&str]) -> Option<std::path::PathBuf> {
+        let to = crate::agent_accounts::workspace_claude(&self.store, &session.workspace_id).ok().flatten();
+        let default = self.claude_default_dir();
+        let from = self.claude_dir_of(&session.id);
+        if let (Some(from), Some(target)) = (&from, to.clone().or_else(|| default.clone())) {
+            let mut cwds = Self::claude_cwds(cwd);
+            // A worktree that went away filed it under the folder it was in.
+            if let Some(worktree) = session.worktree.as_deref().filter(|worktree| *worktree != cwd) {
+                cwds.push(worktree.to_string());
+            }
+            crate::agent_accounts::move_conversation(from, &target, &cwds, ids);
+        }
+        if let Err(error) = crate::agent_accounts::set_session_claude_dir(&self.store, &session.id, to.as_deref()) {
+            tracing::warn!(%error, session_id = %session.id, "turns.claude_account");
+        }
+        to
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
@@ -1700,7 +1728,16 @@ impl TurnHost {
             return Ok(());
         }
         let binary = self.resolve_bin("claude")?;
-        let menu = crate::provider_session::probe_claude_commands(std::path::Path::new(&binary), std::path::Path::new(cwd))?;
+        // The account the session's workspace runs on: an isolated one has skills of its own.
+        let config = crate::session::get(&self.store, session_id.to_string())
+            .ok()
+            .flatten()
+            .and_then(|session| crate::agent_accounts::workspace_claude(&self.store, &session.workspace_id).ok().flatten());
+        let menu = crate::provider_session::probe_claude_commands(
+            std::path::Path::new(&binary),
+            std::path::Path::new(cwd),
+            config.as_deref(),
+        )?;
         self.learn_commands(session_id, cwd, Some(menu.commands), Some(menu.skills));
         Ok(())
     }
@@ -3675,13 +3712,24 @@ impl TurnHost {
     ) -> Result<(), String> {
         let session_id = session.id.clone();
         let autonomy = self.autonomy(session);
+        let carried = conversation_to_resume(session);
+        let mut ids = vec![claude_session_id];
+        for id in [carried.as_deref(), session.provider_session_id.as_deref()].into_iter().flatten() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        let account = self.claude_account(session, &params.cwd, &ids);
+        let dir = account.clone().or_else(|| self.claude_default_dir());
         // A session that carries on its own conversation resumes it; a bot
         // starts a clean one. Claude refuses a new session under an id it
         // already holds, so the user's session, which names its conversation
         // before the CLI has written it, resumes only once its file is there.
         let resume = match driven(session) {
-            Some(Driven::User) => self.claude_holds(&params.cwd, claude_session_id).then(|| claude_session_id.to_string()),
-            _ => conversation_to_resume(session),
+            Some(Driven::User) => {
+                self.claude_holds(dir.as_deref(), &params.cwd, claude_session_id).then(|| claude_session_id.to_string())
+            }
+            _ => carried,
         };
         if self.stop_requested(&session_id) {
             self.agents.kill(&session_id);
@@ -3735,6 +3783,10 @@ impl TurnHost {
                 // Asked for here rather than left to the CLI's default.
                 if session.kind == "bot" {
                     env.insert(CACHE_TTL_ENV.into(), "1h".into());
+                }
+                // The workspace's account; the default's is whatever crewd was started with.
+                if let Some(dir) = &account {
+                    env.insert(crate::agent_accounts::CLAUDE_ENV.into(), dir.to_string_lossy().into_owned());
                 }
                 env
             }),

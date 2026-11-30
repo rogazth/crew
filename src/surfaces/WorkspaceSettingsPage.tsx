@@ -1,5 +1,6 @@
 // A workspace's settings, the page its sidebar's Settings opens: its face and its name heading it (the name edited
-// in place), General and Connectors under them as pill tabs. General says where it lives and removes it; Connectors
+// in place), General and Connectors under them as pill tabs. General says where it
+// lives and removes it; Connectors
 // switches the app's accounts on or off for it alone. General opens with the instructions and rules every bot and
 // session here reads; a press on the face uploads another icon, a × on it goes back to the default (WorkspaceIcon.tsx).
 // Home has the same page with the rail's mark, its name fixed and no way to remove it.
