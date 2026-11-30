@@ -53,7 +53,9 @@ pub fn send(ctx: &Ctx, args: &SendArgs) -> Result<ExitCode, CliError> {
     let roster = client.run("list_peers", json!({}))?.value();
     let to = pick_peer(output::rows(&roster, &["peers"]).map(Vec::as_slice).unwrap_or(&[]), who)?;
     let mut call = json!({ "to": to, "text": text });
-    if args.steer {
+    if args.queue {
+        call["steer"] = json!(false);
+    } else if args.steer {
         call["steer"] = json!(true);
     }
     let reply = client.run("send_message", call)?;

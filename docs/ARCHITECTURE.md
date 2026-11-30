@@ -178,7 +178,7 @@ sequenceDiagram
   end
 ```
 
-`steer: true` writes into the running turn where the CLI allows it. A letter stays claimed until the provider confirms it read it, so one a stopped daemon never delivered goes back in the box. A session pauses after 20 turns in a row started by letters, until the user writes.
+`send_message` steers by default: it writes into the running turn where the CLI allows it (`steer: false`, or `crew send --queue`, holds it until the turn ends). A steer from a session counts toward the pause like the turn it spares would, and a paused session queues it instead. A letter stays claimed until the provider confirms it read it, so one a stopped daemon never delivered goes back in the box. A session pauses after 20 turns in a row started by letters, until the user writes.
 
 ## Who is calling
 
