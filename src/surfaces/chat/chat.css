@@ -440,23 +440,73 @@
 }
 
 /* The clip: on the prompt's top edge, tucked behind the well. Only agents. */
-.ds-clip {
+/* A line of no height on the prompt's top edge: the clip hangs above it and
+   takes no room, so the prompt and the transcript never move for it. */
+.ds-clip-dock {
   position: relative;
+  height: 0;
+}
+.ds-clip {
+  position: absolute;
   z-index: 0;
-  height: 44px;
-  margin: 0 18px -14px;
+  right: 18px;
+  bottom: -14px;
+  left: 18px;
+  display: flex;
+  min-height: 44px;
+  flex-direction: column;
+  justify-content: flex-start;
+  /* The last 14px sit behind the prompt's top edge. */
+  padding-bottom: 14px;
   border-radius: 14px 14px 0 0;
   background: var(--color-fill);
   color: var(--color-text-muted);
   font-size: 12px;
-  animation: ds-clip-in 220ms var(--ease-out);
+  /* Up on a spring: past its place and back. */
+  transition:
+    transform 520ms linear(0, 0.22 6%, 0.6 14%, 0.93 23%, 1.07 31%, 1.1 37%, 1.07 45%, 1.02 55%, 0.99 68%, 1),
+    opacity 160ms var(--ease-out);
+}
+/* Nothing to say: down behind the prompt, quick and plain. */
+.ds-clip[data-empty] {
+  opacity: 0;
+  transform: translateY(32px);
+  pointer-events: none;
+  transition:
+    transform 200ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 200ms ease-in;
+}
+@starting-style {
+  .ds-clip:not([data-empty]) {
+    opacity: 0;
+    transform: translateY(32px);
+  }
 }
 .ds-clip-on {
   color: var(--color-text);
 }
-@keyframes ds-clip-in {
-  from { transform: translateY(14px); opacity: 0; }
-  to { transform: none; opacity: 1; }
+/* What can be decided from the clip opens upward over the transcript, on a
+   spring, a row each; past five rows it scrolls. */
+.ds-clip-rows {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 420ms linear(0, 0.22 6%, 0.6 14%, 0.93 23%, 1.04 31%, 1.05 37%, 1.03 45%, 1 60%, 1);
+}
+.ds-clip-rows > ul {
+  max-height: 168px;
+  overflow: hidden;
+}
+.ds-clip[data-expanded] .ds-clip-rows {
+  grid-template-rows: 1fr;
+}
+.ds-clip[data-expanded] .ds-clip-rows > ul {
+  overflow-y: auto;
+}
+.ds-clip-chevron {
+  transition: transform 200ms var(--ease-out);
+}
+.ds-clip[data-expanded] .ds-clip-chevron {
+  transform: rotate(180deg);
 }
 
 /* ── Empty states: a new session, Home ──────────────────────────────────── */
@@ -562,6 +612,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ds-clip,
+  .ds-clip-rows,
+  .ds-clip-chevron {
+    transition: none;
+  }
   .ds-send[data-swapped] > svg {
     animation: none;
   }

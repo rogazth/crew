@@ -288,7 +288,7 @@ function session(
     providerSessionId: null,
     description: "",
     notifications: true,
-    autonomy: "ask",
+    autonomy: "auto",
     status,
     worktree,
     createdAt: now - 6e5,
@@ -1453,7 +1453,7 @@ const commands: Record<string, (args: Row) => unknown> = {
     Object.assign(row, {
       effort: (args.effort as string | undefined) || row.effort,
       serviceTier: (args.serviceTier as string | undefined) || row.serviceTier,
-      autonomy: (args.autonomy as string | undefined) ?? "ask",
+      autonomy: (args.autonomy as string | undefined) ?? "auto",
     });
     sessions.push(row);
     return row;

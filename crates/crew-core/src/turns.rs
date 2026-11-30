@@ -22,7 +22,7 @@ use crate::providers::claude::{
     assistant_context, assistant_text_blocks, assistant_tool_uses, build_claude_dispatch_message, build_claude_spawn_args,
     build_claude_user_message, build_control_request, build_control_response, get_context_usage_request, get_task_output_request,
     input_json_delta_from_event, is_compact_boundary, is_message_start, is_subagent_message, parse_context_usage,
-    parse_control_cancel_id, parse_control_request, parse_control_response, parse_questions, permission_mode,
+    parse_control_cancel_id, parse_control_request, parse_control_response, parse_questions,
     reload_plugins_request, reload_skills_request, result_context_window, session_id_from_message, stop_task_request,
     stream_text_delta, to_permission_result, to_question_result, tool_detail as claude_tool_detail,
     tool_label as claude_tool_label, tool_result_detail as claude_tool_result_detail,
@@ -145,26 +145,16 @@ pub const RELEASE_AFTER: Duration = Duration::from_secs(30 * 60);
 /// [`RELEASE_AFTER`]: up to four hours, then it goes whatever still runs in it.
 pub const PIN_CAP: Duration = Duration::from_secs(4 * 60 * 60);
 const STDERR_TAIL: usize = 12;
+/// Said once when Claude starts in another mode than the auto it was asked for.
+const AUTO_REFUSED: &str =
+    "Claude has no auto mode for this model or organization, so it asks before every action. Choose another model, or Full access.";
+
 /// Whether a session running with `autonomy` would do what `request` asks
 /// without asking anyone: what a parent may decide for its child. Full does
-/// anything; edits (and auto, whose reviewer Crew cannot speak for) only
-/// file edits; ask nothing.
-pub(crate) fn may_decide(autonomy: &Autonomy, request: &Value) -> bool {
-    match autonomy {
-        Autonomy::Full => true,
-        Autonomy::Ask => false,
-        Autonomy::Edits | Autonomy::Auto => {
-            request.get("kind").and_then(Value::as_str) == Some("approval")
-                && request
-                    .get("tool")
-                    .and_then(Value::as_str)
-                    .is_some_and(|tool| EDIT_TOOLS.contains(&tool.to_ascii_lowercase().as_str()))
-        }
-    }
+/// anything; auto nothing, since Crew cannot speak for its reviewer.
+pub(crate) fn may_decide(autonomy: &Autonomy, _request: &Value) -> bool {
+    *autonomy == Autonomy::Full
 }
-
-/// The tools an approval names when all it does is change a file.
-const EDIT_TOOLS: [&str; 6] = ["edit", "write", "multiedit", "notebookedit", "filechange", "apply_patch"];
 
 /// Who a session's turns are for, and so how Crew drives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,8 +325,6 @@ impl Launch {
 enum Change {
     Model(String),
     Effort(String),
-    /// Between Ask, Edits and Auto. Full is a launch flag.
-    Permission(Autonomy),
     /// The service tier moved. `fast` is what the `fastMode` setting becomes,
     /// when it has to be said: asked for only where the account may use it,
     /// as at launch, and otherwise only to turn it off.
@@ -357,7 +345,6 @@ impl Change {
         match self {
             Change::Model(model) => Some(json!({ "subtype": "set_model", "model": model })),
             Change::Effort(effort) => Some(json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": effort } })),
-            Change::Permission(autonomy) => Some(json!({ "subtype": "set_permission_mode", "mode": permission_mode(autonomy) })),
             Change::Tier { fast, .. } => {
                 fast.map(|on| json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": on } }))
             }
@@ -370,7 +357,6 @@ impl Change {
         match self {
             Change::Model(model) => applied.model = Some(model),
             Change::Effort(effort) => applied.effort = Some(effort),
-            Change::Permission(autonomy) => applied.autonomy = autonomy,
             Change::Tier { tier, .. } => applied.service_tier = tier,
             Change::Connectors(names) => applied.connectors = names,
         }
@@ -383,7 +369,7 @@ enum Plan {
     /// The CLI takes these as they are, one control request each.
     Changes(Vec<Change>),
     /// Something it cannot change while it runs: it is launched again on the
-    /// same conversation. The cwd, Full autonomy (`--dangerously-skip-permissions`
+    /// same conversation. The cwd, the autonomy (`--dangerously-skip-permissions`
     /// is a launch flag), a model or effort back to the CLI's own (there
     /// is no request that takes one back), and what is off in Crew. The question tool follows the
     /// session's kind, which never changes, so it is not compared.
@@ -409,11 +395,9 @@ fn claude_plan(old: &Launch, new: &Launch, fast_allowed: bool) -> Plan {
             None => return Plan::Relaunch,
         }
     }
+    // Auto and Full differ by a launch flag (`--dangerously-skip-permissions`).
     if old.autonomy != new.autonomy {
-        if old.autonomy == Autonomy::Full || new.autonomy == Autonomy::Full {
-            return Plan::Relaunch;
-        }
-        changes.push(Change::Permission(new.autonomy.clone()));
+        return Plan::Relaunch;
     }
     if old.service_tier != new.service_tier {
         let fast = |tier: &Option<String>| tier.as_deref() == Some("fast");
@@ -434,7 +418,7 @@ impl Launch {
             model: None,
             effort: None,
             service_tier: None,
-            autonomy: Autonomy::Ask,
+            autonomy: Autonomy::Auto,
             cwd: String::new(),
             off: Vec::new(),
             connectors: Vec::new(),
@@ -629,6 +613,9 @@ struct ClaudeLive {
     /// Whether the user has been told this process runs fast turns at
     /// standard speed, which is said once.
     fast_refused: bool,
+    /// Whether the user has been told Claude would not run this process in
+    /// auto mode, which is said once.
+    auto_refused: bool,
     stderr: Vec<String>,
     /// Steers written and not yet echoed, oldest first. A turn that ends
     /// before reading one leaves it here: the CLI starts a turn of its own on
@@ -690,6 +677,7 @@ impl ClaudeLive {
             init_id: None,
             menu_cwd: None,
             fast_refused: false,
+            auto_refused: false,
             stderr: Vec::new(),
             steers: Vec::new(),
             background: HashSet::new(),
@@ -3057,20 +3045,49 @@ impl TurnHost {
         if session.kind != "child" {
             return;
         }
+        let parent = session.parent_id.as_deref().and_then(|id| session::get(&self.store, id.to_string()).ok().flatten());
+        let to_parent = parent.as_ref().is_some_and(|parent| self.asks_parent(parent, &request));
+        let mut request = request;
+        request["asks_of"] = json!(if to_parent { "parent" } else { "user" });
         self.child_event(&session, "needs-input", "", Some(&request));
-        // Its parent would hear of it and act, but cannot be woken: nobody
-        // else knows it waits, and the user is who can start the parent again.
-        if let Some(parent) = session.parent_id.as_deref().filter(|parent| self.is_stalled(parent)) {
+        // The user's to answer: told in the chat they drive, however deep the subagent is.
+        if !to_parent {
             let kind = if request.get("questions").is_some() { "question" } else { "approval" };
-            self.store.user_asked(parent, &session.id, kind, &mailbox::user_asked_text(&session.name, &request));
+            let root = self.root_of(&session);
+            self.store.user_asked(&root, &session.id, kind, &mailbox::user_asked_text(&session.name, &request));
         }
+    }
+
+    /// Whether what a subagent waits on goes to its parent: one with turns to
+    /// wake, not paused, that can decide it. A question is the parent's
+    /// whatever its autonomy, since it wrote the task; an approval only when
+    /// it would do the same without asking. The rest is the user's.
+    fn asks_parent(&self, parent: &crate::session::Session, request: &Value) -> bool {
+        if driven(parent).is_none() || self.is_stalled(&parent.id) {
+            return false;
+        }
+        request.get("kind").and_then(Value::as_str) == Some("question") || may_decide(&self.autonomy(parent), request)
+    }
+
+    /// The session at the top of `session`'s line of parents: the one the user drives.
+    fn root_of(&self, session: &crate::session::Session) -> String {
+        let mut id = session.id.clone();
+        let mut parent = session.parent_id.clone();
+        // Bounded: a line of parents never loops, and is never this deep.
+        for _ in 0..32 {
+            let Some(next) = parent.and_then(|id| session::get(&self.store, id).ok().flatten()) else { break };
+            id = next.id.clone();
+            parent = if next.kind == "child" { next.parent_id.clone() } else { None };
+        }
+        id
     }
 
     /// A session that started a subagent hears how each turn ended in its own
     /// box, as a `report` letter that wakes it, so it never sits in a wait to
     /// find out; what it asks, as a `question` letter it answers with
-    /// `send_message`; and what it wants approved, as an `approval` letter it
-    /// allows, denies or passes to the user. The card stays either way.
+    /// `send_message`; and what it wants approved, when it may decide it, as
+    /// an `approval` letter it allows or denies. The card stays either way,
+    /// and the user may answer it first.
     /// `None` when there is no parent with turns to tell.
     fn report_letter(
         &self,
@@ -3095,18 +3112,17 @@ impl TurnHost {
         let from = crew_protocol::BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("session".into()) };
         if kind == "needs-input" {
             let request = request?;
+            // What the user answers is not the parent's to hear of.
+            if request.get("asks_of").and_then(Value::as_str) == Some("user") {
+                return None;
+            }
             return match request.get("kind").and_then(Value::as_str) {
                 Some("question") => {
                     let body = mailbox::questions_text(request);
                     Some(mailbox::Letter::new(&parent.id, &from, &body, mailbox::QUESTION, Some(cursor)))
                 }
-                // A subagent answers to its parent, also for what the parent
-                // could not do itself: that one it denies, or asks the user.
                 Some("approval") => {
-                    let mut body = mailbox::approval_text(request);
-                    if !may_decide(&self.autonomy(&parent), request) {
-                        body.push_str(mailbox::BEYOND_AUTONOMY);
-                    }
+                    let body = mailbox::approval_text(request);
                     Some(mailbox::Letter::new(&parent.id, &from, &body, mailbox::APPROVAL, Some(cursor)))
                 }
                 _ => None,
@@ -3490,7 +3506,7 @@ impl TurnHost {
             return Err("Grok cannot take a message in the middle of a turn".into());
         }
         let typed = typed_by_user(&from);
-        let steered = self.steer_text_all(session_id, &from, text, &rest);
+        let steered = self.steer_text_all(session_id, &from, text, letter.as_deref(), &rest);
         let images = crate::files::load_inline_images(&files);
         let inline: HashSet<String> = images.iter().map(|image| image.path.clone()).collect();
         let paths: Vec<String> = files.iter().filter(|file| !inline.contains(&file.path)).map(|file| file.path.clone()).collect();
@@ -3543,25 +3559,33 @@ impl TurnHost {
 
     /// A batch of letters written into a running turn as one message: each
     /// under its own envelope, one after the other, as a turn would be handed
-    /// them.
-    fn steer_text_all(&self, session_id: &str, from: &crew_protocol::BotRef, text: &str, rest: &[Extra]) -> String {
-        let mut all = self.steer_text(session_id, from, text);
+    /// them. `letter` is the first one's, whose kind picks its envelope.
+    fn steer_text_all(&self, session_id: &str, from: &crew_protocol::BotRef, text: &str, letter: Option<&str>, rest: &[Extra]) -> String {
+        let kind = letter.and_then(|id| mailbox::letter_kind(&self.store, id));
+        let mut all = self.steer_envelope(session_id, from, text, kind.as_ref());
         for extra in rest {
             all.push_str("\n\n");
-            all.push_str(&self.steer_text(session_id, &extra.from, &extra.text));
+            all.push_str(&self.steer_envelope(session_id, &extra.from, &extra.text, extra.kind.as_ref()));
         }
         all
+    }
+
+    /// A letter's envelope in a running turn, by its kind, as the start of a
+    /// turn would hand it: a report reads as a report, not as a message.
+    fn steer_envelope(&self, session_id: &str, from: &crew_protocol::BotRef, text: &str, kind: Option<&crew_protocol::LetterKind>) -> String {
+        use crew_protocol::LetterKind;
+        match kind {
+            Some(LetterKind::Report) => mailbox::report_envelope(from, text),
+            Some(LetterKind::Question) => mailbox::question_envelope(from, text),
+            Some(LetterKind::Approval) => mailbox::approval_envelope(from, text),
+            _ => self.steer_text(session_id, from, text),
+        }
     }
 
     /// How much a turn may do alone: the session's own autonomy, which Settings
     /// sets on every session at once (`session::set_access_everywhere`).
     fn autonomy(&self, session: &crate::session::Session) -> Autonomy {
-        match session.autonomy.as_str() {
-            "full" => Autonomy::Full,
-            "auto" => Autonomy::Auto,
-            "edits" => Autonomy::Edits,
-            _ => Autonomy::Ask,
-        }
+        Autonomy::parse(&session.autonomy)
     }
 
     /// What a process launched for this session now would be given, to
@@ -4108,6 +4132,15 @@ impl TurnHost {
                 // started by itself: background work reported, or a steer a
                 // turn left unread. Within a turn held on background work, it
                 // is that turn carrying on.
+                // Auto asked for and another mode given: a model or an
+                // organization without auto mode, where Claude asks for all.
+                let auto_refused = subtype.as_deref() == Some("init")
+                    && live.applied.autonomy == Autonomy::Auto
+                    && !live.auto_refused
+                    && rec.get("permissionMode").and_then(Value::as_str).is_some_and(|mode| mode != "auto");
+                if auto_refused {
+                    live.auto_refused = true;
+                }
                 let turn_starts = subtype.as_deref() == Some("init") && live.initialized;
                 let adopt = (turn_starts && !live.active).then_some(live.epoch);
                 if turn_starts && live.active {
@@ -4130,6 +4163,9 @@ impl TurnHost {
                 }
                 if let Some(servers) = servers {
                     self.mcp_init(session_id, &servers);
+                }
+                if auto_refused {
+                    self.transcripts.apply(session_id, HarnessEvent::SessionNote { message: AUTO_REFUSED.into() });
                 }
                 if let Some(epoch) = adopt {
                     self.adopt_claude_turn(session_id, epoch);
@@ -4257,15 +4293,42 @@ impl TurnHost {
                 // written into or in the one the CLI starts by itself on a
                 // steer a turn left unread.
                 if let Some(echo) = crate::providers::claude::replayed_text(&rec).filter(|_| live.active) {
-                    if let Some(at) = live.steers.iter().position(|steer| steer.sent.trim() == echo) {
-                        let steer = live.steers.remove(at);
-                        let read = steer.read();
-                        for event in &read {
-                            if let HarnessEvent::UserMessage { letter_id: Some(id), .. } = event {
-                                let _ = mailbox::delivered(&self.store, std::slice::from_ref(id));
+                    // Steers that came close together are replayed as one
+                    // message, a text block each: each block is its steer.
+                    let whole = live.steers.iter().position(|steer| steer.sent.trim() == echo);
+                    let matched: Vec<usize> = match whole {
+                        Some(at) => vec![at],
+                        None => {
+                            let parts = crate::providers::claude::replayed_parts(&rec);
+                            let mut found: Vec<usize> = Vec::new();
+                            for part in &parts {
+                                let hit = live
+                                    .steers
+                                    .iter()
+                                    .enumerate()
+                                    .position(|(at, steer)| !found.contains(&at) && steer.sent.trim() == part.as_str());
+                                if let Some(at) = hit {
+                                    found.push(at);
+                                }
                             }
+                            // Only a replay that is all steers: one that is not is the turn's own message.
+                            if found.len() == parts.len() && parts.len() > 1 { found } else { Vec::new() }
                         }
-                        events.extend(read);
+                    };
+                    if !matched.is_empty() {
+                        // Taken in the order they were replayed in; the rest stay, in theirs.
+                        let mut slots: Vec<Option<Steer>> = std::mem::take(&mut live.steers).into_iter().map(Some).collect();
+                        let taken: Vec<Steer> = matched.iter().filter_map(|&at| slots.get_mut(at).and_then(Option::take)).collect();
+                        live.steers = slots.into_iter().flatten().collect();
+                        for steer in taken {
+                            let read = steer.read();
+                            for event in &read {
+                                if let HarnessEvent::UserMessage { letter_id: Some(id), .. } = event {
+                                    let _ = mailbox::delivered(&self.store, std::slice::from_ref(id));
+                                }
+                            }
+                            events.extend(read);
+                        }
                     } else {
                         // Not a steer's: the message the turn was started
                         // with, read.
@@ -4791,11 +4854,11 @@ impl TurnHost {
     }
 
     pub(crate) fn test_install_cursor(&self, id: &str) {
-        self.lock().insert(id.to_string(), Live::Cursor(Box::new(CursorLive::new(None, Autonomy::Ask))));
+        self.lock().insert(id.to_string(), Live::Cursor(Box::new(CursorLive::new(None))));
     }
 
     pub(crate) fn test_install_grok(&self, id: &str) {
-        self.lock().insert(id.to_string(), Live::Grok(Box::new(GrokLive::new(None, Autonomy::Ask))));
+        self.lock().insert(id.to_string(), Live::Grok(Box::new(GrokLive::new(None, Autonomy::Auto))));
     }
 }
 
@@ -5915,7 +5978,7 @@ mod plan_tests {
             model: Some("sonnet".into()),
             effort: Some("medium".into()),
             service_tier: None,
-            autonomy: Autonomy::Ask,
+            autonomy: Autonomy::Auto,
             cwd: "/w".into(),
             off: Vec::new(),
             connectors: Vec::new(),
@@ -5946,19 +6009,15 @@ mod plan_tests {
     }
 
     #[test]
-    fn a_model_an_effort_and_a_mode_change_in_place_in_that_order() {
+    fn a_model_and_an_effort_change_in_place_in_that_order() {
         let plan = plan(
             |new| {
                 new.model = Some("opus".into());
                 new.effort = Some("max".into());
-                new.autonomy = Autonomy::Auto;
             },
             true,
         );
-        assert_eq!(
-            plan,
-            Plan::Changes(vec![Change::Model("opus".into()), Change::Effort("max".into()), Change::Permission(Autonomy::Auto),])
-        );
+        assert_eq!(plan, Plan::Changes(vec![Change::Model("opus".into()), Change::Effort("max".into())]));
         let Plan::Changes(changes) = plan else { unreachable!() };
         let requests: Vec<Value> = changes.iter().filter_map(Change::request).collect();
         assert_eq!(
@@ -5966,7 +6025,6 @@ mod plan_tests {
             [
                 json!({ "subtype": "set_model", "model": "opus" }),
                 json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "max" } }),
-                json!({ "subtype": "set_permission_mode", "mode": "auto" }),
             ]
         );
     }
@@ -6035,7 +6093,6 @@ mod plan_tests {
         let mut applied = launch();
         Change::Model("opus".into()).record(&mut applied);
         Change::Effort("high".into()).record(&mut applied);
-        Change::Permission(Autonomy::Edits).record(&mut applied);
         Change::Tier { tier: Some("fast".into()), fast: Some(true) }.record(&mut applied);
         assert_eq!(
             applied,
@@ -6043,7 +6100,7 @@ mod plan_tests {
                 model: Some("opus".into()),
                 effort: Some("high".into()),
                 service_tier: Some("fast".into()),
-                autonomy: Autonomy::Edits,
+                autonomy: Autonomy::Auto,
                 cwd: "/w".into(),
                 off: Vec::new(),
                 connectors: Vec::new(),

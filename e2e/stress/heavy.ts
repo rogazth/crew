@@ -113,7 +113,7 @@ export async function seedHeavy({ scale = 1, files }: HeavyOptions = {}): Promis
         provider: "claude",
         model: "",
         description: kind === "bot" ? `Keeps ${workspace.name} tidy.` : "",
-        autonomy: "ask",
+        autonomy: "auto",
         worktree: null,
       });
     const bots: Session[] = [];

@@ -148,14 +148,15 @@ export function isWaiting(block: Block): boolean {
 }
 
 /**
- * Letters waiting in a session's box, as the queued blocks the transcript
- * groups at its foot. One a turn already carries (`letterId` in the
- * transcript) is not waiting any more.
+ * The person's own letters waiting in a session's box, as the queued blocks
+ * the transcript groups at its foot. One a turn already carries (`letterId`
+ * in the transcript) is not waiting any more. Letters from agents are not
+ * drawn until the turn reads them: waiting, they tell the person nothing.
  */
 export function queuedLetters(letters: readonly ThreadLetter[], blocks: readonly Block[]): Block[] {
   const shown = new Set(blocks.map(letterIdOf).filter((id): id is string => id !== undefined));
   return letters
-    .filter((letter) => !shown.has(letter.id))
+    .filter((letter) => letter.from.kind === "user" && !shown.has(letter.id))
     .map((letter) => ({
       id: `${letter.queue === "steering" ? STEERING : WAITING}${letter.id}`,
       role: "user",
@@ -164,8 +165,6 @@ export function queuedLetters(letters: readonly ThreadLetter[], blocks: readonly
       streaming: true,
       letterId: letter.id,
       ...(letter.files?.length ? { files: letter.files.map((path) => attachedFrom(path)) } : {}),
-      // The person's own letter is their bubble; anyone else's is a letter from them.
-      ...(letter.from.kind === "user" ? {} : { fromBot: letter.from }),
     }));
 }
 
@@ -217,6 +216,23 @@ export function childrenOf(sessions: readonly Session[]): Map<string, Session[]>
     const parent = session.parentId!;
     out.set(parent, [...(out.get(parent) ?? []), session]);
   }
+  return out;
+}
+
+/** Every subagent under `rootId`, however deep, each before the ones it started. */
+export function descendantsOf(sessions: readonly Session[], rootId: string): Session[] {
+  const children = childrenOf(sessions);
+  const out: Session[] = [];
+  const seen = new Set<string>([rootId]);
+  const walk = (id: string) => {
+    for (const child of children.get(id) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      out.push(child);
+      walk(child.id);
+    }
+  };
+  walk(rootId);
   return out;
 }
 

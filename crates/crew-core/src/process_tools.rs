@@ -41,7 +41,7 @@ fn worktree_arg() -> Value {
 }
 
 fn run_env_arg() -> Value {
-    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "Over the command's own env, for this run only, e.g. {\"PORT\": \"3001\"} so two worktrees do not share a port; a command that reads $PORT picks it up. With autonomy ask, only names the command's env already has." })
+    json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "Over the command's own env, for this run only, e.g. {\"PORT\": \"3001\"} so two worktrees do not share a port; a command that reads $PORT picks it up. With auto autonomy, only names the command's env already has." })
 }
 
 /// The same rule wherever an agent may be deciding how to run something.
@@ -142,7 +142,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "delete_process",
-            description: "Delete a process from the workspace: stop it in every worktree it runs in, and remove its definition and all its logs. With autonomy ask you can only delete the processes you created.",
+            description: "Delete a process from the workspace: stop it in every worktree it runs in, and remove its definition and all its logs. With auto autonomy you can only delete the processes you created.",
             schema: json!({
                 "type": "object",
                 "properties": { "process": process_arg(), "worktree": worktree_arg() },
@@ -192,7 +192,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "send_input",
-            description: "Type into a running process's terminal, in your worktree or the one you name, as if at its keyboard: an interactive key (vite's r to restart, q to quit) or an answer to a prompt. Sent exactly as given, so add \\r to press Enter. Needs full autonomy: with autonomy ask it is refused, since whatever the process reads it may run.",
+            description: "Type into a running process's terminal, in your worktree or the one you name, as if at its keyboard: an interactive key (vite's r to restart, q to quit) or an answer to a prompt. Sent exactly as given, so add \\r to press Enter. Needs full autonomy: with auto autonomy it is refused, since whatever the process reads it may run.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -270,7 +270,7 @@ impl ToolFamily for ProcessTools {
                     let row = host.get(workspace, &target)?;
                     if row.created_by.as_deref() != caller.session_id() {
                         return Err(format!(
-                            "\"{target}\" was not created by you; with autonomy ask you can only delete your own processes. Ask the user to delete it."
+                            "\"{target}\" was not created by you; with auto autonomy you can only delete your own processes. Ask the user to delete it."
                         ));
                     }
                 }
@@ -336,7 +336,7 @@ impl ToolFamily for ProcessTools {
                 // running a command no one reviewed, which ask does not allow.
                 if !caller.full_autonomy() {
                     return Err(format!(
-                        "With autonomy ask you cannot type into \"{target}\": what it reads, it runs. Ask the user to type it in Crew, or to give you full autonomy."
+                        "With auto autonomy you cannot type into \"{target}\": what it reads, it runs. Ask the user to type it in Crew, or to give you full autonomy."
                     ));
                 }
                 let text = string(args, "text")?.filter(|text| !text.is_empty()).ok_or("text is required")?;
@@ -358,7 +358,7 @@ impl ProcessTools {
     fn save(&self, caller: &Caller, workspace: &str, args: &Value) -> Result<Process, String> {
         let refuse = |what: String| {
             Err(format!(
-                "With autonomy {} you cannot {what}: it would run as the user's with no one reviewing it. Ask the user to do it in Crew's Services, or to give you full autonomy.",
+                "With {} autonomy you cannot {what}: it would run as the user's with no one reviewing it. Ask the user to do it in Crew's Services, or to give you full autonomy.",
                 caller.autonomy()
             ))
         };
@@ -464,7 +464,7 @@ impl ProcessTools {
             return Ok(());
         }
         Err(format!(
-            "With autonomy {} you can only set the env names \"{process}\" already has ({}); {} is not one. Ask the user to add it to the service in Crew, or to give you full autonomy.",
+            "With {} autonomy you can only set the env names \"{process}\" already has ({}); {} is not one. Ask the user to add it to the service in Crew, or to give you full autonomy.",
             caller.autonomy(),
             if declared.is_empty() { "none".to_string() } else { declared.keys().cloned().collect::<Vec<_>>().join(", ") },
             unknown.join(", ")
@@ -773,7 +773,7 @@ mod tests {
         // An ask agent may read a running REPL but not type into it: what it
         // reads, it runs.
         let refused = f.call(&careful, "send_input", json!({ "process": "repl", "text": "evil\r" })).unwrap_err();
-        assert!(refused.contains("autonomy ask"), "{refused}");
+        assert!(refused.contains("auto autonomy"), "{refused}");
         f.call(&trusted, "send_input", json!({ "process": "repl", "text": "go" })).unwrap();
         f.call(&user, "send_input", json!({ "process": "repl", "text": "\r" })).unwrap();
         let second = f
@@ -916,7 +916,7 @@ mod tests {
                 json!({ "action": "start", "process": "web", "env": { "NODE_OPTIONS": "--require x" } }),
             )
             .unwrap_err();
-        assert!(refused.contains("autonomy ask") && refused.contains("NODE_OPTIONS"), "{refused}");
+        assert!(refused.contains("auto autonomy") && refused.contains("NODE_OPTIONS"), "{refused}");
         let started = f
             .call(&careful, "control_process", json!({ "action": "start", "process": "web", "env": { "PORT": "3001" } }))
             .unwrap();

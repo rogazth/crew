@@ -1474,12 +1474,12 @@ mod tests {
             session.model,
             session.effort,
             session.service_tier,
-            "ask".into(),
+            "auto".into(),
         )
         .expect("options");
         k.say("two");
         assert_eq!(k.launches().len(), 2, "{:?}", k.log());
-        assert!(k.launches()[1].windows(2).any(|pair| pair == ["--permission-mode", "default"]), "{:?}", k.launches());
+        assert!(k.launches()[1].windows(2).any(|pair| pair == ["--permission-mode", "auto"]), "{:?}", k.launches());
         assert_eq!((k.count("session/new"), k.count("session/load")), (1, 1));
         let blocks = k.host.transcripts().since(&k.session, 0).0;
         assert!(blocks.iter().any(|block| block.text.contains("report: two")), "the load's replay was shown: {blocks:?}");
@@ -1510,32 +1510,12 @@ mod tests {
     }
 
     #[test]
-    fn full_access_allows_a_shell_once_and_edits_allow_the_session() {
+    fn full_access_allows_a_shell_once() {
         let k = Kept::child();
         k.say("ASK");
         let answer = k.log().into_iter().find(|line| line.get("answer").is_some()).expect("answer");
         assert_eq!(answer["result"]["outcome"]["optionId"], "allow-once");
         assert!(k.host.transcripts().since(&k.session, 0).0.iter().all(|block| block.approval.is_none()));
-        let session = crate::session::get(k.host.test_store(), k.session.clone()).expect("row").expect("session");
-        crate::session::set_options(
-            k.host.test_store(),
-            k.session.clone(),
-            session.model,
-            session.effort,
-            session.service_tier,
-            "edits".into(),
-        )
-        .expect("edits");
-        k.say("EDIT");
-        let edits = k
-            .log()
-            .into_iter()
-            .filter(|line| line.get("answer").is_some())
-            .map(|line| line["result"]["outcome"]["optionId"].as_str().unwrap_or("").to_string())
-            .collect::<Vec<_>>();
-        assert!(edits.iter().any(|id| id == "allow-edits-session"), "{edits:?}");
-        assert!(!edits.iter().any(|id| id == "always-allow"), "{edits:?}");
-        assert!(k.launches()[1].windows(2).any(|pair| pair == ["--permission-mode", "default"]), "{:?}", k.launches());
     }
 
     #[test]
@@ -1600,7 +1580,7 @@ mod tests {
 
     #[test]
     fn a_space_before_a_number_and_a_blank_line_stay_in_the_reply() {
-        let mut live = super::GrokLive::new(None, crate::providers::Autonomy::Ask);
+        let mut live = super::GrokLive::new(None, crate::providers::Autonomy::Auto);
         let mut events = Vec::new();
         for text in ["## La puerta", "\n\n", "Crear, cambiar o borrar", " a las", " ", "9"] {
             let update = json!({
@@ -1633,7 +1613,7 @@ mod tests {
 
         let mut decoder = crate::session_history::grok::GrokDecoder::default();
         let mut history = Vec::new();
-        let mut live_state = super::GrokLive::new(None, crate::providers::Autonomy::Ask);
+        let mut live_state = super::GrokLive::new(None, crate::providers::Autonomy::Auto);
         let mut live = Vec::new();
         for line in lines {
             for decoded in decoder.decode(line) {

@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { BrainIcon, CheckIcon, ChevronDownIcon, GaugeIcon, LockIcon, LockOpenIcon, PencilIcon, SparklesIcon, ZapIcon, type LucideIcon as Icon } from "lucide-react";
+import { BrainIcon, CheckIcon, ChevronDownIcon, GaugeIcon, LockOpenIcon, SparklesIcon, ZapIcon, type LucideIcon as Icon } from "lucide-react";
 import { PANEL, ROW } from "./kit";
 import { ModelPicker, ROW_TRIGGER, type Opener, type RowLabel } from "./ModelPicker";
 import { pickerKeyDown } from "./promptKeys";
@@ -9,7 +9,7 @@ import { claudeFastShown, claudeFastTitle, useClaudeFastMode } from "../lib/fast
 import {
   ACCESSES,
   EFFORT_LABELS,
-  accessesOf,
+  autoNoteOf,
   effortsOf,
   fastChoice,
   findModel,
@@ -24,7 +24,7 @@ import {
   type ProviderId,
 } from "../lib/providers";
 
-const ACCESS_ICONS: Record<Access, Icon> = { ask: LockIcon, edits: PencilIcon, auto: SparklesIcon, full: LockOpenIcon };
+const ACCESS_ICONS: Record<Access, Icon> = { auto: SparklesIcon, full: LockOpenIcon };
 
 const FIELD =
   "flex h-8 w-full items-center gap-2 rounded-lg bg-canvas px-2.5 text-text ring ring-border outline-none transition-[box-shadow] hover:ring-border-strong focus-visible:ring-[1.5px] focus-visible:ring-focus/50 data-popup-open:ring-[1.5px] data-popup-open:ring-focus/50";
@@ -236,13 +236,15 @@ export function AccessPicker({
   const [open, setOpen] = useState(false);
   useImperativeHandle(ref, () => ({ open: () => setOpen(true) }));
   const chip = trigger === "chip" && !row;
-  const offered = accessesOf(provider);
+  // What Auto is here, where the CLI has no auto mode and Crew stands in for one.
+  const note = autoNoteOf(provider);
+  const describe = (access: (typeof ACCESSES)[number]) => (access.id === "auto" && note ? note : access.description);
   const current = ACCESSES.find((a) => a.id === value) ?? ACCESSES[0]!;
   const Glyph = ACCESS_ICONS[current.id];
   return (
     <Menu.Root modal={false} open={open} onOpenChange={setOpen}>
       {row ? (
-        <Menu.Trigger aria-label="Access" title={current.description} className={ROW_TRIGGER}>
+        <Menu.Trigger aria-label="Access" title={describe(current)} className={ROW_TRIGGER}>
           <span className="grid size-5 shrink-0 place-items-center text-icon">{row.icon}</span>
           <span className="min-w-0 flex-1 font-medium">{row.label}</span>
           <span data-row-value className="flex min-w-0 items-center gap-1.5 text-text-muted transition-colors group-hover:text-text">
@@ -251,7 +253,7 @@ export function AccessPicker({
           </span>
         </Menu.Trigger>
       ) : chip ? (
-        <Menu.Trigger aria-label="Access" title={current.description} className={CHIP}>
+        <Menu.Trigger aria-label="Access" title={describe(current)} className={CHIP}>
           <Glyph className="size-3.5 shrink-0 text-icon" />
           <span className="truncate">{current.label}</span>
         </Menu.Trigger>
@@ -267,14 +269,14 @@ export function AccessPicker({
           <Menu.Popup className={`${PANEL} w-76`} onKeyDown={(event) => pickerKeyDown(event, null, () => setOpen(false))}>
             <div className="px-2 pt-1 pb-1.5 text-[11px] text-text-muted">Access</div>
             <Menu.RadioGroup value={value} onValueChange={(next) => onChange(next as Access)}>
-              {ACCESSES.filter((a) => offered.includes(a.id)).map((access) => {
+              {ACCESSES.map((access) => {
                 const Row = ACCESS_ICONS[access.id];
                 return (
                   <Menu.RadioItem key={access.id} value={access.id} closeOnClick className={`${ROW} h-auto items-start py-1.5`}>
                     <Row className="mt-0.5 size-4 shrink-0 text-icon" />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span>{access.label}</span>
-                      <span className="text-[12px] leading-snug whitespace-normal text-text-muted">{access.description}</span>
+                      <span className="text-[12px] leading-snug whitespace-normal text-text-muted">{describe(access)}</span>
                     </span>
                     <Menu.RadioItemIndicator className="mt-0.5">
                       <CheckIcon className="size-4 shrink-0" />

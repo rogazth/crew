@@ -106,9 +106,8 @@ pub const CREW_TOOLS_RULE: &str = "mcp__crew__*";
 /// `--dangerously-skip-permissions`, which only a launch can set.
 pub fn permission_mode(autonomy: &Autonomy) -> &'static str {
     match autonomy {
-        Autonomy::Edits => "acceptEdits",
         Autonomy::Auto => "auto",
-        _ => "default",
+        Autonomy::Full => "default",
     }
 }
 
@@ -206,6 +205,23 @@ pub fn replayed_text(rec: &Map<String, Value>) -> Option<String> {
     };
     let text = text.trim().to_string();
     (!text.is_empty()).then_some(text)
+}
+
+/// The text blocks of a replayed user message, each trimmed: Claude replays
+/// messages written close together as one, a block each.
+pub fn replayed_parts(rec: &Map<String, Value>) -> Vec<String> {
+    let Some(Value::Array(parts)) = rec.get("message").and_then(as_record).and_then(|message| message.get("content")) else {
+        return Vec::new();
+    };
+    parts
+        .iter()
+        .filter_map(|part| {
+            let part = as_record(part)?;
+            (string_field(Some(part), "type").as_deref() == Some("text"))
+                .then(|| part.get("text").and_then(Value::as_str).unwrap_or_default().trim().to_string())
+        })
+        .filter(|text| !text.is_empty())
+        .collect()
 }
 
 /// Claude takes its system prompt on argv and the turn on stdin, so the tail of
@@ -1487,7 +1503,7 @@ mod tests {
             replay_user_messages: false,
             asks_questions: false,
             system_prompt: None,
-            autonomy: Autonomy::Ask,
+            autonomy: Autonomy::Auto,
             mcp_config: None,
             user_settings: false,
             fast: false,
@@ -1509,7 +1525,7 @@ mod tests {
             replay_user_messages: false,
             asks_questions: false,
             system_prompt: None,
-            autonomy: Autonomy::Ask,
+            autonomy: Autonomy::Auto,
             mcp_config: Some(claude_mcp_config("/app/crewd", &["--mcp".into()], &[])),
             user_settings: false,
             fast: false,
@@ -1540,7 +1556,7 @@ mod tests {
             replay_user_messages: false,
             asks_questions: false,
             system_prompt: None,
-            autonomy: Autonomy::Ask,
+            autonomy: Autonomy::Auto,
             mcp_config: Some(claude_mcp_config("/app/crewd", &["--mcp".into()], &connectors)),
             user_settings: false,
             fast: false,
@@ -1590,7 +1606,7 @@ mod tests {
                 replay_user_messages: false,
                 asks_questions: false,
                 system_prompt: None,
-                autonomy: Autonomy::Ask,
+                autonomy: Autonomy::Auto,
                 mcp_config: None,
                 user_settings,
                 fast: false,
@@ -1622,7 +1638,7 @@ mod tests {
                 replay_user_messages: false,
                 asks_questions: false,
                 system_prompt: None,
-                autonomy: Autonomy::Ask,
+                autonomy: Autonomy::Auto,
                 mcp_config: None,
                 user_settings: true,
                 fast,

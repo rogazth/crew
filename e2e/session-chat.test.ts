@@ -17,7 +17,7 @@ before(async () => {
   // Only the fake claude is installed, but the default must not depend on it.
   await crew.request("settings_set", {
     key: "providers:default", scope: "global",
-    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "ask" }),
+    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "auto" }),
   });
   await crew.reload();
 });
@@ -177,7 +177,7 @@ test("a message sent from further up the transcript takes it back to its foot", 
   assert.ok((await gap()) <= 16, "the reply landed under the reader");
 });
 
-test("the access and effort chips reach the running CLI as control requests, with no restart", async () => {
+test("the effort chip reaches the running CLI as a control request, with no restart", async () => {
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
   const session = await newChat(workspace.id);
@@ -186,19 +186,12 @@ test("the access and effort chips reach the running CLI as control requests, wit
   const before = await controls();
   assert.equal(before.some((line) => line.startsWith("set_permission_mode")), false);
 
-  // The Access chip moves the access, and the next turn tells the CLI. (⇧Tab steps the effort.)
-  await crew.window.getByRole("button", { name: "Access" }).click();
-  await crew.window.getByRole("menuitemradio", { name: /^Accept edits/ }).click();
-  await crew.window.getByRole("button", { name: "Access" }).getByText("Accept edits").waitFor();
-  await waitFor(async () => (await crew.request<Session>("session_get", { id: session.id })).autonomy === "edits", {
-    message: "the row keeps the access",
-  });
+  // The Effort chip moves the effort, and the next turn tells the CLI.
   await crew.window.getByRole("button", { name: "Effort" }).click();
   await crew.window.getByRole("menuitemradio", { name: "Low", exact: true }).click();
   await send("editing now");
   await said("Reply 2: editing now").waitFor();
   const told = await controls();
-  assert.ok(told.includes("set_permission_mode acceptEdits"), told.join("\n"));
   assert.ok(told.includes('apply_flag_settings {"effortLevel":"low"}'), told.join("\n"));
   assert.equal((await launchesOf(session)).length, 1, "the new settings restarted the CLI");
 });
@@ -257,7 +250,7 @@ test("a / in the chat lists the CLI's commands and skills with Crew's actions, a
   // Crew's own actions open the chips' menus and leave nothing in the draft.
   for (const [name, opened] of [
     ["effort", crew.window.getByRole("menuitemradio", { name: "Low", exact: true })],
-    ["access", crew.window.getByRole("menuitemradio", { name: "Accept edits" })],
+    ["access", crew.window.getByRole("menuitemradio", { name: /^Full access/ })],
     ["model", crew.window.getByPlaceholder("Search models")],
   ] as const) {
     await field.fill(`/${name}`);

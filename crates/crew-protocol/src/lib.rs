@@ -959,6 +959,20 @@ pub struct SessionLastEvent {
     /// Its position: the session's `cursor` when it is the last one.
     #[ts(type = "number")]
     pub cursor: i64,
+    /// For a question or an approval, whoever was asked: the user, or the
+    /// parent (one with full autonomy, for an approval). Absent from a daemon
+    /// that predates it, which asked the parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "\"user\" | \"parent\"")]
+    pub asks_of: Option<String>,
+    /// For an approval: the id its card answers with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub request_id: Option<i64>,
+    /// For an approval: what it wants to do, in a line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]

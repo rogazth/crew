@@ -12,7 +12,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Session } from "../src/lib/types.ts";
-import { installFakeOpencode, launchCrew, newSession, sessions, waitFor, type Crew, composerOf, turnOver } from "./harness.ts";
+import { holdsFor, installFakeOpencode, launchCrew, newSession, sessions, waitFor, type Crew, composerOf, turnOver } from "./harness.ts";
 
 const run = promisify(execFile);
 const CREW = path.join(fileURLToPath(new URL("..", import.meta.url)), "target/debug/crew");
@@ -26,7 +26,7 @@ before(async () => {
   assert.ok(workspace);
   await crew.request("settings_set", {
     key: "providers:default", scope: "global",
-    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "ask" }),
+    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "auto" }),
   });
   await crew.reload();
   await installFakeOpencode(crew);
@@ -182,74 +182,62 @@ async function askingChild(name: string, prompt: string) {
   });
 }
 
-test("a child's question waits as a beat in the parent's chat and is answered in the child's thread", async () => {
+test("a child's question goes to its parent, not to the person: the clip counts it as working, and it can still be answered in its thread", async () => {
+  // The prompt keeps its place whatever the clip over it says, or whether it says anything.
+  const prompt = crew.window.locator("form[data-composer]:visible").first();
+  const top = async () => (await prompt.boundingBox())?.y;
+  const before = await top();
   const child = await askingChild("refunds-api", "Check the refund limits ASKQUESTION");
-  const letter = crew.window.locator("[data-beat]").filter({ hasText: /refunds-api.*asked/ }).last();
-  await letter.waitFor({ timeout: 30_000 });
-  await waitFor(async () => /waiting for an answer/.test(flat(await letter.innerText())), { message: "the beat says it waits" });
-  assert.doesNotMatch(flat(await letter.innerText()), /Partial refunds over 90 days/, "no preview of the question");
-  assert.equal((await crew.request<Session>("session_get", { id: child.id })).status, "needs-input");
-  await letter.scrollIntoViewIfNeeded();
-  await shoot("answer-from-parent");
+  await waitFor(async () => (await crew.request<Session>("session_get", { id: child.id })).status === "needs-input", {
+    timeout: 30_000,
+    message: "the child stops to ask",
+  });
+  const asked = await crew.request<Session>("session_get", { id: child.id });
+  assert.equal(asked.lastEvent?.asksOf, "parent", "a question is its parent's, whatever its autonomy");
+  const clip = crew.window.locator("[data-agent-clip]");
+  await clip.waitFor({ timeout: 30_000 });
+  assert.equal(await top(), before, "the prompt did not move when the clip came");
+  await holdsFor(1500, async () => (await crew.window.locator("[data-notice]").count()) === 0 || "the clip asks the person", "the clip asked the person");
+  assert.equal(await crew.window.locator("[data-beat]").filter({ hasText: /refunds-api.*asked/ }).count(), 0, "no beat for the question");
+  assert.equal(await crew.window.getByText("Keep the 90-day limit", { exact: true }).count(), 0, "no card in the parent's chat");
+  await shoot("question-to-parent");
 
-  // Over the prompt, only now that it wants something; waved away, it stays gone until the next time.
-  const notice = crew.window.locator("[data-notice]");
-  await notice.waitFor();
-  assert.match(flat(await notice.innerText()), /refunds-api.*Answer/);
-  await notice.getByRole("button", { name: "Dismiss" }).click();
-  await notice.waitFor({ state: "detached" });
-  assert.match(flat(await letter.innerText()), /waiting for an answer/, "the beat still says so");
-
-  await letter.getByRole("button").click();
+  // The person may still answer it, in the subagent's thread: the clip opens the list, the list the agent.
+  await clip.locator("[data-agents-working]").click();
+  await crew.window.locator(`[data-entry="session:${child.id}"]`).first().click();
   const thread = crew.window.locator("[data-agent-view]");
   await thread.waitFor();
   await thread.getByText("Keep the 90-day limit", { exact: true }).click();
   await thread.getByRole("button", { name: /^Send/ }).click();
   await crew.window.getByText(/Done: Check the refund limits ASKQUESTION \[answers: .*keep/).first().waitFor({ timeout: 30_000 });
-  await waitFor(async () => (await crew.request<Session>("session_get", { id: child.id })).status !== "needs-input", { message: "the child's turn goes on" });
-  await shoot("answer-from-parent-answered");
   await crew.window.keyboard.press("Escape");
   await thread.waitFor({ state: "detached" });
-  await waitFor(async () => !/waiting for an answer/.test(flat(await letter.innerText())), { message: "the beat stops waiting" });
   await idle();
 });
 
-test("a child's approval waits as a beat in the parent's chat and is decided in the child's thread", async () => {
-  // Only a parent that runs with full autonomy gets the approval as a letter.
-  const now = await crew.request<Session>("session_get", { id: chat.id });
-  await crew.request("session_update", {
-    id: chat.id,
-    name: now.name,
-    provider: now.provider,
-    model: now.model ?? "",
-    description: now.description ?? "",
-    notifications: now.notifications,
-    autonomy: "full",
-  });
-  await idle();
+test("a child's approval its parent cannot decide goes to the person: the clip opens to Deny and Allow, and Allow there runs it", async () => {
   const child = await askingChild("billing-ui", "Run the billing fixtures ASKAPPROVAL");
-  const letter = crew.window.locator("[data-beat]").filter({ hasText: /billing-ui.*asked/ }).last();
-  await letter.waitFor({ timeout: 30_000 });
-  await waitFor(async () => /waiting for an answer/.test(flat(await letter.innerText())), { message: "the beat says it waits" });
-  assert.equal((await crew.request<Session>("session_get", { id: child.id })).status, "needs-input");
-  await letter.scrollIntoViewIfNeeded();
-  await shoot("answer-from-parent-approval");
+  const clip = crew.window.locator("[data-notice]");
+  await clip.waitFor({ timeout: 30_000 });
+  assert.match(flat(await clip.innerText()), /1 agent needs you/);
+  assert.equal(await clip.getByRole("button", { name: "Dismiss" }).count(), 0, "nothing to wave it away with");
+  const asked = await crew.request<Session>("session_get", { id: child.id });
+  assert.equal(asked.status, "needs-input");
+  assert.equal(asked.lastEvent?.asksOf, "user", "the parent runs on auto: the approval is the person's");
+  const rows = clip.locator("[data-clip-row]");
+  assert.equal(await clip.getAttribute("data-expanded"), null, "closed until the line is clicked");
+  await shoot("approval-clip-closed");
 
-  // The notice opens the agent that wants something, and goes while it is open.
-  const notice = crew.window.locator("[data-notice]");
-  await notice.waitFor();
-  assert.match(flat(await notice.innerText()), /billing-ui.*Review/);
-  await notice.locator("[data-agent-notice]").click();
-  const thread = crew.window.locator("[data-agent-view]");
-  await thread.waitFor();
-  await notice.waitFor({ state: "detached" });
-  const allow = thread.getByRole("button", { name: /^Allow/ }).first();
-  await allow.waitFor();
-  await allow.click();
+  await clip.locator("[data-agent-notice]").click();
+  assert.equal(await clip.getAttribute("data-expanded"), "", "the line opens it");
+  const row = rows.filter({ hasText: "billing-ui" });
+  await row.getByRole("button", { name: "Allow", exact: true }).waitFor();
+  // Past the spring that opens it, for the picture.
+  if (process.env.E2E_SHOTS) await crew.window.waitForTimeout(700);
+  await shoot("approval-clip-open");
+  await row.getByRole("button", { name: "Allow", exact: true }).click();
   await crew.window.getByText(/Done: Run the billing fixtures ASKAPPROVAL \[decision: once\]/).first().waitFor({ timeout: 30_000 });
-  await shoot("answer-from-parent-approval-decided");
-  await crew.window.keyboard.press("Escape");
-  await thread.waitFor({ state: "detached" });
+  await clip.waitFor({ state: "detached" });
   await idle();
 });
 

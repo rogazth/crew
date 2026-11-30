@@ -1531,7 +1531,7 @@ mod tests {
         assert_eq!(after.description, "You keep the release notes.");
         // Untouched: they are the user's to change.
         assert_eq!(after.name, "Coder");
-        assert_eq!(after.autonomy, "ask");
+        assert_eq!(after.autonomy, "auto");
 
         let notes = transcripts.window(&coder.id, None, None).blocks;
         assert!(
@@ -1666,7 +1666,7 @@ mod tests {
         let transcripts = TranscriptHub::new(store.clone());
         let ws = workspace(&store);
         let coder = bot(&store, &ws, "Coder");
-        assert_eq!(coder.autonomy, "ask");
+        assert_eq!(coder.autonomy, "auto");
 
         let out = call(
             &store,
@@ -1681,7 +1681,7 @@ mod tests {
 
         let made =
             session::list(&store, ws.clone()).expect("list").into_iter().find(|row| row.name == "Runner").expect("the bot");
-        assert_eq!(made.autonomy, "ask", "autonomy was granted, not inherited");
+        assert_eq!(made.autonomy, "auto", "autonomy was granted, not inherited");
 
         // Both chats say it happened: the child's, and the one the user is in.
         let mine = transcripts.window(&coder.id, None, None).blocks;

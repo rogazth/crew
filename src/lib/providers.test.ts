@@ -9,6 +9,7 @@ import {
   groupListed,
   modelLabel,
   modelsOf,
+  parseAgentChoice,
   PROVIDERS,
   providerOf,
   searchModels,
@@ -16,6 +17,7 @@ import {
   setFast,
   setListedModels,
   splitVariant,
+  toAccess,
 } from "./providers";
 
 /** Lines from `cursor-agent models` (2026.10.01), labels as the daemon cleans them. */
@@ -237,7 +239,7 @@ describe("a provider whose CLI lists its models", () => {
       { id: "gpt-6-luna", label: "GPT-6 Luna", tiers: [{ id: "fast", label: "Fast" }] },
       { id: "gpt-5.5", label: "GPT-5.5", tiers: [] },
     ]);
-    const base = { provider: "codex" as const, effort: "high" as const, access: "ask" as const };
+    const base = { provider: "codex" as const, effort: "high" as const, access: "auto" as const };
     expect(fitChoice({ ...base, model: "gpt-6-luna", serviceTier: "fast" }).serviceTier).toBe("fast");
     expect(fitChoice({ ...base, model: "gpt-6-luna", serviceTier: "default" }).serviceTier).toBe("default");
     expect(fitChoice({ ...base, model: "gpt-5.5", serviceTier: "fast" }).serviceTier).toBe("");
@@ -297,23 +299,45 @@ describe("choiceForNewSession", () => {
       model: "grok-4.7",
       effort: "xhigh",
     });
-    expect(choiceForNewSession({ provider: "grok", model: "grok-4.5", effort: "xhigh", access: "ask" }, defaults)).toMatchObject({
+    expect(choiceForNewSession({ provider: "grok", model: "grok-4.5", effort: "xhigh", access: "auto" }, defaults)).toMatchObject({
       model: "grok-4.5",
       effort: "",
-      access: "ask",
+      access: "auto",
     });
     expect(providerOf("grok")?.remoteLogin).toBe("grok login --device-auth");
   });
 
   it("keeps a codex model that was picked", () => {
-    expect(choiceForNewSession({ provider: "codex", model: "gpt-5.5", effort: "low", access: "ask" }, defaults)).toMatchObject({
+    expect(choiceForNewSession({ provider: "codex", model: "gpt-5.5", effort: "low", access: "auto" }, defaults)).toMatchObject({
       model: "gpt-5.5",
       effort: "low",
-      access: "ask",
+      access: "auto",
     });
   });
 
   it("still names claude's own default", () => {
     expect(choiceForNewSession("claude", defaults)).toMatchObject({ provider: "claude", model: "claude-opus-5-5", effort: "high" });
+  });
+});
+
+describe("access", () => {
+  it("is auto or full: a level Crew no longer has, or a word it does not know, is auto, never full", () => {
+    expect(toAccess("full")).toBe("full");
+    for (const old of ["auto", "ask", "edits", "yolo", undefined]) expect(toAccess(old)).toBe("auto");
+  });
+
+  it("reads a saved choice made with ask as auto, and one with no access as the default", () => {
+    const saved = (access?: string) =>
+      parseAgentChoice(JSON.stringify({ provider: "claude", model: "claude-opus-5-5", effort: "high", ...(access ? { access } : {}) }));
+    expect(saved("ask")?.access).toBe("auto");
+    expect(saved("edits")?.access).toBe("auto");
+    expect(saved("full")?.access).toBe("full");
+    expect(saved()?.access).toBe("full");
+  });
+
+  it("keeps auto on every provider", () => {
+    for (const provider of PROVIDERS) {
+      expect(fitChoice({ provider: provider.id, model: "", effort: "", access: "auto" }).access).toBe("auto");
+    }
   });
 });

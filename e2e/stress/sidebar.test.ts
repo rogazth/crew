@@ -199,7 +199,7 @@ test("the sessions sidebar, timed", { timeout: 30 * 60_000 }, async (t: TestCont
         model: target.model,
         description: target.description ?? "",
         notifications: true,
-        autonomy: target.autonomy ?? "ask",
+        autonomy: target.autonomy ?? "auto",
       });
       renames.push(await collect(`${label} rename`));
     }

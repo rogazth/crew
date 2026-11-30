@@ -722,6 +722,9 @@ fn proto_session(row: &crew_core::session::Session) -> proto::Session {
             kind: event.kind.clone(),
             at: event.at,
             cursor: event.cursor,
+            asks_of: event.asks_of.clone(),
+            request_id: event.request_id,
+            title: event.title.clone(),
         }),
         paused: row.paused,
     }
@@ -859,6 +862,15 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         connectors: connectors.clone(),
     }));
 
+    // What a subagent asked before the restart it asks again as it carries on:
+    // the old letter would wake its parent for nothing.
+    if let Err(error) = crew_core::mailbox::dispose_asks(&config.store) {
+        tracing::warn!(error = %crew_core::trace::error_text(&error), "mailbox.asks_dispose_failed");
+    }
+    // Before any turn starts, so none starts on an autonomy Crew no longer has.
+    if let Err(error) = session::retire_ask_and_edits(&config.store) {
+        tracing::warn!(error = %crew_core::trace::error_text(&error), "settings.autonomy_migration_failed");
+    }
     // A letter left waiting for an idle bot is invisible until someone
     // messages it: only the end of a turn looks in a box.
     turns.deliver_waiting();
@@ -4733,7 +4745,7 @@ elif args[:2] == ["mcp", "enable"]:
             assert_eq!(rows[0]["created_by"], "the user", "{reply}");
         }
 
-        // The bot's autonomy is ask, and what it writes is the workspace's at once.
+        // The bot runs on auto: a new command no one reviewed is the user's to add, so it is refused.
         let reply = unix_call(
             &socket,
             &serde_json::json!({
@@ -4743,9 +4755,8 @@ elif args[:2] == ["mcp", "enable"]:
             }),
         );
         let text = reply["result"]["content"][0]["text"].as_str().unwrap_or("");
-        let saved: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-        assert_eq!(saved["name"], "api", "{reply}");
-        assert!(saved.get("pending_approval").is_none(), "{reply}");
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(text.starts_with("With auto autonomy you cannot create a process"), "{reply}");
         handle.shutdown();
     }
 

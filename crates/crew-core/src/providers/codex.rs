@@ -68,13 +68,12 @@ pub fn initialize_params() -> Value {
 
 /// The approval policy and sandbox an autonomy runs under, the way the TUI's
 /// flags set them: full is `--dangerously-bypass-approvals-and-sandbox`, auto
-/// is `--approve-for-me` (Codex's own reviewer answers), and the rest work in
-/// the workspace and ask Crew for anything past it.
+/// is `--approve-for-me`: it works in the workspace, and Codex's own reviewer
+/// answers for anything past it.
 pub fn access(autonomy: &Autonomy) -> (&'static str, &'static str, Option<&'static str>) {
     match autonomy {
         Autonomy::Full => ("never", "danger-full-access", None),
         Autonomy::Auto => ("on-request", "workspace-write", Some("auto_review")),
-        Autonomy::Edits | Autonomy::Ask => ("on-request", "workspace-write", None),
     }
 }
 
@@ -1149,10 +1148,10 @@ mod protocol_tests {
             input.writable_roots = vec!["/w/workspaces/w/bots/brisa".into()];
             thread_request(&input).1["config"]["sandbox_workspace_write.writable_roots"].clone()
         };
-        assert_eq!(roots(Autonomy::Ask), json!(["/w/workspaces/w/bots/brisa"]));
+        assert_eq!(roots(Autonomy::Auto), json!(["/w/workspaces/w/bots/brisa"]));
         assert_eq!(roots(Autonomy::Full), Value::Null);
         assert_eq!(
-            thread_request(&thread(None, Autonomy::Ask, false)).1["config"]["sandbox_workspace_write.writable_roots"],
+            thread_request(&thread(None, Autonomy::Auto, false)).1["config"]["sandbox_workspace_write.writable_roots"],
             Value::Null
         );
     }
@@ -1162,7 +1161,7 @@ mod protocol_tests {
     /// calls may run as long as a wait, and never ask (plan §7e.2, §7e.5).
     #[test]
     fn crews_server_rides_on_the_thread_with_its_env_timeout_and_approval() {
-        let (method, params) = thread_request(&thread(None, Autonomy::Ask, true));
+        let (method, params) = thread_request(&thread(None, Autonomy::Auto, true));
         assert_eq!(method, "thread/start");
         assert_eq!(
             params["config"]["mcp_servers"]["crew"],
@@ -1178,7 +1177,7 @@ mod protocol_tests {
         assert!(params["config"].get("service_tier").is_none(), "{params}");
         assert_eq!(params["config"]["features.default_mode_request_user_input"], true);
         assert_eq!((params["cwd"].clone(), params["model"].clone()), (json!("/repo"), json!("gpt-5.6-luna")));
-        let (_, bare) = thread_request(&thread(None, Autonomy::Ask, false));
+        let (_, bare) = thread_request(&thread(None, Autonomy::Auto, false));
         assert!(bare["config"].get("mcp_servers").is_none(), "{bare}");
     }
 
@@ -1187,9 +1186,9 @@ mod protocol_tests {
     /// With none bound, Crew's is the only one; without Crew's, there is none.
     #[test]
     fn a_bound_connector_rides_on_the_thread_beside_crews() {
-        let (_, params) = thread_request(&thread(None, Autonomy::Ask, true));
+        let (_, params) = thread_request(&thread(None, Autonomy::Auto, true));
         assert_eq!(params["config"]["mcp_servers"].as_object().map(Map::len), Some(1), "{params}");
-        let mut input = thread(Some("thr-1"), Autonomy::Ask, true);
+        let mut input = thread(Some("thr-1"), Autonomy::Auto, true);
         input.connectors = vec![McpServerSpec::connector("/bin/crewd", "notion_work")];
         let (method, params) = thread_request(&input);
         assert_eq!(method, "thread/resume");
@@ -1209,7 +1208,7 @@ mod protocol_tests {
 
     #[test]
     fn a_service_tier_rides_on_the_thread_config() {
-        let mut input = thread(None, Autonomy::Ask, false);
+        let mut input = thread(None, Autonomy::Auto, false);
         input.service_tier = Some("fast".into());
         let (_, params) = thread_request(&input);
         assert_eq!(params["config"]["service_tier"], "fast");
@@ -1234,8 +1233,6 @@ mod protocol_tests {
     fn autonomy_maps_to_the_policy_and_sandbox_the_tui_flags_set() {
         assert_eq!(access(&Autonomy::Full), ("never", "danger-full-access", None));
         assert_eq!(access(&Autonomy::Auto), ("on-request", "workspace-write", Some("auto_review")));
-        assert_eq!(access(&Autonomy::Edits), ("on-request", "workspace-write", None));
-        assert_eq!(access(&Autonomy::Ask), ("on-request", "workspace-write", None));
         let (_, params) = thread_request(&thread(None, Autonomy::Auto, false));
         assert_eq!(params["approvalsReviewer"], "auto_review");
     }

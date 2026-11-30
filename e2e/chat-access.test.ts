@@ -57,7 +57,7 @@ async function idle(crew: Crew, session: Session): Promise<void> {
 }
 
 /** Settings › Providers › Permissions: a tile, through its confirmation when it is Full access. */
-async function setAccess(crew: Crew, tile: "Ask permission" | "Full access"): Promise<void> {
+async function setAccess(crew: Crew, tile: "Auto" | "Full access"): Promise<void> {
   const page = crew.window;
   await pressChord(crew, `${MOD}+,`);
   await page.getByRole("button", { name: "Providers", exact: true }).click();
@@ -67,7 +67,7 @@ async function setAccess(crew: Crew, tile: "Ask permission" | "Full access"): Pr
     await confirm.getByRole("button", { name: "Give full access" }).click();
     await confirm.waitFor({ state: "detached" });
   }
-  const level = tile === "Full access" ? "full" : "ask";
+  const level = tile === "Full access" ? "full" : "auto";
   await waitFor(
     async () => (await crew.request<string | null>("settings_get", { key: "sessions:access" })) === level,
     { message: `crewd keeps ${level}` },
@@ -103,7 +103,7 @@ test("a session that asks raises a card for its CLI's tool call, its row reads N
   assert.ok(workspace);
   await crew.request("settings_set", {
     key: "providers:default", scope: "global",
-    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "ask" }),
+    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "auto" }),
   });
   await crew.reload();
 
@@ -114,9 +114,9 @@ test("a session that asks raises a card for its CLI's tool call, its row reads N
   await sendInChat(crew, "ask");
   await card(crew).waitFor();
   const { argv } = await launchNo(crew, session, 1);
-  assert.equal(after(argv, "--permission-mode"), "default", argv.join(" "));
+  assert.equal(after(argv, "--permission-mode"), "auto", argv.join(" "));
   assert.ok(!argv.includes(SKIP), argv.join(" "));
-  assert.deepEqual(await asks(crew), ["Bash default"]);
+  assert.deepEqual(await asks(crew), ["Bash auto"]);
   await waitFor(async () => (await storedStatus(crew, session.id)) === "needs-input", { message: "crewd holds the session as needing input" });
 
   // Out of sight it says so on its row, and keeps saying it: nothing answers for the user.
@@ -147,14 +147,14 @@ test("a session that asks raises a card for its CLI's tool call, its row reads N
   assert.equal((await launchesOf(crew, session)).length, 1, "answering a card launched the CLI again");
 });
 
-test("Full access in Settings relaunches the next turn's CLI without asking, in every session, and Ask permission asks again", async (t) => {
+test("Full access in Settings relaunches the next turn's CLI without asking, in every session, and Auto asks again", async (t) => {
   const crew = await launchCrew();
   t.after(() => crew.close());
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
   await crew.request("settings_set", {
     key: "providers:default", scope: "global",
-    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "ask" }),
+    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "auto" }),
   });
   await crew.reload();
 
@@ -187,28 +187,28 @@ test("Full access in Settings relaunches the next turn's CLI without asking, in 
   assert.ok((await launchNo(crew, fresh, 1)).argv.includes(SKIP), "a new session asks under Full access");
   await idle(crew, fresh);
 
-  // Ask permission: the session goes back to asking, on a CLI launched without the flag.
-  await setAccess(crew, "Ask permission");
+  // Auto: the session goes back to asking, on a CLI launched without the flag.
+  await setAccess(crew, "Auto");
   await sessionTab(crew, session).click();
   await composerOf(crew, session).waitFor();
   await sendInChat(crew, "ask");
   await card(crew).waitFor();
   const third = await launchNo(crew, session, 3);
   assert.ok(!third.argv.includes(SKIP), `the CLI still skips permissions: ${third.argv.join(" ")}`);
-  assert.equal(after(third.argv, "--permission-mode"), "default", third.argv.join(" "));
+  assert.equal(after(third.argv, "--permission-mode"), "auto", third.argv.join(" "));
   await card(crew).getByRole("button", { name: "Deny" }).click();
   await chatLine(crew, "Reply 1: ask denied").waitFor();
   await idle(crew, session);
 });
 
-test("Full access from the Access chip relaunches the CLI without asking, and Ask permission brings the questions back", async (t) => {
+test("Full access from the Access chip relaunches the CLI without asking, and Auto brings the questions back", async (t) => {
   const crew = await launchCrew();
   t.after(() => crew.close());
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
   await crew.request("settings_set", {
     key: "providers:default", scope: "global",
-    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "ask" }),
+    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "auto" }),
   });
   await crew.reload();
 
@@ -234,7 +234,7 @@ test("Full access from the Access chip relaunches the CLI without asking, and As
   assert.deepEqual(await asks(crew), []);
   await idle(crew, session);
 
-  await pickAccess("Ask permission", "ask");
+  await pickAccess("Auto", "auto");
   await sendInChat(crew, "ask");
   await card(crew).waitFor();
   const asking = await launchNo(crew, session, 3);

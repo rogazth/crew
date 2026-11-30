@@ -8,8 +8,8 @@ export type ProviderId = "claude" | "cursor" | "codex" | "opencode" | "grok";
 /** How hard the model thinks, least to most. `none` and `minimal` are only some cursor models'. */
 export type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-/** What a session may do without asking, least to most. */
-export type Access = "ask" | "edits" | "auto" | "full";
+/** What a session may do without asking, least to most. Crew's own levels: the daemon says each in the CLI's terms. */
+export type Access = "auto" | "full";
 
 export type Model = {
   id: string;
@@ -41,11 +41,8 @@ export type ProviderDef = {
   /** Short mark used in labels: "Claude Opus 5", not "Claude Code Opus 5". */
   label: string;
   binary: string;
-  /**
-   * The flags each access runs the CLI in, which is what says the CLI has the
-   * mode: one it has no flag for is left out, and is not offered for it.
-   */
-  access: Partial<Record<Access, string[]>>;
+  /** Said beside Auto where the CLI has no auto mode of its own and Crew stands in for one. */
+  autoNote?: string;
   /** The efforts its CLI takes. None: it has no such knob. */
   efforts: Effort[];
   models: Model[];
@@ -80,12 +77,6 @@ export const PROVIDERS: ProviderDef[] = [
     id: "claude",
     label: "Claude",
     binary: "claude",
-    access: {
-      ask: ["--permission-mode", "default"],
-      edits: ["--permission-mode", "acceptEdits"],
-      auto: ["--permission-mode", "auto"],
-      full: ["--dangerously-skip-permissions"],
-    },
     efforts: ["low", "medium", "high", "xhigh", "max"],
     // The CLI's `initialize` answer replaces this list, so a new model shows
     // up once the CLI is updated (`loadListedModels`).
@@ -113,7 +104,6 @@ export const PROVIDERS: ProviderDef[] = [
     id: "cursor",
     label: "Cursor",
     binary: "cursor-agent",
-    access: { ask: [], auto: ["--auto-review"], full: ["--force"] },
     // Its model ids carry their effort, `grok-4.7-high`: each model's
     // `variants`, read from `cursor-agent models` (`loadListedModels`).
     efforts: [],
@@ -145,7 +135,6 @@ export const PROVIDERS: ProviderDef[] = [
     id: "codex",
     label: "Codex",
     binary: "codex",
-    access: { ask: [], auto: ["--approve-for-me"], full: ["--dangerously-bypass-approvals-and-sandbox"] },
     efforts: ["minimal", "low", "medium", "high", "xhigh", "max"],
     listsModels: true,
     cliModel: true,
@@ -164,8 +153,8 @@ export const PROVIDERS: ProviderDef[] = [
     id: "opencode",
     label: "opencode",
     binary: "opencode",
+    autoNote: "opencode has no auto mode: edits go, commands ask.",
     /** opencode's own models, which answer without any login. */
-    access: { ask: [], full: ["--auto"] },
     efforts: [],
     // Its one positional is the project folder. `opencode models` replaces this
     // stand-in; the first row is the newest free model, opencode's own fallback.
@@ -190,14 +179,6 @@ export const PROVIDERS: ProviderDef[] = [
     id: "grok",
     label: "Grok",
     binary: "grok",
-    access: {
-      // Edits has no agent mode: the launch is ask, and the client approves edits.
-      // Full is `--always-approve` on `agent`, not the TUI's bypassPermissions.
-      ask: ["--permission-mode", "default"],
-      edits: ["--permission-mode", "default"],
-      auto: ["--permission-mode", "auto"],
-      full: ["--always-approve"],
-    },
     // Each model's efforts come from the CLI's listing (`loadListedModels`).
     efforts: [],
     listsModels: true,
@@ -224,8 +205,6 @@ export type AgentChoice = {
 export const DEFAULT_ACCESS: Access = "full";
 
 export const ACCESSES: { id: Access; label: string; description: string }[] = [
-  { id: "ask", label: "Ask permission", description: "Asks before every edit and command." },
-  { id: "edits", label: "Accept edits", description: "Edits files on its own, asks before commands." },
   { id: "auto", label: "Auto", description: "Runs routine actions, asks only for risky ones." },
   { id: "full", label: "Full access", description: "Edits and runs anything without asking." },
 ];
@@ -415,10 +394,18 @@ export function effortsOf(providerId: string, modelId: string): Effort[] {
   return model?.efforts ?? provider.efforts;
 }
 
-/** The accesses a provider's CLI can start in, least to most. */
-export function accessesOf(providerId: string): Access[] {
-  const provider = providerOf(providerId);
-  return ACCESSES.map((a) => a.id).filter((id) => provider?.access[id] !== undefined);
+/**
+ * An access as stored or sent: full stays full, and any other word is auto.
+ * `ask` and `edits`, which Crew no longer has, come from older settings and
+ * older machines, and must never read as more than auto.
+ */
+export function toAccess(value: unknown): Access {
+  return value === "full" ? "full" : "auto";
+}
+
+/** What Auto means on this provider, when it is not the CLI's own auto mode. */
+export function autoNoteOf(providerId: string): string | undefined {
+  return providerOf(providerId)?.autoNote;
 }
 
 export const accessLabel = (access: string): string => ACCESSES.find((a) => a.id === access)?.label ?? access;
@@ -426,7 +413,7 @@ export const accessLabel = (access: string): string => ACCESSES.find((a) => a.id
 /**
  * A choice carried to another provider or model keeps what still fits: no
  * model takes the provider's default, an effort it does not take goes to the
- * model's default, an access it has no mode for asks.
+ * model's default, and the access stays, since every CLI has both.
  */
 export function fitChoice(choice: AgentChoice): AgentChoice {
   let modelId = choice.model || defaultModelOf(choice.provider);
@@ -435,7 +422,7 @@ export function fitChoice(choice: AgentChoice): AgentChoice {
   if (choice.provider === "opencode" && listed.has("opencode") && choice.model && !findModel("opencode", choice.model)) {
     modelId = defaultModelOf("opencode");
   }
-  const access = accessesOf(choice.provider).includes(choice.access) ? choice.access : "ask";
+  const access = toAccess(choice.access);
   const found = findModel(choice.provider, modelId);
   const variants = found?.variants;
   let model = modelId;
@@ -519,7 +506,7 @@ export function parseAgentChoice(raw: string | null): AgentChoice | null {
       provider: provider as ProviderId,
       model: typeof model === "string" ? model : "",
       effort: typeof effort === "string" && effort in EFFORT_LABELS ? (effort as Effort) : "",
-      access: ACCESSES.some((a) => a.id === access) ? (access as Access) : DEFAULT_ACCESS,
+      access: typeof access === "string" ? toAccess(access) : DEFAULT_ACCESS,
       serviceTier: typeof serviceTier === "string" ? serviceTier : "",
     });
   } catch {

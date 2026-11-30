@@ -25,10 +25,9 @@ pub struct Session {
     pub provider_session_id: Option<String>,
     pub description: String,
     pub notifications: bool,
-    /// What the provider may do without asking: "ask" prompts for every tool,
-    /// "edits" lets it edit files, "auto" lets it run what its own reviewer
-    /// deems routine, "full" lets it run unattended. Crew's own tools treat
-    /// anything short of "full" as "ask".
+    /// What the provider may do without asking: "auto" lets it run what its
+    /// own reviewer deems routine and asks for the rest, "full" lets it run
+    /// unattended.
     pub autonomy: String,
     /// "idle" | "working" | "needs-input" | "error". Set by the runtime, never by the UI.
     pub status: String,
@@ -105,11 +104,21 @@ pub fn paused(store: &Store, session_id: &str) -> bool {
 
 /// A session's last event as a chip reads it (see [`LastEvent::kind`]).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct LastEvent {
     /// `report`, `stopped`, `question`, `approval`, `failed` or `exited`.
     pub kind: String,
     pub at: i64,
     pub cursor: i64,
+    /// For a question or an approval: `user` or `parent`, whoever was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_of: Option<String>,
+    /// For an approval: the id its card answers with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<i64>,
+    /// For an approval: what it wants to do, in a line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// What `session_events` holds at the session's cursor, as
@@ -122,6 +131,12 @@ struct EventRow {
     /// The request's own kind, for a session that needs input.
     #[serde(default)]
     asks: Option<String>,
+    #[serde(default)]
+    asks_of: Option<String>,
+    #[serde(default)]
+    request_id: Option<i64>,
+    #[serde(default)]
+    title: Option<String>,
     at: i64,
 }
 
@@ -137,7 +152,15 @@ impl LastEvent {
             ("exited", _, _) => "exited",
             _ => return None,
         };
-        Some(Self { kind: kind.into(), at: row.at, cursor })
+        let asking = row.kind == "needs-input";
+        Some(Self {
+            kind: kind.into(),
+            at: row.at,
+            cursor,
+            asks_of: row.asks_of.filter(|_| asking),
+            request_id: row.request_id.filter(|_| asking),
+            title: row.title.filter(|title| asking && !title.trim().is_empty()),
+        })
     }
 }
 
@@ -157,7 +180,12 @@ pub const SESSION_COLUMNS: &str = "s.id, s.workspace_id, s.kind, COALESCE(b.name
                                      WHERE p.id = s.parent_id),
                                    s.user_seen,
                                    (SELECT json_object('kind', e.kind, 'outcome', e.outcome,
-                                                       'asks', json_extract(e.request, '$.kind'), 'at', e.at)
+                                                       'asks', json_extract(e.request, '$.kind'),
+                                                       'asks_of', json_extract(e.request, '$.asks_of'),
+                                                       'request_id', json_extract(e.request, '$.request_id'),
+                                                       'title', COALESCE(json_extract(e.request, '$.title'),
+                                                                         json_extract(e.request, '$.tool')),
+                                                       'at', e.at)
                                       FROM session_events e WHERE e.session_id = s.id AND e.cursor = s.cursor),
                                    COALESCE((SELECT CAST(value AS INTEGER) FROM app_state
                                               WHERE key = 'auto_turns:' || s.id), 0)";
@@ -543,14 +571,12 @@ pub fn update(
 }
 
 /// The autonomies a session can have, least to most.
-pub const AUTONOMIES: [&str; 4] = ["ask", "edits", "auto", "full"];
+pub const AUTONOMIES: [&str; 2] = ["auto", "full"];
 
+/// Full stays full; anything else is auto. `ask` and `edits`, which Crew
+/// no longer has, come in from older rows and older machines: never more.
 fn autonomy_or_default(value: String) -> String {
-    if AUTONOMIES.contains(&value.as_str()) {
-        value
-    } else {
-        "ask".into()
-    }
+    if value.trim() == "full" { "full".into() } else { "auto".into() }
 }
 
 /// What the composer's chips change: the model, its effort, its service tier
@@ -928,32 +954,14 @@ pub const ACCESS_KEY: &str = "sessions:access";
 /// The old switch that overrode every session's access. `bypass_to_access` retires it.
 const BYPASS_KEY: &str = "sessions:bypass-permissions";
 
-/// `level` where this CLI has it, else ask. The same table as `access` in src/lib/providers.ts.
-fn fitted_access<'a>(provider: &str, level: &'a str) -> &'a str {
-    let has = match provider {
-        "claude" | "grok" => AUTONOMIES.contains(&level),
-        "codex" | "cursor" => matches!(level, "ask" | "auto" | "full"),
-        "opencode" => matches!(level, "ask" | "full"),
-        _ => false,
-    };
-    if has {
-        level
-    } else {
-        "ask"
-    }
-}
-
-/// Gives every session and bot `level`, as far as its CLI has it, and returns
+/// Gives every session and bot `level`, which every CLI has, and returns
 /// the ones that changed. Being given access is not activity: `updated_at` stays,
 /// or an idle session would outlive what Delete inactive sessions promises.
 pub fn set_access_everywhere(store: &Store, level: &str) -> Result<Vec<Session>, String> {
     let level = autonomy_or_default(level.to_string());
     let moved: Vec<(String, String)> = list_all(store)?
         .into_iter()
-        .filter_map(|session| {
-            let fitted = fitted_access(&session.provider, &level);
-            (session.autonomy != fitted).then(|| (session.id, fitted.to_string()))
-        })
+        .filter_map(|session| (session.autonomy != level).then(|| (session.id, level.clone())))
         .collect();
     store.with(|conn| {
         let tx = conn.unchecked_transaction()?;
@@ -983,6 +991,21 @@ pub fn bypass_to_access(store: &Store) -> Result<(), String> {
     set_access_everywhere(store, "full")?;
     crate::settings::set(store, BYPASS_KEY, None, crate::settings::GLOBAL)?;
     Ok(())
+}
+
+/// Crew had four autonomies and keeps two. What asked for every tool, or let
+/// only edits through, becomes auto: the provider's reviewer asks for the
+/// risky rest. Settings' choice moves with them.
+pub fn retire_ask_and_edits(store: &Store) -> Result<(), String> {
+    if crate::settings::get(store, ACCESS_KEY)?.is_some_and(|raw| matches!(raw.trim(), "ask" | "edits")) {
+        crate::settings::set(store, ACCESS_KEY, Some("auto"), crate::settings::GLOBAL)?;
+    }
+    store.with(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("UPDATE bots SET autonomy = 'auto' WHERE autonomy IN ('ask', 'edits')", [])?;
+        tx.execute("UPDATE sessions SET autonomy = 'auto' WHERE autonomy IN ('ask', 'edits')", [])?;
+        tx.commit()
+    })
 }
 
 /// The sessions last touched before `before`, less the ones deleting would
@@ -1254,15 +1277,16 @@ mod tests {
         assert!(wrong_kind.is_err_and(|e| e.contains("Unknown session kind")));
     }
 
-    /// Anything but "full" is "ask": a typo in autonomy must not be the thing
-    /// that lets an agent run commands unattended.
+    /// Anything but "full" is "auto": a typo in autonomy, or a level Crew no
+    /// longer has, must not be the thing that lets an agent run unattended.
     #[test]
-    fn autonomy_falls_back_to_asking() {
+    fn autonomy_falls_back_to_auto() {
         let (store, workspace) = world();
         assert_eq!(bot(&store, &workspace, "A", "full").unwrap().autonomy, "full");
-        assert_eq!(bot(&store, &workspace, "B", "ask").unwrap().autonomy, "ask");
-        assert_eq!(bot(&store, &workspace, "C", "FULL").unwrap().autonomy, "ask");
-        assert_eq!(bot(&store, &workspace, "D", "").unwrap().autonomy, "ask");
+        assert_eq!(bot(&store, &workspace, "B", "ask").unwrap().autonomy, "auto");
+        assert_eq!(bot(&store, &workspace, "C", "FULL").unwrap().autonomy, "auto");
+        assert_eq!(bot(&store, &workspace, "D", "").unwrap().autonomy, "auto");
+        assert_eq!(bot(&store, &workspace, "E", "edits").unwrap().autonomy, "auto");
     }
 
     /// The runtime owns status. A value the UI invented would render as nothing
@@ -1396,10 +1420,10 @@ mod tests {
     }
 
     #[test]
-    fn access_reaches_every_session_as_far_as_its_cli_has_it_and_is_not_activity() {
+    fn access_reaches_every_session_and_is_not_activity() {
         let (store, ws) = world();
         let make = |kind: &str, provider: &str| {
-            create(&store, ws.clone(), kind.into(), provider.into(), provider.into(), "m".into(), "".into(), "ask".into())
+            create(&store, ws.clone(), kind.into(), provider.into(), provider.into(), "m".into(), "".into(), "auto".into())
                 .expect("session")
         };
         let claude = make("terminal", "claude");
@@ -1407,26 +1431,52 @@ mod tests {
         let bot = make("bot", "cursor");
         age(&store, &claude.id, 1000);
 
-        let changed = set_access_everywhere(&store, "auto").expect("set");
+        let changed = set_access_everywhere(&store, "full").expect("set");
         let ids: Vec<&str> = changed.iter().map(|row| row.id.as_str()).collect();
-        assert!(ids.contains(&claude.id.as_str()) && ids.contains(&bot.id.as_str()), "{ids:?}");
-        assert!(!ids.contains(&opencode.id.as_str()), "opencode has no auto: it stays on ask");
+        for id in [&claude.id, &opencode.id, &bot.id] {
+            assert!(ids.contains(&id.as_str()), "every CLI has full: {ids:?}");
+        }
         let read = |id: &str| get(&store, id.to_string()).unwrap().unwrap();
-        assert_eq!(read(&claude.id).autonomy, "auto");
-        assert_eq!(read(&opencode.id).autonomy, "ask");
-        assert_eq!(read(&bot.id).autonomy, "auto", "a bot's own access moves too");
+        assert_eq!(read(&opencode.id).autonomy, "full");
+        assert_eq!(read(&bot.id).autonomy, "full", "a bot's own access moves too");
         assert_eq!(read(&claude.id).updated_at, 1000);
 
-        assert!(set_access_everywhere(&store, "auto").expect("again").is_empty(), "nothing left to change");
+        assert!(set_access_everywhere(&store, "full").expect("again").is_empty(), "nothing left to change");
+    }
+
+    /// Ask and edits are gone: what had them, and Settings' choice, become auto.
+    #[test]
+    fn ask_and_edits_become_auto_once() {
+        let (store, ws) = world();
+        let make = |name: &str| {
+            create(&store, ws.clone(), "terminal".into(), name.into(), "claude".into(), "m".into(), "".into(), "auto".into())
+                .expect("session")
+        };
+        let (asker, editor, full) = (make("A"), make("E"), make("F"));
+        store
+            .with(|conn| {
+                conn.execute("UPDATE sessions SET autonomy = 'ask' WHERE id = ?1", params![asker.id])?;
+                conn.execute("UPDATE sessions SET autonomy = 'edits' WHERE id = ?1", params![editor.id])?;
+                conn.execute("UPDATE sessions SET autonomy = 'full' WHERE id = ?1", params![full.id])?;
+                Ok(())
+            })
+            .expect("old rows");
+        crate::settings::set(&store, ACCESS_KEY, Some("edits"), crate::settings::GLOBAL).expect("set");
+
+        retire_ask_and_edits(&store).expect("migrate");
+        let read = |id: &str| get(&store, id.to_string()).unwrap().unwrap().autonomy;
+        assert_eq!((read(&asker.id), read(&editor.id), read(&full.id)), ("auto".into(), "auto".into(), "full".into()));
+        assert_eq!(crate::settings::get(&store, ACCESS_KEY).unwrap().as_deref(), Some("auto"));
+        retire_ask_and_edits(&store).expect("again: nothing to do");
     }
 
     #[test]
     fn the_old_bypass_switch_becomes_full_access_once() {
         let (store, ws) = world();
-        let asker = create(&store, ws, "terminal".into(), "A".into(), "claude".into(), "m".into(), "".into(), "ask".into())
+        let asker = create(&store, ws, "terminal".into(), "A".into(), "claude".into(), "m".into(), "".into(), "auto".into())
             .expect("session");
         bypass_to_access(&store).expect("off: nothing to do");
-        assert_eq!(get(&store, asker.id.clone()).unwrap().unwrap().autonomy, "ask");
+        assert_eq!(get(&store, asker.id.clone()).unwrap().unwrap().autonomy, "auto");
 
         crate::settings::set(&store, BYPASS_KEY, Some("on"), crate::settings::GLOBAL).expect("set");
         bypass_to_access(&store).expect("migrate");
