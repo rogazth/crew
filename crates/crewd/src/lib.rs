@@ -5864,7 +5864,7 @@ for line in sys.stdin:
         let mut ws = connect_authed(&handle).await;
         let read = rpc(&mut ws, 1, "usage_read", serde_json::json!({})).await;
         assert!(read.ok, "{}", read.error.unwrap_or_default());
-        assert_eq!(read.result, Some(serde_json::json!({ "readings": [], "history": [] })));
+        assert_eq!(read.result, Some(serde_json::json!({ "readings": [], "tokens": [] })));
         handle.shutdown();
     }
     /// A fake `claude` that answers by repeating what it was sent, so the
