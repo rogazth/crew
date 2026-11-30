@@ -29,7 +29,7 @@ describe("toolLine", () => {
   it("marks a non-zero exit as failed even when the provider called it completed", () => {
     const line = toolLine(tool({ kind: "command", command: "npm test", exitCode: 1 }));
     expect(line.failed).toBe(true);
-    expect(line.suffix).toBe("exit 1");
+    expect(line.suffix).toBeUndefined();
   });
 
   it("leaves a still-running command unmarked", () => {

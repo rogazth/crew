@@ -1,4 +1,4 @@
-import { BotIcon, UserIcon, XIcon } from "lucide-react";
+import { BotIcon, UserIcon } from "lucide-react";
 import { memo } from "react";
 import { BotAvatar } from "../../chrome/BotAvatar";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
@@ -8,6 +8,7 @@ import { refusalOf, USER, type Party } from "../../lib/letters";
 import type { Session } from "../../lib/types";
 import { heldIdOf } from "../../hooks/useHeldSends";
 import { QueuedBubble } from "./Queue";
+import { StepNode } from "./StepLine";
 
 /** A bot is its face; a session is its CLI's mark; the user is the person glyph. */
 export function Face({ party, sessions, className = "size-4" }: { party: Party; sessions: readonly Session[]; className?: string }) {
@@ -28,12 +29,10 @@ export const RefusedRow = memo(function RefusedRow({ block }: { block: Block }) 
   if (!refused) return null;
   const first = refused.text.split("\n").find((line) => line.trim() !== "") ?? "";
   return (
-    <div className="flex min-h-[26px] items-start gap-2 py-0.5 text-[13px] leading-[18px]">
-      <span className="crew-node mt-0.5">
-        <XIcon className="size-3 text-danger" />
-      </span>
-      <span className="min-w-0">
-        <span className="text-danger">Not sent to {refused.to}</span>
+    <div className="flex min-h-6 items-start gap-2 text-[13px] leading-[18px] text-text-muted">
+      <StepNode failed />
+      <span className="min-w-0 pt-px">
+        <span>Not sent to {refused.to}</span>
         {first && <span className="text-placeholder"> · “{first}”</span>}
         {refused.reason && <span className="block text-[12px] text-text-muted">{refused.reason}</span>}
       </span>

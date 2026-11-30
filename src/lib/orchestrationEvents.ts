@@ -40,6 +40,10 @@ export type Ev = {
   open?: (() => void) | undefined;
   /** A control row's own sentence. */
   sentence?: string | undefined;
+  /** What came back, muted after the sentence: "last 12 messages". */
+  suffix?: string | undefined;
+  /** The letter it stands for: what a thread opened from it goes back to. */
+  letter?: string | undefined;
   /** What it was asked to do: the prompt it was started with. */
   task?: string | undefined;
 };
@@ -232,6 +236,7 @@ export function eventsOf(row: Row, next: Row | undefined, ctx: OrchCtx): Ev[] | 
           peer: t ? peerOf(ctx.sessions, t.id, t.name, t.provider) : { name: "" },
           sentence: c.before.trim(),
           note: c.after.trim() || undefined,
+          suffix: c.suffix,
           state: stateOf(ctx, t?.id),
           open: t ? opener(ctx, t.id, t.name) : undefined,
         },
@@ -249,6 +254,7 @@ export function eventsOf(row: Row, next: Row | undefined, ctx: OrchCtx): Ev[] | 
             act: "out",
             peer: peerOf(ctx.sessions, sent.to.id, sent.to.name, sent.to.provider),
             words: sent.text,
+            letter: sent.letterId,
             note: sent.delivery ?? undefined,
             state: stateOf(ctx, sent.to.id),
             open: opener(ctx, sent.to.id, sent.to.name, sent.letterId),
@@ -267,6 +273,7 @@ export function eventsOf(row: Row, next: Row | undefined, ctx: OrchCtx): Ev[] | 
           act: block.letterKind === "started" ? "brief" : asks ? "ask" : "in",
           peer: peerOf(ctx.sessions, from.id, from.name),
           words: exitedless(block),
+          letter: block.letterId,
           state,
           note: asks && state === "question" ? "waiting for an answer" : undefined,
           open: opener(ctx, from.id, from.name, block.letterId),
@@ -279,31 +286,35 @@ export function eventsOf(row: Row, next: Row | undefined, ctx: OrchCtx): Ev[] | 
 }
 
 export type StateKind = "working" | "done" | "failed" | "stopped" | "waiting";
-export type Standing = { kind: StateKind; text: string | null; working: boolean };
+export type Standing = { kind: StateKind; working: boolean };
 
-/** How an agent stands now. Working says nothing in words: the orb or the glyph says it. */
+/**
+ * How an agent stands now, said by its glyph alone: no word follows it.
+ * An exited subagent is not a stopped one: it exits once it has reported, and a
+ * message resumes it, so it reads as its work being done.
+ */
 export function standingOf(ev: Ev): Standing {
   const s = ev.act === "finish" ? "reported" : ev.act === "fail" ? "failed" : ev.state;
   switch (s) {
     case "reported":
-      return { kind: "done", text: "done", working: false };
-    case "failed":
-      return { kind: "failed", text: "failed", working: false };
-    case "stopped":
     case "exited":
-      return { kind: "stopped", text: "stopped", working: false };
+      return { kind: "done", working: false };
+    case "failed":
+      return { kind: "failed", working: false };
+    case "stopped":
+      return { kind: "stopped", working: false };
     // A subagent's question or approval is its parent's to settle: to you it is still at work.
     // A session started for you is yours: what it waits on is you, said by the blue dot alone.
     case "question":
     case "approval":
-      return ev.rel === "launch" ? { kind: "waiting", text: null, working: false } : { kind: "working", text: null, working: true };
+      return ev.rel === "launch" ? { kind: "waiting", working: false } : { kind: "working", working: true };
     default:
-      return { kind: "working", text: null, working: true };
+      return { kind: "working", working: true };
   }
 }
 
-/** Peers and parents write letters; so does this chat to anyone. Not `letters.isLetter`, which asks it of a block. */
-export const isLetterEv = (ev: Ev) => ev.rel === "peer" || ev.rel === "parent" || ev.act === "out" || ev.act === "in" || ev.act === "ask" || ev.act === "brief";
+/** What was written, to whom or by whom: a message, a question, a brief. Not `letters.isLetter`, which asks it of a block. */
+export const isLetterEv = (ev: Ev) => ev.act === "out" || ev.act === "in" || ev.act === "ask" || ev.act === "brief";
 
 /**
  * A report in this transcript settles how an agent ended, whatever its row says

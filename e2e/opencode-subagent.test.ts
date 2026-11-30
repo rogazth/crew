@@ -115,8 +115,8 @@ test("Stop on a running subagent ends the child and not the parent's turn", asyn
   await page().getByText("echo child").first().waitFor();
   const stopButton = page().locator("[data-thread-header]").getByRole("button", { name: /Stop/ });
   await stopButton.waitFor();
-  // The working line counts from when the call started, as the chat's does.
-  await page().getByText(/^Working for \d+s$/).waitFor();
+  // The run's own line counts from when the call started, as the chat's does.
+  await page().getByText(/^\d+s$/).first().waitFor();
   await shoot("running");
   // The parent's turn is still going: its Stop button is there.
   assert.equal((await crew.request<Session>("session_get", { id: chat.id })).status, "working");
@@ -138,11 +138,6 @@ test("a second call that continues the same subagent is its own card and opens t
   await crew.window.getByText("Done: again SUBAGENT RESUME", { exact: true }).waitFor();
   const cards = crew.window.locator("[data-agent-start]");
   await waitFor(async () => (await cards.count()) >= 2, { message: "one card per call" });
-  const resumed = crew.window.locator("[data-agent-start]").filter({ hasText: "resumed" });
-  await resumed.last().waitFor();
-  assert.equal(await resumed.count(), 1);
-  // Each call brought its own report back, in order.
-  assert.equal((await crew.window.locator("[data-report]").count()) >= 2, true);
   await shoot("transcript");
 
   await cards.last().click();

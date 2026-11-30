@@ -92,7 +92,6 @@ export function toolLine(block: Block): ToolLine {
       return {
         text: firstLine(detail.command),
         mono: true,
-        suffix: failedRun && detail.exitCode !== undefined ? `exit ${detail.exitCode}` : undefined,
         failed: failedRun,
       };
     }

@@ -6,6 +6,7 @@ import type { Block } from "../../lib/blocks";
 import type { BackgroundCommand, BackgroundKind, BackgroundOutput } from "../../lib/protocol";
 import { clock } from "../../lib/time";
 import { useBackgroundScope } from "./context";
+import { STEP_ROW, StepNode } from "./StepLine";
 
 /** How often an open output is read again while its command runs. */
 const POLL_MS = 1000;
@@ -38,11 +39,11 @@ export const BackgroundMarker = memo(function BackgroundMarker({ block }: { bloc
       type="button"
       onClick={() => open(command.id)}
       title="Open its output"
-      className="group flex min-h-6 w-fit max-w-[75%] items-center gap-2 text-left text-[13px] leading-[18px]"
+      className={`${STEP_ROW} w-fit max-w-[75%] text-left`}
     >
-      <span className="crew-node">
+      <StepNode>
         <KindIcon kind={command.kind} className="size-3.5" />
-      </span>
+      </StepNode>
       {/* The verb is what the agent did; how it stands is the right panel's. No dot, no rule, no clock. */}
       <span className="shrink-0 text-text-muted transition-colors group-hover:text-text">Started</span>
       <span className="flex h-5 min-w-0 items-center gap-1.5 rounded-md bg-card px-1.5 font-mono text-[11.5px] text-text-muted transition-colors group-hover:text-text">

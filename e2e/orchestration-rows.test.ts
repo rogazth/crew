@@ -66,38 +66,38 @@ async function shoot(name: string): Promise<void> {
 
 const row = (text: string | RegExp) => crew.window.locator("[data-block]").filter({ hasText: text }).last();
 
-test("Crew calls draw as beats that say who and to whom, never the words: subagents, a report, sessions started, a message; control calls stay rows", async () => {
+test("Crew calls draw as steps that say who and to whom, never the words: agents started with their model, a message; control calls read as one line", async () => {
   await send("crew");
-  await row("See who is in the workspace").waitFor({ timeout: 30_000 });
   await idle();
+  // The two calls that only looked stay in the run of tools; its line opens them.
+  await crew.window.getByRole("button", { name: /^Used 2 tools/ }).last().click();
+  await row("See who is in the workspace").waitFor({ timeout: 30_000 });
 
-  // A subagent that answered: that it started, that it reported, and not what it said.
-  const beats = () => crew.window.locator("[data-beat]");
-  assert.equal(await crew.window.locator("[data-agent-start]").filter({ hasText: /scout|reviewer/ }).count(), 2, "the scout and the reviewer");
-  const report = crew.window.locator("[data-report]");
-  assert.equal(await report.count(), 1);
-  assert.match(flat(await report.innerText()), /scout reported to/);
-  assert.doesNotMatch(flat(await report.innerText()), /4 callers/, "no preview of the report");
+  // Agents started: one line each, under a count. What a subagent reported is the composer's and the panel's to say, not a row.
+  const starts = () => crew.window.locator("[data-agent-start]");
+  assert.equal(await starts().filter({ hasText: /Scout refund callers|reviewer/ }).count(), 2, "the scout and the reviewer");
+  assert.equal(await crew.window.locator("[data-report]").count(), 0, "no row for a report");
+  assert.equal(await crew.window.getByText(/scout reported to/).count(), 0);
+  assert.equal(await crew.window.getByText("4 callers").count(), 0, "no preview of the report");
 
-  // Sessions started: a beat each, the one that failed saying why.
-  assert.equal(await crew.window.locator("[data-agent-start]").filter({ hasText: /billing-ui|refunds-api/ }).count(), 2);
-  const failed = beats().filter({ hasText: /could not start.*docs-sweep.*no free worktree name/ });
+  // Sessions started: a line each, the one that failed with the red cross and the reason on hover.
+  assert.equal(await starts().filter({ hasText: /billing-ui|refunds-api/ }).count(), 2);
+  const failed = starts().filter({ hasText: /docs-sweep/ });
   assert.equal(await failed.count(), 1);
+  assert.match((await failed.getAttribute("title")) ?? "", /no free worktree name/);
+  assert.equal(await failed.locator("svg.text-danger").count(), 1, "the cross is red");
+  assert.doesNotMatch(flat(await failed.innerText()), /failed|no free worktree name/, "the words stay out of the line");
   await failed.scrollIntoViewIfNeeded();
   await shoot("transcript-start-sessions");
 
-  // A message out: who, to whom and how it went over, and not what it said.
-  const message = beats().filter({ hasText: /wrote to.*refunds-api/ }).last();
-  assert.match(flat(await message.innerText()), /wrote to refunds-api · read mid-turn/);
+  // A message out: whom, never what it said.
+  const message = crew.window.locator("[data-block]").filter({ hasText: /Sent to.*refunds-api/ }).last();
+  assert.match(flat(await message.innerText()), /Sent to refunds-api/);
   // A session is never drawn with the bot's face, even when the chat does not know which CLI it runs.
   assert.equal(await message.locator('[data-face="unknown"]').count(), 0);
-  assert.equal(await crew.window.locator("[data-block]").getByRole("button").locator('[data-face="unknown"]').count(), 0);
   assert.equal(await crew.window.getByText("Decision: partial refunds keep the 90-day limit.").count(), 0, "no preview of the message");
-  await message.getByRole("button").click();
-  await crew.window.getByText("Decision: partial refunds keep the 90-day limit.").waitFor();
-  await crew.window.keyboard.press("Escape");
 
-  // The control rows: one line each.
+  // The control rows: one line each, what the answer added apart.
   const text = flat(await crew.window.locator("[data-block]").allInnerTexts().then((all) => all.join(" | ")));
   for (const sentence of [
     "Interrupted billing-ui and redirected it",
@@ -142,22 +142,21 @@ test("a message to a child opens its thread in the right panel at the letter, wi
     timeout: 20_000,
     message: "the child reports",
   });
-  await crew.window.locator("[data-report]").filter({ hasText: "Lint pass" }).first().waitFor({ timeout: 30_000 });
   await idle();
   const sent = await run(CREW, ["--json", "send", child.id, "Use the existing component"], { env });
   const letter = /"letter_id"\s*:\s*"([^"]+)"/.exec(sent.stdout)?.[1];
   assert.ok(letter, sent.stdout);
 
   // The child answers the letter and its report wakes the parent: let that turn end first.
-  await waitFor(async () => (await crew.window.locator("[data-report]").filter({ hasText: "Lint pass" }).count()) >= 2, { timeout: 30_000, message: "the child's second report" });
+  await waitFor(async () => (await crew.request<Session>("session_get", { id: child.id })).status === "idle", { timeout: 30_000, message: "the child's second report" });
   await new Promise((resolve) => setTimeout(resolve, 3_000));
   await idle();
   await send(`crewsent ${child.id} ${letter} Lint pass`);
-  const message = crew.window.locator(`[data-beat][data-letter="${letter}"]`);
+  const message = crew.window.locator(`button[data-letter="${letter}"]`);
   await message.waitFor({ timeout: 30_000 });
   await idle();
-  assert.match(flat(await message.innerText()), /wrote to Lint pass/);
-  await message.getByRole("button").click();
+  assert.match(flat(await message.innerText()), /Sent to Lint pass/);
+  await message.click();
 
   const page = crew.window.locator("[data-agent-view]");
   await page.waitFor();
@@ -165,7 +164,6 @@ test("a message to a child opens its thread in the right panel at the letter, wi
   await arrived.waitFor();
   assert.match(flat(await arrived.innerText()), /Use the existing component/);
   assert.doesNotMatch((await arrived.getAttribute("class")) ?? "", /crew-found/, "the panel opens there without a flash");
-  assert.equal(await crew.window.locator(`[data-beat][data-letter="${letter}"] button`).evaluate((el) => el.className.includes("bg-card")), true, "the beat says it is open");
   await shoot("thread-at-letter");
   await crew.window.keyboard.press("Escape");
   await page.waitFor({ state: "detached" });
@@ -198,7 +196,7 @@ test("a child's question goes to its parent, not to the person: the clip counts 
   await clip.waitFor({ timeout: 30_000 });
   assert.equal(await top(), before, "the prompt did not move when the clip came");
   await holdsFor(1500, async () => (await crew.window.locator("[data-notice]").count()) === 0 || "the clip asks the person", "the clip asked the person");
-  assert.equal(await crew.window.locator("[data-beat]").filter({ hasText: /refunds-api.*asked/ }).count(), 0, "no beat for the question");
+  assert.equal(await crew.window.getByText(/refunds-api.*asked/).count(), 0, "no line for the question");
   assert.equal(await crew.window.getByText("Keep the 90-day limit", { exact: true }).count(), 0, "no card in the parent's chat");
   await shoot("question-to-parent");
 
@@ -241,7 +239,7 @@ test("a child's approval its parent cannot decide goes to the person: the clip o
   await idle();
 });
 
-test("A background subagent that finishes is said once, by its call's beat: what it woke takes no line of its own, and ends the turn that sent it", async () => {
+test("A background subagent that finishes is said once, by its call's line: what it woke takes no line of its own, and ends the turn that sent it", async () => {
   const footers = () => crew.window.locator("[data-turn-footer]").count();
   const before = await footers();
   await send("agentdone");
@@ -249,9 +247,10 @@ test("A background subagent that finishes is said once, by its call's beat: what
   await idle();
   assert.equal(await footers(), before + 1, "one line (copy, the time) for the turn and the one its report woke");
   assert.equal(await crew.window.getByText(/Reply \d+: agentdone/).count(), 1, "the reply between stays in sight");
-  const beat = crew.window.locator("[data-beat]").filter({ hasText: /Explore the repo.*finished/ });
-  assert.equal(await beat.count(), 1, "the call's beat says it finished");
-  assert.equal(await crew.window.getByText(/Agent "Explore the repo" finished/).count(), 0, "no line beside the beat");
+  const beat = crew.window.locator("[data-agent-start]").filter({ hasText: /Explore the repo/ });
+  assert.equal(await beat.count(), 1, "the call's line is there");
+  assert.equal(await beat.locator("svg.text-success").count(), 1, "its green check says it finished");
+  assert.equal(await crew.window.getByText(/Agent "Explore the repo" finished/).count(), 0, "no line beside it");
   await beat.scrollIntoViewIfNeeded();
   await shoot("transcript-subagent-finished");
 });
