@@ -331,6 +331,11 @@
 .ds-send[data-swapped] > svg {
   animation: ds-pop 180ms var(--ease-spring);
 }
+/* Sent while files upload: it stays lit, and spins, until they land; a click cancels. */
+.ds-send[data-pending] {
+  background: var(--color-accent);
+  color: var(--color-inverse);
+}
 .ds-send[data-stop] {
   background: var(--color-text);
   color: var(--color-canvas);

@@ -8,6 +8,8 @@ const liveTransport = fileURLToPath(new URL("./src/lib/client/transport.ts", imp
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // pdf.js's CMaps and Type 1 standard fonts, imported inline when a PDF needs one (src/lib/pdfAssets.ts).
+  assetsInclude: ["**/*.bcmap", "**/*.pfb"],
   base: "./",
   resolve: {
     alias: {

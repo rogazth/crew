@@ -4,6 +4,7 @@
 import { Menu } from "@base-ui/react/menu";
 import {
   ArrowUpIcon,
+  LoaderIcon,
   AtSignIcon,
   ChevronUpIcon,
   GaugeIcon,
@@ -511,6 +512,8 @@ export function ContextRing({ sessionId, provider }: { sessionId: string; provid
 /** The one round button: Send, or Stop with the arc turning around it while a turn runs. */
 export function SendButton({
   stopping,
+  pending = false,
+  onCancel,
   canSend,
   label,
   title,
@@ -518,6 +521,9 @@ export function SendButton({
   onStop,
 }: {
   stopping: boolean;
+  /** Sent, and waiting on the files still uploading: it spins until they land, and a click cancels the send. */
+  pending?: boolean;
+  onCancel?: () => void;
   canSend: boolean;
   label: string;
   title: string;
@@ -537,8 +543,14 @@ export function SendButton({
       <SquareIcon className="size-3 fill-current" />
     </button>
   ) : (
-    <button key="send" type="submit" {...pop} disabled={!canSend} aria-label={label} title={title} className="ds-send">
-      <ArrowUpIcon className="size-[18px]" strokeWidth={2.25} />
-    </button>
+    pending ? (
+      <button key="pending" type="button" data-pending onClick={onCancel} aria-label="Cancel sending" title={title} className="ds-send">
+        <LoaderIcon className="size-4 animate-spin" strokeWidth={2.25} />
+      </button>
+    ) : (
+      <button key="send" type="submit" {...pop} disabled={!canSend} aria-label={label} title={title} className="ds-send">
+        <ArrowUpIcon className="size-[18px]" strokeWidth={2.25} />
+      </button>
+    )
   );
 }

@@ -8,7 +8,7 @@ import { useDefaultAgent } from "../hooks/useDefaultAgent";
 import { showLetter, useAgentLetters, useChatLetters, usePending } from "../hooks/useLetters";
 import { useMarkSeen } from "../hooks/useMarkSeen";
 import { useThread } from "../hooks/useThread";
-import { useUploads } from "../hooks/useUploads";
+import { useHeldSends } from "../hooks/useHeldSends";
 import { onAgentRequest, peekAgentRequest, takeAgentRequest } from "../lib/agentRoute";
 import { answer, pass, respond, send, stop } from "../lib/turnRuntime";
 import { mailboxDispose, pickFiles, setSessionOptions, switchSessionProvider, updateSession, writeTempFile } from "../lib/api";
@@ -216,7 +216,31 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
     field.current?.focus();
   }, []);
 
-  const { uploads, start: startUploads, dismiss: dismissUpload, busy: uploading } = useUploads(addPaths);
+  /** How a message goes to the agent: its text with the agents it names, how it goes while a turn runs, what it mentions. */
+  type Outgoing = { text: string; mode: "steer" | "queue" | undefined; asked: { mentions: string[]; command?: string; skills: string[] } };
+  // A message held for its uploads goes when they land: into the turn or after it, as the daemon sees fit then.
+  const deliverHeld = useCallback(
+    (out: Outgoing, attached: AttachedFile[]) => pass(session, cwd, out.text, attached, out.mode ?? "queue", out.asked),
+    [cwd, session],
+  );
+  // An upload of a held message failed: its words and files are the composer's again, ahead of whatever was written since.
+  const restoreHeld = useCallback((text: string, attached: AttachedFile[]) => {
+    setDraft((prev) => (prev.trim() ? `${text}\n\n${prev}` : text));
+    setFiles((prev) => [...attached, ...prev.filter((file) => !attached.some((one) => one.path === file.path))]);
+  }, []);
+  const {
+    uploads,
+    start: startUploads,
+    dismiss: dismissUpload,
+    uploading,
+    holding,
+    hold,
+    cancel: cancelHeld,
+    blocks: heldBlocks,
+    heldUploads,
+  } = useHeldSends<Outgoing>({ addPaths, restore: restoreHeld, deliver: deliverHeld, ready });
+  // A message waiting on its uploads sits at the transcript's foot, under what the box already holds.
+  const shownBlocks = useMemo(() => (heldBlocks.length > 0 ? [...blocks, ...heldBlocks] : blocks), [blocks, heldBlocks]);
 
   // A file the machine in front cannot read from this Mac's disk goes to its temp dir first, with how far it got.
   const uploadFiles = useCallback(
@@ -226,6 +250,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
         list.map((file) => ({
           name: file.name || "pasted file",
           size: file.size,
+          file,
           run: (onProgress, signal) => writeTempFile(file, env, onProgress, signal),
         })),
       );
@@ -283,7 +308,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
   const submit = useCallback(
     (mode?: "steer" | "queue") => {
       const text = draft.trim();
-      if ((!text && files.length === 0) || !ready || uploading) return;
+      if ((!text && files.length === 0 && !uploading) || !ready) return;
       // A message while it works goes into the turn or after it.
       if (working && !mode) return;
       const attached = files;
@@ -300,11 +325,13 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
       setDraft("");
       setFiles([]);
       setSent((count) => count + 1);
+      // Files still uploading: it waits for them, and whatever is sent after it waits behind it.
+      if (uploading || holding) return hold(text, attached, { text: sent, mode, asked });
       // What is held after a stop goes with the next message: the daemon queues it behind them.
       if (working || waiting.length > 0) void pass(session, cwd, sent, attached, mode ?? "queue", asked);
       else void send(session, cwd, sent, attached, asked);
     },
-    [actions, agents, cwd, draft, files, menu, projectFiles, ready, session, uploading, waiting.length, whileWorking, working, worktrees],
+    [actions, agents, cwd, draft, files, hold, holding, menu, projectFiles, ready, session, uploading, waiting.length, whileWorking, working, worktrees],
   );
 
   const conversations = useMemo(() => conversationsOf(letters.pairs, letters.owner), [letters.pairs, letters.owner]);
@@ -397,8 +424,9 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
     () => ({
       items: waiting,
       onDispose: (letterId) => void mailboxDispose({ sessionId: session.id, letterId }).catch(() => {}),
+      held: { uploads: heldUploads, onCancel: cancelHeld },
     }),
-    [session.id, waiting],
+    [cancelHeld, heldUploads, session.id, waiting],
   );
 
   const approve = useCallback(
@@ -539,7 +567,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
             <div inert={threadOpen} className={`flex min-h-0 flex-1 flex-col ${threadOpen || settling ? "invisible" : ""}`}>
             <DefaultChatSurface
               session={session}
-              blocks={blocks}
+              blocks={shownBlocks}
               working={working}
               ready={ready}
               active={active}

@@ -38,8 +38,15 @@ async function bytesOf(blob: Blob): Promise<Uint8Array> {
 
 export const base64OfFile = async (file: File): Promise<string> => base64OfBytes(await bytesOf(file));
 
+/**
+ * The extension a file keeps once it lands: its own name's, which says what it
+ * is; the media type's only for a file with none (a clipboard image), since a
+ * type like `vnd.openxmlformats-…` names no extension.
+ */
 export function extensionFor(name: string, type = ""): string {
-  return type.split("/")[1] ?? name.split(".").pop() ?? "bin";
+  const dot = name.lastIndexOf(".");
+  if (dot > 0 && dot < name.length - 1) return name.slice(dot + 1).toLowerCase();
+  return type.split("/")[1] ?? "bin";
 }
 
 export function fileSource(file: File): UploadSource {

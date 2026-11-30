@@ -118,7 +118,9 @@ export function StartScreen({
     });
     field.current?.focus();
   };
-  const { uploads, start: startUploads, dismiss: dismissUpload, busy: uploading } = useUploads(addPaths);
+  // Sent while files were still on their way: it goes the moment the last one lands, and not at all if one fails.
+  const [armed, setArmed] = useState(false);
+  const { uploads, start: startUploads, dismiss: dismissUpload, busy: uploading } = useUploads({ onDone: addPaths, onFail: () => setArmed(false) });
 
   // A file the machine in front cannot read from this Mac's disk goes to its temp dir first.
   const attach = async () => {
@@ -133,7 +135,7 @@ export function StartScreen({
   };
   const pasted = (list: File[]) => {
     const env = focusEnv();
-    startUploads(list.map((file) => ({ name: file.name || "pasted file", size: file.size, run: (onProgress) => writeTempFile(file, env, onProgress) })));
+    startUploads(list.map((file) => ({ name: file.name || "pasted file", size: file.size, file, run: (onProgress) => writeTempFile(file, env, onProgress) })));
   };
   // A starter drafts its text for the sender to read and send; nothing is sent.
   const draftText = (text: string) => {
@@ -141,10 +143,10 @@ export function StartScreen({
     field.current?.focus();
   };
 
-  const canSend = (draft.trim().length > 0 || files.length > 0) && !uploading;
-  const send = () => {
+  const canSend = draft.trim().length > 0 || files.length > 0 || uploading;
+  const deliver = () => {
     const text = draft.trim();
-    if (!canSend) return;
+    if (!text && files.length === 0) return;
     setDraft("");
     setFiles([]);
     // A pick made here was for this session: the next first screen opens on the preferred agent again.
@@ -152,6 +154,27 @@ export function StartScreen({
     // The agents and worktrees it names go under it with their ids and paths, as a session's composer sends them.
     onAsk(text + agentNote(mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents)), choice, files);
   };
+  const send = () => {
+    // Enter again changes nothing: only the button cancels.
+    if (armed || !canSend) return;
+    else if (uploading) setArmed(true);
+    else deliver();
+  };
+  // Taking a file out changes what was sent: the send waits for the person again.
+  const dismiss = (id: number) => {
+    setArmed(false);
+    dismissUpload(id);
+  };
+  const latestDeliver = useRef(deliver);
+  useEffect(() => {
+    latestDeliver.current = deliver;
+  });
+  useEffect(() => {
+    if (!armed || uploading) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the last upload landed: the send it was holding goes now
+    setArmed(false);
+    latestDeliver.current();
+  }, [armed, uploading]);
 
   // The same three bands as a session's first screen (head, composer, ways in), so the two line up.
   return (
@@ -167,7 +190,7 @@ export function StartScreen({
           files={files}
           uploads={uploads}
           onRemoveFile={(item) => setFiles((prev) => prev.filter((file) => file.path !== item))}
-          onDismissUpload={dismissUpload}
+          onDismissUpload={dismiss}
           onAttach={() => void attach()}
           onPasteFiles={pasted}
           projectFiles={projectFiles}
@@ -182,7 +205,18 @@ export function StartScreen({
           roomy
           canSend={canSend}
           onSend={send}
-          trailing={<SendButton stopping={false} canSend={canSend} label="Send" title="Send (↵)" stopTitle="" onStop={() => undefined} />}
+          trailing={
+            <SendButton
+              stopping={false}
+              pending={armed}
+              onCancel={() => setArmed(false)}
+              canSend={canSend}
+              label="Send"
+              title={armed ? "Sending once the files upload. Click to cancel." : "Send (↵)"}
+              stopTitle=""
+              onStop={() => undefined}
+            />
+          }
         />
         <div className="ds-status" />
       </div>

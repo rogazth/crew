@@ -12,6 +12,7 @@ import type {
   Responsiveness,
   SitePermissions,
 } from "./browser/bridge";
+import type { ImageMenuOutcome, ImageMenuRequest } from "./browser/files";
 import type { MachineRoute } from "./browser/machines";
 import type { MemoryPressure } from "./browser/retention";
 import type { NavSnapshot } from "./browser/snapshot";
@@ -74,6 +75,8 @@ export type FilesHost = {
   openExternal(path: string): Promise<string>;
   /** From a dragstart: the drag becomes the file itself, for any app to take. */
   drag(path: string): void;
+  /** macOS's menu for an image in the viewer: Copy Image, Save Image As…. */
+  imageMenu?(request: ImageMenuRequest): Promise<ImageMenuOutcome>;
 };
 
 /** Machines other than this Mac. Absent outside Electron. */

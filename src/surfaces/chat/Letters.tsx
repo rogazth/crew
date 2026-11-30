@@ -6,6 +6,7 @@ import { botLabel } from "../../lib/botNames";
 import type { Block } from "../../lib/blocks";
 import { refusalOf, USER, type Party } from "../../lib/letters";
 import type { Session } from "../../lib/types";
+import { heldIdOf } from "../../hooks/useHeldSends";
 import { QueuedBubble } from "./Queue";
 
 /** A bot is its face; a session is its CLI's mark; the user is the person glyph. */
@@ -47,7 +48,8 @@ export const QueuedGroup = memo(function QueuedGroup({ blocks }: { blocks: Block
       {blocks.map((block) => (
         <QueuedBubble key={block.id} block={block} />
       ))}
-      <span className="text-[11px] text-text-muted opacity-60">Queued</span>
+      {/* A message waiting on its uploads says so by its files filling, not with a word. */}
+      {!blocks.every((block) => heldIdOf(block) !== null) && <span className="text-[11px] text-text-muted opacity-60">Queued</span>}
     </div>
   );
 });
