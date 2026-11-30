@@ -101,12 +101,6 @@ export function NotificationSettings() {
               onChange={(checked) => set("badge", checked)}
             />
           </div>
-          <Toggle
-            label="Bounce"
-            description="Bounce the Dock icon when a session needs you."
-            checked={prefs.bounce}
-            onChange={(checked) => set("bounce", checked)}
-          />
         </Group>
       </div>
     </>

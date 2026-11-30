@@ -44,8 +44,6 @@ export type NotificationPrefs = {
   toasts: boolean;
   /** The Dock icon counts sessions waiting on the user. */
   badge: boolean;
-  /** The Dock icon bounces once when that count goes up with Crew in the background. */
-  bounce: boolean;
   /** 0 to 100, for the sounds Crew plays itself. */
   volume: number;
 };
@@ -65,7 +63,6 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   },
   toasts: true,
   badge: true,
-  bounce: false,
   volume: 70,
 };
 
@@ -108,7 +105,6 @@ export function parseNotificationPrefs(raw: string | null): NotificationPrefs {
     kinds,
     toasts: typeof parsed.toasts === "boolean" ? parsed.toasts : defaults.toasts,
     badge: typeof parsed.badge === "boolean" ? parsed.badge : defaults.badge,
-    bounce: typeof parsed.bounce === "boolean" ? parsed.bounce : defaults.bounce,
     volume:
       typeof parsed.volume === "number" && Number.isFinite(parsed.volume)
         ? Math.round(Math.min(100, Math.max(0, parsed.volume)))

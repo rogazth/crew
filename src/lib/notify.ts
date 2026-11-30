@@ -12,8 +12,8 @@ export const NOTIFY_CHANNELS = {
   dismiss: "notify:dismiss",
 } as const;
 
-/** The Dock's count of sessions waiting on the user; `bounce` asks for one informational bounce. */
-export type DockBadge = { count: number; bounce: boolean };
+/** The Dock's count of sessions waiting on the user. */
+export type DockBadge = { count: number };
 
 /** The session a banner is about: clicking it brings the window up on that session. */
 export type NotificationTarget = { workspaceId: string; sessionId: string };
