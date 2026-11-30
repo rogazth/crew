@@ -86,7 +86,7 @@ const processes = (workspaceId: string) => crew.request<Process[]>("process_list
 
 test("what the session started is one line under the composer, and its sheet lists running work before what ended", async () => {
   const env = await sessionEnv();
-  await run(CREW, ["sessions", "delegate", "--provider", "opencode", "--effort", "none", "--name", "Lint pass", "--", "tidy the imports"], { env });
+  await run(CREW, ["sessions", "delegate", "--provider", "opencode", "--model", "opencode/big-pickle", "--effort", "none", "--name", "Lint pass", "--", "tidy the imports"], { env });
   const child = await waitFor(async () => (await sessions(crew, chat.workspaceId)).find((row) => row.parentId === chat.id), {
     timeout: 20_000,
     message: "the child reaches crewd",
@@ -331,7 +331,7 @@ test("a subagent the chat's CLI runs shows its tokens and its step, and x stops 
 
 test("the list holds a native subagent, a Crew subagent and a session alike, and the sheet the shell", async () => {
   const env = await sessionEnv();
-  await run(CREW, ["sessions", "start", "--provider", "opencode", "--effort", "none", "--name", "billing-ui", "--", "wire the billing page"], { env });
+  await run(CREW, ["sessions", "start", "--provider", "opencode", "--model", "opencode/big-pickle", "--effort", "none", "--name", "billing-ui", "--", "wire the billing page"], { env });
   await waitFor(async () => (await sessions(crew, chat.workspaceId)).some((row) => row.launchedBy === chat.id), {
     timeout: 20_000,
     message: "the launched session reaches crewd",
@@ -476,7 +476,7 @@ test("a native subagent's call is one beat, and it opens its thread in place", a
 // ends it. It is the user's session; ending its process is the sidebar's job.
 test("x on a session the chat launched interrupts its turn and leaves the session running", async () => {
   const interrupts = async () => (await readFile(path.join(crew.home, "fake-claude-control.log"), "utf8").catch(() => "")).split("\n").filter((line) => line.startsWith("interrupt")).length;
-  await run(CREW, ["sessions", "start", "--provider", "claude", "--effort", "low", "--name", "refunds-api", "--", "work 60"], { env: await sessionEnv() });
+  await run(CREW, ["sessions", "start", "--provider", "claude", "--model", "claude-sonnet-5-5", "--effort", "low", "--name", "refunds-api", "--", "work 60"], { env: await sessionEnv() });
   const launched = await waitFor(
     async () => (await sessions(crew, chat.workspaceId)).find((row) => row.launchedBy === chat.id && row.name === "refunds-api"),
     { timeout: 20_000, message: "the launched session reaches crewd" },
