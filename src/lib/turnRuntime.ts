@@ -242,7 +242,8 @@ function failed(id: string, error: unknown): false {
 }
 
 function lastReply(id: string): string {
-  const blocks = transcript.read(id).blocks;
+  // Not the painted snapshot: with the window behind, it still holds the turn before.
+  const blocks = transcript.latestBlocks(id);
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     const block = blocks[i];
     if (block?.role === "assistant" && block.text.trim()) return block.text.trim().split("\n")[0] ?? "Done";

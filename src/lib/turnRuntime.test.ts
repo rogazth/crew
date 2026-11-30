@@ -191,6 +191,24 @@ describe("news of a session asking", () => {
     await vi.waitFor(() => expect(bodies()).toEqual(["Asks: Which one?"]), { timeout: 3000 });
   });
 
+  // A window in the background paints nothing: the reply has to come from the blocks, not the last frame.
+  it("says the reply of the turn that ended, though no frame painted it", async () => {
+    await transcript.load(bot.id);
+    let seq = 0;
+    const turn = async (text: string) => {
+      emit("transcript-apply", { sessionId: bot.id, seq: (seq += 1), event: { type: "message.delta", text } });
+      emit("transcript-apply", { sessionId: bot.id, seq: (seq += 1), event: { type: "message.completed" } });
+      status("done");
+    };
+    await turn("First reply");
+    await vi.waitFor(() => expect(bodies()).toEqual(["First reply"]), { timeout: 3000 });
+    notifications.resetNotifications();
+    status("working");
+    await turn("Second reply");
+    await vi.waitFor(() => expect(bodies()).toEqual(["First reply", "Second reply"]), { timeout: 3000 });
+    expect(frames.length).toBeGreaterThan(0);
+  });
+
   it("falls back to the vague line when nothing explains it", async () => {
     status("needs-input");
     await vi.waitFor(() => expect(bodies()).toEqual(["Needs your input"]), { timeout: 3000 });
