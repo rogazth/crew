@@ -2042,13 +2042,6 @@ button:not(:disabled):active {
   box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--color-focus) 60%, transparent);
 }
 
-/* Cursor's mark is ink on nothing: on a dark ground it turns light, like a glyph would. */
-@media (prefers-color-scheme: dark) {
-  img[src*="cursor"] {
-    filter: invert(1);
-  }
-}
-
 /* Reduced motion follows the OS: nothing pulses or slides; a spinner turns slowly so work still reads as work. */
 @media (prefers-reduced-motion: reduce) {
   .animate-pulse { animation: none; }

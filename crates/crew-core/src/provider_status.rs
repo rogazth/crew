@@ -20,8 +20,6 @@ use serde_json::Value;
 use crate::shell_path;
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
-/// cursor-agent's `about` and `status` measured 7 to 24 seconds.
-const CURSOR_TIMEOUT: Duration = Duration::from_secs(30);
 /// `grok models` and `grok update --check` measured under a second; a cold
 /// catalog fetch can take longer.
 const GROK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -43,7 +41,6 @@ pub(crate) struct Spec {
 pub(crate) const SPECS: &[Spec] = &[
     Spec { id: "claude", binary: "claude", npm: Some("@anthropic-ai/claude-code") },
     Spec { id: "codex", binary: "codex", npm: Some("@openai/codex") },
-    Spec { id: "cursor", binary: "cursor-agent", npm: None },
     Spec { id: "opencode", binary: "opencode", npm: Some("@opencode/cli") },
     Spec { id: "grok", binary: "grok", npm: None },
 ];
@@ -63,7 +60,7 @@ fn with_cache<R>(id: &'static str, f: impl FnOnce(&mut Cached) -> R) -> R {
 
 /// The CLIs named in `only` (all of them when None), looked up concurrently.
 /// `refresh` skips the caches. A job that ended asks again for its own CLI
-/// only, without waiting on slow ones (cursor-agent's take seconds).
+/// only, without waiting on slow ones.
 pub fn some(only: Option<&[String]>, refresh: bool) -> Vec<ProviderStatus> {
     let specs: Vec<&'static Spec> =
         SPECS.iter().filter(|spec| only.is_none_or(|ids| ids.iter().any(|id| id == spec.id))).collect();
@@ -131,15 +128,11 @@ fn fill(spec: &Spec, path: &Path, refresh: bool, status: &mut ProviderStatus) {
         (Some((at, account)), false) if at.elapsed() < ACCOUNT_TTL => Some(account.clone()),
         _ => None,
     });
-    // Cursor reports its newest release and plan in one call. Grok's updater
-    // says whether a newer build exists (`grok update --check --json`).
-    let cursor = spec.id == "cursor";
-    let want_about = cursor && (cached_latest.is_none() || cached_account.is_none());
+    // Grok's updater says whether a newer build exists (`grok update --check --json`).
     let want_grok_latest = spec.id == "grok" && cached_latest.is_none();
 
-    let (version, npm, about, grok_latest, account) = thread::scope(|scope| {
+    let (version, npm, grok_latest, account) = thread::scope(|scope| {
         let version = scope.spawn(|| run(path, &["--version"], LOOKUP_TIMEOUT).and_then(|out| parse_version(&out)));
-        let about = want_about.then(|| scope.spawn(|| run(path, &["about", "--format", "json"], CURSOR_TIMEOUT)));
         let grok_latest = want_grok_latest.then(|| {
             scope.spawn(|| run(path, &["update", "--check", "--json"], GROK_TIMEOUT).and_then(|out| parse_grok_update(&out)))
         });
@@ -155,7 +148,6 @@ fn fill(spec: &Spec, path: &Path, refresh: bool, status: &mut ProviderStatus) {
         (
             version.join().ok().flatten(),
             npm.and_then(|handle| handle.join().ok().flatten()),
-            about.and_then(|handle| handle.join().ok().flatten()).as_deref().map(parse_cursor_about),
             grok_latest.and_then(|handle| handle.join().ok().flatten()),
             account,
         )
@@ -164,20 +156,16 @@ fn fill(spec: &Spec, path: &Path, refresh: bool, status: &mut ProviderStatus) {
     let latest = match cached_latest {
         Some(latest) => latest,
         None => {
-            let latest = npm.or_else(|| about.as_ref().and_then(|(latest, _)| latest.clone())).or(grok_latest);
+            let latest = npm.or(grok_latest);
             // Offline leaves it unknown; cache that too, so a page that polls does not ask every time.
             // A lookup that timed out or failed is not an answer, though: ask again next time.
-            let failed = (want_about && about.is_none()) || (want_grok_latest && latest.is_none());
+            let failed = want_grok_latest && latest.is_none();
             if latest.is_some() || !failed {
                 with_cache(spec.id, |c| c.latest = Some((Instant::now(), latest.clone())));
             }
             latest
         }
     };
-    let mut account = account;
-    if let (Some(account), Some((_, Some(plan)))) = (account.as_mut(), &about) {
-        account.plan.get_or_insert_with(|| plan.clone());
-    }
     if cached_account.is_none() {
         if let Some(account) = &account {
             with_cache(spec.id, |c| c.account = Some((Instant::now(), account.clone())));
@@ -203,7 +191,6 @@ fn account_of(id: &str, path: &Path) -> Option<ProviderAccount> {
             Some(result) => parse_codex_account(&result),
             None => parse_codex_login(&run(path, &["login", "status"], LOOKUP_TIMEOUT)?),
         },
-        "cursor" => parse_cursor_status(&run(path, &["status", "--format", "json"], CURSOR_TIMEOUT)?),
         // opencode has no account to show: its models answer without one, and what
         // `auth list` holds are other services' credentials.
         // `grok models` exits 0 signed in or out, so the line is the signal.
@@ -326,7 +313,7 @@ pub fn parse_npm_latest(json: &str) -> Option<String> {
 }
 
 /// Whether `latest` is a later release than `version`, by the numbers before
-/// any `-` suffix (Cursor's `2026.10.19-6bbf2c4` has a hash there). Unreadable
+/// any `-` suffix (a `2026.10.19-6bbf2c4` has a hash there). Unreadable
 /// versions are never reported as updates.
 pub fn is_newer(latest: &str, version: &str) -> bool {
     fn numbers(text: &str) -> Option<Vec<u64>> {
@@ -375,22 +362,6 @@ pub fn parse_codex_login(text: &str) -> ProviderAccount {
     }
     // It only says how the login was made (ChatGPT, an API key), not the plan.
     ProviderAccount { signed_in: Some(true), email: None, plan: None }
-}
-
-pub fn parse_cursor_status(json: &str) -> ProviderAccount {
-    let Ok(value) = serde_json::from_str::<Value>(json) else { return ProviderAccount::default() };
-    let signed_in = value
-        .get("isAuthenticated")
-        .and_then(Value::as_bool)
-        .or_else(|| value.get("status").and_then(Value::as_str).map(|status| status == "authenticated"));
-    let email = value.get("userInfo").and_then(|user| string(user, "email")).or_else(|| string(&value, "email"));
-    ProviderAccount { signed_in, email, plan: None }
-}
-
-/// The newest release and the plan, from `cursor-agent about --format json`.
-pub fn parse_cursor_about(json: &str) -> (Option<String>, Option<String>) {
-    let Ok(value) = serde_json::from_str::<Value>(json) else { return (None, None) };
-    (string(&value, "latestVersion"), string(&value, "subscriptionTier"))
 }
 
 /// `You are logged in with grok.com.` or `You are not authenticated.` The line
@@ -512,21 +483,6 @@ mod tests {
         assert_eq!(parse_codex_login("Not logged in").signed_in, Some(false));
         assert_eq!(parse_codex_login("something else").signed_in, None);
         assert_eq!(parse_codex_login("").signed_in, None);
-    }
-
-    #[test]
-    fn cursor_status_and_about_read_their_json() {
-        let status = r#"{"status":"authenticated","isAuthenticated":true,"userInfo":{"email":"a@b.c","userId":1}}"#;
-        assert_eq!(
-            parse_cursor_status(status),
-            ProviderAccount { signed_in: Some(true), email: Some("a@b.c".into()), plan: None }
-        );
-        assert_eq!(parse_cursor_status(r#"{"isAuthenticated":false}"#).signed_in, Some(false));
-        assert_eq!(parse_cursor_status(r#"{"status":"authenticated"}"#).signed_in, Some(true));
-        assert_eq!(parse_cursor_status("Not logged in").signed_in, None);
-        let about = r#"{"cliVersion":"2026.10.01-14929f9","latestVersion":"2026.10.19-6bbf2c4","subscriptionTier":"Free"}"#;
-        assert_eq!(parse_cursor_about(about), (Some("2026.10.19-6bbf2c4".into()), Some("Free".into())));
-        assert_eq!(parse_cursor_about("nope"), (None, None));
     }
 
     #[test]

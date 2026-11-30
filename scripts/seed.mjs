@@ -278,7 +278,7 @@ const scribe = await session("crew", "bot", "Scribe", {
   status: "done",
   ago: 12 * MIN,
 });
-await session("crew", "bot", "Tester", { provider: "cursor", status: "error", ago: 40 * MIN, description: "Runs the e2e suite." });
+await session("crew", "bot", "Tester", { provider: "grok", status: "error", ago: 40 * MIN, description: "Runs the e2e suite." });
 await session("crew", "bot", "Archivist", { ago: 3 * 24 * HOUR, description: "Idle for days." });
 await session("crew", "terminal", "claude — design tokens", { status: "working", ago: 0 });
 await session("crew", "terminal", "codex — release notes", { provider: "codex", status: "done", ago: 25 * MIN });
@@ -293,7 +293,7 @@ const tabsBot = await session("crew", "bot", "Indicator", {
 });
 await session("crew", "bot", "Pixel", { worktree: crewTrees.tabs, provider: "codex", status: "needs-input", ago: 2 * MIN });
 await session("crew", "terminal", "claude — tabs", { worktree: crewTrees.tabs, status: "done", ago: 8 * MIN });
-await session("crew", "bot", "Keys", { worktree: crewTrees.keymap, provider: "cursor", status: "error", ago: 30 * MIN });
+await session("crew", "bot", "Keys", { worktree: crewTrees.keymap, provider: "grok", status: "error", ago: 30 * MIN });
 await session("crew", "terminal", "vitest --watch", { worktree: crewTrees.keymap, provider: "opencode", ago: 2 * HOUR });
 await session("crew", "bot", "Sweeper", { worktree: crewTrees.kumo, status: "done", ago: 50 * MIN });
 // crewTrees.avatars stays empty: a worktree with nobody in it.
@@ -307,7 +307,7 @@ await session("spendo", "bot", "Biweekly", { worktree: spendoTrees.budgets, stat
 // harbor — lots of bots, to see the grid wrap and the folded faces stack.
 for (const [i, name] of ["Atlas", "Beacon", "Comet", "Delta", "Echo", "Flint", "Gale"].entries()) {
   await session("harbor", "bot", name, {
-    provider: ["claude", "codex", "cursor", "opencode", "grok"][i % 5],
+    provider: ["claude", "codex", "opencode", "grok"][i % 4],
     status: ["idle", "working", "idle", "done", "idle", "idle", "error"][i],
     ago: i * 17 * MIN,
   });
@@ -339,7 +339,7 @@ async function child(parent, name, options) {
 const scout = await child(conductor, "Scout", { model: "claude-sonnet-5-5", description: "Audit the dependencies for 0.4", ago: 9 * MIN });
 const flake = await child(conductor, "Flake hunter", { provider: "codex", model: "gpt-5.5-codex", description: "Find why W1 fails one run in five", status: "working" });
 const notes = await child(conductor, "Release notes", { provider: "opencode", description: "Draft the 0.4 release notes", status: "needs-input", ago: 2 * MIN });
-const port = await child(conductor, "Linux port", { provider: "cursor", description: "Port the keymap tests to Linux", status: "error", ago: 6 * MIN });
+const port = await child(conductor, "Linux port", { provider: "grok", description: "Port the keymap tests to Linux", status: "error", ago: 6 * MIN });
 const spike = await child(conductor, "Bundle spike", { model: "claude-haiku-5-5", description: "Try splitting the chat bundle", status: "exited", ago: 20 * MIN });
 const checklist = await session("crew", "terminal", "Release checklist", { description: "Walk through the release by hand", ago: 15 * MIN });
 checklist.launchedBy = conductor.id;
@@ -369,13 +369,13 @@ const rw = {
   schema: await child(rewrite, "Schema audit", { provider: "codex", model: "gpt-5.5-codex", description: "Map every money column", status: "done", ago: 31 * MIN }),
   importer: await child(rewrite, "Importer", { model: "claude-sonnet-5-5", description: "Rebuild the bank statement importer", status: "working" }),
   rounding: await child(rewrite, "Rounding bug", { provider: "codex", model: "gpt-5.5-codex", description: "Find the off-by-one-cent in transfers", status: "needs-input", ago: 4 * MIN }),
-  ui: await child(rewrite, "Budgets UI", { provider: "cursor", description: "Move the budget bars onto ledger totals", status: "working" }),
+  ui: await child(rewrite, "Budgets UI", { provider: "grok", description: "Move the budget bars onto ledger totals", status: "working" }),
   bench: await child(rewrite, "Perf bench", { model: "claude-haiku-5-5", description: "Benchmark the monthly summary query", status: "error", ago: 9 * MIN }),
   docs: await child(rewrite, "Docs", { provider: "opencode", description: "Document the double-entry model", status: "done", ago: 13 * MIN }),
   cleanup: await child(rewrite, "Old API cleanup", { model: "claude-sonnet-5-5", description: "Delete the v1 transactions API", status: "exited", ago: 24 * MIN }),
   fixtures: await child(rewrite, "Fixtures", { provider: "codex", model: "gpt-5.5-codex", description: "Generate a year of fake statements", status: "working" }),
 };
-const csvParser = await child(rw.importer, "CSV parser", { provider: "cursor", description: "Parse the five bank CSV dialects", status: "done", ago: 7 * MIN });
+const csvParser = await child(rw.importer, "CSV parser", { provider: "grok", description: "Parse the five bank CSV dialects", status: "done", ago: 7 * MIN });
 const ofxParser = await child(rw.importer, "OFX parser", { provider: "opencode", description: "Parse OFX 1.x and 2.x", status: "working" });
 const prReview = await session("spendo", "terminal", "Review ledger PR", { provider: "codex", model: "gpt-5.5-codex", description: "Review the ledger PR before it lands", status: "needs-input", ago: 2 * MIN });
 prReview.launchedBy = rewrite.id;
@@ -476,7 +476,7 @@ const deployer = await remoteSession("api", "bot", "Deployer", { description: "S
 const migrator = await remoteSession("api", "bot", "Migrator", { provider: "codex", description: "Writes and checks the migrations.", status: "needs-input", ago: 4 * MIN });
 await remoteSession("api", "bot", "Indexer", { provider: "opencode", status: "done", ago: 35 * MIN });
 await remoteSession("api", "terminal", "htop", { ago: 2 * HOUR });
-await remoteSession("infra", "bot", "Planner", { provider: "cursor", description: "Reads terraform plans.", ago: 26 * HOUR });
+await remoteSession("infra", "bot", "Planner", { provider: "grok", description: "Reads terraform plans.", ago: 26 * HOUR });
 await remote.rpc("state_set", {
   key: `tabs:${remoteWorkspaces.api.id}`,
   value: JSON.stringify({ tabs: remoteSessions.filter((s) => s.ws === "api").map((s) => ({ id: `session:${s.id}`, kind: "session", sessionId: s.id })), activeId: `session:${deployer.id}` }),
@@ -852,7 +852,7 @@ const tester = sessions.find((s) => s.name === "Tester");
 transcript(tester.id, [
   { role: "user", text: "Run the e2e suite.", ago: 45 * MIN },
   tool("Bash", "Run npm run e2e", { kind: "command", command: "npm run e2e", exitCode: 1, output: "✖ W1: a worktree is made, worked in, dirtied and removed\n  Error: git lists the new worktree: gave up after 10000ms" }, "failed"),
-  { role: "system", text: "cursor-agent exited with code 1." },
+  { role: "system", text: "grok exited with code 1." },
 ]);
 
 // ---------- letters between sessions ----------
@@ -1018,7 +1018,7 @@ const conductorBlocks = [
     fromKind: "session",
   }),
 ];
-const PORT_FAIL = "Its turn failed: cursor-agent exited with code 1\nWhat it said last:\n\nThe container has no `xkbcommon`, so the layout tests can't load a keymap. Installing it next.";
+const PORT_FAIL = "Its turn failed: grok exited with code 1\nWhat it said last:\n\nThe container has no `xkbcommon`, so the layout tests can't load a keymap. Installing it next.";
 conductorBlocks.push(
   received(port, PORT_FAIL, mail(port, conductor, PORT_FAIL, 6 * MIN, { kind: "report", fromKind: "session" }), 6 * MIN, { letterKind: "report", fromKind: "session" }),
   {
@@ -1089,10 +1089,10 @@ const portBlocks = [
   started(port, 34 * MIN),
   tool("Bash", "Run the tests in ubuntu:24.04", { kind: "command", command: "docker run --rm -v $PWD:/app -w /app ubuntu:24.04 npx vitest run src/lib/keymap.test.ts", exitCode: 1, output: "Error: libxkbcommon.so.0: cannot open shared object file: No such file or directory" }, "failed"),
   { role: "assistant", text: "The container has no `xkbcommon`, so the layout tests can't load a keymap. Installing it next." },
-  { role: "system", text: "cursor-agent exited with code 1." },
+  { role: "system", text: "grok exited with code 1." },
 ];
 transcript(port.id, portBlocks);
-settle(port, portBlocks, "error", "cursor-agent exited with code 1");
+settle(port, portBlocks, "error", "grok exited with code 1");
 
 const spikeBlocks = [
   started(spike, 33 * MIN),
@@ -1300,7 +1300,7 @@ const RW_PLAN = `## Ledger rewrite: who does what
 | Schema audit | codex | every money column, read-only |
 | Importer | claude | the importer, with its own parsers |
 | Rounding bug | codex | the lost cent on CLP ↔ USD |
-| Budgets UI | cursor | bars on ledger totals |
+| Budgets UI | grok | bars on ledger totals |
 | Perf bench | claude | the monthly summary, before and after |
 | Docs | opencode | docs/ledger.md |
 | Old API cleanup | claude | delete v1 |

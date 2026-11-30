@@ -3,9 +3,9 @@ import { fuzzyMatch } from "./fuzzy";
 import type { ListedModel } from "./protocol";
 
 /** Provider + model registry. Adding a provider is a row here, never an `if`. */
-export type ProviderId = "claude" | "cursor" | "codex" | "opencode" | "grok";
+export type ProviderId = "claude" | "codex" | "opencode" | "grok";
 
-/** How hard the model thinks, least to most. `none` and `minimal` are only some cursor models'. */
+/** How hard the model thinks, least to most. `none` and `minimal` are only some models'. */
 export type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /** What a session may do without asking, least to most. Crew's own levels: the daemon says each in the CLI's terms. */
@@ -18,7 +18,7 @@ export type Model = {
   /** Where its effort stops short of the provider's: Opus 4.5 has no max. */
   efforts?: Effort[];
   /**
-   * The id each effort runs, where the effort is part of the id: cursor's
+   * The id each effort runs, where a listing puts the effort in the id:
    * `grok-4.7-low` … `grok-4.7-xhigh` are one model. `id` is the one the CLI
    * runs when nothing is said.
    */
@@ -27,7 +27,7 @@ export type Model = {
   defaultEffort?: Effort;
   /** The fast id for each effort that has one: `grok-4.7-high-fast` beside `grok-4.7-high`. */
   fastVariants?: Partial<Record<Effort, string>>;
-  /** The fast id of a model whose effort is not part of the id: `composer-2.5-fast`. */
+  /** The fast id of a model whose effort is not part of the id: `grok-4.7-fast`. */
   fastId?: string;
   /**
    * Codex service tiers besides Standard. Absent until the catalog is read;
@@ -93,37 +93,6 @@ export const PROVIDERS: ProviderDef[] = [
       { id: "claude-opus-4-5", label: "Opus 4.5", efforts: ["low", "medium", "high"] },
       { id: "claude-sonnet-4-6", label: "Sonnet 4.6" },
       { id: "claude-sonnet-4-5", label: "Sonnet 4.5", efforts: ["low", "medium", "high"] },
-    ],
-  },
-  {
-    id: "cursor",
-    label: "Cursor",
-    binary: "cursor-agent",
-    // Its model ids carry their effort, `grok-4.7-high`: each model's
-    // `variants`, read from `cursor-agent models` (`loadListedModels`).
-    efforts: [],
-    listsModels: true,
-    cliModel: true,
-    defaultModel: "auto",
-    models: [
-      { id: "auto", label: "Auto", note: "Default" },
-      { id: "composer-2.5", label: "Composer 2.5" },
-      { id: "grok-4.7-high", label: "Grok 4.7" },
-      { id: "cursor-grok-4.6-high", label: "Grok 4.6" },
-      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
-      { id: "claude-fable-5-1-thinking-high", label: "Fable 5.1" },
-      { id: "claude-opus-5-5-high", label: "Opus 5.5" },
-      { id: "claude-opus-5-thinking-high", label: "Opus 5" },
-      { id: "claude-sonnet-5-thinking-high", label: "Sonnet 5" },
-      { id: "gpt-5.6-sol-medium", label: "GPT-5.6 Sol" },
-      { id: "gemini-3.8-flash-high", label: "Gemini 3.8 Flash" },
-      { id: "cursor-grok-4.5-high", label: "Grok 4.5" },
-      { id: "claude-opus-4-8-thinking-high", label: "Opus 4.8" },
-      { id: "claude-4.6-opus-high-thinking", label: "Opus 4.6" },
-      { id: "claude-4.6-sonnet-medium-thinking", label: "Sonnet 4.6" },
-      { id: "gpt-5.5-medium", label: "GPT-5.5" },
-      { id: "gpt-5.4-medium", label: "GPT-5.4" },
-      { id: "gpt-5.2", label: "GPT-5.2" },
     ],
   },
   {
@@ -216,6 +185,15 @@ export const EFFORT_LABELS: Record<Effort, string> = {
 export const providerOf = (id: string): ProviderDef | undefined =>
   PROVIDERS.find((p) => p.id === id);
 
+/** Names of providers Crew no longer runs, for the old sessions that still carry them. */
+const RETIRED_LABELS: Record<string, string> = { cursor: "Cursor" };
+
+/** A provider Crew no longer runs: its old sessions read, and take nothing new. */
+export const isRetiredProvider = (id: string): boolean => id in RETIRED_LABELS;
+
+/** A provider's name as shown: its own, a retired one's, else the id itself. */
+export const providerLabel = (id: string): string => providerOf(id)?.label ?? RETIRED_LABELS[id] ?? id;
+
 export function modelsOf(providerId: string): Model[] {
   return listed.get(providerId) ?? providerOf(providerId)?.models ?? [];
 }
@@ -260,8 +238,8 @@ export function searchModels(providers: readonly ProviderDef[], query: string): 
       scored.push({ match: { provider: provider.id, model }, score: best + (named ? PROVIDER_NAMED : 0) });
     }
   }
-  // Equal matches of one family (Grok 4.5, Grok 4.7) go newest first: cursor's
-  // CLI lists its models in no such order. Families keep the order they came in.
+  // Equal matches of one family (Grok 4.5, Grok 4.7) go newest first: a CLI
+  // may list its models in no such order. Families keep the order they came in.
   const firstSeen = new Map<string, number>();
   const keyed = scored.map((entry, index) => {
     const { family, version } = versionOf(entry.match.model.label);
@@ -469,7 +447,7 @@ export function pickProvider(preferred: AgentChoice, installed: ProviderDef[]): 
 
 /** "Claude Opus 5" — the top line of a sidebar row. */
 export function providerLine(providerId: string, modelId: string): string {
-  const label = providerOf(providerId)?.label ?? providerId;
+  const label = providerLabel(providerId);
   return modelId ? `${label} ${modelLabel(providerId, modelId)}` : label;
 }
 
@@ -511,7 +489,7 @@ export function parseAgentChoice(raw: string | null): AgentChoice | null {
 /** Every effort, least to most: the order a model's are offered in. */
 const EFFORTS = Object.keys(EFFORT_LABELS) as Effort[];
 
-/** How cursor-agent spells each effort in an id and in a label, longest first. */
+/** How a listing spells each effort in an id and in a label, longest first. */
 const EFFORT_SPELLINGS: [suffix: string, effort: Effort, word: string][] = [
   ["extra-high", "xhigh", "Extra High"],
   ["xhigh", "xhigh", "Extra High"],
@@ -605,7 +583,7 @@ function pairNamedFast(models: Model[]): Model[] {
   return models.filter((_, index) => !drop.has(index));
 }
 
-/** Efforts a listing names on the model itself, least to most. Cursor's live in the id. */
+/** Efforts a listing names on the model itself, least to most. Ones in the id are `variants`. */
 function applyListedEfforts(models: Model[], rows: ListedModel[]) {
   const byId = new Map(rows.map((row) => [row.id, row]));
   for (const model of models) {

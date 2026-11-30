@@ -168,8 +168,7 @@ const SCENARIOS = {
     },
   },
   // Naming a model the way a person does, under a provider that does not have
-  // it. A codex bot asked for "grok 4.6" and reported back that Grok was not
-  // available here; it is, under cursor, spelled cursor-grok-4.6-high.
+  // it: a codex bot asked for "grok 4.6" lands on Grok, as grok-4.6.
   create: {
     prompt:
       "Create a bot called Scout that runs on Grok 4.6 and reads documentation. Then reply with one short sentence saying what provider and model it ended up on.",
@@ -183,7 +182,7 @@ const SCENARIOS = {
         ["the bot was created at all", Boolean(made), made ? `${made.provider}/${made.model}` : "no Scout"],
         [
           "it landed on the provider that has Grok",
-          made?.provider === "cursor" && made?.model?.includes("grok-4.6"),
+          made?.provider === "grok" && made?.model?.includes("grok-4.6"),
           made ? `${made.provider}/${made.model}` : "",
         ],
         ["it got there in one call", asked.length === 1, `${asked.length} calls`],

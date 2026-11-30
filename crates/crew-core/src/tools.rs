@@ -29,29 +29,6 @@ const PROVIDERS: &[(&str, &[&str])] = &[
             "claude-sonnet-4-5",
         ],
     ),
-    (
-        "cursor",
-        &[
-            "auto",
-            "composer-2.5",
-            "grok-4.7-high",
-            "cursor-grok-4.6-high",
-            "gpt-5.3-codex",
-            "claude-fable-5-1-thinking-high",
-            "claude-opus-5-5-high",
-            "claude-opus-5-thinking-high",
-            "claude-sonnet-5-thinking-high",
-            "gpt-5.6-sol-medium",
-            "gemini-3.8-flash-high",
-            "cursor-grok-4.5-high",
-            "claude-opus-4-8-thinking-high",
-            "claude-4.6-opus-high-thinking",
-            "claude-4.6-sonnet-medium-thinking",
-            "gpt-5.5-medium",
-            "gpt-5.4-medium",
-            "gpt-5.2",
-        ],
-    ),
     ("codex", &["gpt-6-astra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"]),
     (
         "opencode",
@@ -73,12 +50,11 @@ const PROVIDERS: &[(&str, &[&str])] = &[
 ];
 
 /// The model a session runs when none was picked and the CLI's own selection
-/// cannot be read. Cursor, Codex, opencode and Grok otherwise use that
+/// cannot be read. Codex, opencode and Grok otherwise use that
 /// selection (`unnamed_model`). Mirrors `defaultModel` in `src/lib/providers.ts`.
 pub fn default_model(provider: &str) -> &'static str {
     match provider {
         "claude" => "claude-opus-5-5",
-        "cursor" => "auto",
         _ => PROVIDERS.iter().find(|(name, _)| *name == provider).and_then(|(_, models)| models.first().copied()).unwrap_or(""),
     }
 }
@@ -97,7 +73,7 @@ pub fn default_effort(provider: &str) -> &'static str {
 pub fn effort_property() -> Value {
     json!({
         "type": "string",
-        "description": "Required. How hard it thinks: low, medium, high, xhigh or max for claude; minimal to max for codex; low to xhigh for grok; \"none\" for cursor and opencode, whose model id carries it. Choose it for the job; nothing defaults it."
+        "description": "Required. How hard it thinks: low, medium, high, xhigh or max for claude; minimal to max for codex; low to xhigh for grok; \"none\" for opencode, whose model id carries it. Choose it for the job; nothing defaults it."
     })
 }
 
@@ -152,7 +128,7 @@ pub fn with_effort(caller: &Caller, name: &str, mut args: Value) -> Value {
 }
 
 /// The efforts a provider's CLI takes as a setting of its own. Empty for a CLI
-/// whose model ids carry the effort (cursor, opencode). Grok's model-by-model
+/// whose model ids carry the effort (opencode). Grok's model-by-model
 /// list is the CLI's, so this is the widest it offers.
 pub fn efforts(provider: &str) -> &'static [&'static str] {
     match provider {
@@ -165,7 +141,7 @@ pub fn efforts(provider: &str) -> &'static [&'static str] {
 
 /// The effort a call that starts a session or a bot names. It is required: a
 /// default would run a job at an effort nobody chose. A CLI that takes none as
-/// a setting (cursor, opencode) is told `none`, and the session keeps the
+/// a setting (opencode) is told `none`, and the session keeps the
 /// effort its model id carries. Returns what the session stores.
 pub fn named_effort(provider: &str, args: &Value) -> Result<String, String> {
     let allowed = efforts(provider);
@@ -186,11 +162,10 @@ pub fn named_effort(provider: &str, args: &Value) -> Result<String, String> {
     }
 }
 
-/// A session's model when the caller named none. Cursor, Codex, opencode and
-/// Grok use whatever their CLI has selected; the rest use `default_model`.
+/// A session's model when the caller named none. Codex, opencode and Grok
+/// use whatever their CLI has selected; the rest use `default_model`.
 pub fn unnamed_model(provider: &str) -> String {
     match provider {
-        "cursor" => crate::provider_session::cursor_configured_model(),
         "codex" => crate::provider_session::codex_configured_model(),
         "opencode" => crate::provider_session::opencode_configured_model(),
         "grok" => crate::provider_session::grok_configured_model(),
@@ -469,7 +444,7 @@ pub(crate) fn provider_names() -> Vec<&'static str> {
 ///
 /// It rides in `create_bot`'s own schema rather than behind a tool of its
 /// own: the moment a bot needs a model id is the moment it is reading this
-/// schema, and there is no second moment. Thirty-six ids are shorter than most
+/// schema, and there is no second moment. Thirty-odd ids are shorter than most
 /// tools' arguments, and only a turn that looks up `create_bot` pays for
 /// them. Without it a bot guesses from memory — `grok-4.6` under codex,
 /// which is neither the provider nor the spelling — and reports back that the
@@ -481,13 +456,8 @@ pub(crate) fn model_sheet() -> String {
         .map(|(provider, models)| format!("{provider}: {}", models.join(", ")))
         .collect::<Vec<_>>()
         .join("\n");
-    format!("{sheet}\n{CURSOR_LISTED}\n{GROK_LISTED}")
+    format!("{sheet}\n{GROK_LISTED}")
 }
-
-/// cursor-agent lists hundreds of ids for an account, one per effort and fast
-/// variant: too many for a schema, so the sheet names the pattern instead.
-const CURSOR_LISTED: &str = "cursor also takes every id `cursor-agent models` lists, its effort and speed in the id: \
-     grok-4.7-high, claude-opus-5-5-xhigh, gpt-5.6-sol-low-fast.";
 
 /// Grok's catalogue and each model's efforts change without a release of Crew,
 /// so the sheet names the pattern instead of a list.
@@ -514,7 +484,6 @@ fn with_listed(provider: &str, models: &[&str]) -> Vec<String> {
 fn listed_models(provider: &str) -> Vec<String> {
     match provider {
         "claude" => crate::provider_session::claude_models().into_iter().map(|m| m.id).collect(),
-        "cursor" => crate::provider_session::cursor_models().into_iter().map(|m| m.id).collect(),
         "grok" => crate::provider_session::grok_models().into_iter().map(|m| m.id).collect(),
         _ => Vec::new(),
     }
@@ -701,7 +670,7 @@ pub fn on_demand(name: &str) -> bool {
 
 /// The two words models have mixed up before, said the same way wherever a
 /// model reads them: here, in `instructions()`, and in the session tools.
-pub const GLOSSARY: &str = "A bot is a persistent identity Crew keeps: a name, a mailbox and a history; send_message reaches it. A session is one provider CLI (claude, codex, opencode, cursor, grok) running a conversation; a bot outlives its sessions, and a session can be thrown away. A subagent is a session started with delegate to do one job for the session that started it, with any provider: nested under its parent and reporting to it, it keeps its conversation, so a message resumes it later. A session of the user's, an independent one, is started with start_session: it shows in the sidebar like one the user opened, starts on the prompt it was given and reports to nobody. A message is a letter written with send_message; it arrives as a turn, in an envelope that names who wrote it. A report is a subagent's last message of a turn its parent started; it needs no tool. A subagent works for the session that started it; a session works for the user.";
+pub const GLOSSARY: &str = "A bot is a persistent identity Crew keeps: a name, a mailbox and a history; send_message reaches it. A session is one provider CLI (claude, codex, opencode, grok) running a conversation; a bot outlives its sessions, and a session can be thrown away. A subagent is a session started with delegate to do one job for the session that started it, with any provider: nested under its parent and reporting to it, it keeps its conversation, so a message resumes it later. A session of the user's, an independent one, is started with start_session: it shows in the sidebar like one the user opened, starts on the prompt it was given and reports to nobody. A message is a letter written with send_message; it arrives as a turn, in an envelope that names who wrote it. A report is a subagent's last message of a turn its parent started; it needs no tool. A subagent works for the session that started it; a session works for the user.";
 
 /// Every tool a caller of this kind is listed once every family is
 /// registered, as the daemon has them.
@@ -1261,9 +1230,9 @@ fn parse_runs(raw: &str) -> Vec<(String, i64)> {
 
 /// Everything that could be the model somebody asked for, wherever it lives.
 ///
-/// The same model is spelled differently by every provider — Grok 4.6 is
-/// `cursor-grok-4.6-high` under cursor and does not exist under codex — so a
-/// caller who knows it as "grok 4.6" has no way to reach it by guessing.
+/// The same model is spelled differently by every provider — Opus 5.5 is
+/// `claude-opus-5-5` under claude and does not exist under codex — so a
+/// caller who knows it as "opus 5.5" has no way to reach it by guessing.
 /// Matching on letters and digits alone forgives the spacing, the dashes and
 /// the case, which is all the difference usually is.
 fn like(wanted: &str) -> Vec<(&'static str, String)> {
@@ -1294,7 +1263,7 @@ pub(crate) fn unknown_model(wanted: &str, provider: &str) -> String {
              Pass provider and model together."
         );
     }
-    // Crew's own lists: cursor-agent's runs to hundreds of variants.
+    // Crew's own lists: a CLI's own listing can run long.
     let mine = PROVIDERS.iter().find(|(name, _)| *name == provider).map(|(_, models)| models.join(", ")).unwrap_or_default();
     let mine = if mine.is_empty() { "whatever its CLI lists".to_string() } else { mine };
     format!(
@@ -1598,10 +1567,11 @@ mod tests {
         }
     }
 
-    /// Measured, not guessed: a codex agent asked for "grok-4.6", `create_bot`
-    /// defaulted the provider to its own, and the refusal listed five codex
-    /// models. The agent reported back that Grok was not available here. It is
-    /// — under cursor, spelled `cursor-grok-4.6-high`.
+    /// Measured, not guessed: a codex agent asked for a model of another
+    /// provider, `create_bot` defaulted the provider to its own, and the
+    /// refusal listed five codex models. The agent reported back that the
+    /// model was not available here. It is: under claude, spelled
+    /// `claude-opus-5-5`.
     #[test]
     fn a_model_that_lives_under_another_provider_says_where_it_is() {
         let store = store();
@@ -1619,19 +1589,19 @@ mod tests {
         )
         .expect("bot");
 
-        for asked in ["grok-4.6", "Grok 4.6", "grok_4_6"] {
+        for asked in ["opus-5.5", "Opus 5.5", "opus_5_5"] {
             let out = call(
                 &store,
                 &transcripts,
                 &luna,
                 "create_bot",
-                json!({ "name": "Grok", "description": "You think.", "model": asked }),
+                json!({ "name": "Opus", "description": "You think.", "model": asked }),
             )
             .expect("call");
             assert!(is_error(&out), "{asked} was accepted: {}", body(&out));
             let said = body(&out);
-            assert!(said.contains("cursor-grok-4.6-high"), "{asked}: {said}");
-            assert!(said.contains("provider cursor"), "{asked}: {said}");
+            assert!(said.contains("claude-opus-5-5"), "{asked}: {said}");
+            assert!(said.contains("provider claude"), "{asked}: {said}");
         }
     }
 
@@ -1654,7 +1624,7 @@ mod tests {
         .expect("call");
         assert!(is_error(&out), "{}", body(&out));
         let said = body(&out);
-        for provider in ["claude:", "cursor:", "codex:", "opencode:"] {
+        for provider in ["claude:", "codex:", "opencode:"] {
             assert!(said.contains(provider), "{provider} missing: {said}");
         }
         assert!(said.contains("grok takes every id"), "grok's pattern missing: {said}");
@@ -2134,7 +2104,6 @@ mod effort_env_tests {
         assert_eq!(effort_from_env("claude", low()).as_deref(), Some("low"));
         assert_eq!(effort_from_env("codex", low()).as_deref(), Some("low"));
         assert_eq!(effort_from_env("opencode", low()), None);
-        assert_eq!(effort_from_env("cursor", low()), None);
         assert_eq!(effort_from_env("claude", Some(String::new())), None);
         assert_eq!(effort_from_env("claude", None), None);
     }

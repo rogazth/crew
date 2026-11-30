@@ -83,8 +83,12 @@ pub fn record_reporting(
             params![session_id, cursor, kind, outcome, report, request.map(|value| value.to_string()), now_millis()],
         )?;
         tx.execute("UPDATE sessions SET cursor = MAX(cursor, ?2) WHERE id = ?1", params![session_id, cursor])?;
+        // The event stands; a letter for a retired provider's session (a
+        // subagent's report to it, say) is dropped, as nothing would read it.
         if let Some(letter) = letter {
-            crate::mailbox::insert(&tx, letter)?;
+            if crate::mailbox::retired_target(&tx, &letter.to_session)?.is_none() {
+                crate::mailbox::insert(&tx, letter)?;
+            }
         }
         tx.commit()
     })?;

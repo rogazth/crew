@@ -435,7 +435,8 @@ impl SessionTools {
                     let about: String = line.chars().take(100).collect();
                     out["about"] = json!(if about.len() < line.len() { format!("{about}…") } else { about });
                 }
-                out["write"] = json!(self.may_send(caller, row).is_ok());
+                // A retired provider's session is read only: nobody writes to it.
+                out["write"] = json!(self.may_send(caller, row).is_ok() && session::refuse_retired(row).is_ok());
                 out
             })
             .collect();
@@ -479,6 +480,8 @@ impl SessionTools {
         }
         let target = self.find_peer(caller, &to)?;
         self.may_send(caller, &target)?;
+        // Read only: no letter, answer or decision reaches a retired provider's session.
+        session::refuse_retired(&target)?;
         if let Some(decision) = decision {
             return self.decide(caller, &target, decision, body.as_deref());
         }
@@ -1861,6 +1864,7 @@ impl SessionTools {
         let id = text(args.get("session")).ok_or("session is required")?;
         let target = self.find_peer(caller, &id)?;
         self.may_write(caller, &target)?;
+        session::refuse_retired(&target)?;
         let running = self.turns.is_running(&target.id);
         let body = text(args.get("text"));
         tracing::info!(session_id = %target.id, running, redirect = body.is_some(), "session.interrupt_requested");
@@ -2178,7 +2182,7 @@ pub fn catalog() -> Vec<Tool> {
                 "properties": {
                     "to": { "type": "string", "description": "The id of a bot or a session, from list_peers or from the line a message arrived on. Not a name: names are the user's to change." },
                     "text": { "type": "string", "description": "What to say. Give it everything it needs; it cannot see your conversation." },
-                    "steer": { "type": "boolean", "description": "True by default: into its running turn, read at its next step without interrupting a tool (Claude, Codex, opencode); if nothing runs, it starts a turn; Cursor and Grok read it when their turn ends. false: held until the turn ends, for something that must not touch the work in progress." },
+                    "steer": { "type": "boolean", "description": "True by default: into its running turn, read at its next step without interrupting a tool (Claude, Codex, opencode); if nothing runs, it starts a turn; Grok reads it when its turn ends. false: held until the turn ends, for something that must not touch the work in progress." },
                     "answers": { "type": "array", "items": { "type": "string" }, "description": "To a subagent waiting on several questions: one answer per question, in the order asked." },
                     "decision": { "type": "string", "enum": ["allow", "deny"], "description": "To a subagent you started that waits on an approval you were told of (a command, an edit, the user's browser): allow or deny it." }
                 },
@@ -2190,7 +2194,7 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "delegate",
             description: concat!(
-                "Hand one job to a subagent: a provider CLI (claude, codex, opencode, cursor or grok) working on prompt, in this workspace, for you, as a harness's own subagent would. It is nested under you. It sees nothing of your conversation: put everything it needs in the prompt. ",
+                "Hand one job to a subagent: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, for you, as a harness's own subagent would. It is nested under you. It sees nothing of your conversation: put everything it needs in the prompt. ",
                 "Each time it ends a turn you started, its final message, its report, comes back to you; a bot or a session is woken by it as a turn of its own (reports that come close together are one turn), so end your turn rather than wait or poll. A turn the user starts in its tab reports only to the user. read_session reads what it did, send_message gives it more or answers its question, stop_session ends it. ",
                 "wait: true blocks here until its turn ends and returns the report, or returns early with its questions if it asks one, or when it waits on the user; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
                 "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. A subagent keeps its conversation: one that finished, sat idle or was stopped picks up where it left off on your next send_message, so give it follow-up work rather than start another. ",
@@ -2203,7 +2207,7 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "start_session",
             description: concat!(
-                "Start a separate session: a provider CLI (claude, codex, opencode, cursor or grok) working on prompt, in this workspace, that shows in the sidebar like one the user opened. It is the user's: it works for the user, reports to nobody, is not capped and is not ended when idle. It opens as a chat. ",
+                "Start a separate session: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, that shows in the sidebar like one the user opened. It is the user's: it works for the user, reports to nobody, is not capped and is not ended when idle. It opens as a chat. ",
                 "Use it when the user wants a session they can see and talk to. Do not use it just because the user said \"subagent\": that is delegate. ",
                 "It sees nothing of your conversation: put everything it needs in the prompt. Its first prompt arrives in a message naming you, so it can answer with send_message to your id (unless your CLI takes no letters); to coordinate, say so in the prompt (\"product decisions: ask me with send_message to <your id>, not the user\"). Crew does nothing more for you than record that you launched it. read_session and stop_session are for subagents. ",
                 "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. request_id makes the call safe to retry: the same id from you returns the session the first call made. For several at once, start_sessions."
@@ -2311,7 +2315,7 @@ pub fn catalog() -> Vec<Tool> {
                     "session": session_arg(),
                     "action": { "type": "string", "enum": ["rename", "effort", "delete"] },
                     "name": { "type": "string", "description": "With rename: the new name." },
-                    "effort": { "type": "string", "description": "With effort: low, medium, high, xhigh or max for claude; minimal to max for codex; low to xhigh for grok. cursor and opencode carry it in the model id and refuse." }
+                    "effort": { "type": "string", "description": "With effort: low, medium, high, xhigh or max for claude; minimal to max for codex; low to xhigh for grok. opencode carries it in the model id and refuses." }
                 },
                 "required": ["session", "action"]
             }),
@@ -3096,17 +3100,17 @@ while True:
         assert!(!idle["note"].as_str().unwrap().contains("Not steered"), "{idle}");
     }
 
-    /// Cursor takes nothing into a running turn: a default send waits for it
-    /// and says why, which a send to an idle Cursor session does not.
+    /// Grok takes nothing into a running turn: a default send waits for it
+    /// and says why, which a send to an idle Grok session does not.
     #[test]
-    fn a_default_message_to_a_busy_cursor_session_is_queued_with_the_reason() {
+    fn a_default_message_to_a_busy_grok_session_is_queued_with_the_reason() {
         let w = world();
         let parent = w.session("terminal", "shell", "full");
-        let (id, _) = w.cursor(&parent, "SLEEP 2", None);
+        let (id, _) = w.grok(&parent, "SLEEP 2");
         until_tool(&w, &parent, &id);
         let sent = w.call(&parent, "send_message", json!({ "to": id, "text": "and this" })).expect("send");
         assert_eq!(sent["delivery"], "queued", "{sent}");
-        assert!(sent["note"].as_str().unwrap().contains("cursor cannot take a message"), "{sent}");
+        assert!(sent["note"].as_str().unwrap().contains("grok cannot take a message"), "{sent}");
         assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: SLEEP 2");
         assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: and this");
         w.settle(&id);
@@ -4157,17 +4161,115 @@ time.sleep(600)
         w.settle(&mine.id);
     }
 
-    /// Cursor says nothing of its servers, so none are reported, and there is
+    /// A Cursor session from before Cursor became Grok Build is read only: its
+    /// transcript reads in full, and every way of writing to it (the user's
+    /// send, a queued or steered one, Send now, an agent's message or
+    /// interrupt, a restart) is refused with one message, leaving nothing
+    /// queued. No agent is told it may write to it, and none can start one.
+    #[test]
+    fn a_cursor_session_reads_in_full_and_refuses_anything_sent_to_it() {
+        let w = world();
+        let left = w.user_session("cursor", "auto", "full");
+        let hub = w.turns.transcripts();
+        hub.append_user(&left.id, "what we said back then", false, None, None);
+        hub.flush(&left.id);
+        let shell = w.session("terminal", "shell", "full");
+
+        let read = w.call(&shell, "read_session", json!({ "session": left.id })).expect("read");
+        assert!(read["text"].as_str().unwrap().contains("what we said back then"), "{read}");
+
+        for mode in [None, Some("steer"), Some("queue")] {
+            let refused = w
+                .turns
+                .start_by_user(TurnStart {
+                    session_id: left.id.clone(),
+                    cwd: w.dir.to_string_lossy().into_owned(),
+                    text: "hello again".into(),
+                    files: None,
+                    mentions: None,
+                    hidden: None,
+                    from_bot: None,
+                    sent_at: None,
+                    nonce: None,
+                    letter_id: None,
+                    mode: mode.map(str::to_string),
+                    command: None,
+                    skills: None,
+                })
+                .unwrap_err();
+            assert_eq!(refused, session::CURSOR_RETIRED, "{mode:?}");
+        }
+        let sent = w.call(&shell, "send_message", json!({ "to": left.id, "text": "and you?" })).unwrap_err();
+        assert_eq!(sent, session::CURSOR_RETIRED);
+        let steered = w.call(&shell, "send_message", json!({ "to": left.id, "text": "now", "steer": true })).unwrap_err();
+        assert_eq!(steered, session::CURSOR_RETIRED);
+        let interrupted = w.call(&shell, "interrupt_session", json!({ "session": left.id, "text": "stop" })).unwrap_err();
+        assert_eq!(interrupted, session::CURSOR_RETIRED);
+        assert_eq!(mailbox::waiting_count(w.turns.store(), &left.id).unwrap(), 0, "nothing was queued");
+        // No letter is written for it, and a subagent's report to it is dropped.
+        let enqueued = mailbox::enqueue(w.turns.store(), &left.id, &mailbox::user(), "later").unwrap_err();
+        assert_eq!(enqueued, session::CURSOR_RETIRED);
+        let kid = session::create_child(
+            w.turns.store(),
+            w.workspace.clone(),
+            "kid".into(),
+            "codex".into(),
+            "gpt-5.6-luna".into(),
+            "full".into(),
+            None,
+            Some(left.id.clone()),
+        )
+        .expect("kid");
+        w.report_to(&left.id, &kid, "done", 1);
+        assert_eq!(mailbox::waiting_count(w.turns.store(), &left.id).unwrap(), 0, "the report did not pile up");
+        assert_eq!(session_events::latest(w.turns.store(), &kid.id).unwrap().map(|event| event.cursor), Some(1));
+        // A letter written before Cursor was retired stays where it is.
+        let letter = mailbox::Letter::new(&left.id, &mailbox::user(), "left from before", mailbox::MESSAGE, None);
+        w.turns.store().with(|conn| mailbox::insert(conn, &letter)).unwrap();
+        assert_eq!(w.turns.send_now(&left.id, &letter.id).unwrap_err(), session::CURSOR_RETIRED);
+        assert_eq!(w.turns.session_restart(&left.id, false).unwrap_err(), session::CURSOR_RETIRED);
+        assert!(!w.turns.wake(&left.id), "a letter left from before starts no turn");
+        assert!(!w.turns.is_running(&left.id));
+        w.turns.commands_reload(&left.id).expect("reload");
+        assert!(!w.blocks(&left.id).iter().any(|block| block.text.contains("/restart")), "no restart note");
+
+        // A Cursor subagent a restart broke off mid-turn settles quietly: no
+        // note in it, and no error report to its parent.
+        let shell_id = shell.session_id().unwrap().to_string();
+        let stuck = session::create_child(
+            w.turns.store(),
+            w.workspace.clone(),
+            "stuck".into(),
+            "cursor".into(),
+            "auto".into(),
+            "full".into(),
+            None,
+            Some(shell_id.clone()),
+        )
+        .expect("stuck");
+        session::set_status(w.turns.store(), stuck.id.clone(), "starting".into()).unwrap();
+        w.turns.resume_interrupted();
+        assert_eq!(w.row(&stuck.id).status, "exited");
+        assert!(w.blocks(&stuck.id).is_empty(), "{:?}", w.blocks(&stuck.id));
+        assert_eq!(mailbox::waiting_count(w.turns.store(), &shell_id).unwrap(), 0);
+
+        let peer = w.peer(&shell, &left.id);
+        assert_ne!(peer["write"], json!(true), "{peer}");
+        let started = w.call(&shell, "delegate", json!({ "provider": "cursor", "model": "auto", "prompt": "x" }));
+        assert!(started.unwrap_err().contains("Unknown provider"));
+    }
+
+    /// Crew does not read Grok's servers, so none are reported, and there is
     /// nothing to sign in to or reconnect; a session that is not there is an error.
     #[test]
-    fn cursor_does_not_report_its_servers() {
+    fn grok_does_not_report_its_servers() {
         let w = world();
         let id = session::create(
             w.turns.store(),
             w.workspace.clone(),
             "terminal".into(),
             "x".into(),
-            "cursor".into(),
+            "grok".into(),
             String::new(),
             String::new(),
             "ask".into(),
@@ -4247,23 +4349,21 @@ time.sleep(600)
         assert!(menu.entries.iter().all(|entry| entry.kind == "crew"), "{menu:?}");
         assert!(w.blocks(&bot).iter().any(|block| block.text == "A bot reads its commands and skills when its session starts."));
 
-        for (provider, head) in [("cursor", "Cursor reads"), ("grok", "Grok reads")] {
-            let id = session::create(
-                w.turns.store(),
-                w.workspace.clone(),
-                "terminal".into(),
-                "x".into(),
-                provider.into(),
-                String::new(),
-                String::new(),
-                "ask".into(),
-            )
-            .expect("session")
-            .id;
-            w.turns.commands_reload(&id).expect("reload");
-            let said = w.blocks(&id).into_iter().map(|block| block.text).collect::<Vec<_>>();
-            assert_eq!(said, [format!("{head} its commands and skills again when the session restarts. Use /restart.")]);
-        }
+        let id = session::create(
+            w.turns.store(),
+            w.workspace.clone(),
+            "terminal".into(),
+            "x".into(),
+            "grok".into(),
+            String::new(),
+            String::new(),
+            "ask".into(),
+        )
+        .expect("session")
+        .id;
+        w.turns.commands_reload(&id).expect("reload");
+        let said = w.blocks(&id).into_iter().map(|block| block.text).collect::<Vec<_>>();
+        assert_eq!(said, ["Grok reads its commands and skills again when the session restarts. Use /restart."]);
         assert!(w.turns.commands_reload("nobody").is_err());
     }
 
@@ -5179,16 +5279,26 @@ time.sleep(600)
     }
 
     impl World {
-        /// A Cursor child on the fake `cursor-agent acp`, and the log of what it was sent.
-        fn cursor(&self, parent: &Caller, prompt: &str, autonomy: Option<&str>) -> (String, PathBuf) {
-            let (fake, log) = crate::turns::fake_cursor(&self.dir);
-            self.turns.override_binary("cursor-agent", fake);
-            let mut args = json!({ "provider": "cursor", "model": "composer-2.5", "prompt": prompt });
-            if let Some(autonomy) = autonomy {
-                args["autonomy"] = json!(autonomy);
-            }
-            let started = self.call(parent, "delegate", args).expect("start");
-            (started["id"].as_str().unwrap().to_string(), log)
+        /// A Grok child of `parent` on the fake `grok agent stdio`, started on
+        /// `prompt`, and the log of what it was sent. Made as `delegate` makes
+        /// it, with a model Crew's own list does not have to name.
+        fn grok(&self, parent: &Caller, prompt: &str) -> (String, PathBuf) {
+            let (fake, log) = crate::turns::fake_grok(&self.dir);
+            self.turns.override_binary("grok", fake);
+            let row = session::create_child(
+                self.turns.store(),
+                self.workspace.clone(),
+                "grok: x".into(),
+                "grok".into(),
+                "grok-4.5".into(),
+                "full".into(),
+                None,
+                parent.session_id().map(str::to_string),
+            )
+            .expect("child");
+            let sent = self.call(parent, "send_message", json!({ "to": row.id, "text": prompt })).expect("send");
+            assert_eq!(sent["delivery"], "started", "{sent}");
+            (row.id, log)
         }
     }
 
@@ -5202,218 +5312,22 @@ time.sleep(600)
             .collect()
     }
 
-    /// The first turn opens a session with Crew's server on it and the persona
-    /// in the message; a process let go in between (the idle release) is
-    /// replaced by one that loads that session. The history the load replays
-    /// is not shown twice.
-    #[test]
-    fn a_cursor_session_opens_a_session_and_the_next_turn_loads_it() {
-        let w = world();
-        let parent = w.session("terminal", "shell", "full");
-        let (id, log) = w.cursor(&parent, "remember 4817", None);
-        let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: remember 4817", "{out}");
-        w.settle(&id);
-        let bound = w.row(&id).provider_session_id.expect("bound");
-        w.turns.release(&id);
-
-        assert_eq!(launches_of(&log)[0], json!(["--model", "composer-2.5", "--force", "--disable-codebase-ref", "acp"]));
-        assert_eq!(sent(&log, "initialize")[0]["protocolVersion"], 1);
-        assert_eq!(sent(&log, "authenticate")[0]["methodId"], "cursor_login");
-        let opened = sent(&log, "session/new");
-        assert_eq!(opened.len(), 1, "{opened:?}");
-        let crew = &opened[0]["mcpServers"][0];
-        assert_eq!((crew["name"].clone(), crew["args"].clone()), (json!("crew"), json!(["--mcp"])), "{crew}");
-        let token = crew["env"].as_array().unwrap().iter().find(|pair| pair["name"] == "CREW_TOKEN").expect("token");
-        assert!(token["value"].as_str().is_some_and(|t| !t.is_empty()), "{crew}");
-        let first = sent(&log, "session/prompt")[0]["prompt"][0]["text"].as_str().unwrap().to_string();
-        assert!(first.contains("is delivered to"), "the persona is in the message: {first}");
-        assert!(
-            first.contains("the MCP server `crew`") && first.contains("`send_message`"),
-            "the MCP tools, not the crew CLI: {first}"
-        );
-        assert!(!first.contains("find_tool") && first.contains("you cannot delegate or start sessions"), "{first}");
-        assert!(first.trim_end().ends_with("remember 4817"), "{first}");
-
-        let more = w.call(&parent, "send_message", json!({ "to": id, "text": "what number?" })).expect("send");
-        assert_eq!(more["delivery"], "started", "{more}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: what number?");
-        let loaded = sent(&log, "session/load");
-        assert_eq!(loaded.len(), 1, "{loaded:?}");
-        assert_eq!(loaded[0]["sessionId"], json!(bound));
-        assert_eq!(loaded[0]["mcpServers"][0]["name"], "crew", "{}", loaded[0]);
-        assert_eq!(sent(&log, "session/new").len(), 1, "a load that worked opened another session");
-        let second = sent(&log, "session/prompt")[1]["prompt"][0]["text"].as_str().unwrap().to_string();
-        assert!(second.starts_with("## Message\nFrom: shell (terminal") && !second.contains("Your final message"), "{second}");
-        let read = w.call(&parent, "read_session", json!({ "session": id })).expect("read");
-        let text = read["text"].as_str().unwrap();
-        assert_eq!(text.matches("report: remember 4817").count(), 1, "the replay was shown again: {text}");
-        assert!(!text.contains("echo old"), "{text}");
-        assert_eq!(launches_of(&log).len(), 2);
-        w.settle(&id);
-        assert_eq!(w.turns.test_agents().running(), vec![id.clone()], "the process stays for the next turn");
-    }
-
-    /// Cursor takes nothing into a running turn: a steer is queued, says so,
+    /// Grok takes nothing into a running turn: a steer is queued, says so,
     /// and is the next turn. Crew never sends a second prompt mid-turn.
     #[test]
-    fn a_cursor_steer_is_queued_for_the_next_turn() {
+    fn a_grok_steer_is_queued_for_the_next_turn() {
         let w = world();
         let parent = w.session("terminal", "shell", "full");
-        let (id, log) = w.cursor(&parent, "SLEEP 2", None);
+        let (id, log) = w.grok(&parent, "SLEEP 2");
         until_tool(&w, &parent, &id);
         let steer = w.call(&parent, "send_message", json!({ "to": id, "text": "and this", "steer": true })).expect("steer");
         assert_eq!(steer["delivery"], "queued", "{steer}");
-        assert!(steer["note"].as_str().unwrap().contains("cursor cannot take a message"), "{steer}");
+        assert!(steer["note"].as_str().unwrap().contains("grok cannot take a message"), "{steer}");
         assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: SLEEP 2");
         let next = w.wait(&parent, &id, json!({}));
         assert_eq!(next["sessions"][0]["report"], "report: and this", "{next}");
         assert_eq!(sent(&log, "session/prompt").len(), 2);
         assert_eq!(launches_of(&log).len(), 1, "both prompts ran on the one process");
-    }
-
-    /// An ask child's command waits on the card, and Crew's "always" goes back
-    /// as `allow-once`: `allow-always` would write the user's global config.
-    /// Cursor's first request is id 0.
-    #[test]
-    fn a_cursor_approval_is_a_card_and_always_is_allowed_once() {
-        let w = world();
-        let parent = w.session("terminal", "shell", "full");
-        let (id, log) = w.cursor(&parent, "ASK", Some("ask"));
-        let asked = w.wait(&parent, &id, json!({}));
-        assert_eq!(asked["sessions"][0]["event"], "needs-input", "{asked}");
-        let request = &asked["sessions"][0]["request"];
-        assert_eq!(
-            (request["kind"].clone(), request["tool"].clone(), request["title"].clone()),
-            (json!("approval"), json!("bash"), json!("touch asked.txt")),
-            "{request}"
-        );
-        assert_eq!(request["input"]["reason"], "Shell allowlist is empty", "{request}");
-        assert_eq!(w.row(&id).status, "needs-input");
-        w.turns.respond(&id, request["request_id"].as_u64().unwrap(), ApprovalDecision::Always).expect("respond");
-        let done = w.wait(&parent, &id, json!({}));
-        assert_eq!(done["sessions"][0]["report"], "report: ASK + decision: allow-once", "{done}");
-        assert_eq!(
-            launches_of(&log)[0],
-            json!(["--model", "composer-2.5", "--auto-review", "--disable-codebase-ref", "acp"]),
-            "auto runs with Cursor's reviewer, not --force"
-        );
-        let answered: Vec<Value> = std::fs::read_to_string(&log)
-            .unwrap()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|line| line.get("answer").is_some())
-            .collect();
-        assert_eq!(answered[0]["answer"], 0, "{answered:?}");
-    }
-
-    /// Crew's own MCP calls are allowed without a card; a question is a card
-    /// answered by its label and sent back by id; a plan is accepted and shown.
-    #[test]
-    fn a_cursor_child_calls_crew_freely_asks_by_card_and_plans() {
-        let w = world();
-        let parent = w.session("terminal", "shell", "full");
-        let (id, _) = w.cursor(&parent, "MCP QUESTION PLAN", Some("ask"));
-        let asked = w.wait(&parent, &id, json!({}));
-        let request = &asked["sessions"][0]["request"];
-        assert_eq!(request["kind"], "question", "the Crew call asked: {asked}");
-        assert_eq!(request["questions"][0]["question"], "Which color?");
-        let answered = w.call(&parent, "send_message", json!({ "to": id, "answers": ["Blue"] })).expect("answer");
-        assert_eq!(answered["delivery"], "answered", "{answered}");
-        let done = w.wait(&parent, &id, json!({}));
-        assert_eq!(
-            done["sessions"][0]["report"],
-            r#"report: MCP QUESTION PLAN + crew: allow-once + answers: {"answers": [{"questionId": "color", "selectedOptionIds": ["b"]}], "outcome": "answered"} + plan: accepted"#,
-            "{done}"
-        );
-        let (blocks, _) = w.turns.transcripts().since(&id, 0);
-        assert!(blocks.iter().any(|block| block.text == "See who is in the workspace"), "{blocks:?}");
-        assert!(blocks.iter().any(|block| block.text == "Plan: Hello"), "{blocks:?}");
-        assert!(blocks.iter().any(|block| block.text == "Todos"), "{blocks:?}");
-    }
-
-    /// Stopped: the prompt is cancelled, and the turn ends when it says so;
-    /// one that does not say so in time is killed under it.
-    #[test]
-    fn a_stopped_cursor_turn_is_cancelled_then_killed_if_it_hangs_on() {
-        let w = world();
-        let parent = w.session("terminal", "shell", "full");
-        let (id, log) = w.cursor(&parent, "SLEEP 30", None);
-        until_tool(&w, &parent, &id);
-        let at = Instant::now();
-        let stopped = w.call(&parent, "stop_session", json!({ "session": id })).expect("stop");
-        assert_eq!(stopped["status"], "exited", "{stopped}");
-        assert!(at.elapsed() < Duration::from_millis(1500), "the cancel was not taken: {:?}", at.elapsed());
-        assert_eq!(sent(&log, "session/cancel").len(), 1);
-        let (blocks, _) = w.turns.transcripts().since(&id, 0);
-        let row = blocks.iter().find_map(|block| block.tool.as_ref()).expect("the command row");
-        assert_eq!(row.status, crew_protocol::ToolStatus::Interrupted);
-
-        let (stubborn, _) = w.cursor(&parent, "STUBBORN SLEEP 30", None);
-        until_tool(&w, &parent, &stubborn);
-        let at = Instant::now();
-        let stopped = w.call(&parent, "stop_session", json!({ "session": stubborn })).expect("stop");
-        assert_eq!(stopped["status"], "exited", "{stopped}");
-        let took = at.elapsed();
-        assert!(took >= Duration::from_millis(1500) && took < Duration::from_secs(5), "{took:?}");
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(w.turns.test_agents().running().is_empty(), "the hung cursor-agent was left running");
-    }
-
-    #[test]
-    fn a_failed_cursor_turn_reports_why() {
-        let w = world();
-        let parent = w.session("terminal", "shell", "full");
-        let (id, _) = w.cursor(&parent, "FAIL", None);
-        let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(
-            (out["sessions"][0]["event"].clone(), out["sessions"][0]["outcome"].clone()),
-            (json!("error"), json!("boom")),
-            "{out}"
-        );
-    }
-
-    /// A child from before ACP: migration 27 dropped the `-p` chat it cannot
-    /// load, and its next turn starts a new conversation with a note. One
-    /// whose conversation is gone for another reason says so and starts anew.
-    #[test]
-    fn a_cursor_child_from_before_acp_starts_a_new_conversation_with_a_note() {
-        let w = world();
-        let parent = w.session("terminal", "shell", "full");
-        let (id, log) = w.cursor(&parent, "first", None);
-        w.wait(&parent, &id, json!({}));
-        w.settle(&id);
-        crate::session::set_provider_session(w.turns.store(), id.clone(), "4496282a-p-chat".into()).unwrap();
-        w.turns.store().with(|conn| crate::store::cursor_children_to_acp(conn)).unwrap();
-        assert_eq!(w.row(&id).provider_session_id, None);
-
-        w.call(&parent, "send_message", json!({ "to": id, "text": "second" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: second");
-        assert!(sent(&log, "session/load").is_empty(), "it tried the old chat");
-        let second = sent(&log, "session/prompt")[1]["prompt"][0]["text"].as_str().unwrap().to_string();
-        assert!(second.contains("is delivered to"), "a new conversation gets the persona: {second}");
-        let notes = |w: &World| {
-            let (blocks, _) = w.turns.transcripts().since(&id, 0);
-            blocks.iter().filter(|block| block.text == crate::turns::CURSOR_ACP_NOTE).count()
-        };
-        assert_eq!(notes(&w), 1);
-
-        // Later turns load the new conversation, and say nothing more.
-        w.settle(&id);
-        w.turns.release(&id);
-        w.call(&parent, "send_message", json!({ "to": id, "text": "third" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: third");
-        assert_eq!(sent(&log, "session/load").len(), 1);
-        assert_eq!(notes(&w), 1);
-
-        // A conversation cursor no longer has.
-        w.settle(&id);
-        crate::session::set_provider_session(w.turns.store(), id.clone(), "gone".into()).unwrap();
-        w.call(&parent, "send_message", json!({ "to": id, "text": "fourth" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: fourth");
-        let read = w.call(&parent, "read_session", json!({ "session": id })).expect("read");
-        assert!(read["text"].as_str().unwrap().contains("Cursor could not load this session's conversation"), "{read}");
-        assert_ne!(w.row(&id).provider_session_id.as_deref(), Some("gone"));
     }
 
     /// Claude carries on by itself when a command it backgrounded ends, with
@@ -8240,11 +8154,11 @@ time.sleep(600)
     }
 
     #[test]
-    fn on_cursor_a_message_sent_while_a_turn_works_is_queued_and_goes_as_the_next_turn() {
+    fn on_grok_a_message_sent_while_a_turn_works_is_queued_and_goes_as_the_next_turn() {
         let w = world();
-        let (fake, log) = crate::turns::fake_cursor(&w.dir);
-        w.turns.override_binary("cursor-agent", fake);
-        let mine = w.user_session("cursor", "composer-2.5", "full");
+        let (fake, log) = crate::turns::fake_grok(&w.dir);
+        w.turns.override_binary("grok", fake);
+        let mine = w.user_session("grok", "grok-4.5", "full");
         w.type_to(&mine, "SLEEP 2", None, None);
         until_tool(&w, &w.user(), &mine.id);
         let queued = w.type_to(&mine, "and this", Some("steer"), None);
@@ -9216,54 +9130,6 @@ time.sleep(600)
         eprintln!("entries: {:#?}", list.commands);
         let row = list.commands.iter().find(|row| row.kind == BackgroundKind::Subagent).expect("an entry for the subagent");
         assert_eq!(row.model.as_deref(), Some(model.as_str()), "{row:?}");
-    }
-
-    /// Runs the real `cursor-agent acp` on its auto model: three short turns.
-    /// The first two share one process and one ACP session; Crew's MCP server
-    /// started with the session answers on the second turn; the meter reads
-    /// the session's `store.db` after each. A model change then launches
-    /// another process that loads the session and still remembers it.
-    /// Needs `cursor-agent login`.
-    /// `cargo test -p crew-core --lib -- --ignored --test-threads=1 live_cursor`
-    #[test]
-    #[ignore]
-    fn live_cursor_two_turns_run_on_one_acp_process_and_a_model_change_loads_the_session() {
-        let w = world();
-        let parent = w.session("terminal", "shell", "full");
-        let id = w.live_child(&parent, "cursor", "auto", "", "full");
-        w.turns.override_binary("cursor-agent", real_binary("cursor-agent"));
-        let _reap = Reap(&w, id.clone());
-
-        let report = w.live_say(&parent, &id, "Remember the word mango. Reply with just the word one.");
-        // An account out of quota answers every prompt with this, and writes no store.
-        assert!(!report.contains("Upgrade your plan"), "Cursor has no quota left on this account: {report:?}");
-        says_one(&report);
-        w.settle(&id);
-        let pid = w.live_pid(&id);
-        let first = w.live_window(&id);
-        assert!(first.used > 0 && first.window.is_some_and(|window| window > first.used), "{first:?}");
-
-        let report =
-            w.live_say(&parent, &id, "Call the list_peers tool of the crew MCP server once, then reply with just the word two.");
-        w.settle(&id);
-        assert!(report.to_lowercase().contains("two"), "the report was: {report:?}");
-        assert_eq!(w.live_pid(&id), pid, "the second turn started another process");
-        let second = w.turns.context(&id).expect("a reading");
-        assert!(second.used > first.used, "the store did not move between prompts: {first:?} then {second:?}");
-        let blocks = w.turns.transcripts().since(&id, 0).0;
-        assert!(
-            blocks.iter().filter_map(|block| block.tool.as_ref()).any(|tool| tool.name == "mcp__crew__list_peers"),
-            "the MCP server did not answer on the second turn: {:?}",
-            blocks.iter().filter_map(|block| block.tool.as_ref().map(|tool| &tool.name)).collect::<Vec<_>>()
-        );
-
-        let row = w.row(&id);
-        session::set_options(w.turns.store(), id.clone(), "composer-2.5".into(), row.effort, row.service_tier, row.autonomy)
-            .expect("options");
-        let report = w.live_say(&parent, &id, "What word did I ask you to remember? Reply with just the word.");
-        w.settle(&id);
-        assert_ne!(w.live_pid(&id), pid, "the model change kept the process");
-        assert!(report.to_lowercase().contains("mango"), "the session was not loaded: {report:?}");
     }
 
     /// One real `grok agent stdio` turn, then a second on the same process.

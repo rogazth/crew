@@ -441,8 +441,8 @@ export function foldTurns(rows: Row[], working: boolean): Row[] {
 
 /**
  * Every finished answer gets its line (copy, the time), whether or not its
- * provider reported what the turn cost: Codex and Cursor close a turn with no
- * usage, and their answers would otherwise end on nothing. A turn ends at the
+ * provider reported what the turn cost: Codex closes a turn with no usage, and
+ * its answers would otherwise end on nothing. A turn ends at the
  * next thing the user said; the one still running gets its line when it ends.
  */
 function withFooters(rows: Row[], working: boolean): Row[] {

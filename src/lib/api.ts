@@ -565,7 +565,7 @@ export const vaultRetire = (envId: string, revoke: boolean): Promise<{ grants: n
 export const providerServersList = (envId: string, refresh = false): Promise<ProviderInventory[]> =>
   client.request("provider_servers_list", { refresh }, envId);
 
-/** Leaves a server out of Crew's sessions of that provider, or puts it back. Cursor's and Grok's is the CLI's own disable. */
+/** Leaves a server out of Crew's sessions of that provider, or puts it back. Grok's is the CLI's own disable. */
 export const providerServerOff = (envId: string, server: ProviderServerRef, off: boolean): Promise<null> =>
   client.request("provider_server_off", { ...server, off }, envId);
 

@@ -1,13 +1,12 @@
 //! What each provider account has spent: the latest reading of its plan per
 //! provider and account, and the tokens of the last days, kept in the store.
 //! Claude and Codex can be asked at any time (Claude is asked again after each turn),
-//! Cursor, Grok and opencode are read from their CLIs; each adapter lives in a
+//! Grok and opencode are read from their CLIs; each adapter lives in a
 //! module of its own and hands `record` a [`PlanUsage`], and its tokens to
 //! `refresh_tokens` as a [`Tally`].
 
 mod claude;
 pub(crate) mod codex;
-mod cursor;
 pub(crate) mod grok;
 mod opencode;
 mod tokens;
@@ -334,7 +333,6 @@ impl UsageHost {
         std::thread::scope(|scope| {
             scope.spawn(|| self.refresh_claude());
             scope.spawn(|| self.refresh_with("codex", codex::probe));
-            scope.spawn(|| self.refresh_with("cursor-agent", cursor::read));
             scope.spawn(|| self.refresh_with("grok", grok::read));
             scope.spawn(|| self.refresh_with("opencode", opencode::read));
             scope.spawn(|| {
@@ -343,11 +341,6 @@ impl UsageHost {
             });
             scope.spawn(|| self.refresh_tokens("codex", codex::tokens));
             scope.spawn(|| self.refresh_tokens("grok", grok::tokens));
-            scope.spawn(|| {
-                if AgentHost::resolve("cursor-agent").is_ok() {
-                    self.refresh_tokens("cursor", cursor::tokens);
-                }
-            });
             scope.spawn(|| {
                 if let Ok(bin) = AgentHost::resolve("opencode") {
                     self.refresh_tokens("opencode", |since| opencode::tokens(&bin.path, since));

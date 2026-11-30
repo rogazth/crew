@@ -17,7 +17,6 @@
 use std::path::{Path, PathBuf};
 
 use crew_protocol::{Block, ToolStatus};
-use rusqlite::params;
 
 use crate::blocks::settle_turn;
 use crate::messages;
@@ -25,8 +24,8 @@ use crate::provider_session;
 use crate::session::{self, Session};
 use crate::session_history::claude::ClaudeDecoder;
 use crate::session_history::codex::{rollout_path, CodexDecoder};
-use crate::session_history::cursor::CursorDecoder;
 use crate::session_history::grok::GrokDecoder;
+use crate::session_history::legacy_cursor::LegacyCursorDecoder;
 use crate::session_history::opencode::OpencodeHistory;
 use crate::session_history::{History, SessionHistory};
 use crate::store::{Store, CURSOR_ACP_NOTE};
@@ -40,6 +39,8 @@ pub struct Sources {
     pub claude_projects: Option<PathBuf>,
     pub codex_home: Option<PathBuf>,
     pub opencode_db: Option<PathBuf>,
+    /// Cursor is retired, but a session of it from before migration 38 is
+    /// still read once, so it stays readable in Crew.
     pub cursor_transcript: fn(&str) -> Option<PathBuf>,
     pub grok_transcript: fn(&str) -> Option<PathBuf>,
 }
@@ -51,7 +52,7 @@ impl Sources {
             claude_projects: crate::agent_accounts::default_claude_dir().or_else(|| home.map(|h| h.join(".claude"))).map(|dir| dir.join("projects")),
             codex_home: provider_session::codex_home(),
             opencode_db: provider_session::opencode_db(),
-            cursor_transcript: provider_session::cursor_transcript,
+            cursor_transcript: provider_session::legacy_cursor_transcript,
             grok_transcript: provider_session::grok_transcript,
         }
     }
@@ -121,20 +122,9 @@ fn read(store: &Store, sources: &Sources, row: &Session) -> Option<Vec<Block>> {
         }
         "cursor" => {
             // Migration 38 moved a terminal's chat id to its note; one in the chat kept it.
-            let noted = store
-                .with(|conn| {
-                    conn.query_row(
-                        "SELECT value FROM app_state WHERE key = ?1",
-                        params![format!("{CURSOR_ACP_NOTE}{}", row.id)],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .map(Some)
-                    .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e) })
-                })
-                .ok()
-                .flatten();
+            let noted = crate::store::get(store, format!("{CURSOR_ACP_NOTE}{}", row.id)).ok().flatten();
             let path = noted.or(bound).and_then(|id| (sources.cursor_transcript)(&id))?;
-            whole(History::open(path, CursorDecoder::default(), PAGE_MESSAGES).ok()?)?
+            whole(History::open(path, LegacyCursorDecoder::default(), PAGE_MESSAGES).ok()?)?
         }
         "grok" => {
             let path = (sources.grok_transcript)(&bound?)?;

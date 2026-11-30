@@ -457,7 +457,7 @@ fn terminate(live: &Arc<LiveChild>) -> Option<thread::JoinHandle<()>> {
 }
 
 /// The leader is reaped, so what is left in its group is a helper it left
-/// behind (cursor-agent's worker-server, an `npm exec` child, a backgrounded
+/// behind (a CLI's worker server, an `npm exec` child, a backgrounded
 /// shell job). SIGTERM it now and SIGKILL after `KILL_ESCALATE`. A group id is
 /// not reused while any member is alive, which is why `-pid` is still ours.
 /// Returns at once: the wait for the group to empty is on its own thread.

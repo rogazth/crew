@@ -436,7 +436,8 @@ function InstallMenu({ rows, ctx, primary = false }: { rows: { id: ProviderId; s
       <Menu.Trigger
         disabled={!ctx.live}
         render={
-          <Button variant={primary ? "primary" : "ghost"} size={primary ? "md" : "sm"} icon={PlusIcon}>
+          // A jump to a provider that is not installed yet lands here, where it is installed.
+          <Button data-setting={rows.map((row) => `provider-${row.id}`).join(" ")} variant={primary ? "primary" : "ghost"} size={primary ? "md" : "sm"} icon={PlusIcon}>
             Install an agent
           </Button>
         }

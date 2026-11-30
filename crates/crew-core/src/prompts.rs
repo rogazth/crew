@@ -25,9 +25,6 @@ pub enum Harness {
     Mcp,
     /// opencode flattens them onto the server name: `crew_send_message`.
     Opencode,
-    /// Cursor lists a server's tools under the server and calls them by their
-    /// own name: `send_message` on the MCP server `crew`.
-    Cursor,
     /// Grok reaches an MCP tool through `use_tool`, with `tool_name`
     /// `crew__send_message` and the arguments in `tool_input`.
     Grok,
@@ -37,7 +34,6 @@ impl Harness {
     pub fn for_provider(provider: &str) -> Self {
         match provider {
             "opencode" => Harness::Opencode,
-            "cursor" => Harness::Cursor,
             "grok" => Harness::Grok,
             _ => Harness::Mcp,
         }
@@ -48,7 +44,6 @@ impl Harness {
         match self {
             Harness::Mcp => format!("`mcp__crew__{tool}`"),
             Harness::Opencode => format!("`crew_{tool}`"),
-            Harness::Cursor => format!("`{tool}`"),
             Harness::Grok => format!("`crew__{tool}`"),
         }
     }
@@ -58,7 +53,6 @@ impl Harness {
         match self {
             Harness::Mcp => "Crew's tools come from its `crew` MCP server, and your harness lists them as `mcp__crew__<name>`.",
             Harness::Opencode => "Crew's tools come from its `crew` MCP server, and your harness lists them as `crew_<name>`.",
-            Harness::Cursor => "Crew's tools are the tools of the MCP server `crew`, called by their own names.",
             Harness::Grok => {
                 "Crew's tools come from its `crew` MCP server. Call one with `use_tool`: `tool_name` is `crew__<name>` \
                  and `tool_input` is the arguments."
@@ -71,14 +65,14 @@ impl Harness {
     /// What a reader is told of tools listed by name only. Claude Code keeps
     /// the tools Crew marks on demand behind its tool search (`tools::on_demand`),
     /// and calling one before it is loaded fails; Codex has a tool search of
-    /// its own. opencode and Cursor list every tool whole.
+    /// its own. opencode and Grok list every tool whole.
     fn deferred(self) -> &'static str {
         match self {
             Harness::Mcp => {
                 "Some of them, such as the process, browser and routine tools, are listed by name only until you load \
                  them with your tool search: search for one before calling it, and before deciding it is unavailable."
             }
-            Harness::Opencode | Harness::Cursor | Harness::Grok => "",
+            Harness::Opencode | Harness::Grok => "",
         }
     }
 }
@@ -555,7 +549,7 @@ mod tests {
         session(&Session { parent, place: PLACE, harness, tools, question_tool, workspace: None })
     }
 
-    const HARNESSES: [Harness; 4] = [Harness::Mcp, Harness::Opencode, Harness::Cursor, Harness::Grok];
+    const HARNESSES: [Harness; 3] = [Harness::Mcp, Harness::Opencode, Harness::Grok];
 
     /// Each reader is told every tool `tools/list` gives it, spelled the way
     /// its harness lists them, and none it does not have.
@@ -594,11 +588,9 @@ mod tests {
             for tool in bot_tools.iter().filter(|tool| !child_tools.contains(tool)) {
                 assert!(!text.contains(&format!("{tool}`")), "{harness:?} session is told {tool}:\n{text}");
             }
-            if harness != Harness::Cursor {
-                for text in [render_bot(harness, &bot_tools), text] {
-                    for tool in known_tools() {
-                        assert!(!text.contains(&format!("`{tool}`")), "a bare {tool}:\n{text}");
-                    }
+            for text in [render_bot(harness, &bot_tools), text] {
+                for tool in known_tools() {
+                    assert!(!text.contains(&format!("`{tool}`")), "a bare {tool}:\n{text}");
                 }
             }
         }
@@ -796,7 +788,7 @@ mod tests {
         for rule in ["commit", "push", "pull request", "**done**", "only that", "did not check", "report format"] {
             assert!(!lower.contains(rule), "the session is told \"{rule}\":\n{text}");
         }
-        let quiet = render_session(Harness::Cursor, Parent::Bot { name: "Lead", id: "b0b" }, false, &tools);
+        let quiet = render_session(Harness::Opencode, Parent::Bot { name: "Lead", id: "b0b" }, false, &tools);
         assert!(!quiet.contains("question tool"), "{quiet}");
     }
 

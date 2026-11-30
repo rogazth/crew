@@ -35,7 +35,7 @@ export type Reading = {
   updatedAt: number;
 };
 
-const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", cursor: "Cursor", opencode: "OpenCode", grok: "Grok" };
+const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", grok: "Grok" };
 
 export function providerName(provider: string): string {
   return NAMES[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
@@ -123,10 +123,7 @@ export function tokenDays(rows: UsageTokens[], now: number): TokenDay[] | null {
   return days.some((day) => day.models.length > 0) ? days : null;
 }
 
-/** Cursor's tokens are its account's, read whole by every machine; the rest are each machine's own logs, so they add up. */
-const ACCOUNT_WIDE = new Set(["cursor"]);
-
-/** Every machine's tokens, per provider, one row per day and model. */
+/** Every machine's tokens, per provider, one row per day and model: each machine's own logs, so they add up. */
 function mergeTokens(snapshots: UsageSnapshot[]): Map<string, UsageTokens[]> {
   const merged = new Map<string, UsageTokens>();
   for (const snapshot of snapshots) {
@@ -134,10 +131,7 @@ function mergeTokens(snapshots: UsageSnapshot[]): Map<string, UsageTokens[]> {
     for (const row of snapshot.tokens ?? []) {
       const key = `${row.provider}|${row.day}|${row.model}`;
       const held = merged.get(key);
-      if (!held) merged.set(key, row);
-      else if (ACCOUNT_WIDE.has(row.provider)) {
-        if (wholeTokens(row) > wholeTokens(held)) merged.set(key, row);
-      } else merged.set(key, { ...held, ...tokensOf([held, row]) });
+      merged.set(key, held ? { ...held, ...tokensOf([held, row]) } : row);
     }
   }
   const providers = new Map<string, UsageTokens[]>();

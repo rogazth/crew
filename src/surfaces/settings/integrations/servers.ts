@@ -11,10 +11,10 @@ import type { Tone } from "./lib";
 export type Server = ProviderServer;
 
 /** The CLIs in the order the page lists them. */
-export const PROVIDER_ORDER = ["claude", "codex", "cursor", "opencode", "grok"];
+export const PROVIDER_ORDER = ["claude", "codex", "opencode", "grok"];
 
-/** Cursor and Grok have no per-spawn way to leave a server out: their switch writes the CLI's config. */
-const PER_SPAWN: Record<string, boolean> = { claude: true, codex: true, opencode: true, cursor: false, grok: false };
+/** Grok has no per-spawn way to leave a server out: its switch writes the CLI's config. */
+const PER_SPAWN: Record<string, boolean> = { claude: true, codex: true, opencode: true, grok: false };
 export const perSpawn = (provider: string) => PER_SPAWN[provider] ?? false;
 
 export const providerName = (provider: string) => PROVIDER_META[provider as ProviderId]?.name ?? provider;
@@ -131,7 +131,7 @@ export const machinesPhrase = (names: string[]): string => (names.length > 2 ? `
 
 /**
  * Copies in a sentence, by CLI in the order given, each with its machines:
- * "Cursor on this Mac and Grok Build on 5 machines".
+ * "Codex on this Mac and Grok Build on 5 machines".
  */
 export function copiesPhrase(copies: { cli: string; machine: string }[]): string {
   const byCli = new Map<string, string[]>();

@@ -1,12 +1,16 @@
-//! cursor-agent's transcript, `~/.cursor/projects/<slug>/agent-transcripts/<id>/<id>.jsonl`.
+//! Legacy, read only: cursor-agent's transcript,
+//! `~/.cursor/projects/<slug>/agent-transcripts/<id>/<id>.jsonl`.
 //!
-//! The chat's own store (`~/.cursor/chats/<hash>/<id>/store.db`) is a tree of
-//! content-addressed blobs that is rewritten, not appended to. This file is
-//! the CLI's plain record of the same conversation: one line per user prompt,
-//! one per assistant message with its text and tool calls, and a
-//! `turn_ended` line. It is lossy where the store is not: calls carry no id
-//! and no result, and only prompts carry a time, so each call shows what it
-//! was asked to do and settles when its turn does.
+//! Crew no longer drives Cursor (it became Grok Build), but a Cursor session
+//! from before migration 38 may still have its history only in this file.
+//! `history_import` reads it once into Crew's own `messages`, so the session
+//! stays readable; nothing here talks to the CLI or writes anywhere.
+//!
+//! The file is the CLI's plain record of the conversation: one line per user
+//! prompt, one per assistant message with its text and tool calls, and a
+//! `turn_ended` line. It is lossy: calls carry no id and no result, and only
+//! prompts carry a time, so each call shows what it was asked to do and
+//! settles when its turn does.
 
 use std::sync::LazyLock;
 
@@ -15,11 +19,10 @@ use serde_json::{Map, Value};
 
 use super::claude::days_from_civil;
 use super::{Decoded, Decoder};
-use crate::providers::cursor::{tool_detail, tool_label, AcpTool};
-use crate::providers::{as_record, clip, leaf, string_field, todo_items};
+use crate::providers::{as_record, clip, crew_label, crew_tool_detail, leaf, mcp_label, pretty_input, string_field, todo_items};
 
 #[derive(Default)]
-pub struct CursorDecoder {
+pub struct LegacyCursorDecoder {
     /// Calls have no id of their own; each row needs one to be updated by.
     next_call: u64,
     /// The time of the prompt the current turn answers: nothing else in the
@@ -36,7 +39,7 @@ fn closed() -> Option<TurnUsage> {
     Some(TurnUsage::default())
 }
 
-impl Decoder for CursorDecoder {
+impl Decoder for LegacyCursorDecoder {
     fn decode(&mut self, line: &str) -> Vec<Decoded> {
         let Ok(rec) = serde_json::from_str::<Map<String, Value>>(line) else {
             return Vec::new();
@@ -57,7 +60,7 @@ impl Decoder for CursorDecoder {
     }
 }
 
-impl CursorDecoder {
+impl LegacyCursorDecoder {
     fn event(&self, event: HarnessEvent) -> Decoded {
         Decoded::Event { event, at_ms: self.turn_at }
     }
@@ -188,7 +191,7 @@ fn acp(name: &str, input: &Map<String, Value>) -> AcpTool {
         "WebFetch" => ("fetch", name),
         _ => ("other", name),
     };
-    let mut tool = AcpTool { kind: kind.into(), title: title.into(), input: input.clone(), ..AcpTool::default() };
+    let mut tool = AcpTool { kind: kind.into(), title: title.into(), input: input.clone() };
     if matches!(name, "CallMcpTool" | "CallDynamicTool") {
         let server = string_field(Some(input), "server").or_else(|| string_field(Some(input), "namespace"));
         if let (Some(server), Some(tool_name)) = (server, string_field(Some(input), "toolName")) {
@@ -227,7 +230,120 @@ fn detail(name: &str, input: &Map<String, Value>) -> Option<ToolDetail> {
         }
         "Glob" => Some(ToolDetail::Search { query: string_field(Some(input), "glob_pattern")?, matches: None, output: None }),
         "TodoWrite" => Some(ToolDetail::Todo { items: todo_items(input.get("todos"))? }),
-        _ => tool_detail(&acp(name, input), None, None),
+        _ => tool_detail(&acp(name, input)),
+    }
+}
+
+/// The name Crew's MCP server went by in Cursor's sessions.
+const CREW_SERVER: &str = "crew";
+
+/// A call put in the terms of an ACP `tool_call`: its kind, its title, and
+/// its arguments (an MCP call's server, tool and arguments where ACP keeps them).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct AcpTool {
+    kind: String,
+    title: String,
+    input: Map<String, Value>,
+}
+
+impl AcpTool {
+    /// An MCP call: the server, the tool, and its arguments.
+    fn mcp(&self) -> Option<(String, String, Map<String, Value>)> {
+        let server = string_field(Some(&self.input), "providerIdentifier")?;
+        let tool = string_field(Some(&self.input), "toolName")?;
+        let args = self.input.get("args").and_then(as_record).cloned().unwrap_or_default();
+        Some((server, tool, args))
+    }
+
+    fn path(&self) -> Option<String> {
+        string_field(Some(&self.input), "path").or_else(|| string_field(Some(&self.input), "file_path"))
+    }
+
+    fn search_kind(&self) -> &'static str {
+        let title = self.title.to_ascii_lowercase();
+        if title.starts_with("grep") {
+            "grep"
+        } else if title.starts_with("find") || title.starts_with("glob") {
+            "glob"
+        } else {
+            "search"
+        }
+    }
+}
+
+/// Cursor's titles wrap commands and paths in backticks.
+fn bare(title: &str) -> String {
+    title.replace('`', "")
+}
+
+fn tool_label(tool: &AcpTool) -> String {
+    if let Some((server, name, args)) = tool.mcp() {
+        if server == CREW_SERVER {
+            if let Some(label) = crew_label(&format!("mcp__crew__{name}"), &args) {
+                return label;
+            }
+        }
+        return mcp_label(&server, &name);
+    }
+    let query = string_field(Some(&tool.input), "pattern").or_else(|| string_field(Some(&tool.input), "query"));
+    match tool.kind.as_str() {
+        "execute" => match string_field(Some(&tool.input), "command") {
+            Some(command) => clip(&command, 72),
+            None => clip(&bare(&tool.title), 72),
+        },
+        "read" | "edit" | "delete" => {
+            let verb = match tool.kind.as_str() {
+                "read" => "Read",
+                "edit" => "Edit",
+                _ => "Delete",
+            };
+            match tool.path() {
+                Some(path) => format!("{verb} {}", leaf(&path)),
+                None => clip(&bare(&tool.title), 72),
+            }
+        }
+        "search" => {
+            let verb = match tool.search_kind() {
+                "grep" => "Grep",
+                "glob" => "Glob",
+                _ => "Search",
+            };
+            match query {
+                Some(query) => format!("{verb} {}", clip(&query, 40)),
+                None => verb.into(),
+            }
+        }
+        "fetch" => match string_field(Some(&tool.input), "url") {
+            Some(url) => format!("Fetch {}", clip(&url, 60)),
+            None => clip(&bare(&tool.title), 72),
+        },
+        _ if tool.title.is_empty() => "Tool".into(),
+        _ => clip(&bare(&tool.title), 72),
+    }
+}
+
+/// What a call was asked to do, from its arguments: the transcript keeps no
+/// result.
+fn tool_detail(tool: &AcpTool) -> Option<ToolDetail> {
+    if let Some((server, name, args)) = tool.mcp() {
+        if server == CREW_SERVER {
+            return crew_tool_detail(&format!("mcp__crew__{name}"), &args);
+        }
+        return Some(ToolDetail::Mcp { server, tool: name, input: pretty_input(&args), output: None });
+    }
+    match tool.kind.as_str() {
+        "execute" => {
+            Some(ToolDetail::Command { command: string_field(Some(&tool.input), "command")?, exit_code: None, output: None })
+        }
+        "read" => Some(ToolDetail::File { path: tool.path()?, line_start: None, line_end: None, preview: None }),
+        "edit" => Some(ToolDetail::Edit { path: tool.path()?, added: None, removed: None, hunks: None }),
+        "search" => Some(ToolDetail::Search {
+            query: string_field(Some(&tool.input), "pattern").or_else(|| string_field(Some(&tool.input), "query"))?,
+            matches: None,
+            output: None,
+        }),
+        "fetch" => Some(ToolDetail::Fetch { url: string_field(Some(&tool.input), "url")?, title: None, output: None }),
+        _ => None,
     }
 }
 
@@ -313,7 +429,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("chat.jsonl");
         std::fs::write(&path, body).expect("write");
-        let history = History::open(&path, CursorDecoder::default(), 300).expect("open");
+        let history = History::open(&path, LegacyCursorDecoder::default(), 300).expect("open");
         let _ = std::fs::remove_dir_all(&dir);
         history.blocks().to_vec()
     }
@@ -364,7 +480,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("chat.jsonl");
         std::fs::write(&path, format!("{}\n{}\n{ended}\n", prompt("What is 2+2?"), reply("4."))).expect("write");
-        let mut history = History::open(&path, CursorDecoder::default(), 300).expect("open");
+        let mut history = History::open(&path, LegacyCursorDecoder::default(), 300).expect("open");
 
         // cursor-agent writes the file anew, the next prompt where `turn_ended` was.
         std::fs::write(&path, format!("{}\n{}\n{}\n", prompt("What is 2+2?"), reply("4."), prompt("And 3+3?"))).expect("rewrite");

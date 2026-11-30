@@ -1,6 +1,5 @@
 pub mod claude;
 pub mod codex;
-pub mod cursor;
 pub mod grok;
 pub mod opencode;
 pub mod runtime;
@@ -890,10 +889,7 @@ mod tests {
     /// The providers that take the persona in the prompt itself. opencode's
     /// is an instruction entry of its session (`turns/opencode.rs`).
     fn turn_prompts(history: Option<&str>) -> Vec<String> {
-        vec![
-            cursor::build_cursor_prompt(PERSONA, history, "y ahora?", &[]),
-            grok::build_grok_prompt(PERSONA, history, "y ahora?", &[]),
-        ]
+        vec![grok::build_grok_prompt(PERSONA, history, "y ahora?", &[])]
     }
 
     /// The bug this replaced: every provider was resumed, so the persona and the
@@ -1015,7 +1011,6 @@ mod tests {
                 add_dirs: Vec::new(),
                 denied_mcp: Vec::new(),
             }),
-            cursor::build_cursor_spawn_args(&cursor::CursorSpawn { model: None, autonomy: Autonomy::Auto, add_dirs: Vec::new() }),
             grok::build_grok_spawn_args(&Autonomy::Auto),
         ];
         for args in runs {
@@ -1026,8 +1021,6 @@ mod tests {
         let (method, params) = codex::thread_request(&codex_thread(None, None));
         assert_eq!(method, "thread/start", "{params}");
         assert!(params.get("threadId").is_none(), "{params}");
-        let (method, params) = cursor::session_request("/w", None, &serde_json::json!([]));
-        assert_eq!(method, "session/new", "{params}");
         let (method, params) = grok::session_request("/w", None, &serde_json::json!([]));
         assert_eq!(method, "session/new", "{params}");
         assert!(params.get("sessionId").is_none(), "{params}");
@@ -1060,10 +1053,6 @@ mod tests {
         assert_eq!(method, "thread/resume", "{codex}");
         assert_eq!(codex["threadId"], "thread-1", "{codex}");
         assert_eq!(codex["model"], "gpt", "a resume without its model runs config.toml's: {codex}");
-
-        let (method, cursor) = cursor::session_request("/w", Some("acp-1"), &serde_json::json!([]));
-        assert_eq!(method, "session/load", "{cursor}");
-        assert_eq!(cursor["sessionId"], "acp-1", "{cursor}");
 
         let (method, grok) = grok::session_request("/w", Some("grok-1"), &serde_json::json!([]));
         assert_eq!(method, "session/load", "{grok}");

@@ -18,8 +18,6 @@
 //! every request it writes (`ephemeral_5m`, `ephemeral_1h`). OpenAI documents
 //! at least 30 minutes for GPT-5.6 and later. xAI and the models behind
 //! opencode publish nothing, so their window is learned (see [`learned_from`]).
-//! Cursor reports no cache at all, so its window is the one its model's maker
-//! documents.
 
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -247,8 +245,6 @@ pub fn cap(window: Option<u64>) -> u64 {
 pub fn window_ms(provider: &str, model: &str, ttl_ms: Option<i64>, learned: Option<i64>) -> i64 {
     match provider {
         "claude" => ttl_ms.map(|ttl| (ttl - MARGIN_MS).max(0)).unwrap_or(SHORT_WINDOW_MS),
-        // No cache readings to learn from: what the model's maker documents.
-        "cursor" => documented(model),
         _ => learned.unwrap_or_else(|| documented(model)),
     }
 }
@@ -275,8 +271,7 @@ fn gpt_version(model: &str) -> Option<(u32, u32)> {
 }
 
 /// Whether Crew learns the window of `provider` from its cache readings: one
-/// that says how long its cache lives (Claude, OpenAI's Codex), or reports
-/// none (Cursor), is not learned.
+/// that says how long its cache lives (Claude, OpenAI's Codex) is not learned.
 pub fn learns(provider: &str) -> bool {
     matches!(provider, "grok" | "opencode")
 }
@@ -512,8 +507,6 @@ mod tests {
         assert_eq!(window_ms("codex", "gpt-6-astra", None, None), OPENAI_WINDOW_MS);
         assert_eq!(window_ms("codex", "gpt-5.5", None, None), SHORT_WINDOW_MS);
         assert_eq!(window_ms("codex", "gpt-5.6-sol", None, Some(40 * 60_000)), 40 * 60_000);
-        assert_eq!(window_ms("cursor", "gpt-5.6-sol-medium", None, Some(1)), OPENAI_WINDOW_MS);
-        assert_eq!(window_ms("cursor", "claude-opus-5-5-high", None, None), SHORT_WINDOW_MS);
         assert_eq!(window_ms("opencode", "openai/gpt-5.6", None, None), OPENAI_WINDOW_MS);
         assert_eq!(window_ms("grok", "grok-4.7-build", None, None), SHORT_WINDOW_MS);
         assert_eq!(window_ms("grok", "grok-4.7-build", None, Some(9 * 60_000)), 9 * 60_000);

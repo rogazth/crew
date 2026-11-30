@@ -7,6 +7,7 @@ import { Surface, type ProcessTabOf } from './Surface';
 import { Terminals } from './Terminals';
 import type { Confirm } from '../chrome/ConfirmDialog';
 import type { Process } from '../lib/processes';
+import type { ProviderId } from '../lib/providers';
 import type { BrowserTabPatch, Pane } from '../lib/tabs';
 import type { ProjectFile, Session, Tab, Workspace } from '../lib/types';
 import { homeFor } from '../lib/client/registry';
@@ -57,6 +58,10 @@ type Props = {
   onOpenUsage: () => void;
   /** The provider's own login, run in a terminal tab. */
   onOpenLogin: (sessionId: string, provider: string, command: string[]) => void;
+  /** The start screen with this provider picked, in that worktree. */
+  onStartSession: (provider: ProviderId, worktree: string | null) => void;
+  /** Settings' Providers page on that machine, at this provider's row. */
+  onOpenProvider: (provider: ProviderId, envId: string) => void;
 };
 
 /** Active surface plus the mounted turn chat, terminal and page overlays, of every workspace. */
@@ -89,6 +94,8 @@ export function WorkspacePanes({
   onOpenConnectors,
   onOpenUsage,
   onOpenLogin,
+  onStartSession,
+  onOpenProvider,
 }: Props) {
   // Keyed on where each session runs, not on the sessions: a status change
   // must not hand every mounted pane a fresh object.
@@ -146,8 +153,10 @@ export function WorkspacePanes({
       openUsage: onOpenUsage,
       openLogin: onOpenLogin,
       confirm: onConfirm,
+      startSession: onStartSession,
+      openProvider: onOpenProvider,
     }),
-    [cwd, onOpenFile, onOpenFileInBrowser, onOpenFolder, onOpenSession, files, processes, onOpenProcessRun, onOpenConnectors, onOpenUsage, onOpenLogin, onConfirm],
+    [cwd, onOpenFile, onOpenFileInBrowser, onOpenFolder, onOpenSession, files, processes, onOpenProcessRun, onOpenConnectors, onOpenUsage, onOpenLogin, onConfirm, onStartSession, onOpenProvider],
   );
   return (
     // Its own stacking context: a page an agent drives out of sight sits beneath every pane here, and nothing else.

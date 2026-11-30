@@ -30,7 +30,7 @@ import { sessionResume } from "../../lib/api";
 import { hostOf, type AccessRequest } from "../../lib/browser/access";
 import type { PanelEntry } from "../../lib/backgroundPanel";
 import { tokenCount, useContextMeter } from "../../lib/contextMeter";
-import { providerOf } from "../../lib/providers";
+import { providerLabel } from "../../lib/providers";
 import type { Session } from "../../lib/types";
 import { span, useReadings, warningFor } from "../../lib/usage";
 import { RAISED } from "../settings/ui";
@@ -468,7 +468,7 @@ export function ContextRing({ sessionId, provider }: { sessionId: string; provid
   if (!reading?.window) return null;
   const share = Math.min(1, reading.used / reading.window);
   const percent = Math.round(share * 100);
-  const label = providerOf(provider)?.label ?? provider;
+  const label = providerLabel(provider);
   return (
     <span data-context-meter tabIndex={0} className="ds-ring" {...(share >= 0.8 ? { "data-full": "" } : {})} aria-label={`Context ${percent}% full`}>
       <svg viewBox="0 0 18 18" className={`size-[18px] -rotate-90 ${reading.stale ? "opacity-50" : ""}`} aria-hidden>

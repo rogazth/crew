@@ -348,7 +348,6 @@ fn run(dir: &Path, supervisor: Supervisor, listen: Listen, owner: Option<i32>) -
 fn start(dir: &Path, bridge: &Bridge, listen: Listen) -> Result<(PtyHost, AgentHost, ProcessHost, crewd::Handle), Failure> {
     crew_core::shell_path::prewarm();
     crew_core::provider_session::prewarm_claude_models();
-    crew_core::provider_session::prewarm_cursor_models();
     crew_core::provider_session::prewarm_codex_models();
     crew_core::provider_session::prewarm_opencode_models();
     crew_core::provider_session::prewarm_grok_models();

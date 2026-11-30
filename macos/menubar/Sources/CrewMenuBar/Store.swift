@@ -52,7 +52,7 @@ struct RingConfig: Decodable {
 }
 
 /// The providers that report a plan, in the order a fresh setup shows them.
-private let plans = ["claude", "codex", "cursor", "grok"]
+private let plans = ["claude", "codex", "grok"]
 /// The rail fits three rings at most.
 private let maxRings = 3
 

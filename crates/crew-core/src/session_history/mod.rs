@@ -7,8 +7,9 @@
 
 pub mod claude;
 pub mod codex;
-pub mod cursor;
 pub mod grok;
+/// Read only: a Cursor session's history from before migration 38.
+pub mod legacy_cursor;
 pub mod opencode;
 
 use std::fs::File;
@@ -132,8 +133,8 @@ pub struct LineReader {
     split: Splitter,
     identity: Option<(u64, u64)>,
     /// The last bytes read, up to `pos`: a CLI that rewrites its file in
-    /// place (cursor-agent drops its `turn_ended` line when the next prompt
-    /// comes) is caught by these no longer being there.
+    /// place (dropping its last line when the next prompt comes) is caught by
+    /// these no longer being there.
     seen: Vec<u8>,
 }
 
@@ -595,7 +596,7 @@ pub(super) fn apply_stamped(blocks: Vec<Block>, event: HarnessEvent, at_ms: Opti
 }
 
 /// What crewd holds for a chat, whatever the CLI keeps its history in: a
-/// JSONL file (Claude, Codex, Cursor, Grok) or a database (opencode).
+/// JSONL file (Claude, Codex, Grok) or a database (opencode).
 pub trait SessionHistory: Send {
     /// What changed since the last look, if anything.
     fn poll(&mut self) -> io::Result<Option<Change>>;
@@ -819,7 +820,7 @@ mod tests {
         let mut reader = LineReader::new(&path);
         assert_eq!(reader.read().expect("read").lines.len(), 3);
 
-        // As cursor-agent does: the same file, its last line gone and the next
+        // A CLI that rewrites in place: the same file, its last line gone and the next
         // prompt in its place, longer than what was read.
         std::fs::write(&path, format!("{}\n{}\n{}\n", user("one"), reply("two"), user("three"))).expect("rewrite");
         assert!(!reader.stale().expect("stale"));

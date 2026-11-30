@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   choiceForNewSession,
   defaultModelOf,
@@ -7,10 +7,13 @@ import {
   findModel,
   fitChoice,
   groupListed,
+  isRetiredProvider,
   modelLabel,
   modelsOf,
   parseAgentChoice,
   PROVIDERS,
+  providerLabel,
+  providerLine,
   searchModels,
   selectedEffort,
   setFast,
@@ -19,7 +22,7 @@ import {
   toAccess,
 } from "./providers";
 
-/** Lines from `cursor-agent models` (2026.10.01), labels as the daemon cleans them. */
+/** A listing whose ids carry their effort, labels as the daemon cleans them. */
 const LISTED = [
   ["auto", "Auto (default)"],
   ["gpt-5.3-codex-low", "Codex 5.3 Low"],
@@ -33,8 +36,8 @@ const LISTED = [
   ["grok-4.7-high", "Grok 4.7 High"],
   ["grok-4.7-high-fast", "Grok 4.7 High Fast"],
   ["grok-4.7-xhigh", "Grok 4.7 Extra High"],
-  ["cursor-grok-4.6-medium", "Grok 4.6 Medium"],
-  ["cursor-grok-4.6-high", "Grok 4.6"],
+  ["grok-4.6-medium", "Grok 4.6 Medium"],
+  ["grok-4.6-high", "Grok 4.6"],
   ["claude-opus-5-5-low", "Claude Opus 5.5 1M Low"],
   ["claude-opus-5-5-medium", "Claude Opus 5.5 1M"],
   ["claude-opus-5-5-max", "Claude Opus 5.5 1M Max"],
@@ -49,8 +52,25 @@ const LISTED = [
   ["muse-spark-1.3-high", "Muse Spark 1.3 1M"],
 ].map(([id, label]) => ({ id: id!, label: label! }));
 
+/** A Grok listing whose ids carry their effort and their fast run. */
+const GROK_LISTED = [
+  ["grok-4.7-low", "Grok 4.7 Low"],
+  ["grok-4.7-low-fast", "Grok 4.7 Low Fast"],
+  ["grok-4.7-medium", "Grok 4.7 Medium"],
+  ["grok-4.7-high", "Grok 4.7 High"],
+  ["grok-4.7-high-fast", "Grok 4.7 High Fast"],
+  ["grok-4.7-xhigh", "Grok 4.7 Extra High"],
+  ["grok-4.6-medium", "Grok 4.6 Medium"],
+  ["grok-4.6-high", "Grok 4.6"],
+  ["grok-4.6-max", "Grok 4.6 Max"],
+  ["grok-code-2", "Grok Code 2"],
+  ["grok-code-2-fast", "Grok Code 2 Fast"],
+].map(([id, label]) => ({ id: id!, label: label! }));
+
+const listGrok = () => setListedModels("grok", GROK_LISTED);
+
 describe("splitVariant", () => {
-  it("finds the effort wherever cursor puts it", () => {
+  it("finds the effort wherever the id puts it", () => {
     expect(splitVariant("grok-4.7-high-fast")).toEqual({ base: "grok-4.7", effort: "high", fast: true });
     expect(splitVariant("claude-opus-5-thinking-xhigh")).toEqual({ base: "claude-opus-5-thinking", effort: "xhigh", fast: false });
     expect(splitVariant("claude-4.6-opus-max-thinking")).toEqual({ base: "claude-4.6-opus-thinking", effort: "max", fast: false });
@@ -72,7 +92,7 @@ describe("groupListed", () => {
       variants: { low: "grok-4.7-low", medium: "grok-4.7-medium", high: "grok-4.7-high", xhigh: "grok-4.7-xhigh" },
       fastVariants: { low: "grok-4.7-low-fast", high: "grok-4.7-high-fast" },
     });
-    expect(byLabel("Grok 4.6")?.id).toBe("cursor-grok-4.6-high");
+    expect(byLabel("Grok 4.6")?.id).toBe("grok-4.6-high");
     expect(byLabel("Claude Opus 5.5 1M")?.id).toBe("claude-opus-5-5-medium");
     expect(byLabel("Claude Fable 5.1 1M Thinking (NO ZDR)")?.variants).toEqual({
       high: "claude-fable-5-1-thinking-high",
@@ -82,14 +102,15 @@ describe("groupListed", () => {
 
   it("folds fast ids into the model, one per effort that has a sibling", () => {
     expect(byLabel("Grok 4.7 Fast")).toBeUndefined();
-    expect(fastChoice("cursor", "grok-4.7-high")).toEqual({ on: false, available: true });
-    expect(fastChoice("cursor", "grok-4.7-high-fast")).toEqual({ on: true, available: true });
-    expect(fastChoice("cursor", "grok-4.7-xhigh")).toEqual({ on: false, available: false });
-    expect(fastChoice("cursor", "composer-2.5-fast")).toEqual({ on: true, available: true });
-    expect(setFast("cursor", "grok-4.7-high", true)).toBe("grok-4.7-high-fast");
-    expect(setFast("cursor", "grok-4.7-high-fast", false)).toBe("grok-4.7-high");
-    expect(setFast("cursor", "grok-4.7-xhigh", true)).toBe("grok-4.7-xhigh");
-    expect(setFast("cursor", "composer-2.5-fast", false)).toBe("composer-2.5");
+    listGrok();
+    expect(fastChoice("grok", "grok-4.7-high")).toEqual({ on: false, available: true });
+    expect(fastChoice("grok", "grok-4.7-high-fast")).toEqual({ on: true, available: true });
+    expect(fastChoice("grok", "grok-4.7-xhigh")).toEqual({ on: false, available: false });
+    expect(fastChoice("grok", "grok-code-2-fast")).toEqual({ on: true, available: true });
+    expect(setFast("grok", "grok-4.7-high", true)).toBe("grok-4.7-high-fast");
+    expect(setFast("grok", "grok-4.7-high-fast", false)).toBe("grok-4.7-high");
+    expect(setFast("grok", "grok-4.7-xhigh", true)).toBe("grok-4.7-xhigh");
+    expect(setFast("grok", "grok-code-2-fast", false)).toBe("grok-code-2");
   });
 
   it("reads an id with no effort beside ones that have one as medium", () => {
@@ -160,15 +181,17 @@ describe("groupListed", () => {
 
 describe("searchModels", () => {
   it("finds a model by label across providers", () => {
+    setListedModels("opencode", [{ id: "opencode/claude-opus-5-5", label: "Claude Opus 5.5" }]);
     const hits = searchModels(PROVIDERS, "opus");
     expect(hits.some((hit) => hit.provider === "claude" && hit.model.label === "Opus 5.5")).toBe(true);
-    expect(hits.some((hit) => hit.provider === "cursor")).toBe(true);
+    expect(hits.some((hit) => hit.provider === "opencode")).toBe(true);
     expect(hits.some((hit) => hit.model.label.includes("Sonnet"))).toBe(false);
   });
 
   it("finds a model by an id its label does not spell, variants included", () => {
     expect(searchModels(PROVIDERS, "gpt-6-astra")[0]).toMatchObject({ provider: "codex", model: { label: "GPT-6 Astra" } });
-    expect(searchModels(PROVIDERS, "grok-4.7-xhigh")[0]).toMatchObject({ provider: "cursor", model: { label: "Grok 4.7" } });
+    listGrok();
+    expect(searchModels(PROVIDERS, "grok-4.7-xhigh")[0]).toMatchObject({ provider: "grok", model: { label: "Grok 4.7" } });
   });
 
   it("lists equally good matches newest first, as the registry orders them", () => {
@@ -177,10 +200,10 @@ describe("searchModels", () => {
   });
 
   it("lists a family newest first whatever order the CLI listed it in", () => {
-    // As cursor-agent lists them: Grok 4.5 ahead of 4.7.
-    setListedModels("cursor", [{ id: "cursor-grok-4.5-high", label: "Grok 4.5" }, ...LISTED]);
-    const cursor = searchModels(PROVIDERS, "grok").filter((hit) => hit.provider === "cursor");
-    expect(cursor.map((hit) => hit.model.label)).toEqual(["Grok 4.7", "Grok 4.6", "Grok 4.5"]);
+    // Listed oldest first: Grok 4.5 ahead of 4.7.
+    setListedModels("grok", [{ id: "grok-4.5-high", label: "Grok 4.5" }, ...GROK_LISTED]);
+    const grok = searchModels(PROVIDERS, "grok 4").filter((hit) => hit.provider === "grok");
+    expect(grok.map((hit) => hit.model.label)).toEqual(["Grok 4.7", "Grok 4.6", "Grok 4.5"]);
   });
 
   it("does not stitch a query together from separate fields of one model", () => {
@@ -191,11 +214,11 @@ describe("searchModels", () => {
   });
 
   it("puts the provider a query names ahead of another's model of the same name", () => {
-    setListedModels("cursor", LISTED);
+    setListedModels("opencode", [{ id: "opencode/grok-4.7", label: "Grok 4.7" }, { id: "opencode/gpt-5.3-codex", label: "Codex 5.3" }]);
     setListedModels("grok", [{ id: "grok-4.7", label: "Grok 4.7" }, { id: "grok-4.6", label: "Grok 4.6" }]);
     expect(searchModels(PROVIDERS, "grok").slice(0, 2).map((hit) => hit.provider)).toEqual(["grok", "grok"]);
     expect(searchModels(PROVIDERS, "codex")[0]?.provider).toBe("codex");
-    expect(searchModels(PROVIDERS, "cursor grok")[0]?.provider).toBe("cursor");
+    expect(searchModels(PROVIDERS, "opencode grok")[0]?.provider).toBe("opencode");
   });
 
   it("matches nothing for a blank query", () => {
@@ -204,33 +227,33 @@ describe("searchModels", () => {
 });
 
 describe("a provider whose CLI lists its models", () => {
-  setListedModels("cursor", LISTED);
+  beforeEach(listGrok);
 
   it("offers what the CLI listed, Grok 4.7 included", () => {
-    expect(modelsOf("cursor").some((m) => m.label === "Grok 4.7")).toBe(true);
-    expect(findModel("cursor", "grok-4.7-xhigh")?.id).toBe("grok-4.7-medium");
-    expect(modelLabel("cursor", "grok-4.7-xhigh")).toBe("Grok 4.7");
-    expect(effortsOf("cursor", "grok-4.7-high")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(modelsOf("grok").some((m) => m.label === "Grok 4.7")).toBe(true);
+    expect(findModel("grok", "grok-4.7-xhigh")?.id).toBe("grok-4.7-medium");
+    expect(modelLabel("grok", "grok-4.7-xhigh")).toBe("Grok 4.7");
+    expect(effortsOf("grok", "grok-4.7-high")).toEqual(["low", "medium", "high", "xhigh"]);
   });
 
   it("reads the effort from the id, and picks the id from the effort", () => {
-    const base = { provider: "cursor", effort: "", access: "full" } as const;
+    const base = { provider: "grok", effort: "", access: "full" } as const;
     expect(fitChoice({ ...base, model: "grok-4.7-xhigh" })).toMatchObject({ model: "grok-4.7-xhigh", effort: "xhigh" });
     expect(fitChoice({ ...base, model: "grok-4.7-xhigh", effort: "low" })).toMatchObject({ model: "grok-4.7-low", effort: "low" });
     // Another model keeps the effort when it has it, else takes its own default.
-    expect(fitChoice({ ...base, model: "claude-opus-5-5-medium", effort: "max" })).toMatchObject({ model: "claude-opus-5-5-max", effort: "max" });
-    expect(fitChoice({ ...base, model: "cursor-grok-4.6-high", effort: "max" })).toMatchObject({ model: "cursor-grok-4.6-high", effort: "high" });
+    expect(fitChoice({ ...base, model: "grok-4.6-medium", effort: "max" })).toMatchObject({ model: "grok-4.6-max", effort: "max" });
+    expect(fitChoice({ ...base, model: "grok-4.7-high", effort: "max" })).toMatchObject({ model: "grok-4.7-high", effort: "high" });
   });
 
   it("leaves a model without efforts without one", () => {
-    expect(fitChoice({ provider: "cursor", model: "composer-2.5", effort: "high", access: "full" })).toMatchObject({ model: "composer-2.5", effort: "" });
+    expect(fitChoice({ provider: "grok", model: "grok-code-2", effort: "high", access: "full" })).toMatchObject({ model: "grok-code-2", effort: "" });
   });
 
   it("keeps fast across an effort that has a sibling, and drops it when the new one does not", () => {
-    const base = { provider: "cursor" as const, access: "full" as const };
+    const base = { provider: "grok" as const, access: "full" as const };
     expect(fitChoice({ ...base, model: "grok-4.7-high-fast", effort: "low" })).toMatchObject({ model: "grok-4.7-low-fast", effort: "low" });
     expect(fitChoice({ ...base, model: "grok-4.7-high-fast", effort: "xhigh" })).toMatchObject({ model: "grok-4.7-xhigh", effort: "xhigh" });
-    expect(fitChoice({ ...base, model: "composer-2.5-fast", effort: "high" })).toMatchObject({ model: "composer-2.5-fast", effort: "" });
+    expect(fitChoice({ ...base, model: "grok-code-2-fast", effort: "high" })).toMatchObject({ model: "grok-code-2-fast", effort: "" });
   });
 
   it("keeps a service tier the catalog has not refused, and drops one it has", () => {
@@ -265,13 +288,9 @@ describe("a provider whose CLI lists its models", () => {
 describe("choiceForNewSession", () => {
   const defaults = { provider: "claude" as const, model: "claude-opus-5-5", effort: "high" as const, access: "full" as const };
 
-  it("leaves a cursor session unnamed so the daemon reads the CLI's selection", () => {
-    expect(choiceForNewSession("cursor", defaults)).toMatchObject({ provider: "cursor", model: "", effort: "", access: "full" });
-  });
-
-  it("keeps a cursor model that was picked, Auto included", () => {
-    expect(choiceForNewSession({ provider: "cursor", model: "auto", effort: "", access: "full" }, defaults).model).toBe("auto");
-    expect(choiceForNewSession({ provider: "cursor", model: "grok-4.7-xhigh", effort: "", access: "full" }, defaults)).toMatchObject({
+  it("keeps a picked model whose id names its effort", () => {
+    listGrok();
+    expect(choiceForNewSession({ provider: "grok", model: "grok-4.7-xhigh", effort: "", access: "full" }, defaults)).toMatchObject({
       model: "grok-4.7-xhigh",
       effort: "xhigh",
     });
@@ -315,6 +334,18 @@ describe("choiceForNewSession", () => {
 
   it("still names claude's own default", () => {
     expect(choiceForNewSession("claude", defaults)).toMatchObject({ provider: "claude", model: "claude-opus-5-5", effort: "high" });
+  });
+});
+
+describe("a provider Crew no longer runs", () => {
+  it("names an old session's provider readably, never blank", () => {
+    expect(providerLabel("grok")).toBe("Grok");
+    expect(isRetiredProvider("cursor")).toBe(true);
+    expect(isRetiredProvider("grok")).toBe(false);
+    expect(providerLabel("cursor")).toBe("Cursor");
+    expect(providerLabel("someday")).toBe("someday");
+    expect(providerLine("cursor", "auto")).toBe("Cursor auto");
+    expect(parseAgentChoice(JSON.stringify({ provider: "cursor", model: "auto", effort: "", access: "full" }))).toBeNull();
   });
 });
 

@@ -752,7 +752,7 @@ fn pty_command(
     cmd.env("CREW_DATA_DIR", &crate::paths::layout().data);
     // The background as rxvt spells it (white 15, black 0). An OSC 11 reply has
     // to cross the network from the window, and CLIs that wait a few dozen ms
-    // for it (Cursor waits 60) then guess dark without this.
+    // for it (some wait 60) then guess dark without this.
     if let Some(dark) = dark {
         cmd.env("COLORFGBG", if dark { "15;0" } else { "0;15" });
     }

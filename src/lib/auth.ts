@@ -13,10 +13,9 @@ export function isAuthFailure(text: string): boolean {
     lower.includes("sign in again") ||
     /refresh token.*(expired|rejected|revoked|already used)/.test(lower) ||
     lower.includes("codex login") ||
-    // Cursor: ACP's auth-required error, and the handshake's own line.
+    // ACP agents: the auth-required error, and a handshake that could not log in.
     lower.includes("authentication required") ||
     lower.includes("could not log in") ||
-    lower.includes("cursor-agent login") ||
     // Grok: its rejected sign-in, and a refresh it could not make.
     lower.includes("grok login") ||
     lower.includes("sign-in was rejected") ||
@@ -37,8 +36,6 @@ export function loginArgv(provider: string, remote: boolean): string[] | null {
       return ["claude", "auth", "login"];
     case "codex":
       return ["codex", "login"];
-    case "cursor":
-      return ["cursor-agent", "login"];
     case "opencode":
       return ["opencode", "auth", "login"];
     case "grok":

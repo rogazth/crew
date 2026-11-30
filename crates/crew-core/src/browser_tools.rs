@@ -43,7 +43,7 @@ pub const EVALUATE_NEEDS_FULL: &str = "browser_evaluate runs any script in the p
 /// CLI known to let Crew's calls run 65 minutes (`providers::claude::MCP_TIMEOUT_MS`,
 /// Codex's and opencode's the same). Past it the call says to call again.
 const USER_WAIT_LONG: Duration = Duration::from_secs(50 * 60);
-/// The same for a CLI whose own limit Crew does not know (Cursor, Grok): under
+/// The same for a CLI whose own limit Crew does not know (Grok): under
 /// the minute most MCP clients give a call.
 const USER_WAIT_SHORT: Duration = Duration::from_secs(45);
 

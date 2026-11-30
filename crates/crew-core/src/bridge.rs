@@ -194,8 +194,8 @@ impl Bridge {
     /// process a driver keeps across turns holds the token in its environment
     /// (and in its MCP server's), so a later mint would cut it off. When that
     /// process dies its token is worth having only until the next one starts.
-    /// Cursor has no MCP and reaches the bridge through `crew` in its shell,
-    /// so the token is what stops that shell from speaking as anybody else.
+    /// A CLI that reaches the bridge through `crew` in its shell is known by
+    /// the token, which is what stops that shell from speaking as anybody else.
     pub fn mint(&self, session_id: &str) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         let mut tokens = self.tokens();

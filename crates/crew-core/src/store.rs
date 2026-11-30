@@ -650,7 +650,38 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (56, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 57 {
+        let tx = conn.unchecked_transaction()?;
+        // Cursor became Grok Build and Crew no longer drives it (see the function).
+        retire_cursor(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (57, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
+}
+
+/// Cursor's CLI became Grok Build, and Crew no longer drives it. What Crew
+/// kept of its use goes: its usage readings and tokens, its cache windows and
+/// bot episodes, and what was off in Crew among its servers. A bot on Cursor
+/// moves to Grok, on Grok's own model and effort, and its next turn starts a
+/// new conversation with the tail Crew hands it. A session of the user's or a
+/// subagent stays on Cursor, read only: its transcript is Crew's to show, and
+/// anything sent to it is refused (`turns::retired_provider`). The notes
+/// migrations 27 and 38 left (`CURSOR_ACP_NOTE`) stay: they name the chat a
+/// terminal's history is read from, once, by `history_import`.
+pub(crate) fn retire_cursor(conn: &Connection) -> rusqlite::Result<()> {
+    for table in ["usage_readings", "usage_history", "usage_tokens", "usage_tokens_read", "cache_windows", "bot_episodes"] {
+        if has_table(conn, table)? {
+            conn.execute(&format!("DELETE FROM {table} WHERE provider = 'cursor'"), [])?;
+        }
+    }
+    conn.execute_batch(
+        "DELETE FROM app_state WHERE key IN ('provider_servers:cursor_dirs', 'provider_servers:off:cursor');
+         UPDATE sessions
+            SET provider = 'grok', provider_session_id = NULL, provider_title = NULL,
+                model = '', effort = '', service_tier = ''
+          WHERE kind = 'bot' AND provider = 'cursor';",
+    )
 }
 
 /// The `app_state` key, before a session's id, that marks a Cursor child
@@ -1435,7 +1466,8 @@ mod acp_tests {
 
     /// A v26 database with Cursor sessions of every kind. Migration 27 drops
     /// the `-p` chat of each Cursor child, marks the ones that had one for the
-    /// note, and leaves everything else as it was.
+    /// note, and leaves everything else as it was. It is run on its own here:
+    /// migration 57, which follows it on an old database, retires Cursor.
     #[test]
     fn a_v26_database_comes_out_of_27_with_its_cursor_children_unbound() {
         let dir = std::env::temp_dir().join(format!("crew-v27-{}", uuid::Uuid::new_v4()));
@@ -1481,22 +1513,19 @@ mod acp_tests {
                 make("terminal", "cursor", Some("chat-3")),
                 make("child", "codex", Some("thread-1")),
             ];
-            store.with(|conn| conn.execute_batch("DELETE FROM schema_migrations WHERE version >= 27;")).expect("downgrade");
+            store.with(cursor_children_to_acp).expect("migration 27");
             ids
         };
 
         let store = Store::open(path.clone()).expect("reopen");
-        let version: i64 =
-            store.with(|conn| conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))).unwrap();
-        assert!(version >= 27, "{version}");
         let bound = |id: &str| crate::session::get(&store, id.to_string()).unwrap().unwrap().provider_session_id;
         let noted = |id: &str| get(&store, format!("{CURSOR_ACP_NOTE}{id}")).unwrap();
         assert_eq!(bound(&ids[0]), None);
         assert_eq!(noted(&ids[0]).as_deref(), Some("chat-1"));
         assert_eq!((bound(&ids[1]), noted(&ids[1])), (None, None));
         assert_eq!((bound(&ids[2]).as_deref(), noted(&ids[2])), (Some("chat-2"), None), "a bot never resumed");
-        // A terminal kept its chat until migration 38, which moves it into the chat.
-        assert_eq!((bound(&ids[3]), noted(&ids[3]).as_deref()), (None, Some("chat-3")));
+        // A terminal keeps its chat: migration 38 is the one that moves it.
+        assert_eq!((bound(&ids[3]).as_deref(), noted(&ids[3])), (Some("chat-3"), None));
         assert_eq!((bound(&ids[4]).as_deref(), noted(&ids[4])), (Some("thread-1"), None));
 
         // Opening again changes nothing: a child bound over ACP since keeps it.
@@ -1506,6 +1535,137 @@ mod acp_tests {
         let bound = crate::session::get(&store, ids[1].clone()).unwrap().unwrap().provider_session_id;
         assert_eq!(bound.as_deref(), Some("acp-1"));
         assert!(get(&store, format!("{CURSOR_ACP_NOTE}{}", ids[0])).unwrap().is_some());
+    }
+}
+
+#[cfg(test)]
+mod retire_cursor_tests {
+    use super::*;
+
+    /// A v56 database that used Cursor. Migration 57 moves a Cursor bot to
+    /// Grok on Grok's own model and effort, with no conversation; forgets
+    /// Cursor's usage, cache windows and server settings; and leaves the
+    /// user's Cursor sessions and subagents where they are, to be read, with
+    /// the note that names the chat their history is read from.
+    #[test]
+    fn a_v56_database_comes_out_of_57_with_cursor_retired() {
+        let dir = std::env::temp_dir().join(format!("crew-v57-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("crew.sqlite3");
+        let (bot, claude_bot, terminal, child) = {
+            let store = Store::open(path.clone()).expect("open");
+            let ws = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("ws");
+            let make = |kind: &str, provider: &str, model: &str, bound: &str| {
+                let row = crate::session::create(
+                    &store,
+                    ws.id.clone(),
+                    kind.into(),
+                    "x".into(),
+                    provider.into(),
+                    model.into(),
+                    "".into(),
+                    "full".into(),
+                )
+                .expect("session");
+                crate::session::set_provider_session(&store, row.id.clone(), bound.into()).unwrap();
+                store.with(|conn| conn.execute("UPDATE sessions SET effort = 'high' WHERE id = ?1", params![row.id])).unwrap();
+                row.id
+            };
+            let bot = make("bot", "cursor", "grok-4.7-high", "chat-b");
+            let claude_bot = make("bot", "claude", "claude-opus-5-5", "claude-b");
+            let terminal = make("terminal", "cursor", "auto", "chat-t");
+            let child = crate::session::create_child(
+                &store,
+                ws.id.clone(),
+                "cursor: x".into(),
+                "cursor".into(),
+                "auto".into(),
+                "full".into(),
+                None,
+                None,
+            )
+            .expect("child")
+            .id;
+            store
+                .with(|conn| {
+                    conn.execute_batch(
+                        "INSERT INTO usage_readings (provider, account, reading, updated_at)
+                              VALUES ('cursor', '', '{}', 1), ('claude', '', '{}', 1);
+                         INSERT INTO usage_history (provider, account, day, percent)
+                              VALUES ('cursor', '', '2026-11-01', 10), ('claude', '', '2026-11-01', 10);
+                         INSERT INTO usage_tokens (provider, day, model, input, output, cache_write, cache_read)
+                              VALUES ('cursor', '2026-11-01', 'auto', 1, 1, 0, 0), ('codex', '2026-11-01', 'gpt', 1, 1, 0, 0);
+                         INSERT INTO usage_tokens_read (provider, next_day)
+                              VALUES ('cursor', '2026-11-02'), ('codex', '2026-11-02');
+                         INSERT INTO cache_windows (provider, model, window_ms, updated_at)
+                              VALUES ('cursor', 'auto', 1, 1), ('grok', 'grok-4.7', 1, 1);",
+                    )
+                })
+                .expect("usage");
+            for key in [
+                format!("{CURSOR_ACP_NOTE}{child}"),
+                "provider_servers:cursor_dirs".into(),
+                "provider_servers:off:cursor".into(),
+                "provider_servers:off:grok".into(),
+            ] {
+                set(&store, key, "[\"x\"]".into()).expect("state");
+            }
+            store.with(|conn| conn.execute_batch("DELETE FROM schema_migrations WHERE version >= 57;")).expect("downgrade");
+            (bot, claude_bot, terminal, child)
+        };
+
+        let store = Store::open(path.clone()).expect("reopen");
+        let raw = |id: &str| {
+            store
+                .with(|conn| {
+                    conn.query_row(
+                        "SELECT provider, provider_session_id, model, effort FROM sessions WHERE id = ?1",
+                        params![id],
+                        |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, Option<String>>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, String>(3)?,
+                            ))
+                        },
+                    )
+                })
+                .unwrap()
+        };
+        assert_eq!(raw(&bot), ("grok".into(), None, String::new(), String::new()), "the bot moves on Grok's defaults");
+        assert_eq!(
+            crate::session::get(&store, bot.clone()).unwrap().unwrap().model,
+            crate::tools::unnamed_model("grok"),
+            "an empty model reads as Grok's own"
+        );
+        assert_eq!(raw(&claude_bot), ("claude".into(), Some("claude-b".into()), "claude-opus-5-5".into(), "high".into()));
+        assert_eq!(raw(&terminal), ("cursor".into(), Some("chat-t".into()), "auto".into(), "high".into()), "left to be read");
+        assert_eq!(raw(&child).0, "cursor");
+
+        let providers = |table: &str| -> Vec<String> {
+            store
+                .with(|conn| {
+                    conn.prepare(&format!("SELECT DISTINCT provider FROM {table} ORDER BY provider"))?
+                        .query_map([], |row| row.get(0))?
+                        .collect()
+                })
+                .unwrap()
+        };
+        assert_eq!(providers("usage_readings"), ["claude"]);
+        assert_eq!(providers("usage_history"), ["claude"]);
+        assert_eq!(providers("usage_tokens"), ["codex"]);
+        assert_eq!(providers("usage_tokens_read"), ["codex"]);
+        assert_eq!(providers("cache_windows"), ["grok"]);
+        assert!(get(&store, format!("{CURSOR_ACP_NOTE}{child}")).unwrap().is_some(), "history import reads it");
+        assert_eq!(get(&store, "provider_servers:cursor_dirs".into()).unwrap(), None);
+        assert_eq!(get(&store, "provider_servers:off:cursor".into()).unwrap(), None);
+        assert!(get(&store, "provider_servers:off:grok".into()).unwrap().is_some(), "Grok's own stays");
+
+        // Opening again changes nothing.
+        drop(store);
+        let store = Store::open(path).expect("third open");
+        assert_eq!(crate::session::get(&store, terminal).unwrap().unwrap().provider, "cursor");
     }
 }
 
@@ -1590,7 +1750,8 @@ mod view_tests {
     /// conversation they were in (the chat resumes it); a Cursor terminal's
     /// chat cannot be loaded over ACP, so it is marked like a child's was in
     /// migration 27 and starts anew; a Cursor session already in the chat is
-    /// untouched.
+    /// untouched. It is run on its own here: migration 57, which follows it on
+    /// an old database, retires Cursor.
     #[test]
     fn a_v37_database_moves_its_terminal_view_sessions_into_the_chat() {
         let dir = temp_dir("v38");
@@ -1632,7 +1793,7 @@ mod view_tests {
                 make("cursor", "acp-chat", "chat"),
             ];
             set(&store, "sessions:view".into(), "chat".into()).expect("setting");
-            store.with(|conn| conn.execute_batch("DELETE FROM schema_migrations WHERE version >= 38;")).expect("downgrade");
+            store.with(|conn| conn.execute_batch(crate::session::MIGRATION_V38)).expect("migration 38");
             ids
         };
 

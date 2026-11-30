@@ -69,7 +69,7 @@ export function blankRows(input: string, ctx: BlankContext): BlankRow[] {
     named.push({ id: `provider:${provider.id}`, kind: "agent", choice: ctx.choiceOf(provider.id), by: "provider" });
   }
   // A model only when nothing else answered (`cod` is Codex, not every model with Code in its name), ranked
-  // as the model picker ranks it: `grok 4.7` is Grok's own before Cursor's.
+  // as the model picker ranks it: `grok 4.7` is Grok's own before another provider's.
   if (named.length === 0 && typed.length >= MODELS_FROM) {
     const models = searchModels(ctx.installed, typed).filter(
       ({ provider, model }) => matches(typed, model.label) || matches(typed, `${providerOf(provider)?.label ?? provider} ${model.label}`),

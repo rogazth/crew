@@ -45,7 +45,7 @@ impl McpHost {
     }
 
     /// What the provider last said of a session's servers. A provider that has
-    /// not said anything (or never does, as Cursor) is not `reported`.
+    /// not said anything (or never does, as Grok) is not `reported`.
     pub fn list(&self, session_id: &str) -> McpStatus {
         let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         map.get(session_id).and_then(|held| held.status.clone()).unwrap_or(McpStatus { servers: Vec::new(), reported: false })

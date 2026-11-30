@@ -48,7 +48,7 @@ pub struct McpServer {
 }
 
 /// A session's MCP servers. `reported` is false when its provider does not
-/// say (Cursor), which is not the same as having none.
+/// say (Grok), which is not the same as having none.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
