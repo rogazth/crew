@@ -9,6 +9,8 @@ import "./surfaces/chat/chat.css";
 import "./surfaces/work.css";
 
 installWindowTrace();
+// Perf suite only: a build made with VITE_CREW_PERF=1 reports what the window holds.
+if (import.meta.env.VITE_CREW_PERF) void import("./lib/perfStats");
 installComposedRangesShim();
 bootChatText();
 
