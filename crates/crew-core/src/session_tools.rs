@@ -14,9 +14,10 @@
 //! `send_message` writes to any bot or session in the workspace but the
 //! caller itself, as long as the target's autonomy is not above the caller's
 //! (the user is exempt); one that has exited is resumed on its conversation. The mailbox is the queue:
-//! idle, the reader starts on it now; busy, it waits for the turn to end;
-//! `steer` puts it into the running turn where the CLI can take that. To a
-//! subagent waiting on a question, it is the answer.
+//! idle, the reader starts on it now; busy, it goes into the running turn
+//! where the CLI can take that (a steer, the default), else it waits for the
+//! turn to end, as it does with `steer: false`. To a subagent waiting on a
+//! question, it is the answer.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -417,7 +418,9 @@ impl SessionTools {
 
     fn send(&self, caller: &Caller, args: &Value) -> Result<Value, String> {
         let to = text(args.get("to")).ok_or("to is required: an id from list_peers, or from the line a message arrived on")?;
-        let steer = args.get("steer").and_then(Value::as_bool).unwrap_or(false);
+        // A message goes into the running turn unless `steer: false` asks it to wait.
+        let asked = args.get("steer").and_then(Value::as_bool);
+        let steer = asked.unwrap_or(true);
         let answers: Option<Vec<String>> = match args.get("answers") {
             None | Some(Value::Null) => None,
             Some(Value::Array(items)) => Some(
@@ -473,10 +476,16 @@ impl SessionTools {
         let mut fell_back = None;
         // The letter a steer that did not go through left in the box.
         let mut released = None;
-        if steer && !resuming {
-            let tried = if !STEERABLE.contains(&target.provider.as_str()) {
+        // A message from a model to a session paused after 20 automatic turns
+        // is not steered either: it waits for the user, as it always did.
+        let from_user = matches!(caller, Caller::User { .. });
+        let paused = !from_user && crate::session::paused(&self.store, &target.id);
+        if steer && !resuming && !paused {
+            let running = self.turns.is_running(&target.id);
+            let steerable = STEERABLE.contains(&target.provider.as_str());
+            let tried = if !steerable {
                 Err(format!("{} cannot take a message in the middle of a turn", target.provider))
-            } else if !self.turns.is_running(&target.id) {
+            } else if !running {
                 Err("no turn was running".to_string())
             } else {
                 // Written into the turn, the letter is claimed by it: read, it is
@@ -493,6 +502,16 @@ impl SessionTools {
             };
             match tried {
                 Ok(letter) => {
+                    // A steer starts no turn, so it is counted as the turn it
+                    // spares would have been (plan decision 27), or two
+                    // sessions steering each other would never pause. The user
+                    // writing starts the count over.
+                    let before = crate::session::auto_turns(&self.store, &target.id);
+                    if !from_user {
+                        crate::session::set_auto_turns(&self.store, &target.id, before + 1);
+                    } else if before > 0 {
+                        crate::session::set_auto_turns(&self.store, &target.id, 0);
+                    }
                     return Ok(json!({
                         "to": target.name,
                         "id": target.id,
@@ -502,7 +521,13 @@ impl SessionTools {
                                  account. Should the turn end first, it becomes the next turn."
                     }))
                 }
-                Err(why) => fell_back = Some(why),
+                // Said when it was asked for, or when the message really waits
+                // for the turn's end; a default send to an idle session just starts one.
+                Err(why) => {
+                    if asked == Some(true) || (!steerable && running) || released.is_some() {
+                        fell_back = Some(why);
+                    }
+                }
             }
         }
         let letter = match released {
@@ -2100,8 +2125,8 @@ pub fn catalog() -> Vec<Tool> {
             name: "send_message",
             description: concat!(
                 "Write to a bot or a session in this workspace: any but yourself, and none that runs with more autonomy than you have (list_peers says write for each; the user can write to any). A letter to a session that has exited, a subagent included, resumes it on its conversation (the result says resumed); a subagent may always write to the session that started it. ",
-                "It arrives as a turn, in an envelope naming you: your name and id, and that a model wrote it. Idle, the reader starts on it now; busy, it waits until the current turn ends. ",
-                "steer: true puts it into the running turn instead, to correct its course, where the CLI can take that (Claude and Codex); anywhere else it is queued. ",
+                "It arrives as a turn, in an envelope naming you: your name and id, and that a model wrote it. Idle, the reader starts on it now. Busy, it goes into the running turn and is read at the reader's next step, without interrupting a tool, so the turn's answer takes it into account (Claude, Codex and opencode); Cursor and Grok read it when their turn ends. ",
+                "steer: false holds it until the current turn ends instead, for something that must not touch the work in progress. ",
                 "To a subagent that is waiting on a question, it answers the question, from anyone who may write to it: text answers a single question (free text is fine), answers gives one answer per question, in order. ",
                 "To a subagent you started that is waiting on an approval: decision allow, if you could do the same yourself; deny; or ask_user, to have the user decide it in Crew (text, if any, follows as a message, or with ask_user stands beside their card). ",
                 "The result says how it went: delivery started, queued, steered or answered. A reply, if any, reaches you as a message of its own, if your CLI has turns to put it in."
@@ -2111,14 +2136,14 @@ pub fn catalog() -> Vec<Tool> {
                 "properties": {
                     "to": { "type": "string", "description": "The id of a bot or a session, from list_peers or from the line a message arrived on. Not a name: names are the user's to change." },
                     "text": { "type": "string", "description": "What to say. Give it everything it needs; it cannot see your conversation." },
-                    "steer": { "type": "boolean", "description": "Into its running turn, read at its next step (Claude and Codex). Only to correct course; otherwise it is queued." },
+                    "steer": { "type": "boolean", "description": "True by default: into its running turn, read at its next step without interrupting a tool (Claude, Codex, opencode); if nothing runs, it starts a turn; Cursor and Grok read it when their turn ends. false: held until the turn ends, for something that must not touch the work in progress." },
                     "answers": { "type": "array", "items": { "type": "string" }, "description": "To a subagent waiting on several questions: one answer per question, in the order asked." },
                     "decision": { "type": "string", "enum": ["allow", "deny", "ask_user"], "description": "To a subagent you started that waits on an approval (a command, an edit): allow it, only if you could do it yourself without asking; deny it; or ask_user, to have the user decide it in Crew." }
                 },
                 "required": ["to"]
             }),
             audience: Audience::EVERYONE,
-            cli: vec![crate::tools::top("send").eg("crew send Reviewer \"look at the diff on main\"\n  crew send 3f2a… run the tests and fix what fails\n  git diff | crew send Reviewer -\n  crew send --steer 3f2a… stop, the API changed")],
+            cli: vec![crate::tools::top("send").eg("crew send Reviewer \"look at the diff on main\"\n  crew send 3f2a… run the tests and fix what fails\n  git diff | crew send Reviewer -\n  crew send --queue 3f2a… when you finish, run the tests")],
         },
         Tool {
             name: "delegate",
@@ -2946,13 +2971,14 @@ while True:
         let parent = w.session("terminal", "shell", "full");
         let id = w.start(&parent, "SLEEP 2");
         std::thread::sleep(Duration::from_millis(300));
-        let sent = w.call(&parent, "send_message", json!({ "to": id, "text": "then this" })).expect("send");
+        let sent = w.call(&parent, "send_message", json!({ "to": id, "text": "then this", "steer": false })).expect("send");
         assert_eq!((sent["delivery"].clone(), sent["waiting"].clone()), (json!("queued"), json!(1)), "{sent}");
+        assert!(!sent["note"].as_str().unwrap().contains("Not steered"), "asking it to wait is no failure: {sent}");
         let first = w.wait(&parent, &id, json!({}));
         assert_eq!(first["sessions"][0]["report"], "report: SLEEP 2");
         let second = w.wait(&parent, &id, json!({}));
         assert_eq!(second["sessions"][0]["report"], "report: then this", "{second}");
-        // opencode cannot take it mid-turn: it goes in as a message, and says so.
+        // Nothing runs: a steer asked for by name goes in as a message, and says so.
         let steer = w.call(&parent, "send_message", json!({ "to": id, "text": "x", "steer": true })).expect("send");
         assert_eq!(steer["delivery"], "started", "{steer}");
         assert!(steer["note"].as_str().unwrap().contains("Not steered"), "{steer}");
@@ -2990,6 +3016,80 @@ while True:
         assert_eq!(idle["delivery"], "started", "{idle}");
         assert!(idle["note"].as_str().unwrap().contains("no turn was running"), "{idle}");
         assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: next");
+    }
+
+    /// With no `steer`, a message to a running Claude turn goes into it; with
+    /// `steer: false` it waits for the turn's end, and says no steer failed.
+    #[test]
+    fn a_message_to_a_running_claude_session_is_steered_unless_it_is_told_to_wait() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, _) = w.claude(&parent, "SLEEP 3");
+        until_claude_turn(&w, &id);
+        let steered = w.call(&parent, "send_message", json!({ "to": id, "text": "and this" })).expect("send");
+        assert_eq!(steered["delivery"], "steered", "{steered}");
+        let held = w.call(&parent, "send_message", json!({ "to": id, "text": "then that", "steer": false })).expect("send");
+        assert_eq!((held["delivery"].clone(), held["waiting"].clone()), (json!("queued"), json!(1)), "{held}");
+        assert!(!held["note"].as_str().unwrap().contains("Not steered"), "{held}");
+        let first = w.wait(&parent, &id, json!({}));
+        assert_eq!(first["sessions"][0]["report"], "report: SLEEP 3 + and this", "{first}");
+        let second = w.wait(&parent, &id, json!({}));
+        assert_eq!(second["sessions"][0]["report"], "report: then that", "{second}");
+        // Idle, a default send starts a turn and has nothing to say about steering.
+        w.settle(&id);
+        let idle = w.call(&parent, "send_message", json!({ "to": id, "text": "next" })).expect("send");
+        assert_eq!(idle["delivery"], "started", "{idle}");
+        assert!(!idle["note"].as_str().unwrap().contains("Not steered"), "{idle}");
+    }
+
+    /// Cursor takes nothing into a running turn: a default send waits for it
+    /// and says why, which a send to an idle Cursor session does not.
+    #[test]
+    fn a_default_message_to_a_busy_cursor_session_is_queued_with_the_reason() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, _) = w.cursor(&parent, "SLEEP 2", None);
+        until_tool(&w, &parent, &id);
+        let sent = w.call(&parent, "send_message", json!({ "to": id, "text": "and this" })).expect("send");
+        assert_eq!(sent["delivery"], "queued", "{sent}");
+        assert!(sent["note"].as_str().unwrap().contains("cursor cannot take a message"), "{sent}");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: SLEEP 2");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: and this");
+        w.settle(&id);
+        let idle = w.call(&parent, "send_message", json!({ "to": id, "text": "next" })).expect("send");
+        assert_eq!(idle["delivery"], "started", "{idle}");
+        assert!(!idle["note"].as_str().unwrap().contains("Not steered"), "{idle}");
+    }
+
+    /// A steer starts no turn, so one from a session counts as the turn it
+    /// spares: the twentieth pauses its target, which then queues what a
+    /// session sends it, and the user writing starts the count over.
+    #[test]
+    fn steered_letters_count_toward_the_pause_and_a_paused_session_queues_them() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, _) = w.claude(&parent, "SLEEP 4");
+        until_claude_turn(&w, &id);
+        let store = w.turns.store();
+        session::set_auto_turns(store, &id, session::PAUSE_AFTER - 2);
+        let one = w.call(&parent, "send_message", json!({ "to": id, "text": "one" })).expect("send");
+        assert_eq!(one["delivery"], "steered", "{one}");
+        assert_eq!(session::auto_turns(store, &id), session::PAUSE_AFTER - 1);
+        let two = w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
+        assert_eq!(two["delivery"], "steered", "{two}");
+        assert_eq!(session::auto_turns(store, &id), session::PAUSE_AFTER);
+        assert!(w.row(&id).paused);
+        // Paused: no steer, and the letter waits with the pause as the reason.
+        let three = w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
+        assert_eq!((three["delivery"].clone(), three["waiting"].clone()), (json!("queued"), json!(1)), "{three}");
+        assert!(three["note"].as_str().unwrap().contains("is paused after"), "{three}");
+        assert!(!three["note"].as_str().unwrap().contains("Not steered"), "{three}");
+        assert_eq!(session::auto_turns(store, &id), session::PAUSE_AFTER, "a queued letter is not counted");
+        // The user's own message is steered into the turn, and starts the count over.
+        let said = w.call(&w.user(), "send_message", json!({ "to": id, "text": "carry on" })).expect("send");
+        assert_eq!(said["delivery"], "steered", "{said}");
+        assert_eq!(session::auto_turns(store, &id), 0);
+        assert!(!w.row(&id).paused);
     }
 
     impl World {
@@ -6401,7 +6501,7 @@ time.sleep(600)
         assert!(prompt.contains("## Message\nFrom: shell (terminal "), "{prompt}");
 
         w.busy(&bot, 1.5);
-        let queued = w.call(&shell, "send_message", json!({ "to": to, "text": "when you get a minute" })).expect("send");
+        let queued = w.call(&shell, "send_message", json!({ "to": to, "text": "when you get a minute", "steer": false })).expect("send");
         assert_eq!((queued["delivery"].clone(), queued["waiting"].clone()), (json!("queued"), json!(1)), "{queued}");
         // opencode reads a steer at the running turn's next step; what was
         // queued goes as the next turn. The turn has to be in opencode first.
@@ -6455,7 +6555,7 @@ time.sleep(600)
         // a session of the user's that is in the chat.
         let delivered = |caller: &Caller, to: &str| {
             let out = w.call(caller, "send_message", json!({ "to": to, "text": "more" })).expect("send");
-            assert!(matches!(out["delivery"].as_str(), Some("started" | "queued")), "{to}: {out}");
+            assert!(matches!(out["delivery"].as_str(), Some("started" | "queued" | "steered")), "{to}: {out}");
         };
         delivered(&shell, &child);
         w.settle(&child);

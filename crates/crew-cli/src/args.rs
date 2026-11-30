@@ -182,9 +182,12 @@ pub struct SendArgs {
     /// What to say. Several words are joined with spaces; `-` reads stdin.
     #[arg(required = true, num_args = 1.., trailing_var_arg = true, allow_hyphen_values = true)]
     pub text: Vec<String>,
-    /// Into its running turn, where its CLI can take that (Claude, Codex); queued otherwise.
-    #[arg(long)]
+    /// Into its running turn, where its CLI can take that (Claude, Codex, opencode). The default, so it needs no flag.
+    #[arg(long, conflicts_with = "queue")]
     pub steer: bool,
+    /// Hold it until its current turn ends, instead of reading it at its next step.
+    #[arg(long)]
+    pub queue: bool,
 }
 
 /// `processes add`: the command line taken whole, after its name.
@@ -326,7 +329,12 @@ mod tests {
         let send = SendArgs::from_arg_matches(sub).expect("args");
         assert_eq!(send.to, "Reviewer");
         assert_eq!(send.text, ["look", "at", "-this"]);
-        assert!(send.steer);
+        assert!(send.steer && !send.queue);
+        let root = matches(&["send", "--queue", "Reviewer", "later"]);
+        let (_, sub) = root.subcommand().expect("send");
+        let send = SendArgs::from_arg_matches(sub).expect("args");
+        assert!(send.queue && !send.steer);
+        assert!(command().try_get_matches_from(["crew", "send", "--queue", "--steer", "Reviewer", "x"]).is_err());
         assert!(command().try_get_matches_from(["crew", "send", "Reviewer"]).is_err(), "nothing to say");
     }
 

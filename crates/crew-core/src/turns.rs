@@ -2863,11 +2863,12 @@ impl TurnHost {
 
     /// What its subagents report, ask and need decided goes into a running
     /// turn as one steer, where its provider takes a steer without
-    /// interrupting a tool. A message waits for the turn's end unless its
-    /// sender asked for a steer (`send_message` with `steer`), so do the
-    /// user's own (they chose to queue), one with a command, and anything for
-    /// Cursor, which would cancel the turn: they wait for its end, which
-    /// hands them over as one turn.
+    /// interrupting a tool. A message waits for the turn's end: a
+    /// `send_message` steers by default, so what is left here is one sent with
+    /// `steer: false`, one sent while the session was paused, the user's own
+    /// (they chose to queue), one with a command, and anything for Cursor,
+    /// which would cancel the turn: they wait for its end, which hands them
+    /// over as one turn.
     fn steer_waiting(&self, session: &crate::session::Session, pending: &[mailbox::Letter]) -> bool {
         if !STEERABLE.contains(&session.provider.as_str())
             || pending.iter().any(|letter| {
