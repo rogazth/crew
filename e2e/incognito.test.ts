@@ -144,7 +144,8 @@ test("Incognito opens a page that sees none of the saved session's cookies", asy
   firstIncognitoId = tab.id;
   assert.equal(tab.incognito, true, "the tab wears the incognito mark");
   await waitFor(() => addressBar().evaluate((el) => el === document.activeElement), { message: "the address bar has focus" });
-  await crew.window.getByText("Incognito", { exact: true }).filter({ visible: true }).waitFor();
+  // By its name: the word beside the mark hides when the address field is narrow.
+  await crew.window.getByRole("img", { name: "Incognito", exact: true }).filter({ visible: true }).waitFor();
   await go(`${origin}/private-first`);
   assert.equal(await sessionOf(`${origin}/private-first`), "incognito");
   assert.doesNotMatch(lastVisit("/private-first").cookie, /sid=/);

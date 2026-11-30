@@ -108,7 +108,8 @@ fn unreachable_error(error: &std::io::Error) -> String {
 ///
 /// A tool with a budget of its own (the browser's: crewd waits on Crew's
 /// window for it, mounting and loading pages) gets that budget plus the
-/// slack, so crewd's answer, even its timeout, arrives before this gives up.
+/// slack, so crewd's answer, even its timeout, arrives before this gives up;
+/// and before it, the longest crewd waits on the user's leave.
 /// Any other tool whose arguments carry `timeout_s` is one that waits that
 /// long on purpose, so the read waits `min(timeout_s, 60) + 10` seconds. The
 /// convention is the whole mechanism there: a tool that blocks names its
@@ -125,7 +126,9 @@ fn call_timeout(method: &str, params: &Value) -> Duration {
     let arguments = params.get("arguments");
     let no_args = Value::Null;
     if let Some(budget) = name.and_then(|name| crate::browser_tools::budget(name, arguments.unwrap_or(&no_args))) {
-        return (budget + Duration::from_secs(WAIT_SLACK_S)).max(CALL_TIMEOUT);
+        // A browser call may first wait on the user's leave to use their browser.
+        let asking = name.and_then(crate::browser_tools::user_wait).unwrap_or_default();
+        return (asking + budget + Duration::from_secs(WAIT_SLACK_S)).max(CALL_TIMEOUT);
     }
     // `delegate` with `wait` blocks for the subagent's turn: 600 s unless
     // `timeout_s` says otherwise, 3600 at most (plan §7e.2).
@@ -412,12 +415,13 @@ mod tests {
         assert_eq!(call_timeout("tools/call", &direct), Duration::from_secs(55));
     }
 
-    /// crewd waits on the window for up to a mount and a page load; the
-    /// client must outlast it, or the model reads "Crew did not answer" while
-    /// the call is still going and runs it again.
+    /// crewd waits on the user's leave, then on the window for up to a mount
+    /// and a page load; the client must outlast both, or the model reads "Crew
+    /// did not answer" while the call is still going and runs it again.
     #[test]
     fn a_browser_tool_is_given_crewds_budget_and_ten_seconds_more() {
-        let budget = |tool: &str, args: Value| crate::browser_tools::budget(tool, &args).unwrap();
+        let asking = crate::browser_tools::user_wait("browser_act").unwrap();
+        let budget = |tool: &str, args: Value| asking + crate::browser_tools::budget(tool, &args).unwrap();
         let slack = Duration::from_secs(WAIT_SLACK_S);
         for (tool, args) in [
             ("open_tab", json!({ "url": "https://example.com" })),
@@ -431,7 +435,7 @@ mod tests {
         }
         // More than the 60 s cap a process wait gets: crewd's budget is what counts.
         let long = json!({ "name": "browser_wait_for", "arguments": { "text": "x", "timeout_s": 50 } });
-        assert_eq!(call_timeout("tools/call", &long), Duration::from_secs(95));
+        assert_eq!(call_timeout("tools/call", &long), asking + Duration::from_secs(95));
     }
 
     #[test]

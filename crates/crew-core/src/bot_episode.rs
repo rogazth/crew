@@ -24,6 +24,7 @@
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 
+use crate::duration::minutes;
 use crate::store::Store;
 
 pub const MIGRATION_V53: &str = "
@@ -183,15 +184,6 @@ impl Cut {
 
 fn tokens(n: u64) -> String {
     format!("{}k tokens", n.div_ceil(1000))
-}
-
-fn minutes(ms: i64) -> String {
-    match ms / 60_000 {
-        0 => "under a minute".into(),
-        1 => "1 minute".into(),
-        n if n < 120 => format!("{n} minutes"),
-        n => format!("{} hours", n / 60),
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

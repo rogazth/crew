@@ -49,7 +49,9 @@ type Options = {
 };
 
 /** The page's guest, plus what only the pane knows about it. */
-export type PageGuest = Guest & {
+export type PageGuest = Omit<Guest, "element"> & {
+  /** The <webview>, once the page is built; null before, so a reader has to say what it does without one. */
+  readonly element: HTMLElement | null;
   /** DevTools docked in the pane report nothing through the guest, so the pane says so. */
   dockDevTools(docked: boolean): void;
 };
@@ -193,8 +195,7 @@ export function useGuest(options: Options): RefObject<PageGuest | null> {
     });
     const facade: PageGuest = {
       get element() {
-        if (!built) throw new Error("The page is not attached yet.");
-        return built.element;
+        return built?.element ?? null;
       },
       webContentsId: () => built?.webContentsId() ?? null,
       navigate: (typedUrl) => {

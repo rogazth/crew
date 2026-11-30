@@ -14,12 +14,13 @@ import { stepZoom } from "../../lib/browser/zoom";
 import type { DevToolsDock } from "../../lib/browserPrefs";
 import { runCommand } from "../../lib/commands";
 import { browserHost, type BrowserHost } from "../../lib/host";
-import type { CookieSource } from "../../lib/protocol";
 import type { Session } from "../../lib/types";
 import { BrowserError } from "./BrowserError";
 import { useGuest } from "./useGuest";
 import { BrowserToolbar, type ToolbarPanel } from "./BrowserToolbar";
-import { DrivenBar } from "./DrivenBar";
+import { DrivenCover } from "./DrivenBar";
+import { controlOf, isLocked } from "../../lib/browser/leases";
+import { dropShield } from "../../lib/browser/agentFocus";
 import { PagePrompts } from "./PagePrompt";
 import { CookieImportDialog } from "./CookieImportDialog";
 import { DevToolsPanel } from "./DevToolsPanel";
@@ -74,6 +75,9 @@ export function BrowserPane({
 }: Props) {
   const page = useBrowserPage(pageId);
   const lease = useLease(pageId);
+  // An agent holding the page keeps the person out of it until the lease goes: they watch, they don't use.
+  const locked = isLocked(lease, controlOf(lease));
+  const lockedRef = useRef(locked);
   const { prefs, update: updatePrefs } = useBrowserPrefs();
   const container = useRef<HTMLDivElement>(null);
   const address = useRef<AddressBarHandle>(null);
@@ -104,7 +108,7 @@ export function BrowserPane({
   }, [viewport !== null]);
   const scale = viewport ? fitScale(viewport, room) : 1;
   // The profile whose cookies the import dialog is asking about.
-  const [importing, setImporting] = useState<CookieSource | null>(null);
+  const [importing, setImporting] = useState(false);
   const [panel, onPanel, closePanel] = useToolbarPanel(visible);
 
   // The guest whose DevTools are docked in the pane. A rebuilt guest has another id, so it starts without them.
@@ -136,7 +140,11 @@ export function BrowserPane({
     },
     onFound: setFound,
     // A click into the page never reaches the window's DOM, so the panels can't see it as a click outside.
-    onFocus: closePanel,
+    // A held page that takes the keyboard (its own script, or a race with an agent's click) gives it back.
+    onFocus: () => {
+      closePanel();
+      if (lockedRef.current) guest.current?.release();
+    },
   });
 
   // What the tab opened with, read until the guest reports its own URL.
@@ -152,6 +160,8 @@ export function BrowserPane({
     // A file's page leaves the keyboard with the window, as a preview always did:
     // the PDF viewer keeps the keys it holds from the app, ⌘P among them.
     if (hasFile.current) return;
+    // A page an agent holds is watched, not used: the keyboard stays with the window.
+    if (lockedRef.current) return;
     // A tab opened with a URL shows before its guest reports one: the store says blank,
     // or holds the URL as still pending, set by the guest's setup just before this runs.
     const current = pages.get(pageId);
@@ -159,6 +169,32 @@ export function BrowserPane({
     if (isWebUrl(shown)) guest.current?.focus();
     else address.current?.focus();
   }, [visible, pageId, guest]);
+
+  // While held, Tab passes the page by and a page holding the keyboard lets it go; the lease going gives both back.
+  useEffect(() => {
+    const wasLocked = lockedRef.current;
+    lockedRef.current = locked;
+    // Before the page attaches there is no element to mark; attaching runs this again.
+    const current = guest.current;
+    const element = current?.element;
+    if (!current || !element || current.webContentsId() === null) return;
+    if (!locked) {
+      element.removeAttribute("tabindex");
+      if (!wasLocked) return;
+      // The agent is done: its last click's guard over the focus goes with it, or the person's first click is taken for the agent's.
+      const id = current.webContentsId();
+      if (id !== null) dropShield(id);
+      // The page on screen comes back usable, keyboard included, as showing it would have made it. Without
+      // the window focusing it once, a click into a page that was held moves the focus but not the keys.
+      // Someone typing elsewhere keeps their caret.
+      if (visible && !hasFile.current && isWebUrl(pages.get(pageId).url) && !typingElsewhere(container.current)) {
+        current.focus();
+      }
+      return;
+    }
+    element.setAttribute("tabindex", "-1");
+    guest.current?.release();
+  }, [locked, page.webContentsId, guest, visible, pageId]);
 
   const focusAddress = () => address.current?.focus();
   // Docked DevTools keep the page from being discarded, as ones in a window do.
@@ -183,7 +219,7 @@ export function BrowserPane({
       setDocked(id);
     }
   };
-  const handle: PaneHandle = {
+  const free: PaneHandle = {
     back: () => guest.current?.back(),
     forward: () => guest.current?.forward(),
     reload: () => {
@@ -225,6 +261,22 @@ export function BrowserPane({
       pages.update(pageId, { zoom: factor });
     },
   };
+
+  // Navigating, finding, zooming or resizing a held page is using it: the commands wait for the lease to go.
+  // DevTools stay, as they only read the page.
+  const handle: PaneHandle = locked
+    ? {
+        ...free,
+        back: () => {},
+        forward: () => {},
+        reload: () => {},
+        hardReload: () => {},
+        focusAddress: () => {},
+        navigate: () => {},
+        find: () => {},
+        zoom: () => {},
+      }
+    : free;
 
   const search = (query: string) => {
     setFinding((open) => ({ query, token: open?.token ?? 0 }));
@@ -287,7 +339,7 @@ export function BrowserPane({
         onHistory={() => runCommand("open-history")}
         onSettings={() => runCommand("open-browser-settings")}
         onPrint={() => printPage(guest.current?.webContentsId())}
-        onImportCookies={setImporting}
+        onImportCookies={() => setImporting(true)}
         // Imported cookies go to the pages' saved session, which an incognito page or a file never sees.
         canImport={browserHost() !== null && !incognito && !file}
         site={site}
@@ -295,16 +347,15 @@ export function BrowserPane({
         onPanel={onPanel}
         incognito={incognito}
         responsive={viewport !== null}
-        onResponsive={() => setViewport((current) => (current ? null : preset("phone")))}
+        onResponsive={() => {
+          if (!locked) setViewport((current) => (current ? null : preset("phone")));
+        }}
         onNavigate={(next) => (filePathOf(next) ? onOpenFile(next) : handle.navigate(next))}
-        onLeaveAddress={() => guest.current?.focus()}
+        onLeaveAddress={() => {
+          if (!locked) guest.current?.focus();
+        }}
+        locked={locked}
       />
-      {lease && lease.sessionId && (
-        <DrivenBar
-          lease={lease}
-          driver={sessions.find((s) => s.id === lease.sessionId)}
-          onTakeBack={() => void api.browserLeaseRelease(pageId, workspaceId).catch(() => {})} />
-      )}
       <div data-browser-body className={`flex min-h-0 flex-1 ${FLOW[side]}`}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {viewport && <ResponsiveBar viewport={viewport} onChange={setViewport} onClose={() => setViewport(null)} />}
@@ -330,6 +381,16 @@ export function BrowserPane({
               }
             />
             {viewport && <ViewportHandles viewport={viewport} scale={scale} onChange={setViewport} />}
+            {lease?.sessionId && (
+              <DrivenCover
+                lease={lease}
+                driver={sessions.find((s) => s.id === lease.sessionId)}
+                locked={locked}
+                onTakeControl={() => void api.browserTabTakeControl(pageId, workspaceId).catch(() => {})}
+                onHandBack={() => void api.browserTabHandBack(pageId, workspaceId).catch(() => {})}
+                onStop={() => void api.browserTabStop(pageId, workspaceId).catch(() => {})}
+              />
+            )}
             {finding && (
               <FindBar
                 label="Find in page"
@@ -347,6 +408,8 @@ export function BrowserPane({
               onReload={handle.reload}
               onReloadHung={reloadHung}
               onWait={() => pages.update(pageId, { hung: false })}
+              onBack={() => (page.canGoBack ? handle.back() : handle.navigate("about:blank"))}
+              incognito={incognito}
             />
             <PagePrompts
               webContentsId={page.webContentsId}
@@ -370,9 +433,9 @@ export function BrowserPane({
         )}
       </div>
       <CookieImportDialog
-        source={importing}
+        open={importing}
         onClose={() => {
-          setImporting(null);
+          setImporting(false);
           guest.current?.focus();
         }}
         // The page on screen was loaded signed out; show it with the new cookies.
@@ -391,16 +454,20 @@ function PageCover({
   onReload,
   onReloadHung,
   onWait,
+  onBack,
+  incognito,
 }: {
   page: PageState;
   onRestart: () => void;
   onReload: () => void;
   onReloadHung: () => void;
   onWait: () => void;
+  onBack: () => void;
+  incognito: boolean;
 }) {
   if (page.crashed) return <BrowserError kind="crash" onRetry={onRestart} />;
   if (page.hung) return <BrowserError kind="hung" onRetry={onReloadHung} onWait={onWait} />;
-  if (page.error) return <BrowserError kind="load" error={page.error} onRetry={onReload} />;
+  if (page.error) return <BrowserError kind="load" error={page.error} onRetry={onReload} onBack={onBack} incognito={incognito} />;
   return null;
 }
 
@@ -427,4 +494,11 @@ async function endProcess(id: number | null | undefined): Promise<void> {
 
 function printPage(id: number | null | undefined): void {
   if (id != null) void browserHost()?.print(id).catch(() => {});
+}
+
+/** The person has a caret somewhere other than this page: a field, a composer, a terminal. */
+function typingElsewhere(page: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || page?.contains(active)) return false;
+  return active.isContentEditable || active.tagName === "INPUT" || active.tagName === "TEXTAREA";
 }

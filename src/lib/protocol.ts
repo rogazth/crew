@@ -80,6 +80,50 @@ refresh: boolean, };
 export type AgentBinary = { path: string, };
 
 /**
+ * What a tab of the agents' own browser shows now.
+ */
+export type AgentBrowserPreview = { 
+/**
+ * Base64 JPEG.
+ */
+data: string, mimeType: string, width: number, height: number, };
+
+/**
+ * A tab of the agents' own browser, which runs in the daemon and nobody sees.
+ */
+export type AgentBrowserTab = { 
+/**
+ * `agent:<uuid>`.
+ */
+tab: string, workspaceId: string, 
+/**
+ * The session that opened it; none when the user did, from `crew`.
+ */
+sessionId?: string, sessionName: string, 
+/**
+ * The named cookie jar it uses; none for the session's private one.
+ */
+identity?: string, 
+/**
+ * `desktop` or `mobile`.
+ */
+device: string, url: string, title: string, loading: boolean, 
+/**
+ * When the agent last called a tool on it, in milliseconds since the epoch.
+ */
+lastUsedAt: number, };
+
+/**
+ * Every tab of the agents' own browser, as the `agent-browser-tabs` event
+ * and `agent_browser_tabs`.
+ */
+export type AgentBrowserTabs = { 
+/**
+ * Higher is newer; a client keeps the newest it has seen.
+ */
+seq: number, tabs: Array<AgentBrowserTab>, };
+
+/**
  * `agent_models`: the provider whose CLI is asked for its models.
  */
 export type AgentModels = { provider: string, };
@@ -265,6 +309,39 @@ export type BotRules = { rules: Array<Rule>, };
 export type BotRulesSave = { id: string, add: Array<string>, edit: Array<RuleEdit>, remove: Array<string>, };
 
 /**
+ * Every pending request and grant, as the `browser-access` event and `browser_access_list`.
+ */
+export type BrowserAccess = { 
+/**
+ * Higher is newer; a client keeps the newest it has seen.
+ */
+seq: number, requests: Array<BrowserAccessRequest>, grants: Array<BrowserGrant>, };
+
+export type BrowserAccessAnswer = { requestId: string, allow: boolean, };
+
+/**
+ * A session waiting for the user to let it use their browser.
+ */
+export type BrowserAccessRequest = { 
+/**
+ * What `browser_access_answer` answers.
+ */
+id: string, sessionId: string, sessionName: string, workspaceId: string, 
+/**
+ * The session that started the asking one, while the request waits on
+ * it; none once it is the user's to answer (or always was).
+ */
+parentId?: string, 
+/**
+ * The tab it wants to read or drive; none when it wants to open one.
+ */
+tab?: string, title: string, 
+/**
+ * The tab's page, or the page it wants to open.
+ */
+url: string, createdAt: number, };
+
+/**
  * The host has a `browser-call` and is working on it.
  */
 export type BrowserAck = { callId: number, };
@@ -286,6 +363,21 @@ deadline: number,
  * a few seconds off.
  */
 timeoutMs?: number, };
+
+/**
+ * A session the user let use their browser, and for how long without using it.
+ */
+export type BrowserGrant = { 
+/**
+ * The session that was let in; the subagents under it use the same grant.
+ */
+sessionId: string, sessionName: string, workspaceId: string, 
+/**
+ * Milliseconds since the epoch. Each use renews it unannounced, as a lease.
+ */
+until: number, };
+
+export type BrowserGrantRevoke = { sessionId: string, };
 
 /**
  * A browser tab in one of this Mac's strips: what `browser_pages_list`
@@ -332,7 +424,17 @@ sessionId?: string,
  * not announced, so this only says the lease lasts at least that long:
  * a lease is over when a newer list leaves it out, not at `until`.
  */
-until: number, };
+until: number, 
+/**
+ * `own`: the agents' browser in the daemon; `user`: the window's tabs.
+ * Absent from a daemon older than this field.
+ */
+browser?: string, 
+/**
+ * The user took control: the holder may read the tab but not act on it
+ * until the user hands it back, or until `until`. Absent means false.
+ */
+userControl?: boolean, };
 
 /**
  * Every lease there is, as the `browser-leases` event and `browser_leases_list`.

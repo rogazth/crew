@@ -217,6 +217,21 @@ A setting is a `defineSetting` listed in `src/lib/settingsEngine/defs.ts` and re
 
 Every notification goes through `dispatchNotification` (`src/lib/notifications.ts`), which shows it or says why not. Crew in the background gets a native banner; in front, a toast.
 
+## Browser
+
+Agents have two browsers, and `crates/crew-core/src/browser_tools.rs` is the gate to both (workspace, lease, timeout):
+
+- **Their own**, the default: a Google Chrome that `crewd` runs headless (`crates/crew-core/src/agent_browser`), started by the first `open_tab` and stopped five minutes after its last tab. The user does not see it and it works with the window closed. Tabs are `agent:<uuid>`.
+- **The user's**: the window's tabs, `browser:<uuid>`, driven in Electron main through the relay. An agent uses it when asked to, with `browser: "user"`, or when its own cannot start here.
+
+A machine with no Chrome of its own gets a pinned Chrome for Testing, downloaded once into `<data>/agent-browser/chrome/` (`agent_browser/install.rs`). The window lists these tabs, previews one, closes one, and moves a page into the user's browser with its site's cookies (`show_tab`).
+
+In their own browser each session has its own cookies, and a named `identity` is shared by the workspace's sessions and saved in `<data>/agent-browser/identities/` across restarts. Reading a page's console is something the page can detect, so it is done on dev hosts only: loopback, private networks, `browser.dev_hosts.<workspace id>` and `browser.cert_exceptions`. An invalid certificate is accepted on loopback and for the hosts in `browser.cert_exceptions`, which only the user adds, from their own browser.
+
+Both settings are global and hold a JSON array of lowercase hostnames.
+
+A session uses the user's browser only with their leave (`crates/crew-core/src/browser_access.rs`): the first call asks them, inline in the session's chat, and waits as an approval does until they answer or the turn ends; a yes lasts 30 minutes after the session last used it, and covers the session and the subagents under it, never its parent or a sibling. A subagent whose parent runs with full autonomy asks that parent, as an approval letter, which lets it in or says no; any other asks the user directly, as does one whose parent cannot be woken. The chat's agent clip lists the ones the user answers, a row each, with Deny and Allow. `browser.user_access` is `ask` (the default), `always` or `never`. The user can stop a session on a tab, which bars it from that tab, or take control of the tab and hand it back. A session lets go of the user's tabs when its turn ends; it keeps its own browser's, which nobody else needs.
+
 ## Remote machines
 
 The window keeps one connection per daemon and routes each call to the daemon that owns its workspace, session or path (`src/lib/client/route.ts`). Sessions and routines on a remote keep running while the Mac sleeps.
@@ -242,4 +257,4 @@ flowchart LR
 
 `crewd` listens on the Tailscale address or on loopback, never on a public address, since it speaks plain WebSocket. This Mac's daemon keeps the address book and preferences, the keychain keeps the tokens, and everything else follows the daemon that owns it. Main updates a machine to this Mac's version only when nothing works there (`electron/remote-updates.ts`).
 
-Browser tabs live on the Mac: a machine's tools reach them through main, and `localhost` in a remote workspace goes through the machine's SOCKS5 proxy. Accepted risk: all pages share one browser session, so a remote agent that can open a tab reaches every site the user is signed in to here.
+The user's browser tabs live on the Mac: a machine's tools reach them through main, and `localhost` in a remote workspace goes through the machine's SOCKS5 proxy. The agents' own browser runs on the machine itself. Accepted risk: all pages share one browser session, so a remote agent that can open a tab reaches every site the user is signed in to here.

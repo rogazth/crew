@@ -1,6 +1,7 @@
 import {
   AppWindowIcon,
   BellIcon,
+  InfoIcon,
   ClipboardIcon,
   KeyRoundIcon,
   MapPinIcon,
@@ -125,6 +126,7 @@ function dismissal(prompt: Prompt): PromptAnswer {
     case "system":
       return { settings: false };
     case "auth":
+    case "notice":
       return null;
   }
 }
@@ -141,6 +143,8 @@ function title(prompt: Prompt): string {
       const names = prompt.permissions.map((kind) => PERMISSION_LABELS[kind].name.toLowerCase());
       return `macOS is blocking Crew's ${names.join(" and ")}`;
     }
+    case "notice":
+      return prompt.text;
   }
 }
 
@@ -152,7 +156,9 @@ function Glyph({ prompt }: { prompt: Prompt }) {
         ? AppWindowIcon
         : prompt.kind === "system"
           ? ShieldAlertIcon
-          : GLYPHS[prompt.permissions[0] ?? "camera"];
+          : prompt.kind === "notice"
+            ? InfoIcon
+            : GLYPHS[prompt.permissions[0] ?? "camera"];
   return (
     <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-card text-icon">
       <GlyphIcon className="size-4" />
@@ -233,6 +239,9 @@ function Body({ prompt, onAnswer }: { prompt: Prompt; onAnswer: (answer: PromptA
       );
     case "auth":
       return <SignIn key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;
+    case "notice":
+      // The title says it all; closing it is the only answer.
+      return null;
   }
 }
 

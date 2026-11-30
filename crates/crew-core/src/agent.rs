@@ -97,6 +97,11 @@ impl AgentHost {
         }
     }
 
+    /// The process groups on disk, for the other hosts that start processes.
+    pub fn registry(&self) -> Option<Arc<Registry>> {
+        self.shared.registry.clone()
+    }
+
     pub fn set_events(&self, events: Arc<dyn AgentEvents>) {
         *self.shared.events.lock().unwrap_or_else(|e| e.into_inner()) = Some(events);
     }

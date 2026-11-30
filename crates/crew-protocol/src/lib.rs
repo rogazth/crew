@@ -1333,6 +1333,16 @@ pub struct BrowserLease {
     /// a lease is over when a newer list leaves it out, not at `until`.
     #[ts(type = "number")]
     pub until: i64,
+    /// `own`: the agents' browser in the daemon; `user`: the window's tabs.
+    /// Absent from a daemon older than this field.
+    #[serde(default)]
+    #[ts(optional)]
+    pub browser: Option<String>,
+    /// The user took control: the holder may read the tab but not act on it
+    /// until the user hands it back, or until `until`. Absent means false.
+    #[serde(default)]
+    #[ts(optional)]
+    pub user_control: Option<bool>,
 }
 
 /// Every lease there is, as the `browser-leases` event and `browser_leases_list`.
@@ -1346,6 +1356,125 @@ pub struct BrowserLeases {
     #[ts(type = "number")]
     pub seq: u64,
     pub leases: Vec<BrowserLease>,
+}
+
+/// A session waiting for the user to let it use their browser.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct BrowserAccessRequest {
+    /// What `browser_access_answer` answers.
+    pub id: String,
+    pub session_id: String,
+    pub session_name: String,
+    pub workspace_id: String,
+    /// The session that started the asking one, while the request waits on
+    /// it; none once it is the user's to answer (or always was).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent_id: Option<String>,
+    /// The tab it wants to read or drive; none when it wants to open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tab: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    /// The tab's page, or the page it wants to open.
+    pub url: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+}
+
+/// A session the user let use their browser, and for how long without using it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct BrowserGrant {
+    /// The session that was let in; the subagents under it use the same grant.
+    pub session_id: String,
+    pub session_name: String,
+    pub workspace_id: String,
+    /// Milliseconds since the epoch. Each use renews it unannounced, as a lease.
+    #[ts(type = "number")]
+    pub until: i64,
+}
+
+/// Every pending request and grant, as the `browser-access` event and `browser_access_list`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct BrowserAccess {
+    /// Higher is newer; a client keeps the newest it has seen.
+    #[ts(type = "number")]
+    pub seq: u64,
+    pub requests: Vec<BrowserAccessRequest>,
+    pub grants: Vec<BrowserGrant>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct BrowserAccessAnswer {
+    pub request_id: String,
+    pub allow: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct BrowserGrantRevoke {
+    pub session_id: String,
+}
+
+/// A tab of the agents' own browser, which runs in the daemon and nobody sees.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct AgentBrowserTab {
+    /// `agent:<uuid>`.
+    pub tab: String,
+    pub workspace_id: String,
+    /// The session that opened it; none when the user did, from `crew`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_id: Option<String>,
+    pub session_name: String,
+    /// The named cookie jar it uses; none for the session's private one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub identity: Option<String>,
+    /// `desktop` or `mobile`.
+    pub device: String,
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    /// When the agent last called a tool on it, in milliseconds since the epoch.
+    #[ts(type = "number")]
+    pub last_used_at: i64,
+}
+
+/// Every tab of the agents' own browser, as the `agent-browser-tabs` event
+/// and `agent_browser_tabs`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct AgentBrowserTabs {
+    /// Higher is newer; a client keeps the newest it has seen.
+    #[ts(type = "number")]
+    pub seq: u64,
+    pub tabs: Vec<AgentBrowserTab>,
+}
+
+/// What a tab of the agents' own browser shows now.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct AgentBrowserPreview {
+    /// Base64 JPEG.
+    pub data: String,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]

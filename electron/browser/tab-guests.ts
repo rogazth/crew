@@ -6,12 +6,45 @@
  */
 
 import type { WebContents } from "electron";
-import { CHANNELS, type MountRequest } from "../../src/lib/browser/bridge";
+import { CHANNELS, type CloseTabAnswer, type CloseTabRequest, type MountRequest } from "../../src/lib/browser/bridge";
 import type { Driver, PageRef } from "./agent-tools";
 import { cdpPage, releasePage } from "./cdp-page";
 
 /** A cold tab, or one in a workspace this window has not opened, gets this long to come up. */
 export const MOUNT_TIMEOUT_MS = 15_000;
+/** The window closes a tab at once; past this it has not heard, or cannot. */
+export const CLOSE_TIMEOUT_MS = 5000;
+
+let closeIds = 0;
+const closing = new Map<number, (outcome: CloseTabAnswer["outcome"]) => void>();
+
+/** The window's answer to a close request. The caller has checked it came from the app's window. */
+export function answerClose(value: unknown): void {
+  const answer = value as Partial<CloseTabAnswer> | null;
+  if (typeof answer?.id !== "number" || (answer.outcome !== "closed" && answer.outcome !== "gone")) return;
+  const resolve = closing.get(answer.id);
+  closing.delete(answer.id);
+  resolve?.(answer.outcome);
+}
+
+/** Asks the window to close `tab` through its own close path: order, saved stack and the daemon's notice as for the person. */
+function closeTab(tab: string, ref: PageRef | undefined): Promise<CloseTabAnswer["outcome"]> {
+  const host = window;
+  if (!host || host.isDestroyed()) return Promise.reject(new Error("Open Crew's window to use the browser."));
+  const id = ++closeIds;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      closing.delete(id);
+      reject(new Error(`The window did not close ${tab} within ${CLOSE_TIMEOUT_MS / 1000} s; try again.`));
+    }, CLOSE_TIMEOUT_MS);
+    closing.set(id, (outcome) => {
+      clearTimeout(timer);
+      resolve(outcome);
+    });
+    const request: CloseTabRequest = { id, tab, context: ref?.context || null };
+    host.send(CHANNELS.closeTab, request);
+  });
+}
 
 const tabGuests = new Map<string, WebContents>();
 const waiters = new Map<string, Set<(guest: WebContents) => void>>();
@@ -72,13 +105,29 @@ export function tabDriver(): Driver {
   return {
     page: async (tab, ref) => cdpPage(await guestFor(tab, ref, false)),
     open: async (tab, ref) => cdpPage(await guestFor(tab, ref, true)),
+    close: closeTab,
     isMac: process.platform === "darwin",
     now: Date.now,
   };
 }
 
+/** The tabs an agent leases right now, as the daemons last said. */
+let held: ReadonlySet<string> = new Set();
+
+/** Whether an agent holds the tab. */
+export function isHeld(tab: string): boolean {
+  return held.has(tab);
+}
+
+/** The tab a guest shows, or null for one no agent has reached. */
+export function tabOfGuest(guest: WebContents): string | null {
+  for (const [tab, page] of tabGuests) if (page === guest) return tab;
+  return null;
+}
+
 /** Tabs that lost their lease let go of the debugger; the rest keep theirs. Returns the tabs let go. */
 export function releaseUnleased(leased: ReadonlySet<string>): string[] {
+  held = leased;
   const released: string[] = [];
   for (const [tab, guest] of tabGuests) {
     if (leased.has(tab)) continue;

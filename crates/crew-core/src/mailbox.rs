@@ -357,6 +357,22 @@ pub fn questions_text(request: &serde_json::Value) -> String {
 
 /// What a child's approval request asks, as its parent reads it: the tool,
 /// what it would do, why (when the CLI said), and its input.
+/// A subagent's request to use the user's own browser, as its parent reads it.
+pub fn browser_text(request: &serde_json::Value) -> String {
+    use serde_json::Value;
+    let url = request.get("url").and_then(Value::as_str).unwrap_or("");
+    let title = request.get("title").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let what = if request.get("tab").and_then(Value::as_str).is_some() {
+        if title.is_empty() { format!("their tab at {url}") } else { format!("their tab \"{title}\" at {url}") }
+    } else {
+        format!("a new tab at {url}")
+    };
+    format!(
+        "It wants to use the user's own browser, with their tabs and sign-ins: {what}. Let it in only when the user \
+         asked for this work in their browser."
+    )
+}
+
 pub fn approval_text(request: &serde_json::Value) -> String {
     use serde_json::Value;
     let tool = request.get("tool").and_then(Value::as_str).unwrap_or("a tool");

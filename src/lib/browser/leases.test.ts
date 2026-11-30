@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BrowserLease } from "../protocol";
-import { createLeaseStore, SUMMON_MS } from "./leases";
+import { controlOf, createLeaseStore, isLocked, SUMMON_MS } from "./leases";
 
 const lease = (tab: string, holder = "Ada"): BrowserLease => ({
   tab,
@@ -85,5 +85,41 @@ describe("lease store", () => {
     expect([...leases.held()]).toEqual(["browser:a"]);
     leases.set([lease("browser:old")], 1, "devbox");
     expect([...leases.held()]).toEqual(["browser:a"]);
+  });
+});
+
+describe("isLocked", () => {
+  it("keeps the person out while an agent holds the page and has control", () => {
+    expect(isLocked(lease("browser:a"))).toBe(true);
+    expect(isLocked(lease("browser:a"), controlOf(lease("browser:a")))).toBe(true);
+  });
+
+  it("reads control from the lease, and hears when it changes", () => {
+    const { leases, heard } = store();
+    leases.set([lease("browser:a")], 1, "local");
+    const before = heard();
+    leases.set([{ ...lease("browser:a"), userControl: true }], 2, "local");
+    expect(heard()).toBe(before + 1);
+    const taken = leases.get("browser:a");
+    expect(controlOf(taken)).toBe("user");
+    expect(isLocked(taken, controlOf(taken))).toBe(false);
+  });
+
+  it("gives the page back with no lease, to the person in control, or on the person's own lease", () => {
+    expect(isLocked(null)).toBe(false);
+    expect(isLocked(lease("browser:a"), "user")).toBe(false);
+    expect(isLocked({ tab: "browser:a", workspaceId: "w", holder: "you", until: 0 })).toBe(false);
+  });
+
+  it("lifts as soon as the daemon's list leaves the lease out, or the daemon goes", () => {
+    const { leases } = store();
+    leases.set([lease("browser:a")], 1, "local");
+    expect(isLocked(leases.get("browser:a"))).toBe(true);
+    leases.set([], 2, "local");
+    expect(isLocked(leases.get("browser:a"))).toBe(false);
+    leases.set([lease("browser:a")], 3, "remote");
+    // A machine that goes offline pins nothing: the window empties its list.
+    leases.set([], undefined, "remote");
+    expect(isLocked(leases.get("browser:a"))).toBe(false);
   });
 });

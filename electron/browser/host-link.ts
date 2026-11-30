@@ -76,6 +76,14 @@ export function onLocalClock(call: BrowserCall, now: number): BrowserCall {
   return typeof budget === "number" && budget > 0 ? { ...call, deadline: now + budget } : call;
 }
 
+/**
+ * crewd took a call back (the caller gave up, or the tab was stopped): `{ callId }`.
+ * The name is crewd's to settle; this is the one place it is spelled.
+ */
+export const CALL_CANCEL_EVENT = "browser-call-cancel";
+
+let links = 0;
+
 export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, onReady, onEvent, backoff }: Options): HostLink {
   let socket: WebSocket | null = null;
   let registered = false;
@@ -89,6 +97,8 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
   const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   // Fresh for each connection: order only matters within one daemon's lists.
   let leased = leaseFeed(onLeases);
+  // Call ids are each crewd's own: a cancel names the connection it came on.
+  const source = `link-${++links}`;
 
   const send = (ws: WebSocket, method: string, params: object): number => {
     const id = nextId++;
@@ -159,6 +169,11 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
         return;
       }
       if (parsed.event === "browser-leases") return leased(parsed.payload);
+      if (parsed.event === CALL_CANCEL_EVENT) {
+        const callId = (parsed.payload as { callId?: unknown } | null)?.callId;
+        if (typeof callId === "number") tools.cancel(callId, source);
+        return;
+      }
       if (parsed.event !== "browser-call") {
         if (parsed.event) onEvent?.(parsed.event, parsed.payload);
         return;
@@ -169,7 +184,7 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
       Promise.resolve(gate ? gate(call) : call)
         .then((gated) => {
           if (typeof gated === "string") throw new Error(gated);
-          return tools.run(gated);
+          return tools.run(gated, source);
         })
         .then(
           (result) => answer(ws, call.callId, { ok: true, result: shrink ? shrink(result) : result }),

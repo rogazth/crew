@@ -25,6 +25,10 @@ import { glyphKind, hasBody, toolLine, type ToolGlyphKind } from "../../lib/tool
 import { ApprovalCard } from "./ApprovalCard";
 import { AttachmentStrip, Lightbox } from "./Attachments";
 import { QuestionCard } from "./QuestionCard";
+import { AccessCard } from "../browser/AccessCard";
+import { useAccessRequestOf } from "../browser/useBrowserAccess";
+import type { AccessRequest } from "../../lib/browser/access";
+import { useChatSession } from "./context";
 import { ToolBody } from "./ToolBody";
 
 /** streamdown is half a megabyte: a thought loads it only once it is opened. */
@@ -134,7 +138,13 @@ export const ActivityGroup = memo(function ActivityGroup({
 }: Props) {
   const steps = useMemo(() => blocks.filter(shown), [blocks]);
   const captures = useMemo(() => capturesOf(steps), [steps]);
-  const waiting = blocks.filter(awaitsUser);
+  // The session waits on the person's leave to use their browser: the call that asked shows the card.
+  const chat = useChatSession();
+  const request = useAccessRequestOf(live ? chat?.id : undefined);
+  // The call that asked, else the newest call still running (a shell running `crew`, say): the card has a place either way.
+  const asking = request ? (blocks.filter(asksForBrowser).at(-1) ?? blocks.filter(isRunningCall).at(-1))?.id : undefined;
+  const waiting = blocks.filter((block) => awaitsUser(block) || block.id === asking);
+  const accessOf = (block: Block) => (block.id === asking ? request : undefined);
   // Keys go to one card: the newest thing waiting on the user.
   const hot = live ? blocks.filter(isOpen).at(-1)?.id : undefined;
   // A row nobody can see is a row nobody can be sent to, and the mark outlives
@@ -157,7 +167,7 @@ export const ActivityGroup = memo(function ActivityGroup({
     return (
       <div className="crew-timeline flex flex-col gap-0.5">
         {steps.map((block) => (
-          <StepRow key={block.id} block={block} hot={hot} marked={marked} onApprove={onApprove} onAnswer={onAnswer} />
+          <StepRow key={block.id} block={block} hot={hot} marked={marked} access={accessOf(block)} onApprove={onApprove} onAnswer={onAnswer} />
         ))}
       </div>
     );
@@ -171,7 +181,7 @@ export const ActivityGroup = memo(function ActivityGroup({
         <Collapsible.Panel className="crew-phase-panel">
           <div className="crew-timeline crew-phase-steps flex flex-col gap-0.5 pt-1 pb-0.5">
             {steps.map((block) => (
-              <StepRow key={block.id} block={block} hot={hot} marked={marked} onApprove={onApprove} onAnswer={onAnswer} />
+              <StepRow key={block.id} block={block} hot={hot} marked={marked} access={accessOf(block)} onApprove={onApprove} onAnswer={onAnswer} />
             ))}
           </div>
         </Collapsible.Panel>
@@ -182,7 +192,7 @@ export const ActivityGroup = memo(function ActivityGroup({
       {!open && waiting.length > 0 ? (
         <div className="mt-1.5 flex flex-col gap-1.5">
           {waiting.map((block) => (
-            <StepRow key={block.id} block={block} hot={hot} marked={marked} onApprove={onApprove} onAnswer={onAnswer} />
+            <StepRow key={block.id} block={block} hot={hot} marked={marked} access={accessOf(block)} onApprove={onApprove} onAnswer={onAnswer} />
           ))}
         </div>
       ) : null}
@@ -381,6 +391,17 @@ function Capture({ file, enter, more, onOpen }: { file: AttachedFile; enter: boo
   );
 }
 
+/** A running Crew call that may wait on the person's leave to use their browser. */
+const BROWSER_CALL = /^(?:mcp__crew__|crew_)(?:browser_[a-z_]+|open_tab|show_tab|close_tab)$/;
+
+function isRunningCall(block: Block): boolean {
+  return block.role === "tool" && block.tool?.status === "pending";
+}
+
+function asksForBrowser(block: Block): boolean {
+  return block.role === "tool" && block.tool?.status === "pending" && BROWSER_CALL.test(block.tool.name);
+}
+
 /** A redacted thought arrives with no words: there is nothing to show for it. */
 function shown(block: Block): boolean {
   return block.role !== "reasoning" || block.streaming === true || block.text.trim().length > 0;
@@ -391,12 +412,15 @@ function StepRow({
   block,
   hot,
   marked,
+  access,
   onApprove,
   onAnswer,
 }: {
   block: Block;
   hot: string | undefined;
   marked: string | null;
+  /** The person's leave to use their browser, which this call waits on. */
+  access?: AccessRequest | undefined;
   onApprove: (requestId: number, decision: ApprovalDecision) => void;
   onAnswer: (requestId: number, answers: Answers | null) => void;
 }) {
@@ -408,6 +432,7 @@ function StepRow({
     );
   }
   if (block.role === "reasoning") return <ReasoningRow block={block} marked={marked} />;
+  if (access) return <AccessCard request={access} />;
   // A Crew call that only looked reads as the sentence it is: whom it read, how many it listed.
   if (isPeek(block) && controlOf(block)) return <ControlRow block={block} marked={marked} />;
   return (

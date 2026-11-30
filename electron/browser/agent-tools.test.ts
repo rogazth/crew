@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createAgentTools, USER_LOCK_MS, type BrowserCall, type Driver, type Page } from "./agent-tools";
+import { CANCELLED, createAgentTools, STOPPED, type BrowserCall, type Driver, type Page } from "./agent-tools";
 
 type Sent = { method: string; params?: Record<string, unknown> };
 
@@ -39,7 +39,7 @@ const TREE = {
 
 const BOX = { model: { content: [10, 10, 30, 10, 30, 20, 10, 20] } };
 
-function setup(pages: Record<string, Page>) {
+function setup(pages: Record<string, Page>, strip: Set<string> = new Set(Object.keys(pages))) {
   let now = 1_000_000;
   const driver: Driver = {
     page: async (tab) => {
@@ -48,6 +48,7 @@ function setup(pages: Record<string, Page>) {
       return page;
     },
     open: async (tab) => pages[tab]!,
+    close: async (tab) => (strip.delete(tab) ? "closed" : "gone"),
     isMac: true,
     now: () => now,
   };
@@ -142,33 +143,81 @@ describe("agent tools", () => {
     await expect(call("a", "browser_click", { uid: fresh })).rejects.toThrow("older snapshot");
   });
 
-  it("the user's input holds off input tools for a moment, not reading", async () => {
-    const page = fakePage(7, {
-      "Accessibility.getFullAXTree": () => TREE,
-      "DOM.getBoxModel": () => BOX,
-    });
-    const { tools, call, advance } = setup({ a: page });
+  it("drives the page whatever the person did, telling the window before each input", async () => {
+    let shielded = 0;
+    const page = Object.assign(
+      fakePage(7, { "Accessibility.getFullAXTree": () => TREE, "DOM.getBoxModel": () => BOX }),
+      { shieldFocus: () => void (shielded += 1) },
+    );
+    const { call } = setup({ a: page });
     const uid = /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
-    tools.noteUserInput(7);
-    await expect(call("a", "browser_click", { uid })).rejects.toThrow(/The user is using this tab/);
-    await expect(call("a", "browser_press", { key: "Enter" })).rejects.toThrow(/The user is using this tab/);
-    await expect(call("a", "browser_snapshot")).resolves.toBeDefined();
-    advance(USER_LOCK_MS);
-    const again = /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
-    await expect(call("a", "browser_click", { uid: again })).resolves.toBeDefined();
+    await expect(call("a", "browser_click", { uid })).resolves.toBeDefined();
+    await expect(call("a", "browser_hover", { uid })).resolves.toBeDefined();
+    expect(shielded).toBe(2);
+    expect(page.sent.filter((s) => s.method === "Input.dispatchMouseEvent")).toHaveLength(4);
   });
 
-  it("our own input echoing back is not the user", async () => {
-    const page = fakePage(7, {
-      "Accessibility.getFullAXTree": () => TREE,
-      "DOM.getBoxModel": () => BOX,
-      "Input.dispatchMouseEvent": () => tools.noteUserInput(7),
+  it("closes a tab through the window, and says when it was already gone", async () => {
+    const page = fakePage(1, { "Accessibility.getFullAXTree": () => TREE });
+    const strip = new Set(["a"]);
+    const { call } = setup({ a: page }, strip);
+    await call("a", "browser_snapshot");
+    expect(textOf(await call("a", "close_tab"))).toBe("Closed a.");
+    expect(strip.has("a")).toBe(false);
+    expect(textOf(await call("a", "close_tab"))).toBe("a was already closed.");
+    // Its uids went with it.
+    await expect(call("a", "browser_click", { uid: "1_2" })).rejects.toThrow();
+  });
+
+  it("opens a handed-over page only once its cookies are in, and opens it even when they fail", async () => {
+    const log: string[] = [];
+    const page = fakePage(1);
+    const make = (fail: boolean) =>
+      createAgentTools({
+        page: async () => page,
+        open: async (tab) => {
+          log.push(`open ${tab}`);
+          return page;
+        },
+        close: async () => "gone",
+        importCookies: async (url, cookies) => {
+          log.push(`cookies ${url} ${(cookies as unknown[]).length}`);
+          if (fail) throw new Error("no jar");
+          return { skipped: 0 };
+        },
+        isMac: true,
+        now: () => 0,
+      });
+    const cookie = { host: ".example.com", name: "sid", value: "1", path: "/", secure: true, httpOnly: true, sameSite: "lax" };
+    await make(false).run({ callId: 1, tab: "browser:a", tool: "open_tab", args: { url: "https://example.com/", cookies: [cookie] } });
+    expect(log).toEqual(["cookies https://example.com/ 1", "open browser:a"]);
+    log.length = 0;
+    await expect(
+      make(true).run({ callId: 2, tab: "browser:b", tool: "open_tab", args: { url: "https://example.com/", cookies: [cookie] } }),
+    ).resolves.toBeDefined();
+    expect(log).toEqual(["cookies https://example.com/ 1", "open browser:b"]);
+    log.length = 0;
+    // Without cookies nothing is imported.
+    await make(false).run({ callId: 3, tab: "browser:c", tool: "open_tab", args: { url: "https://example.com/" } });
+    expect(log).toEqual(["open browser:c"]);
+  });
+
+  it("never mounts a tab to close it", async () => {
+    const opened: string[] = [];
+    const closing = createAgentTools({
+      page: async (tab) => {
+        opened.push(tab);
+        throw new Error("mounted");
+      },
+      open: async () => {
+        throw new Error("opened");
+      },
+      close: async () => "closed",
+      isMac: true,
+      now: () => 0,
     });
-    const { tools, call } = setup({ a: page });
-    const uid = /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
-    await call("a", "browser_click", { uid });
-    const next = /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
-    await expect(call("a", "browser_click", { uid: next })).resolves.toBeDefined();
+    await expect(closing.run({ callId: 1, tab: "cold", tool: "close_tab", args: {} })).resolves.toBeDefined();
+    expect(opened).toEqual([]);
   });
 
   it("fills a select by choosing its option, and says which ones there are when it misses", async () => {
@@ -303,5 +352,115 @@ describe("agent tools", () => {
     expect(typed).toHaveLength(1);
     expect(typed[0]).toContain('"o"');
     expect(typed[0]).not.toContain('"h"');
+  });
+
+  describe("stopping", () => {
+    const never = <T>() => new Promise<T>(() => {});
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it("ends a wait_for at once when the tab is taken back", async () => {
+      const page = fakePage(1, { "Runtime.evaluate": () => ({ result: { value: "not yet" } }) });
+      const { tools, call } = setup({ a: page });
+      const waiting = call("a", "browser_wait_for", { text: "never", timeout_s: 30 });
+      await wait(30);
+      const at = Date.now();
+      tools.stopTab("a");
+      await expect(waiting).rejects.toThrow(STOPPED);
+      expect(Date.now() - at).toBeLessThan(100);
+      const asked = page.sent.length;
+      await wait(400);
+      expect(page.sent.length).toBe(asked);
+    });
+
+    it("ends a navigation waiting on its load, and waits for nothing after", async () => {
+      let waitedForLoad = false;
+      const page = Object.assign(fakePage(1), {
+        loadURL: () => never<void>(),
+        waitForLoad: async () => {
+          waitedForLoad = true;
+        },
+      });
+      const { tools, call } = setup({ a: page });
+      const going = call("a", "browser_navigate", { url: "https://example.com/" });
+      await wait(10);
+      tools.stopTab("a");
+      await expect(going).rejects.toThrow(STOPPED);
+      expect(waitedForLoad).toBe(false);
+    });
+
+    it("never lands the second half of a click after the stop", async () => {
+      let release!: () => void;
+      const pressed = new Promise<void>((resolve) => (release = resolve));
+      const page = fakePage(1, {
+        "Accessibility.getFullAXTree": () => TREE,
+        "DOM.getBoxModel": () => BOX,
+        "Input.dispatchMouseEvent": (params) => (params?.type === "mousePressed" ? pressed : undefined),
+      });
+      const { tools, call } = setup({ a: page });
+      const uid = /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
+      const clicking = call("a", "browser_click", { uid });
+      await wait(10);
+      tools.stopTab("a");
+      release();
+      await expect(clicking).rejects.toThrow(STOPPED);
+      await wait(20);
+      const mouse = page.sent.filter((sent) => sent.method === "Input.dispatchMouseEvent").map((sent) => sent.params?.type);
+      expect(mouse).toEqual(["mouseMoved", "mousePressed"]);
+    });
+
+    it("never starts a call queued behind the stopped one, and runs the next lease's calls", async () => {
+      const page = fakePage(1, {
+        "Runtime.evaluate": (params) => (String(params?.expression).includes("innerText") ? { result: { value: "" } } : { result: { type: "number", value: 2 } }),
+      });
+      const { tools, call } = setup({ a: page });
+      const first = call("a", "browser_wait_for", { text: "never", timeout_s: 30 });
+      const queued = call("a", "browser_evaluate", { expression: "1+1" });
+      await wait(10);
+      tools.stopTab("a");
+      await expect(first).rejects.toThrow(STOPPED);
+      await expect(queued).rejects.toThrow(STOPPED);
+      await wait(300);
+      expect(page.sent.some((sent) => sent.params?.expression === "1+1")).toBe(false);
+      // A later holder of the tab starts clean.
+      await expect(call("a", "browser_evaluate", { expression: "1+1" })).resolves.toBeDefined();
+    });
+
+    it("lets crewd take back one call, only its own, and never stops a close", async () => {
+      const page = fakePage(1, { "Runtime.evaluate": () => ({ result: { value: "" } }) });
+      const tools = createAgentTools({
+        page: async () => page,
+        open: async () => page,
+        close: async () => {
+          await wait(30);
+          return "closed";
+        },
+        isMac: true,
+        now: () => 0,
+      });
+      const waiting = tools.run({ callId: 7, tab: "a", tool: "browser_wait_for", args: { text: "x", timeout_s: 30 } }, "link-1");
+      tools.cancel(7, "link-2");
+      await wait(20);
+      tools.cancel(7, "link-1");
+      await expect(waiting).rejects.toThrow(CANCELLED);
+      const closing = tools.run({ callId: 8, tab: "a", tool: "close_tab", args: {} }, "link-1");
+      tools.stopTab("a");
+      await expect(closing).resolves.toBeDefined();
+    });
+  });
+
+  it("tells the person once when they were already signed in to a handed-over page's site", async () => {
+    const said: string[] = [];
+    const page = fakePage(4);
+    const tools = createAgentTools({
+      page: async () => page,
+      open: async () => page,
+      close: async () => "gone",
+      importCookies: async () => ({ skipped: 2 }),
+      notice: (on, url, text) => void said.push(`${on.id} ${url} ${text}`),
+      isMac: true,
+      now: () => 0,
+    });
+    await tools.run({ callId: 1, tab: "browser:a", tool: "open_tab", args: { url: "https://github.com/", cookies: [{}] } });
+    expect(said).toEqual(["4 https://github.com/ You were already signed in to this site, so the agent's session was not applied."]);
   });
 });

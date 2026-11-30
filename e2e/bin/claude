@@ -528,12 +528,16 @@ function serve() {
     if (command === "crew") crewCalls();
     if (command === "crewsent") crewCalls(text.trim().split(/\s+/).slice(1));
     if (text.startsWith("!")) {
+      // A Bash call, as the CLI shows one: its row runs while the command does.
+      const call = `toolu_sh${Date.now()}`;
+      emit({ type: "assistant", session_id: sessionId, message: { id: `msg_${call}`, role: "assistant", content: [{ type: "tool_use", id: call, name: "Bash", input: { command: text.slice(1) } }] } });
       await new Promise((resolve) => {
         const child = spawn("sh", ["-c", text.slice(1)], { cwd: CWD, env: process.env, stdio: "ignore" });
         child.on("exit", resolve);
         child.on("error", resolve);
       });
       if (mine.stopped) return;
+      emit({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: call, content: "", is_error: false }] } });
     }
     const speak = async (words) => {
       for (const word of words.split(/(?<= )/)) {

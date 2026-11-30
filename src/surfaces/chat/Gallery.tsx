@@ -5,6 +5,7 @@ import type { Answers, ApprovalDecision, Block } from "../../lib/blocks";
 import { RESUMED_NOTE } from "../../lib/auth";
 import { THEME } from "../../lib/highlighting";
 import { groupRows } from "../../lib/transcriptRows";
+import { access } from "../../lib/browser/access";
 import { AlwaysAllow, ChatSessionContext } from "./context";
 import { Rows } from "./Rows";
 
@@ -21,6 +22,8 @@ type Example = {
   /** The CLI offers no "don't ask again". */
   noAlways?: boolean;
   blocks: Block[];
+  /** The session waits on the person's leave to use their browser for this. */
+  browser?: { tab?: string; title: string; url: string };
 };
 
 
@@ -138,7 +141,31 @@ function toExample(item: Ask): Example {
 
 const PROVIDER_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", cursor: "Cursor", grok: "Grok" };
 
+/** A browser call waiting on the person, as the daemon's request and the provider's pending row show it. */
+const browserAsk = (id: string, title: string, browser: NonNullable<Example["browser"]>, name = "browser_snapshot"): Example => ({
+  group: "Browser",
+  title,
+  browser,
+  blocks: [
+    ask(`${id}-u`, browser.tab ? "Check the dashboard in my browser." : "Open the billing page in my browser."),
+    {
+      id: `${id}-t`,
+      role: "tool",
+      text: name,
+      at: at(1),
+      tool: { callId: `${id}-call`, name: `mcp__crew__${name}`, title: name, status: "pending" },
+    },
+  ],
+});
+
 const EXAMPLES: Example[] = [
+  browserAsk("ba1", "A tab of theirs", { tab: "browser:a", title: "Dashboard | Acme Analytics", url: "https://app.acme.com/dashboard?range=30d" }),
+  browserAsk("ba2", "A page to open", { title: "", url: "https://billing.stripe.com/p/session/test_YWNjdF8xTm9wZ" }, "open_tab"),
+  browserAsk("ba3", "A long title", {
+    tab: "browser:b",
+    title: "Quarterly revenue by region and product line, with forecasts and the board's annotations from the last review",
+    url: "https://docs.google.com/spreadsheets/d/1aBcDeFgHiJkLmNoPqRsTuVwXyZ/edit#gid=0",
+  }),
   ...PROVIDER_ASKS.map(toExample),
   ...STRESS_ASKS.map(toExample),
   {
@@ -389,6 +416,23 @@ function settledAll(blocks: Block[]): Block[] {
   });
 }
 
+/** The gallery's own machine in the request store: the examples' requests, as a daemon would list them. */
+const GALLERY_ENV = "gallery";
+
+function useGalleryAccess(examples: readonly Example[]) {
+  useEffect(() => {
+    const requests = [
+      ...examples.flatMap((example, i) =>
+        example.browser
+          ? [{ id: `gallery-${i}`, sessionId: `gallery-${example.title}`, sessionName: "Gallery", workspaceId: "gallery", createdAt: now, ...example.browser }]
+          : [],
+      ),
+    ];
+    access.set({ seq: Date.now(), requests, grants: [] }, GALLERY_ENV);
+    return () => access.forget(GALLERY_ENV);
+  }, [examples]);
+}
+
 function Widget({ example, settled }: { example: Example; settled: boolean }) {
   const initial = useMemo(() => (settled ? settledAll(example.blocks) : example.blocks), [example.blocks, settled]);
   const [blocks, setBlocks] = useState(initial);
@@ -423,7 +467,7 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
       <ChatSessionContext value={{ id: `gallery-${example.title}`, provider: example.provider ?? "claude" }}>
         <AlwaysAllow value={!example.noAlways}>
           <div>
-            <Rows rows={rows} working={false} focusId={null} onApprove={onApprove} onAnswer={onAnswer} />
+            <Rows rows={rows} working={example.browser !== undefined && !settled} focusId={null} onApprove={onApprove} onAnswer={onAnswer} />
           </div>
         </AlwaysAllow>
       </ChatSessionContext>
@@ -455,6 +499,7 @@ export default function Gallery() {
     void preloadHighlighter({ themes: [THEME.light, THEME.dark], langs: ["typescript", "markdown"] }).finally(() => setReady(true));
   }, []);
   const [state, setState] = useGalleryState();
+  useGalleryAccess(EXAMPLES);
   return (
     <div data-widgets className="h-screen overflow-y-auto bg-canvas text-text">
       <div className="crew-prose mx-auto flex w-full max-w-chat flex-col gap-10 px-6 pt-10 pb-24">

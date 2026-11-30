@@ -1,8 +1,9 @@
 // B1: a browser tab driven through crewd's relay, the way an agent's tools
 // will reach it. `browser_tool` runs a tool as the user; the call travels
-// crewd → Electron main → the tab's guest and back. open_tab makes a tab
-// behind the one on screen, so every step below drives a page nobody is
-// looking at: the path an agent takes while the user works elsewhere.
+// crewd → Electron main → the tab's guest and back. open_tab with browser
+// "user" makes a tab in the person's browser, behind the one on screen, so
+// every step below drives a page nobody is looking at: the path an agent
+// takes while the user works elsewhere.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -36,7 +37,7 @@ test("B1: a tab opened, read, filled, clicked and captured through the relay", a
   const text = (blocks: Block[]) => blocks.map((block) => (block.type === "text" ? block.text : "")).join("\n");
 
   // Main registers as the browser host on its own connection; until then the call says to open Crew.
-  const opened = await waitFor(() => tool("open_tab", { url }).catch(() => null), {
+  const opened = await waitFor(() => tool("open_tab", { url, browser: "user" }).catch(() => null), {
     timeout: 30_000,
     interval: 250,
     message: "open_tab reaches the browser host",
@@ -121,7 +122,7 @@ test("B2: a page and its cross-origin iframe see plain Chromium, and the console
   const tool = (name: string, args: object = {}) =>
     crew.request<Block[]>("browser_tool", { workspaceId: workspace.id, tool: name, args });
   const text = (blocks: Block[]) => blocks.map((block) => (block.type === "text" ? block.text : "")).join("\n");
-  await waitFor(() => tool("open_tab", { url }).catch(() => null), {
+  await waitFor(() => tool("open_tab", { url, browser: "user" }).catch(() => null), {
     timeout: 30_000,
     interval: 250,
     message: "open_tab reaches the browser host",
@@ -195,7 +196,7 @@ test("B3: an agent's click in a tab behind the chat leaves the person's caret wh
   await crew.window.keyboard.type("draft");
   assert.equal(await focused(), "composer");
 
-  await waitFor(() => tool("open_tab", { url }).catch(() => null), { timeout: 30_000, interval: 250, message: "open_tab reaches the browser host" });
+  await waitFor(() => tool("open_tab", { url, browser: "user" }).catch(() => null), { timeout: 30_000, interval: 250, message: "open_tab reaches the browser host" });
   const go = /uid=(\S+) button "Go"/.exec(text(await tool("browser_snapshot")))?.[1];
   assert.ok(go);
 

@@ -81,7 +81,7 @@ test("T1: every browser tool, as the user, on a tab behind the one on screen", a
   const tool = (name: string, args: object = {}) =>
     crew.request<Block[]>("browser_tool", { workspaceId: workspace.id, tool: name, args });
 
-  const opened = await waitFor(() => tool("open_tab", { url: `${base}/order` }).catch(() => null), {
+  const opened = await waitFor(() => tool("open_tab", { url: `${base}/order`, browser: "user" }).catch(() => null), {
     timeout: 30_000,
     interval: 250,
     message: "open_tab reaches the browser host",
@@ -244,7 +244,8 @@ test("T3: a session drives the browser and processes with its own token, gated b
     `echo "== daemon"; '${CREW}' daemon status; echo "exit=$?"`,
   ]);
   assert.match(full, new RegExp(shell.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), full);
-  const tab = /Opened (browser:\S+)/.exec(full)?.[1];
+  // Its own browser, the default: no Allow to wait for, and a turn's end does not let go of the tab.
+  const tab = /Opened (agent:\S+)/.exec(full)?.[1];
   assert.ok(tab, full);
   assert.match(full, /heading "Order" level=1/, full);
   assert.match(full, /== evaluate\n2/, full);

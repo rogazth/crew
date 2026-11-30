@@ -19,15 +19,10 @@ import {
   PlusIcon,
   type LucideIcon as Icon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { changeSitePermissions, useSitePermissions } from "../../hooks/useSitePermissions";
-import { browserCookieSources } from "../../lib/api";
+import type { ReactNode } from "react";
 import { DEVTOOLS_DOCKS, type DevToolsDock } from "../../lib/browserPrefs";
-import { cookieSourceLabel } from "../../lib/browser/cookies";
-import { decide, forget, PERMISSION_LABELS, SITE_PERMISSIONS } from "../../lib/browser/permissions";
 import { zoomLabel, ZOOM_STEPS } from "../../lib/browser/zoom";
 import { commandKeys, type CommandId } from "../../lib/commands";
-import type { CookieSource } from "../../lib/protocol";
 
 const PANEL =
   "max-h-[70vh] min-w-40 max-w-80 origin-(--transform-origin) overflow-y-auto overscroll-none rounded-xl bg-surface p-1 text-text shadow-float outline-none transition-[opacity,scale] duration-100 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0";
@@ -66,11 +61,12 @@ type Props = {
   onHistory: () => void;
   onSettings: () => void;
   onPrint: () => void;
-  onImportCookies: (source: CookieSource) => void;
+  /** Opens the import dialog, which finds the browsers and asks which one. */
+  onImportCookies: () => void;
   /** False outside Electron, where nothing can write the cookies. */
   canImport: boolean;
-  /** The page's origin while it shows a site whose permissions are kept; null on a blank or incognito page. */
-  site: string | null;
+  /** Opens the site's card under the address chip, where its permissions are; null when the page has none to keep. */
+  onSiteInfo: (() => void) | null;
 };
 
 /** The page's ⋯ menu, like a browser's: zoom, find, and what doesn't earn a toolbar button. */
@@ -88,27 +84,16 @@ export function BrowserMenu({
   onPrint,
   onImportCookies,
   canImport,
-  site,
+  onSiteInfo,
 }: Props) {
-  // Read each time the menu opens: a browser installed meanwhile shows up without a restart.
-  const [sources, setSources] = useState<CookieSource[] | null>(null);
-
-  const load = (next: boolean) => {
-    onOpenChange(next);
-    if (!next || !canImport) return;
-    browserCookieSources()
-      .then(setSources)
-      .catch(() => setSources([]));
-  };
-
   return (
-    <Menu.Root open={open} modal={false} onOpenChange={load}>
+    <Menu.Root open={open} modal={false} onOpenChange={onOpenChange}>
       <Menu.Trigger
         aria-label="More"
         title="More"
         // A toolbar click keeps the keyboard where it was: in the page or in the bar.
         onMouseDown={(event) => event.preventDefault()}
-        className="flex size-7 shrink-0 items-center justify-center rounded-md text-text-muted outline-none transition-colors hover:bg-hover hover:text-text data-popup-open:bg-selected data-popup-open:text-text"
+        className="flex size-7 shrink-0 items-center justify-center rounded-md text-icon outline-none transition-colors hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-focus/50 data-popup-open:bg-selected data-popup-open:text-text"
       >
         <EllipsisIcon className="size-4" />
       </Menu.Trigger>
@@ -151,26 +136,8 @@ export function BrowserMenu({
             <Separator />
 
             <Item icon={HistoryIcon} label="History" command="open-history" onClick={onHistory} />
-            {canImport && (
-              <Submenu icon={CookieIcon} label="Import cookies">
-                {sources === null ? (
-                  <Menu.Item disabled className={ROW}>
-                    Looking for browsers…
-                  </Menu.Item>
-                ) : sources.length === 0 ? (
-                  <Menu.Item disabled className={ROW}>
-                    No Chromium browser found
-                  </Menu.Item>
-                ) : (
-                  sources.map((source) => (
-                    <Menu.Item key={source.id} className={ROW} onClick={() => onImportCookies(source)}>
-                      <span className="min-w-0 flex-1 truncate">{cookieSourceLabel(source)}</span>
-                    </Menu.Item>
-                  ))
-                )}
-              </Submenu>
-            )}
-            {site && <SitePermissions site={site} />}
+            {canImport && <Item icon={CookieIcon} label="Import cookies…" onClick={onImportCookies} />}
+            {onSiteInfo && <Item icon={ShieldIcon} label="Site permissions" onClick={onSiteInfo} />}
             <Item icon={CodeXmlIcon} label="Developer tools" command="browser-devtools" onClick={onDevTools} />
             <Submenu icon={DOCKS[devtoolsDock].icon} label="Developer tools position">
               <Menu.RadioGroup value={devtoolsDock} onValueChange={(value) => onDevToolsDock(value as DevToolsDock)}>
@@ -206,64 +173,6 @@ function Item({ icon: Glyph, label, command, onClick }: { icon: Icon; label: str
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {command && <span className="shrink-0 pl-4 text-[12px] text-text-muted tabular-nums">{commandKeys(command)}</span>}
     </Menu.Item>
-  );
-}
-
-/** "meet.google.com", or the whole origin when it is not https on the default port. */
-function siteLabel(origin: string): string {
-  try {
-    const url = new URL(origin);
-    return url.protocol === "https:" ? url.host : origin;
-  } catch {
-    return origin;
-  }
-}
-
-/**
- * What this site may use, checked when allowed. Unchecking goes back to
- * asking; a blocked one says so and is allowed by checking it.
- */
-function SitePermissions({ site }: { site: string }) {
-  const decided = useSitePermissions()[site] ?? {};
-  const any = Object.keys(decided).length > 0;
-  return (
-    <Submenu icon={ShieldIcon} label="Site permissions">
-      <div className="truncate px-2 pt-1 pb-1.5 text-[11px] text-text-muted">{siteLabel(site)}</div>
-      {SITE_PERMISSIONS.map((kind) => {
-        const decision = decided[kind];
-        return (
-          <Menu.CheckboxItem
-            key={kind}
-            checked={decision === "allow"}
-            closeOnClick={false}
-            onCheckedChange={(checked) =>
-              void changeSitePermissions((current) =>
-                checked ? decide(current, site, [kind], "allow") : forget(current, site, kind),
-              )
-            }
-            className={ROW}
-          >
-            <span className="flex size-4 shrink-0 items-center justify-center">
-              <Menu.CheckboxItemIndicator>
-                <CheckIcon className="size-4" />
-              </Menu.CheckboxItemIndicator>
-            </span>
-            <span className="min-w-0 flex-1 truncate">{PERMISSION_LABELS[kind].name}</span>
-            {decision === "block" && <span className="shrink-0 text-[12px] text-text-muted">Blocked</span>}
-          </Menu.CheckboxItem>
-        );
-      })}
-      <Separator />
-      <Menu.Item
-        disabled={!any}
-        closeOnClick={false}
-        onClick={() => void changeSitePermissions((current) => forget(current, site))}
-        className={ROW}
-      >
-        <span className="size-4 shrink-0" />
-        Reset permissions
-      </Menu.Item>
-    </Submenu>
   );
 }
 

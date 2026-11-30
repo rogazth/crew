@@ -26,8 +26,10 @@ function watch() {
     const all = payload as BrowserLeases;
     leases.set(all.leases, all.seq, env ?? LOCAL);
   });
-  // A machine that comes online is asked for its list; one that goes away pins nothing.
-  const online = new Set<string>();
+  // A machine that comes online is asked for its list; one that goes away pins nothing,
+  // and its pages go back to the person. Those online already are asked by load() below,
+  // and counted here so that losing them, this Mac's daemon included, is heard.
+  const online = new Set(getLinks().filter((link) => link.status === "online").map((link) => link.id));
   subscribeLinks(() => {
     for (const link of getLinks()) {
       if (link.status === "online" && !online.has(link.id)) {

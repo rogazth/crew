@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { barText, buildSuggestions, chosenRow, inlineCompletion, stepHighlight } from "./suggest";
+import {
+  barText,
+  buildSuggestions,
+  chosenRow,
+  inlineCompletion,
+  stepHighlight,
+  SUGGESTIONS_FETCHED,
+  SUGGESTIONS_SHOWN,
+} from "./suggest";
 import { resolveAddress } from "./url";
 
 const visit = (url: string, title = "") => ({ url, title });
@@ -12,47 +20,35 @@ describe("buildSuggestions", () => {
   it("offers history alone, in the daemon's order, while the bar is empty", () => {
     const rows = suggest("", [visit("https://b.dev/", "B"), visit("https://a.dev/", "A")]);
     expect(rows).toEqual([
-      { kind: "history", url: "https://b.dev/", label: "B", title: "B" },
-      { kind: "history", url: "https://a.dev/", label: "A", title: "A" },
+      { url: "https://b.dev/", label: "B", title: "B" },
+      { url: "https://a.dev/", label: "A", title: "A" },
     ]);
   });
 
   it("treats a bar holding only spaces as empty", () => {
-    expect(suggest("   ", [visit("https://a.dev/")]).map((row) => row.kind)).toEqual(["history"]);
+    expect(suggest("   ", [visit("https://a.dev/")]).map((row) => row.url)).toEqual(["https://a.dev/"]);
   });
 
-  it("puts going to a URL on top", () => {
-    expect(suggest("example.com", [])[0]).toEqual({
-      kind: "go",
-      url: "https://example.com",
-      label: "https://example.com",
-    });
+  it("never repeats what was typed as a row", () => {
+    expect(suggest("example.com", [])).toEqual([]);
+    expect(suggest("react hooks", [])).toEqual([]);
   });
 
-  it("puts searching on top, labelled with the query", () => {
-    expect(suggest("react hooks", [])[0]).toEqual({
-      kind: "search",
-      url: "https://www.google.com/search?q=react%20hooks",
-      label: "react hooks",
-    });
-  });
-
-  it("drops the history row that is the page on top", () => {
+  it("drops the history row that is where Enter goes", () => {
     const rows = suggest("EXAMPLE.com", [
       visit("https://example.com/#top", "Example"),
       visit("https://example.com/docs", "Docs"),
     ]);
-    expect(rows.map((row) => row.url)).toEqual(["https://EXAMPLE.com", "https://example.com/docs"]);
+    expect(rows.map((row) => row.url)).toEqual(["https://example.com/docs"]);
   });
 
-  it("keeps history rows that only share a prefix with the page on top", () => {
+  it("keeps history rows that only share a prefix with where Enter goes", () => {
     const rows = suggest("https://example.com/a", [visit("https://example.com/a/b"), visit("https://example.com/A")]);
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(2);
   });
 
   it("drops a history row that matches a search URL", () => {
-    const rows = suggest("foo", [visit("https://www.google.com/search?q=foo", "foo - Google Search")]);
-    expect(rows.map((row) => row.kind)).toEqual(["search"]);
+    expect(suggest("foo", [visit("https://www.google.com/search?q=foo", "foo - Google Search")])).toEqual([]);
   });
 
   it("labels a history row with its URL when it has no title", () => {
@@ -60,17 +56,17 @@ describe("buildSuggestions", () => {
     expect(rows.map((row) => row.label)).toEqual(["https://a.dev/", "https://b.dev/"]);
   });
 
-  it("caps at eight by default, counting the row on top", () => {
+  it("caps at five by default, filling the place of a dropped duplicate", () => {
     const history = Array.from({ length: 20 }, (_, n) => visit(`https://site${n}.dev/`));
-    expect(suggest("", history)).toHaveLength(8);
-    expect(suggest("site", history)).toHaveLength(8);
-    expect(suggest("site", history)[0]?.kind).toBe("search");
+    expect(suggest("", history)).toHaveLength(SUGGESTIONS_SHOWN);
+    expect(SUGGESTIONS_SHOWN).toBe(5);
+    const rows = suggest("site0.dev", history);
+    expect(rows.map((row) => row.url)).toEqual(history.slice(1, 6).map((entry) => entry.url));
   });
 
   it("honours a custom limit", () => {
     const history = [visit("https://a.dev/"), visit("https://b.dev/")];
-    expect(suggest("x", history, 2).map((row) => row.kind)).toEqual(["search", "history"]);
-    expect(suggest("x", history, 1).map((row) => row.kind)).toEqual(["search"]);
+    expect(suggest("x", history, 1).map((row) => row.url)).toEqual(["https://a.dev/"]);
     expect(suggest("x", history, 0)).toEqual([]);
   });
 });
@@ -123,14 +119,27 @@ describe("inlineCompletion", () => {
     expect(inlineCompletion("fi", visits("file:///tmp/file.html"))).toBeNull();
   });
 
-  it("puts the completed address on top of the list", () => {
-    const rows = buildSuggestions("git", resolveAddress("git"), [visit("https://github.com/", "GitHub")], 8, "https://github.com/");
-    expect(rows).toEqual([{ kind: "go", url: "https://github.com/", label: "https://github.com/" }]);
+  it("leaves the completed address out of the list: the bar already shows it", () => {
+    const history = [visit("https://github.com/", "GitHub"), visit("https://gitlab.com/", "GitLab")];
+    const rows = buildSuggestions("git", resolveAddress("git"), history, SUGGESTIONS_SHOWN, "https://github.com/");
+    expect(rows.map((row) => row.url)).toEqual(["https://gitlab.com/"]);
+  });
+
+  it("completes from a visit fetched below the rows shown", () => {
+    expect(SUGGESTIONS_FETCHED).toBeGreaterThan(SUGGESTIONS_SHOWN);
+    const others = Array.from({ length: SUGGESTIONS_SHOWN }, (_, n) => visit(`https://docs${n}.dev/`, `Docs ${n}`));
+    const history = [...others, visit("https://example.com/", "Example")];
+    expect(buildSuggestions("exa", resolveAddress("exa"), history).map((row) => row.url)).not.toContain("https://example.com/");
+    expect(inlineCompletion("exa", history)).toEqual({ suffix: "mple.com", url: "https://example.com/" });
   });
 });
 
 describe("the lit row", () => {
-  const rows = buildSuggestions("exa", resolveAddress("exa"), [visit("https://example.com/a", "A"), visit("https://example.org/", "B")]);
+  const rows = buildSuggestions("exa", resolveAddress("exa"), [
+    visit("https://example.com/a", "A"),
+    visit("https://example.org/", "B"),
+    visit("https://example.net/", "C"),
+  ]);
 
   it("leaves the bar and Enter alone when the pointer lit it", () => {
     const hover = { at: 1, by: "pointer" as const };
@@ -139,13 +148,9 @@ describe("the lit row", () => {
   });
 
   it("shows and opens the row the arrows chose", () => {
-    const keys = { at: 1, by: "keys" as const };
+    const keys = { at: 0, by: "keys" as const };
     expect(barText("exa", rows, keys)).toBe("https://example.com/a");
     expect(chosenRow(rows, keys)?.url).toBe("https://example.com/a");
-  });
-
-  it("reads a search row back as its words", () => {
-    expect(barText("exa", rows, { at: 0, by: "keys" })).toBe("exa");
   });
 
   it("walks from the pointer's row and back up to what was typed", () => {

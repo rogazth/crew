@@ -67,7 +67,14 @@ export function createLeaseStore(
         before.size !== leases.size ||
         all.some((lease) => {
           const old = before.get(lease.tab);
-          return !old || old.holder !== lease.holder || old.sessionId !== lease.sessionId;
+          // Taking control changes nothing else, and must reach the page at once.
+          return (
+            !old ||
+            old.holder !== lease.holder ||
+            old.sessionId !== lease.sessionId ||
+            old.userControl !== lease.userControl ||
+            (old.userControl && old.until !== lease.until)
+          );
         });
       if (recompute() || moved) notify();
     },
@@ -86,3 +93,22 @@ export function createLeaseStore(
 }
 
 export const leases = createLeaseStore();
+
+/** Who has the page while a lease is on it. */
+export type Control = "agent" | "user";
+
+/**
+ * Whether the person is kept out of the page: an agent (a session) holds it
+ * and has control. A lease that is the person's own (the `crew` command, no
+ * session) keeps nothing from them. No lease (released, expired, taken back,
+ * closed, or unknown because the daemon is out of reach: the store empties
+ * then) gives the page back at once.
+ */
+export function isLocked(lease: BrowserLease | null, control: Control = "agent"): boolean {
+  return Boolean(lease?.sessionId) && control === "agent";
+}
+
+/** Who has control of a leased page: the person once they took it, until they hand it back or it runs out. */
+export function controlOf(lease: BrowserLease | null): Control {
+  return lease?.userControl ? "user" : "agent";
+}

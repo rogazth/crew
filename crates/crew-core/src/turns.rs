@@ -827,6 +827,9 @@ pub struct TurnHost {
     settling: Arc<Mutex<HashSet<String>>>,
     /// The names asked for and looked for (see [`naming`]).
     naming: Arc<naming::Naming>,
+    /// Who may use the user's browser: a subagent's request goes to its
+    /// parent through here, and the parent decides it with `send_message`.
+    browser_access: Arc<std::sync::OnceLock<crate::browser_access::Access>>,
     /// Run once by the next Claude turn just before its message goes in: a
     /// test puts the CLI's own turn there, the race that is otherwise a
     /// matter of milliseconds.
@@ -883,8 +886,59 @@ impl TurnHost {
             sending_now: Arc::new(Mutex::new(HashSet::new())),
             settling: Arc::new(Mutex::new(HashSet::new())),
             naming: Arc::default(),
+            browser_access: Arc::default(),
             #[cfg(test)]
             before_message: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// The gate on the user's browser, once attached.
+    pub fn browser_access(&self) -> Option<&crate::browser_access::Access> {
+        self.browser_access.get()
+    }
+
+    /// Ties the gate on the user's browser to the turns: a subagent's request
+    /// goes to its parent as an approval letter, and the letter goes once the
+    /// request is answered or withdrawn, whoever answered it.
+    pub fn attach_browser_access(&self, access: &crate::browser_access::Access) {
+        let _ = self.browser_access.set(access.clone());
+        let host = self.clone();
+        access.set_router(move |request| host.browser_asks(request));
+        let host = self.clone();
+        access.set_on_settled(move |request| host.browser_settled(request));
+    }
+
+    /// A subagent asks its parent for the user's browser, when the parent can
+    /// be woken to decide; `None` leaves it to the user.
+    fn browser_asks(&self, request: &crew_protocol::BrowserAccessRequest) -> Option<String> {
+        let session = session::get(&self.store, request.session_id.clone()).ok().flatten()?;
+        if session.kind != "child" {
+            return None;
+        }
+        let parent = session::get(&self.store, session.parent_id.clone()?).ok().flatten()?;
+        let ask = json!({
+            "kind": "browser",
+            "id": request.id,
+            "url": request.url,
+            "tab": request.tab,
+            "title": request.title,
+            "asks_of": "parent",
+        });
+        // Only a parent with full autonomy may let it in: anyone else's is the user's to answer.
+        if !self.asks_parent(&parent, &ask) {
+            return None;
+        }
+        self.child_event(&session, "needs-input", "", Some(&ask));
+        Some(parent.id)
+    }
+
+    /// A request for the user's browser left: a letter about it still waiting
+    /// to wake the parent has nothing left to ask.
+    fn browser_settled(&self, request: &crew_protocol::BrowserAccessRequest) {
+        if let Ok(Some(row)) = session::get(&self.store, request.session_id.clone()) {
+            if let Some(parent) = row.parent_id.as_deref() {
+                let _ = mailbox::dispose_approvals(&self.store, parent, &row.id);
+            }
         }
     }
 
@@ -3123,6 +3177,10 @@ impl TurnHost {
                 }
                 Some("approval") => {
                     let body = mailbox::approval_text(request);
+                    Some(mailbox::Letter::new(&parent.id, &from, &body, mailbox::APPROVAL, Some(cursor)))
+                }
+                Some("browser") => {
+                    let body = mailbox::browser_text(request);
                     Some(mailbox::Letter::new(&parent.id, &from, &body, mailbox::APPROVAL, Some(cursor)))
                 }
                 _ => None,

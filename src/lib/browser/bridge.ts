@@ -96,6 +96,10 @@ export const CHANNELS = {
   guestMachine: "browser:guest-machine",
   /** main → window: an agent needs this tab live; mount it (hidden) and pin it, or add it first. */
   mount: "browser:mount",
+  /** main → window: an agent is done with a tab it opened; close it as the person would (a `CloseTabRequest`). */
+  closeTab: "browser:close-tab",
+  /** window → main: how a `CloseTabRequest` went (a `CloseTabAnswer`). */
+  closedTab: "browser:closed-tab",
   /**
    * window → main: open a sign-in (a connector's, a provider server's) in
    * a window of its own, or the person's browser for Google's, and resolve
@@ -150,6 +154,12 @@ export type SignInOutcome = { kind: "caught"; url: string } | { kind: "closed" }
  */
 export type MountRequest = { tab: string; context: string; url: string; title: string; open: boolean };
 
+/** `context`: the strip the tab is in, when the daemon said; the window looks in its own strips otherwise. */
+export type CloseTabRequest = { id: number; tab: string; context: string | null };
+
+/** "gone": the window holds no such tab. */
+export type CloseTabAnswer = { id: number; outcome: "closed" | "gone" };
+
 /** Where the panel is in the window, in CSS pixels: main scales it by the window's zoom. */
 export type DockBounds = { x: number; y: number; width: number; height: number };
 
@@ -188,7 +198,9 @@ export type PagePrompt =
   | { kind: "permission"; id: string; webContentsId: number; origin: string; permissions: SitePermission[] }
   | { kind: "auth"; id: string; webContentsId: number; origin: string; realm: string; secure: boolean }
   | { kind: "external"; id: string; webContentsId: number; origin: string; app: string; scheme: string }
-  | { kind: "system"; id: string; webContentsId: number; permissions: SitePermission[] };
+  | { kind: "system"; id: string; webContentsId: number; permissions: SitePermission[] }
+  /** Something the person should know about the page, with nothing to answer: closing it is all. */
+  | { kind: "notice"; id: string; webContentsId: number; origin: string; text: string };
 
 export type PromptAnswer =
   | { allow: boolean; remember: boolean }

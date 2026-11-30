@@ -1,4 +1,5 @@
 import * as api from "./api";
+import { access } from "./browser/access";
 import { client } from "./client";
 import { type Answers, type ApprovalDecision, type AttachedFile, type HarnessEvent } from "./blocks";
 import { restartPrompt, type Prompt } from "./confirm";
@@ -23,6 +24,26 @@ const userTurns = new Set<string>();
 const waiters = new Map<string, Array<(ok: boolean) => void>>();
 let foreground: string | null = null;
 let booted = false;
+/**
+ * Sessions whose call waits on the person's leave to use their browser: still
+ * working to the daemon, which only knows the call runs, but waiting on the
+ * person, so they read as needing input.
+ */
+let askingBrowser: ReadonlySet<string> = new Set();
+
+function shownStatus(id: string, status: SessionStatus): SessionStatus {
+  return askingBrowser.has(id) && (status === "working" || status === "starting") ? "needs-input" : status;
+}
+
+function onAccess() {
+  const next = new Set(access.requests().map((request) => request.sessionId));
+  const changed = [...next].filter((id) => !askingBrowser.has(id)).concat([...askingBrowser].filter((id) => !next.has(id)));
+  askingBrowser = next;
+  for (const id of changed) {
+    const status = statuses.get(id);
+    if (status) patch(id, { status: shownStatus(id, status) });
+  }
+}
 
 export function onSessionPatch(listener: PatchListener): () => void {
   patchListeners.add(listener);
@@ -49,6 +70,7 @@ export function boot(): Promise<void> {
     client.on("session-status", (payload) => {
       onStatus(payload as SessionStatusEvent);
     });
+    access.subscribe(onAccess);
     client.onReconnect((here = () => true) => {
       for (const id of statuses.keys()) {
         if (!here(id)) continue;
@@ -66,7 +88,8 @@ export async function reconcile(sessions: Session[]): Promise<Session[]> {
   return sessions.map((session) => {
     remember(session);
     statuses.set(session.id, session.status);
-    return session;
+    const shown = shownStatus(session.id, session.status);
+    return shown === session.status ? session : { ...session, status: shown };
   });
 }
 
@@ -297,7 +320,7 @@ function onStatus(event: SessionStatusEvent) {
   if (status === "done") seenDone.add(id);
   if (status === "idle" || status === "working" || status === "error") seenDone.delete(id);
   transcript.setWorking(id, status === "working" || status === "needs-input" || status === "starting");
-  const display = unread(status) && foreground === id ? "idle" : status;
+  const display = unread(status) && foreground === id ? "idle" : shownStatus(id, status);
   if (display !== status) void api.markSessionRead(id).catch(() => {});
   patch(id, {
     status: display,

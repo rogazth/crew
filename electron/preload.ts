@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import {
   CHANNELS,
+  type CloseTabAnswer,
+  type CloseTabRequest,
   type DockBounds,
   type DownloadAction,
   type DownloadInfo,
@@ -12,6 +14,7 @@ import {
   type SignInRequest,
   type SitePermissions,
 } from "../src/lib/browser/bridge";
+import { CERT_EXCEPTIONS_CHANNEL } from "../src/lib/browser/certificates";
 import { FILE_CHANNELS } from "../src/lib/browser/files";
 import { NOTIFY_CHANNELS, type Banner, type DockBadge, type NotificationTarget } from "../src/lib/notify";
 import { LOGIN_ITEM_CHANNELS } from "../src/lib/loginItem";
@@ -109,12 +112,15 @@ contextBridge.exposeInMainWorld("crewHost", {
     setKeyboardLayout: (layout: unknown) => ipcRenderer.send(CHANNELS.keyboardLayout, layout),
     onCommand: (cb: (id: string) => void) => listen(CHANNELS.command, cb),
     onOpenTab: (cb: (request: OpenTabRequest) => void) => listen(CHANNELS.openTab, cb),
+    onCloseTab: (cb: (request: CloseTabRequest) => void) => listen(CHANNELS.closeTab, cb),
+    answerCloseTab: (answer: CloseTabAnswer) => ipcRenderer.send(CHANNELS.closedTab, answer),
     onDownload: (cb: (download: DownloadInfo) => void) => listen(CHANNELS.downloads, cb),
     downloadAction: (id: string, action: DownloadAction) => ipcRenderer.invoke(CHANNELS.downloadAction, id, action),
     onPrompt: (cb: (prompt: PagePrompt) => void) => listen(CHANNELS.prompt, cb),
     onPromptGone: (cb: (id: string) => void) => listen(CHANNELS.promptGone, cb),
     answer: (id: string, value: PromptAnswer) => ipcRenderer.send(CHANNELS.answer, id, value),
     setSitePermissions: (decisions: SitePermissions) => ipcRenderer.send(CHANNELS.sitePermissions, decisions),
+    setCertificateExceptions: (hosts: string[]) => ipcRenderer.send(CERT_EXCEPTIONS_CHANNEL, hosts),
     onResponsive: (cb: (state: Responsiveness) => void) => listen(CHANNELS.responsive, cb),
     onAgentInput: (cb: (webContentsId: number) => void) => listen(CHANNELS.agentInput, cb),
     kill: (webContentsId: number) => ipcRenderer.invoke(CHANNELS.kill, webContentsId),

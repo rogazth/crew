@@ -330,7 +330,7 @@ test("no page reloads when tabs move while pinned, inspected, loading, driven or
   const opened = await crew.request<{ type: string; text?: string }[]>("browser_tool", {
     workspaceId: first.id,
     tool: "open_tab",
-    args: { url: `${origin}/held` },
+    args: { url: `${origin}/held`, browser: "user" },
   });
   const held = /Opened (browser:\S+)/.exec(opened.map((block) => block.text ?? "").join("\n"))?.[1];
   assert.ok(held, JSON.stringify(opened));

@@ -20,6 +20,7 @@ import { markedCalls, turnTray } from "../lib/background";
 import { commandEntryId, conversationsOf, isAgentEntry, type PanelEntry } from "../lib/backgroundPanel";
 import type { ThreadRef } from "../lib/letters";
 import { descendantsOf, queuedLetters, sessionParty, withLetters } from "../lib/letters";
+import { answerAccess, isTheirs, useAccessRequests } from "./browser/useBrowserAccess";
 import { clearFirstPrompt, forgetUnsent, noteUnsent, peekFirstFiles, peekFirstPrompt, takeCarried } from "../lib/firstPrompt";
 import { agentNote, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
 import { mentionedFiles, mentionTokens, wasPicked } from "../lib/mentions";
