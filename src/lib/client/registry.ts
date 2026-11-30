@@ -183,6 +183,13 @@ export async function uploadPiece(upload: string, offset: number, bytes: Uint8Ar
   return conn.uploadPiece(upload, offset, bytes);
 }
 
+/** Perf suite only (scripts/perf, VITE_CREW_PERF): daemon event subscriptions held. */
+export function listenerStats() {
+  let total = 0;
+  for (const set of listeners.values()) total += set.size;
+  return { events: listeners.size, total };
+}
+
 export function on(event: string, listener: Listener): () => void {
   const set = listeners.get(event) ?? new Set();
   set.add(listener);
