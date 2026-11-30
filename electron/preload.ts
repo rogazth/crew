@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld("crewHost", {
     reveal: (path: string) => ipcRenderer.invoke(FILE_CHANNELS.reveal, path),
     openExternal: (path: string) => ipcRenderer.invoke(FILE_CHANNELS.openExternal, path),
     drag: (path: string) => ipcRenderer.send(FILE_CHANNELS.drag, path),
+    imageMenu: (request: unknown) => ipcRenderer.invoke(FILE_CHANNELS.imageMenu, request),
   },
   remotes: {
     tailnet: () => ipcRenderer.invoke("remotes:tailnet"),

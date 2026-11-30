@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "../chrome/kit";
 import { isLocalPath } from "../lib/client/registry";
 import { describeFileError } from "../lib/fileError";
+import { OPEN_IN_DEFAULT_APP, showInFiles } from "../lib/filePreview";
 import { filesHost } from "../lib/host";
 
 /**
@@ -30,10 +31,10 @@ export function FileNotice({ path, relative, error }: { path: string; relative: 
         <div className="flex gap-2">
           {openable && (
             <Button onClick={() => void host.openExternal(path).then((message) => setFailure(message || null))}>
-              Open in Default App
+              {OPEN_IN_DEFAULT_APP}
             </Button>
           )}
-          <Button onClick={() => void host.reveal(path)}>Show in Finder</Button>
+          <Button onClick={() => void host.reveal(path)}>{showInFiles()}</Button>
         </div>
       )}
       {failure && <p className="max-w-sm text-red-600">{failure}</p>}

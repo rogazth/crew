@@ -1,4 +1,4 @@
-import { ArrowDownAZIcon, BanIcon, CircleCheckIcon, ArrowDownIcon, ArrowDownZAIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, BellIcon, BetweenHorizontalEndIcon, BetweenHorizontalStartIcon, BetweenVerticalEndIcon, BetweenVerticalStartIcon, CodeIcon, CopyPlusIcon, TextAlignCenterIcon, TextAlignEndIcon, TextAlignStartIcon, BotIcon, BrushCleaningIcon, CheckCheckIcon, CheckIcon, ClipboardIcon, CopyIcon, ExternalLinkIcon, FoldHorizontalIcon, GitBranchIcon, PencilIcon, PinIcon, PlayIcon, PinOffIcon, RotateCcwIcon, UnfoldHorizontalIcon, SettingsIcon, SquareDashedMousePointerIcon, SquareIcon, SquareTerminalIcon, Trash2Icon, XIcon, type LucideIcon as Icon } from "lucide-react";
+import { ArrowDownAZIcon, BanIcon, CircleCheckIcon, ArrowDownIcon, ArrowDownZAIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, BellIcon, BetweenHorizontalEndIcon, BetweenHorizontalStartIcon, BetweenVerticalEndIcon, BetweenVerticalStartIcon, CodeIcon, CopyPlusIcon, DownloadIcon, TextAlignCenterIcon, TextAlignEndIcon, TextAlignStartIcon, BotIcon, BrushCleaningIcon, CheckCheckIcon, CheckIcon, ClipboardIcon, CopyIcon, ExternalLinkIcon, FoldHorizontalIcon, GitBranchIcon, PencilIcon, PinIcon, PlayIcon, PinOffIcon, RotateCcwIcon, UnfoldHorizontalIcon, SettingsIcon, SquareDashedMousePointerIcon, SquareIcon, SquareTerminalIcon, Trash2Icon, XIcon, type LucideIcon as Icon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { POPOVER } from "./kit";
@@ -43,6 +43,7 @@ const ICONS: Record<MenuIcon, Icon> = {
   code: CodeIcon,
   disable: BanIcon,
   enable: CircleCheckIcon,
+  download: DownloadIcon,
 };
 
 type Props = {
@@ -58,6 +59,8 @@ type Props = {
   rename?: { initial: string; onCommit: (name: string) => void };
   /** As wide as its short labels, between a narrower floor and ceiling. */
   compact?: boolean;
+  /** Where it mounts: inside a modal layer (the image viewer), so it sits over that and not under it. */
+  container?: Element | null;
 };
 
 /** The end of a path, from a folder boundary: the part that tells one checkout from another. */
@@ -81,7 +84,7 @@ function withCopyPath(actions: MenuEntry[]): MenuEntry[] {
  * ↑↓ walk the actions and ↵ runs one.
  * Optional `rename` is an autofocused field in the popover, not a row replacement.
  */
-export function ActionMenu({ point, actions: given, onPick: pick, onClose, title, path, rename, compact }: Props) {
+export function ActionMenu({ point, actions: given, onPick: pick, onClose, title, path, rename, compact, container }: Props) {
   const actions = path ? withCopyPath(given) : given;
   const onPick = (id: string) => {
     if (path && id === COPY_PATH.id && !given.some((entry) => entry !== SEPARATOR && entry.id === id)) {
@@ -261,6 +264,6 @@ export function ActionMenu({ point, actions: given, onPick: pick, onClose, title
           entry === SEPARATOR ? <div key={`separator-${index}`} role="separator" className="mx-2 my-1 h-px bg-border" /> : row(entry),
         )}
     </div>,
-    document.body,
+    container ?? document.body,
   );
 }

@@ -38,7 +38,8 @@ export type MenuIcon =
   | "align-right"
   | "code"
   | "disable"
-  | "enable";
+  | "enable"
+  | "download";
 
 export type MenuAction = {
   id: string;

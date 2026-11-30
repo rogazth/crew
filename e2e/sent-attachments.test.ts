@@ -32,7 +32,7 @@ async function pasteImage(): Promise<void> {
   }, PNG);
 }
 
-test("a file in the composer opens in a tab, and an image in the viewer", async () => {
+test("a file in the composer opens in the file viewer, and an image in the image viewer", async () => {
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
   await newSession(crew, workspace.id);
@@ -48,10 +48,14 @@ test("a file in the composer opens in a tab, and an image in the viewer", async 
   await viewer.waitFor();
   await crew.window.keyboard.press("Escape");
   await viewer.waitFor({ state: "detached" });
-  const file = crew.window.getByRole("button", { name: /^Open .*\.plain$/ });
+  const file = crew.window.getByRole("button", { name: /^Open .*\.txt$/ });
   const name = (await file.getAttribute("aria-label"))!.replace(/^Open /, "");
   await file.click();
-  await crew.window.locator('[data-tab-strip] [role="tab"]').filter({ hasText: name }).waitFor();
+  // It opens in the file viewer, with what it says.
+  const preview = crew.window.getByRole("dialog", { name });
+  await preview.getByText("hello").waitFor();
+  await crew.window.keyboard.press("Escape");
+  await preview.waitFor({ state: "detached" });
 });
 
 for (const provider of ["claude", "codex", "opencode"]) {
@@ -84,3 +88,40 @@ for (const provider of ["claude", "codex", "opencode"]) {
     await crew.window.screenshot({ path: path.join(process.env.E2E_SHOTS ?? crew.root, `sent-${provider}.png`) });
   });
 }
+
+test("a message sent while its file uploads waits for it, and the next one waits behind it", async () => {
+  const [workspace] = crew.workspaces;
+  assert.ok(workspace);
+  await crew.request("settings_set", {
+    key: "providers:default", scope: "global",
+    value: JSON.stringify({ provider: "claude", model: "", effort: "", access: "full" }),
+  });
+  await crew.reload();
+  const session = await newSession(crew, workspace.id);
+  // Big enough that the send comes before it has landed.
+  await composerOf(crew, session).evaluate((field) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(96 * 1024 * 1024)], "report.pdf", { type: "application/pdf" }));
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+  });
+  const field = composerOf(crew, session);
+  await field.fill("first, with the report");
+  await field.press("Enter");
+  await field.fill("second, after it");
+  await field.press("Enter");
+  // Both wait at the foot, the composer is free, and the agent has nothing yet.
+  const held = crew.window.locator("[data-queued-bubble]");
+  await held.filter({ hasText: "first, with the report" }).waitFor();
+  await held.filter({ hasText: "second, after it" }).waitFor();
+  assert.ok(!(await field.innerText()).includes("second, after it"), "the composer is free");
+
+  // Once the file lands both go, in the order they were sent, the first with the file.
+  const first = crew.window.locator('[data-message="user"]').filter({ hasText: "first, with the report" });
+  // The same card it had in the composer, without the X.
+  await first.locator("[data-file-chip]").filter({ hasText: "PDF" }).getByRole("button", { name: /^Open .*\.pdf$/ }).waitFor({ timeout: 60_000 });
+  await crew.window.locator('[data-message="user"]').filter({ hasText: "second, after it" }).waitFor({ timeout: 60_000 });
+  const order = await crew.window.locator('[data-message="user"]').allInnerTexts();
+  const at = (words: string) => order.findIndex((text) => text.includes(words));
+  assert.ok(at("first, with the report") < at("second, after it"), `sent in order: ${JSON.stringify(order)}`);
+});
+

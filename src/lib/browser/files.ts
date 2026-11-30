@@ -19,7 +19,30 @@ export const FILE_CHANNELS = {
   openExternal: "files:open-external",
   /** window → main, during a dragstart: hands the file to macOS to drop in Finder, Slack, Mail. */
   drag: "files:drag",
+  /** window → main: macOS's own menu for an image the viewer shows, at the pointer. */
+  imageMenu: "files:image-menu",
 } as const;
+
+/**
+ * Files that run when opened rather than show: an app, a script, an
+ * installer. "Open in Default App" never opens them, whoever attached them;
+ * the folder they are in opens instead.
+ */
+const PROGRAM = new Set([
+  "app", "command", "tool", "sh", "bash", "zsh", "fish", "csh", "ksh", "py", "pyw", "rb", "pl", "php", "js", "mjs", "cjs",
+  "jar", "pkg", "mpkg", "dmg", "scpt", "scptd", "applescript", "workflow", "terminal", "action", "prefpane", "kext",
+  "exe", "msi", "msix", "appx", "bat", "cmd", "com", "ps1", "psm1", "vbs", "vbe", "wsf", "wsh", "hta", "scr", "cpl", "lnk", "url", "reg",
+  "desktop", "appimage", "run", "deb", "rpm", "bin", "out", "elf",
+]);
+
+export function opensAsProgram(path: string): boolean {
+  return PROGRAM.has(extension(path.replace(/\/+$/, "")));
+}
+
+/** The image a right click landed on: its bytes as a `data:` URL, the name to save it under, where the pointer is. */
+export type ImageMenuRequest = { src: string; name: string; x: number; y: number };
+/** What the person picked from it, once done: nothing when the menu closed or the save was cancelled. */
+export type ImageMenuOutcome = "copied" | "saved" | null;
 
 /**
  * Where a file opens. `browser`: a page tab, Chromium's own viewer, with

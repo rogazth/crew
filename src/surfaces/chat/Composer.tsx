@@ -106,9 +106,9 @@ export function Composer({
     coordsAt: (at: number) => field.current?.coordsAt(at) ?? null,
   }));
   const { files: projectFiles, agents = NO_AGENTS, worktrees = NO_TREES, confirm, resolvePath } = useChatActions();
-  // A file still travelling has no path to send yet.
+  // A file still uploading is something to send: the message waits for it, and goes when it lands.
   const uploading = uploads.some((upload) => upload.error === undefined);
-  const canSend = ready && !uploading && (draft.trim().length > 0 || files.length > 0) && (!working || whileWorking !== undefined);
+  const canSend = ready && (draft.trim().length > 0 || files.length > 0 || uploading) && (!working || whileWorking !== undefined);
   const entries = useCommands(session.id)?.entries ?? NO_ENTRIES;
   // The daemon answers from its cache and reads again once that is stale: a menu opened late is current.
   const readCommands = useCallback(() => void refreshCommands(session.id), [session.id]);
@@ -127,7 +127,7 @@ export function Composer({
   // provider's to decide and nobody's to read: sending is sending. ⌘↵ waits for the turn, for whoever knows it.
   const sendAs = (wait: boolean) => onSend(working ? (wait ? "queue" : whileWorking) : undefined);
   // The one round button: Stop while a turn runs and there is nothing to send, Send as soon as there is.
-  const stopping = working && draft.trim().length === 0 && files.length === 0;
+  const stopping = working && draft.trim().length === 0 && files.length === 0 && !uploading;
   const current = fitChoice(choiceOf(session));
   const stepsEffort = !!onOptions && effortsOf(current.provider, current.model).length > 1;
   const hints = composerHints({ working, escBack, stepsEffort });

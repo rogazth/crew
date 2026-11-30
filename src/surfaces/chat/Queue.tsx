@@ -2,6 +2,8 @@ import { useContext } from "react";
 import { splitAgentNote } from "../../lib/agentMentions";
 import { Trash2Icon } from "lucide-react";
 import type { Block } from "../../lib/blocks";
+import { heldIdOf } from "../../hooks/useHeldSends";
+import type { Upload } from "../../hooks/useUploads";
 import { isSteering } from "../../lib/letters";
 import type { QueuedMessage } from "../../lib/queue";
 import { AttachmentStrip } from "./Attachments";
@@ -11,6 +13,8 @@ import { QueueContext } from "./context";
 export type QueueScope = {
   items: QueuedMessage[];
   onDispose: (id: string) => void;
+  /** Messages sent before their files finished uploading: what each still uploads, and how to drop one. */
+  held?: { uploads: ReadonlyMap<string, Upload[]>; onCancel: (id: string) => void };
 };
 
 /**
@@ -23,7 +27,10 @@ export function QueuedBubble({ block }: { block: Block }) {
   // The note naming the agents it mentions is for the agent; the bubble shows what you wrote.
   const body = splitAgentNote(block.text ?? "").body;
   const id = block.letterId;
+  const heldId = heldIdOf(block);
   const waits = queue?.items.some((message) => message.id === id && !message.steering);
+  const drop = heldId !== null ? () => queue?.held?.onCancel(heldId) : queue && id && waits ? () => queue.onDispose(id) : null;
+  const uploads = heldId !== null ? (queue?.held?.uploads.get(heldId) ?? []) : [];
   return (
     <div {...(isSteering(block) ? {} : { "data-queued-bubble": "" })} className="flex flex-col items-end gap-1.5 self-stretch">
       {/* Stretched to the row, as a sent bubble's is: shrunk to its content, the bubble's 78% would be of its own width and wrap short. */}
@@ -33,13 +40,13 @@ export function QueuedBubble({ block }: { block: Block }) {
             <p data-queued-text className="whitespace-pre-wrap">{body}</p>
           </div>
         ) : null}
-        {queue && id && waits && (
+        {drop && (
           <span className="ds-queued-actions">
             <button
               type="button"
               title="Delete"
               aria-label="Delete"
-              onClick={() => queue.onDispose(id)}
+              onClick={drop}
               className="grid size-6 place-items-center rounded-md text-text-muted hover:bg-selected hover:text-text"
             >
               <Trash2Icon className="size-3.5" />
@@ -47,9 +54,9 @@ export function QueuedBubble({ block }: { block: Block }) {
           </span>
         )}
       </div>
-      {block.files && block.files.length > 0 ? (
+      {(block.files && block.files.length > 0) || uploads.length > 0 ? (
         <div className="opacity-60">
-          <AttachmentStrip tiles files={block.files} />
+          <AttachmentStrip tiles files={block.files ?? []} uploads={uploads} />
         </div>
       ) : null}
     </div>

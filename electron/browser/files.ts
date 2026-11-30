@@ -1,10 +1,25 @@
 import { randomBytes } from "node:crypto";
 import { statSync, watch, type FSWatcher } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, ipcMain, net, protocol, shell, type CustomScheme, type Session, type WebContents } from "electron";
-import { FILE_CHANNELS, FILE_SCHEME } from "../../src/lib/browser/files";
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  ClipboardItem,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  protocol,
+  shell,
+  type CustomScheme,
+  type Session,
+  type WebContents,
+} from "electron";
+import { FILE_CHANNELS, FILE_SCHEME, opensAsProgram, type ImageMenuOutcome, type ImageMenuRequest } from "../../src/lib/browser/files";
 import { byteRange, servedPath, urlFor, within } from "./serve";
 
 /** A folder whose files live on another machine's `GET /fs`. */
@@ -237,13 +252,72 @@ export function registerFileIpc(): void {
   ipcMain.handle(FILE_CHANNELS.reveal, (_event, file: unknown) => {
     if (absolute(file)) shell.showItemInFolder(file);
   });
-  // Resolves to macOS's complaint, or "" once the file is open.
-  ipcMain.handle(FILE_CHANNELS.openExternal, (_event, file: unknown) =>
-    absolute(file) ? shell.openPath(file) : "Not a file",
-  );
+  // Resolves to macOS's complaint, or "" once the file is open. A program is never run from here, whoever
+  // attached it: its folder opens with it selected, and the window says why.
+  ipcMain.handle(FILE_CHANNELS.openExternal, (_event, file: unknown) => {
+    if (!absolute(file)) return "Not a file";
+    if (!opensAsProgram(file)) return shell.openPath(file);
+    shell.showItemInFolder(file);
+    return "Crew doesn't open apps or scripts. It's selected in its folder instead.";
+  });
+  ipcMain.handle(FILE_CHANNELS.imageMenu, (event, request: unknown) => {
+    const image = imageRequest(request);
+    return image ? popImageMenu(event.sender, image) : null;
+  });
   // A send, not a handle: the drag has to start while the mouse is still down.
   ipcMain.on(FILE_CHANNELS.drag, (event, file: unknown) => {
     if (!absolute(file)) return;
     void app.getFileIcon(file).then((icon) => event.sender.startDrag({ file, icon }));
+  });
+}
+
+/** What the window sent, if it is an image to act on: a `data:` image, a plain name to save it under, a point. */
+function imageRequest(value: unknown): ImageMenuRequest | null {
+  if (!value || typeof value !== "object") return null;
+  const { src, name, x, y } = value as Record<string, unknown>;
+  if (typeof src !== "string" || !/^data:image\/[\w.+-]+;base64,/.test(src)) return null;
+  if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const base = typeof name === "string" ? path.basename(name) : "";
+  return { src, name: base && base !== "." && base !== ".." ? base : "image.png", x, y };
+}
+
+/**
+ * macOS's own menu at the pointer, for an image the viewer shows. Copy puts
+ * the picture itself on the clipboard; Save asks where and writes its bytes.
+ * Resolves to what was done, once it is.
+ */
+function popImageMenu(contents: WebContents, image: ImageMenuRequest): Promise<ImageMenuOutcome> {
+  const window = BrowserWindow.fromWebContents(contents) ?? undefined;
+  const bytes = () => Buffer.from(image.src.slice(image.src.indexOf(",") + 1), "base64");
+  return new Promise((resolve) => {
+    let picked = false;
+    const copy = async () => {
+      picked = true;
+      // PNG and JPEG are read here, and go as a PNG; anything else is copied as the window draws it.
+      const native = nativeImage.createFromDataURL(image.src);
+      if (native.isEmpty()) contents.copyImageAt(Math.round(image.x), Math.round(image.y));
+      else await clipboard.write([new ClipboardItem({ "image/png": new Blob([new Uint8Array(native.toPNG())], { type: "image/png" }) })]);
+      resolve("copied");
+    };
+    const save = async () => {
+      picked = true;
+      const options = { defaultPath: path.join(app.getPath("downloads"), image.name) };
+      const { canceled, filePath } = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
+      if (canceled || !filePath) return resolve(null);
+      await writeFile(filePath, bytes()).then(
+        () => resolve("saved"),
+        () => resolve(null),
+      );
+    };
+    Menu.buildFromTemplate([
+      { label: "Copy Image", click: () => void copy().catch(() => resolve(null)) },
+      { label: "Save Image As…", click: () => void save() },
+    ]).popup({
+      ...(window ? { window } : {}),
+      x: Math.round(image.x),
+      y: Math.round(image.y),
+      // Closed with nothing picked: the click, when there is one, comes first.
+      callback: () => setTimeout(() => !picked && resolve(null), 150),
+    });
   });
 }
