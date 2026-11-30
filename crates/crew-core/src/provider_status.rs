@@ -247,10 +247,22 @@ pub(crate) fn run_in(path: &Path, args: &[&str], cwd: Option<&Path>, timeout: Du
     run_checked_in(path, args, cwd, timeout).map(|(_, text)| text).filter(|text| !text.trim().is_empty())
 }
 
+/// [`run`], with `env` set: a CLI asked about one of its accounts.
+pub(crate) fn run_env(path: &Path, args: &[&str], env: &[(&str, &Path)], timeout: Duration) -> Option<String> {
+    run_command(path, args, None, env, timeout).map(|(_, text)| text).filter(|text| !text.trim().is_empty())
+}
+
 /// [`run_in`], with whether the CLI exited 0: for a command whose success is
 /// only its exit code.
 pub(crate) fn run_checked_in(path: &Path, args: &[&str], cwd: Option<&Path>, timeout: Duration) -> Option<(bool, String)> {
+    run_command(path, args, cwd, &[], timeout)
+}
+
+fn run_command(path: &Path, args: &[&str], cwd: Option<&Path>, env: &[(&str, &Path)], timeout: Duration) -> Option<(bool, String)> {
     let mut command = Command::new(path);
+    for (key, value) in env {
+        command.env(key, value);
+    }
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }

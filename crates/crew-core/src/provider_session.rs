@@ -1170,6 +1170,7 @@ fn probe_claude_fast_mode(binary: &Path) -> Result<(Option<String>, Option<Strin
             r#"{"fastMode":true}"#,
         ],
         &home().unwrap_or_else(std::env::temp_dir),
+        None,
         "claude fast mode",
     )?;
     let outcome = initialize_for_fast_mode(&mut stdin, &lines);
@@ -1254,6 +1255,7 @@ fn list_claude_models() -> Result<Vec<ListedModel>, String> {
             "--strict-mcp-config",
         ],
         &home().unwrap_or_else(std::env::temp_dir),
+        None,
         "claude models",
     )?;
     let outcome = initialize_answer(&mut stdin, &lines, "claude models");
@@ -1314,9 +1316,14 @@ fn spawn_claude_control(
     binary: &Path,
     args: &[&str],
     cwd: &Path,
+    config: Option<&Path>,
     what: &str,
 ) -> Result<(std::process::Child, ChildStdin, mpsc::Receiver<String>), String> {
-    let mut child = Command::new(binary)
+    let mut command = Command::new(binary);
+    if let Some(config) = config {
+        command.env(crate::agent_accounts::CLAUDE_ENV, config);
+    }
+    let mut child = command
         .args(args)
         .env("PATH", shell_path::joined())
         .env("CLAUDE_CODE_ENTRYPOINT", crate::providers::claude::ENTRYPOINT)
@@ -1356,7 +1363,8 @@ pub struct ClaudeMenu {
 /// commands and `reload_skills` for which of them are skills, and killed once
 /// both have answered. A CLI too old to know `reload_skills` leaves the skills
 /// out and the commands stand.
-pub fn probe_claude_commands(binary: &Path, cwd: &Path) -> Result<ClaudeMenu, String> {
+/// `config` is the account's folder the folder's sessions run on; None for the default.
+pub fn probe_claude_commands(binary: &Path, cwd: &Path, config: Option<&Path>) -> Result<ClaudeMenu, String> {
     let (mut child, mut stdin, lines) = spawn_claude_control(
         binary,
         &[
@@ -1370,6 +1378,7 @@ pub fn probe_claude_commands(binary: &Path, cwd: &Path) -> Result<ClaudeMenu, St
             "--strict-mcp-config",
         ],
         cwd,
+        config,
         "claude commands",
     )?;
     let outcome = ask_claude_menu(&mut stdin, &lines);
@@ -1702,11 +1711,13 @@ fn parse_cursor_models(out: &str) -> Vec<ListedModel> {
 #[derive(Clone, Debug, Default)]
 pub struct ClaudeDirs {
     pub home: Option<PathBuf>,
+    /// Claude's own config folder, where a session with none of its own keeps its conversation.
+    pub claude: Option<PathBuf>,
 }
 
 impl ClaudeDirs {
     pub fn from_env() -> Self {
-        Self { home: home() }
+        Self { home: home(), claude: crate::agent_accounts::default_claude_dir() }
     }
 }
 
@@ -1730,11 +1741,21 @@ pub fn title(provider: &str, id: &str) -> Option<String> {
 /// Whether anything was said in the session `crew_id` of `provider`, run in
 /// `cwd`, as its provider kept it. A provider Crew cannot read counts as having spoken, so
 /// its sessions are never taken for empty.
-pub fn has_conversation(home: Option<&Path>, provider: &str, crew_id: &str, bound: Option<&str>, cwd: &str) -> bool {
+/// `claude` is the config folder its Claude conversation is in.
+pub fn has_conversation(
+    home: Option<&Path>,
+    claude: Option<&Path>,
+    provider: &str,
+    crew_id: &str,
+    bound: Option<&str>,
+    cwd: &str,
+) -> bool {
+    if provider == "claude" {
+        // Crew's id until a `/clear` moves Claude on.
+        return claude.is_none_or(|dir| claude_has_turn(&claude_transcript(dir, cwd, bound.unwrap_or(crew_id))));
+    }
     let Some(home) = home else { return true };
     match provider {
-        // Crew's id until a `/clear` moves Claude on.
-        "claude" => claude_has_turn(&claude_transcript(home, cwd, bound.unwrap_or(crew_id))),
         "cursor" => bound.is_some_and(|id| cursor_has_conversation(&home.join(".cursor/chats"), id)),
         "codex" | "opencode" => bound.is_some(),
         "grok" => grok_root(Some(home), std::env::var("GROK_HOME").ok().as_deref())
@@ -1743,8 +1764,9 @@ pub fn has_conversation(home: Option<&Path>, provider: &str, crew_id: &str, boun
     }
 }
 
-pub(crate) fn claude_transcript(home: &Path, cwd: &str, id: &str) -> PathBuf {
-    home.join(".claude/projects").join(crate::claude_title::project_slug(cwd)).join(format!("{id}.jsonl"))
+/// Where Claude files conversation `id`, run in `cwd`, under config folder `dir` (`~/.claude`).
+pub(crate) fn claude_transcript(dir: &Path, cwd: &str, id: &str) -> PathBuf {
+    dir.join("projects").join(crate::claude_title::project_slug(cwd)).join(format!("{id}.jsonl"))
 }
 
 /// Claude writes titles and remote-control records before the first prompt, so
@@ -2313,7 +2335,7 @@ time.sleep(600)
         let reload = r#"json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": second["request_id"], "response": {"skills": [{"name": "prototype"}]}}})"#;
         let path = fake_menu_claude(&dir, reload);
 
-        let menu = probe_claude_commands(&path, &work).expect("menu");
+        let menu = probe_claude_commands(&path, &work, None).expect("menu");
         let names: Vec<_> = menu.commands.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, ["prototype", "compact"]);
         assert_eq!(menu.commands[1].argument_hint.as_deref(), Some("<hint>"));
@@ -2335,7 +2357,7 @@ time.sleep(600)
         let dir = temp_dir("claude-commands-old");
         let reload = r#"json.dumps({"type": "control_response", "response": {"subtype": "error", "request_id": second["request_id"], "error": "Unsupported"}})"#;
         let path = fake_menu_claude(&dir, reload);
-        let menu = probe_claude_commands(&path, &dir).expect("menu");
+        let menu = probe_claude_commands(&path, &dir, None).expect("menu");
         assert_eq!(menu.commands.len(), 2);
         assert!(menu.skills.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -2347,7 +2369,7 @@ time.sleep(600)
     #[ignore = "starts the installed claude"]
     fn the_installed_claude_lists_its_commands_and_skills() {
         let binary = shell_path::resolve("claude").expect("claude on the PATH");
-        let menu = probe_claude_commands(&binary, &std::env::current_dir().unwrap()).expect("menu");
+        let menu = probe_claude_commands(&binary, &std::env::current_dir().unwrap(), None).expect("menu");
         let names: Vec<_> = menu.commands.iter().map(|entry| entry.name.as_str()).collect();
         assert!(names.contains(&"compact") && names.contains(&"context"), "{names:?}");
         assert!(!names.contains(&"login"), "{names:?}");
@@ -2358,7 +2380,7 @@ time.sleep(600)
     #[test]
     fn the_claude_probe_reports_a_binary_that_is_not_there() {
         let dir = temp_dir("claude-commands-missing");
-        let error = probe_claude_commands(&dir.join("absent"), &dir).expect_err("no binary");
+        let error = probe_claude_commands(&dir.join("absent"), &dir, None).expect_err("no binary");
         assert!(error.starts_with("claude commands:"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2444,7 +2466,7 @@ time.sleep(600)
     #[test]
     fn a_claude_transcript_of_records_alone_is_no_conversation() {
         let root = temp_dir("claude-turn");
-        let transcript = claude_transcript(&root, "/Users/me/my.app", "s");
+        let transcript = claude_transcript(&root.join(".claude"), "/Users/me/my.app", "s");
         assert!(transcript.ends_with(".claude/projects/-Users-me-my-app/s.jsonl"));
         assert!(!claude_has_turn(&transcript));
         std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
@@ -2466,7 +2488,7 @@ time.sleep(600)
     fn a_claude_transcript_sits_where_the_title_is_read() {
         let root = temp_dir("claude-slug");
         let cwd = "/Users/me/a😀b";
-        let transcript = claude_transcript(&root, cwd, "s");
+        let transcript = claude_transcript(&root.join(".claude"), cwd, "s");
         assert!(transcript.ends_with(".claude/projects/-Users-me-a--b/s.jsonl"), "{}", transcript.display());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2498,10 +2520,10 @@ time.sleep(600)
         };
         write("crew-1", "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n");
         write("cleared", r#"{"type":"ai-title","aiTitle":"x"}"#);
-        let spoke = |bound: Option<&str>| has_conversation(Some(&home), "claude", "crew-1", bound, cwd);
+        let spoke = |bound: Option<&str>| has_conversation(Some(&home), Some(&home), "claude", "crew-1", bound, cwd);
         assert!(spoke(None), "Crew's own id is the conversation until it is bound to another");
         assert!(!spoke(Some("cleared")), "the conversation it is in is the one that counts");
-        assert!(has_conversation(None, "claude", "crew-1", Some("cleared"), cwd), "unreadable is spoken");
+        assert!(has_conversation(None, None, "claude", "crew-1", Some("cleared"), cwd), "unreadable is spoken");
         let _ = std::fs::remove_dir_all(&home);
     }
 

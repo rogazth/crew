@@ -134,7 +134,7 @@ impl TurnHost {
     }
 
     fn sync_title(&self, session_id: &str) -> Result<Option<String>, String> {
-        session::sync_title_in(&self.store, session_id.to_string(), self.claude_home_dir().as_deref())
+        session::sync_title_in(&self.store, session_id.to_string(), self.claude_default_dir().as_deref())
     }
 
     /// Adopts the name the provider answered with, and tells every window.
@@ -283,9 +283,11 @@ impl TurnHost {
                 if matches!(self.lock().get(&session.id), Some(Live::Claude(live)) if live.initialized) {
                     return true;
                 }
-                let (Ok(cwd), Some(home)) = (session::cwd(&self.store, session), self.claude_home_dir()) else { return false };
+                let (Ok(cwd), Some(dir)) = (session::cwd(&self.store, session), self.claude_dir_of(&session.id)) else {
+                    return false;
+                };
                 let id = session.provider_session_id.as_deref().unwrap_or(&session.id);
-                crate::provider_session::claude_transcript(&home, &cwd, id).is_file()
+                crate::provider_session::claude_transcript(&dir, &cwd, id).is_file()
             }
             "codex" => session.provider_session_id.is_some(),
             _ => false,
@@ -305,6 +307,7 @@ impl TurnHost {
                 titles::name_claude(
                     std::path::Path::new(&self.resolve_bin("claude")?),
                     std::path::Path::new(&cwd),
+                    crate::agent_accounts::session_claude_dir(&self.store, &session.id).as_deref(),
                     &id,
                     description,
                 )

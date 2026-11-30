@@ -640,11 +640,11 @@ pub fn rename(store: &Store, id: String, name: String) -> Result<(), String> {
 /// first title, a `/rename`, a fresh one after `/clear`. A name typed in Crew
 /// stands until the provider comes up with another. Returns the adopted name.
 pub fn sync_title(store: &Store, id: String) -> Result<Option<String>, String> {
-    sync_title_in(store, id, ClaudeDirs::from_env().home.as_deref())
+    sync_title_in(store, id, ClaudeDirs::from_env().claude.as_deref())
 }
 
-/// [`sync_title`] with Claude's transcripts under `claude_home`.
-pub fn sync_title_in(store: &Store, id: String, claude_home: Option<&Path>) -> Result<Option<String>, String> {
+/// [`sync_title`] with Claude's own config folder at `claude_default`.
+pub fn sync_title_in(store: &Store, id: String, claude_default: Option<&Path>) -> Result<Option<String>, String> {
     let row = get(store, id)?.ok_or("Session not found")?;
     if row.kind != "terminal" {
         return Ok(None);
@@ -652,7 +652,8 @@ pub fn sync_title_in(store: &Store, id: String, claude_home: Option<&Path>) -> R
     let Ok(cwd) = cwd(store, &row) else {
         return Ok(None);
     };
-    match provider_title(&row, &cwd, claude_home) {
+    let claude = crate::agent_accounts::session_claude_dir(store, &row.id).or_else(|| claude_default.map(Path::to_path_buf));
+    match provider_title(&row, &cwd, claude.as_deref()) {
         Some(title) => adopt_title(store, &row, title),
         None => Ok(None),
     }
@@ -666,11 +667,12 @@ pub fn adopt_answered_title(store: &Store, id: String, title: String) -> Result<
     adopt_title(store, &row, title)
 }
 
-fn provider_title(row: &Session, cwd: &str, claude_home: Option<&Path>) -> Option<String> {
+/// `claude` is the config folder its Claude conversation is in.
+fn provider_title(row: &Session, cwd: &str, claude: Option<&Path>) -> Option<String> {
     let bound = row.provider_session_id.as_deref();
     match row.provider.as_str() {
         "claude" => {
-            let transcript = provider_session::claude_transcript(claude_home?, cwd, bound.unwrap_or(&row.id));
+            let transcript = provider_session::claude_transcript(claude?, cwd, bound.unwrap_or(&row.id));
             claude_title::read(&transcript.to_string_lossy())
         }
         other => provider_session::title(other, bound?),
@@ -823,7 +825,8 @@ fn is_disposable_in(store: &Store, id: String, dirs: &ClaudeDirs) -> Result<bool
     let Ok(cwd) = cwd(store, &session) else {
         return Ok(false);
     };
-    Ok(disposable(&session, &cwd, dirs.home.as_deref())
+    let claude = crate::agent_accounts::session_claude_dir(store, &session.id).or_else(|| dirs.claude.clone());
+    Ok(disposable(&session, &cwd, dirs.home.as_deref(), claude.as_deref())
         && !has_transcript(store, &session.id)?
         && !awaits_cursor_note(store, &session.id)?)
 }
@@ -881,7 +884,12 @@ fn sweep_disposable_in(store: &Store, dirs: &ClaudeDirs) -> Result<usize, String
     let mut swept = 0;
     for (session, cwd) in terminals {
         if !open.contains(&session.id)
-            && disposable(&session, &cwd, dirs.home.as_deref())
+            && disposable(
+                &session,
+                &cwd,
+                dirs.home.as_deref(),
+                crate::agent_accounts::session_claude_dir(store, &session.id).or_else(|| dirs.claude.clone()).as_deref(),
+            )
             && !has_transcript(store, &session.id)?
             && !awaits_cursor_note(store, &session.id)?
         {
@@ -1005,12 +1013,13 @@ pub fn stale(store: &Store, before: i64) -> Result<Vec<String>, String> {
 
 /// What was said counts wherever it was kept: where the session works now, and
 /// the worktree it worked in before that folder went away.
-fn disposable(session: &Session, cwd: &str, home: Option<&Path>) -> bool {
+fn disposable(session: &Session, cwd: &str, home: Option<&Path>, claude: Option<&Path>) -> bool {
     session.kind == "terminal"
         && is_placeholder_name(&session.name, &session.provider)
         && folders(session, cwd).into_iter().all(|folder| {
             !provider_session::has_conversation(
                 home,
+                claude,
                 &session.provider,
                 &session.id,
                 session.provider_session_id.as_deref(),

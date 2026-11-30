@@ -11,6 +11,72 @@ export type AccountState = "pending" | "connected" | "expired" | "needs-scope" |
  */
 export type AccountWorkspaces = { accountId: string, workspaces: Array<string> | null, };
 
+/**
+ * An account an agent CLI signs in to on one machine: the CLI's own, or one
+ * Crew added with a config folder of its own (`CLAUDE_CONFIG_DIR`). A
+ * workspace runs on one of them; on the default unless it picked another.
+ */
+export type AgentAccount = { 
+/**
+ * `own` for the CLI's own; a uuid for one Crew added.
+ */
+id: string, provider: string, name: string, 
+/**
+ * The config folder on the machine: `~/.claude` for the CLI's own.
+ */
+dir: string, 
+/**
+ * The CLI's own account, in its own config folder.
+ */
+own: boolean, 
+/**
+ * Workspaces that picked no account run on it.
+ */
+default: boolean, 
+/**
+ * The workspaces that run on it.
+ */
+workspaces: Array<string>, 
+/**
+ * Who it is signed in as; absent when the CLI did not answer.
+ */
+status?: ProviderAccount, };
+
+/**
+ * `provider_account_create`: signs a new account in, in a config folder of its
+ * own, and answers the sign-in's flow. It is added, called "Claude Code N", once
+ * that sign-in succeeds; given up or failed, nothing of it is left.
+ */
+export type AgentAccountCreate = { provider: string, };
+
+/**
+ * `provider_account_default`: the account workspaces that picked none run on.
+ */
+export type AgentAccountDefault = { provider: string, id: string, };
+
+/**
+ * `provider_account_remove` and `provider_account_logout`.
+ */
+export type AgentAccountRef = { id: string, };
+
+/**
+ * `provider_account_rename`.
+ */
+export type AgentAccountRename = { 
+/**
+ * Whose own account `own` is.
+ */
+provider: string, id: string, name: string, };
+
+/**
+ * `provider_accounts`: a provider's accounts on the machine, the CLI's own first.
+ */
+export type AgentAccountsRequest = { provider: string, 
+/**
+ * Ask each CLI again instead of answering from the last half minute.
+ */
+refresh: boolean, };
+
 export type AgentBinary = { path: string, };
 
 /**
@@ -1202,6 +1268,11 @@ provider: string, action: ProviderJobAction, method?: ProviderJobMethod, };
 export type ProviderLoginCancel = { loginId: string, };
 
 /**
+ * `provider_login_code`: the code the sign-in page showed, for a flow that `takes_code`.
+ */
+export type ProviderLoginCode = { loginId: string, code: string, };
+
+/**
  * What to type in a terminal tab on the machine to sign in or out by hand.
  */
 export type ProviderLoginCommand = { provider: string, 
@@ -1217,20 +1288,36 @@ logout: string, };
 /**
  * The `provider-login` event: how a device-code sign-in ended.
  */
-export type ProviderLoginEvent = { provider: string, loginId: string, phase: ProviderLoginPhase, error?: string, };
+export type ProviderLoginEvent = { provider: string, loginId: string, account?: string, phase: ProviderLoginPhase, error?: string, };
 
 /**
  * A device-code sign-in the daemon is waiting on: show `user_code`, open
  * `verification_url`; the `provider-login` event says how it ended.
  */
-export type ProviderLoginFlow = { provider: string, loginId: string, userCode: string, verificationUrl: string, };
+export type ProviderLoginFlow = { provider: string, loginId: string, 
+/**
+ * Codex's device code; empty for Claude, whose page gives a code to paste back instead.
+ */
+userCode: string, verificationUrl: string, 
+/**
+ * The account it signs in to; absent for the default.
+ */
+account?: string, 
+/**
+ * It takes a code pasted back from the page (`provider_login_code`).
+ */
+takesCode: boolean, };
 
 export type ProviderLoginPhase = "pending" | "done" | "failed" | "cancelled";
 
 /**
  * `provider_login` / `provider_login_start` / `provider_login_cancel`.
  */
-export type ProviderRef = { provider: string, };
+export type ProviderRef = { provider: string, 
+/**
+ * `provider_login`: the account to sign in to; the default without one.
+ */
+account?: string, };
 
 /**
  * One server in one provider's config on this machine.
@@ -2122,6 +2209,12 @@ export type Workspace = { id: string, name: string, path: string, createdAt: num
  * Home: the window's own workspace, not a project the user opened.
  */
 home: boolean, };
+
+/**
+ * `workspace_account_set`: the account a workspace's sessions run on (`own`
+ * for the CLI's own); with none, it follows the default.
+ */
+export type WorkspaceAccountSet = { workspaceId: string, provider: string, accountId?: string, };
 
 /**
  * A workspace's icon as the user chose it, and what it shows.

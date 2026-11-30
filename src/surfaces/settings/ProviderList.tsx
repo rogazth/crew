@@ -9,18 +9,16 @@ import {
   ArrowDownToLineIcon,
   CircleAlertIcon,
   EllipsisIcon,
-  FolderSearchIcon,
   LoaderCircleIcon,
   LogOutIcon,
   PlusIcon,
   RefreshCwIcon,
-  SquareTerminalIcon,
   Trash2Icon,
   TriangleAlertIcon,
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { EnvGlyph } from "../../chrome/EnvBits";
 import { Button, FilterChip, IconButton, PANEL, ROW } from "../../chrome/kit";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
@@ -28,16 +26,22 @@ import { useEnvLinks } from "../../hooks/useEnvLinks";
 import { useProviderJobs } from "../../hooks/useProviderJobs";
 import { refreshProvider, useProviderStatus } from "../../hooks/useProviderStatus";
 import { LOCAL, reconnect, type EnvLink } from "../../lib/client/registry";
-import { filesHost, openUrl, remotesHost } from "../../lib/host";
+import { openUrl, remotesHost } from "../../lib/host";
 import type { ProviderJob, ProviderJobMethod, ProviderStatus } from "../../lib/protocol";
 import { PROVIDERS, providerOf, type ProviderId } from "../../lib/providers";
 import { errorText } from "../../lib/remotes";
+import type { Workspace } from "../../lib/types";
+import { identityOf, OWN_ACCOUNT, startLogin, useAgentAccounts, useLogin } from "../../lib/agentAccounts";
+import type { AgentAccount } from "../../lib/protocol";
+import { AccountCards, AddAccount, DefaultTag, LoginDialogs, useAccountActions } from "./AgentAccounts";
 import { PROVIDER_META } from "./providerMeta";
 import { setProvidersEnv, useProvidersEnv } from "./route";
 import { RowAction } from "./integrations/bits";
 import { Callout, ConfirmDialog, CopyButton, Heading, Notice, toast, type ConfirmAsk } from "./ui";
 
 type Props = {
+  /** Every workspace, to name the ones each Claude account runs. */
+  workspaces: Workspace[];
   onOpenTerminal: (envId: string, input?: string) => Promise<void>;
   /** A job on any machine ended: the preferred-agent list asks again which CLIs are there. */
   onSettled: () => void;
@@ -67,6 +71,7 @@ const DOTS: Partial<Record<Status, { ink: string; label: string }>> = {
 type Ctx = {
   link: EnvLink;
   live: boolean;
+  workspaces: Workspace[];
   jobs: ReturnType<typeof useProviderJobs>;
   /** CLIs whose job ended and whose new state the machine has not answered with yet. */
   settling: ReadonlySet<string>;
@@ -94,15 +99,15 @@ function statusOf(p: ProviderStatus, job: ProviderJob | undefined, settling: boo
   return "ok";
 }
 
-export function ProviderList({ onOpenTerminal, onSettled }: Props) {
+export function ProviderList({ workspaces, onOpenTerminal, onSettled }: Props) {
   const links = useEnvLinks();
   const viewing = useProvidersEnv();
   const link = links.find((l) => l.id === viewing) ?? links[0];
   if (!link) return null;
-  return <Machine key={link.id} link={link} links={links} onOpenTerminal={onOpenTerminal} onSettled={onSettled} />;
+  return <Machine key={link.id} link={link} links={links} workspaces={workspaces} onOpenTerminal={onOpenTerminal} onSettled={onSettled} />;
 }
 
-function Machine({ link, links, onOpenTerminal, onSettled }: Props & { link: EnvLink; links: EnvLink[] }) {
+function Machine({ link, links, workspaces, onOpenTerminal, onSettled }: Props & { link: EnvLink; links: EnvLink[] }) {
   const status = useProviderStatus(link.id);
   const [ask, setAsk] = useState<ConfirmAsk | null>(null);
   const [settling, setSettling] = useState<ReadonlySet<string>>(new Set());
@@ -144,6 +149,7 @@ function Machine({ link, links, onOpenTerminal, onSettled }: Props & { link: Env
   const ctx: Ctx = {
     link,
     live,
+    workspaces,
     jobs,
     settling,
     ask: setAsk,
@@ -211,15 +217,26 @@ function Machine({ link, links, onOpenTerminal, onSettled }: Props & { link: Env
         ) : (
           <div className="flex flex-col gap-2">
             {shown.map((r) => (
-              <ProviderCard key={r.id} id={r.id} p={r.status} ctx={ctx} />
+              <Fragment key={r.id}>
+                <ProviderCard id={r.id} p={r.status} ctx={ctx} />
+                {/* Claude's other accounts follow its own, the default. */}
+                {r.id === "claude" && r.status.installed && (
+                  <AccountCards link={link} live={live} workspaces={workspaces} ask={setAsk} />
+                )}
+              </Fragment>
             ))}
+            <AddAccount link={link} live={live} installed={shown.filter((r) => r.status.installed).map((r) => r.id)} />
           </div>
         )}
       </div>
       <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
+      <LoginDialogs link={link} />
     </section>
   );
 }
+
+/** Stands in for the CLI's own account until the machine lists it. */
+const NO_ACCOUNT: AgentAccount = { id: OWN_ACCOUNT, provider: "claude", name: "", dir: "", own: true, default: true, workspaces: [] };
 
 const RUNNING = {
   install: "Installing",
@@ -312,6 +329,12 @@ function ProviderCard({ id, p, ctx }: { id: ProviderId; p: ProviderStatus; ctx: 
   const account = p.installed && p.account?.signedIn ? p.account : null;
   const version = p.installed ? p.version : undefined;
   const note = running ? undefined : p.note;
+  // With other accounts beside it, the CLI's own says its name, whether it is the
+  // default, and its menu offers what each account's does.
+  const { accounts } = useAgentAccounts(id === "claude" && p.installed ? ctx.link.id : null);
+  const own = accounts && accounts.length > 1 ? accounts.find((account) => account.own) : undefined;
+  const ownActions = useAccountActions(own ?? NO_ACCOUNT, { link: ctx.link, live: ctx.live, workspaces: ctx.workspaces, ask: ctx.ask });
+  const signingIn = useLogin(ctx.link.id, OWN_ACCOUNT) !== null && id === "claude";
   return (
     // A filled card on the page, its facts straight on it: no shadow, no second ground inside.
     <article data-setting={`provider-${id}`} className="flex flex-col gap-2.5 rounded-xl bg-card p-3">
@@ -330,6 +353,7 @@ function ProviderCard({ id, p, ctx }: { id: ProviderId; p: ProviderStatus; ctx: 
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-w-0 items-baseline gap-1">
             <h3 className="truncate leading-5 font-medium">{meta.name}</h3>
+            {own?.default && <DefaultTag />}
             {version && (
               <span className="shrink-0 text-[12px] text-text-muted tabular-nums">
                 - Version{" "}
@@ -344,7 +368,11 @@ function ProviderCard({ id, p, ctx }: { id: ProviderId; p: ProviderStatus; ctx: 
             )}
           </div>
           <p className="truncate text-[12px] text-text-muted">
-            {account ? `${account.email ?? "Signed in"}${account.plan ? ` (${account.plan})` : ""}` : meta.vendor}
+            {own
+              ? `${own.name}: ${identityOf(own)}`
+              : account
+                ? `${account.email ?? "Signed in"}${account.plan ? ` (${account.plan})` : ""}`
+                : meta.vendor}
           </p>
         </div>
         {(running || settling) && (
@@ -353,10 +381,11 @@ function ProviderCard({ id, p, ctx }: { id: ProviderId; p: ProviderStatus; ctx: 
             {running ? RUNNING[job.action] : "Checking"}
           </span>
         )}
-        {ctx.live && !running && !settling && !failed && !codexFlow && <HeaderAction id={id} status={status} ctx={ctx} />}
-        {p.installed && <MoreMenu id={id} p={p} ctx={ctx} busy={running || settling} />}
+        {ctx.live && !running && !settling && !failed && !codexFlow && !signingIn && <HeaderAction id={id} status={status} ctx={ctx} />}
+        {p.installed && <MoreMenu id={id} p={p} ctx={ctx} busy={running || settling} account={own && ownActions.items} />}
       </header>
       {codexFlow && <DeviceCode flow={codexFlow} ctx={ctx} />}
+      {own && ownActions.dialogs}
       {failed && <FailurePanel id={id} job={failed} p={p} ctx={ctx} />}
       {note && (
         <Notice icon={TriangleAlertIcon} ink="text-warning" title="Can't run">
@@ -385,9 +414,16 @@ function HeaderAction({ id, status, ctx }: { id: ProviderId; status: Status; ctx
   return null;
 }
 
-/** Codex signs in here, with a device code; the others in a terminal on the machine, where their own login runs. */
+/**
+ * Codex and Claude sign in here: Codex with a device code, Claude with its own
+ * login run by the machine. The others in a terminal there, where their login runs.
+ */
 function signIn(id: ProviderId, ctx: Ctx) {
   const { jobs, link } = ctx;
+  if (id === "claude") {
+    void startLogin(link.id, OWN_ACCOUNT).catch(fail);
+    return;
+  }
   if (id === "codex") {
     void jobs
       .startLogin()
@@ -513,10 +549,9 @@ function FailurePanel({ id, job, p, ctx }: { id: ProviderId; job: ProviderJob; p
   );
 }
 
-function MoreMenu({ id, p, ctx, busy }: { id: ProviderId; p: ProviderStatus; ctx: Ctx; busy: boolean }) {
+/** `account`: the CLI's own account's items, when it has others beside it; they take Sign out's place. */
+function MoreMenu({ id, p, ctx, busy, account }: { id: ProviderId; p: ProviderStatus; ctx: Ctx; busy: boolean; account?: ReactNode }) {
   const { link, live, jobs } = ctx;
-  const local = link.id === LOCAL;
-  const reveal = filesHost()?.reveal;
   const off = !live || busy;
   const name = PROVIDER_META[id].name;
   const uninstall = () =>
@@ -532,16 +567,6 @@ function MoreMenu({ id, p, ctx, busy }: { id: ProviderId; p: ProviderStatus; ctx
       <Menu.Portal>
         <Menu.Positioner side="bottom" align="end" sideOffset={4} className="z-50">
           <Menu.Popup className={PANEL}>
-            {local && reveal && p.path && (
-              <Menu.Item className={ROW} onClick={() => void reveal(p.path!).catch(fail)}>
-                <FolderSearchIcon className="size-4 text-icon" />
-                Reveal in Finder
-              </Menu.Item>
-            )}
-            <Menu.Item className={`${ROW} data-disabled:opacity-40`} disabled={!live} onClick={() => void ctx.onOpenTerminal(link.id).catch(fail)}>
-              <SquareTerminalIcon className="size-4 text-icon" />
-              Open terminal
-            </Menu.Item>
             <Menu.Item
               className={`${ROW} data-disabled:opacity-40`}
               disabled={off}
@@ -550,7 +575,8 @@ function MoreMenu({ id, p, ctx, busy }: { id: ProviderId; p: ProviderStatus; ctx
               <RefreshCwIcon className="size-4 text-icon" />
               Reinstall
             </Menu.Item>
-            {p.account?.signedIn === true && (
+            {account}
+            {!account && p.account?.signedIn === true && (
               <Menu.Item className={`${ROW} data-disabled:opacity-40`} disabled={off} onClick={() => signOut(id, ctx)}>
                 <LogOutIcon className="size-4 text-icon" />
                 Sign out

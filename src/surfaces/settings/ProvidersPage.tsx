@@ -10,6 +10,7 @@ import { ModelPicker } from "../../chrome/ModelPicker";
 import { useDefaultAgent } from "../../hooks/useDefaultAgent";
 import * as api from "../../lib/api";
 import { sessionAccess } from "../../lib/permissions";
+import type { Workspace } from "../../lib/types";
 import { setSetting } from "../../lib/settingsEngine/store";
 import {
   ACCESSES,
@@ -25,14 +26,20 @@ import {
 } from "../../lib/providers";
 import { ConfirmDialog, Heading, Row, SettingsPage, toast, type ConfirmAsk } from "./ui";
 
-export function ProvidersPage({ onOpenTerminal }: { onOpenTerminal: (envId: string, input?: string) => Promise<void> }) {
+export function ProvidersPage({
+  workspaces,
+  onOpenTerminal,
+}: {
+  workspaces: Workspace[];
+  onOpenTerminal: (envId: string, input?: string) => Promise<void>;
+}) {
   // A job that ended on any machine: the list of CLIs on this Mac may have changed.
   const [settled, setSettled] = useState(0);
   return (
     <SettingsPage title="Providers">
       <Permissions />
       <DefaultAgent refresh={settled} />
-      <ProviderList onOpenTerminal={onOpenTerminal} onSettled={() => setSettled((n) => n + 1)} />
+      <ProviderList workspaces={workspaces} onOpenTerminal={onOpenTerminal} onSettled={() => setSettled((n) => n + 1)} />
     </SettingsPage>
   );
 }

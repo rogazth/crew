@@ -28,8 +28,13 @@ const EXIT_WAIT: Duration = Duration::from_secs(10);
 /// (see [`crate::child_stop`]): its stdin closes and it exits by itself.
 /// None when the CLI fails, is signed out of claude.ai, or says no rate limits
 /// are available.
-pub fn probe(bin: &str) -> Option<(Vec<UsageWindow>, Option<String>)> {
-    let mut child = Command::new(bin)
+/// `config` is the account's folder; None for the default.
+pub fn probe(bin: &str, config: Option<&Path>) -> Option<(Vec<UsageWindow>, Option<String>)> {
+    let mut command = Command::new(bin);
+    if let Some(config) = config {
+        command.env(crate::agent_accounts::CLAUDE_ENV, config);
+    }
+    let mut child = command
         .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
         .args(["--no-session-persistence", "--strict-mcp-config"])
         .env("PATH", crate::shell_path::joined())
@@ -164,17 +169,17 @@ pub fn parse_auth_status(text: &str) -> Option<(String, Option<String>)> {
     Some((account, plan))
 }
 
-/// Where Claude Code keeps its transcripts.
-fn projects() -> Option<PathBuf> {
-    let root = match std::env::var("CLAUDE_CONFIG_DIR") {
-        Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var_os("HOME")?).join(".claude"),
-    };
-    Some(root.join("projects"))
-}
-
-pub fn tokens(since: &Since) -> Option<Tally> {
-    Some(read_tokens(&projects()?, since))
+/// What every account spent: `dirs` are their config folders, the default's among them.
+pub fn tokens(dirs: &[PathBuf], since: &Since) -> Option<Tally> {
+    if dirs.is_empty() {
+        return None;
+    }
+    let mut tally = Tally::default();
+    let mut seen = HashSet::new();
+    for dir in dirs {
+        read_tokens_into(&dir.join("projects"), since, &mut tally, &mut seen);
+    }
+    Some(tally)
 }
 
 #[derive(Deserialize)]
@@ -200,11 +205,21 @@ struct LogUsage {
     cache_read_input_tokens: Option<u64>,
 }
 
-/// One reply takes a log line per block, each repeating the whole reply's
-/// usage, and a resumed session copies its history: a reply counts once.
+#[cfg(test)]
 fn read_tokens(projects: &Path, since: &Since) -> Tally {
     let mut tally = Tally::default();
-    let mut seen = HashSet::new();
+    read_tokens_into(projects, since, &mut tally, &mut HashSet::new());
+    tally
+}
+
+/// One reply takes a log line per block, each repeating the whole reply's
+/// usage, and a resumed session copies its history: a reply counts once.
+fn read_tokens_into(
+    projects: &Path,
+    since: &Since,
+    tally: &mut Tally,
+    seen: &mut HashSet<(Option<String>, Option<String>)>,
+) {
     for path in jsonl_files(projects, since.from_ms) {
         lines_with(&path, "\"usage\"", |line| {
             let Ok(LogLine { timestamp: Some(at), request_id, message: Some(message) }) = serde_json::from_str(line) else {
@@ -228,7 +243,6 @@ fn read_tokens(projects: &Path, since: &Since) -> Tally {
             tally.add(since, local_day_of(at), &model, spent);
         });
     }
-    tally
 }
 
 #[cfg(test)]

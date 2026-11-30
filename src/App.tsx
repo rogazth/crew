@@ -702,6 +702,7 @@ export function App() {
       <div data-side-slot hidden={!isWorkspace} className="ds-side-col" style={{ width: 0 }} />
       </SlideShell>
 
+
       {envs.picker && (
         <MachinePalette
           start={envs.picker.start}

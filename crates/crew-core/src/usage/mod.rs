@@ -12,7 +12,9 @@ pub(crate) mod grok;
 mod opencode;
 mod tokens;
 
+use std::collections::HashMap;
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -67,7 +69,9 @@ const CLAUDE_ASK_GAP: Duration = Duration::from_secs(30);
 type Listener = Arc<dyn Fn(&UsageSnapshot) + Send + Sync>;
 
 /// Who is signed in to Claude, as `claude auth status` said and when.
-type Signed = Option<(Instant, Option<(String, Option<String>)>)>;
+/// Who each Claude account is signed in as, and when that was asked: by config
+/// folder, None for the default.
+type Signed = HashMap<Option<PathBuf>, (Instant, Option<(String, Option<String>)>)>;
 
 #[derive(Clone)]
 pub struct UsageHost {
@@ -83,7 +87,7 @@ impl UsageHost {
         Self {
             store,
             listener: Arc::new(Mutex::new(None)),
-            claude_account: Arc::new(Mutex::new(None)),
+            claude_account: Arc::new(Mutex::new(HashMap::new())),
             claude_asked: Arc::new(Mutex::new((None, false))),
         }
     }
@@ -307,21 +311,21 @@ impl UsageHost {
         );
     }
 
-    /// Who is signed in; the caller holds [`crate::child_stop::claude_turn`].
-    fn claude_signed_in(&self) -> Option<(String, Option<String>)> {
-        let mut held = self.claude_account.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, who)) = held.as_ref() {
+    /// Who the account in config folder `dir` (the default's with none) is
+    /// signed in as; the caller holds [`crate::child_stop::claude_turn`].
+    fn claude_signed_in(&self, dir: Option<&Path>) -> Option<(String, Option<String>)> {
+        let key = dir.map(Path::to_path_buf);
+        if let Some((at, who)) = self.claude_account.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             if at.elapsed() < AUTH_TTL {
                 return who.clone();
             }
         }
-        drop(held);
+        let env: Vec<(&str, &Path)> = dir.map(|dir| (crate::agent_accounts::CLAUDE_ENV, dir)).into_iter().collect();
         let who = AgentHost::resolve("claude")
             .ok()
-            .and_then(|bin| run(&bin.path, &["auth", "status"], Duration::from_secs(15)))
+            .and_then(|bin| run_env(&bin.path, &["auth", "status"], &env, Duration::from_secs(15)))
             .and_then(|text| claude::parse_auth_status(&text));
-        held = self.claude_account.lock().unwrap_or_else(|e| e.into_inner());
-        *held = Some((Instant::now(), who.clone()));
+        self.claude_account.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (Instant::now(), who.clone()));
         who
     }
 
@@ -333,7 +337,10 @@ impl UsageHost {
             scope.spawn(|| self.refresh_with("cursor-agent", cursor::read));
             scope.spawn(|| self.refresh_with("grok", grok::read));
             scope.spawn(|| self.refresh_with("opencode", opencode::read));
-            scope.spawn(|| self.refresh_tokens("claude", claude::tokens));
+            scope.spawn(|| {
+                let dirs = crate::agent_accounts::claude_dirs(&self.store);
+                self.refresh_tokens("claude", |since| claude::tokens(&dirs, since));
+            });
             scope.spawn(|| self.refresh_tokens("codex", codex::tokens));
             scope.spawn(|| self.refresh_tokens("grok", grok::tokens));
             scope.spawn(|| {
@@ -359,21 +366,34 @@ impl UsageHost {
     }
 
     fn refresh_claude(&self) {
-        *self.claude_account.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.claude_account.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.ask_claude();
     }
 
     /// Asks Claude who is signed in and, with `get_usage`, every window of the
-    /// plan; when that fails, keeps the windows last heard. One CLI at a time:
-    /// the probe first, since it may renew the sign-in, then `auth status`.
+    /// plan; when that fails, keeps the windows last heard.
+    /// Every account Crew knows here is asked, each in its own config folder.
     fn ask_claude(&self) {
         let Ok(bin) = AgentHost::resolve("claude") else {
             return;
         };
+        let mut dirs: Vec<Option<PathBuf>> = vec![None];
+        dirs.extend(crate::agent_accounts::claude_dirs(&self.store).into_iter().skip(1).map(Some));
+        std::thread::scope(|scope| {
+            for dir in &dirs {
+                let bin = &bin.path;
+                scope.spawn(move || self.ask_claude_in(bin, dir.as_deref()));
+            }
+        });
+    }
+
+    /// One CLI at a time: the probe first, since it may renew the sign-in,
+    /// then `auth status`.
+    fn ask_claude_in(&self, bin: &str, dir: Option<&Path>) {
         let (who, probed) = {
             let _turn = crate::child_stop::claude_turn();
-            let probed = claude::probe(&bin.path);
-            (self.claude_signed_in(), probed)
+            let probed = claude::probe(bin, dir);
+            (self.claude_signed_in(dir), probed)
         };
         let Some((account, plan)) = who else {
             return;
@@ -476,7 +496,16 @@ pub(crate) fn parse_iso_ms(text: &str) -> Option<i64> {
 /// Runs a CLI to its end and returns what it printed, or nothing if it fails
 /// or outlasts `timeout`.
 pub(crate) fn run(path: &str, args: &[&str], timeout: Duration) -> Option<String> {
-    let mut child = Command::new(path)
+    run_env(path, args, &[], timeout)
+}
+
+/// [`run`], with `env` set: a CLI asked about one of its accounts.
+pub(crate) fn run_env(path: &str, args: &[&str], env: &[(&str, &Path)], timeout: Duration) -> Option<String> {
+    let mut command = Command::new(path);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

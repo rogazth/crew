@@ -44,6 +44,7 @@ import type {
   ProviderJobAction,
   ProviderJobMethod,
   ProviderLoginCommand,
+  AgentAccount,
   ProviderLoginEvent,
   ProviderLoginFlow,
   ProviderInventory,
@@ -692,13 +693,51 @@ export const providerJobList = (envId: string): Promise<ProviderJob[]> => client
 export const onProviderJob = (listener: (job: ProviderJob, envId: string) => void): (() => void) =>
   client.on("provider-job", (payload, env) => listener(payload as ProviderJob, env));
 
-/** What to run in a terminal tab on that machine to sign in (`login`) or out (`logout`) by hand. */
-export const providerLogin = (envId: string, provider: string): Promise<ProviderLoginCommand> =>
-  client.request("provider_login", { provider }, envId);
+/** What to run in a terminal tab on that machine to sign in (`login`) or out (`logout`) by hand; `account` names one Crew added. */
+export const providerLogin = (envId: string, provider: string, account?: string): Promise<ProviderLoginCommand> =>
+  client.request("provider_login", account ? { provider, account } : { provider }, envId);
 
-/** Codex only: starts the device-code sign-in; show the code and open the URL. Its end arrives as `onProviderLogin`. */
-export const providerLoginStart = (envId: string, provider = "codex"): Promise<ProviderLoginFlow> =>
-  client.request("provider_login_start", { provider }, envId);
+/** A provider's accounts on that machine, the default first, each with who it is signed in as. */
+export const providerAccounts = (envId: string, provider: string, refresh = false): Promise<AgentAccount[]> =>
+  client.request("provider_accounts", { provider, refresh }, envId);
+
+/**
+ * Signs a new account in, in a config folder wholly its own: it is added,
+ * named "Claude Code N", once the sign-in succeeds; given up, nothing is left.
+ */
+export const addProviderAccount = (envId: string, provider: string): Promise<ProviderLoginFlow> =>
+  client.request("provider_account_create", { provider }, envId);
+
+/** Renames an account; `own` names the CLI's own. */
+export const renameProviderAccount = (envId: string, provider: string, id: string, name: string): Promise<void> =>
+  client.request("provider_account_rename", { provider, id, name }, envId);
+
+/** The account workspaces that picked none run on. */
+export const setDefaultProviderAccount = (envId: string, provider: string, id: string): Promise<void> =>
+  client.request("provider_account_default", { provider, id }, envId);
+
+/** Forgets the account; its workspaces go back to the default and its folder stays on disk. */
+export const removeProviderAccount = (envId: string, id: string): Promise<void> =>
+  client.request("provider_account_remove", { id }, envId);
+
+export const logoutProviderAccount = (envId: string, id: string): Promise<void> =>
+  client.request("provider_account_logout", { id }, envId);
+
+/** The account a workspace's sessions run on (`own` for the CLI's own); `null` follows the default. */
+export const setWorkspaceAccount = (envId: string, workspaceId: string, provider: string, accountId: string | null): Promise<void> =>
+  client.request("workspace_account_set", accountId ? { workspaceId, provider, accountId } : { workspaceId, provider }, envId);
+
+/**
+ * Starts an in-app sign-in: Codex's device code (show the code, open the URL), or
+ * Claude's `auth login` for `account` (the CLI's own without one), which opens the
+ * browser itself and takes a pasted code (`providerLoginCode`). Its end arrives as `onProviderLogin`.
+ */
+export const providerLoginStart = (envId: string, provider = "codex", account?: string): Promise<ProviderLoginFlow> =>
+  client.request("provider_login_start", account ? { provider, account } : { provider }, envId);
+
+/** The code a Claude sign-in page showed. */
+export const providerLoginCode = (envId: string, loginId: string, code: string): Promise<void> =>
+  client.request("provider_login_code", { loginId, code }, envId);
 
 export const providerLoginCancel = (envId: string, loginId: string): Promise<boolean> =>
   client.request("provider_login_cancel", { loginId }, envId);

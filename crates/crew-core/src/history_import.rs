@@ -48,7 +48,7 @@ impl Sources {
     pub fn from_env() -> Self {
         let home = std::env::var("HOME").ok().filter(|h| !h.is_empty()).map(PathBuf::from);
         Self {
-            claude_projects: home.map(|h| h.join(".claude/projects")),
+            claude_projects: crate::agent_accounts::default_claude_dir().or_else(|| home.map(|h| h.join(".claude"))).map(|dir| dir.join("projects")),
             codex_home: provider_session::codex_home(),
             opencode_db: provider_session::opencode_db(),
             cursor_transcript: provider_session::cursor_transcript,
@@ -106,7 +106,9 @@ fn read(store: &Store, sources: &Sources, row: &Session) -> Option<Vec<Block>> {
         "claude" => {
             // A user's session runs Claude under Crew's id until the CLI names its own.
             let id = bound.unwrap_or_else(|| row.id.clone());
-            let path = claude_file(store, sources.claude_projects.as_deref()?, row, &id)?;
+            // A session on another account keeps its conversation in that account's folder.
+            let own = crate::agent_accounts::session_claude_dir(store, &row.id).map(|dir| dir.join("projects"));
+            let path = claude_file(store, own.as_deref().or(sources.claude_projects.as_deref())?, row, &id)?;
             whole(History::open(path, ClaudeDecoder::default(), PAGE_MESSAGES).ok()?)?
         }
         "codex" => {
