@@ -111,6 +111,14 @@ export function read(id: string): ThreadSnapshot {
   return threads.get(id)?.snapshot ?? EMPTY;
 }
 
+/**
+ * The blocks as they stand now, ahead of the next paint. A window in the
+ * background gets no frames, so its snapshot can be a whole turn behind.
+ */
+export function latestBlocks(id: string): Block[] {
+  return threads.get(id)?.blocks ?? [];
+}
+
 export function isReady(id: string): boolean {
   return threads.get(id)?.ready ?? false;
 }
