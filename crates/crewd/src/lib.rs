@@ -120,6 +120,7 @@ pub struct Handle {
     exit_requests: Mutex<Option<std_mpsc::Receiver<()>>>,
     turns: TurnHost,
     scheduler: Scheduler,
+    browser: BrowserTools,
 }
 
 impl Handle {
@@ -133,6 +134,7 @@ impl Handle {
 
     pub fn shutdown(&self) {
         self.scheduler.stop();
+        self.browser.own().shutdown();
         self.turns.transcripts().flush_all();
         if let Some(tx) = self.shutdown.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = tx.send(());
@@ -144,6 +146,17 @@ impl Handle {
     /// order as for a signal. Taken once.
     pub fn exit_requests(&self) -> Option<std_mpsc::Receiver<()>> {
         self.exit_requests.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    /// A session's status as a turn sets it, for a test of what a turn's end does.
+    #[doc(hidden)]
+    pub fn set_session_status(&self, session_id: &str, status: &str) {
+        self.turns.transcripts().set_status(session_id, status, None);
+    }
+
+    /// The browser tools, for a test that sets where Chrome comes from.
+    pub fn browser(&self) -> &BrowserTools {
+        &self.browser
     }
 
     pub fn override_agent_binary(&self, name: &str, path: impl Into<String>) {
@@ -227,6 +240,8 @@ struct Hub {
     next: AtomicU64,
     /// Told when the last client watching a terminal goes.
     unwatch: std::sync::OnceLock<Box<dyn Fn(u32) + Send + Sync>>,
+    /// Told when a session's turn ends, to let go of the user's tabs it holds.
+    turn_end: std::sync::OnceLock<BrowserTools>,
 }
 
 impl Hub {
@@ -237,6 +252,7 @@ impl Hub {
             quiet: Mutex::new(HashSet::new()),
             next: AtomicU64::new(1),
             unwatch: std::sync::OnceLock::new(),
+            turn_end: std::sync::OnceLock::new(),
         }
     }
 
@@ -403,6 +419,15 @@ impl TranscriptEvents for Hub {
     }
 
     fn status(&self, session_id: &str, status: &str, provider_session_id: Option<&str>, updated_at: i64) {
+        // A turn ended (done, stopped or failed): the user's tabs go back to them.
+        // Only sessions whose turns Crew runs get here; one whose CLI runs on its
+        // own (a terminal the user drives) has no turns, and its lease running
+        // out (`browser_leases::TTL_MS`, two minutes) is the only release.
+        if !matches!(status, "starting" | "working" | "needs-input") {
+            if let Some(browser) = self.turn_end.get() {
+                browser.turn_ended(session_id);
+            }
+        }
         self.emit(
             "session-status",
             proto::SessionStatusEvent {
@@ -799,12 +824,21 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     provider_session::set_claude_fast_mode_listener(move |mode| fast_mode.emit("fast-mode-changed", mode));
     let leases = Leases::new();
     let browser = BrowserTools::new(config.store.clone(), BrowserRelay::new(), leases.clone());
+    // Chrome's group goes on the list a sweep reads after a crash.
+    browser.own().set_registry(config.agents.registry());
     // `crewd serve`: the browser is on whichever Macs connect, and says so when none is.
     browser.relay().set_remote(listen.wait_for_addr);
     let to_client = hub.clone();
     browser.relay().set_sender(Arc::new(move |client, event, payload| to_client.send_event(client, event, payload)));
     let to_all = hub.clone();
     leases.set_on_change(move |all| to_all.emit("browser-leases", all));
+    let to_all = hub.clone();
+    browser.access().set_on_change(move |all| to_all.emit("browser-access", all));
+    let to_all = hub.clone();
+    browser.own().set_on_change(Arc::new(move |all| to_all.emit("agent-browser-tabs", all)));
+    let _ = hub.turn_end.set(browser.clone());
+    // A subagent asks its parent for the user's browser before the user.
+    turns.attach_browser_access(browser.access());
     config.pty.set_events(hub.clone());
     let _ = hub.unwatch.set(Box::new(config.pty.unwatcher()));
     config.agents.set_events(Arc::new(AgentFanout { turns: turns.clone() }));
@@ -936,11 +970,13 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     };
     // `update_session` deletes: what only the daemon holds is
     // let go as `delete_session` does, and every window forgets the rows.
-    let (bridge, leases, gone) = (hosts.bridge.clone(), hosts.browser.leases().clone(), hosts.hub.clone());
+    let handle_browser = hosts.browser.clone();
+    let (bridge, tabs, gone) = (hosts.bridge.clone(), hosts.browser.clone(), hosts.hub.clone());
     hosts.children.set_retirement(crew_core::session_tools::Retirement {
         release: Arc::new(move |id| {
             bridge.revoke(id);
-            leases.release_all(id, app_state::now_millis());
+            tabs.leases().release_all(id, app_state::now_millis());
+            tabs.session_gone(id);
         }),
         gone: Arc::new(move |ids| gone.emit("sessions-deleted", SessionsDeleted { ids: ids.to_vec() })),
     });
@@ -966,6 +1002,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         exit_requests: Mutex::new(Some(exit_rx)),
         turns,
         scheduler,
+        browser: handle_browser,
     })
 }
 
@@ -1177,6 +1214,13 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
     let opened = Instant::now();
     tracing::info!(parent: &span, %peer, "conn.accepted");
     replay_busy_sessions(&hosts, &hub, client_id);
+    // A request to use the user's browser made before this window connected.
+    if let Ok(access) = serde_json::to_value(hosts.browser.access().list()) {
+        hub.send_event(client_id, "browser-access", access);
+    }
+    if let Ok(tabs) = serde_json::to_value(hosts.browser.own().listing()) {
+        hub.send_event(client_id, "agent-browser-tabs", tabs);
+    }
     let writer = tokio::spawn(async move {
         while let Some(msg) = outgoing.recv().await {
             let sent = match msg {
@@ -1629,6 +1673,12 @@ async fn delete_session(hosts: &Hosts, id: String) -> Result<(), String> {
     // a session that no longer exists should not still be able to call.
     hosts.bridge.revoke(&id);
     hosts.browser.leases().release_all(&id, app_state::now_millis());
+    let (tabs, closing) = (hosts.browser.clone(), id.clone());
+    block(move || {
+        tabs.session_gone(&closing);
+        Ok(())
+    })
+    .await?;
     let gone = id.clone();
     block(move || session::delete(&store, id)).await?;
     // Its background entries went with its row; the board in memory goes too.
@@ -1758,11 +1808,14 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let processes = hosts.processes.clone();
             let turns = hosts.turns.clone();
             let looks = hosts.icons.clone();
+            let browser = hosts.browser.clone();
             block(move || {
                 // Its rows would go with the workspace, but not its processes,
-                // nor the CLIs its sessions keep between turns, nor what its repo offered.
+                // nor the CLIs its sessions keep between turns, nor what its repo offered,
+                // nor the identities its agents saved (cookies on disk).
                 processes.forget_workspace(&id);
                 looks.forget(&id);
+                browser.workspace_gone(&id);
                 for session in session::list(&store, id.clone())? {
                     turns.release(&session.id);
                 }
@@ -2839,9 +2892,53 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         }
         "browser_leases_list" => json(hosts.browser.leases().list(app_state::now_millis())),
         // The user takes a tab back from the agent driving it.
-        "browser_lease_release" => {
+        "browser_lease_release" | "browser_tab_stop" => {
             let proto::BrowserTabArg { tab, .. } = parse(params)?;
-            hosts.browser.leases().force_release(&tab, app_state::now_millis());
+            hosts.browser.stop_tab(&tab);
+            Ok(Value::Null)
+        }
+        // The user drives a tab an agent holds; the agent waits, reading only.
+        "browser_tab_take_control" => {
+            let proto::BrowserTabArg { tab, .. } = parse(params)?;
+            json(hosts.browser.leases().take_control(&tab, app_state::now_millis()))
+        }
+        "browser_tab_hand_back" => {
+            let proto::BrowserTabArg { tab, .. } = parse(params)?;
+            json(hosts.browser.leases().hand_back(&tab, app_state::now_millis()))
+        }
+        "browser_access_list" => json(hosts.browser.access().list()),
+        // The agents' own browser, which only the daemon shows: its tabs, a
+        // look at one, and the user stopping it or taking a page.
+        "agent_browser_tabs" => json(hosts.browser.own().listing()),
+        "agent_browser_preview" => {
+            let proto::BrowserTabArg { tab, .. } = parse(params)?;
+            let browser = hosts.browser.clone();
+            json(block(move || browser.own().preview(&tab)).await?)
+        }
+        "agent_browser_close" => {
+            let proto::BrowserTabArg { tab, .. } = parse(params)?;
+            let browser = hosts.browser.clone();
+            block(move || browser.close_own_for_user(&tab)).await?;
+            Ok(Value::Null)
+        }
+        "agent_browser_close_session" => {
+            let proto::SessionId { session_id } = parse(params)?;
+            let browser = hosts.browser.clone();
+            json(block(move || Ok(browser.close_session_own_for_user(&session_id))).await?)
+        }
+        "agent_browser_show" => {
+            let proto::BrowserTabArg { tab, .. } = parse(params)?;
+            let browser = hosts.browser.clone();
+            block(move || browser.show_tab_for_user(&tab)).await
+        }
+        "browser_access_answer" => {
+            let proto::BrowserAccessAnswer { request_id, allow } = parse(params)?;
+            hosts.browser.access().answer(&request_id, allow, crew_core::browser_access::Answerer::User)?;
+            Ok(Value::Null)
+        }
+        "browser_grant_revoke" => {
+            let proto::BrowserGrantRevoke { session_id } = parse(params)?;
+            hosts.browser.access().revoke(&hosts.store, &session_id);
             Ok(Value::Null)
         }
         // The user closed a tab: no agent's next call may bring it back.

@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod agent_accounts;
+pub mod agent_browser;
 pub mod agent_groups;
 pub mod background;
 pub mod blocks;
@@ -7,6 +8,7 @@ pub mod bot_episode;
 pub mod bot_folder;
 pub mod bridge;
 pub mod browser;
+pub mod browser_access;
 pub mod browser_leases;
 pub mod browser_relay;
 pub mod browser_tools;
@@ -20,6 +22,7 @@ pub mod commands;
 pub mod connectors;
 pub mod cookie_import;
 pub mod cron;
+pub mod duration;
 #[cfg(test)]
 pub(crate) mod fakes;
 pub mod file_search;

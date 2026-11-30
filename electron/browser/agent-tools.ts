@@ -64,14 +64,23 @@ export type Driver = {
   page(tab: string, ref: PageRef | undefined): Promise<Page>;
   /** Adds a new tab to the window and resolves with its page once it attaches. */
   open(tab: string, ref: PageRef): Promise<Page>;
+  /**
+   * Closes the tab in the window's strip, the way the person closing it
+   * does. "gone": the window holds no such tab.
+   */
+  close(tab: string, ref: PageRef | undefined): Promise<"closed" | "gone">;
+  /**
+   * A page handed over from an agent's own browser brings its site's
+   * cookies: into the person's saved session (never an incognito one), so
+   * the page opens signed in where the agent was.
+   */
+  importCookies?(url: string, cookies: unknown): Promise<{ skipped: number }>;
+  /** A line over the page the person may read and close, answering nothing. */
+  notice?(page: Page, url: string, text: string): void;
   isMac: boolean;
   now(): number;
 };
 
-/** Input tools wait this long after the user clicked or typed in the tab. */
-export const USER_LOCK_MS = 3000;
-/** Our own synthetic input echoes back as input events; these are not the user. */
-const ECHO_MS = 150;
 const LOAD_WAIT_MS = 30_000;
 /** A click that starts a navigation is answered once the new page has loaded, up to this. */
 const SETTLE_MS = 10_000;
@@ -79,8 +88,6 @@ const EVAL_MAX = 20_000;
 const FULL_PAGE_MAX = 16_384;
 /** A guest that is not being drawn never answers a screenshot; this long is enough for one that is. */
 const SCREENSHOT_MS = 8000;
-
-const INPUT_TOOLS = new Set(["browser_click", "browser_hover", "browser_fill", "browser_type", "browser_press"]);
 
 type TabState = { pageId: number; snapshot: number; uids: Map<string, UidTarget> };
 
@@ -118,11 +125,88 @@ function nodeError(error: unknown, label: string): Error {
   return new Error(message);
 }
 
+/** What a call that was stopped rejects with: the lease went, or crewd took the call back. */
+export class Aborted extends Error {}
+
+/** The tab was taken from the agent while the call ran or waited: what is said back. */
+export const STOPPED = "Stopped: the user took this tab back. Nothing more was done to it.";
+export const CANCELLED = "Cancelled: crewd took the call back. Nothing more was done to the tab.";
+
+function reasonOf(signal: AbortSignal): Aborted {
+  return signal.reason instanceof Aborted ? signal.reason : new Aborted(STOPPED);
+}
+
+/** `work`, or the abort's error as soon as `signal` fires: a stuck wait never outlives a stop. */
+function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(reasonOf(signal));
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(reasonOf(signal));
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", stop);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", stop);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * The page as a stopped call sees it: every step checks first, so nothing
+ * that comes after the stop reaches the page (the second half of a click, a
+ * late key), and every wait ends with it. A step already sent is not called back.
+ */
+function guarded(page: Page, signal: AbortSignal): Page {
+  const check = () => {
+    if (signal.aborted) throw reasonOf(signal);
+  };
+  return {
+    id: page.id,
+    send: (method, params, timeoutMs) => {
+      check();
+      return abortable(page.send(method, params, timeoutMs), signal);
+    },
+    capture: () => {
+      check();
+      return abortable(page.capture(), signal);
+    },
+    url: () => page.url(),
+    title: () => page.title(),
+    loadURL: (url) => {
+      check();
+      return abortable(page.loadURL(url), signal);
+    },
+    back: () => {
+      check();
+      return page.back();
+    },
+    forward: () => {
+      check();
+      return page.forward();
+    },
+    reload: () => {
+      check();
+      page.reload();
+    },
+    waitForLoad: (ms) => abortable(page.waitForLoad(ms), signal),
+    navigates: (ms) => abortable(page.navigates(ms), signal),
+    consoleLog: () => page.consoleLog(),
+    networkLog: () => page.networkLog(),
+    ...(page.shieldFocus ? { shieldFocus: () => (check(), page.shieldFocus?.()) } : {}),
+  };
+}
+
 export function createAgentTools(driver: Driver) {
   const queues = new Map<string, Promise<unknown>>();
   const tabs = new Map<string, TabState>();
-  const userInput = new Map<number, number>();
-  const driving = new Map<number, number>();
+  /** Each tab's calls, running or queued, so losing the tab stops them all. */
+  const live = new Map<string, Set<AbortController>>();
+  /** Each call by the connection it came on and its id, so crewd can take one back. */
+  const byCall = new Map<string, AbortController>();
   let snapshots = 0;
 
   /** Chains `work` after whatever this tab is already doing. */
@@ -137,32 +221,15 @@ export function createAgentTools(driver: Driver) {
     return run;
   }
 
-  /** The user clicked or typed in this guest: input tools stand back for a moment. */
-  function noteUserInput(webContentsId: number): void {
-    const now = driver.now();
-    if ((driving.get(webContentsId) ?? 0) > now) return;
-    userInput.set(webContentsId, now + USER_LOCK_MS);
-  }
-
-  function checkLock(page: Page): void {
-    const until = userInput.get(page.id) ?? 0;
-    const left = until - driver.now();
-    if (left > 0) {
-      throw new Error(
-        `The user is using this tab. Input tools wait ~${Math.ceil(left / 1000)} s after they stop; reading (snapshot, screenshot) still works.`,
-      );
-    }
-  }
-
-  /** Marks our own input, so its echo is not taken for the user's. */
+  /**
+   * The agent's own input. The person cannot reach a page while an agent
+   * holds it (the window covers it and keeps the keyboard), so nothing here
+   * waits on them; the window is only told, so a real press does not leave
+   * the page with the person's keyboard.
+   */
   async function drive<T>(page: Page, work: () => Promise<T>): Promise<T> {
-    driving.set(page.id, Number.POSITIVE_INFINITY);
     page.shieldFocus?.();
-    try {
-      return await work();
-    } finally {
-      driving.set(page.id, driver.now() + ECHO_MS);
-    }
+    return work();
   }
 
   function target(tab: string, page: Page, uid: string): UidTarget {
@@ -386,6 +453,7 @@ export function createAgentTools(driver: Driver) {
     if (url) {
       // A failure arrives as the rejection; its message is Chromium's error name.
       const loading = page.loadURL(url).catch((error: unknown) => {
+        if (error instanceof Aborted) throw error;
         throw new Error(`Could not load ${url}: ${error instanceof Error ? error.message : String(error)}`);
       });
       // loadURL settles when the page finishes, which some never do.
@@ -417,18 +485,33 @@ export function createAgentTools(driver: Driver) {
     }
   }
 
-  async function perform(call: BrowserCall): Promise<Content[]> {
+  async function perform(call: BrowserCall, signal: AbortSignal): Promise<Content[]> {
     const { tab, tool, args } = call;
+    if (signal.aborted) throw reasonOf(signal);
     checkDeadline(call);
+    if (tool === "close_tab") {
+      // Never mounts the tab: a cold one closes from the strip as it is.
+      const outcome = await driver.close(tab, call.page);
+      tabs.delete(tab);
+      return text(outcome === "closed" ? `Closed ${tab}.` : `${tab} was already closed.`);
+    }
     if (tool === "open_tab") {
       const url = str(args, "url");
-      const page = await driver.open(tab, call.page ?? { context: "", url, title: "" });
+      // In before the page loads, or it loads signed out. A cookie that will not go in leaves the rest, and the tab, alone.
+      let skipped = 0;
+      if (Array.isArray(args.cookies) && args.cookies.length > 0 && driver.importCookies) {
+        skipped = (await driver.importCookies(url, args.cookies).catch(() => ({ skipped: 0 }))).skipped;
+      }
+      const page = guarded(await abortable(driver.open(tab, call.page ?? { context: "", url, title: "" }), signal), signal);
       await page.waitForLoad(LOAD_WAIT_MS);
+      // The person was signed in there already: theirs stayed, and they should know the agent's did not come.
+      if (skipped > 0) {
+        driver.notice?.(page, url, "You were already signed in to this site, so the agent's session was not applied.");
+      }
       return text(`Opened ${tab} at ${page.url()} — "${page.title()}". It is yours; browser_snapshot reads it.`);
     }
-    const page = await driver.page(tab, call.page);
+    const page = guarded(await abortable(driver.page(tab, call.page), signal), signal);
     checkDeadline(call);
-    if (INPUT_TOOLS.has(tool)) checkLock(page);
     switch (tool) {
       case "browser_navigate":
         return navigate(page, args);
@@ -464,8 +547,38 @@ export function createAgentTools(driver: Driver) {
   }
 
   return {
-    run: (call: BrowserCall) => serialize(call.tab, () => perform(call)),
-    noteUserInput,
+    /**
+     * Runs `call` once the tab's earlier calls are done. `source` names the
+     * connection it came on, so a cancel from one crewd never stops another's.
+     */
+    run: (call: BrowserCall, source = "local") => {
+      const controller = new AbortController();
+      const key = `${source}\n${call.callId}`;
+      byCall.set(key, controller);
+      // Closing a tab is what ends its lease: losing the lease must not stop the close.
+      const stoppable = call.tool !== "close_tab";
+      const set = live.get(call.tab) ?? new Set<AbortController>();
+      if (stoppable) {
+        set.add(controller);
+        live.set(call.tab, set);
+      }
+      const work = serialize(call.tab, () => perform(call, controller.signal));
+      // A call stopped while it waits in line answers at once; its turn, when it comes, does nothing.
+      return abortable(work, controller.signal).finally(() => {
+        byCall.delete(key);
+        set.delete(controller);
+        if (set.size === 0 && live.get(call.tab) === set) live.delete(call.tab);
+      });
+    },
+    /** The agent lost the tab (stopped, taken back, expired, closed): every call on it ends now. */
+    stopTab: (tab: string) => {
+      for (const controller of live.get(tab) ?? []) controller.abort(new Aborted(STOPPED));
+      live.delete(tab);
+    },
+    /** crewd took one call back. */
+    cancel: (callId: number, source = "local") => {
+      byCall.get(`${source}\n${callId}`)?.abort(new Aborted(CANCELLED));
+    },
     /** A tab nobody drives any more: its uids go, so a later driver starts from a fresh snapshot. */
     forgetTab: (tab: string) => void tabs.delete(tab),
   };

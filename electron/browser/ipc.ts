@@ -2,23 +2,26 @@ import { ipcMain } from "electron";
 import type { KeyboardLayout, LiveCommand } from "../../src/lib/keymap";
 import { capSnapshot, parseSnapshot } from "../../src/lib/browser/snapshot";
 import { CHANNELS, isIncognitoPartition, partitionFor } from "../../src/lib/browser/bridge";
+import { CERT_EXCEPTIONS_CHANNEL } from "../../src/lib/browser/certificates";
 import { isMachineAlias } from "../../src/lib/browser/machines";
 import { importCookies } from "./cookies";
 import { dockBounds, dockDevTools, placeDevTools, undockDevTools } from "./devtools";
 import { downloadAction } from "./downloads";
 import { memoryPressure } from "./memory";
 import {
+  isAppWindow,
   ownedGuest,
   pageSession,
   prepareRestore,
   setGuestMachine,
   setKeyboardLayout,
   setLiveCommands,
+  setCertificateExceptions,
   setSitePermissions,
 } from "./guests";
 import { answer } from "./prompts";
 import { registerSignInIpc } from "./sign-in-window";
-import { bindTab } from "./tab-guests";
+import { answerClose, bindTab } from "./tab-guests";
 
 const TOKEN = /^[A-Za-z0-9-]{1,64}$/;
 const TAB_ID = /^browser:[A-Za-z0-9-]{1,64}$/;
@@ -81,6 +84,10 @@ export function registerBrowserIpc(): void {
 
   ipcMain.on(CHANNELS.answer, (event, id: unknown, value: unknown) => answer(event.sender, id, value));
   ipcMain.on(CHANNELS.sitePermissions, (_event, decisions: unknown) => setSitePermissions(decisions));
+  // From the app's own window only: a page, or an agent driving one, never gets past a certificate on its own.
+  ipcMain.on(CERT_EXCEPTIONS_CHANNEL, (event, hosts: unknown) => {
+    if (isAppWindow(event.sender)) setCertificateExceptions(hosts);
+  });
   /** Resolves why the file could not open, or "" once it did. */
   ipcMain.handle(CHANNELS.downloadAction, (event, id: unknown, action: unknown) => downloadAction(event.sender, id, action));
 
@@ -136,6 +143,11 @@ export function registerBrowserIpc(): void {
     if (typeof tab !== "string" || !TAB_ID.test(tab) || typeof id !== "number") return;
     const guest = ownedGuest(event.sender, id);
     if (guest) bindTab(tab, guest);
+  });
+
+  // Only the app's window closes tabs; a page or its popup has no say in how that went.
+  ipcMain.on(CHANNELS.closedTab, (event, answer: unknown) => {
+    if (isAppWindow(event.sender)) answerClose(answer);
   });
 
   ipcMain.on(CHANNELS.guestMachine, (event, id: unknown, alias: unknown) => {

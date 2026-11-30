@@ -44,6 +44,7 @@ enum Reply {
 
 struct Pending {
     host: u64,
+    tab: String,
     reply: mpsc::Sender<Reply>,
 }
 
@@ -257,7 +258,7 @@ impl BrowserRelay {
         };
         let call_id = self.inner.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (reply, answer) = mpsc::channel();
-        self.pending().insert(call_id, Pending { host, reply });
+        self.pending().insert(call_id, Pending { host, tab: tab.to_string(), reply });
         let payload = serde_json::to_value(BrowserCall {
             call_id,
             tab: tab.to_string(),
@@ -304,6 +305,24 @@ impl BrowserRelay {
 
     /// The host's answer. Only the client a call was sent to may answer it,
     /// so the window's own connection cannot forge a page's contents.
+    /// Ends every call waiting on `tab` with `why`, and tells each host
+    /// (`browser-call-cancel`) to drop it; a result that comes after is ignored.
+    pub fn cancel_tab(&self, tab: &str, why: &str) -> usize {
+        let cancelled: Vec<(u64, Pending)> = {
+            let mut pending = self.pending();
+            let ids: Vec<u64> = pending.iter().filter(|(_, call)| call.tab == tab).map(|(id, _)| *id).collect();
+            ids.into_iter().filter_map(|id| pending.remove(&id).map(|call| (id, call))).collect()
+        };
+        let send = self.inner.send.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for (id, call) in &cancelled {
+            let _ = call.reply.send(Reply::Done(Err(why.to_string())));
+            if let Some(send) = &send {
+                send(call.host, "browser-call-cancel", serde_json::json!({ "callId": id }));
+            }
+        }
+        cancelled.len()
+    }
+
     pub fn resolve(&self, client: u64, call_id: u64, outcome: Outcome) -> Result<(), String> {
         let mut pending = self.pending();
         match pending.get(&call_id) {

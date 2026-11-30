@@ -13,6 +13,9 @@ use crew_protocol::{BrowserLease, BrowserLeases};
 
 /// How long a tab stays taken after its holder's last call.
 pub const TTL_MS: i64 = 120_000;
+/// How long the user may keep control of a tab an agent holds before the
+/// agent's lease ends with it.
+pub const CONTROL_MS: i64 = 10 * 60_000;
 
 /// Whoever asks for a tab: a session (bot or terminal) or the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +59,11 @@ struct State {
     next_process: u64,
     /// Stamped on every list; see [`BrowserLeases::seq`].
     seq: u64,
+    /// Tabs the user took control of, and when that control ends. The
+    /// holder's lease does not run out meanwhile.
+    control: HashMap<String, i64>,
+    /// Who held each tab last, lease lapsed or not: whom a stop is for.
+    last_holder: HashMap<String, Holder>,
 }
 
 type OnChange = Arc<dyn Fn(BrowserLeases) + Send + Sync>;
@@ -112,6 +120,7 @@ impl Leases {
                 true
             };
             state.last.insert(holder.key.clone(), tab.to_string());
+            state.last_holder.insert(tab.to_string(), holder.clone());
             changed.then(|| snapshot(&mut state, now))
         };
         self.announce(change);
@@ -135,10 +144,72 @@ impl Leases {
     pub fn force_release(&self, tab: &str, now: i64) -> bool {
         let change = {
             let mut state = self.lock();
+            state.control.remove(tab);
             let released = state.tabs.remove(tab).is_some();
             released.then(|| snapshot(&mut state, now))
         };
         self.announce_if(change)
+    }
+
+    /// The user takes control of a tab without ending its holder's lease.
+    /// False when nobody holds it.
+    pub fn take_control(&self, tab: &str, now: i64) -> bool {
+        let change = {
+            let mut state = self.lock();
+            drop_expired(&mut state, now);
+            if !state.tabs.contains_key(tab) {
+                return false;
+            }
+            state.control.insert(tab.to_string(), now + CONTROL_MS);
+            Some(snapshot(&mut state, now))
+        };
+        self.announce_if(change)
+    }
+
+    /// The user hands the tab back: its holder may act on it again, with a fresh lease.
+    pub fn hand_back(&self, tab: &str, now: i64) -> bool {
+        let change = {
+            let mut state = self.lock();
+            if state.control.remove(tab).is_none() {
+                return false;
+            }
+            if let Some(held) = state.tabs.get_mut(tab) {
+                held.until = now + TTL_MS;
+            }
+            Some(snapshot(&mut state, now))
+        };
+        self.announce_if(change)
+    }
+
+    /// Whether the user has control of `tab` now.
+    pub fn under_control(&self, tab: &str, now: i64) -> bool {
+        self.lock().control.get(tab).is_some_and(|until| *until > now)
+    }
+
+    /// The tabs of the user's browser `key` holds, when its turn ends. Its own
+    /// browser's stay: the next turn usually picks the page back up, and they
+    /// are nobody else's. How many went.
+    pub fn release_user_tabs(&self, key: &str, now: i64) -> usize {
+        let (count, change) = {
+            let mut state = self.lock();
+            let mut gone = Vec::new();
+            state.tabs.retain(|tab, held| {
+                let theirs = held.holder.key == key && !tab.starts_with(crate::agent_browser::TAB_PREFIX);
+                if theirs {
+                    gone.push(tab.clone());
+                }
+                !theirs
+            });
+            for tab in &gone {
+                state.control.remove(tab);
+            }
+            if state.last.get(key).is_some_and(|tab| gone.contains(tab)) {
+                state.last.remove(key);
+            }
+            (gone.len(), (!gone.is_empty()).then(|| snapshot(&mut state, now)))
+        };
+        self.announce(change);
+        count
     }
 
     /// Every tab `key` holds, for a session that was deleted. How many went.
@@ -201,6 +272,8 @@ impl Leases {
         let change = {
             let mut state = self.lock();
             state.last.retain(|_, last| last != tab);
+            state.control.remove(tab);
+            state.last_holder.remove(tab);
             let held = state.tabs.remove(tab).is_some();
             held.then(|| snapshot(&mut state, now))
         };
@@ -219,7 +292,12 @@ impl Leases {
 
     pub fn holder_of(&self, tab: &str, now: i64) -> Option<BrowserLease> {
         let state = self.lock();
-        state.tabs.get(tab).filter(|held| held.until > now).map(|held| describe(tab, held))
+        state.tabs.get(tab).filter(|_| live(&state, tab, now)).map(|held| describe(&state, tab, held, now))
+    }
+
+    /// Whoever held `tab` last, even if their lease has run out.
+    pub fn last_holder(&self, tab: &str) -> Option<Holder> {
+        self.lock().last_holder.get(tab).cloned()
     }
 
     /// The tab a call without one is about.
@@ -256,9 +334,22 @@ impl Leases {
     }
 }
 
+/// A lease is live while it is renewed, or while the user has control (up to [`CONTROL_MS`]).
+fn live(state: &State, tab: &str, now: i64) -> bool {
+    match state.control.get(tab) {
+        Some(until) => *until > now,
+        None => state.tabs.get(tab).is_some_and(|held| held.until > now),
+    }
+}
+
 fn drop_expired(state: &mut State, now: i64) -> bool {
     let before = state.tabs.len();
-    state.tabs.retain(|_, held| held.until > now);
+    let control = std::mem::take(&mut state.control);
+    state.tabs.retain(|tab, held| match control.get(tab) {
+        Some(until) => *until > now,
+        None => held.until > now,
+    });
+    state.control = control.into_iter().filter(|(tab, until)| *until > now && state.tabs.contains_key(tab)).collect();
     before != state.tabs.len()
 }
 
@@ -270,18 +361,21 @@ fn snapshot(state: &mut State, now: i64) -> BrowserLeases {
 
 fn build(state: &State, now: i64) -> BrowserLeases {
     let mut leases: Vec<BrowserLease> =
-        state.tabs.iter().filter(|(_, held)| held.until > now).map(|(tab, held)| describe(tab, held)).collect();
+        state.tabs.iter().filter(|(tab, _)| live(state, tab, now)).map(|(tab, held)| describe(state, tab, held, now)).collect();
     leases.sort_by(|a, b| a.tab.cmp(&b.tab));
     BrowserLeases { seq: state.seq, leases }
 }
 
-fn describe(tab: &str, held: &Held) -> BrowserLease {
+fn describe(state: &State, tab: &str, held: &Held, now: i64) -> BrowserLease {
+    let control = state.control.get(tab).copied().filter(|until| *until > now);
     BrowserLease {
         tab: tab.to_string(),
         workspace_id: held.workspace_id.clone(),
         holder: held.holder.label.clone(),
         session_id: held.holder.session_id.clone(),
-        until: held.until,
+        until: control.map_or(held.until, |until| until.max(held.until)),
+        browser: Some(if tab.starts_with(crate::agent_browser::TAB_PREFIX) { "own" } else { "user" }.into()),
+        user_control: Some(control.is_some()),
     }
 }
 
@@ -301,6 +395,35 @@ mod tests {
 
     fn tabs(leases: &Leases, now: i64) -> Vec<String> {
         leases.list(now).leases.into_iter().map(|l| l.tab).collect()
+    }
+
+    #[test]
+    fn the_users_control_keeps_the_lease_up_to_its_cap_and_handing_back_renews_it() {
+        let leases = Leases::new();
+        leases.claim("browser:1", "w", &ada(), NOW).expect("free");
+        assert!(leases.take_control("browser:1", NOW));
+        assert!(!leases.take_control("browser:2", NOW), "nobody holds it");
+        let later = NOW + TTL_MS + 1;
+        assert!(leases.under_control("browser:1", later));
+        let held = leases.holder_of("browser:1", later).expect("kept past its TTL");
+        assert_eq!((held.user_control, held.browser.as_deref()), (Some(true), Some("user")));
+        assert!(leases.hand_back("browser:1", later));
+        assert!(!leases.under_control("browser:1", later));
+        assert_eq!(leases.holder_of("browser:1", later + TTL_MS - 1).map(|l| l.holder), Some("Ada".into()));
+        // Kept no longer than the cap: then control and lease both end.
+        leases.take_control("browser:1", later);
+        assert!(leases.sweep(later + CONTROL_MS + 1));
+        assert!(leases.holder_of("browser:1", later + CONTROL_MS + 1).is_none());
+        assert!(!leases.under_control("browser:1", later + CONTROL_MS + 1));
+    }
+
+    #[test]
+    fn a_turns_end_lets_go_of_the_users_tabs_only() {
+        let leases = Leases::new();
+        leases.claim("browser:1", "w", &ada(), NOW).expect("user tab");
+        leases.claim("agent:1", "w", &ada(), NOW).expect("own tab");
+        assert_eq!(leases.release_user_tabs("s-ada", NOW), 1);
+        assert_eq!(tabs(&leases, NOW), ["agent:1"]);
     }
 
     #[test]

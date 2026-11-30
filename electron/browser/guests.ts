@@ -8,6 +8,7 @@ import {
   session,
   shell,
   systemPreferences,
+  webContents,
   type ContextMenuParams,
   type HandlerDetails,
   type MenuItemConstructorOptions,
@@ -21,6 +22,8 @@ import type { NavSnapshot } from "../../src/lib/browser/snapshot";
 import { CHANNELS, isIncognitoPartition, partitionFor, type OpenTabRequest } from "../../src/lib/browser/bridge";
 import { machineHeaders, onMachine } from "../../src/lib/browser/machines";
 import { FILES_PARTITION } from "../../src/lib/browser/files";
+import { certificateHost, parseCertificateExceptions } from "../../src/lib/browser/certificates";
+import { noteGuestsChanged, startMemoryTrace } from "../memory-trace";
 import {
   alwaysAllowed,
   decide,
@@ -48,8 +51,7 @@ import {
   popupVerdict,
   previewNavigationVerdict,
 } from "./policy";
-import { noteGuestInput } from "./agent-host";
-import { setTabWindow } from "./tab-guests";
+import { isHeld, setTabWindow, tabOfGuest } from "./tab-guests";
 
 const IS_MAC = process.platform === "darwin";
 /**
@@ -397,14 +399,34 @@ export function followSignIn(contents: WebContents): void {
   contents.on("did-stop-loading", () => follow(contents.getURL()));
 }
 
-/** Only local dev servers get past a bad certificate; everything else keeps Chromium's refusal. */
+/**
+ * Hosts whose invalid certificate the person chose to get past on Crew's own
+ * error page, as the window last sent them. Only the window's IPC sets them:
+ * nothing a page or an agent driving one can call reaches it.
+ */
+let certificateExceptions = new Set<string>();
+
+export function setCertificateExceptions(value: unknown): void {
+  const next = new Set(parseCertificateExceptions(value));
+  const dropped = [...certificateExceptions].some((host) => !next.has(host));
+  certificateExceptions = next;
+  // Chromium keeps a connection it let through open and reuses it; one to a host no longer trusted must not carry on.
+  if (dropped) for (const ses of pageSessions.values()) void ses.closeAllConnections();
+}
+
+/**
+ * Local dev servers get past a bad certificate, and so do the hosts the person
+ * let through, for the page and everything it loads; everything else keeps
+ * Chromium's refusal, which the window shows as its error page.
+ */
 function guardCertificates(): void {
   if (certificatesGuarded) return;
   certificatesGuarded = true;
   app.on("certificate-error", (event, wc, url, _error, _cert, callback) => {
     if (!pageSessionSet.has(wc.session)) return;
     event.preventDefault();
-    callback(certificateBypass(url));
+    const host = certificateHost(url);
+    callback(certificateBypass(url) || (host !== null && certificateExceptions.has(host)));
   });
 }
 
@@ -507,6 +529,32 @@ export function setKeyboardLayout(host: WebContents, layout: KeyboardLayout | un
 }
 
 /** A guest the asking window actually embeds; ids from the renderer are never trusted on their own. */
+/**
+ * Where memory goes, in the trace: the pages' guests as this file keeps them,
+ * and the app's own windows. A guest's tab and whether an agent holds it
+ * come from the tabs agents have reached.
+ */
+export function startBrowserMemoryTrace(): void {
+  startMemoryTrace({
+    guests: () => [...guests.values()].map((entry) => entry.guest),
+    tabOf: tabOfGuest,
+    held: isHeld,
+    windows: () => webContents.getAllWebContents().filter((contents) => !contents.isDestroyed() && isAppWindow(contents)),
+  });
+}
+
+/** A line over a page, answering nothing; it goes when closed or when the page navigates. */
+export function noticeOnPage(webContentsId: number, origin: string, text: string): void {
+  const entry = guests.get(webContentsId);
+  if (!entry || entry.guest.isDestroyed()) return;
+  void ask({ host: entry.host, pageId: webContentsId }, { kind: "notice", origin, text });
+}
+
+/** One of the app's own windows: not a page, and not a popup a page opened. */
+export function isAppWindow(contents: WebContents): boolean {
+  return contents.getType() === "window" && !guests.has(contents.id) && !popups.has(contents.id);
+}
+
 export function ownedGuest(host: WebContents, id: number): WebContents | null {
   const entry = guests.get(id);
   if (!entry || entry.host !== host || entry.guest.isDestroyed()) return null;
@@ -559,7 +607,9 @@ export function trackIncognito(guest: WebContents, partition: string): void {
 function register(host: WebContents, guest: WebContents, partition: string): void {
   const id = guest.id;
   guests.set(id, { guest, host });
+  noteGuestsChanged();
   guest.once("destroyed", () => {
+    noteGuestsChanged();
     if (guests.get(id)?.guest === guest) guests.delete(id);
     guestMachines.delete(id);
     appLimits.delete(id);
@@ -586,9 +636,6 @@ function register(host: WebContents, guest: WebContents, partition: string): voi
   };
   guest.on("unresponsive", () => responsive(true));
   guest.on("responsive", () => responsive(false));
-
-  // A person clicking or typing in a page an agent drives wins it for a moment.
-  guest.on("input-event", (_event, input) => noteGuestInput(guest.id, input.type));
 
   forwardCommands(host, guest);
 

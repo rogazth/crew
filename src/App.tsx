@@ -653,6 +653,7 @@ export function App() {
               onClearTerminalInput={tabs.clearInput}
               onOpenBrowserTab={tabs.openIn}
               onAdoptBrowserTab={tabs.adopt}
+              onCloseBrowserTab={tabs.closeIn}
               files={files}
               onConfirm={confirms.ask}
               renderBlank={(pane) => (

@@ -8,15 +8,19 @@ import { loadSitePermissions } from "../hooks/useSitePermissions";
 import { downloads as downloadStore, isRunning } from "../lib/browser/downloads";
 import { paneHandle } from "../lib/browser/handles";
 import { shieldFocus } from "../lib/browser/agentFocus";
+import { handoffs } from "../lib/browser/agentPages";
 import { leases } from "../lib/browser/leases";
 import { pages } from "../lib/browser/pageStore";
 import { prompts } from "../lib/browser/prompts";
 import { safeStart } from "../lib/browser/safeStart";
 import { liveGuests, sweep, SWEEP_MS, touch, type MemoryPressure, type Warm } from "../lib/browser/retention";
+import type { CloseTabAnswer, CloseTabRequest } from "../lib/browser/bridge";
 import { browserHost } from "../lib/host";
 import { newBrowserTab, paneId, type BrowserTabPatch } from "../lib/tabs";
 import type { Session, SessionStatus, Tab } from "../lib/types";
 import type { MountedPane } from "./WorkspacePanes";
+import { useAccessWatch } from "./browser/useBrowserAccess";
+import { PaneBoundary } from "./browser/PaneBoundary";
 
 /** The toolbar, the address bar and the guest wiring load with the first page, not with the window. */
 const BrowserPane = lazy(() => import("./browser/BrowserPane").then((m) => ({ default: m.BrowserPane })));
@@ -30,6 +34,19 @@ type Props = {
   onPatch: (workspaceId: string, tabId: string, patch: BrowserTabPatch) => void;
   onOpenTab: (workspaceId: string, tab: Tab, opts: { opener: string; background: boolean }) => void;
   onAdopt: (context: string, tab: Tab) => void;
+  /**
+   * Closes a tab in `context`'s strip as the person closing it does (close
+   * order, saved stack, the daemon told). An agent's close_tab arrives here.
+   * False when that strip holds no such tab. Until the app passes it, those
+   * calls time out in main with an error.
+   */
+  onCloseTab?: (context: string, tabId: string) => boolean;
+};
+
+/** Main's half of close_tab, until the preload offers it; until then main hears no answer and says so. */
+type CloseHost = {
+  onCloseTab?: (cb: (request: CloseTabRequest) => void) => () => void;
+  answerCloseTab?: (answer: CloseTabAnswer) => void;
 };
 
 const isBrowser = (pane: MountedPane): pane is BrowserMount => pane.tab.kind === "browser";
@@ -43,8 +60,10 @@ const AT_WORK: ReadonlySet<SessionStatus> = new Set(["starting", "working", "nee
  * long they go unseen, until memory runs critically short; then they go cold,
  * one at a time, until looked at again.
  */
-export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt }: Props) {
+export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt, onCloseTab }: Props) {
   const { prefs } = useBrowserPrefs();
+  // Mounted for the life of the window: the requests to use the person's browser stay current.
+  useAccessWatch();
   const browsers = panes.filter(isBrowser);
   const visible = browsers.find((pane) => pane.visible) ?? null;
   const visibleId = visible?.id ?? null;
@@ -138,9 +157,9 @@ export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt }: Props
     known.current = now;
   });
 
-  const latest = useRef({ panes, browsers, visible, onOpenTab, onAdopt, ids, pinnedIds, busy });
+  const latest = useRef({ panes, browsers, visible, onOpenTab, onAdopt, onCloseTab, ids, pinnedIds, busy });
   useEffect(() => {
-    latest.current = { panes, browsers, visible, onOpenTab, onAdopt, ids, pinnedIds, busy };
+    latest.current = { panes, browsers, visible, onOpenTab, onAdopt, onCloseTab, ids, pinnedIds, busy };
   });
 
   // Every so often, while the OS says memory is critical, one hidden page goes cold.
@@ -179,12 +198,12 @@ export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt }: Props
         leases.summon(request.tab);
         const pane = latest.current.browsers.find((p) => p.tab.id === request.tab);
         if (!pane) {
-          latest.current.onAdopt(request.context, {
-            id: request.tab,
-            kind: "browser",
-            url: request.url,
-            title: request.title,
-          });
+          const tab: Tab = { id: request.tab, kind: "browser", url: request.url, title: request.title };
+          latest.current.onAdopt(request.context, tab);
+          // A page the person asked to see in their own browser comes to the front; one the agent handed over waits behind.
+          if (request.open && handoffs.take(request.url)) {
+            latest.current.onOpenTab(request.context, tab, { opener: latest.current.visible?.tab.id ?? request.tab, background: false });
+          }
           return;
         }
         // Main lost track of a guest that is still up (a window reload); tell it again.
@@ -193,6 +212,21 @@ export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt }: Props
       }),
     [],
   );
+  // An agent is done with a tab it opened: it goes the way the person's ⌘W would take it.
+  useEffect(() => {
+    const host = browserHost() as CloseHost | null;
+    return host?.onCloseTab?.((request) => {
+      const { browsers: open, onCloseTab: close } = latest.current;
+      if (!close) return;
+      const pane = open.find((p) => p.tab.id === request.tab);
+      const context = pane?.workspaceId ?? request.context;
+      if (!context) {
+        host.answerCloseTab?.({ id: request.id, outcome: "gone" });
+        return;
+      }
+      host.answerCloseTab?.({ id: request.id, outcome: close(context, request.tab) ? "closed" : "gone" });
+    });
+  }, []);
   useEffect(
     () =>
       browserHost()?.onOpenTab((request) => {
@@ -231,7 +265,7 @@ export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt }: Props
     };
   }, []);
 
-  return browsers.map((pane) => {
+  const panesOut = browsers.map((pane) => {
     // A page an agent drives while you look elsewhere stays laid out, under
     // the pane on screen and behind a cover. A hidden guest draws nothing:
     // its screenshots never come, and clicks land on a page of no size.
@@ -244,33 +278,41 @@ export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt }: Props
         aria-hidden={staged || undefined}
         className={staged ? "pointer-events-none absolute inset-0 -z-10" : "absolute inset-0"}
       >
-        <Suspense fallback={null}>
-          <BrowserPane
-            pageId={pane.tab.id}
-            workspaceId={pane.workspaceId}
-            url={pane.tab.url}
-            icon={pane.tab.icon ?? null}
-            incognito={pane.tab.incognito === true}
-            file={pane.tab.file ?? null}
-            live={live.has(pane.id)}
-            visible={pane.visible}
-            searchTemplate={prefs.searchTemplate}
-            sessions={sessions}
-            onPatch={(patch) => onPatch(pane.workspaceId, pane.tab.id, patch)}
-            onOpenFile={(url) => onOpenTab(pane.workspaceId, newBrowserTab(url), { opener: pane.tab.id, background: false })}
-            onPinned={(on) =>
-              setPinned((current) => {
-                if (current.has(pane.id) === on) return current;
-                const next = new Set(current);
-                if (on) next.add(pane.id);
-                else next.delete(pane.id);
-                return next;
-              })
-            }
-          />
-        </Suspense>
+        <PaneBoundary>
+          <Suspense fallback={null}>
+            <BrowserPane
+              pageId={pane.tab.id}
+              workspaceId={pane.workspaceId}
+              url={pane.tab.url}
+              icon={pane.tab.icon ?? null}
+              incognito={pane.tab.incognito === true}
+              file={pane.tab.file ?? null}
+              live={live.has(pane.id)}
+              visible={pane.visible}
+              searchTemplate={prefs.searchTemplate}
+              sessions={sessions}
+              onPatch={(patch) => onPatch(pane.workspaceId, pane.tab.id, patch)}
+              onOpenFile={(url) => onOpenTab(pane.workspaceId, newBrowserTab(url), { opener: pane.tab.id, background: false })}
+              onPinned={(on) =>
+                setPinned((current) => {
+                  if (current.has(pane.id) === on) return current;
+                  const next = new Set(current);
+                  if (on) next.add(pane.id);
+                  else next.delete(pane.id);
+                  return next;
+                })
+              }
+            />
+          </Suspense>
+        </PaneBoundary>
         {staged && <div className="absolute inset-0 bg-canvas" />}
       </div>
     );
   });
+
+  return (
+    <>
+      {panesOut}
+    </>
+  );
 }

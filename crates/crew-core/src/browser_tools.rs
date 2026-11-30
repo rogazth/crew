@@ -3,8 +3,10 @@
 //! out. As a [`ToolFamily`] they are listed to every kind of caller.
 //!
 //! What is decided here: which tab a call is about, whether the caller may
-//! touch it (its own workspace only), and the lease. What a tool does to the
-//! page happens in Electron main, which this reaches through the relay.
+//! touch it (its own workspace only), and the lease. A tab lives in one of two
+//! browsers, and what a tool does to its page happens there: the agents' own
+//! (`agent:<uuid>`, in this daemon, see `agent_browser`) or the user's
+//! (`browser:<uuid>`, in Electron main, reached through the relay).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -13,7 +15,9 @@ use std::time::Duration;
 use crew_protocol::BrowserPageRef;
 use serde_json::{json, Value};
 
+use crate::agent_browser::{Device, OpenError, OwnBrowser, OwnTab, TAB_PREFIX};
 use crate::browser::{self, OpenPage};
+use crate::browser_access::{self, Access, Want};
 use crate::browser_leases::{Holder, Leases};
 use crate::browser_relay::{gone_message, BrowserRelay};
 use crate::caller::Caller;
@@ -35,17 +39,33 @@ const OPENED_GRACE_MS: i64 = 30_000;
 /// user's own browser; the rest of the tools only do what a person could.
 pub const EVALUATE_NEEDS_FULL: &str = "browser_evaluate runs any script in the page, which may be signed in with the user's own accounts, so it is only for sessions with full autonomy. Ask the user to raise your autonomy to full if you need it; the other browser tools work as they are.";
 
+/// The most one call waits on the user's answer to use their browser, for a
+/// CLI known to let Crew's calls run 65 minutes (`providers::claude::MCP_TIMEOUT_MS`,
+/// Codex's and opencode's the same). Past it the call says to call again.
+const USER_WAIT_LONG: Duration = Duration::from_secs(50 * 60);
+/// The same for a CLI whose own limit Crew does not know (Cursor, Grok): under
+/// the minute most MCP clients give a call.
+const USER_WAIT_SHORT: Duration = Duration::from_secs(45);
+
 /// How long crewd waits on the window for `tool`, or `None` when it is not a
 /// browser tool. Whoever waits on crewd (the MCP shim, the `crew` commands) goes by
 /// this too, plus a margin, so crewd's own answer, a timeout included, always
-/// reaches them before they give up.
+/// reaches them before they give up. The wait on the user comes first, out of
+/// this budget: see [`user_wait`].
 pub fn budget(tool: &str, args: &Value) -> Option<Duration> {
     match tool {
-        "open_tab" | "browser_navigate" => Some(LOAD_TIMEOUT),
+        "open_tab" | "browser_navigate" | "show_tab" => Some(LOAD_TIMEOUT),
         "browser_wait_for" => Some(CALL_TIMEOUT + Duration::from_secs(wait_secs(args))),
         _ if is_browser_tool(tool) => Some(CALL_TIMEOUT),
         _ => None,
     }
+}
+
+/// How long `tool` may wait on the user before its own budget starts, or
+/// `None` when it never asks them: every browser tool may, as the tab it
+/// names (or the last one) may be theirs.
+pub fn user_wait(tool: &str) -> Option<Duration> {
+    is_browser_tool(tool).then_some(USER_WAIT_LONG)
 }
 
 fn wait_secs(args: &Value) -> u64 {
@@ -90,25 +110,46 @@ pub fn catalog() -> Vec<Tool> {
     [
         Tool {
             name: "list_tabs",
-            description: "List the browser tabs in this workspace: id, title, URL, and who is using each one.",
+            description: "List this workspace's browser tabs in both browsers: id, title, URL, which browser it is in, its identity, and who is using it.",
             schema: json!({ "type": "object", "properties": {} }),
             audience: Audience::EVERYONE,
             cli: vec![cli("tabs", "list").alias(&["ls"]).eg("crew tabs list")],
         },
         Tool {
             name: "open_tab",
-            description: "Open a new browser tab in Crew at a URL. It stays in the user's tab strip after you are done, so use a tab from list_tabs when one is already on the page.",
+            description: "Open a tab at a URL. By default in your own browser, in the background, where the user does not see it; browser \"user\" opens it in the user's browser instead.",
             schema: json!({
                 "type": "object",
-                "properties": { "url": { "type": "string", "description": "http(s) URL." } },
+                "properties": {
+                    "url": { "type": "string", "description": "http(s) URL." },
+                    "browser": { "type": "string", "enum": ["own", "user"], "description": "own (default): yours, in the background. user: the user's, with their sign-ins." },
+                    "identity": { "type": "string", "description": "Own browser: a named cookie jar shared by this workspace's sessions and kept across restarts, e.g. staff or customer. Unnamed, the jar is yours alone." },
+                    "device": { "type": "string", "enum": ["desktop", "mobile"], "description": "Own browser: mobile is a phone's screen, touch and user agent." }
+                },
                 "required": ["url"]
             }),
             audience: Audience::EVERYONE,
-            cli: vec![cli("tabs", "open").pos(&["url"]).eg("crew tabs open http://localhost:5173")],
+            cli: vec![cli("tabs", "open").pos(&["url"]).eg(
+                "crew tabs open http://localhost:5173\n  crew tabs open http://localhost:5173/admin --identity staff\n  crew tabs open https://example.com --browser user",
+            )],
+        },
+        Tool {
+            name: "close_tab",
+            description: "Close a tab you opened, in either browser.",
+            schema: with_tab(json!({}), &[]),
+            audience: Audience::EVERYONE,
+            cli: vec![cli("tabs", "close").eg("crew tabs close --tab agent:5f0c…")],
+        },
+        Tool {
+            name: "show_tab",
+            description: "Move a page from your own browser to the user's, signed in as you were on that site: use it when the user asks to see a page you have, or when a human check needs them. Your tab closes, and you hold the new one.",
+            schema: with_tab(json!({}), &[]),
+            audience: Audience::EVERYONE,
+            cli: vec![cli("tabs", "show").eg("crew tabs show --tab agent:5f0c…")],
         },
         Tool {
             name: "release_tab",
-            description: "Let go of a browser tab you hold, so someone else can drive it. Every browser tool takes the tab it acts on; tabs you stop using free themselves after two minutes.",
+            description: "Let go of a tab you hold without closing it, so someone else can drive it. Tabs you stop using free themselves after two minutes.",
             schema: with_tab(json!({}), &[]),
             audience: Audience::EVERYONE,
             cli: vec![cli("tabs", "release").eg("crew tabs release --tab 12")],
@@ -177,7 +218,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "browser_activity",
-            description: "What the tab did since you started driving it: kind console is its console messages and uncaught errors; kind network its requests, with method, status and URL.",
+            description: "What the tab did since you started driving it: kind console is its console messages and uncaught errors (in your own browser, a page's own console only on dev hosts); kind network its requests, with method, status and URL.",
             schema: with_tab(
                 json!({ "kind": { "type": "string", "enum": ACTIVITY.map(|(kind, _)| kind) } }),
                 &["kind"],
@@ -221,6 +262,12 @@ pub struct BrowserTools {
     store: Store,
     relay: BrowserRelay,
     leases: Leases,
+    own: OwnBrowser,
+    /// Which sessions may use the user's browser.
+    access: Access,
+    /// Tabs of the user's browser a session opened, and whose holder key:
+    /// only those a session may close.
+    openers: Arc<Mutex<HashMap<String, String>>>,
     /// Tabs `open_tab` made, until the window's strip has them, and the host each went to.
     opened: Arc<Mutex<HashMap<String, (Located, i64)>>>,
 }
@@ -235,7 +282,89 @@ struct Located {
 
 impl BrowserTools {
     pub fn new(store: Store, relay: BrowserRelay, leases: Leases) -> Self {
-        Self { store, relay, leases, opened: Arc::new(Mutex::new(HashMap::new())) }
+        let dir = match store.dir() {
+            Some(dir) => dir.join("agent-browser"),
+            None => crate::paths::tmp("agent-browser"),
+        };
+        let own = OwnBrowser::new(store.clone(), dir);
+        Self {
+            store,
+            relay,
+            leases,
+            own,
+            access: Access::new(),
+            openers: Arc::default(),
+            opened: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn access(&self) -> &Access {
+        &self.access
+    }
+
+    /// The user stops whoever drives `tab`: the lease goes, the session's
+    /// grant goes, and the tab stays barred to it until the user next allows
+    /// one of its requests. What "take back" does.
+    pub fn stop_tab(&self, tab: &str) {
+        let now = now_millis();
+        // Its lease may have lapsed already: the last session to hold it is the one stopped.
+        if let Some(session) = self.leases.last_holder(tab).and_then(|holder| holder.session_id) {
+            self.access.stop(&self.store, &session, tab);
+        }
+        self.leases.force_release(tab, now);
+        // What it is doing there now ends too, and the window drops it.
+        self.relay.cancel_tab(tab, browser_access::STOPPED);
+    }
+
+    /// A session's turn ended: it lets go of the user's tabs, and a request
+    /// it left on their screen goes.
+    pub fn turn_ended(&self, session_id: &str) {
+        self.leases.release_user_tabs(session_id, now_millis());
+        self.access.cancel(session_id);
+    }
+
+    /// Ok when `holder` may use the user's browser for `want`. With no window
+    /// connected there is nobody to ask, and the call says so on its own.
+    /// Asking waits on the user, as long as the session's CLI lets one call run.
+    /// A yes the session had not heard of comes with [`browser_access::granted`],
+    /// for the call's answer.
+    fn user_access(&self, workspace_id: &str, holder: &Holder, want: Want) -> Result<Option<String>, String> {
+        if holder.session_id.is_some()
+            && !self.relay.has_host()
+            && browser_access::mode(&self.store) != browser_access::Mode::Never
+        {
+            return Err(self.user_error(self.relay.no_host().to_string()));
+        }
+        self.access.check(&self.store, workspace_id, holder, want, self.user_wait_for(holder))
+    }
+
+    /// How long `holder`'s CLI lets a call wait on the user.
+    fn user_wait_for(&self, holder: &Holder) -> Duration {
+        let provider = holder
+            .session_id
+            .as_ref()
+            .and_then(|id| crate::session::get(&self.store, id.clone()).ok().flatten())
+            .map(|row| row.provider);
+        match provider.as_deref() {
+            Some("claude" | "codex" | "opencode") => USER_WAIT_LONG,
+            _ => USER_WAIT_SHORT,
+        }
+    }
+
+    /// The agents' own browser.
+    pub fn own(&self) -> &OwnBrowser {
+        &self.own
+    }
+
+    /// A deleted workspace's tabs of the agents' browser close, and its saved identities go.
+    pub fn workspace_gone(&self, workspace_id: &str) {
+        self.own.workspace_gone(workspace_id);
+    }
+
+    /// A deleted session's tabs in its own browser close, and its jar goes.
+    pub fn session_gone(&self, session_id: &str) {
+        self.own.session_gone(session_id);
+        lock(&self.openers).retain(|_, opener| opener != session_id);
     }
 
     pub fn relay(&self) -> &BrowserRelay {
@@ -260,6 +389,8 @@ impl BrowserTools {
             "list_tabs" => self.list_tabs(workspace_id, holder, args),
             "open_tab" => self.open_tab(workspace_id, holder, args),
             "release_tab" => self.release_tab(workspace_id, holder, args),
+            "close_tab" => self.close_tab(workspace_id, holder, args),
+            "show_tab" => self.show_tab(workspace_id, holder, args),
             "browser_navigate" => self.navigate(workspace_id, holder, args),
             "browser_wait_for" => self.wait_for(workspace_id, holder, args),
             "browser_act" => self.act(workspace_id, holder, args),
@@ -271,41 +402,76 @@ impl BrowserTools {
 
     pub fn list_tabs(&self, workspace_id: &str, holder: &Holder, _args: &Value) -> Result<Value, String> {
         let now = now_millis();
-        let pages = self.pages_of(workspace_id, now)?;
-        if pages.is_empty() {
+        let mut pages = self.pages_of(workspace_id, now)?;
+        // Off for agents: the user's tabs are not theirs to see either.
+        if holder.session_id.is_some() && browser_access::mode(&self.store) == browser_access::Mode::Never {
+            pages.clear();
+        }
+        // A session's private tabs are nobody else's business.
+        let own: Vec<OwnTab> = self
+            .own
+            .tabs(workspace_id)
+            .into_iter()
+            .filter(|tab| holder.session_id.is_none() || tab.identity.is_some() || tab.opener.0 == holder.key)
+            .collect();
+        // Without the user's leave, a session sees which sites their tabs are on, and no more.
+        let host_only = holder.session_id.is_some()
+            && !pages.is_empty()
+            && browser_access::mode(&self.store) == browser_access::Mode::Ask
+            && !self.access.granted(&self.store, holder);
+        if pages.is_empty() && own.is_empty() {
             if self.relay.is_remote() && !self.relay.has_host() {
                 return Ok(text(format!("No browser tabs here. {}", self.relay.no_host())));
             }
             return Ok(text("No browser tabs in this workspace. open_tab makes one."));
         }
         let default = self.leases.last_tab(&holder.key);
-        // With more than one Mac, each tab says whose it is.
-        let named = self.relay.host_count() > 1;
-        let lines: Vec<String> = pages
+        let who = |tab: &str| match self.leases.holder_of(tab, now) {
+            Some(lease) if lease.session_id.as_deref() == holder.session_id.as_deref() && lease.holder == holder.label => {
+                format!("yours for ~{} s", secs(lease.until - now))
+            }
+            Some(lease) => format!("in use by {}, free in ~{} s", lease.holder, secs(lease.until - now)),
+            None => "free".into(),
+        };
+        let line = |id: &str, title: &str, url: &str, place: String| {
+            let title = if title.is_empty() { "(untitled)" } else { title };
+            let url = if url.is_empty() { "about:blank" } else { url };
+            let mark = if default.as_deref() == Some(id) { " (default)" } else { "" };
+            format!("{id}{mark}  \"{title}\"  {url}  [{}]  {place}", who(id))
+        };
+        let mut lines: Vec<String> = own
             .iter()
-            .map(|Located { page, host }| {
-                let title = if page.title.is_empty() { "(untitled)" } else { page.title.as_str() };
-                let url = if page.url.is_empty() { "about:blank" } else { page.url.as_str() };
-                let who = match self.leases.holder_of(&page.page_id, now) {
-                    Some(lease)
-                        if lease.session_id.as_deref() == holder.session_id.as_deref() && lease.holder == holder.label =>
-                    {
-                        format!("yours for ~{} s", secs(lease.until - now))
-                    }
-                    Some(lease) => format!("in use by {}, free in ~{} s", lease.holder, secs(lease.until - now)),
-                    None => "free".into(),
-                };
-                let mark = if default.as_deref() == Some(page.page_id.as_str()) { " (default)" } else { "" };
-                let on = match host.and_then(|host| self.relay.host_name(host)) {
-                    Some(name) if named => format!("  on {name}"),
-                    _ => String::new(),
-                };
-                format!("{}{mark}  \"{title}\"  {url}  [{who}]{on}", page.page_id)
+            .map(|tab| {
+                let mut place = String::from("your own browser, in the background");
+                match &tab.identity {
+                    Some(name) => place.push_str(&format!(", identity {name}")),
+                    None => place.push_str(&format!(", private cookies of {}", opener_name(&tab.opener))),
+                }
+                if tab.device == Device::Mobile {
+                    place.push_str(", mobile");
+                }
+                line(&tab.id, &tab.title, &tab.url, place)
             })
             .collect();
+        // With more than one Mac, each tab says whose it is.
+        let named = self.relay.host_count() > 1;
+        lines.extend(pages.iter().map(|Located { page, host }| {
+            let place = match host.and_then(|host| self.relay.host_name(host)) {
+                Some(name) if named => format!("the user's browser on {name}"),
+                _ => "the user's browser".into(),
+            };
+            if host_only {
+                let host = url::Url::parse(&page.url).ok().and_then(|url| url.host_str().map(String::from)).unwrap_or_default();
+                return line(&page.page_id, "(ask to see)", &host, place);
+            }
+            line(&page.page_id, &page.title, &page.url, place)
+        }));
+        if host_only {
+            lines.push("Asking to use one of the user's tabs shows the rest.".into());
+        }
         Ok(text(match self.remote_note() {
-            Some(note) => format!("{note}\n{}", lines.join("\n")),
-            None => lines.join("\n"),
+            Some(note) if !pages.is_empty() => format!("{note}\n{}", lines.join("\n")),
+            _ => lines.join("\n"),
         }))
     }
 
@@ -329,6 +495,52 @@ impl BrowserTools {
         if !web_url(url) {
             return Err(format!("Only http(s) pages open in Crew's browser, not {url}"));
         }
+        let identity = arg(args, "identity");
+        let device = Device::parse(arg(args, "device"))?;
+        match arg(args, "browser").unwrap_or("own") {
+            "user" if identity.is_some() || device != Device::Desktop => {
+                Err("identity and device are for your own browser; the user's browser has the user's own sign-ins.".into())
+            }
+            "user" => self.open_user(workspace_id, holder, url, &Budget::of("open_tab", args)),
+            "own" => {
+                match self.own.open(workspace_id, (&holder.key, &holder.label), url, identity, device) {
+                    Ok((tab, out)) => {
+                        self.leases.claim(&tab, workspace_id, holder, now_millis())?;
+                        Ok(out)
+                    }
+                    // Never left without a browser where there was one: the user's, as before.
+                    Err(OpenError::Unavailable(why)) => {
+                        let note = format!(
+                        "Your own browser cannot run here ({why}), so this tab is in the user's browser, where they see it{}.",
+                        if identity.is_some() || device != Device::Desktop { ", without the identity or device you asked for" } else { "" }
+                    );
+                        let out = self
+                            .open_user(workspace_id, holder, url, &Budget::of("open_tab", args))
+                            .map_err(|error| format!("{note} {error}"))?;
+                        Ok(with_note(out, &note))
+                    }
+                    Err(OpenError::Failed(error) | OpenError::Downloading(error)) => Err(error),
+                }
+            }
+            other => Err(format!("browser is own or user, not {other}")),
+        }
+    }
+
+    /// A tab in the user's browser, on the Mac they were at last.
+    fn open_user(&self, workspace_id: &str, holder: &Holder, url: &str, budget: &Budget) -> Result<Value, String> {
+        self.open_user_with(workspace_id, holder, url, None, budget).map(|(_, out)| out)
+    }
+
+    /// A tab in the user's browser, and its id. `cookies` go into the user's
+    /// browser before the page loads.
+    fn open_user_with(
+        &self,
+        workspace_id: &str,
+        holder: &Holder,
+        url: &str,
+        cookies: Option<&[crew_protocol::ImportedCookie]>,
+        budget: &Budget,
+    ) -> Result<(String, Value), String> {
         let now = now_millis();
         let tab = format!("browser:{}", uuid::Uuid::new_v4());
         let page = OpenPage {
@@ -339,29 +551,33 @@ impl BrowserTools {
             title: String::new(),
         };
         // It opens on the Mac the user was at last.
-        let host = self.relay.default_host().ok_or_else(|| self.relay.no_host().to_string())?;
+        let host = self.relay.default_host().ok_or_else(|| self.user_error(self.relay.no_host().to_string()))?;
+        let granted = self.user_access(workspace_id, holder, Want { tab: None, title: String::new(), url: url.to_string() })?;
+        // The page's own time starts once the user has said yes.
+        let budget = &budget.restart();
         // Taken before it exists, so the window pins it from the first moment.
         self.leases.claim(&tab, workspace_id, holder, now)?;
         let located = Located { page: page.clone(), host: Some(host) };
         self.opened().insert(tab.clone(), (located, now));
-        match self.relay.call(Some(host), &tab, "open_tab", json!({ "url": url }), Some(page_ref(&page)), LOAD_TIMEOUT) {
+        if holder.session_id.is_some() {
+            lock(&self.openers).insert(tab.clone(), holder.key.clone());
+        }
+        let mut args = json!({ "url": url });
+        if let Some(cookies) = cookies {
+            args["cookies"] = json!(cookies);
+        }
+        match self.relay.call(Some(host), &tab, "open_tab", args, Some(page_ref(&page)), budget.left()) {
             Ok(out) if self.relay.is_remote() => {
                 let name = self.relay.host_name(host).unwrap_or_else(|| "the Mac".into());
                 let note =
                     format!("It is in Crew on {name}, over the network: each call is slower than a browser on this machine.");
-                Ok(match out {
-                    Value::Array(mut blocks) => {
-                        blocks.push(json!({ "type": "text", "text": note }));
-                        Value::Array(blocks)
-                    }
-                    other => other,
-                })
+                Ok((tab, noted(with_note(out, &note), granted)))
             }
-            Ok(out) => Ok(out),
+            Ok(out) => Ok((tab, noted(out, granted))),
             // No window heard of it, so there is no tab.
             Err(error) if error == self.relay.no_host() || !self.relay.is_host(host) => {
                 self.tab_closed(&tab);
-                Err(error)
+                Err(self.user_error(error))
             }
             // The window may have made the tab anyway, or be making it still:
             // it stays the caller's, and is named, so no tab is left open that
@@ -380,9 +596,121 @@ impl BrowserTools {
         self.leases.forget_tab(tab, now_millis());
     }
 
+    /// Moves a page from the agents' browser to the user's: a new tab there at
+    /// its URL, with its site's cookies, and the agent's tab closed. A session
+    /// needs the user's leave, as for any use of their browser, and keeps the
+    /// new tab under its lease; the user needs none and holds no lease.
+    pub fn show_tab(&self, workspace_id: &str, holder: &Holder, args: &Value) -> Result<Value, String> {
+        let tab = self.tab_for(holder, args)?;
+        if !OwnBrowser::is_tab(&tab) {
+            self.page(workspace_id, &tab, now_millis())?;
+            return Err(format!("{tab} is already in the user's browser."));
+        }
+        let budget = Budget::of("show_tab", args);
+        self.own_tab_for(workspace_id, &tab, holder)?;
+        self.leases.claim(&tab, workspace_id, holder, now_millis())?;
+        let handoff = self.own.handoff(&tab)?;
+        let (shown, out) = self.open_user_with(workspace_id, holder, &handoff.url, Some(&handoff.cookies), &budget)?;
+        let _ = self.own.close(&tab);
+        self.leases.forget_tab(&tab, now_millis());
+        let mine = holder.session_id.is_some();
+        if !mine {
+            self.leases.release(&shown, holder, now_millis());
+        }
+        let note = format!(
+            "{tab} is now {shown} in the user's browser, with {} cookie{} of {}; cookies the user already had for it are kept, and yours were not set over them. {tab} is closed.{}",
+            handoff.cookies.len(),
+            if handoff.cookies.len() == 1 { "" } else { "s" },
+            handoff.site,
+            if mine { " You hold the new tab: release_tab when you are done with it." } else { "" }
+        );
+        Ok(with_note(out, &note))
+    }
+
+    /// The user's "open in my browser" on a tab of the agents' browser.
+    pub fn show_tab_for_user(&self, tab: &str) -> Result<Value, String> {
+        let workspace = self.own.tab(tab).map(|own| own.workspace_id).ok_or_else(|| no_tab(tab))?;
+        // The user's word is over the agent's lease: the page is theirs to take.
+        self.leases.force_release(tab, now_millis());
+        self.show_tab(&workspace, &Holder::user(), &json!({ "tab": tab }))
+    }
+
+    /// The user closes a tab of the agents' browser: its lease goes, and its
+    /// session hears on its next call that the user closed it.
+    pub fn close_own_for_user(&self, tab: &str) -> Result<(), String> {
+        self.own.close_by_user(tab)?;
+        // The lease goes, and the tab stays the session's default, so its next call hears why.
+        self.leases.force_release(tab, now_millis());
+        Ok(())
+    }
+
+    /// The same for every tab a session has there. How many.
+    pub fn close_session_own_for_user(&self, session_id: &str) -> usize {
+        let tabs: Vec<String> = self
+            .own
+            .listing()
+            .tabs
+            .into_iter()
+            .filter(|tab| tab.session_id.as_deref() == Some(session_id))
+            .map(|tab| tab.tab)
+            .collect();
+        let count = self.own.close_session_by_user(session_id);
+        for tab in tabs {
+            self.leases.force_release(&tab, now_millis());
+        }
+        count
+    }
+
+    /// Closes a tab the caller opened. A session may not close the user's
+    /// own tabs; the user may close any.
+    pub fn close_tab(&self, workspace_id: &str, holder: &Holder, args: &Value) -> Result<Value, String> {
+        let tab = self.tab_for(holder, args)?;
+        let now = now_millis();
+        if let Some(own) = self.own_tab(workspace_id, &tab) {
+            self.own_tab_for(workspace_id, &tab, holder)?;
+            if holder.session_id.is_some() && own.opener.0 != holder.key {
+                return Err(format!("{tab} was opened by {}; release_tab lets go of it.", own.opener.1));
+            }
+            self.leases.claim(&tab, workspace_id, holder, now)?;
+            self.own.close(&tab)?;
+            self.leases.forget_tab(&tab, now_millis());
+            return Ok(text(format!("Closed {tab}.")));
+        }
+        let Located { page, host } = self.page(workspace_id, &tab, now)?;
+        let opener = lock(&self.openers).get(&tab).cloned();
+        if holder.session_id.is_some() && opener.as_deref() != Some(holder.key.as_str()) {
+            return Err(format!("{tab} is the user's tab, so it stays open; release_tab lets go of it."));
+        }
+        if holder.session_id.is_some() && self.leases.under_control(&tab, now) {
+            return Err(browser_access::IN_CONTROL.into());
+        }
+        self.leases.claim(&tab, workspace_id, holder, now)?;
+        let want = Want { tab: Some(tab.clone()), title: page.title.clone(), url: page.url.clone() };
+        let granted = match self.user_access(workspace_id, holder, want) {
+            Ok(granted) => granted,
+            Err(error) => {
+                self.leases.release(&tab, holder, now_millis());
+                return Err(error);
+            }
+        };
+        // The wait may have outlasted the lease: taken again, and the call's time starts now.
+        self.leases.claim(&tab, workspace_id, holder, now_millis())?;
+        let budget = Budget::of("close_tab", args);
+        self.relay
+            .call(host, &tab, "close_tab", json!({}), Some(page_ref(&page)), budget.left())
+            .map_err(|e| self.user_error(e))?;
+        self.tab_closed(&tab);
+        lock(&self.openers).remove(&tab);
+        Ok(noted(text(format!("Closed {tab}.")), granted))
+    }
+
     pub fn release_tab(&self, workspace_id: &str, holder: &Holder, args: &Value) -> Result<Value, String> {
         let tab = self.tab_for(holder, args)?;
-        self.page(workspace_id, &tab, now_millis())?;
+        if OwnBrowser::is_tab(&tab) && self.own_tab(workspace_id, &tab).is_some() {
+            self.own_tab_for(workspace_id, &tab, holder)?;
+        } else {
+            self.page(workspace_id, &tab, now_millis())?;
+        }
         if self.leases.release(&tab, holder, now_millis()) {
             Ok(text(format!("Released {tab}.")))
         } else {
@@ -460,17 +788,84 @@ impl BrowserTools {
     fn drive(&self, workspace_id: &str, holder: &Holder, tool: &str, args: &Value) -> Result<Value, String> {
         let now = now_millis();
         let tab = self.tab_for(holder, args)?;
+        if OwnBrowser::is_tab(&tab) {
+            self.own_tab_for(workspace_id, &tab, holder)?;
+            if holder.session_id.is_some() && INPUT_TOOLS.contains(&tool) && self.leases.under_control(&tab, now) {
+                return Err(browser_access::IN_CONTROL.into());
+            }
+            self.leases.claim(&tab, workspace_id, holder, now)?;
+            return self.own.call(&tab, tool, args);
+        }
         let Located { page, host } = self.page(workspace_id, &tab, now)?;
+        if holder.session_id.is_some() && INPUT_TOOLS.contains(&tool) && self.leases.under_control(&tab, now) {
+            return Err(browser_access::IN_CONTROL.into());
+        }
         self.leases.claim(&tab, workspace_id, holder, now)?;
-        let timeout = budget(tool, args).unwrap_or(CALL_TIMEOUT);
-        self.relay.call(host, &tab, tool, args.clone(), Some(page_ref(&page)), timeout)
+        let want = Want { tab: Some(tab.clone()), title: page.title.clone(), url: page.url.clone() };
+        let granted = match self.user_access(workspace_id, holder, want) {
+            Ok(granted) => granted,
+            Err(error) => {
+                self.leases.release(&tab, holder, now_millis());
+                return Err(error);
+            }
+        };
+        // The wait may have outlasted the lease: taken again, and the call's time starts now.
+        self.leases.claim(&tab, workspace_id, holder, now_millis())?;
+        let budget = Budget::of(tool, args);
+        self.relay
+            .call(host, &tab, tool, args.clone(), Some(page_ref(&page)), budget.left())
+            .map(|out| noted(out, granted))
+            .map_err(|e| self.user_error(e))
+    }
+
+    /// The user's browser is not there: what to do instead.
+    fn user_error(&self, error: String) -> String {
+        if error == self.relay.no_host() {
+            format!("{error} Or open the page in your own browser: open_tab without browser \"user\".")
+        } else {
+            error
+        }
+    }
+
+    /// A tab of the agents' own browser that `holder` may use: in its
+    /// workspace, not closed by the user, and, when its jar is a session's
+    /// own (no identity), that session's alone, lease or not.
+    fn own_tab_for(&self, workspace_id: &str, tab: &str, holder: &Holder) -> Result<OwnTab, String> {
+        if let Some(why) = self.own.closed_by_user(tab) {
+            return Err(why.into());
+        }
+        let own = self.own_tab(workspace_id, tab).ok_or_else(|| no_tab(tab))?;
+        if holder.session_id.is_some() && own.identity.is_none() && own.opener.0 != holder.key {
+            let name = opener_name(&own.opener);
+            return Err(format!("{tab} is {name}'s, with {name}'s own cookies: only {name} can use it."));
+        }
+        Ok(own)
+    }
+
+    /// A tab of the agents' own browser, if it is in this workspace.
+    fn own_tab(&self, workspace_id: &str, tab: &str) -> Option<OwnTab> {
+        self.own.tab(tab).filter(|own| own.workspace_id == workspace_id)
     }
 
     fn tab_for(&self, holder: &Holder, args: &Value) -> Result<String, String> {
         arg(args, "tab")
-            .map(tab_id)
+            .map(|given| self.tab_id(given))
             .or_else(|| self.leases.last_tab(&holder.key))
             .ok_or_else(|| "Name a tab: list_tabs shows this workspace's tabs, and open_tab makes one.".into())
+    }
+
+    /// A tab id as each browser keeps it: `agent:<uuid>` or `browser:<uuid>`.
+    /// Models pass the bare uuid often enough that it is taken for the same tab.
+    fn tab_id(&self, given: &str) -> String {
+        if given.starts_with("browser:") || given.starts_with(TAB_PREFIX) {
+            return given.to_string();
+        }
+        let own = format!("{TAB_PREFIX}{given}");
+        if self.own.has(&own) {
+            own
+        } else {
+            format!("browser:{given}")
+        }
     }
 
     /// The page, if it is in the caller's workspace. A page elsewhere reads the
@@ -497,10 +892,10 @@ impl BrowserTools {
         match found {
             Some(located) if located.page.workspace_id == workspace_id => Ok(located),
             // A tab of a Mac that went away: the agent hears why, not that it never was.
-            Some(_) => Err(format!("There is no tab {tab} in this workspace. list_tabs shows the ones there are.")),
+            Some(_) => Err(no_tab(tab)),
             None => match self.relay.gone_with(tab) {
                 Some(name) => Err(gone_message(tab, &name)),
-                None => Err(format!("There is no tab {tab} in this workspace. list_tabs shows the ones there are.")),
+                None => Err(no_tab(tab)),
             },
         }
     }
@@ -619,14 +1014,68 @@ fn prune(dir: &std::path::Path, keep: Duration) {
     }
 }
 
-/// A tab id as the strip keeps it: `browser:<uuid>`. Models pass the bare
-/// uuid often enough that it is taken for the same tab.
-fn tab_id(given: &str) -> String {
-    if given.starts_with("browser:") {
-        given.to_string()
+/// Who opened an own-browser tab, as a list line names them.
+fn opener_name(opener: &(String, String)) -> String {
+    if opener.0 == Holder::user().key {
+        "the user".into()
     } else {
-        format!("browser:{given}")
+        opener.1.clone()
     }
+}
+
+/// The calls that act on a page; the user's control of a tab stops these and lets reads through.
+const INPUT_TOOLS: &[&str] =
+    &["browser_click", "browser_hover", "browser_fill", "browser_type", "browser_press", "browser_navigate", "browser_evaluate"];
+
+/// What is left of a call's time before its caller (the MCP shim, `crew`)
+/// gives up on it. Waiting on the user is outside it: the caller allows for
+/// that wait on top ([`user_wait`]), and the budget starts once they said yes.
+struct Budget {
+    total: Duration,
+    until: std::time::Instant,
+}
+
+impl Budget {
+    fn of(tool: &str, args: &Value) -> Self {
+        let total = budget(tool, args).unwrap_or(CALL_TIMEOUT);
+        Self { total, until: std::time::Instant::now() + total }
+    }
+
+    /// The same budget again from now, after a wait on the user.
+    fn restart(&self) -> Self {
+        Self { total: self.total, until: std::time::Instant::now() + self.total }
+    }
+
+    fn left(&self) -> Duration {
+        self.until.saturating_duration_since(std::time::Instant::now()).max(Duration::from_secs(5))
+    }
+}
+
+fn no_tab(tab: &str) -> String {
+    format!("There is no tab {tab} in this workspace. list_tabs shows the ones there are.")
+}
+
+/// [`with_note`], when there is one.
+fn noted(out: Value, note: Option<String>) -> Value {
+    match note {
+        Some(note) => with_note(out, &note),
+        None => out,
+    }
+}
+
+/// A line after a tool's own answer.
+fn with_note(out: Value, note: &str) -> Value {
+    match out {
+        Value::Array(mut blocks) => {
+            blocks.push(json!({ "type": "text", "text": note }));
+            Value::Array(blocks)
+        }
+        other => other,
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn page_ref(page: &OpenPage) -> BrowserPageRef {
@@ -643,10 +1092,14 @@ mod tests {
     use std::sync::mpsc;
     use std::thread;
 
+    /// Sessions here use the user's browser without being asked; asking is
+    /// `crates/crewd/tests/user_browser_access.rs`'s.
     fn store() -> Store {
         let dir = std::env::temp_dir().join(format!("crew-browser-tools-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
-        Store::open(dir.join("crew.sqlite3")).expect("store")
+        let store = Store::open(dir.join("crew.sqlite3")).expect("store");
+        crate::settings::set(&store, crate::browser_access::ACCESS_KEY, Some("always"), crate::settings::GLOBAL).expect("always");
+        store
     }
 
     fn strip(store: &Store, context: &str, ids: &[&str]) {
@@ -685,7 +1138,14 @@ mod tests {
             true
         }));
         relay.register_host(1, crate::browser_relay::Hello::default());
-        (BrowserTools::new(store, relay, Leases::new()), seen)
+        (no_chrome(BrowserTools::new(store, relay, Leases::new())), seen)
+    }
+
+    /// Tools whose own browser finds no Chrome, so these tests never start one.
+    fn no_chrome(tools: BrowserTools) -> BrowserTools {
+        tools.own().set_resolver(Arc::new(|| None));
+        tools.own().set_installer(Err("This test downloads nothing.".into()));
+        tools
     }
 
     fn session(workspace_id: &str, autonomy: &str) -> Caller {
@@ -780,7 +1240,7 @@ mod tests {
         let (tools, seen) = tools(store());
         let ada = Holder::session("s-ada", "Ada");
         assert!(tools.open_tab("w1", &ada, &json!({ "url": "file:///etc/passwd" })).is_err());
-        tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/" })).expect("opened");
+        tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/", "browser": "user" })).expect("opened");
         let opened = seen.recv().unwrap();
         assert_eq!(opened["tool"], "open_tab");
         assert_eq!(opened["page"]["context"], "w1");
@@ -799,7 +1259,8 @@ mod tests {
     fn an_open_tab_that_fails_in_the_window_still_names_the_tab() {
         let (tools, seen) = answering(store(), |_| Err("Tab did not come up within 15 s; try again.".into()));
         let ada = Holder::session("s-ada", "Ada");
-        let error = tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/" })).expect_err("failed");
+        let error =
+            tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/", "browser": "user" })).expect_err("failed");
         let tab = seen.recv().unwrap()["tab"].as_str().unwrap().to_string();
         assert!(error.contains(&format!("The tab is {tab}")), "{error}");
         assert!(body(&tools.list_tabs("w1", &ada, &json!({})).unwrap()).contains(&tab));
@@ -808,10 +1269,18 @@ mod tests {
 
     #[test]
     fn an_open_tab_no_window_heard_of_is_forgotten() {
-        let tools = BrowserTools::new(store(), BrowserRelay::new(), Leases::new());
+        let tools = no_chrome(BrowserTools::new(store(), BrowserRelay::new(), Leases::new()));
         let ada = Holder::session("s-ada", "Ada");
-        let error = tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/" })).expect_err("no host");
-        assert_eq!(error, crate::browser_relay::NO_HOST);
+        let error =
+            tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/", "browser": "user" })).expect_err("no host");
+        assert!(error.starts_with(crate::browser_relay::NO_HOST), "{error}");
+        assert!(error.contains("open the page in your own browser"), "{error}");
+        // Without Chrome here either, the agent hears both.
+        let error = tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/" })).expect_err("neither");
+        assert!(
+            error.starts_with("Your own browser cannot run here") && error.contains(crate::browser_relay::NO_HOST),
+            "{error}"
+        );
         assert!(body(&tools.list_tabs("w1", &ada, &json!({})).unwrap()).starts_with("No browser tabs"));
         assert_eq!(tools.leases().last_tab("s-ada"), None);
     }
@@ -823,7 +1292,7 @@ mod tests {
         let store = store();
         let (tools, seen) = tools(store.clone());
         let ada = Holder::session("s-ada", "Ada");
-        tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/" })).expect("opened");
+        tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/", "browser": "user" })).expect("opened");
         let tab = seen.recv().unwrap()["tab"].as_str().unwrap().to_string();
         tools.tab_closed(&tab);
         assert!(tools.snapshot("w1", &ada, &json!({})).expect_err("no default").contains("Name a tab"));
@@ -831,12 +1300,40 @@ mod tests {
         assert!(tools.leases().list(now_millis()).leases.is_empty());
 
         // Closed in a strip that had it, before any notice arrived: the strip says so.
-        tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/" })).expect("opened");
+        tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/", "browser": "user" })).expect("opened");
         let tab = seen.recv().unwrap()["tab"].as_str().unwrap().to_string();
         strip(&store, "w1", &[&tab]);
         tools.snapshot("w1", &ada, &json!({})).expect("in the strip");
         strip(&store, "w1", &[]);
         assert!(tools.snapshot("w1", &ada, &json!({ "tab": tab })).expect_err("closed").contains("no tab"));
+    }
+
+    /// With no window there is nobody to ask: the gate says so itself, so a
+    /// window connecting a moment later can never get an ungated call.
+    #[test]
+    fn with_no_window_the_gate_lets_no_session_through() {
+        let store = store();
+        crate::settings::set(&store, crate::browser_access::ACCESS_KEY, Some("ask"), crate::settings::GLOBAL).unwrap();
+        let tools = no_chrome(BrowserTools::new(store, BrowserRelay::new(), Leases::new()));
+        let ada = Holder::session("s-ada", "Ada");
+        let error = tools.user_access("w1", &ada, Want::default()).expect_err("nobody to ask");
+        assert!(error.starts_with(crate::browser_relay::NO_HOST), "{error}");
+        assert!(tools.user_access("w1", &Holder::user(), Want::default()).is_ok(), "the user needs no grant");
+    }
+
+    /// Stopping a session on a tab whose lease already ran out still bars it.
+    #[test]
+    fn stopping_a_lapsed_holder_still_bars_it() {
+        let store = store();
+        strip(&store, "w1", &["browser:a"]);
+        let (tools, _) = tools(store);
+        let ada = Holder::session("s-ada", "Ada");
+        tools.snapshot("w1", &ada, &json!({ "tab": "browser:a" })).expect("drives it");
+        // Its lease ran out long ago.
+        tools.leases().release("browser:a", &ada, now_millis());
+        tools.stop_tab("browser:a");
+        let error = tools.snapshot("w1", &ada, &json!({ "tab": "browser:a" })).expect_err("barred");
+        assert_eq!(error, crate::browser_access::STOPPED);
     }
 
     #[test]
@@ -850,7 +1347,7 @@ mod tests {
             run(&ask, "browser_evaluate", json!({ "tab": "browser:a", "expression": "document.cookie" })).expect_err("ask");
         assert_eq!(error, EVALUATE_NEEDS_FULL);
         run(&ask, "browser_navigate", json!({ "tab": "browser:a", "url": "https://example.com" })).expect("navigates");
-        run(&ask, "open_tab", json!({ "url": "https://example.com" })).expect("opens");
+        run(&ask, "open_tab", json!({ "url": "https://example.com", "browser": "user" })).expect("opens");
         tools.leases().release_all("s-ask", now_millis());
         run(&session("w1", "full"), "browser_evaluate", json!({ "tab": "browser:a", "expression": "1" })).expect("full autonomy");
         tools.leases().release_all("s-full", now_millis());
@@ -875,9 +1372,10 @@ mod tests {
     fn without_the_window_the_call_says_to_open_crew() {
         let store = store();
         strip(&store, "w1", &["browser:a"]);
-        let tools = BrowserTools::new(store, BrowserRelay::new(), Leases::new());
+        let tools = no_chrome(BrowserTools::new(store, BrowserRelay::new(), Leases::new()));
         let error = tools.snapshot("w1", &Holder::user(), &json!({ "tab": "browser:a" })).expect_err("no host");
-        assert_eq!(error, crate::browser_relay::NO_HOST);
+        assert!(error.starts_with(crate::browser_relay::NO_HOST), "{error}");
+        assert!(error.ends_with("open_tab without browser \"user\"."), "{error}");
     }
 
     #[test]
@@ -899,9 +1397,14 @@ mod tests {
         let (tools, _) = tools(store);
         let me = Holder::user();
         for spec in catalog() {
-            let args = json!({ "tab": "browser:a", "url": "https://example.com", "text": "x", "uid": "1_1",
+            let args = json!({ "tab": "browser:a", "url": "https://example.com", "browser": "user", "text": "x", "uid": "1_1",
                 "value": "v", "key": "Enter", "expression": "1", "action": "click", "kind": "console" });
             let out = tools.call("w1", &me, spec.name, &args);
+            // A tab of the user's browser has nowhere to be moved to.
+            if spec.name == "show_tab" {
+                assert_eq!(out, Err("browser:a is already in the user's browser.".into()));
+                continue;
+            }
             assert!(out.is_ok(), "{}: {out:?}", spec.name);
         }
         assert!(tools.call("w1", &me, "browser_teleport", &json!({})).is_err());
@@ -916,6 +1419,8 @@ mod tests {
             [
                 "list_tabs",
                 "open_tab",
+                "close_tab",
+                "show_tab",
                 "release_tab",
                 "browser_navigate",
                 "browser_snapshot",
@@ -999,7 +1504,7 @@ mod tests {
             true
         }));
         relay.register_host(1, crate::browser_relay::Hello::default());
-        let family = BrowserTools::new(store.clone(), relay, Leases::new());
+        let family = no_chrome(BrowserTools::new(store.clone(), relay, Leases::new()));
         let toolbox = crate::tools::Toolbox::default();
         toolbox.register(Arc::new(family));
         let transcripts = crate::transcript::TranscriptHub::new(store.clone());
@@ -1066,7 +1571,7 @@ mod tests {
         assert!(error.contains("There is no tab browser:x"), "{error}");
         // A new tab opens on the Mac the user was at last.
         tools.relay().focus(7);
-        let out = tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/" })).expect("opened");
+        let out = tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/", "browser": "user" })).expect("opened");
         let opened = seen.recv().unwrap();
         assert_eq!(opened["tool"], "open_tab");
         // It says where the tab went, and that it is far.
@@ -1089,8 +1594,8 @@ mod tests {
         tools.relay().client_gone(9);
         let list = body(&tools.list_tabs("w1", &ada, &json!({})).unwrap()).to_string();
         assert!(list.contains("No Mac with Crew open is connected"), "{list}");
-        let error = tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/" })).unwrap_err();
-        assert_eq!(error, crate::browser_relay::NO_HOST_REMOTE);
+        let error = tools.open_tab("w1", &ada, &json!({ "url": "http://localhost:3000/", "browser": "user" })).unwrap_err();
+        assert!(error.starts_with(crate::browser_relay::NO_HOST_REMOTE), "{error}");
         let held: Vec<String> = tools.leases().list(now_millis()).leases.into_iter().map(|lease| lease.tab).collect();
         assert_eq!(held, ["browser:b"], "the failed open claimed nothing");
     }

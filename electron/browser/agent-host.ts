@@ -12,15 +12,17 @@ import { createAgentTools, type Content } from "./agent-tools";
 import { linkBrowserHost, type DaemonInfo, type HostLink } from "./host-link";
 import { startRemoteHosts, type Machine } from "./remote-hosts";
 import { hasGuest, releaseUnleased, tabDriver } from "./tab-guests";
+import { importSiteCookies } from "./cookies";
+import { noticeOnPage, pageSession } from "./guests";
+import { originOf } from "../../src/lib/browser/permissions";
+import { partitionFor } from "../../src/lib/browser/bridge";
 
-const tools = createAgentTools(tabDriver());
-
-/** What counts as the user taking the page back: a press, a key or a scroll, not the pointer passing over. */
-const USER_INPUT = new Set(["mouseDown", "rawKeyDown", "keyDown", "mouseWheel", "gestureScrollBegin", "touchStart"]);
-
-export function noteGuestInput(webContentsId: number, type: string | undefined): void {
-  if (type && USER_INPUT.has(type)) tools.noteUserInput(webContentsId);
-}
+const tools = createAgentTools({
+  ...tabDriver(),
+  // Always the saved session: an agent's handed-over page never opens incognito.
+  importCookies: (url, cookies) => importSiteCookies(pageSession, partitionFor(false), url, cookies),
+  notice: (page, url, text) => noticeOnPage(page.id, originOf(url) ?? url, text),
+});
 
 /** The Mac's name as its owner set it, for a machine with more than one Mac to tell them apart. */
 function macName(): string {
@@ -61,11 +63,16 @@ export function startBrowserHost({ info, machines, onMachinesChanged }: Hosts): 
   const hello = { name: macName(), acks: true };
   // Each daemon's own lease list: a tab keeps its debugger while any of them leases it.
   const leasedBy = new Map<string, ReadonlySet<string>>();
+  let held: ReadonlySet<string> = new Set();
   const setLeases = (source: string, tabs: ReadonlySet<string>) => {
     if (tabs.size === 0) leasedBy.delete(source);
     else leasedBy.set(source, tabs);
     const all = new Set<string>();
     for (const set of leasedBy.values()) for (const tab of set) all.add(tab);
+    // A lease that went (Stop, take back, expiry, close) stops what its holder still had running there,
+    // whether or not the tab has a guest yet: one mounting for a call is stopped too.
+    for (const tab of held) if (!all.has(tab)) tools.stopTab(tab);
+    held = all;
     for (const tab of releaseUnleased(all)) tools.forgetTab(tab);
   };
   const focused = () => BrowserWindow.getFocusedWindow() !== null;

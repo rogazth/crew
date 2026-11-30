@@ -17,6 +17,7 @@ import type { PromptHandle } from "./PromptEditor";
 import { PromptWell } from "./PromptWell";
 import { AgentsClip, type AgentsLine, SubAgentsSegment, ContextRing, QuotaSegment, SendButton, SessionRemoteSegment, useQuota, WorktreeSegment } from "./ComposerParts";
 import { useWhere } from "./where";
+import { AgentPagesSegment } from "../browser/AgentPages";
 
 type Props = {
   ref?: Ref<PromptHandle>;
@@ -198,6 +199,7 @@ export function Composer({
         {work && <WorkSegment work={work} open={sheet === "work"} onOpenChange={openWork} onEscape={focusField} />}
         <ConnectorsSegment session={session} open={sheet === "connectors"} onOpenChange={openConnectors} onEscape={focusField} />
         {agentsLine && !centered && <SubAgentsSegment line={agentsLine} />}
+        <AgentPagesSegment session={session} agents={agentsLine?.agents} />
         <span className="flex-1" />
         <QuotaSegment provider={session.provider} />
         {!centered && !crowded && (

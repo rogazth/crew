@@ -155,9 +155,8 @@ Background commands in your shell end with your turn, after ten minutes at most.
 
 const BOT_BROWSER: &str = "### Browser
 
-{browser_use} Read a tab with `browser_snapshot`, act on the `uid`s it returns with `browser_act`, check errors with \
-`browser_activity`, and `release_tab` when done. If a call fails, read the error and retry; use another browser only \
-when these tools are absent or the job asks for one. If a call says Crew is not open, say so.";
+{browser_use} Read a tab with `browser_snapshot`, act on the `uid`s it returns with `browser_act`, and check errors \
+with `browser_activity`. If a call fails, read the error and retry.";
 
 // ---- a session someone started --------------------------------------------
 
@@ -197,11 +196,10 @@ Do not start a server from your shell with `&` or `nohup`: nobody can see it, st
 
 const SESSION_BROWSER: &str = "### Browser
 
-{browser_use} In it: `open_tab` `{\"url\": \"http://localhost:3000\"}` when no tab fits, \
-`browser_snapshot`, then act on the `uid`s it \
-returns with `browser_act` `{\"action\": \"click\", \"uid\": \"4_17\"}`. `browser_activity` `{\"kind\": \"console\"}` \
-shows errors; `release_tab` when you are done. If a call fails, read the error and retry rather than switching to \
-another browser. If a call says Crew is not open, say so.";
+{browser_use} In it: `open_tab` `{\"url\": \"http://localhost:3000\"}`, `browser_snapshot`, then act on the \
+`uid`s it returns with `browser_act` `{\"action\": \"click\", \"uid\": \"4_17\"}`. `browser_activity` \
+`{\"kind\": \"console\"}` shows errors. If a call fails, read the error and retry rather than switching to another \
+browser.";
 
 // ---- a session of the user's ----------------------------------------------
 
@@ -234,12 +232,22 @@ an image, such as a screenshot, put it in your reply as `![what it shows](/absol
 as a link, not the image. A ```mermaid fence draws a diagram, and an absolute file path, linked or in backticks, \
 opens that file in Crew.";
 
-/// When to reach for the browser at all, said to every reader that has it:
-/// its tabs are the user's, and an agent that browses unasked fills them.
-pub const BROWSER_USE: &str = "Crew has a browser the user sees as tabs, and every tab you open stays in their tab \
-strip. Use it when the request asks for browser work or names a page or tab, not to check your own change unasked. \
-Before opening one, call `list_tabs`: work in the tab the user named, or one already on that page, and open a new \
-tab only when none is.";
+/// Which browser to reach for, said to every reader that has the tools: its
+/// own, unless the request is about the user's tabs or sign-ins.
+pub const BROWSER_USE: &str = "You have your own browser, in the background: the user does not see it, and it \
+works with Crew closed. `open_tab` opens there by default; use it to test web work and to research. An `identity` \
+(\"staff\", \"customer\") keeps a role's cookies apart and across restarts; sign in with the credentials the \
+workspace rules give you.
+
+The user's browser holds their tabs and sign-ins. Use it only when the request names a tab, their session or their \
+account (\"the tab I have open\", \"in my browser\", \"you're already signed in\") or asks to see the page: take \
+the named tab from `list_tabs` rather than opening one. Never move to the user's browser on your own. Using it \
+asks the user first and waits for their answer; if they decline, go on without it.
+
+A human check, or a sign-in you have no credentials for, is never yours to get around: stop and tell the user. \
+Use `show_tab` when the user asks to see a page you have, or when a human check needs them. \
+Before you reply, `close_tab` the tabs you opened unless the user asked to keep them, and `release_tab` a user's tab \
+as soon as you are done with it.";
 
 // ---- rendering ---------------------------------------------------------------
 
@@ -552,7 +560,7 @@ mod tests {
     /// Each reader is told every tool `tools/list` gives it, spelled the way
     /// its harness lists them, and none it does not have.
     /// Whoever writes in a chat the user reads is told what it shows, and
-    /// whoever has the browser is told its tabs are the user's.
+    /// whoever has the browser is told which one to use.
     #[test]
     fn chat_readers_are_told_what_the_chat_shows_and_browser_holders_when_to_browse() {
         let bot_tools = every(CallerKind::Bot);
@@ -564,10 +572,10 @@ mod tests {
             assert!(text.contains("![what it shows](/absolute/path.png)") && text.contains("```mermaid"), "{text}");
         }
         for text in [&bot, &child] {
-            assert!(text.contains("names a page or tab") && !text.contains("{browser_use}"), "{text}");
+            assert!(text.contains("Never move to the user's browser on your own") && !text.contains("{browser_use}"), "{text}");
             assert!(text.contains("`mcp__crew__list_tabs`"), "{text}");
         }
-        assert!(!render_bot(Harness::Mcp, &[]).contains("names a page or tab"), "no browser, no rule");
+        assert!(!render_bot(Harness::Mcp, &[]).contains("user's browser"), "no browser, no rule");
     }
 
     #[test]
@@ -624,7 +632,7 @@ mod tests {
         let memory = text.split("### Your memory").nth(1).and_then(|rest| rest.split("###").next()).unwrap_or_default();
         assert!(!memory.contains("update_description"), "the description is not a notebook:\n{memory}");
         assert!(text.contains("Background commands in your shell end with your turn"), "{text}");
-        assert!(text.contains("If a call says Crew is not open, say so."), "{text}");
+        assert!(text.contains("Never move to the user's browser on your own."), "{text}");
         assert!(text.contains(Harness::Mcp.deferred()), "{text}");
         assert!(text.contains("Crew gives you:\n- `mcp__crew__delegate`: a subagent that works for you"), "{text}");
         assert!(text.contains("not because they said \"subagent\""), "{text}");

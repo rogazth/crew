@@ -42,6 +42,8 @@ type Props = {
   onOpenBrowserTab: (workspaceId: string, tab: Tab, opts: { opener: string; background: boolean }) => void;
   /** An agent needs this tab in that strip: add it behind the one on screen. */
   onAdoptBrowserTab: (context: string, tab: Tab) => void;
+  /** An agent is done with a tab it opened in that strip. False when it is not there. */
+  onCloseBrowserTab: (context: string, tabId: string) => boolean;
   files: ProjectFile[];
   onOpenHistory: (url: string) => void;
   onConfirm: (confirm: Confirm) => void;
@@ -76,6 +78,7 @@ export function WorkspacePanes({
   onClearTerminalInput,
   onOpenBrowserTab,
   onAdoptBrowserTab,
+  onCloseBrowserTab,
   files,
   onOpenHistory,
   onConfirm,
@@ -173,7 +176,7 @@ export function WorkspacePanes({
           ),
       )}
       <Terminals panes={mounted} onOpenFile={onOpenFile} {...(onClearTerminalInput && { onInputSent: onClearTerminalInput })} />
-      <Browsers panes={mounted} sessions={sessions} onPatch={onPatchBrowser} onOpenTab={onOpenBrowserTab} onAdopt={onAdoptBrowserTab} />
+      <Browsers panes={mounted} sessions={sessions} onPatch={onPatchBrowser} onOpenTab={onOpenBrowserTab} onAdopt={onAdoptBrowserTab} onCloseTab={onCloseBrowserTab} />
       <ChatContext value={chat}>
         <TurnChats panes={mounted} sessions={sessions} />
       </ChatContext>

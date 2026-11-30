@@ -240,6 +240,11 @@ impl SessionTools {
 
     /// The approval a session is waiting on, as it asked it: only while it
     /// waits.
+    /// The request to use the user's browser `row` waits on, if any.
+    fn pending_browser(&self, row: &Session) -> Option<crew_protocol::BrowserAccessRequest> {
+        self.turns.browser_access()?.pending_of(&row.id)
+    }
+
     fn pending_approval(&self, row: &Session) -> Option<Value> {
         if row.status != "needs-input" {
             return None;
@@ -297,6 +302,13 @@ impl SessionTools {
             "needs-input" if self.pending_approval(row).is_some_and(|request| self.decides(caller, row, &request)) => {
                 "approval".into()
             }
+            // Waiting on the user's browser is a call that runs, to the session's status.
+            _ if self.pending_browser(row).is_some_and(|request| request.parent_id.is_some())
+                && self.decides(caller, row, &json!({ "kind": "browser" })) =>
+            {
+                "approval".into()
+            }
+            _ if self.pending_browser(row).is_some() => "waiting_for_user".into(),
             "needs-input" => "waiting_for_user".into(),
             "starting" => "working".into(),
             "done" => "idle".into(),
@@ -722,6 +734,9 @@ impl SessionTools {
             ));
         }
         let allow = decision == ApprovalDecision::Allow;
+        if let Some(request) = self.pending_browser(target) {
+            return self.decide_browser(caller, target, &request, allow, note);
+        }
         let verb = if allow { "allowed" } else { "denied" };
         let by = match caller {
             Caller::User { .. } => "The user".to_string(),

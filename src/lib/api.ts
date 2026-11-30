@@ -769,3 +769,40 @@ export const usageRead = (refresh = false, envId?: string): Promise<UsageSnapsho
 /** Told with a machine's whole snapshot each time one of its readings changes (`usage-changed`). */
 export const onUsageChanged = (listener: (snapshot: UsageSnapshot, envId: string) => void): (() => void) =>
   client.on("usage-changed", (payload, env) => listener(payload as UsageSnapshot, env));
+
+/** Who is waiting to use the person's browser, and who may, on one machine. */
+export const browserAccessList = (envId?: string): Promise<import("./protocol").BrowserAccess> =>
+  client.request("browser_access_list", {}, envId);
+
+/** Yes or no to one request, on the machine that asked; rejects once it is no longer waiting. */
+export const browserAccessAnswer = (requestId: string, allow: boolean, envId?: string): Promise<void> =>
+  client.request("browser_access_answer", { requestId, allow }, envId);
+
+/** Stops the agent on a tab: its lease goes, and it may not use the tab again until let in. */
+export const browserTabStop = (tab: string, context: string): Promise<void> =>
+  client.request("browser_tab_stop", { tab, workspaceId: workspaceOfStrip(context) });
+
+/** The person takes the tab from the agent holding it; false when nobody holds it. */
+export const browserTabTakeControl = (tab: string, context: string): Promise<boolean> =>
+  client.request("browser_tab_take_control", { tab, workspaceId: workspaceOfStrip(context) });
+
+/** The person hands the tab back to the agent. */
+export const browserTabHandBack = (tab: string, context: string): Promise<boolean> =>
+  client.request("browser_tab_hand_back", { tab, workspaceId: workspaceOfStrip(context) });
+
+/** The pages agents have open in their own browser on one machine. */
+export const agentBrowserTabs = (envId?: string): Promise<import("./protocol").AgentBrowserTabs> =>
+  client.request("agent_browser_tabs", {}, envId);
+
+/** What one of those pages shows now, as a small JPEG; reading it never disturbs the agent. */
+export const agentBrowserPreview = (tab: string, envId?: string): Promise<import("./protocol").AgentBrowserPreview> =>
+  client.request("agent_browser_preview", { tab }, envId);
+
+export const agentBrowserClose = (tab: string, envId?: string): Promise<void> => client.request("agent_browser_close", { tab }, envId);
+
+/** Closes every page a session has open in its own browser; resolves with how many went. */
+export const agentBrowserCloseSession = (sessionId: string, envId?: string): Promise<number> =>
+  client.request("agent_browser_close_session", { sessionId }, envId);
+
+/** Moves the page to the person's own browser, signed in as the agent was, and closes the agent's tab. */
+export const agentBrowserShow = (tab: string, envId?: string): Promise<unknown> => client.request("agent_browser_show", { tab }, envId);

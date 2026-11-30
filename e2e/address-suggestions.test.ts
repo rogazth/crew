@@ -1,5 +1,6 @@
-// The address bar's suggestions: the one under the pointer shows its address
-// in the bar, and leaving the list puts back what was typed.
+// The address bar's suggestions, as Chrome has them: the one under the pointer
+// is only lit, and the bar keeps what was typed; the arrows choose one, and
+// only then does the bar show its address.
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -45,7 +46,7 @@ async function typeAddress(url: string): Promise<void> {
   await address().dispatchEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
 }
 
-test("hovering a suggestion shows its address in the bar", async () => {
+test("hovering a suggestion lights it and leaves the bar alone; the arrows choose it", async () => {
   const before = (await stripTabIds(crew)).length;
   await crew.window.getByRole("button", { name: /^New tab/ }).click();
   const field = crew.window.getByRole("combobox", { name: "Open a tab" }).or(crew.window.getByLabel("Open a tab"));
@@ -66,7 +67,14 @@ test("hovering a suggestion shows its address in the bar", async () => {
   const box = await option.boundingBox();
   assert.ok(box);
   await crew.window.mouse.move(box.x + box.width / 2 + 4, box.y + box.height / 2);
-  await waitForAddress(`${origin}/first`, "the hovered suggestion shows in the bar");
+  await waitFor(async () => (await option.getAttribute("aria-selected")) === "true", { message: "the hovered row is lit" });
+  assert.equal(await address().inputValue(), "127.0.0.1", "hovering leaves what was typed in the bar");
   await crew.window.mouse.move(0, 0);
-  await waitForAddress("127.0.0.1", "leaving the list puts back what was typed");
+
+  // The arrows walk the rows, and the chosen one shows in the bar.
+  const rows = await crew.window.getByRole("option").count();
+  for (let step = 0; step < rows && (await address().inputValue()) !== `${origin}/first`; step++) {
+    await crew.window.keyboard.press("ArrowDown");
+  }
+  await waitForAddress(`${origin}/first`, "the row the arrows chose shows in the bar");
 });

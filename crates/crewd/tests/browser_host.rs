@@ -90,7 +90,10 @@ async fn a_tool_call_goes_to_the_host_and_its_answer_comes_back() {
     )
     .await;
     let refused = response(&mut window, 2).await;
-    assert_eq!(refused["error"], "Open Crew to use the browser.");
+    assert_eq!(
+        refused["error"],
+        "Open Crew to use the browser. Or open the page in your own browser: open_tab without browser \"user\"."
+    );
 
     let mut host = connect(&handle).await;
     send(&mut host, 1, "browser_host_register", json!({})).await;

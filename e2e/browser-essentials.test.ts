@@ -131,13 +131,14 @@ test("a site's permission is asked over its page and a block is remembered", asy
   assert.equal(second, "no:1");
   assert.equal(await crew.window.getByRole("dialog").count(), 0);
 
-  // The page's ⋯ menu shows it, and Settings can take it back.
+  // The page's ⋯ menu opens the site's card under the address chip, which shows it; Settings can take it back.
   await crew.window.getByRole("button", { name: "More" }).click();
-  await crew.window.getByRole("menuitem", { name: "Site permissions" }).hover();
-  await crew.window.getByRole("menuitemcheckbox", { name: /Location/ }).filter({ hasText: "Blocked" }).waitFor();
+  await crew.window.getByRole("menuitem", { name: "Site permissions" }).click();
+  const card = crew.window.getByRole("dialog", { name: `127.0.0.1:${new URL(origin).port}` });
+  await card.getByRole("combobox", { name: /^Location on / }).filter({ hasText: "Block" }).waitFor();
   await shot("site-permissions");
   await crew.window.keyboard.press("Escape");
-  await crew.window.keyboard.press("Escape");
+  await card.waitFor({ state: "detached" });
 });
 
 test("the ⋯ menu closes when its tab is switched away from with the keyboard", async () => {
@@ -186,6 +187,6 @@ test("Settings lists the site", async () => {
   await crew.window.getByRole("button", { name: "More" }).click();
   await crew.window.getByRole("menuitem", { name: "Settings" }).click();
   await crew.window.getByRole("heading", { name: "Browser", level: 1 }).waitFor();
-  await crew.window.getByRole("combobox", { name: /^Location on / }).filter({ hasText: "Block" }).waitFor();
+  await crew.window.getByRole("combobox", { name: /^Location on .+, blocked$/ }).waitFor();
   await shot("settings");
 });

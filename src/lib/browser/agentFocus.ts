@@ -70,3 +70,8 @@ export function returnFocus(view: HTMLElement, webContentsId: number | null, now
   else view.blur();
   return true;
 }
+
+/** The agent let go of page `webContentsId`: a focus it takes from now on is the person's. */
+export function dropShield(webContentsId: number): void {
+  shields.delete(webContentsId);
+}

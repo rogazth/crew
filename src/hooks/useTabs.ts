@@ -244,6 +244,16 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     live.current = registry;
   }, [registry]);
 
+  /** A tab an agent is done with, closed in its own strip. False when it is not there. */
+  const closeIn = useCallback(
+    (id: string, tabId: string) => {
+      if (!live.current[id]?.tabs.some((t) => t.id === tabId)) return false;
+      mutateIn(id, (s) => closeTab(s, tabId, id === workspaceId ? visibleIn(s, placeOf) : undefined));
+      return true;
+    },
+    [mutateIn, workspaceId, placeOf],
+  );
+
   /** The files whose unsaved edits dropping `id` would lose, for the prompt that asks. */
   const unsavedIn = useCallback(
     (id: string) =>
@@ -341,6 +351,7 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     selectIn,
     openIn,
     adopt,
+    closeIn,
     patchBrowser,
     fill,
     clearInput,

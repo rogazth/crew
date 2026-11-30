@@ -24,6 +24,7 @@ import {
   registerFileScheme,
   serveFiles,
   startBrowserHost,
+  startBrowserMemoryTrace,
 } from "./browser";
 import { chromiumUserAgent } from "./browser/identity";
 import { openExternal } from "./external";
@@ -629,6 +630,7 @@ else {
     pid: process.pid,
   });
   watchProcessFailures();
+  startBrowserMemoryTrace();
 }
 app.setAboutPanelOptions({ applicationName: app.getName(), applicationVersion: app.getVersion(), version: sha });
 if (e2e && process.platform === "darwin") app.setActivationPolicy("accessory");

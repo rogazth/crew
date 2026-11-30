@@ -3,6 +3,8 @@
 // key depends on something (a provider's install method) is defined where it is used.
 import { botAvatarSetting } from "../botAvatar";
 import { browserPrefsSetting } from "../browserPrefs";
+import { userAccessSetting } from "../browser/access";
+import { certificateExceptionsSetting } from "../browser/certificates";
 import { sitePermissionsSetting } from "../browser/permissions";
 import { chatTextSetting } from "../chatText";
 import { keybindingsSetting } from "../keybindings";
@@ -25,6 +27,8 @@ export const ALL_SETTINGS: SettingDef<never>[] = [
   botAvatarSetting,
   terminalPrefsSetting,
   browserPrefsSetting,
+  certificateExceptionsSetting,
+  userAccessSetting,
   alertsSetting,
   ringsSetting,
   serverChoicesSetting,

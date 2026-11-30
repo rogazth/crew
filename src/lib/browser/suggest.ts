@@ -1,40 +1,36 @@
 import { unicodeHost, type Address } from "./url";
 
-export type Suggestion =
-  | { kind: "go"; url: string; label: string }
-  | { kind: "search"; url: string; label: string }
-  | { kind: "history"; url: string; label: string; title: string };
+/** A visited page the address bar offers. */
+export type Suggestion = { url: string; label: string; title: string };
 
-const LIMIT = 8;
+/** Rows the list shows. */
+export const SUGGESTIONS_SHOWN = 5;
+/** Visits asked of the daemon: more than are shown, so the inline completion and the duplicate dropped still leave a full list. */
+export const SUGGESTIONS_FETCHED = 8;
 
 /**
- * The address bar's dropdown: what Enter would do, then history in the
- * daemon's order. `completed` is the URL the bar completed what was typed to,
- * which Enter goes to instead.
+ * The address bar's dropdown: history in the daemon's order. What was typed is
+ * already in the bar, so it is not a row; a visit that is where Enter would go
+ * (`completed`, the URL the bar completed what was typed to, or else the typed
+ * address or search) is left out too.
  */
 export function buildSuggestions(
   input: string,
   address: Address,
   history: readonly { url: string; title: string }[],
-  limit: number = LIMIT,
+  limit: number = SUGGESTIONS_SHOWN,
   completed: string | null = null,
 ): Suggestion[] {
-  const top = completed ? { kind: "go" as const, url: completed, label: completed } : input.trim() ? action(address) : null;
-  const key = top ? sameUrlKey(top.url) : null;
-  const rows: Suggestion[] = top ? [top] : [];
+  const target = completed ?? (input.trim() && address.kind !== "empty" ? address.url : null);
+  const key = target ? sameUrlKey(target) : null;
+  const rows: Suggestion[] = [];
   for (const entry of history) {
     if (rows.length >= limit) break;
     if (key !== null && sameUrlKey(entry.url) === key) continue;
     const label = entry.title.trim() ? entry.title : entry.url;
-    rows.push({ kind: "history", url: entry.url, label, title: entry.title });
+    rows.push({ url: entry.url, label, title: entry.title });
   }
-  return rows.slice(0, Math.max(0, limit));
-}
-
-function action(address: Address): Suggestion | null {
-  if (address.kind === "url") return { kind: "go", url: address.url, label: address.url };
-  if (address.kind === "search") return { kind: "search", url: address.url, label: address.query };
-  return null;
+  return rows;
 }
 
 /** What was typed (`https://EXAMPLE.com`) and what history holds
@@ -107,10 +103,9 @@ export function chosenRow(rows: readonly Suggestion[], highlight: Highlight): Su
   return highlight?.by === "keys" ? (rows[highlight.at] ?? null) : null;
 }
 
-/** What the bar reads: the chosen row's address (a search's words), else what was typed. */
+/** What the bar reads: the chosen row's address, else what was typed. */
 export function barText(value: string, rows: readonly Suggestion[], highlight: Highlight): string {
-  const row = chosenRow(rows, highlight);
-  return row ? (row.kind === "search" ? row.label : row.url) : value;
+  return chosenRow(rows, highlight)?.url ?? value;
 }
 
 /** An arrow from wherever the list is lit, the pointer's row included; -1 goes back to what was typed. */
