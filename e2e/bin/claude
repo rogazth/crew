@@ -481,6 +481,30 @@ function serve() {
     emit({ type: "system", subtype: "background_tasks_changed", session_id: sessionId, tasks: [] });
   }
 
+  /** Words at a steady rate and, every so often, a Bash call with its output: the load of an agent at work. */
+  async function streamFor(mine, nap, id, seconds, perSecond, toolEvery) {
+    const TICK = 50;
+    const end = Date.now() + seconds * 1000;
+    let nextTool = Date.now() + toolEvery * 1000;
+    let owed = 0;
+    let calls = 0;
+    while (Date.now() < end && !mine.stopped) {
+      owed += (perSecond * TICK) / 1000;
+      while (owed >= 1) {
+        owed -= 1;
+        emit({ type: "stream_event", session_id: sessionId, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `${["alpha", "beta", "gamma", "delta", "value", "state", "render", "stream"][calls++ % 8]} ` } } });
+      }
+      if (Date.now() >= nextTool) {
+        nextTool += toolEvery * 1000;
+        const call = `toolu_stream${Date.now()}_${calls}`;
+        emit({ type: "assistant", session_id: sessionId, message: { id: `msg_${call}`, role: "assistant", content: [{ type: "tool_use", id: call, name: "Bash", input: { command: `npm test -- --run ${calls}` } }] } });
+        const out = Array.from({ length: 24 }, (_, i) => ` ok ${i + 1} src/module-${i}.test.ts (${i + 3} tests) ${i * 7}ms`).join("\n");
+        emit({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: call, content: out, is_error: false }] } });
+      }
+      await nap(TICK);
+    }
+  }
+
   /** The `interrupt` request: the turn running ends where it is, as an error result. */
   function stop() {
     if (!current) return;
@@ -567,6 +591,13 @@ function serve() {
       setTimeout(finish, 1000);
     }
     if (command === "shell") startShell();
+    // perfstream <seconds> <words per second> <seconds between tool calls>: a turn that keeps
+    // producing output, as a busy agent does (the perf suite, scripts/perf).
+    if (command === "perfstream") {
+      const [, , perSecond, toolEvery] = text.trim().split(/\s+/);
+      await streamFor(mine, nap, id, Number(seconds) || 5, Number(perSecond) || 25, Number(toolEvery) || 2);
+      if (mine.stopped) return;
+    }
     if (command === "shots") shots();
     if (/(^|\s)slowshots$/.test(text.trim())) {
       await shots(6000);
