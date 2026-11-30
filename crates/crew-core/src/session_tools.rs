@@ -5281,7 +5281,7 @@ time.sleep(600)
             "{done}"
         );
         let (blocks, _) = w.turns.transcripts().since(&id, 0);
-        assert!(blocks.iter().any(|block| block.text == "List peers"), "{blocks:?}");
+        assert!(blocks.iter().any(|block| block.text == "See who is in the workspace"), "{blocks:?}");
         assert!(blocks.iter().any(|block| block.text == "Plan: Hello"), "{blocks:?}");
         assert!(blocks.iter().any(|block| block.text == "Todos"), "{blocks:?}");
     }
