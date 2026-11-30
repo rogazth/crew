@@ -21,8 +21,7 @@ function useWindowFocused(): boolean {
 
 /**
  * The Dock icon counts the sessions that started waiting on the user while
- * Crew was in the background; bringing Crew forward clears it. With bounce
- * on, a count that goes up bounces the icon once.
+ * Crew was in the background; bringing Crew forward clears it.
  */
 export function useDockBadge(sessions: Session[]) {
   const { prefs } = useNotificationPrefs();
@@ -39,8 +38,7 @@ export function useDockBadge(sessions: Session[]) {
     state.current = next;
     const count = shown ? next.count : 0;
     if (count === sent.current) return;
-    const rose = count > (sent.current ?? 0);
     sent.current = count;
-    host.setBadge({ count, bounce: rose && prefs.bounce });
-  }, [focused, prefs, sessions, shown]);
+    host.setBadge({ count });
+  }, [focused, sessions, shown]);
 }

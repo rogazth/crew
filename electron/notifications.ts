@@ -66,8 +66,6 @@ function setBadge(badge: DockBadge): void {
   const focused = BrowserWindow.getFocusedWindow() !== null;
   const count = Number.isFinite(badge.count) ? Math.max(0, Math.floor(badge.count)) : 0;
   app.setBadgeCount(focused ? 0 : count);
-  // Informational: once, and only while Crew is not the active app.
-  if (badge.bounce && !focused && count > 0) app.dock?.bounce("informational");
 }
 
 function show(banner: Banner, onClick: () => void): Promise<BannerResult> {
