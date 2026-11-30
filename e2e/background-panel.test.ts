@@ -304,7 +304,7 @@ test("what Clear finished hid stays hidden after a reload, and a process that st
   await crew.window.locator("[data-work-trigger]").waitFor({ state: "detached" });
 });
 
-test("a subagent the chat's CLI runs shows its tokens and its step, and x stops it through the CLI", async () => {
+test("a subagent the chat's CLI runs shows its tokens, and x stops it through the CLI", async () => {
   const controls = async () => (await readFile(path.join(crew.home, "fake-claude-control.log"), "utf8").catch(() => "")).split("\n");
   await send("agent");
   await said(/^Reply \d+: agent$/).waitFor();
@@ -316,7 +316,7 @@ test("a subagent the chat's CLI runs shows its tokens and its step, and x stops 
   const row = agentRow("Explore the repo");
   await row.waitFor();
   const text = await row.textContent();
-  assert.match(text ?? "", /Opus 5\.5 · 41k tokens · Reading README\.md/, text ?? "");
+  assert.match(text ?? "", /Opus 5\.5 · 41k tokens/, text ?? "");
   assert.equal(await row.getByRole("button", { name: "Stop" }).count(), 1, "a subagent can be stopped alone");
 
   await row.hover();
@@ -407,21 +407,20 @@ async function openWorkSheet(): Promise<void> {
   await sheet().waitFor();
 }
 
-test("a native subagent opens with no composer and a read-only footer, and x stops it", async () => {
+test("a native subagent opens with no composer, and x stops it", async () => {
   const controls = async () => (await readFile(path.join(crew.home, "fake-claude-control.log"), "utf8").catch(() => "")).split("\n");
   // It runs a third: the first was stopped, the second still runs, and the newest is listed first.
   await send("agent");
   await waitFor(async () => (await crew.request<Session>("session_get", { id: chat.id })).status === "idle", { message: "the turn is over" });
   await crew.window.keyboard.press("Escape");
   await agentsSegment().click();
-  await list().locator("[data-entry]").filter({ hasText: "Explore the repo" }).filter({ hasText: "Reading README" }).first().click();
+  await list().locator("[data-entry]").filter({ hasText: "Explore the repo" }).first().click();
 
   const page = crew.window.locator("[data-side-panel] [data-agent-view]");
   await page.waitFor();
   assert.equal(await page.locator("[data-composer]").count(), 0, "a native subagent takes no message");
   assert.equal(await page.locator("[data-status-line]").count(), 0, "no composer, so no status line");
-  const footer = page.locator("[data-thread-footer]");
-  assert.match(await footer.innerText(), new RegExp(`Read only · its report goes to ${chat.name}.*esc back.*x stop`, "s"));
+  assert.equal(await page.locator("[data-thread-footer]").count(), 0, "the view has no footer: the header says what it needs");
   await shoot("thread-native");
 
   // A click on the chat's prompt must not take x from the thread: focus is on the page here.
@@ -447,7 +446,6 @@ test("a shell opens in place under the same header, with its output and no compo
   assert.match(await page.locator("[data-thread-header]").innerText(), /^Shell/);
   assert.match((await page.locator("[data-thread-header] [title]").first().getAttribute("title")) ?? "", /Shell/);
   assert.match(await page.locator("[data-background-command]").innerText(), /^\$ npm test/);
-  assert.match(await page.locator("[data-thread-footer]").innerText(), /Output of a shell/);
   await shoot("thread-shell");
   await crew.window.keyboard.press("Escape");
   await page.waitFor({ state: "detached" });
@@ -459,8 +457,8 @@ test("a native subagent's call is one beat, and it opens its thread in place", a
   const beat = crew.window.locator("[data-agent-start]").last();
   await beat.waitFor();
   const flat = (text: string) => text.replace(/\s+/g, " ");
-  assert.match(flat(await beat.innerText()), /started/);
-  assert.doesNotMatch(flat(await beat.innerText()), /41k tokens/, "where it stands is the work list's, not the beat's");
+  assert.match(flat(await beat.innerText()), /Explore the repo/);
+  assert.doesNotMatch(flat(await beat.innerText()), /41k tokens/, "where it stands is the work list's, not the line's");
   await shoot("transcript-subagents");
 
   await beat.click();

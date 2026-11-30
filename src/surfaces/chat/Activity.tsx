@@ -19,7 +19,8 @@ import { duration } from "../../lib/time";
 import { capturesOf } from "../../lib/attachments";
 import { controlOf, isPeek } from "../../lib/orchestration";
 import { approvalBy } from "../../lib/transcriptRows";
-import { ControlRow, FailedCross, NamedAgent } from "./Orchestration";
+import { ControlRow, NamedAgent } from "./Orchestration";
+import { FailedCross, STEP_ROW, StepNode } from "./StepLine";
 import { answerSummary, awaitsUser, isOpen, type Answers, type ApprovalDecision, type AttachedFile, type Block } from "../../lib/blocks";
 import { useImageSrc } from "../../hooks/useImageSrc";
 import { glyphKind, hasBody, toolLine, type ToolGlyphKind } from "../../lib/toolDetail";
@@ -166,7 +167,7 @@ export const ActivityGroup = memo(function ActivityGroup({
   const single = !live && steps.length === 1 && captures.length === 0 && waiting.length === 0;
   if (flat || single) {
     return (
-      <div className="crew-timeline flex flex-col gap-0.5">
+      <div className="crew-timeline flex flex-col gap-2">
         {steps.map((block) => (
           <StepRow key={block.id} block={block} hot={hot} marked={marked} access={accessOf(block)} onApprove={onApprove} onAnswer={onAnswer} />
         ))}
@@ -176,11 +177,11 @@ export const ActivityGroup = memo(function ActivityGroup({
   return (
     <div>
       <Collapsible.Root open={open} onOpenChange={(next) => setPinned(next)}>
-        <Collapsible.Trigger className="group flex min-h-6 w-full items-center gap-2 text-left text-[13px] leading-[18px]">
+        <Collapsible.Trigger className={`${STEP_ROW} w-full text-left`}>
           <RunLine blocks={blocks} steps={steps} live={live} open={open} waiting={waiting.length > 0} since={since} />
         </Collapsible.Trigger>
         <Collapsible.Panel className="crew-phase-panel">
-          <div className="crew-timeline crew-phase-steps flex flex-col gap-0.5 pt-1 pb-0.5">
+          <div className="crew-timeline crew-phase-steps flex flex-col gap-2 pt-1 pb-0.5">
             {steps.map((block) => (
               <StepRow key={block.id} block={block} hot={hot} marked={marked} access={accessOf(block)} onApprove={onApprove} onAnswer={onAnswer} />
             ))}
@@ -291,7 +292,7 @@ function RunLine({
   return (
     <>
       {/* The orb stays while the agent works: it is the sign that it does. The chevron is for the settled line. */}
-      <span className="crew-node relative">
+      <StepNode>
         {doing ? (
           <WorkOrb state={orbFor(steps.at(-1))} label={doing} />
         ) : (
@@ -302,7 +303,7 @@ function RunLine({
             />
           </>
         )}
-      </span>
+      </StepNode>
       {doing ? (
         <RollingLine text={doing} />
       ) : (
@@ -446,7 +447,7 @@ function StepRow({
   );
 }
 
-const ROW = "group flex min-h-6 items-center gap-2 text-[13px] leading-[18px]";
+const ROW = STEP_ROW;
 
 /** The row a search hit sent the reader to. */
 function lit(id: string, marked: string | null): string {
@@ -484,9 +485,8 @@ function ToolGlyph({
   );
 }
 
-function toneOf(failed: boolean, denied: boolean): string {
-  // A failed call says so with its red cross alone; its words stay grey.
-  void failed;
+/** A failed call says so with its red cross alone; its words stay grey like any step's. */
+function toneOf(denied: boolean): string {
   if (denied) return "text-placeholder line-through";
   return "text-text-muted group-hover:text-text";
 }
@@ -505,12 +505,12 @@ function ToolLine({
 }) {
   const line = toolLine(block);
   const failed = line.failed === true;
-  const tone = toneOf(failed, block.approval?.decided === "deny");
+  const tone = toneOf(block.approval?.decided === "deny");
   return (
     <>
-      <span className="crew-node relative">
+      <StepNode>
         <ToolGlyph pending={isOpen(block)} failed={failed} open={open} openable={openable} icon={icon} />
-      </span>
+      </StepNode>
       {line.verb ? <span className={`shrink-0 transition-colors ${tone}`}>{line.verb}</span> : null}
       <span className={`min-w-0 truncate transition-colors ${tone} ${line.mono ? "font-mono text-[12.5px]" : ""}`}>
         {line.text}
@@ -597,9 +597,9 @@ function ReasoningRow({ block, marked }: { block: Block; marked: string | null }
   if (!rest) {
     return (
       <div data-block={block.id} className={`${ROW}${lit(block.id, marked)}`}>
-        <span className="crew-node">
+        <StepNode>
           <SparklesIcon className="size-3.5" />
-        </span>
+        </StepNode>
         {label}
       </div>
     );
@@ -608,14 +608,14 @@ function ReasoningRow({ block, marked }: { block: Block; marked: string | null }
     <Collapsible.Root open={open} onOpenChange={setOpen}>
       <Collapsible.Trigger
         data-block={block.id}
-        className={`group flex min-h-6 w-full items-center gap-2 text-left text-[13px] leading-[18px]${lit(block.id, marked)}`}
+        className={`${STEP_ROW} w-full text-left${lit(block.id, marked)}`}
       >
-        <span className="crew-node relative">
+        <StepNode>
           <SparklesIcon className="size-3.5 transition-opacity group-hover:opacity-0" />
           <ChevronRightIcon
             className={`absolute size-3 opacity-0 transition-[opacity,transform] duration-150 group-hover:opacity-100 ${open ? "rotate-90" : ""}`}
           />
-        </span>
+        </StepNode>
         {label}
       </Collapsible.Trigger>
       <Collapsible.Panel className="crew-phase-panel">
@@ -645,9 +645,9 @@ function AnsweredRow({ block }: { block: Block }) {
   if (pairs.length === 0) {
     return (
       <div className={ROW}>
-        <span className="crew-node">
+        <StepNode>
           <MessageCircleMoreIcon className="size-3.5" />
-        </span>
+        </StepNode>
         {label}
       </div>
     );
@@ -655,12 +655,12 @@ function AnsweredRow({ block }: { block: Block }) {
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen}>
       <Collapsible.Trigger className={`${ROW} w-full text-left`}>
-        <span className="crew-node relative">
+        <StepNode>
           <MessageCircleMoreIcon className="size-3.5 transition-opacity group-hover:opacity-0" />
           <ChevronRightIcon
             className={`absolute size-3 opacity-0 transition-[opacity,transform] duration-150 group-hover:opacity-100 ${open ? "rotate-90" : ""}`}
           />
-        </span>
+        </StepNode>
         {label}
       </Collapsible.Trigger>
       <Collapsible.Panel className="crew-phase-panel">
@@ -686,10 +686,10 @@ export function WorkingLine({ since }: { since: number | undefined }) {
   const now = useNow(1000);
   const label = since !== undefined ? `Working for ${duration(Math.max(0, now - since))}` : "Working";
   return (
-    <div className="flex min-h-6 items-center gap-2 text-[13px] leading-[18px]">
-      <span className="crew-node">
+    <div className={STEP_ROW}>
+      <StepNode>
         <WorkOrb state="breathing" label="Working" />
-      </span>
+      </StepNode>
       <Shimmer className="tabular-nums">{label}</Shimmer>
     </div>
   );

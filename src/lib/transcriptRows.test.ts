@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, TurnUsage } from "./blocks";
-import { approvalBy, foldTurns, gapBefore, groupRows, reportAfter, speaker, splitQueued, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
+import { approvalBy, foldTurns, gapBefore, groupRows, isStepRow, reportAfter, speaker, splitQueued, STEP_GAP, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
 
 const COST: TurnUsage = { costUsd: 0.02 };
 
@@ -160,6 +160,18 @@ describe("spacing", () => {
     expect(gapBefore(subagent, started)).toBe("mt-2.5");
     expect(gapBefore(started, report)).toBe("mt-2.5");
     expect(gapBefore(report, report)).toBe("mt-2.5");
+  });
+
+  it("puts one rule between steps, whichever kind each is", () => {
+    const run: Row = { kind: "activity", id: "a", blocks: [] };
+    const background = { kind: "background", block: block("tool", "") } as Row;
+    const refused = { kind: "refused", block: block("tool", "") } as Row;
+    const control = { kind: "control", block: block("tool", "") } as Row;
+    for (const [a, b] of [[run, run], [run, background], [background, refused], [refused, control], [control, run]] as const) {
+      expect(gapBefore(a, b)).toBe(STEP_GAP);
+    }
+    expect(STEP_GAP).toBe("mt-2");
+    expect(isStepRow({ kind: "message", block: block("assistant", "ok") })).toBe(false);
   });
 
   it("gives a note its own room on both sides", () => {

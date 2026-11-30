@@ -180,16 +180,20 @@ describe("standingOf", () => {
   const ev = (act: Act, rel: Rel, state?: Ev["state"]): Ev => ({ rowId: "r", agent: "a", rel, act, peer: { name: "A" }, state });
 
   it("says how it ended before what the live row says", () => {
-    expect(standingOf(ev("finish", "child", "working"))).toEqual({ kind: "done", text: "done", working: false });
+    expect(standingOf(ev("finish", "child", "working"))).toEqual({ kind: "done", working: false });
     expect(standingOf(ev("fail", "child", "working")).kind).toBe("failed");
     expect(standingOf(ev("start", "child", "stopped")).kind).toBe("stopped");
-    expect(standingOf(ev("start", "child", "exited")).kind).toBe("stopped");
+  });
+
+  it("reads an exited subagent as done, not stopped: it exits once it has reported and a message resumes it", () => {
+    expect(standingOf(ev("start", "child", "exited"))).toEqual({ kind: "done", working: false });
+    expect(standingOf(ev("start", "launch", "exited")).working).toBe(false);
   });
 
   it("keeps a subagent's question or approval from reaching the user, and a launched session's waits on them", () => {
-    expect(standingOf(ev("start", "child", "question"))).toEqual({ kind: "working", text: null, working: true });
+    expect(standingOf(ev("start", "child", "question"))).toEqual({ kind: "working", working: true });
     expect(standingOf(ev("start", "child", "approval")).working).toBe(true);
-    expect(standingOf(ev("start", "launch", "question"))).toEqual({ kind: "waiting", text: null, working: false });
+    expect(standingOf(ev("start", "launch", "question"))).toEqual({ kind: "waiting", working: false });
   });
 
   it("is working when nothing says otherwise", () => {
@@ -201,12 +205,18 @@ describe("standingOf", () => {
 describe("what the transcript keeps", () => {
   const ev = (rel: Rel, act: Act, starts = false): Ev => ({ rowId: "r", agent: "a", rel, act, peer: { name: "A" }, starts });
 
-  it("calls a letter what a peer or a parent says, what this chat sends, and what asks", () => {
-    expect(isLetterEv(ev("peer", "finish"))).toBe(true);
-    expect(isLetterEv(ev("parent", "start"))).toBe(true);
+  it("calls a letter what was written, sent, asked or briefed, whoever the other party is", () => {
+    expect(isLetterEv(ev("peer", "in"))).toBe(true);
+    expect(isLetterEv(ev("parent", "brief"))).toBe(true);
     expect(isLetterEv(ev("child", "out"))).toBe(true);
     expect(isLetterEv(ev("launch", "ask"))).toBe(true);
     expect(isLetterEv(ev("child", "finish"))).toBe(false);
+  });
+
+  it("does not take a look at a peer, or listing who is there, for a letter", () => {
+    expect(isLetterEv(ev("peer", "read"))).toBe(false);
+    expect(isLetterEv(ev("peer", "list"))).toBe(false);
+    expect(isLetterEv(ev("peer", "stop"))).toBe(false);
   });
 
   it("hides a child's own report, stop or look, never its start or what this chat wrote to it", () => {

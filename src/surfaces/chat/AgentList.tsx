@@ -33,6 +33,7 @@ import { useNow } from "../../hooks/useNow";
 import type { Session } from "../../lib/types";
 import { Face } from "./Letters";
 import { QuietStop } from "./Panel";
+import { FailedCross } from "./StepLine";
 
 type Bucket = "needs" | "working" | "done";
 const BUCKETS: { id: Bucket; label: string }[] = [
@@ -249,13 +250,13 @@ function AgentItem({ entry, last, error, onOpen, onStop }: { entry: PanelEntry; 
         {entry.state === "running" && entry.stoppable ? <QuietStop entry={entry} onStop={() => onStop(entry)} /> : null}
         {/* How long it ran, not how long ago. */}
         <span className="shrink-0 text-[12px] text-text-muted tabular-nums">{duration((entry.endedAt ?? (entry.state === "running" ? now : last)) - entry.startedAt)}</span>
-        {entry.attention ? <StatusDot status="needs-input" /> : entry.state === "running" ? <StatusDot status="working" /> : null}
+        {entry.attention ? <StatusDot status="needs-input" /> : entry.state === "running" ? <StatusDot status="working" /> : entry.state === "failed" ? <FailedCross /> : null}
       </span>
       <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-text-muted">
         {entry.provider ? <ProviderIcon provider={entry.provider} className="size-3 shrink-0" /> : null}
         <span className="truncate">
           {asks ? <span className="text-warning">{asks} · </span> : null}
-          {ended ? <span className={entry.state === "failed" ? "text-danger" : ""}>{ended} · </span> : null}
+          {ended ? <span>{ended} · </span> : null}
           {model ?? (entry.kind === "session" ? "Session" : "Sub-agent")}
           {tokens ? <span title={tokensTitle(entry)}> · {tokens}</span> : null}
           {error ? <span title={error} className="text-danger"> · {error}</span> : null}

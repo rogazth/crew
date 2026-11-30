@@ -18,7 +18,6 @@ import {
   SquareIcon,
   Trash2Icon,
   UsersIcon,
-  XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
@@ -43,42 +42,12 @@ import { agentDetail, entryOfCall, resumesEntry } from "../../lib/subagent";
 import { useChatActions, useLetterScope, useOrchCtx, WorkContext } from "./context";
 import { Note, UserMessage } from "./Message";
 import { Beat, PeerMark, type Peer } from "./Beat";
+import { FailedCross, StepLine } from "./StepLine";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { StatusDot } from "../../chrome/StatusDot";
 
 /** streamdown is half a megabyte: a long text loads it when it is first drawn. */
 const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markdown })));
-
-const lit = (id: string, marked: string | null) => (id === marked ? " crew-found" : "");
-
-/** A one-line row: the node and a sentence. */
-export function ToolLine({
-  icon: Glyph,
-  children,
-  id,
-  marked = null,
-  suffix,
-}: {
-  icon: LucideIcon;
-  children: ReactNode;
-  id?: string;
-  marked?: string | null;
-  /** What came back, muted after the sentence. */
-  suffix?: string | undefined;
-}) {
-  return (
-    <div
-      data-block={id}
-      className={`flex min-h-6 items-center gap-2 text-[13px] leading-[18px] text-text-muted${id ? lit(id, marked) : ""}`}
-    >
-      <span className="crew-node">
-        <Glyph className="size-3.5" />
-      </span>
-      <span className={`min-w-0 truncate${suffix ? "" : " flex-1"}`}>{children}</span>
-      {suffix ? <span className="min-w-0 flex-1 truncate text-[11px] text-placeholder">{suffix}</span> : null}
-    </div>
-  );
-}
 
 function usePeer(id: string | undefined, name: string, provider?: string): Peer {
   const { sessions } = useLetterScope();
@@ -323,14 +292,14 @@ export const ControlRow = memo(function ControlRow({ block, marked }: { block: B
   if (!control) return null;
   const icon = CONTROL_ICON[control.icon];
   return (
-    <ToolLine icon={icon} id={block.id} marked={marked} suffix={control.suffix}>
+    <StepLine icon={icon} id={block.id} marked={marked} suffix={control.suffix}>
       {/* The agent is named the way a letter's line names it: its mark and name, a word's space each side. */}
       <span className="flex min-w-0 items-center gap-1">
         <span className="shrink-0">{control.before}</span>
         {target ? <Who peer={peer} /> : null}
         {control.after ? <span className="shrink-0">{control.after}</span> : null}
       </span>
-    </ToolLine>
+    </StepLine>
   );
 });
 
@@ -473,20 +442,16 @@ export const LetterRow = memo(function LetterRow({ block, marked }: { block: Blo
 // and the words stay grey; what waits on you is in ink). Nothing folds, one
 // agent is one line, and a letter is one line too: what it says opens on a click.
 
-function Clickable({ open, className, children }: { open?: (() => void) | undefined; className: string; children: ReactNode }) {
+function Clickable({ open, className, title, children }: { open?: (() => void) | undefined; className: string; title?: string | undefined; children: ReactNode }) {
   return open ? (
-    <button type="button" onClick={open} className={`${className} text-left transition-colors hover:bg-hover`}>
+    <button type="button" data-agent-start onClick={open} title={title} className={`${className} text-left transition-colors hover:bg-hover`}>
       {children}
     </button>
   ) : (
-    <div className={className}>{children}</div>
+    <div data-agent-start title={title} className={className}>
+      {children}
+    </div>
   );
-}
-
-/** Stopped: one quiet word, well clear of the model. Done and failed say nothing: the green check and the red cross say it. */
-function StateWord({ st }: { st: Standing }) {
-  if (!st.text || st.kind === "done" || st.kind === "failed") return null;
-  return <span className="ml-4 shrink-0 text-placeholder">{st.text}</span>;
 }
 
 /** A state as a glyph: a slow dashed ring at work, a green check, a red cross, a grey square; a ring with a dot, in ink, when it waits on you. */
@@ -497,7 +462,7 @@ function StateGlyph({ st }: { st: Standing }) {
     case "done":
       return <CheckIcon className="size-3.5 text-success" strokeWidth={2.25} />;
     case "failed":
-      return <XIcon className="size-3.5 text-danger" strokeWidth={2.25} />;
+      return <FailedCross />;
     case "stopped":
       return <span className="size-2 rounded-[1.5px] bg-text-muted" />;
     case "waiting":
@@ -548,7 +513,7 @@ function Branch({ last, children }: { last: boolean; children: ReactNode }) {
 function AgentLine({ ev }: { ev: Ev }) {
   const st = standingOf(ev);
   return (
-    <Clickable open={ev.open} className="-mx-1.5 flex h-7 w-[calc(100%+12px)] min-w-0 items-center overflow-hidden rounded-md px-1.5 text-[13px] leading-[18px]">
+    <Clickable open={ev.open} title={ev.act === "fail" ? ev.words : undefined} className="-mx-1.5 flex h-7 w-[calc(100%+12px)] min-w-0 items-center overflow-hidden rounded-md px-1.5 text-[13px] leading-[18px]">
       <span className="grid size-4 shrink-0 place-items-center">
         <StateGlyph st={st} />
       </span>
@@ -560,7 +525,6 @@ function AgentLine({ ev }: { ev: Ev }) {
           <span className="truncate">{ev.meta}</span>
         </span>
       ) : null}
-      <StateWord st={st} />
     </Clickable>
   );
 }
@@ -598,43 +562,10 @@ const LETTER: Record<"brief" | "out" | "ask" | "in", { icon: LucideIcon; lead: s
 export function Letter({ ev, failed = false }: { ev: Ev; failed?: boolean }) {
   const { icon, lead } = LETTER[ev.act === "brief" ? "brief" : ev.act === "out" ? "out" : ev.act === "ask" ? "ask" : "in"];
   return (
-    <StepLine icon={icon} failed={failed} open={ev.open} title={failed ? ev.note : undefined}>
+    <StepLine icon={icon} failed={failed} open={ev.open} id={ev.rowId} letter={ev.letter} title={failed ? ev.note : undefined}>
       <span className="shrink-0">{failed ? "Couldn't message" : lead}</span>
       <Who peer={ev.peer} />
     </StepLine>
-  );
-}
-
-/**
- * A failed call's cross. Lucide's X fills half its box where the other icons
- * fill most of theirs, so at their size it reads smaller and further from the
- * words: drawn at 16px with the stroke a 14px icon has, it sits closer to their ink.
- */
-export function FailedCross() {
-  return <XIcon className="size-4 shrink-0 text-danger" strokeWidth={1.75} />;
-}
-
-/**
- * The one-line row of orchestration: the transcript's step slot (a 14px icon,
- * or a failed call's red cross at the same size), then the sentence. One
- * layout, so a letter, a later line and a refused send line up alike.
- */
-function StepLine({ icon: Glyph, glyph, failed = false, open, title, children }: { icon?: LucideIcon; glyph?: ReactNode; failed?: boolean; open?: (() => void) | undefined; title?: string | undefined; children: ReactNode }) {
-  const body = (
-    <>
-      <span className="crew-node">{failed ? <FailedCross /> : (glyph ?? (Glyph ? <Glyph className="size-3.5" /> : null))}</span>
-      <span className="flex min-w-0 items-center gap-1 transition-colors group-hover:text-text" title={title}>
-        {children}
-      </span>
-    </>
-  );
-  const row = "group flex min-h-6 w-full min-w-0 items-center gap-2 text-left text-[13px] leading-[18px] text-text-muted";
-  return open ? (
-    <button type="button" onClick={open} className={row}>
-      {body}
-    </button>
-  ) : (
-    <div className={row}>{body}</div>
   );
 }
 
@@ -690,12 +621,13 @@ const LATER: Partial<Record<Ev["act"], string>> = { finish: "Reported", fail: "E
 
 /** A later line about an agent this chat started: what happened to it, nothing more. */
 export function LaterLine({ ev }: { ev: Ev }) {
-  const lead = ev.act === "other" ? ev.sentence : LATER[ev.act];
+  // A look at the workspace names no one: its own sentence is the whole line.
+  const lead = ev.act === "other" || ev.act === "list" ? ev.sentence : LATER[ev.act];
   return (
-    <StepLine icon={LATER_ICON[ev.act] ?? InfoIcon} failed={ev.act === "fail"} open={ev.open}>
+    <StepLine icon={LATER_ICON[ev.act] ?? InfoIcon} failed={ev.act === "fail"} open={ev.open} id={ev.rowId} suffix={ev.suffix}>
       {lead ? <span className="shrink-0">{lead.charAt(0).toUpperCase() + lead.slice(1)}</span> : null}
-      <Who peer={ev.peer} />
-      {ev.note ? <span className="ml-0.5 shrink-0 text-placeholder">· {ev.note}</span> : null}
+      {ev.peer.name ? <Who peer={ev.peer} /> : null}
+      {ev.note ? <span className="shrink-0">{ev.note}</span> : null}
     </StepLine>
   );
 }

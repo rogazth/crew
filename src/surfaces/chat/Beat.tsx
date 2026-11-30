@@ -10,6 +10,7 @@ import { BotAvatar } from "../../chrome/BotAvatar";
 import { Overlay } from "../../chrome/kit";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { useLetterScope } from "./context";
+import { FailedCross } from "./StepLine";
 
 /** streamdown is half a megabyte: a dialog loads it when it first opens. */
 const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markdown })));
@@ -66,11 +67,12 @@ export function Beat({ id, marked = null, letter, first, verb, second, note, wai
   const selected = letter !== undefined && letter === openLetter;
   const body = (
     <>
+      {failed ? <FailedCross /> : null}
       {waiting ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
       {first ? <Named who={first} /> : null}
-      <span className={`shrink-0 ${failed ? "text-danger" : ""}`}>{verb}</span>
+      <span className="shrink-0">{verb}</span>
       {second ? <Named who={second} /> : null}
-      {note ? <span className={`shrink-0 ${failed ? "text-danger" : "text-placeholder"}`}>· {note}</span> : null}
+      {note ? <span className="shrink-0 text-placeholder">· {note}</span> : null}
       {waiting ? <span className="shrink-0 text-warning">· waiting for an answer</span> : null}
     </>
   );

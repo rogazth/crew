@@ -3,7 +3,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import type { Answers, ApprovalDecision } from "../../lib/blocks";
 import { duration, dayName } from "../../lib/time";
-import { gapBefore, reportAfter, rowBlocks, type Row } from "../../lib/transcriptRows";
+import { gapBefore, isStepRow, reportAfter, rowBlocks, STEP_GAP, type Row } from "../../lib/transcriptRows";
 import { ActivityGroup, Captures, Under } from "./Activity";
 import { capturesOf } from "../../lib/attachments";
 import { BackgroundMarker } from "./Background";
@@ -55,14 +55,14 @@ export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFol
   const stepLike = (index: number) => {
     const row = rows[index];
     if (!row) return false;
-    if (row.kind === "activity" || row.kind === "background" || row.kind === "refused") return true;
+    if (isStepRow(row) && row.kind !== "control") return true;
     return Boolean(evsAt[index] && !childStart(index) && evsAt[index]!.every((ev) => !ev.starts));
   };
   if (proto) {
     return <>{rows.map((row, index) => {
       const prev = rows[index - 1];
-      // Steps in a row sit 32px apart, centre to centre, whatever kind each is.
-      const gap = stepLike(index) && stepLike(index - 1) ? "mt-2" : gapBefore(prev, row);
+      // Steps in a row sit apart by the one rule, whatever kind each is.
+      const gap = stepLike(index) && stepLike(index - 1) ? STEP_GAP : gapBefore(prev, row);
       const evs = evsAt[index];
       if (row.kind === "report" && reportAfter(prev, row)) return null;
       // A refused send: the letter's line in red, not the prompt and the error.

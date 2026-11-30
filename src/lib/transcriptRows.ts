@@ -423,12 +423,19 @@ function withoutDuration(usage: TurnUsage): TurnUsage {
 /** The rows drawn as a beat: who did what to whom, on one centred line. */
 const BEATS = new Set<Row["kind"]>(["subagent", "started", "report", "letter"]);
 
-/** Same speaker 10, a change of speaker 28, meta 16; the footer hugs its reply. */
+/** Between two steps, centre to centre 32px (a 24px row and 8): the one rule, whichever route draws them. */
+export const STEP_GAP = "mt-2";
+
+/** Rows drawn as one line of a step: a run of calls, a command sent to the background, a refused send, a control call. */
+export function isStepRow(row: Row | undefined): boolean {
+  return row?.kind === "activity" || row?.kind === "background" || row?.kind === "refused" || row?.kind === "control";
+}
+
+/** Same speaker 10, a change of speaker 28, meta 16, a step after a step 8; the footer hugs its reply. */
 export function gapBefore(prev: Row | undefined, current: Row): string {
   if (!prev) return "";
   if (current.kind === "footer") return "mt-2";
-  // Calls sit tighter than paragraphs: two runs in a row read as one.
-  if (prev.kind === "activity" && current.kind === "activity") return "mt-0.5";
+  if (isStepRow(prev) && isStepRow(current)) return STEP_GAP;
   // A run of beats is one list, whoever each beat is about: a start, a report, a letter.
   if (BEATS.has(prev.kind) && BEATS.has(current.kind)) return "mt-2.5";
   const from = speaker(prev);
