@@ -170,6 +170,12 @@ fn redact_destinations(text: &str) -> String {
     out
 }
 
+/// A tool's error for the trace: what `error_text` keeps, with every quoted
+/// part dropped too, since a tool quotes back the names and text it was given.
+pub fn tool_error_text(error: &str) -> String {
+    redact_quoted(&error_text(error))
+}
+
 fn redact_quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut closing: Option<char> = None;

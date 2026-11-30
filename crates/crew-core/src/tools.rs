@@ -802,7 +802,7 @@ pub fn handle(host: &Host<'_>, caller: &Caller, method: &str, params: Value) -> 
             match &outcome {
                 Ok(_) => tracing::info!(%tool, %caller_kind, session_id, duration_ms, "tool.call"),
                 Err(error) => {
-                    tracing::warn!(%tool, %caller_kind, session_id, duration_ms, error = %crate::trace::error_text(error), "tool.failed")
+                    tracing::warn!(%tool, %caller_kind, session_id, duration_ms, error = %crate::trace::tool_error_text(error), "tool.failed")
                 }
             }
             match outcome {
