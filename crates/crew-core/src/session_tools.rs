@@ -111,7 +111,8 @@ const ASK_USER_GONE: &str = "decision is allow or deny. There is no ask_user: wh
      decide went to the user by itself, and they decide it in Crew. To ask the user something yourself, use your own question tool.";
 
 /// What a subagent waits on that is the user's to decide.
-const WAITS_ON_USER: &str = "It waits on the user, who decides it in Crew; nothing you send decides it. Its report wakes you when its turn ends.";
+const WAITS_ON_USER: &str =
+    "It waits on the user, who decides it in Crew; nothing you send decides it. Its report wakes you when its turn ends.";
 
 /// What a caller may ask a session to run with, least first. `ask` and
 /// `edits`, which Crew no longer has, are auto.
@@ -541,7 +542,7 @@ impl SessionTools {
                         "delivery": "steered",
                         "note": "It reads this at its next step, in the turn it is in, so that turn's answer takes it into \
                                  account. Should the turn end first, it becomes the next turn."
-                    }))
+                    }));
                 }
                 // Said when it was asked for, or when the message really waits
                 // for the turn's end; a default send to an idle session just starts one.
@@ -700,13 +701,14 @@ impl SessionTools {
         })?;
         let who = if matches!(by, Answerer::User) { "The user" } else { name.as_str() };
         let verb = if allow { "let it use the user's browser" } else { "said no to its use of the user's browser" };
-        self.turns
-            .transcripts()
-            .apply(&target.id, crew_protocol::HarnessEvent::SessionNote { message: format!("{who} {verb}") });
+        self.turns.transcripts().apply(&target.id, crew_protocol::HarnessEvent::SessionNote { message: format!("{who} {verb}") });
         self.saw(caller, target, target.cursor);
         let mut out = json!({ "to": target.name, "id": target.id, "delivery": "answered" });
-        let mut text =
-            if allow { format!("{} may use the user's browser. It carries on.", target.name) } else { format!("{} was told no. It carries on.", target.name) };
+        let mut text = if allow {
+            format!("{} may use the user's browser. It carries on.", target.name)
+        } else {
+            format!("{} was told no. It carries on.", target.name)
+        };
         if let Some(note) = note.filter(|note| !note.trim().is_empty()) {
             let queued = mailbox::enqueue(&self.store, &target.id, &caller.sender(), note)?;
             self.turns.deliver_to(target);
@@ -4362,6 +4364,50 @@ time.sleep(600)
         }
     }
 
+    /// A Claude login signs in one account: a session whose workspace runs on
+    /// another one is still signed out, and is left to its own login.
+    #[test]
+    fn a_sign_in_leaves_a_session_on_another_claude_account_alone() {
+        let w = world();
+        let mine = users_claude(&w);
+        let elsewhere = w.dir.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).expect("dir");
+        let ws = crate::workspace::create(w.turns.store(), "e".into(), elsewhere.to_string_lossy().into()).expect("workspace");
+        let folder = w.dir.join(".claude-work");
+        w.turns
+            .store()
+            .with(|conn| {
+                conn.execute(
+                    "INSERT INTO agent_accounts (id, provider, name, dir, created_at) VALUES ('work', 'claude', 'Work', ?1, 0)",
+                    rusqlite::params![folder.to_string_lossy()],
+                )
+            })
+            .expect("account");
+        crate::agent_accounts::set_workspace(w.turns.store(), &ws.id, "claude", Some("work")).expect("pick");
+        let other = session::create(
+            w.turns.store(),
+            ws.id.clone(),
+            "terminal".into(),
+            "mine".into(),
+            "claude".into(),
+            String::new(),
+            String::new(),
+            "full".into(),
+        )
+        .expect("session");
+        assert_eq!(w.say(&mine, "SIGNEDOUT fix the build").status, "error");
+        assert_eq!(w.say(&other, "SIGNEDOUT run the tests").status, "error");
+
+        std::fs::write(w.dir.join("signed-in"), "").expect("signed in");
+        w.turns.session_signed_in(&mine.id).expect("restart");
+        w.settle(&mine.id);
+        assert!(says(&w, &mine.id, "report: SIGNEDOUT fix the build"));
+        assert!(!says(&w, &other.id, "Signed in. Continuing."), "a login of the CLI's own account picked up the Work one's");
+        for id in [&mine.id, &other.id] {
+            w.turns.release(id);
+        }
+    }
+
     /// A turn is stopped first: restarting under it would take its process.
     #[test]
     fn a_restart_is_refused_while_a_turn_runs() {
@@ -6551,7 +6597,8 @@ time.sleep(600)
         assert!(prompt.contains("## Message\nFrom: shell (terminal "), "{prompt}");
 
         w.busy(&bot, 1.5);
-        let queued = w.call(&shell, "send_message", json!({ "to": to, "text": "when you get a minute", "steer": false })).expect("send");
+        let queued =
+            w.call(&shell, "send_message", json!({ "to": to, "text": "when you get a minute", "steer": false })).expect("send");
         assert_eq!((queued["delivery"].clone(), queued["waiting"].clone()), (json!("queued"), json!(1)), "{queued}");
         // opencode reads a steer at the running turn's next step; what was
         // queued goes as the next turn. The turn has to be in opencode first.
@@ -6980,7 +7027,11 @@ time.sleep(600)
         w.turns.override_binary("codex", fake);
         let bot = w.session("bot", "Lead", "auto");
         let out = w
-            .call(&bot, "delegate", json!({ "provider": "codex", "model": "gpt-5.6-luna", "prompt": "ASK", "wait": true, "timeout_s": 20 }))
+            .call(
+                &bot,
+                "delegate",
+                json!({ "provider": "codex", "model": "gpt-5.6-luna", "prompt": "ASK", "wait": true, "timeout_s": 20 }),
+            )
             .expect("start");
         assert_eq!(out["status"], "waiting_for_user", "{out}");
         let id = out["id"].as_str().unwrap().to_string();

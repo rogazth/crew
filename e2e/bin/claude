@@ -17,10 +17,13 @@
 //   anything else a short turn that answers `Reply <n>: <message>`
 //
 // While $HOME/fake-claude-signed-out exists, every turn fails as an expired
-// login does, before any work. `claude auth login` removes it and exits 0.
+// login does, before any work. `claude auth login` prints its sign-in link as
+// 2.1's does and waits: $HOME/fake-claude-approve appearing (the browser came
+// back) or a code on stdin (pasted from the page) signs in, removes the file
+// and exits 0; the code `bad` fails as a wrong one does.
 //
-// Every launch appends its argv, cwd and pid as one JSON line to
-// $HOME/fake-claude.log.
+// Every launch appends its argv, cwd, pid and CLAUDE_CONFIG_DIR as one JSON
+// line to $HOME/fake-claude.log.
 //
 // Builtins come from process.getBuiltinModule, so the file runs the same as a
 // module (inside this package) and as a script (copied into a sandbox).
@@ -36,14 +39,42 @@ const CWD = process.cwd();
 const argv = process.argv.slice(2);
 fs.appendFileSync(
   path.join(HOME, "fake-claude.log"),
-  `${JSON.stringify({ argv, cwd: CWD, pid: process.pid, at: Date.now() })}\n`,
+  `${JSON.stringify({ argv, cwd: CWD, pid: process.pid, at: Date.now(), config: process.env.CLAUDE_CONFIG_DIR ?? null })}\n`,
 );
 
 const signedOut = path.join(HOME, "fake-claude-signed-out");
 if (argv[0] === "auth" && argv[1] === "login") {
-  fs.rmSync(signedOut, { force: true });
-  process.stdout.write("Login successful.\n");
-  process.exit(0);
+  // The login waits on a file and on stdin at once; the rest of this script must
+  // not run meanwhile, so the waiting is a child's and this one ends with it.
+  const login = () => {
+    const fs = require("node:fs");
+    const [signedOut, approve] = process.argv.slice(1);
+    process.stdout.write(
+      "Opening browser to sign in…\nIf the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&state=fake\n" +
+        "Paste code here if prompted > ",
+    );
+    const signedIn = () => {
+      fs.rmSync(signedOut, { force: true });
+      process.stdout.write("\nLogin successful.\n");
+      process.exit(0);
+    };
+    setInterval(() => {
+      if (fs.existsSync(approve)) signedIn();
+    }, 100);
+    let typed = "";
+    process.stdin.on("data", (chunk) => {
+      typed += chunk;
+      if (!typed.includes("\n")) return;
+      if (typed.trim() === "bad") {
+        process.stderr.write("OAuth error: Invalid code\n");
+        process.exit(1);
+      }
+      signedIn();
+    });
+  };
+  const { spawnSync: run } = process.getBuiltinModule("node:child_process");
+  const ran = run(process.execPath, ["-e", `(${login})()`, signedOut, path.join(HOME, "fake-claude-approve")], { stdio: "inherit" });
+  process.exit(ran.status ?? 1);
 }
 
 function flag(name) {

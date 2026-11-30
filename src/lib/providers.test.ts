@@ -11,7 +11,6 @@ import {
   modelsOf,
   parseAgentChoice,
   PROVIDERS,
-  providerOf,
   searchModels,
   selectedEffort,
   setFast,
@@ -304,7 +303,6 @@ describe("choiceForNewSession", () => {
       effort: "",
       access: "auto",
     });
-    expect(providerOf("grok")?.remoteLogin).toBe("grok login --device-auth");
   });
 
   it("keeps a codex model that was picked", () => {

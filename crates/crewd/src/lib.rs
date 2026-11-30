@@ -929,6 +929,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     let provider_logins = crew_core::provider_login::ProviderLogins::new();
     let login_events = hub.clone();
     let login_store = config.store.clone();
+    let login_turns = turns.clone();
     provider_logins.set_listener(Arc::new(move |event| {
         // An account being added is one only once its sign-in succeeds.
         let mut event = event.clone();
@@ -943,6 +944,13 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
             }
         }
         login_events.emit("provider-login", &event);
+        // The chat it was started from goes on, and every other one the login
+        // stopped, as a terminal's login does once it exits clean.
+        if let Some(session_id) = event.session_id.as_deref().filter(|_| event.phase == proto::ProviderLoginPhase::Done) {
+            if let Err(error) = login_turns.session_signed_in(session_id) {
+                tracing::warn!(%error, %session_id, "provider_login.resume");
+            }
+        }
     }));
     let hosts = Hosts {
         hub: hub.clone(),
@@ -2355,7 +2363,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         }
         "provider_job_list" => json(hosts.provider_jobs.list()),
         "provider_login" => {
-            let proto::ProviderRef { provider, account } = parse(params)?;
+            let proto::ProviderRef { provider, account, .. } = parse(params)?;
             let store = hosts.store.clone();
             json(block(move || crew_core::agent_accounts::login_command(&store, &provider, account.as_deref())).await?)
         }
@@ -2428,27 +2436,41 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             Ok(Value::Null)
         }
         "provider_login_start" => {
-            let proto::ProviderRef { provider, account } = parse(params)?;
-            let logins = hosts.provider_logins.clone();
-            match provider.as_str() {
-                "codex" => json(block(move || logins.start_codex()).await?),
-                "claude" => {
-                    let store = hosts.store.clone();
-                    json(
-                        block(move || {
-                            let account = account.filter(|id| id != crew_core::agent_accounts::OWN);
-                            let dir = account
-                                .as_deref()
-                                .map(|id| crew_core::agent_accounts::account_dir(&store, id))
+            let proto::ProviderRef { provider, account, session_id } = parse(params)?;
+            let (logins, store) = (hosts.provider_logins.clone(), hosts.store.clone());
+            let flow = block(move || {
+                let flow = match provider.as_str() {
+                    "codex" => logins.start_codex(),
+                    "grok" => logins.start_grok(),
+                    "cursor" => logins.start_cursor(),
+                    "claude" => {
+                        // From a chat: the account its workspace runs on, which may not be the default.
+                        let account = match (account, &session_id) {
+                            (None, Some(id)) => crew_core::session::get(&store, id.clone())?
+                                .map(|session| {
+                                    crew_core::agent_accounts::workspace_account(&store, &session.workspace_id, "claude")
+                                })
                                 .transpose()?
-                                .flatten();
-                            logins.start_claude(dir, account)
-                        })
-                        .await?,
-                    )
+                                .flatten(),
+                            (account, _) => account,
+                        };
+                        let account = account.filter(|id| id != crew_core::agent_accounts::OWN);
+                        let dir = account
+                            .as_deref()
+                            .map(|id| crew_core::agent_accounts::account_dir(&store, id))
+                            .transpose()?
+                            .flatten();
+                        logins.start_claude(dir, account)
+                    }
+                    _ => Err(format!("{provider} signs in through a terminal; there is no in-app flow")),
+                }?;
+                if let Some(id) = &session_id {
+                    logins.for_session(&flow.login_id, id);
                 }
-                _ => Err(format!("{provider} signs in through a terminal; there is no in-app flow")),
-            }
+                Ok::<_, String>(flow)
+            })
+            .await?;
+            json(flow)
         }
         "provider_login_code" => {
             let proto::ProviderLoginCode { login_id, code } = parse(params)?;

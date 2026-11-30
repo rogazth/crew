@@ -103,6 +103,12 @@ pub struct ProviderRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub account: Option<String>,
+    /// `provider_login_start`: the chat whose turn stopped on the login. It
+    /// signs in to the account that chat's workspace runs on (unless `account`
+    /// names one), and once signed in the chat goes on with what it was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_id: Option<String>,
 }
 
 /// What to type in a terminal tab on the machine to sign in or out by hand.
@@ -117,17 +123,21 @@ pub struct ProviderLoginCommand {
     pub logout: String,
 }
 
-/// A device-code sign-in the daemon is waiting on: show `user_code`, open
-/// `verification_url`; the `provider-login` event says how it ended.
+/// A sign-in the daemon is waiting on: open `verification_url`, show
+/// `user_code` when there is one; the `provider-login` event says how it ended.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
 pub struct ProviderLoginFlow {
     pub provider: String,
     pub login_id: String,
-    /// Codex's device code; empty for Claude, whose page gives a code to paste back instead.
+    /// The device code to enter or check on the page (Codex, Grok); empty for
+    /// the others. Claude's page gives a code to paste back instead.
     pub user_code: String,
     pub verification_url: String,
+    /// The CLI opens the page in the machine's browser itself; otherwise the app opens it.
+    #[serde(default)]
+    pub opens_page: bool,
     /// The account it signs in to; absent for the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -147,7 +157,7 @@ pub enum ProviderLoginPhase {
     Cancelled,
 }
 
-/// The `provider-login` event: how a device-code sign-in ended.
+/// The `provider-login` event: how a sign-in ended.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
@@ -161,6 +171,10 @@ pub struct ProviderLoginEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub error: Option<String>,
+    /// The chat the sign-in was started from, to pick up once it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]

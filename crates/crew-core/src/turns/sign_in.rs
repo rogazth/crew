@@ -1,7 +1,8 @@
 //! A turn that stopped because the provider's CLI is signed out, and the
-//! login that answers it. The window runs the login in a terminal tab; its
-//! clean exit restarts the session's CLI, and the session picks up what the
-//! login interrupted, as if the user had sent it again.
+//! login that answers it. The machine runs the login and its success
+//! (`provider_login_start` from the chat) restarts the session's CLI, as a
+//! terminal tab's clean exit does for OpenCode's; the session picks up what
+//! the login interrupted, as if the user had sent it again.
 
 use crew_protocol::{AttachedFile, Block, BlockRole, TurnStart};
 
@@ -121,7 +122,8 @@ impl TurnHost {
 
     /// Every other session of the same provider whose last turn stopped on
     /// the login, recently, goes on as this one did. One that cannot let go
-    /// of its CLI (work still runs in its background) keeps its prompt.
+    /// of its CLI (work still runs in its background) keeps its prompt, and
+    /// a Claude one on another account is still signed out.
     fn signed_in_elsewhere(&self, session_id: &str) {
         let Ok(Some(signed)) = session::get(&self.store, session_id.to_string()) else {
             return;
@@ -130,9 +132,16 @@ impl TurnHost {
             return;
         };
         let since = crate::store::now_millis() - ELSEWHERE_WINDOW_MS;
+        let account = |workspace_id: &str| {
+            (signed.provider == "claude")
+                .then(|| crate::agent_accounts::workspace_claude(&self.store, workspace_id).ok().flatten())
+                .flatten()
+        };
+        let signed_account = account(&signed.workspace_id);
         for other in sessions {
             let candidate = other.id != signed.id
                 && other.provider == signed.provider
+                && account(&other.workspace_id) == signed_account
                 && driven(&other).is_some()
                 && other.updated_at >= since
                 && matches!(other.status.as_str(), "idle" | "done" | "error")

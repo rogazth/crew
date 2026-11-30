@@ -258,7 +258,13 @@ pub(crate) fn run_checked_in(path: &Path, args: &[&str], cwd: Option<&Path>, tim
     run_command(path, args, cwd, &[], timeout)
 }
 
-fn run_command(path: &Path, args: &[&str], cwd: Option<&Path>, env: &[(&str, &Path)], timeout: Duration) -> Option<(bool, String)> {
+fn run_command(
+    path: &Path,
+    args: &[&str],
+    cwd: Option<&Path>,
+    env: &[(&str, &Path)],
+    timeout: Duration,
+) -> Option<(bool, String)> {
     let mut command = Command::new(path);
     for (key, value) in env {
         command.env(key, value);
@@ -306,11 +312,12 @@ fn run_command(path: &Path, args: &[&str], cwd: Option<&Path>, env: &[(&str, &Pa
 
 /// `2.1.299 (Claude Code)`, `codex-cli 0.160.0`, `opencode v2.0.27`,
 /// `2026.10.01-14929f9` and `grok 1.0.62 (hash) [stable]` all answer with the
-/// number they carry.
+/// number they carry. A first line with no number is not a version (a CLI
+/// that started something else, a prompt), and gives none.
 pub fn parse_version(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let re = regex::Regex::new(r"\d+(?:\.\d+)+(?:-[0-9A-Za-z.]+)?").ok()?;
-    Some(re.find(line).map_or_else(|| line.to_string(), |found| found.as_str().to_string()))
+    re.find(line).map(|found| found.as_str().to_string())
 }
 
 pub fn parse_npm_latest(json: &str) -> Option<String> {
@@ -446,7 +453,8 @@ mod tests {
         assert_eq!(parse_version("opencode v2.0.27").as_deref(), Some("2.0.27"));
         assert_eq!(parse_version("2026.10.01-14929f9").as_deref(), Some("2026.10.01-14929f9"));
         assert_eq!(parse_version("grok 1.0.62 (1474f9cbdd91) [stable]\n").as_deref(), Some("1.0.62"));
-        assert_eq!(parse_version("dev build").as_deref(), Some("dev build"));
+        assert_eq!(parse_version("dev build"), None);
+        assert_eq!(parse_version("> You are in /Users/me/app\r\n  Do you trust the contents of this directory?"), None);
         assert_eq!(parse_version("  \n"), None);
     }
 

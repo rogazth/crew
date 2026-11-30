@@ -4,29 +4,23 @@
 // runs on the one it picked, or on the default (its settings' General, or the
 // question when it is opened). Only Claude Code has them for now.
 import { Menu } from "@base-ui/react/menu";
-import { AlertCircleIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, GlobeIcon, LogInIcon, LogOutIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UserRoundPlusIcon } from "lucide-react";
+import { ChevronRightIcon, EllipsisIcon, FolderIcon, LogInIcon, LogOutIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UserRoundPlusIcon } from "lucide-react";
 import { useCallback, useState, type ReactNode } from "react";
 import { Button, IconButton, Overlay, PANEL, ROW, Switch, TextInput } from "../../chrome/kit";
 import { WorkspaceTile } from "../../chrome/WorkspaceTile";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
 import {
   assignAccount,
-  cancelLogin,
   identityOf,
   loadAccounts,
   makeDefault,
   NEW_ACCOUNT,
-  sendCode,
   shortDir,
   startLogin,
   useAgentAccounts,
-  useLogin,
-  useLogins,
-  type Login,
 } from "../../lib/agentAccounts";
 import * as api from "../../lib/api";
 import { envOf, LOCAL, type EnvLink } from "../../lib/client/registry";
-import { openUrl } from "../../lib/host";
 import type { AgentAccount } from "../../lib/protocol";
 import { PROVIDERS, type ProviderId } from "../../lib/providers";
 import { errorText } from "../../lib/remotes";
@@ -34,6 +28,8 @@ import type { Workspace } from "../../lib/types";
 import { RowAction } from "./integrations/bits";
 import { DialogBody, DialogFooter, DialogGroup, DialogHeader, DialogRow } from "./integrations/dialog";
 import { PROVIDER_META } from "./providerMeta";
+import { useSignIn } from "../../hooks/useSignIn";
+import { LoginNotice, Mark } from "./LoginParts";
 import { toast, type ConfirmAsk } from "./ui";
 
 type Props = {
@@ -57,6 +53,7 @@ export function AccountCards(props: Props) {
       {accounts
         ?.filter((account) => !account.own)
         .map((account) => <AccountCard key={account.id} account={account} {...props} />)}
+      <NewAccountCard link={props.link} />
     </>
   );
 }
@@ -66,11 +63,32 @@ export function DefaultTag() {
   return <span className="shrink-0 rounded bg-selected px-1 text-[11px] leading-4 font-medium text-text-muted">Default</span>;
 }
 
+/** An account being added: its card while it signs in, until it is one. */
+function NewAccountCard({ link }: { link: EnvLink }) {
+  const signIn = useSignIn(link.id, NEW_ACCOUNT, "claude");
+  if (!signIn.login) return null;
+  return (
+    <article data-setting="account-new" className="flex flex-col gap-2.5 rounded-xl bg-card p-3">
+      <header className="flex items-center gap-3">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-canvas shadow-[0_0_0_1px_var(--color-hairline)]">
+          <UserRoundPlusIcon className="size-4 text-icon" />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h3 className="truncate leading-5 font-medium">New account</h3>
+          <p className="truncate text-[12px] text-text-muted">{PROVIDER_META.claude.name}</p>
+        </div>
+      </header>
+      <LoginNotice signIn={signIn} />
+    </article>
+  );
+}
+
 function AccountCard({ account, ...props }: Props & { account: AgentAccount }) {
   const { link, live } = props;
   const actions = useAccountActions(account, props);
   const signedOut = account.status?.signedIn === false;
-  const signingIn = useLogin(link.id, account.id) !== null;
+  const signIn = useSignIn(link.id, account.id, "claude");
+  const signingIn = signIn.login !== null;
   return (
     <article data-setting={`account-${account.id}`} className="flex flex-col gap-2.5 rounded-xl bg-card p-3">
       <header className="flex items-center gap-3">
@@ -111,6 +129,7 @@ function AccountCard({ account, ...props }: Props & { account: AgentAccount }) {
           </Menu.Portal>
         </Menu.Root>
       </header>
+      <LoginNotice signIn={signIn} />
       {actions.dialogs}
     </article>
   );
@@ -185,102 +204,6 @@ export function useAccountActions(account: AgentAccount, { link, live, workspace
   return { items, dialogs, signIn, remove };
 }
 
-function Glyph({ icon: Icon, tone = "text-icon", spin = false }: { icon: typeof GlobeIcon; tone?: string; spin?: boolean }) {
-  return (
-    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface shadow-[0_0_0_1px_var(--color-hairline)]">
-      <Icon className={`size-4 ${tone} ${spin ? "animate-spin motion-reduce:animate-none" : ""}`} />
-    </span>
-  );
-}
-
-/** The machine's sign-ins, one dialog at a time on screen. */
-export function LoginDialogs({ link }: { link: EnvLink }) {
-  const open = useLogins(link.id);
-  const { accounts } = useAgentAccounts(link.id);
-  const [first] = open;
-  if (!first) return null;
-  const [accountId, login] = first;
-  const account = accounts?.find((a) => a.id === accountId);
-  const title = accountId === NEW_ACCOUNT ? "Add account" : `Sign in to ${account?.name ?? "Claude Code"}`;
-  return <LoginDialog key={`${accountId}:${login.flow?.loginId ?? ""}`} envId={link.id} accountId={accountId} title={title} login={login} />;
-}
-
-/**
- * Signing an account in, the way a connector does: the CLI opens the browser
- * and this waits for it to come back. The link it prints is the other way in:
- * that page shows a code to paste here, so the field comes with the link, at
- * once on another machine (its browser is not the one in front of the user),
- * on this Mac once the link is opened again. Closing it gives the sign-in up.
- */
-function LoginDialog({ envId, accountId, title, login }: { envId: string; accountId: string; title: string; login: Login }) {
-  const [code, setCode] = useState("");
-  const remote = envId !== LOCAL;
-  const [reopened, setReopened] = useState(false);
-  const close = () => void cancelLogin(envId, accountId).catch(fail);
-  const send = () => {
-    if (!code.trim() || login.sending) return;
-    void sendCode(envId, accountId, code).catch(fail);
-  };
-  const openPage = () => {
-    if (!login.flow) return;
-    setReopened(true);
-    void openUrl(login.flow.verificationUrl).catch(fail);
-  };
-  // Adding, it keeps the first step's mark: the same sheet, a step on.
-  const mark = accountId === NEW_ACCOUNT ? <Mark icon={UserRoundPlusIcon} /> : <Mark provider="claude" />;
-  const takesCode = login.flow !== null && (remote || reopened);
-  return (
-    <Overlay onClose={close} label={title} width="w-[460px]">
-      <DialogHeader mark={mark} title={title} subtitle="Claude Code" onClose={close} />
-      {login.phase === "failed" ? (
-        <DialogGroup>
-          <DialogRow icon={<Glyph icon={AlertCircleIcon} tone="text-danger" />} title="Couldn’t sign in" subtitle={login.error} />
-        </DialogGroup>
-      ) : (
-        <DialogGroup>
-          <DialogRow
-            icon={<Glyph icon={GlobeIcon} tone="text-info" />}
-            title={
-              <span className="crew-shimmer">
-                {login.phase === "opening" ? "Opening sign-in…" : remote ? "Sign in in your browser" : "Continue in your browser"}
-              </span>
-            }
-          >
-            {login.flow && <RowAction label={remote && !reopened ? "Open" : "Reopen"} onClick={openPage} />}
-          </DialogRow>
-          {takesCode && (
-            <div className="flex items-center gap-2 border-t border-hairline py-3">
-              <TextInput
-                value={code}
-                placeholder="Paste the code the page shows"
-                aria-label="Sign-in code"
-                disabled={login.sending}
-                onChange={(event) => setCode(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  send();
-                }}
-                className="min-w-0 flex-1"
-              />
-              <Button loading={login.sending} disabled={!code.trim()} onClick={send}>
-                Send
-              </Button>
-            </div>
-          )}
-        </DialogGroup>
-      )}
-      {login.phase === "failed" && (
-        <DialogFooter>
-          <Button variant="primary" onClick={() => void startLogin(envId, accountId)}>
-            Try again
-          </Button>
-        </DialogFooter>
-      )}
-    </Overlay>
-  );
-}
-
 /** The end of the list: adds an account to a CLI installed here. */
 export function AddAccount({ link, live, installed }: { link: EnvLink; live: boolean; installed: ProviderId[] }) {
   const [adding, setAdding] = useState(false);
@@ -299,15 +222,6 @@ export function AddAccount({ link, live, installed }: { link: EnvLink; live: boo
       </div>
       {adding && <AddAccountDialog link={link} installed={installed} onClose={() => setAdding(false)} />}
     </>
-  );
-}
-
-/** The mark heading a sheet: a CLI's icon, or a glyph, on a tile. */
-function Mark({ provider, icon: Icon }: { provider?: ProviderId; icon?: typeof GlobeIcon }) {
-  return (
-    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-canvas shadow-[0_0_0_1px_var(--color-hairline)]">
-      {provider ? <ProviderIcon provider={provider} className="size-6" /> : Icon && <Icon className="size-5 text-icon" />}
-    </span>
   );
 }
 
@@ -348,7 +262,7 @@ function NameField({ value, onChange, onEnter, disabled }: { value: string; onCh
 /** Which CLI: a press signs a new account in, and that sign-in's sheet takes this one's place. */
 function AddAccountDialog({ link, installed, onClose }: { link: EnvLink; installed: ProviderId[]; onClose: () => void }) {
   const add = () => {
-    // The sign-in's sheet opens while this one is still up, so it takes its place instead of rising anew.
+    // The sign-in shows on the account's card, at the end of the list.
     void startLogin(link.id, NEW_ACCOUNT);
     onClose();
   };

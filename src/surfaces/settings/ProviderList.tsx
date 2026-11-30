@@ -2,8 +2,8 @@
 // which machine (this Mac or a remote); each machine has its own installs,
 // versions and sign-ins, and an install on a remote runs there over SSH.
 // Everything here is the machine's own answer: crewd reads the CLIs and runs
-// the jobs, and signing in happens in a terminal on that machine (Codex also
-// has a device code shown here).
+// the jobs. Signing in runs there too, each card following its own: OpenCode,
+// which asks which service to sign in to, signs in in a terminal on that machine.
 import { Menu } from "@base-ui/react/menu";
 import {
   ArrowDownToLineIcon,
@@ -26,18 +26,20 @@ import { useEnvLinks } from "../../hooks/useEnvLinks";
 import { useProviderJobs } from "../../hooks/useProviderJobs";
 import { refreshProvider, useProviderStatus } from "../../hooks/useProviderStatus";
 import { LOCAL, reconnect, type EnvLink } from "../../lib/client/registry";
-import { openUrl, remotesHost } from "../../lib/host";
+import { remotesHost } from "../../lib/host";
 import type { ProviderJob, ProviderJobMethod, ProviderStatus } from "../../lib/protocol";
-import { PROVIDERS, providerOf, type ProviderId } from "../../lib/providers";
+import { PROVIDERS, type ProviderId } from "../../lib/providers";
 import { errorText } from "../../lib/remotes";
 import type { Workspace } from "../../lib/types";
-import { identityOf, OWN_ACCOUNT, startLogin, useAgentAccounts, useLogin } from "../../lib/agentAccounts";
+import { identityOf, OWN_ACCOUNT, signsInHere, startLogin, useAgentAccounts } from "../../lib/agentAccounts";
 import type { AgentAccount } from "../../lib/protocol";
-import { AccountCards, AddAccount, DefaultTag, LoginDialogs, useAccountActions } from "./AgentAccounts";
+import { AccountCards, AddAccount, DefaultTag, useAccountActions } from "./AgentAccounts";
+import { useSignIn } from "../../hooks/useSignIn";
+import { LoginNotice } from "./LoginParts";
 import { PROVIDER_META } from "./providerMeta";
 import { setProvidersEnv, useProvidersEnv } from "./route";
 import { RowAction } from "./integrations/bits";
-import { Callout, ConfirmDialog, CopyButton, Heading, Notice, toast, type ConfirmAsk } from "./ui";
+import { Callout, ConfirmDialog, Heading, Notice, toast, type ConfirmAsk } from "./ui";
 
 type Props = {
   /** Every workspace, to name the ones each Claude account runs. */
@@ -130,15 +132,6 @@ function Machine({ link, links, workspaces, onOpenTerminal, onSettled }: Props &
     const name = known?.name ?? provider;
     if (job.phase === "done") toast(DONE[job.action](name));
   });
-  const { loginEnd } = jobs;
-
-  // A sign-in that ended in the device-code flow (Codex's) changes the account.
-  useEffect(() => {
-    if (!loginEnd) return;
-    void refreshProvider(link.id, "codex");
-    if (loginEnd.phase === "done") toast("Signed in");
-    else if (loginEnd.phase === "failed") toast(loginEnd.error ?? "Sign-in failed", "danger");
-  }, [loginEnd, link.id]);
   useEffect(() => {
     if (!live) return;
     const again = () => void refresh();
@@ -230,7 +223,6 @@ function Machine({ link, links, workspaces, onOpenTerminal, onSettled }: Props &
         )}
       </div>
       <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />
-      <LoginDialogs link={link} />
     </section>
   );
 }
@@ -325,7 +317,6 @@ function ProviderCard({ id, p, ctx }: { id: ProviderId; p: ProviderStatus; ctx: 
   const dot = DOTS[status];
   const running = job?.phase === "running";
   const failed = job?.phase === "failed" ? job : undefined;
-  const codexFlow = id === "codex" && ctx.jobs.flow ? ctx.jobs.flow : null;
   const account = p.installed && p.account?.signedIn ? p.account : null;
   const version = p.installed ? p.version : undefined;
   const note = running ? undefined : p.note;
@@ -334,7 +325,8 @@ function ProviderCard({ id, p, ctx }: { id: ProviderId; p: ProviderStatus; ctx: 
   const { accounts } = useAgentAccounts(id === "claude" && p.installed ? ctx.link.id : null);
   const own = accounts && accounts.length > 1 ? accounts.find((account) => account.own) : undefined;
   const ownActions = useAccountActions(own ?? NO_ACCOUNT, { link: ctx.link, live: ctx.live, workspaces: ctx.workspaces, ask: ctx.ask });
-  const signingIn = useLogin(ctx.link.id, OWN_ACCOUNT) !== null && id === "claude";
+  const signIn = useSignIn(ctx.link.id, OWN_ACCOUNT, id);
+  const signingIn = signIn.login !== null;
   return (
     // A filled card on the page, its facts straight on it: no shadow, no second ground inside.
     <article data-setting={`provider-${id}`} className="flex flex-col gap-2.5 rounded-xl bg-card p-3">
@@ -381,10 +373,10 @@ function ProviderCard({ id, p, ctx }: { id: ProviderId; p: ProviderStatus; ctx: 
             {running ? RUNNING[job.action] : "Checking"}
           </span>
         )}
-        {ctx.live && !running && !settling && !failed && !codexFlow && !signingIn && <HeaderAction id={id} status={status} ctx={ctx} />}
+        {ctx.live && !running && !settling && !failed && !signingIn && <HeaderAction id={id} status={status} ctx={ctx} />}
         {p.installed && <MoreMenu id={id} p={p} ctx={ctx} busy={running || settling} account={own && ownActions.items} />}
       </header>
-      {codexFlow && <DeviceCode flow={codexFlow} ctx={ctx} />}
+      <LoginNotice signIn={signIn} />
       {own && ownActions.dialogs}
       {failed && <FailurePanel id={id} job={failed} p={p} ctx={ctx} />}
       {note && (
@@ -414,64 +406,22 @@ function HeaderAction({ id, status, ctx }: { id: ProviderId; status: Status; ctx
   return null;
 }
 
-/**
- * Codex and Claude sign in here: Codex with a device code, Claude with its own
- * login run by the machine. The others in a terminal there, where their login runs.
- */
+/** Signs in on the machine, the card following it; OpenCode in a terminal there. */
 function signIn(id: ProviderId, ctx: Ctx) {
   const { jobs, link } = ctx;
-  if (id === "claude") {
-    void startLogin(link.id, OWN_ACCOUNT).catch(fail);
-    return;
-  }
-  if (id === "codex") {
-    void jobs
-      .startLogin()
-      .then((flow) => openUrl(flow.verificationUrl))
-      .catch(fail);
+  if (signsInHere(id)) {
+    void startLogin(link.id, OWN_ACCOUNT, id).catch(fail);
     return;
   }
   void jobs
     .loginCommand(id)
-    .then(({ login }) => {
-      // A browser login on a remote machine has nowhere to finish. `remoteLogin` prints a code instead.
-      const command = link.id !== LOCAL ? (providerOf(id)?.remoteLogin ?? login) : login;
-      return ctx.onOpenTerminal(link.id, command);
-    })
+    .then(({ login }) => ctx.onOpenTerminal(link.id, login))
     .catch(fail);
 }
 
 function signOut(id: ProviderId, ctx: Ctx) {
   const { jobs } = ctx;
   void jobs.start(id, "logout").catch(fail);
-}
-
-function DeviceCode({ flow, ctx }: { flow: { userCode: string; verificationUrl: string }; ctx: Ctx }) {
-  return (
-    <Notice
-      icon={LoaderCircleIcon}
-      ink="text-icon"
-      spinning
-      title={
-        <>
-          Enter <span className="font-mono font-semibold tracking-wider">{flow.userCode}</span> to sign in
-        </>
-      }
-      actions={
-        <>
-          <CopyButton text={flow.userCode} label="Copy code" />
-          <Button variant="ghost" size="sm" onClick={() => void openUrl(flow.verificationUrl).catch(fail)}>
-            Open
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => void ctx.jobs.cancelLogin().catch(fail)}>
-            Cancel
-          </Button>
-        </>
-      }
-    >
-      {flow.verificationUrl}
-    </Notice>
-  );
 }
 
 /** The tool on the machine each method runs. */

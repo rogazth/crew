@@ -1,5 +1,5 @@
 import { Button } from "../../chrome/kit";
-import { GitBranchIcon, ImagesIcon, InfoIcon, KeyRoundIcon } from "lucide-react";
+import { GitBranchIcon, ImagesIcon, InfoIcon, KeyRoundIcon, LoaderCircleIcon } from "lucide-react";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { BotAvatar } from "../../chrome/BotAvatar";
 import { lazy, memo, Suspense, useState, type ReactNode } from "react";
@@ -10,6 +10,9 @@ import { looksLikePath, splitMentions } from "../../lib/mentions";
 import { attachedFrom, imageMime } from "../../lib/attachments";
 import { AttachmentStrip, Lightbox } from "./Attachments";
 import { isAuthFailure, loginArgv } from "../../lib/auth";
+import { chatLogin, signsInHere } from "../../lib/agentAccounts";
+import { useSignIn, waitingHint } from "../../hooks/useSignIn";
+import { LoginCode, PasteCodeDialog } from "../settings/LoginParts";
 import { LOCAL, envOfSession } from "../../lib/client/registry";
 import { providerOf } from "../../lib/providers";
 import { Beat } from "./Beat";
@@ -180,28 +183,77 @@ export const Note = memo(function Note({ block }: { block: Block }) {
  * login, and a clean one has the turn go again by itself. A card, not a quiet
  * line, so it reads as the thing to do next. The CLI's own sentence stays on
  * the card, for the hover.
+ *
+ * The login runs on the chat's machine, for its account, and the card follows
+ * it: waiting on the browser (a device code to enter there shows here), its
+ * error, then signed in; the machine picks the chat up. The only dialog is the
+ * code Claude's page may give to paste back. OpenCode's login asks which
+ * service, so it runs in a terminal tab.
  */
 export const AuthNote = memo(function AuthNote({ block, session }: { block: Block; session: ChatSession }) {
   const { openLogin } = useChatActions();
-  const remote = envOfSession(session.id) !== LOCAL;
-  const command = loginArgv(session.provider, remote);
-  const label = providerOf(session.provider)?.label ?? session.provider;
+  const envId = envOfSession(session.id);
+  const remote = envId !== LOCAL;
+  const { provider } = session;
+  const here = signsInHere(provider);
+  const command = here ? null : loginArgv(provider, remote);
+  const label = providerOf(provider)?.label ?? provider;
+  const signIn = useSignIn(envId, chatLogin(session.id), provider, session.id);
+  const { login, flow, start, cancel, openPage, unopened, waiting } = signIn;
+  const [title, subtitle] = !login
+    ? [`${label} is signed out`, "Sign in to continue."]
+    : login.phase === "failed"
+      ? ["Couldn’t sign in", login.error ?? "The sign-in did not finish."]
+      : login.phase === "done"
+        ? ["Signed in", "Continuing…"]
+        : login.phase === "opening"
+          ? ["Opening sign-in…", `${label} is signed out.`]
+          : ["Finish signing in in your browser", waitingHint(signIn, "The chat continues once you’re done.")];
   return (
     <div className="crew-card" data-auth-card>
       <div className="flex items-center gap-2.5">
-        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-warning/15 text-warning">
-          <KeyRoundIcon className="size-4" />
+        <span
+          className={`grid size-7 shrink-0 place-items-center rounded-lg ${login?.phase === "failed" ? "bg-danger/15 text-danger" : login?.phase === "done" ? "bg-success/15 text-success" : "bg-warning/15 text-warning"}`}
+        >
+          {waiting ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> : <KeyRoundIcon className="size-4" />}
         </span>
         <div className="min-w-0 flex-1" title={block.text}>
-          <p className="truncate font-medium">{label} is signed out</p>
-          <p className="truncate text-[12px] leading-4 text-text-muted">Sign in to continue.</p>
+          <p className="truncate font-medium">{title}</p>
+          <p className="truncate text-[12px] leading-4 text-text-muted">{subtitle}</p>
         </div>
-        {command && (
-          <Button variant="primary" className="h-7 shrink-0 px-2.5" onClick={() => openLogin(session.id, session.provider, command)}>
+        {!login && (here || command) && (
+          <Button
+            variant="primary"
+            className="h-7 shrink-0 px-2.5"
+            onClick={() => (here ? start() : command && openLogin(session.id, provider, command))}
+          >
             Sign in
           </Button>
         )}
+        {login?.phase === "failed" && (
+          <Button variant="primary" className="h-7 shrink-0 px-2.5" onClick={start}>
+            Try again
+          </Button>
+        )}
+        {waiting && (
+          <div className="flex shrink-0 items-center gap-1">
+            {flow && (
+              <Button variant={unopened ? "primary" : "ghost"} className="h-7 px-2.5" onClick={openPage}>
+                {unopened ? "Open" : "Reopen"}
+              </Button>
+            )}
+            <Button variant="ghost" className="h-7 px-2.5" onClick={cancel}>
+              Cancel
+            </Button>
+          </div>
+        )}
       </div>
+      {login?.phase === "waiting" && flow?.userCode && (
+        <div className="pl-[38px]">
+          <LoginCode code={flow.userCode} />
+        </div>
+      )}
+      <PasteCodeDialog signIn={signIn} />
     </div>
   );
 });

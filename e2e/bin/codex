@@ -28,6 +28,10 @@
 // thread/resume, turn/start, turn/steer, turn/interrupt. A turn answers
 // "Done." (`ask` first asks to run `touch asked.txt`, and runs it if allowed);
 // each request is appended to $HOME/fake-codex-rpc.log as {method, params}.
+// It also signs in: `account/read` says who, signed out while
+// $HOME/fake-codex-signed-out exists (a turn then fails as a revoked login
+// does), and `account/login/start` with a device code completes once
+// $HOME/fake-codex-approve exists.
 "use strict";
 const { spawnSync } = process.getBuiltinModule("node:child_process");
 const { randomUUID } = process.getBuiltinModule("node:crypto");
@@ -43,6 +47,11 @@ fs.appendFileSync(
   `${JSON.stringify({ argv, cwd: CWD, pid: process.pid, at: Date.now() })}\n`,
 );
 
+if (argv[0] === "--version") {
+  process.stdout.write("codex-cli 0.172.0\n");
+  process.exit(0);
+}
+
 const APP_SERVER = argv[0] === "app-server";
 if (APP_SERVER) appServer();
 
@@ -55,7 +64,7 @@ function appServer() {
   let nextRequest = 0;
   const waiting = new Map();
   const item = (phase, value) => send({ method: `item/${phase}`, params: { threadId, turnId: turn?.id, item: value } });
-  const finish = (current, status, reply) => {
+  const finish = (current, status, reply, error = null) => {
     if (turn !== current) return;
     if (reply) {
       const id = `msg_${randomUUID()}`;
@@ -64,10 +73,15 @@ function appServer() {
       item("completed", { type: "agentMessage", id, text: reply, phase: "final_answer" });
     }
     turn = null;
-    send({ method: "turn/completed", params: { threadId, turn: { id: current.id, status, error: null } } });
+    send({ method: "turn/completed", params: { threadId, turn: { id: current.id, status, error } } });
   };
   const run = (current, text) => {
     item("started", { type: "userMessage", id: randomUUID(), clientId: null, content: [{ type: "text", text, text_elements: [] }] });
+    if (fs.existsSync(path.join(HOME, "fake-codex-signed-out"))) {
+      const message = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.";
+      current.timer = setTimeout(() => finish(current, "failed", null, { message }), 200);
+      return;
+    }
     if (text.trim().split("\n").at(-1) !== "ask") {
       current.timer = setTimeout(() => finish(current, "completed", "Done."), 500);
       return;
@@ -114,6 +128,22 @@ function appServer() {
         send({ id, result: { turn: { id: current.id, status: "inProgress" } } });
         send({ method: "turn/started", params: { threadId, turn: { id: current.id, status: "inProgress" } } });
         return run(current, text(params.input));
+      }
+      case "account/read": {
+        const out = fs.existsSync(path.join(HOME, "fake-codex-signed-out"));
+        const account = out ? null : { type: "chatgpt", email: "e2e@crew.invalid", planType: "plus" };
+        return send({ id, result: { account, requiresOpenaiAuth: true } });
+      }
+      case "account/login/start": {
+        const loginId = randomUUID();
+        send({ id, result: { type: "chatgptDeviceCode", loginId, userCode: "FAKE-CODEX", verificationUrl: "https://auth.openai.com/codex/device" } });
+        const timer = setInterval(() => {
+          if (!fs.existsSync(path.join(HOME, "fake-codex-approve"))) return;
+          clearInterval(timer);
+          fs.rmSync(path.join(HOME, "fake-codex-signed-out"), { force: true });
+          send({ method: "account/login/completed", params: { loginId, success: true, error: null } });
+        }, 100);
+        return;
       }
       case "turn/steer":
         if (!turn || params.expectedTurnId !== turn.id) {

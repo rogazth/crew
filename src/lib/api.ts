@@ -728,12 +728,14 @@ export const setWorkspaceAccount = (envId: string, workspaceId: string, provider
   client.request("workspace_account_set", accountId ? { workspaceId, provider, accountId } : { workspaceId, provider }, envId);
 
 /**
- * Starts an in-app sign-in: Codex's device code (show the code, open the URL), or
- * Claude's `auth login` for `account` (the CLI's own without one), which opens the
- * browser itself and takes a pasted code (`providerLoginCode`). Its end arrives as `onProviderLogin`.
+ * Starts an in-app sign-in, the CLI's login run by the machine: Claude's
+ * `auth login` for `account` (the CLI's own without one), which takes a pasted
+ * code (`providerLoginCode`); Grok's and Codex's device codes; Cursor's page.
+ * `sessionId`, the chat whose turn stopped on the login: it signs in to that
+ * chat's account and the chat goes on once it is done. Its end arrives as `onProviderLogin`.
  */
-export const providerLoginStart = (envId: string, provider = "codex", account?: string): Promise<ProviderLoginFlow> =>
-  client.request("provider_login_start", account ? { provider, account } : { provider }, envId);
+export const providerLoginStart = (envId: string, provider: string, account?: string, sessionId?: string): Promise<ProviderLoginFlow> =>
+  client.request("provider_login_start", { provider, ...(account && { account }), ...(sessionId && { sessionId }) }, envId);
 
 /** The code a Claude sign-in page showed. */
 export const providerLoginCode = (envId: string, loginId: string, code: string): Promise<void> =>
