@@ -95,16 +95,15 @@ pub fn render(blocks: &[Block], budget: usize, harness: Harness) -> Option<Strin
     }
     lines.reverse();
     let mut out = String::from(
-        "This turn starts a new session, so what follows is your \
-         own memory of it: what was said, and what you did about it.",
+        "This turn starts a new session, so what follows is the latest part of this conversation: what was said, and \
+         what you did about it.",
     );
     // Something before the first line kept; the model's own thinking is never
     // shown, so that alone is not missing.
     if blocks[..first].iter().rev().any(|block| block.role != BlockRole::Reasoning) {
         let read = harness.spell("read_session");
         out.push_str(&format!(
-            " What came before block {} of this conversation is not here: {read} with a query finds it, and with \
-             around reads it.",
+            " What came before block {} is not here: {read} with a query finds it, and with around reads it.",
             first + 1
         ));
     }

@@ -557,7 +557,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "update_description",
-            description: "Rewrite your description: who you are and what you do, in a few lines (at most 600 characters). Orders, preferences and facts go to `memory`. It replaces the whole text. Without full access, a change waits for the user's confirmation in the chat, except the first.",
+            description: "Rewrite your description: who you are and what you do, in a few lines (at most 600 characters). Orders, preferences and facts go to `memory`. It replaces the whole text. Without full autonomy, a change waits for the user's confirmation in the chat, except the first.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -570,7 +570,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "memory",
-            description: "Your memory: what you keep between conversations, yours alone, shown in <memory> with each entry's id and origin. An order that holds for everyone who works here (git, commits, language, how to reply) goes to `workspace_rules`, not here. user: what the user told you to remember or decided about how you work; save it in the turn they say it, and it may wait for their confirmation. learned: what you noticed yourself, a preference or how this project does something. Edit or remove a user entry only when the user asks in this turn. Not for progress, pending work, ids or anything that expires in days. Learned entries hold 200 entries or 8,000 characters.",
+            description: "Your memory: what you keep between conversations, yours alone, shown in <memory> with each entry's id and origin. An order that holds for everyone who works here (git, commits, language, how to reply) goes to `workspace_rules`, not here. user: what the user told you to remember or decided about how you work; save it in the turn they say it, and it may wait for their confirmation. learned: what you noticed yourself, a preference or how this project does something. Edit or remove a user entry only when the user asks in this turn. Not for progress, pending work, ids or anything that expires in days. Learned entries are capped at 200, or 8,000 characters.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -586,7 +586,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "update_workspace_description",
-            description: "Rewrite the workspace's description: what this project is, in a few lines (at most 600 characters), shown to everyone who works here. Orders go to `workspace_rules`, not here. Only when the user asks in this turn, never on your own initiative. It replaces the whole text. Without full access, a change waits for the user's confirmation in the chat.",
+            description: "Rewrite the workspace's description: what this project is, in a few lines (at most 600 characters), shown to everyone who works here. Orders go to `workspace_rules`, not here. Only when the user asks in this turn, never on your own initiative. It replaces the whole text. Without full autonomy, a change waits for the user's confirmation in the chat.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -599,7 +599,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "workspace_rules",
-            description: "The workspace's rules: orders for everyone who works here (you, the other bots, subagents and the user's sessions), shown in <workspace> with ids like w1. Use it when the user asks for, or says yes to your offer of, an order about how anyone works in this workspace: git, commits, language, how to reply. An order about one bot's own work or way of being goes to that bot's `memory` instead. If unsure, pick one and say which: the card or the chat line shows where it went. Never on your own initiative, and not for what the user said only for the current work. Without full access, a change waits for the user's confirmation in the chat.",
+            description: "The workspace's rules: orders for everyone who works here (you, the other bots, subagents and the user's sessions), shown in <workspace> with ids like w1. Use it when the user asks for, or says yes to your offer of, an order about how anyone works in this workspace: git, commits, language, how to reply. An order about one bot's own work or way of being goes to that bot's `memory` instead. If unsure, pick one and say which: the user sees where it went and can move it. Never on your own initiative, and not for what the user said only for the current work. Without full autonomy, a change waits for the user's confirmation in the chat.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -624,7 +624,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "save_routine",
-            description: "Create a routine, or update one by routine_id (only the fields you pass change). Times are the user's local time. A once schedule fires a single time, at at, and is then switched off. Only when the user asked for this routine; otherwise suggest it and save it when they say yes.",
+            description: "Create a routine, or update one by routine_id (only the fields you pass change). Times are the user's local time. A once schedule fires a single time (at) and is then switched off. Only when the user asked for this routine; otherwise suggest it and save it when they say yes.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -707,7 +707,7 @@ pub fn on_demand(name: &str) -> bool {
 
 /// The two words models have mixed up before, said the same way wherever a
 /// model reads them: here, in `instructions()`, and in the session tools.
-pub const GLOSSARY: &str = "A bot is a persistent identity: a name, a mailbox and a history; send_message reaches it. A session is one provider CLI (claude, codex, opencode, grok) running a conversation; a bot outlives its sessions, and a session can be thrown away. A subagent is a session started with delegate to do one job for the session that started it, with any provider: nested under its parent and returning its result to it, one job for one subagent. A session of the user's, an independent one, is started with start_session: it shows in the sidebar like one the user opened, starts on the prompt it was given and returns its result to nobody. A message is a letter written with send_message; it arrives as a turn, in an envelope that names who wrote it. A result is a subagent's last message of a turn its parent started; it needs no tool. A subagent works for the session that started it; a session works for the user.";
+pub const GLOSSARY: &str = "A bot is a persistent identity: a name, a mailbox and a history; send_message reaches it. A session is one provider CLI (claude, codex, opencode, grok) running a conversation; a bot outlives its sessions, and a session can be thrown away. A subagent is a session started with delegate to do one job for the session that started it, with any provider: nested under its parent and returning its result to it. A session of the user's, an independent one, is started with start_session: it shows in the sidebar like one the user opened, starts on the prompt it was given and returns its result to nobody. A message is written with send_message; it arrives as a turn, in an envelope that names who wrote it. A result is a subagent's final message of a turn its parent started; it needs no tool. A subagent works for the session that started it; a session works for the user.";
 
 /// Every tool a caller of this kind is listed once every family is
 /// registered, as the daemon has them.
