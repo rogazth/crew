@@ -752,6 +752,7 @@ fn proto_session(row: &crew_core::session::Session) -> proto::Session {
             title: event.title.clone(),
         }),
         paused: row.paused,
+        pending_confirms: row.pending_confirms,
     }
 }
 
@@ -2086,6 +2087,14 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let store = hosts.store.clone();
             block(move || mailbox::dispose_users(&store, &session_id, &letter_id)).await?;
             Ok(Value::Null)
+        }
+        // The user's answer to a card an agent's change waits on: the change is made, or not, against
+        // what is there now, and the card says how it ended.
+        "confirm_answer" => {
+            let proto::ConfirmAnswer { session_id: _, confirm_id, apply } = parse(params)?;
+            let store = hosts.store.clone();
+            let transcripts = hosts.turns.transcripts().clone();
+            json(block(move || crew_core::confirmations::answer(&store, &transcripts, &confirm_id, apply)).await?)
         }
         "session_mark_read" => {
             let Id { id } = parse(params)?;
@@ -3796,6 +3805,56 @@ mod tests {
         // No most: as many as the user wants.
         let long = serde_json::json!({ "id": session_id, "add": ["x".repeat(20_000)] });
         assert!(rpc(&mut ws, 54, "bot_rules_save", long).await.result.is_some(), "rules have no cap");
+        handle.shutdown();
+    }
+
+    /// A card the user answers over the wire makes the change against what is there, tells
+    /// every window how it ended, and a second answer finds it settled.
+    #[tokio::test]
+    async fn confirm_answer_applies_a_pending_change_and_tells_the_window() {
+        let dir = std::fs::canonicalize(test_dir("confirm-answer")).expect("dir");
+        let (session_id, confirm_id) = {
+            let store = Store::open(dir.join("crew.sqlite3")).expect("store");
+            let made = workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace");
+            let bot = session::create(
+                &store,
+                made.id,
+                "bot".into(),
+                "Home".into(),
+                "claude".into(),
+                "m".into(),
+                "You keep the notes.".into(),
+                "auto".into(),
+            )
+            .expect("bot");
+            let transcripts = crew_core::transcript::TranscriptHub::new(store.clone());
+            let request = crew_core::confirmations::Request {
+                kind: proto::ConfirmKind::Description,
+                action: "set".into(),
+                target: None,
+                body: Some("You keep the release notes.".into()),
+                before: Some("You keep the notes.".into()),
+            };
+            let id = crew_core::confirmations::request(&store, &transcripts, &bot.id, request).expect("request");
+            transcripts.flush(&bot.id);
+            (bot.id, id)
+        };
+        let (handle, _bridge) = test_serve_bridged(&dir);
+        let mut ws = connect_authed(&handle).await;
+        // Another window, to hear what the answer tells everyone.
+        let mut watcher = connect_authed(&handle).await;
+        let _ = rpc(&mut watcher, 1, "ping", serde_json::json!({})).await;
+        let params = serde_json::json!({ "sessionId": session_id, "confirmId": confirm_id, "apply": true });
+        let answered = rpc(&mut ws, 1, "confirm_answer", params.clone()).await;
+        assert_eq!(answered.result, Some(serde_json::json!("applied")), "{answered:?}");
+        let event = wait_event(&mut watcher, "transcript-apply").await;
+        assert_eq!(event.payload["event"]["type"], "confirm.resolved", "{event:?}");
+        assert_eq!(event.payload["event"]["state"], "applied");
+        let read = rpc(&mut ws, 2, "session_get", serde_json::json!({ "id": session_id })).await;
+        assert_eq!(read.result.expect("session")["description"], "You keep the release notes.");
+        // A second click, or a second window: nothing moves, the state comes back.
+        let again = rpc(&mut ws, 3, "confirm_answer", serde_json::json!({ "sessionId": session_id, "confirmId": confirm_id, "apply": false })).await;
+        assert_eq!(again.result, Some(serde_json::json!("applied")));
         handle.shutdown();
     }
 

@@ -252,6 +252,14 @@ describe("news of a session asking", () => {
     await vi.waitFor(() => expect(bodies()).toHaveLength(2), { timeout: 3000 });
   });
 
+  it("announces a card its own change waits on as an approval, under the bot's name", async () => {
+    emit("user-asked", { sessionId: bot.id, subagentId: bot.id, kind: "confirm", text: "Wants to change its description" });
+    await vi.waitFor(() => expect(bodies()).toEqual(["Wants to change its description"]), { timeout: 3000 });
+    const banner = notify.mock.calls[0]?.[0] as { title: string; target: { sessionId: string } };
+    expect(banner.title).toBe("Planner");
+    expect(banner.target.sessionId).toBe(bot.id);
+  });
+
   it("hears a subagent's turn when the user started it", async () => {
     const child = { ...bot, kind: "child" as const, parentId: "lead" };
     request.mockResolvedValue({ blocks: [], seq: 0, working: false, status: "idle" });
@@ -276,6 +284,18 @@ describe("news of a session asking", () => {
 });
 
 describe("the status the sidebar sees", () => {
+  // A routine's card may wait for days: until it is answered the row says it needs the user.
+  it("shows a bot with a change waiting on the user as needing input, until it is answered", () => {
+    const seen: string[] = [];
+    const off = runtime.onSessionPatch((_id, patch) => patch.status && seen.push(patch.status));
+    status("idle");
+    emit("session-updated", { session: { ...bot, pendingConfirms: 1 } });
+    status("done");
+    emit("session-updated", { session: { ...bot, pendingConfirms: 0 } });
+    off();
+    expect(seen).toEqual(["idle", "needs-input", "needs-input", "done"]);
+  });
+
   it("shows a finished turn as done, so a closed tab is worth looking at", () => {
     const seen: string[] = [];
     const off = runtime.onSessionPatch((_id, patch) => patch.status && seen.push(patch.status));

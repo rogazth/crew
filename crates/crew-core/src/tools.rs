@@ -1338,6 +1338,7 @@ mod tests {
             launched_by_name: None,
             auto_turns: 0,
             paused: false,
+            pending_confirms: 0,
             parent_name: None,
             user_seen: 0,
             last_event: None,

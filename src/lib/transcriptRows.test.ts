@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, TurnUsage } from "./blocks";
-import { approvalBy, foldTurns, gapBefore, groupRows, isStepRow, reportAfter, sameRow, speaker, splitQueued, STEP_GAP, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
+import { approvalBy, waitsOnConfirm, foldTurns, gapBefore, groupRows, isStepRow, reportAfter, sameRow, speaker, splitQueued, STEP_GAP, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
 
 const COST: TurnUsage = { costUsd: 0.02 };
 
@@ -843,5 +843,41 @@ describe("native reports across frames", () => {
     });
     const changed = groupRows([blocks[0]!, { ...blocks[1]!, at: 9 }, blocks[2]!, blocks[3]!]).filter((row) => row.kind === "report");
     expect(first.some((row, index) => !sameRow(row, changed[index]!))).toBe(true);
+
+  });
+});
+
+describe("confirmation cards", () => {
+  const card = (state: "pending" | "applied", extra: Partial<Block> = {}) =>
+    block("system", state === "pending" ? "Waiting for the user to confirm: change its description" : "Description changed", {
+      kind: "note",
+      confirm: { id: `c-${state}`, kind: "description", action: "set", body: "New.", before: "Old.", state },
+      ...extra,
+    });
+
+  it("is its own row, never tidied as a note and never folded", () => {
+    const rows = foldTurns(
+      groupRows([
+        block("user", "rewrite your description", { at: 1_000 }),
+        block("tool", "update_description", { tool: { callId: "t1", name: "update_description", title: "x", status: "completed" } }),
+        card("applied"),
+        block("assistant", "done", { at: 5_000, usage: { durationMs: 4_000 } }),
+      ]),
+      false,
+    );
+    expect(kinds(rows)).toEqual(["date", "message", "activity", "decision", "message", "footer"]);
+    expect(speaker(rows.find((row) => row.kind === "decision")!)).toBe("agent");
+  });
+
+  it("is told apart while it waits, so the chat can keep it at the foot", () => {
+    const rows = groupRows([block("user", "hi"), card("pending"), block("assistant", "I asked you")]);
+    expect(rows.filter(waitsOnConfirm).map((row) => row.kind)).toEqual(["decision"]);
+    expect(groupRows([card("applied")]).filter(waitsOnConfirm)).toEqual([]);
+  });
+
+  it("keeps a note's words from reading as one", () => {
+    // A line a quiet-note pattern would drop, on a card, stays.
+    const rows = groupRows([card("pending", { text: "Turn ended" })]);
+    expect(kinds(rows)).toEqual(["decision"]);
   });
 });

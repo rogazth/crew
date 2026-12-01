@@ -163,7 +163,7 @@ export function tidyNotes(blocks: Block[]): Block[] {
     return -1;
   };
   for (const block of blocks) {
-    if (block.role !== "system" || block.letterId) {
+    if (block.role !== "system" || block.letterId || block.confirm) {
       out.push(block);
       continue;
     }
@@ -341,6 +341,8 @@ export function groupRows(blocks: Block[], background?: ReadonlySet<string>): Ro
  * a card per step.
  */
 export function settled(block: Block): boolean {
+  // A confirmation card is its own row, pending or settled: never a note to tidy, never in a fold.
+  if (block.confirm) return true;
   const approval = block.approval;
   if (approval?.decided) {
     if (approval.decided === "always") return true;
@@ -350,6 +352,9 @@ export function settled(block: Block): boolean {
 }
 
 const LASTING = new Set<ApprovalKind>(["plan", "permissions", "outside"]);
+
+/** A confirmation card the user has not answered: it is drawn at the foot of the chat, not where it was asked. */
+export const waitsOnConfirm = (row: Row): boolean => row.kind === "decision" && row.block.confirm?.state === "pending";
 
 /** The last moment a row covers, so a report can be placed after what came before it. */
 function rowEndAt(row: Row): number | undefined {

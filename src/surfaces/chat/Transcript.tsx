@@ -6,7 +6,7 @@ import {
   type Block,
 } from "../../lib/blocks";
 import { scrollShadow } from "../../lib/scrollShadow";
-import { foldTurns, groupRows, speaker, splitQueued, threadRows, turnStart, underway } from "../../lib/transcriptRows";
+import { foldTurns, groupRows, waitsOnConfirm, speaker, splitQueued, threadRows, turnStart, underway } from "../../lib/transcriptRows";
 import { WorkingLine } from "./Activity";
 import { QueuedGroup } from "./Letters";
 import { Rows } from "./Rows";
@@ -113,7 +113,10 @@ export function Transcript({
   const filesKey = useMemo(() => touchedFiles(blocks).join("\n"), [blocks]);
   const files = useMemo(() => (filesKey ? filesKey.split("\n") : []), [filesKey]);
   const { rows, queued } = useMemo(() => {
-    const split = splitQueued(groupRows(blocks, calls.size > 0 ? new Set(calls.keys()) : undefined));
+    const grouped = groupRows(blocks, calls.size > 0 ? new Set(calls.keys()) : undefined);
+    // A card still waiting on the user does not scroll away with what the agent does after it: it stays at the foot until answered.
+    const waitingCards = grouped.filter(waitsOnConfirm);
+    const split = splitQueued(waitingCards.length > 0 ? grouped.filter((row) => !waitsOnConfirm(row)) : grouped);
     // The message the agent is already working on is that turn's prompt. It
     // sits above the working line; only what is still waiting stays queued.
     const prompt = underway(blocks, working);
@@ -121,7 +124,8 @@ export function Transcript({
     const rows = prompt
       ? [...split.rows, { kind: "message" as const, block: settledPrompt(prompt) }]
       : split.rows;
-    return { rows: inThread ? threadRows(rows, working) : foldTurns(rows, working), queued };
+    const shown = inThread ? threadRows(rows, working) : foldTurns(rows, working);
+    return { rows: waitingCards.length > 0 ? [...shown, ...waitingCards] : shown, queued };
   }, [blocks, calls, inThread, working]);
 
   const onScroll = useCallback(() => {

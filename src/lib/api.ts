@@ -12,6 +12,7 @@ import type {
   BackgroundOutput,
   BotRules,
   BotRulesSave,
+  ConfirmState,
   WorkspaceProfile,
   WorkspaceProfileSave,
   WorkspaceIcon,
@@ -158,6 +159,10 @@ export const updateSession = (
     autonomy: Autonomy;
   },
 ): Promise<void> => client.request("session_update", { id, ...input });
+
+/** The user's answer to a confirmation card in a session's chat: `apply` makes the change, otherwise it is discarded. Says how it ended. */
+export const confirmAnswer = (input: { sessionId: string; confirmId: string; apply: boolean }): Promise<ConfirmState> =>
+  client.request("confirm_answer", input);
 
 /** A bot's rules: the user's decisions about how it works, each by id. */
 export const getBotRules = (id: string): Promise<BotRules> => client.request("bot_rules_get", { id });

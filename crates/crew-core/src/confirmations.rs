@@ -1,0 +1,640 @@
+//! A change an agent asks for, kept until the user confirms it in the chat.
+//!
+//! Not blocking: the tool that asks answers at once that the change is
+//! pending, and the change is made when the user presses the button, against
+//! what is there then (`answer` applies it only if the text it was about is
+//! still the one the agent saw). Nothing expires: a card the user does not
+//! want is discarded with its button, and one a routine left stays where
+//! the sidebar can point at it.
+//!
+//! The card is a `system` line of the agent's transcript with a
+//! [`BlockConfirm`]: a model that reads the session, search and every other
+//! reader take it as a note, and only the window draws it as a card. The row
+//! here is the truth; the block follows it (the row is written first).
+//!
+//! The agent hears how each one ended at the start of a later turn
+//! ([`untold`] and [`told`]), never in the turn that asked.
+
+use crew_protocol::{BlockConfirm, ConfirmKind, ConfirmState, HarnessEvent, NoteKind};
+use rusqlite::{params, OptionalExtension};
+
+use crate::caller::Caller;
+use crate::session;
+use crate::store::{now_millis, Store};
+use crate::transcript::TranscriptHub;
+
+pub const MIGRATION_V58: &str = "
+CREATE TABLE IF NOT EXISTS confirmations (
+  id         TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  action     TEXT NOT NULL,
+  target     TEXT,
+  body       TEXT,
+  before     TEXT,
+  state      TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  told_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS confirmations_session_idx ON confirmations (session_id, state);";
+
+/// What an agent asks for. Memory entries join when the memory does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Proposal {
+    /// Its whole description, replaced.
+    Description { body: String },
+}
+
+/// The request as it is stored and shown, whatever it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub kind: ConfirmKind,
+    pub action: String,
+    pub target: Option<String>,
+    pub body: Option<String>,
+    /// What it would replace, read when the agent asked.
+    pub before: Option<String>,
+}
+
+/// One confirmation, as the table holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub id: String,
+    pub session_id: String,
+    pub request: Request,
+    pub state: ConfirmState,
+}
+
+/// How a request ended, for the agent that made it.
+pub type Outcome = Row;
+
+/// What `ask` did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// The agent runs unattended: it was done now. The text says what.
+    Applied(String),
+    /// It waits on the user. The id is the card's.
+    Pending(String),
+}
+
+/// What the tool that asked answers while it waits: the only thing the agent
+/// sees in the turn that asked.
+pub fn pending_answer() -> serde_json::Value {
+    serde_json::json!({
+        "pending": true,
+        "note": "Not applied yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose."
+    })
+}
+
+fn state_str(state: ConfirmState) -> &'static str {
+    match state {
+        ConfirmState::Pending => "pending",
+        ConfirmState::Applied => "applied",
+        ConfirmState::Declined => "declined",
+        ConfirmState::Stale => "stale",
+        ConfirmState::Replaced => "replaced",
+    }
+}
+
+fn state_from(raw: &str) -> ConfirmState {
+    match raw {
+        "applied" => ConfirmState::Applied,
+        "declined" => ConfirmState::Declined,
+        "stale" => ConfirmState::Stale,
+        "replaced" => ConfirmState::Replaced,
+        _ => ConfirmState::Pending,
+    }
+}
+
+fn kind_str(kind: ConfirmKind) -> &'static str {
+    match kind {
+        ConfirmKind::Description => "description",
+        ConfirmKind::Memory => "memory",
+    }
+}
+
+fn kind_from(raw: &str) -> ConfirmKind {
+    match raw {
+        "memory" => ConfirmKind::Memory,
+        _ => ConfirmKind::Description,
+    }
+}
+
+const COLUMNS: &str = "id, session_id, kind, action, target, body, before, state";
+
+fn row_of(row: &rusqlite::Row) -> rusqlite::Result<Row> {
+    Ok(Row {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        request: Request {
+            kind: kind_from(&row.get::<_, String>(2)?),
+            action: row.get(3)?,
+            target: row.get(4)?,
+            body: row.get(5)?,
+            before: row.get(6)?,
+        },
+        state: state_from(&row.get::<_, String>(7)?),
+    })
+}
+
+/// The row of one confirmation.
+pub fn get(store: &Store, id: &str) -> Result<Option<Row>, String> {
+    store.with(|conn| {
+        conn.prepare_cached(&format!("SELECT {COLUMNS} FROM confirmations WHERE id = ?1"))?
+            .query_row(params![id], row_of)
+            .optional()
+    })
+}
+
+/// The ones of `session_id` that wait on the user, oldest first.
+pub fn pending(store: &Store, session_id: &str) -> Result<Vec<Row>, String> {
+    store.with(|conn| {
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM confirmations WHERE session_id = ?1 AND state = 'pending' ORDER BY created_at, rowid"
+        ))?;
+        let rows = stmt.query_map(params![session_id], row_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+}
+
+impl Proposal {
+    fn request(&self, before: String) -> Request {
+        match self {
+            Proposal::Description { body } => Request {
+                kind: ConfirmKind::Description,
+                action: "set".into(),
+                target: None,
+                body: Some(body.clone()),
+                before: Some(before),
+            },
+        }
+    }
+
+    /// What it replaces, as it is now.
+    fn current(&self, store: &Store, session_id: &str) -> Result<String, String> {
+        match self {
+            Proposal::Description { .. } => Ok(session::get(store, session_id.to_string())?
+                .ok_or_else(|| "This session no longer exists in Crew".to_string())?
+                .description),
+        }
+    }
+}
+
+/// An agent asks for a change.
+///
+/// With full autonomy it is made at once; without, a row waits, a card goes in
+/// its chat, and the window is told (a banner, and the sidebar's mark). A
+/// request for what another one still waiting is about replaces it: the old
+/// card says so and the agent is not told, it already asked again.
+pub fn ask(store: &Store, transcripts: &TranscriptHub, caller: &Caller, proposal: Proposal) -> Result<Asked, String> {
+    let session = caller.session().ok_or_else(|| "Only an agent's own session asks the user to confirm".to_string())?;
+    if caller.full_autonomy() {
+        return apply_now(store, &session.id, &proposal).map(Asked::Applied);
+    }
+    let before = proposal.current(store, &session.id)?;
+    request(store, transcripts, &session.id, proposal.request(before)).map(Asked::Pending)
+}
+
+/// What `answer` writes to the card of a change made unattended: the same
+/// line the user would read after confirming it.
+fn apply_now(store: &Store, session_id: &str, proposal: &Proposal) -> Result<String, String> {
+    match proposal {
+        Proposal::Description { body } => {
+            set_description(store, session_id, body)?;
+            Ok("Description changed".into())
+        }
+    }
+}
+
+/// The part of `ask` that does not depend on what is asked: the row, the
+/// replacement, the card and the announcement. Returns the card's id.
+pub fn request(store: &Store, transcripts: &TranscriptHub, session_id: &str, request: Request) -> Result<String, String> {
+    // An `add` is a new thing every time and never takes another's place; the
+    // same words asked twice are one card, and its id comes back.
+    if request.action == "add" {
+        if let Some(same) = pending(store, session_id)?
+            .into_iter()
+            .find(|row| row.request.kind == request.kind && row.request.action == "add" && row.request.body == request.body)
+        {
+            return Ok(same.id);
+        }
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let replaced: Vec<Row> = if request.action == "add" {
+        Vec::new()
+    } else {
+        pending(store, session_id)?
+            .into_iter()
+            .filter(|row| row.request.kind == request.kind && row.request.action != "add" && row.request.target == request.target)
+            .collect()
+    };
+    store.with(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let now = now_millis();
+        for old in &replaced {
+            tx.execute(
+                "UPDATE confirmations SET state = 'replaced', decided_at = ?2, told_at = ?2 WHERE id = ?1 AND state = 'pending'",
+                params![old.id, now],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO confirmations (id, session_id, kind, action, target, body, before, state, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)",
+            params![id, session_id, kind_str(request.kind), request.action, request.target, request.body, request.before, now],
+        )?;
+        tx.commit()
+    })?;
+    for old in replaced {
+        let state = ConfirmState::Replaced;
+        transcripts.apply(
+            session_id,
+            HarnessEvent::ConfirmResolved { confirm_id: old.id.clone(), state, text: resolved_text(&old.request, state) },
+        );
+    }
+    let card = BlockConfirm {
+        id: id.clone(),
+        kind: request.kind,
+        action: request.action.clone(),
+        target: request.target.clone(),
+        body: request.body.clone(),
+        before: request.before.clone(),
+        state: ConfirmState::Pending,
+    };
+    transcripts.apply(
+        session_id,
+        HarnessEvent::SystemMessage {
+            text: requested_text(&request),
+            letter_id: None,
+            kind: Some(NoteKind::Note),
+            confirm: Some(card),
+        },
+    );
+    // The sidebar's mark and the banner. The banner names the bot already, so the
+    // text is only what it wants.
+    store.session_changed(session_id);
+    store.user_asked(session_id, session_id, "confirm", &banner(&request));
+    Ok(id)
+}
+
+/// The user's answer to a card. Only one that still waits is acted on: an
+/// answer to one already settled (a double click, a second window) changes
+/// nothing and comes back with the state it has, and the card is told again so
+/// a window that missed it catches up.
+pub fn answer(store: &Store, transcripts: &TranscriptHub, id: &str, apply: bool) -> Result<ConfirmState, String> {
+    let row = get(store, id)?.ok_or_else(|| "That confirmation no longer exists".to_string())?;
+    if row.state != ConfirmState::Pending {
+        resolve_card(transcripts, &row, row.state);
+        return Ok(row.state);
+    }
+    let state = if !apply { ConfirmState::Declined } else { revalidate_and_apply(store, &row)? };
+    // The row first: it is the truth, and the card follows it.
+    let changed = store.with(|conn| {
+        conn.execute(
+            "UPDATE confirmations SET state = ?2, decided_at = ?3 WHERE id = ?1 AND state = 'pending'",
+            params![id, state_str(state), now_millis()],
+        )
+    })?;
+    if changed == 0 {
+        // Another window answered between the read and the write.
+        return Ok(get(store, id)?.map(|row| row.state).unwrap_or(state));
+    }
+    resolve_card(transcripts, &row, state);
+    // Work 7 hooks here: what was applied is already in the agent's instructions
+    // now, so the next turn must not tell it again as a change (`prompt_state::absorb_*`).
+    store.session_changed(&row.session_id);
+    Ok(state)
+}
+
+fn resolve_card(transcripts: &TranscriptHub, row: &Row, state: ConfirmState) {
+    transcripts.apply(
+        &row.session_id,
+        HarnessEvent::ConfirmResolved { confirm_id: row.id.clone(), state, text: resolved_text(&row.request, state) },
+    );
+}
+
+/// Makes the change if what it is about is still what the agent saw.
+fn revalidate_and_apply(store: &Store, row: &Row) -> Result<ConfirmState, String> {
+    match (row.request.kind, row.request.action.as_str()) {
+        (ConfirmKind::Description, "set") => {
+            let now = session::get(store, row.session_id.clone())?
+                .ok_or_else(|| "The session this was asked in no longer exists".to_string())?
+                .description;
+            if Some(&now) != row.request.before.as_ref() {
+                return Ok(ConfirmState::Stale);
+            }
+            set_description(store, &row.session_id, row.request.body.as_deref().unwrap_or_default())?;
+            Ok(ConfirmState::Applied)
+        }
+        // The memory's confirmations are the memory's work: nothing makes one yet.
+        (kind, action) => Err(format!("Confirming {action} on {} is not available yet", kind_str(kind))),
+    }
+}
+
+fn set_description(store: &Store, session_id: &str, body: &str) -> Result<(), String> {
+    let now = session::get(store, session_id.to_string())?.ok_or_else(|| "This session no longer exists in Crew".to_string())?;
+    session::update(
+        store,
+        now.id.clone(),
+        now.name.clone(),
+        now.provider.clone(),
+        now.model.clone(),
+        body.to_string(),
+        now.notifications,
+        now.autonomy.clone(),
+    )
+}
+
+/// The ones that ended without the agent having heard: applied, declined or
+/// stale, never `replaced` (it asked again) and never one still waiting.
+pub fn untold(store: &Store, session_id: &str) -> Vec<Outcome> {
+    store
+        .with(|conn| {
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT {COLUMNS} FROM confirmations
+                  WHERE session_id = ?1 AND state IN ('applied', 'declined', 'stale') AND told_at IS NULL
+                  ORDER BY decided_at, rowid"
+            ))?;
+            let rows = stmt.query_map(params![session_id], row_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .unwrap_or_default()
+}
+
+/// The agent was told these.
+pub fn told(store: &Store, ids: &[String]) {
+    let now = now_millis();
+    let _ = store.with(|conn| {
+        for id in ids {
+            conn.execute("UPDATE confirmations SET told_at = ?2 WHERE id = ?1 AND told_at IS NULL", params![id, now])?;
+        }
+        Ok(())
+    });
+}
+
+fn quoted(text: Option<&str>) -> String {
+    let text = text.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    let clipped: String = text.chars().take(240).collect();
+    if clipped.chars().count() < text.chars().count() {
+        format!("\"{clipped}…\"")
+    } else {
+        format!("\"{clipped}\"")
+    }
+}
+
+/// The line a model that reads the session sees while the card waits.
+fn requested_text(request: &Request) -> String {
+    let what = match (request.kind, request.action.as_str()) {
+        (ConfirmKind::Description, _) => format!("change its description to {}", quoted(request.body.as_deref())),
+        (ConfirmKind::Memory, "add") => format!("save to memory: {}", quoted(request.body.as_deref())),
+        (ConfirmKind::Memory, "edit") => {
+            format!("change {} to {}", request.target.as_deref().unwrap_or("a memory entry"), quoted(request.body.as_deref()))
+        }
+        (ConfirmKind::Memory, _) => {
+            format!("remove {} from memory", request.target.as_deref().unwrap_or("a memory entry"))
+        }
+    };
+    format!("Waiting for the user to confirm: {what}")
+}
+
+/// The line a model that reads the session sees once the card is settled.
+fn resolved_text(request: &Request, state: ConfirmState) -> String {
+    let body = quoted(request.body.as_deref());
+    match state {
+        ConfirmState::Pending => requested_text(request),
+        ConfirmState::Applied => match (request.kind, request.action.as_str()) {
+            (ConfirmKind::Description, _) => format!("Description changed: {body}"),
+            (ConfirmKind::Memory, "add") => format!("Saved to memory: {body}"),
+            (ConfirmKind::Memory, "edit") => format!("Memory changed: {body}"),
+            (ConfirmKind::Memory, _) => format!("Removed from memory: {}", quoted(request.before.as_deref())),
+        },
+        ConfirmState::Declined => {
+            let what = requested_text(request);
+            format!("The user declined: {}", what.trim_start_matches("Waiting for the user to confirm: "))
+        }
+        ConfirmState::Stale => "Not applied: it changed before the user answered.".into(),
+        ConfirmState::Replaced => "Replaced by a newer request.".into(),
+    }
+}
+
+/// What the banner says (the bot's name is its title).
+fn banner(request: &Request) -> String {
+    match (request.kind, request.action.as_str()) {
+        (ConfirmKind::Description, _) => "Wants to change its description".into(),
+        (ConfirmKind::Memory, "add") => "Wants to remember something".into(),
+        (ConfirmKind::Memory, "edit") => "Wants to change a memory".into(),
+        (ConfirmKind::Memory, _) => "Wants to forget something".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crew_protocol::Block;
+
+    struct World {
+        store: Store,
+        transcripts: TranscriptHub,
+        bot: session::Session,
+    }
+
+    fn world(autonomy: &str) -> World {
+        let dir = std::env::temp_dir().join(format!("crew-confirm-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let store = Store::open(dir.join("crew.sqlite3")).expect("store");
+        let workspace = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace").id;
+        let bot = session::create(
+            &store,
+            workspace,
+            "bot".into(),
+            "Home".into(),
+            "claude".into(),
+            "claude-opus-5-5".into(),
+            "You keep the notes.".into(),
+            autonomy.into(),
+        )
+        .expect("bot");
+        let transcripts = TranscriptHub::new(store.clone());
+        World { store, transcripts, bot }
+    }
+
+    impl World {
+        fn caller(&self) -> Caller {
+            Caller::from_session(session::get(&self.store, self.bot.id.clone()).unwrap().unwrap())
+        }
+
+        fn ask(&self, body: &str) -> Asked {
+            ask(&self.store, &self.transcripts, &self.caller(), Proposal::Description { body: body.into() }).expect("ask")
+        }
+
+        fn description(&self) -> String {
+            session::get(&self.store, self.bot.id.clone()).unwrap().unwrap().description
+        }
+
+        fn cards(&self) -> Vec<Block> {
+            self.transcripts.window(&self.bot.id, None, None).blocks.into_iter().filter(|block| block.confirm.is_some()).collect()
+        }
+
+        fn pending_id(&self) -> String {
+            match self.ask("A new description.") {
+                Asked::Pending(id) => id,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    fn memory_add(body: &str) -> Request {
+        Request { kind: ConfirmKind::Memory, action: "add".into(), target: None, body: Some(body.into()), before: None }
+    }
+
+    #[test]
+    fn a_change_without_full_waits_for_the_user() {
+        let w = world("auto");
+        let Asked::Pending(id) = w.ask("You keep the release notes.") else { panic!("it applied") };
+        // Nothing moved.
+        assert_eq!(w.description(), "You keep the notes.");
+        let row = get(&w.store, &id).unwrap().expect("row");
+        assert_eq!(row.state, ConfirmState::Pending);
+        assert_eq!(row.request.before.as_deref(), Some("You keep the notes."));
+        assert_eq!(pending(&w.store, &w.bot.id).unwrap().len(), 1);
+        // One card, a note to everyone who reads the session.
+        let cards = w.cards();
+        assert_eq!(cards.len(), 1);
+        let card = cards[0].confirm.as_ref().unwrap();
+        assert_eq!((card.id.as_str(), card.state, card.kind), (id.as_str(), ConfirmState::Pending, ConfirmKind::Description));
+        assert_eq!(cards[0].kind, Some(NoteKind::Note));
+        assert!(cards[0].text.starts_with("Waiting for the user to confirm: "), "{}", cards[0].text);
+        // The sidebar's mark.
+        assert_eq!(session::get(&w.store, w.bot.id.clone()).unwrap().unwrap().pending_confirms, 1);
+    }
+
+    #[test]
+    fn confirming_applies_against_what_is_there_now() {
+        let w = world("auto");
+        let Asked::Pending(id) = w.ask("You keep the release notes.") else { panic!() };
+        assert_eq!(answer(&w.store, &w.transcripts, &id, true).unwrap(), ConfirmState::Applied);
+        assert_eq!(w.description(), "You keep the release notes.");
+        assert_eq!(w.cards()[0].confirm.as_ref().unwrap().state, ConfirmState::Applied);
+        assert!(w.cards()[0].text.starts_with("Description changed"), "{}", w.cards()[0].text);
+
+        // The user edits it in the window between the ask and the answer.
+        let Asked::Pending(id) = w.ask("You keep the changelog.") else { panic!() };
+        let me = session::get(&w.store, w.bot.id.clone()).unwrap().unwrap();
+        session::update(&w.store, me.id, me.name, me.provider, me.model, "Mine now.".into(), me.notifications, me.autonomy)
+            .unwrap();
+        assert_eq!(answer(&w.store, &w.transcripts, &id, true).unwrap(), ConfirmState::Stale);
+        assert_eq!(w.description(), "Mine now.", "a stale one touches nothing");
+        assert!(w.cards().last().unwrap().text.starts_with("Not applied"), "{}", w.cards().last().unwrap().text);
+    }
+
+    #[test]
+    fn declining_changes_nothing() {
+        let w = world("auto");
+        let id = w.pending_id();
+        assert_eq!(answer(&w.store, &w.transcripts, &id, false).unwrap(), ConfirmState::Declined);
+        assert_eq!(w.description(), "You keep the notes.");
+        let card = &w.cards()[0];
+        assert_eq!(card.confirm.as_ref().unwrap().state, ConfirmState::Declined);
+        assert!(card.text.starts_with("The user declined: "), "{}", card.text);
+        assert_eq!(session::get(&w.store, w.bot.id.clone()).unwrap().unwrap().pending_confirms, 0);
+    }
+
+    #[test]
+    fn full_autonomy_applies_at_once_and_shows_no_card() {
+        let w = world("full");
+        let Asked::Applied(text) = w.ask("You keep the release notes.") else { panic!("it waited") };
+        assert_eq!(text, "Description changed");
+        assert_eq!(w.description(), "You keep the release notes.");
+        assert!(pending(&w.store, &w.bot.id).unwrap().is_empty());
+        assert!(w.cards().is_empty());
+    }
+
+    #[test]
+    fn a_new_request_replaces_the_pending_one_and_two_adds_both_wait() {
+        let w = world("auto");
+        let first = w.pending_id();
+        let second = w.pending_id();
+        assert_ne!(first, second);
+        assert_eq!(get(&w.store, &first).unwrap().unwrap().state, ConfirmState::Replaced);
+        assert_eq!(pending(&w.store, &w.bot.id).unwrap().iter().map(|row| row.id.clone()).collect::<Vec<_>>(), [second.clone()]);
+        let cards = w.cards();
+        assert_eq!(cards[0].confirm.as_ref().unwrap().state, ConfirmState::Replaced);
+        assert_eq!(cards[1].confirm.as_ref().unwrap().state, ConfirmState::Pending);
+        // The agent asked again: it is not told the first one ended.
+        assert!(untold(&w.store, &w.bot.id).is_empty());
+        // A replaced one cannot be confirmed.
+        assert_eq!(answer(&w.store, &w.transcripts, &first, true).unwrap(), ConfirmState::Replaced);
+        assert_eq!(w.description(), "You keep the notes.");
+
+        // Two things to remember in one turn are two cards; the same words twice are one.
+        let a = request(&w.store, &w.transcripts, &w.bot.id, memory_add("Spike is yours.")).unwrap();
+        let b = request(&w.store, &w.transcripts, &w.bot.id, memory_add("The staging deploy needs the VPN.")).unwrap();
+        let again = request(&w.store, &w.transcripts, &w.bot.id, memory_add("Spike is yours.")).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(a, again);
+        assert_eq!(get(&w.store, &a).unwrap().unwrap().state, ConfirmState::Pending);
+        assert_eq!(pending(&w.store, &w.bot.id).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn the_agent_hears_each_outcome_once() {
+        let w = world("auto");
+        let applied = w.pending_id();
+        answer(&w.store, &w.transcripts, &applied, true).unwrap();
+        let declined = w.pending_id();
+        answer(&w.store, &w.transcripts, &declined, false).unwrap();
+        let waiting = w.pending_id();
+        let heard = untold(&w.store, &w.bot.id);
+        assert_eq!(
+            heard.iter().map(|row| (row.id.as_str(), row.state)).collect::<Vec<_>>(),
+            [(applied.as_str(), ConfirmState::Applied), (declined.as_str(), ConfirmState::Declined),]
+        );
+        told(&w.store, &heard.iter().map(|row| row.id.clone()).collect::<Vec<_>>());
+        assert!(untold(&w.store, &w.bot.id).is_empty());
+        // The one still waiting is not news yet.
+        answer(&w.store, &w.transcripts, &waiting, false).unwrap();
+        assert_eq!(untold(&w.store, &w.bot.id).len(), 1);
+    }
+
+    /// Nobody there (a routine's turn): it stays, and nothing expires it.
+    #[test]
+    fn a_routine_turn_leaves_it_pending() {
+        let w = world("auto");
+        let id = w.pending_id();
+        w.store.with(|conn| conn.execute("UPDATE confirmations SET created_at = 1", [])).unwrap();
+        assert_eq!(get(&w.store, &id).unwrap().unwrap().state, ConfirmState::Pending);
+        assert_eq!(session::get(&w.store, w.bot.id.clone()).unwrap().unwrap().pending_confirms, 1);
+        assert!(untold(&w.store, &w.bot.id).is_empty());
+    }
+
+    /// A second click, or a second window, finds it settled and changes nothing.
+    #[test]
+    fn answering_twice_is_harmless() {
+        let w = world("auto");
+        let id = w.pending_id();
+        assert_eq!(answer(&w.store, &w.transcripts, &id, true).unwrap(), ConfirmState::Applied);
+        assert_eq!(answer(&w.store, &w.transcripts, &id, false).unwrap(), ConfirmState::Applied);
+        assert_eq!(w.description(), "A new description.");
+        assert!(answer(&w.store, &w.transcripts, "nope", true).is_err());
+    }
+
+    /// The card is a block of the transcript, saved like the others.
+    #[test]
+    fn a_pending_card_survives_a_restart() {
+        let w = world("auto");
+        let id = w.pending_id();
+        w.transcripts.flush(&w.bot.id);
+        let again = TranscriptHub::new(w.store.clone());
+        let cards: Vec<Block> =
+            again.window(&w.bot.id, None, None).blocks.into_iter().filter(|block| block.confirm.is_some()).collect();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].confirm.as_ref().unwrap().id, id);
+        assert_eq!(cards[0].confirm.as_ref().unwrap().state, ConfirmState::Pending);
+        // And it is answered on what was saved.
+        answer(&w.store, &again, &id, true).unwrap();
+        assert_eq!(
+            again.window(&w.bot.id, None, None).blocks.last().unwrap().confirm.as_ref().unwrap().state,
+            ConfirmState::Applied
+        );
+    }
+}

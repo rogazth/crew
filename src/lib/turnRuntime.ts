@@ -34,8 +34,26 @@ let booted = false;
  */
 let askingBrowser: ReadonlySet<string> = new Set();
 
+/**
+ * Sessions with a change they asked for waiting on the user's confirmation in
+ * their chat. A routine's card may sit there for days: the sidebar keeps
+ * saying so until it is answered.
+ */
+const confirming = new Set<string>();
+
 function shownStatus(id: string, status: SessionStatus): SessionStatus {
-  return askingBrowser.has(id) && (status === "working" || status === "starting") ? "needs-input" : status;
+  if (askingBrowser.has(id) && (status === "working" || status === "starting")) return "needs-input";
+  if (confirming.has(id) && (status === "working" || status === "starting" || status === "idle" || status === "done")) return "needs-input";
+  return status;
+}
+
+/** Notes how many cards wait in `session`; true when that changed what its row shows. */
+function noteConfirms(session: Pick<Session, "id" | "pendingConfirms">): boolean {
+  const had = confirming.has(session.id);
+  const has = (session.pendingConfirms ?? 0) > 0;
+  if (has) confirming.add(session.id);
+  else confirming.delete(session.id);
+  return has !== had;
 }
 
 function onAccess() {
@@ -67,8 +85,15 @@ export function boot(): Promise<void> {
       const asked = payload as UserAsked;
       const parent = known.get(asked.sessionId);
       if (!parent) return;
+      // A card the agent's own change waits on (`confirm`) reads as an approval, as a tool's does.
       const source = asked.kind === "question" ? "needs-input" : "approval";
       announceSession({ ...parent, id: asked.subagentId }, source, asked.text, `asked:${asked.subagentId}`);
+    });
+    client.on("session-updated", (payload) => {
+      const row = (payload as { session: Session }).session;
+      if (!noteConfirms(row)) return;
+      const status = statuses.get(row.id);
+      if (status) patch(row.id, { status: shownStatus(row.id, status) });
     });
     client.on("session-status", (payload) => {
       onStatus(payload as SessionStatusEvent);
@@ -90,6 +115,7 @@ export async function reconcile(sessions: Session[]): Promise<Session[]> {
   await boot();
   return sessions.map((session) => {
     remember(session);
+    noteConfirms(session);
     statuses.set(session.id, session.status);
     const shown = shownStatus(session.id, session.status);
     return shown === session.status ? session : { ...session, status: shown };
@@ -336,8 +362,9 @@ function onStatus(event: SessionStatusEvent) {
   if (status === "done") seenDone.add(id);
   if (status === "idle" || status === "working" || status === "error") seenDone.delete(id);
   transcript.setWorking(id, status === "working" || status === "needs-input" || status === "starting");
-  const display = unread(status) && foreground === id ? "idle" : shownStatus(id, status);
-  if (display !== status) void api.markSessionRead(id).catch(() => {});
+  const quiet = unread(status) && foreground === id;
+  const display = shownStatus(id, quiet ? "idle" : status);
+  if (display !== status && (quiet || !confirming.has(id))) void api.markSessionRead(id).catch(() => {});
   patch(id, {
     status: display,
     updatedAt: event.updatedAt,

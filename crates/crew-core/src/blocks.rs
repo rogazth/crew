@@ -22,6 +22,7 @@ pub fn new_block(role: BlockRole, text: impl Into<String>) -> Block {
         letter_id: None,
         letter_kind: None,
         kind: None,
+        confirm: None,
     }
 }
 
@@ -346,12 +347,26 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             next.push(block);
             next
         }
-        HarnessEvent::SystemMessage { text, letter_id, kind } => {
-            let mut next = blocks;
+        HarnessEvent::SystemMessage { text, letter_id, kind, confirm } => {
+            // A card lands while the agent may be mid-sentence: its text is whole by now.
+            let mut next = if confirm.is_some() { settle_streaming(blocks) } else { blocks };
             let mut block = new_block(BlockRole::System, text);
             block.letter_id = letter_id;
             block.kind = kind;
+            block.confirm = confirm;
             next.push(block);
+            next
+        }
+        HarnessEvent::ConfirmResolved { confirm_id, state, text } => {
+            let mut next = blocks;
+            if let Some(block) =
+                next.iter_mut().rev().find(|block| block.confirm.as_ref().is_some_and(|confirm| confirm.id == confirm_id))
+            {
+                if let Some(confirm) = block.confirm.as_mut() {
+                    confirm.state = state;
+                }
+                block.text = text;
+            }
             next
         }
         HarnessEvent::SessionStarted {} | HarnessEvent::SessionProviderBound { .. } => blocks,
@@ -509,7 +524,7 @@ mod tests {
             HarnessEvent::SessionError { message: "Interrupted".into(), kind: Some(NoteKind::Quiet) },
             HarnessEvent::SessionNote { message: "Context compacted".into(), kind: Some(NoteKind::Note) },
             HarnessEvent::SessionNote { message: "older".into(), kind: None },
-            HarnessEvent::SystemMessage { text: "Stopped".into(), letter_id: None, kind: Some(NoteKind::Quiet) },
+            HarnessEvent::SystemMessage { text: "Stopped".into(), letter_id: None, kind: Some(NoteKind::Quiet), confirm: None },
         ]
         .into_iter()
         .fold(Vec::new(), apply_event);
@@ -655,7 +670,7 @@ mod tests {
                     letter_id: None,
                     letter_kind: None,
                 },
-                HarnessEvent::SystemMessage { text: "Stopped".into(), letter_id: None, kind: None },
+                HarnessEvent::SystemMessage { text: "Stopped".into(), letter_id: None, kind: None, confirm: None },
             ],
             vec![],
         );
@@ -851,7 +866,7 @@ mod tests {
                 letter_id: None,
                 letter_kind: None,
             },
-            HarnessEvent::SystemMessage { text: "note".into(), letter_id: None, kind: None },
+            HarnessEvent::SystemMessage { text: "note".into(), letter_id: None, kind: None, confirm: None },
             HarnessEvent::SessionNote { message: "note".into(), kind: None },
             HarnessEvent::ReasoningDelta { text: "hm".into() },
             HarnessEvent::MessageDelta { text: "ok".into() },
