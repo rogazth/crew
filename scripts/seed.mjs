@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 const REPO = new URL("..", import.meta.url).pathname;
 const DATA = process.env.CREW_USER_DATA || join(homedir(), "Library/Application Support/Crew Design");
@@ -48,6 +49,16 @@ function write(dir, files) {
   for (const [file, contents] of Object.entries(files)) {
     mkdirSync(join(dir, file, ".."), { recursive: true });
     writeFileSync(join(dir, file), contents);
+  }
+}
+
+/** Runs the statements in one transaction, with Node's own SQLite: no sqlite3 binary needed, here or on Linux. */
+function runSql(file, statements) {
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`PRAGMA trusted_schema = ON;\nBEGIN;\n${statements.join("\n")}\nCOMMIT;\n`);
+  } finally {
+    db.close();
   }
 }
 
@@ -279,7 +290,7 @@ const scribe = await session("crew", "bot", "Scribe", {
   ago: 12 * MIN,
 });
 await session("crew", "bot", "Tester", { provider: "grok", status: "error", ago: 40 * MIN, description: "Runs the e2e suite." });
-await session("crew", "bot", "Archivist", { ago: 3 * 24 * HOUR, description: "Idle for days." });
+const archivist = await session("crew", "bot", "Archivist", { ago: 3 * 24 * HOUR, description: "Idle for days." });
 await session("crew", "terminal", "claude — design tokens", { status: "working", ago: 0 });
 await session("crew", "terminal", "codex — release notes", { provider: "codex", status: "done", ago: 25 * MIN });
 await session("crew", "terminal", "opencode", { provider: "opencode", ago: 5 * HOUR });
@@ -566,6 +577,16 @@ const tool = (name, title, detail, status = "completed") => ({
 const usage = (seconds, input, output, cost) => ({
   usage: { durationMs: seconds * 1000, inputTokens: input, outputTokens: output, costUsd: cost },
 });
+
+// Twice what the window loads at once (WINDOW_LIMIT), so "Earlier messages" shows (scripts/shot.mjs history).
+transcript(
+  archivist.id,
+  Array.from({ length: 400 }, (_, i) =>
+    i % 2 === 0
+      ? { role: "user", text: `Archive note ${i / 2 + 1}: what changed in release ${i / 2 + 1}?` }
+      : { role: "assistant", text: `Release ${(i + 1) / 2}: ${["two fixes", "a new setting", "faster startup", "a docs pass"][((i - 1) / 2) % 4]}, filed under docs/releases.` },
+  ),
+);
 
 // A picture to attach: the app's own icon, copied into the repo.
 const shot = join(crewRepo, "docs/tabs-before.png");
@@ -1723,7 +1744,7 @@ transcript(
   ],
   remoteSql,
 );
-execFileSync("sqlite3", [join(machineDir, "crew.sqlite3")], { input: `PRAGMA trusted_schema = ON;\nBEGIN;\n${remoteSql.join("\n")}\nCOMMIT;\n` });
+runSql(join(machineDir, "crew.sqlite3"), remoteSql);
 
 // What app-design.mjs brings up next to the app: devbox's crewd and the runs.
 writeFileSync(join(DATA, "seed-live.json"), JSON.stringify(live, null, 2));
@@ -1741,6 +1762,6 @@ const runs = (statuses) =>
 sql.push(`UPDATE routines SET runs_json = ${q(runs(["ok", "ok", "skipped", "error", "ok"]))}, last_run_at = ${now - 24 * HOUR} WHERE id = ${q(digest.id)};`);
 sql.push(`UPDATE routines SET runs_json = ${q(runs(["ok", "error", "ok"]))}, last_run_at = ${now - HOUR} WHERE id = ${q(sweep.id)};`);
 
-execFileSync("sqlite3", [join(DATA, "crew.sqlite3")], { input: `PRAGMA trusted_schema = ON;\nBEGIN;\n${sql.join("\n")}\nCOMMIT;\n` });
+runSql(join(DATA, "crew.sqlite3"), sql);
 
 console.log(`seeded ${Object.keys(workspaces).length} workspaces, ${sessions.length} sessions into ${DATA}`);
