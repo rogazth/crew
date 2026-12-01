@@ -161,6 +161,13 @@ serve();
  *   that arrives once the reply is complete waits for a turn of its own.
  *   A message that starts with `late ` is echoed three seconds after it came
  *   instead of at once: the turn has not read it yet in between.
+ * - `bubbles` (the last word of a message) is a turn whose reply is three bubbles cut by `---` lines, as a bot
+ *   is asked to write: `First idea.`, `Second idea, with a list:` (two items)
+ *   and `Third: is it fine?`.
+ * - `replyfile` (the last word of a message) answers with the text of
+ *   $HOME/fake-claude-reply.txt. `slowshots` is `shots` with six seconds
+ *   between the note and the second screenshot and five more before the reply,
+ *   so a test can see the turn while it is under way.
  * - `work N` is a turn that takes N seconds before it starts to answer, for
  *   a test that stops it.
  * - `agent` is a turn that sends a subagent to the background (`ag1`, then
@@ -360,7 +367,7 @@ function serve() {
    * that answers with a report.
    */
   /** Two screenshots and a note between: work that folds once the turn is over. */
-  function shots() {
+  async function shots(pause = 0) {
     // A 1×1 PNG.
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     const shot = (k) => {
@@ -377,6 +384,7 @@ function serve() {
     };
     shot(1);
     emit({ type: "assistant", session_id: sessionId, message: { id: "msg_shot_note", role: "assistant", content: [{ type: "text", text: "First one taken." }] } });
+    if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
     shot(2);
   }
 
@@ -536,6 +544,10 @@ function serve() {
 
     const [command, seconds] = text.trim().split(/\s+/);
     let reply = `Reply ${n}: ${text.trim().replace(/\s*\n\s*/g, " / ")}`;
+    // A bot's turn wraps the message in a header: it ends with the word.
+    // `replyfile` (the last word): the reply is $HOME/fake-claude-reply.txt, for a test that needs its own text.
+    if (/(^|\s)replyfile$/.test(text.trim())) reply = fs.readFileSync(path.join(process.env.HOME, "fake-claude-reply.txt"), "utf8");
+    if (/(^|\s)bubbles$/.test(text.trim())) reply = "First idea.\n---\nSecond idea, with a list:\n\n- one\n- two\n---\nThird: is it fine?";
     const id = `msg_${randomUUID().slice(0, 8)}`;
     emit({ type: "stream_event", session_id: sessionId, event: { type: "message_start", message: { id, role: "assistant" } } });
     if (command === "work") {
@@ -556,6 +568,10 @@ function serve() {
     }
     if (command === "shell") startShell();
     if (command === "shots") shots();
+    if (/(^|\s)slowshots$/.test(text.trim())) {
+      await shots(6000);
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
     if (command === "crew") crewCalls();
     if (command === "crewsent") crewCalls(text.trim().split(/\s+/).slice(1));
     if (text.startsWith("!")) {

@@ -3,6 +3,7 @@ import { access } from "./browser/access";
 import { client } from "./client";
 import { type Answers, type ApprovalDecision, type AttachedFile, type HarnessEvent } from "./blocks";
 import { reloadPrompt, type Prompt } from "./confirm";
+import { joinBubbles } from "./markdownRuns";
 import { announceSession, type NotificationSource } from "./notifications";
 import { showToast } from "./toasts";
 import * as transcript from "./transcript";
@@ -254,12 +255,13 @@ function failed(id: string, error: unknown): false {
   return false;
 }
 
-function lastReply(id: string): string {
+function lastReply(id: string, bot: boolean): string {
   // Not the painted snapshot: with the window behind, it still holds the turn before.
   const blocks = transcript.latestBlocks(id);
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     const block = blocks[i];
-    if (block?.role === "assistant" && block.text.trim()) return block.text.trim().split("\n")[0] ?? "Done";
+    // A bot's reply may open with a separator or hold several bubbles: the banner reads the text, not the `---`.
+    if (block?.role === "assistant" && block.text.trim()) return (bot ? joinBubbles(block.text) : block.text).trim().split("\n")[0] ?? "Done";
   }
   return "Done";
 }
@@ -346,7 +348,7 @@ function onStatus(event: SessionStatusEvent) {
   if (status === "done" || status === "idle" || status === "error" || status === "exited") {
     finishWaiters(id, status !== "error");
     if (status === "error") announce(id, "error", "Ran into an error");
-    if (status === "done") announce(id, "done", lastReply(id));
+    if (status === "done") announce(id, "done", lastReply(id, known.get(id)?.kind === "bot"));
     userTurns.delete(id);
   }
 }

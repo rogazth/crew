@@ -21,13 +21,15 @@ import { CopyButton } from "./CopyButton";
 import { clock } from "../../lib/time";
 import { NoteBeat } from "./Orchestration";
 import { noteBeatOf } from "../../lib/orchestrationEvents";
+import { groupRuns, isHeadingOnly, joinBubbles } from "../../lib/markdownRuns";
 
 /** streamdown and its parsers are half a megabyte; the window opens without them. */
 const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markdown })));
 
 /**
- * What the user said sits on the right, in ink; the agent answers on the left
- * in grey. Attachments are their own row under the bubble: a picture inside it
+ * What the user said sits on the right, in grey; a bot answers on the left in
+ * grey bubbles of its own, and a session's agent writes flush on the canvas.
+ * Attachments are their own row under the bubble: a picture inside it
  * would set the bubble's width, not the words.
  *
  * A turn a bot sent is still `role=user`, but it is not you: it reads
@@ -139,19 +141,40 @@ function MentionText({ text, agents }: { text: string; agents: AgentRef[] }) {
   );
 }
 
-export const AssistantMessage = memo(function AssistantMessage({ block }: { block: Block }) {
+export const AssistantMessage = memo(function AssistantMessage({ block, bot = false }: { block: Block; bot?: boolean }) {
   return (
-    <Suspense
-      fallback={
-        <div className="crew-md">
-          <div className="crew-md-prose whitespace-pre-wrap">{block.text}</div>
-        </div>
-      }
-    >
-      <Markdown text={block.text} {...(block.streaming ? { streaming: true } : {})} />
+    <Suspense fallback={<Unparsed text={block.text} bot={bot} streaming={block.streaming === true} />}>
+      <Markdown text={block.text} {...(block.streaming ? { streaming: true } : {})} {...(bot ? { bot: true } : {})} />
     </Suspense>
   );
 });
+
+/**
+ * The reply as plain text while the Markdown renderer loads. A bot's is cut at the same
+ * separators into the same bubbles, so nothing shows a `---` and the count never changes
+ * when the renderer arrives.
+ */
+function Unparsed({ text, bot, streaming }: { text: string; bot: boolean; streaming: boolean }) {
+  if (!bot) {
+    return (
+      <div className="crew-md">
+        <div className="crew-md-prose whitespace-pre-wrap">{text}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="crew-md is-bot">
+      {groupRuns(text, { bot, streaming }).map((run, index) => (
+        // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- runs only grow at the end while streaming
+        <div key={index} className="crew-md-row">
+          <div className={run.kind === "wide" ? "crew-md-wide whitespace-pre-wrap" : `${isHeadingOnly(run.text) ? "crew-md-label" : "crew-md-prose"} whitespace-pre-wrap`}>
+            {run.text}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /**
  * Files the agent sent you (Claude Code's `SendUserFile`): its caption as a
@@ -290,9 +313,11 @@ export const DateBreak = memo(function DateBreak({ label }: { label: string }) {
  * the live turn would otherwise rebuild on each streamed token.
  */
 export const TurnFooter = memo(function TurnFooter({ at, text }: { at?: number; text?: string }) {
+  const bot = useChatSession()?.bot === true;
   if (at === undefined && !text) return null;
   // The reply's actions, as ChatGPT sets them under an answer: copy, then when it was said.
-  return <MessageActions text={text?.trim()} at={at} side="start" className="-ml-1" />;
+  // A bot's reply copies whole, its bubbles joined by a blank line, not by the separator.
+  return <MessageActions text={(bot && text ? joinBubbles(text) : text)?.trim()} at={at} side="start" className="-ml-1" />;
 });
 
 /**

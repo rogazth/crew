@@ -66,7 +66,12 @@ export const ChatContext = createContext<ChatActions>({
 });
 
 /** The session whose chat is on screen, so a note in it can ask that session to sign in. */
-export type ChatSession = { id: string; provider: string };
+export type ChatSession = {
+  id: string;
+  provider: string;
+  /** A bot's chat: what it writes is drawn as bubbles, and `---` cuts them. */
+  bot?: boolean;
+};
 
 export const ChatSessionContext = createContext<ChatSession | null>(null);
 

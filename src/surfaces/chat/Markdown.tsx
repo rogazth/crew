@@ -30,7 +30,12 @@ import { useChatActions } from "./context";
 import { SiteIcon } from "./SiteIcon";
 import { MessageDirs, useFileOnDisk } from "./useFileOnDisk";
 
-type Props = { text: string; streaming?: boolean };
+type Props = {
+  text: string;
+  streaming?: boolean;
+  /** A bot's reply: its prose runs are bubbles and a `---` line cuts one from the next. Never set inside a bubble of its own (`Thread`). */
+  bot?: boolean;
+};
 
 function codeText(children: ReactNode): string {
   return typeof children === "string" ? children : Array.isArray(children) ? children.join("") : String(children ?? "");
@@ -237,19 +242,20 @@ function runClass(kind: "prose" | "wide", text: string): string {
 }
 
 /**
- * Prose sits in a bubble on the left; code, quotes and tables take the column.
+ * Prose runs sit flush on the canvas, except in a bot's reply (`bot`), where each is a bubble
+ * on the left (`.crew-md.is-bot` in index.css); code, quotes and tables take the column.
  * Each run is its own Streamdown, which also keeps settled runs from re-parsing
  * while the last one streams.
  */
-export const Markdown = memo(function Markdown({ text, streaming }: Props) {
-  const runs = useMemo(() => groupRuns(text), [text]);
+export const Markdown = memo(function Markdown({ text, streaming, bot }: Props) {
+  const runs = useMemo(() => groupRuns(text, { bot: bot === true, streaming: streaming === true }), [text, bot, streaming]);
   // Joined, so a streaming reply that names no new folder keeps the same list.
   const dirsKey = useMemo(() => namedDirs(text).join("\n"), [text]);
   const dirs = useMemo(() => (dirsKey ? dirsKey.split("\n") : []), [dirsKey]);
   const last = runs.length - 1;
   return (
     <MessageDirs value={dirs}>
-    <div className="crew-md">
+    <div className={bot ? "crew-md is-bot" : "crew-md"}>
       {runs.map((run, index) => (
         // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- runs only grow at the end while streaming; a content key would remount every chunk
         <MarkdownRun
