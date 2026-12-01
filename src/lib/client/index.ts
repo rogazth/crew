@@ -1,3 +1,3 @@
-import { transport } from "crew-client-transport";
+import { transport } from "./transport";
 
 export const client = transport;

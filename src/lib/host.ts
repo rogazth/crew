@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type {
   DockBounds,
   DockSnapshot,
@@ -263,7 +264,22 @@ export async function openLicenses(): Promise<string> {
 export async function daemonInfo(): Promise<DaemonInfo> {
   const host = crewHost();
   if (host) return host.daemonInfo();
+  if (import.meta.env.DEV) return devDaemonInfo();
   throw new Error("Crew daemon is not available");
+}
+
+/**
+ * In a plain browser, `npm run web:design`'s dev server runs the checkout's
+ * crewd and hands out its token (dev/daemon.ts). The socket goes through the
+ * page's own host, so it works on loopback and over the tailnet alike.
+ */
+async function devDaemonInfo(): Promise<DaemonInfo> {
+  const response = await fetch("/__crew/daemon");
+  if (!response.ok) throw new Error("Crew daemon is not available: run npm run web:design");
+  const { token } = (await response.json()) as { token: string };
+  const url = new URL("/__crew/ws", window.location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return { url: url.toString(), token };
 }
 
 export async function open(opts: OpenOptions): Promise<string | string[] | null> {
