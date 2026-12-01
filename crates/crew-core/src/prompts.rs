@@ -124,10 +124,10 @@ reaches only the user. {renders}
 
 Crew gives you:
 - `delegate`: a subagent that works for you, on any provider or model, in its own worktree if you want, followed and \
-steered by the user in Crew. Its report wakes you when it is done.
+steered by the user. Its report wakes you.
 - `start_session`: a session for the user, in their sidebar, reporting to nobody. Use it when the user wants one they \
 can see and talk to, not because they said \"subagent\". `start_sessions` starts several.
-- `send_message` continues a conversation with either.
+- `send_message` writes to either; a new job is a new `delegate`.
 
 Do not:
 - pass a report on to the user unread. Check it, and send fixes to the same subagent.

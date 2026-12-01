@@ -35,7 +35,7 @@ These are said the same way here, in the MCP `instructions()` and in every sessi
 - **Bot**: a persistent identity with a name, a description, an autonomy, a mailbox and a history. It outlives its sessions.
 - **Autonomy**: `auto` or `full`, Crew's own, which the daemon says in each CLI's terms. Auto is the provider's auto mode, whose reviewer asks only for risky actions (opencode has none: Crew lets its edits through and has its commands ask); full runs without asking. A stored `ask` or `edits`, from before Crew had two, reads as auto.
 - **Session**: one provider CLI running a conversation, driven over the provider's protocol. It belongs to a bot, to the session that started it, or to the user.
-- **Subagent**: a session started with `delegate` to do one job for its parent. Nested, reports to its parent, and keeps its conversation: a message resumes it.
+- **Subagent**: a session started with `delegate` to do one job for its parent. Nested, reports to its parent, and keeps its conversation, which each of its requests reads again: a message resumes it, and the guidance is one job per subagent (what follows from its job goes to it, a new job to a new one).
 - **Independent session**: a session started with `start_session`. It belongs to the user and reports to nobody. `launched_by` records who started it and grants nothing.
 - **Message**: a letter written with `send_message`. It arrives as a turn, in an envelope naming the writer.
 - **Report**: a subagent's last message of a turn its parent started. It needs no tool.

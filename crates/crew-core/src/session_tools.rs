@@ -592,6 +592,9 @@ impl SessionTools {
         if let Some(why) = fell_back {
             note = format!("Not steered ({why}), so it was queued as a message. {note}");
         }
+        if resuming && caller.session_id().is_some() && target.parent_id.as_deref() == caller.session_id() {
+            note.push_str(" Send it what follows from its job; a new job is a new delegate.");
+        }
         match caller {
             Caller::User { .. } => note.push_str(" Its reply will be in its chat."),
             _ => {}
@@ -870,9 +873,9 @@ impl SessionTools {
                                          with nothing you started still running: that message is your result, so make it \
                                          complete. read_session shows what it did.",
                     c if Self::woken_by_reports(c) => "It is working on the prompt now. Its report wakes you when its turn ends: end your \
-                                       turn rather than wait. read_session shows what it did; send_message gives it more.",
+                                       turn rather than wait. read_session shows what it did; send_message continues the same job.",
                     Caller::Terminal(_) => "It is working on the prompt now. Nothing wakes you when it reports, so check it \
-                                            with read_session (or pass wait: true next time); send_message gives it more.",
+                                            with read_session (or pass wait: true next time); send_message continues the same job.",
                     _ => "It is working on the prompt now; its chat is in Crew. read_session shows what it did.",
                 }
             })
@@ -1237,7 +1240,7 @@ impl SessionTools {
                         "status": status,
                         "report": event["report"],
                         "cursor": event["cursor"],
-                        "note": format!("send_message to {} gives it more in the same conversation; read_session shows what it did.", row.id),
+                        "note": format!("send_message to {} continues the same job; read_session shows what it did.", row.id),
                     });
                     for key in ["outcome"] {
                         if !event[key].is_null() && !(key == "outcome" && status == "reported") {
@@ -2202,9 +2205,9 @@ pub fn catalog() -> Vec<Tool> {
             description: concat!(
                 "Hand one job to a subagent: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, nested under you. It sees nothing of your conversation: put everything it needs in the prompt. Your CLI's own subagent tool (Agent, spawn_agent) is for a helper of the same provider and model; delegate is for another provider or model, set autonomy or effort, or a worktree of its own. ",
                 "Each time it ends a turn you started, its final message, its report, comes back to you; a bot or a session is woken by it as a turn of its own (reports that come close together are one turn), so end your turn rather than wait or poll. A turn the user starts in its tab reports only to the user. read_session reads what it did, send_message gives it more or answers its question, stop_session ends it. ",
-                "wait: true blocks here until its turn ends and returns the report, or returns early with its questions if it asks one, or when it waits on the user; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
-                "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. A subagent keeps its conversation: one that finished, sat idle or was stopped picks up where it left off on your next send_message, so give it follow-up work rather than start another. ",
-                "request_id makes the call safe to retry: the same id from you returns the subagent the first call made. Use start_session instead when the user wants a separate session they can see and talk to. A bot outlives its sessions: to hand work to a bot, use send_message."
+                "wait: true blocks until its turn ends and returns the report, or earlier with its questions if it asks one or waits on the user; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
+                "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. A subagent keeps its conversation, and every request it makes reads all of it again: send it what follows from its job (a fix, an answer) and delegate a new job to a new subagent. If it finished or was stopped, your next send_message resumes it. ",
+                "request_id makes a retry safe: the same id returns the subagent the first call made. Use start_session instead when the user wants a separate session they can see and talk to. To hand work to a bot, use send_message."
             ),
             schema: start_schema(true),
             audience: Audience::EVERYONE,
@@ -2353,7 +2356,7 @@ impl ToolFamily for SessionTools {
         } else {
             "delegate hands a job to a subagent (another provider CLI, in this checkout or a worktree of \
              its own): its report wakes a bot when its turn ends, or wait: true waits for it; read_session reads \
-             what it did, send_message gives it more, stop_session ends it. start_session starts a separate session \
+             what it did, send_message continues the same job, stop_session ends it. start_session starts a separate session \
              the user can see and talk to, which reports to nobody (start_sessions, up to 20 at once); do not use it \
              just because the user said \"subagent\". send_message writes to any bot or session that does not have more autonomy than you do. \
              list_peers lists who you can write to."
