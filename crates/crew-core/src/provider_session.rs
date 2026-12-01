@@ -2135,6 +2135,15 @@ time.sleep(600)
         assert!(grok_has_conversation(&sessions, encoded_id));
         assert!(!grok_has_conversation(&sessions, slug_id), "hooks alone are not a conversation");
         assert!(!grok_has_conversation(&sessions, wake_id), "a background wake is not a conversation");
+        // A session of the user's whose only prompt opens with its workspace is one.
+        let tagged_id = "dddddddd-eeee-4fff-8000-111111111111";
+        std::fs::create_dir_all(encoded.join(tagged_id)).unwrap();
+        std::fs::write(
+            encoded.join(tagged_id).join("updates.jsonl"),
+            "{\"params\":{\"update\":{\"sessionUpdate\":\"user_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"<workspace name=\\\"App\\\">\\nA small web app.\\n</workspace>\\n\\nhola\"}}}}\n",
+        )
+        .unwrap();
+        assert!(grok_has_conversation(&sessions, tagged_id), "a prompt that opens with <workspace is a conversation");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

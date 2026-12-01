@@ -690,6 +690,17 @@ mod tests {
     use super::super::History;
     use super::*;
 
+    /// A tag Crew writes never matches what the CLI hides, so a letter or a
+    /// workspace at the top of a prompt shows in the history.
+    #[test]
+    fn no_tag_of_crews_is_taken_for_what_the_cli_injected() {
+        for name in crate::prompts::tag::TAGS {
+            for text in [format!("<{name}>\nhi\n</{name}>"), format!("<{name} a=\"b\">hi</{name}>"), format!("<{name}/>")] {
+                assert!(matches!(classify(&text), Some(Said::Prompt(_))), "<{name}> is hidden: {text}");
+            }
+        }
+    }
+
     fn decode(name: &str, body: &str) -> Vec<Block> {
         let dir = std::env::temp_dir().join(format!("crew-claude-history-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
