@@ -135,7 +135,7 @@ const SCENARIOS = {
     },
   },
   // The bot hands a job to a session and ends its turn; the session's report
-  // wakes it, as a turn opening "## Report from session".
+  // wakes it, as a turn that is a `<result from="…">` tag.
   delegate: {
     prompt:
       "Use Crew's start_session to hand this job to a new session: 'What is 17 times 23? Reply with the number only.' Do not wait for it: end your turn right after starting it. When its report arrives, reply with RESULT: <the number it reported>.",

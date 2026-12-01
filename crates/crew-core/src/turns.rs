@@ -5319,7 +5319,7 @@ mod mailbox_tests {
         turn(&world, &coder, "el parser se cae con tabs");
         settle(&world, &coder.id);
         let first = launches(&world)[0].clone();
-        assert!(first["system"].as_str().unwrap().starts_with("## Crew bot\n\nYou are Coder,"), "{first}");
+        assert!(first["system"].as_str().unwrap().starts_with("<bot>\nYou are Coder,"), "{first}");
         let episode = crate::bot_episode::get(world.host.test_store(), &coder.id).expect("read").expect("an episode");
         assert_eq!((episode.turns, episode.failed, episode.provider.as_str()), (1, false, "opencode"));
 
@@ -5328,7 +5328,7 @@ mod mailbox_tests {
         let second = launches(&world)[1].clone();
         assert_eq!(first["session"], second["session"], "a warm bot's turn started a new session");
         assert_eq!(second["resumed"], json!(true), "{second}");
-        assert_eq!(second["prompt"].as_str().unwrap(), "## This turn (block 3)\n\ny ahora?", "{second}");
+        assert_eq!(second["prompt"].as_str().unwrap(), "<turn block=\"3\"/>\n\ny ahora?", "{second}");
         let episode = crate::bot_episode::get(world.host.test_store(), &coder.id).expect("read").expect("an episode");
         assert_eq!(episode.turns, 2);
         assert!(!blocks(&world, &coder.id).iter().any(|block| block.text.starts_with("New session")));
@@ -5346,7 +5346,7 @@ mod mailbox_tests {
         turn(&world, &coder, "el parser se cae con tabs");
         settle(&world, &coder.id);
         let first = launches(&world)[0].clone();
-        assert!(!first["prompt"].as_str().unwrap().contains("## The conversation so far"), "{first}");
+        assert!(!first["prompt"].as_str().unwrap().contains("<history>"), "{first}");
 
         // Two hours idle with 80k tokens: cold, and too large to write again.
         age_episode(&world, &coder.id, 2 * 3_600_000, 80_000);
@@ -5365,15 +5365,15 @@ mod mailbox_tests {
         assert!(requests.contains(&deleted), "the first turn's session outlived it: {requests}");
         // The persona is the session's instruction entry, on every turn.
         let system = second["system"].as_str().unwrap();
-        assert!(system.starts_with("## Crew bot\n\nYou are Coder,"), "the persona is on every turn: {system}");
+        assert!(system.starts_with("<bot>\nYou are Coder,"), "the persona is on every turn: {system}");
         let prompt = second["prompt"].as_str().unwrap();
         assert!(system.contains("`crew_read_session`") && !prompt.contains("You are Coder,"), "{prompt}");
-        assert!(system.contains("### Your rules\n"), "the rules are on every turn: {system}");
+        assert!(system.contains("<rules>\n"), "the rules are on every turn: {system}");
         assert!(prompt.contains("· user] el parser se cae con tabs"), "{prompt}");
         assert!(prompt.contains("· you] report: el parser se cae con tabs"), "the reply is in the tail too: {prompt}");
         assert!(!prompt.contains("New session"), "the note is the chat's, not the tail's: {prompt}");
         assert!(prompt.trim_end().ends_with("y ahora?"), "{prompt}");
-        assert!(prompt.find("· user] el parser").unwrap() < prompt.find("## This turn").unwrap(), "{prompt}");
+        assert!(prompt.find("· user] el parser").unwrap() < prompt.find("<turn ").unwrap(), "{prompt}");
         // A bot has nobody to put a question to, and Crew's tools never ask.
         let rules = second["permissions"].as_array().unwrap();
         assert!(rules.contains(&json!({ "action": "question", "resource": "*", "effect": "deny" })), "{rules:?}");
@@ -5392,7 +5392,7 @@ mod mailbox_tests {
         settle(&world, &probe.id);
         let first = launches(&world)[0].clone();
         let prompt = first["prompt"].as_str().unwrap();
-        assert!(prompt.starts_with("## This turn (block 1)\n\nnunca hagas push a master"), "{prompt}");
+        assert!(prompt.starts_with("<turn block=\"1\"/>\n\nnunca hagas push a master"), "{prompt}");
 
         // Carried on, the turn is handed its header alone, with the same number.
         turn(&world, &probe, "y corre los tests");
@@ -5401,8 +5401,8 @@ mod mailbox_tests {
         let rows = blocks(&world, &probe.id);
         let carried = second["prompt"].as_str().unwrap();
         let header = carried
-            .strip_prefix("## This turn (block ")
-            .and_then(|rest| rest.split(')').next())
+            .strip_prefix("<turn block=\"")
+            .and_then(|rest| rest.split('"').next())
             .unwrap_or_else(|| panic!("{carried}"));
         assert_eq!(rows[header.parse::<usize>().unwrap() - 1].text, "y corre los tests", "{carried}");
 
@@ -5413,8 +5413,8 @@ mod mailbox_tests {
         let third = launches(&world)[2].clone();
         let prompt = third["prompt"].as_str().unwrap().to_string();
         let rows = blocks(&world, &probe.id);
-        assert_eq!(prompt.matches("## This turn").count(), 1, "{prompt}");
-        let header = prompt.split("## This turn (block ").nth(1).expect("the header").split(')').next().unwrap();
+        assert_eq!(prompt.matches("<turn ").count(), 1, "{prompt}");
+        let header = prompt.split("<turn block=\"").nth(1).expect("the marker").split('"').next().unwrap();
         let now: usize = header.parse().expect("a number");
         assert_eq!(rows[now - 1].text, "y corre los tests", "{prompt}");
         assert!(crate::rules::typed_by_user(&rows[now - 1]));
@@ -5496,7 +5496,7 @@ mod mailbox_tests {
         let prompt = launches(&world)[0]["prompt"].as_str().expect("the provider was never asked").to_string();
         // The id, so the reader has an address and not only a label, and the
         // time it was written rather than the time it was handed over.
-        assert!(prompt.contains(&format!("## Message\nFrom: Coder (bot {}), a model\nAt: ", coder.id)), "{prompt}");
+        assert!(prompt.contains(&format!("<message from=\"Coder\" id=\"{}\" kind=\"bot\" at=\"", coder.id)), "{prompt}");
         assert!(prompt.contains("\n\nthe branch is green"), "{prompt}");
         // And the reader sees the letter, not the envelope.
         let rows = blocks(&world, &cuddles.id);
@@ -5586,12 +5586,12 @@ mod mailbox_tests {
         let cwd = dir.to_string_lossy().into_owned();
         let told = host.persona(&bot, Harness::Mcp, true, &cwd).expect("bot persona");
         assert!(
-            told.starts_with("## Crew bot") && told.contains("`mcp__crew__delegate`") && told.contains("### Who wrote this turn"),
+            told.starts_with("<bot>") && told.contains("`mcp__crew__delegate`") && told.contains("<turns>"),
             "{told}"
         );
         assert!(told.contains(&format!("Your id is {}.", bot.id)) && told.contains(&format!("You work in {cwd}.")), "{told}");
         let child_told = host.persona(&child, Harness::Mcp, true, &cwd).expect("child persona");
-        assert!(child_told.starts_with("## Crew session"), "{child_told}");
+        assert!(child_told.starts_with("<subagent>"), "{child_told}");
         assert!(
             child_told.contains(&format!("B, a bot (id {}), started you", bot.id))
                 && child_told.contains("Do the work yourself;"),
@@ -5602,7 +5602,7 @@ mod mailbox_tests {
             assert!(!told.contains(gone) && !child_told.contains(gone), "{gone}: {told}\n{child_told}");
         }
         let bare = host.persona(&bot, Harness::Mcp, false, &cwd).expect("bot persona");
-        assert!(!bare.contains("### Crew tools"), "{bare}");
+        assert!(!bare.contains("<tools>"), "{bare}");
     }
 
     /// What the user writes in a workspace's settings reaches its bots,
@@ -5649,7 +5649,7 @@ mod mailbox_tests {
         )
         .expect("terminal");
         let cwd = dir.to_string_lossy().into_owned();
-        assert!(!host.persona(&bot, Harness::Mcp, true, &cwd).unwrap().contains("### Workspace"));
+        assert!(!host.persona(&bot, Harness::Mcp, true, &cwd).unwrap().contains("<workspace"));
         assert_eq!(host.persona(&mine, Harness::Mcp, true, &cwd), None, "the user's session is told an empty workspace");
 
         crate::workspace::set_description(store, &ws, "The client's shop.").unwrap();
@@ -5658,7 +5658,7 @@ mod mailbox_tests {
             .unwrap()
             .unwrap();
         let section =
-            "### Workspace shop\n\nThe client's shop.\n\nRules for everyone who works here:\n\n[w1] Never deploy on Fridays\n";
+            "<workspace name=\"shop\">\nThe client's shop.\n\nRules for everyone who works here:\n[w1] Never deploy on Fridays\n</workspace>\n";
         let told = host.persona(&bot, Harness::Mcp, true, &cwd).unwrap();
         assert!(told.contains(section), "{told}");
         let child_told = host.persona(&child, Harness::Mcp, true, &cwd).unwrap();

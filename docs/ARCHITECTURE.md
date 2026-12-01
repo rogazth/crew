@@ -37,7 +37,7 @@ These are said the same way here, in the MCP `instructions()` and in every sessi
 - **Session**: one provider CLI running a conversation, driven over the provider's protocol. It belongs to a bot, to the session that started it, or to the user.
 - **Subagent**: a session started with `delegate` to do one job for its parent. Nested, reports to its parent, and keeps its conversation, which each of its requests reads again: a message resumes it, and the guidance is one job per subagent (what follows from its job goes to it, a new job to a new one).
 - **Independent session**: a session started with `start_session`. It belongs to the user and reports to nobody. `launched_by` records who started it and grants nothing.
-- **Message**: a letter written with `send_message`. It arrives as a turn, in an envelope naming the writer.
+- **Message**: a letter written with `send_message`. It arrives as a turn, in a `<message from="…" id="…" kind="…">` tag naming the writer (a subagent's report is a `<result>`, its question a `<question>`, its approval an `<approval>`, a routine a `<routine>`).
 - **Report**: a subagent's last message of a turn its parent started. It needs no tool.
 
 The window adds four, which the daemon does not use:
@@ -101,11 +101,13 @@ All sessions go through `TurnHost` (`crates/crew-core/src/turns.rs`). They diffe
 
 | | Starts from | Prompt | Process between turns |
 |---|---|---|---|
-| Bot | its episode's provider session, or a clean one when the episode is cut | a new session: description, rules, folder, conversation tail; a carried one: the turn's header | kept while its cache is warm |
+| Bot | its episode's provider session, or a clean one when the episode is cut | a new session: description, rules, folder, conversation tail; a carried one: the turn's `<turn block="N"/>` marker | kept while its cache is warm |
 | Subagent | its own provider conversation | an envelope naming its parent | kept |
 | User's session | its own provider conversation | none: runs as the user's CLI | kept |
 
 A kept process is released after a failed turn or 30 idle minutes, and the next message resumes the conversation by its provider id.
+
+Every prompt Crew injects is built from tags, never markdown headings: `<bot>` or `<subagent>` as the root, a block per layer inside it (`<description>`, `<workspace>`, `<conversation>`, `<rules>`, `<turns>`, `<handing_off>`, `<tools>`, `<processes>`, `<browser>`), and, in a turn, `<history>` (the tail of a cut episode), `<turn block="N"/>`, and the letters (`<message>`, `<result>`, `<question>`, `<approval>`, `<routine>`). `crates/crew-core/src/prompts/tag.rs` holds the names, the only list of them. What is not Crew's (a description, a rule, a letter) goes through `tag::body`, which turns a closing tag of ours into `<\/name>`, and its names through `tag::attr`, so it cannot end the block that holds it. Grok's history reader drops a user message that opens with `<`, except one that opens with a tag Crew writes (`tag::opens_with_tag`): a session of the user's opens with its `<workspace>`, and without the exception it would look empty and be cleared as disposable.
 
 ### A bot's episode
 

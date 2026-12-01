@@ -1044,7 +1044,7 @@ def saved(sid):
 def save(sid, convo):
     json.dump(convo, open(os.path.join(STORE, sid + ".json"), "w"))
 def run(rid, sid, text, turn):
-    heard = [text.strip().splitlines()[-1] if text.strip() else ""]
+    heard = [([l for l in text.strip().splitlines() if not l.startswith("</")] or [""])[-1] if text.strip() else ""]
     text = heard[0]
     update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}})
     if "HANG" in text:

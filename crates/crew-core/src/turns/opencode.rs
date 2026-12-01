@@ -1734,7 +1734,7 @@ def run_turn(s, item):
     emit("session.inbox.delivered", {"sessionID": sid, "inboxID": item["id"]})
     append(LAUNCHES, {"session": sid, "prompt": text, "system": s["instructions"].get("crew.persona", ""), "resumed": s["turns"] > 0, "skills": item.get("skills", []), "command": item.get("command"), "model": s.get("model"), "permissions": s.get("permissions"), "env": s.get("env", {})})
     s["turns"] += 1
-    heard = [text.strip().splitlines()[-1] if text.strip() else ""]
+    heard = [([l for l in text.strip().splitlines() if not l.startswith("</")] or [""])[-1] if text.strip() else ""]
     # What it is asked to do is on its last line, unless that line is a report
     # it is handed, which names what another turn did.
     last = "" if heard[0].startswith("report:") else heard[0]
@@ -1844,7 +1844,7 @@ def run_turn(s, item):
         emit("session.step.ended", {"sessionID": sid, "assistantMessageID": msg, "finish": "tool-calls", "cost": 0, "tokens": tokens()})
         for steer in take:
             emit("session.inbox.delivered", {"sessionID": sid, "inboxID": steer["id"]})
-            heard.append(steer["text"].strip().splitlines()[-1])
+            heard.append(([l for l in steer["text"].strip().splitlines() if not l.startswith("</")] or [""])[-1])
         msg = hexid("msg_")
         emit("session.step.started", {"sessionID": sid, "assistantMessageID": msg})
     if "FAIL" in last:

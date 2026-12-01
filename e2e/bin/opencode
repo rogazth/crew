@@ -146,7 +146,7 @@ def run_turn(s, item):
     msg = hexid("msg_")
     emit("session.step.started", {"sessionID": sid, "assistantMessageID": msg})
     text = item["text"].strip()
-    last = text.splitlines()[-1] if text else ""
+    last = ([line for line in text.splitlines() if not line.startswith("</")] or [""])[-1] if text else ""
     heard = []
     if "SUBAGENT" in last:
         run_subagent(sid, msg, "SLOW" in last, threading.Event(), "RESUME" in last)

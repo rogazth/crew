@@ -397,9 +397,9 @@ mod tests {
 
     #[test]
     fn a_memory_hands_a_new_session_the_tail_and_one_that_carries_on_the_header() {
-        let memory = Memory { trail: "tail\n\n## This turn (block 9)".into(), header: "## This turn (block 9)".into() };
-        assert_eq!(memory.for_turn(false), "tail\n\n## This turn (block 9)");
-        assert_eq!(memory.for_turn(true), "## This turn (block 9)");
-        assert_eq!(memory.headed("hola"), "## This turn (block 9)\n\nhola");
+        let memory = Memory { trail: "tail\n\n<turn block=\"9\"/>".into(), header: "<turn block=\"9\"/>".into() };
+        assert_eq!(memory.for_turn(false), "tail\n\n<turn block=\"9\"/>");
+        assert_eq!(memory.for_turn(true), "<turn block=\"9\"/>");
+        assert_eq!(memory.headed("hola"), "<turn block=\"9\"/>\n\nhola");
     }
 }
