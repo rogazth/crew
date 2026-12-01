@@ -69,6 +69,11 @@ pub(super) struct GrokLive {
     hard_stop: bool,
     next_ui: u64,
     tools: HashMap<String, AcpTool>,
+    /// What grok runs in the background (a monitor, a command with
+    /// `is_background`): the tool call and its task id, from the call until
+    /// `task_completed`. Kept between turns, unlike `tools`, since it is what
+    /// a process launched again would end.
+    background: Vec<(String, Option<String>)>,
     started: HashSet<String>,
     open: Vec<String>,
     pub(super) active: bool,
@@ -103,6 +108,7 @@ impl GrokLive {
             hard_stop: false,
             next_ui: 1,
             tools: HashMap::new(),
+            background: Vec::new(),
             started: HashSet::new(),
             open: Vec::new(),
             active: true,
@@ -143,6 +149,13 @@ impl GrokLive {
     /// The model and the effort are set on the session the process already holds.
     fn runs_as(&self, now: &Launch) -> bool {
         self.applied.as_ref().is_some_and(|had| had.autonomy == now.autonomy && had.cwd == now.cwd)
+    }
+
+    /// Whether it runs something in the background: a monitor or a command
+    /// that no `task_completed` has closed. Grok's board is its own: Crew's
+    /// tray is written only by Claude and Codex.
+    pub(super) fn runs_in_background(&self) -> bool {
+        !self.background.is_empty()
     }
 
     /// Whether the servers it was opened with are the ones `~/.grok/config.toml`
@@ -272,7 +285,6 @@ impl TurnHost {
         let session_id = session.id.as_str();
         let applied = self.applied(session, cwd);
         let alive = self.agents.running().iter().any(|id| id == session_id);
-        let background = self.running_in_background(session_id);
         let tx = {
             let mut map = self.lock();
             match map.get_mut(session_id) {
@@ -284,7 +296,7 @@ impl TurnHost {
                         && live.acp_session.is_some()
                         && live.acp_session == conversation_to_resume(session)
                         && live.runs_as(&applied)
-                        && (live.reads_servers_of(&applied) || background) =>
+                        && (live.reads_servers_of(&applied) || live.runs_in_background()) =>
                 {
                     live.begin_turn(tx);
                     live.autonomy = applied.autonomy;
@@ -884,6 +896,9 @@ impl TurnHost {
             if live.load_id.is_some() {
                 return;
             }
+            live.background.retain(|(call, task)| {
+                done.tool_call_id.as_ref() != Some(call) && (done.task_id.is_none() || *task != done.task_id)
+            });
             let id = done.tool_call_id.clone().or_else(|| {
                 live.tools
                     .iter()
@@ -971,6 +986,9 @@ fn grok_update(live: &mut GrokLive, update: &Map<String, Value>, events: &mut Ve
             let renamed = update.contains_key("title") || update.contains_key("rawInput");
             tool.merge(update);
             let tool = tool.clone();
+            if tool.task_id.is_some() && !live.background.iter().any(|(had, _)| *had == id) {
+                live.background.push((id.clone(), tool.task_id.clone()));
+            }
             let status = string_field(Some(update), "status").unwrap_or_default();
             let output = update.get("rawOutput").and_then(as_record);
             let detail = tool_detail(&tool, update);
@@ -1080,6 +1098,7 @@ def run(rid, sid, text, turn):
     if "MONITOR" in text:
         cid = "mon_" + uuid.uuid4().hex[:8]
         update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": "Tool", "kind": "execute", "status": "in_progress", "rawInput": {"variant": "Bash", "command": "tail -f log", "is_background": True}, "rawOutput": {"type": "Monitor", "taskId": "task-1", "exit_code": 0, "output": ""}})
+    if "MONITOR" in text and "KEEP" not in text:
         out({"method": "_x.ai/task_completed", "params": {"sessionId": sid, "update": {"sessionUpdate": "task_completed", "tool_call_id": cid, "task_id": "task-1", "task_snapshot": {"exit_code": 0, "kind": "monitor"}}}})
     if "USE" in text:
         cid = "tool_" + uuid.uuid4().hex[:8]
@@ -1555,6 +1574,40 @@ mod tests {
         let tool = k.host.transcripts().since(&k.session, 0).0.into_iter().find_map(|block| block.tool).expect("tool");
         assert_eq!(tool.status, ToolStatus::Completed);
         assert_eq!(tool.name, "bash");
+    }
+
+    /// What grok runs in the background is from the call that starts it to its
+    /// `task_completed`, and stays across turns: it is what a session opened
+    /// again on a config change would end.
+    #[test]
+    fn grok_keeps_its_own_record_of_what_runs_in_the_background() {
+        let host = TurnHost::test_new();
+        host.test_install_grok("s");
+        let background = |host: &TurnHost| matches!(host.lock().get("s"), Some(Live::Grok(live)) if live.runs_in_background());
+        let update =
+            |value: Value| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": value } }).to_string();
+        host.on_agent_lines(
+            "stdout",
+            "s",
+            vec![update(json!({
+                "sessionUpdate": "tool_call", "toolCallId": "mon_1", "title": "Tool", "kind": "execute", "status": "in_progress",
+                "rawInput": { "variant": "Bash", "command": "tail -f log", "is_background": true },
+                "rawOutput": { "type": "Monitor", "taskId": "task-1", "exit_code": 0, "output": "" }
+            }))],
+        );
+        assert!(background(&host));
+        // A turn's end and the next one's start clear the turn's tools, not this.
+        if let Some(Live::Grok(live)) = host.lock().get_mut("s") {
+            live.begin_turn(oneshot::channel().0);
+        }
+        assert!(background(&host));
+        let done = json!({
+            "jsonrpc": "2.0", "method": "_x.ai/task_completed",
+            "params": { "sessionId": "x", "update": { "sessionUpdate": "task_completed", "task_id": "task-1", "task_snapshot": { "exit_code": 0, "kind": "monitor" } } }
+        })
+        .to_string();
+        host.on_agent_lines("stdout", "s", vec![done]);
+        assert!(!background(&host), "closed by its task id alone, after the turn's tools were forgotten");
     }
 
     #[test]

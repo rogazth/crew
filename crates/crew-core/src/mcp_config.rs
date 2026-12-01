@@ -50,7 +50,11 @@ fn json_servers(text: &str, at: &[&str]) -> String {
             for key in at {
                 value = value.get(*key).cloned().unwrap_or(Value::Null);
             }
-            value.get("mcpServers").map(Value::to_string).unwrap_or_default()
+            // `{}` is what the CLI writes for a folder it first runs in: no server.
+            match value.get("mcpServers") {
+                Some(servers) if servers.as_object().is_some_and(|servers| !servers.is_empty()) => servers.to_string(),
+                _ => String::new(),
+            }
         }
         Err(_) => text.to_string(),
     }
@@ -66,6 +70,22 @@ pub fn claude_json(account: Option<PathBuf>, env_dir: Option<PathBuf>, home: Opt
         Some(dir) => Some(dir.join(".claude.json")),
         None => home.map(|home| home.join(".claude.json")),
     }
+}
+
+/// The files [`claude`] reads, that exist.
+pub fn claude_files(config: Option<&Path>, cwds: &[String]) -> Vec<PathBuf> {
+    let project = cwds.first().into_iter().flat_map(|cwd| ancestors(cwd)).map(|dir| dir.join(".mcp.json"));
+    config.map(Path::to_path_buf).into_iter().chain(project).filter(|path| path.is_file()).collect()
+}
+
+/// Whether any of the files was written within `window`. Claude keeps what it
+/// read of a config file for about a second, so a reload this soon after a
+/// write may still see the old one.
+pub fn written_within(files: &[PathBuf], window: std::time::Duration) -> bool {
+    files
+        .iter()
+        .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
+        .any(|at| at.elapsed().is_ok_and(|age| age < window))
 }
 
 /// Claude's: the user's servers (`mcpServers`), the ones local to this folder
@@ -212,12 +232,30 @@ mod tests {
     /// the file deleted, is the same change, and a config that never had one
     /// is not a change when Claude first writes it.
     #[test]
+    fn a_file_written_a_moment_ago_is_recent_and_one_long_ago_is_not() {
+        let root = dir("recent");
+        let file = root.join(".claude.json");
+        std::fs::write(&file, "{}").unwrap();
+        let files = claude_files(Some(&file), &cwds(&root));
+        assert_eq!(files, vec![file.clone()]);
+        assert!(written_within(&files, std::time::Duration::from_secs(2)));
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(old).unwrap();
+        assert!(!written_within(&files, std::time::Duration::from_secs(2)));
+        assert!(!written_within(&[], std::time::Duration::from_secs(2)));
+    }
+
+    #[test]
     fn a_file_without_servers_is_as_no_file() {
         let root = dir("empty");
         let file = root.join(".claude.json");
         let nothing = claude(Some(&file), &cwds(&root));
         std::fs::write(&file, r#"{"numStartups": 1, "mcpServers": {}}"#).unwrap();
-        assert_ne!(nothing, claude(Some(&file), &cwds(&root)), "an empty object is a value, not nothing");
+        assert_eq!(
+            nothing,
+            claude(Some(&file), &cwds(&root)),
+            "an empty object is no server: Claude writes one for a new folder"
+        );
         std::fs::write(&file, r#"{"numStartups": 1}"#).unwrap();
         assert_eq!(nothing, claude(Some(&file), &cwds(&root)));
         std::fs::write(root.join("config.toml"), "model = \"x\"\n[projects.\"/a\"]\ntrust_level = \"t\"\n").unwrap();

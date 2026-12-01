@@ -253,7 +253,8 @@ impl Opening {
     /// Both, for a session that has no turn heading to put them around: the
     /// start of its message.
     pub fn ahead_of_message(&self) -> Option<String> {
-        let parts: Vec<&str> = self.outcomes.iter().map(String::as_str).chain(Some(self.notes.as_str()).filter(|n| !n.is_empty())).collect();
+        let parts: Vec<&str> =
+            self.outcomes.iter().map(String::as_str).chain(Some(self.notes.as_str()).filter(|n| !n.is_empty())).collect();
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 }
@@ -1187,7 +1188,13 @@ impl TurnHost {
     /// no notes; one that carries on gets only what differs from what it was
     /// told. A turn that is a command, whose message is the command alone,
     /// leaves them for the next. Empty when there is nothing to say.
-    pub(crate) fn instruction_notes(&self, session: &crate::session::Session, cwd: &str, carries: bool, is_command: bool) -> String {
+    pub(crate) fn instruction_notes(
+        &self,
+        session: &crate::session::Session,
+        cwd: &str,
+        carries: bool,
+        is_command: bool,
+    ) -> String {
         let harness = Harness::for_provider(&session.provider);
         let mcp = self.mcp().is_some();
         if !carries {
@@ -1254,12 +1261,6 @@ impl TurnHost {
     /// Look for Claude's conversations under `home` instead of `$HOME`.
     pub fn override_claude_home(&self, home: impl Into<std::path::PathBuf>) {
         *self.claude_home.lock().unwrap_or_else(|e| e.into_inner()) = Some(home.into());
-    }
-
-    /// Whether the board shows a command of the session still running in the
-    /// background: what a process launched again would end.
-    pub(super) fn running_in_background(&self, session_id: &str) -> bool {
-        self.background.list(session_id).commands.iter().any(|command| command.state == crew_protocol::BackgroundState::Running)
     }
 
     /// Read Codex's config from `dir` instead of its own folder.
@@ -1660,18 +1661,17 @@ impl TurnHost {
                     || (letter.dispatch.as_ref().is_some_and(|dispatch| dispatch.command.is_some())
                         && typed_by_user(&letter.from))
             };
-            params.text =
-                letters
-                    .iter()
-                    .map(|letter| {
-                        if as_typed(letter) {
-                            letter.text.clone()
-                        } else {
-                            mailbox::render(letter, session.parent_id.as_deref(), self.context_used_by(&letter.from))
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
+            params.text = letters
+                .iter()
+                .map(|letter| {
+                    if as_typed(letter) {
+                        letter.text.clone()
+                    } else {
+                        mailbox::render(letter, session.parent_id.as_deref(), self.context_used_by(&letter.from))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
             // What the batch asks of the provider: a command letter is a batch
             // of its own (see `mailbox::claim_batch`), so it is the one letter
             // and its command; otherwise the skills of every letter.
@@ -1759,7 +1759,10 @@ impl TurnHost {
         // Only the letters of other sessions are held back until the provider
         // confirms them: what the user typed is on their screen already.
         if !opening.outcome_ids.is_empty() {
-            self.confirming.lock().unwrap_or_else(|e| e.into_inner()).insert(params.session_id.clone(), opening.outcome_ids.clone());
+            self.confirming
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(params.session_id.clone(), opening.outcome_ids.clone());
         }
         let held_back: Vec<String> = letters_from_others;
         if !held_back.is_empty() {
@@ -1897,7 +1900,6 @@ impl TurnHost {
         match self.lock().get_mut(&session.id) {
             Some(Live::Claude(live)) => live.applied.mcp_config = fingerprint,
             Some(Live::Codex(live)) => live.applied.mcp_config = fingerprint,
-            Some(Live::Opencode(live)) => live.applied.mcp_config = fingerprint,
             _ => {}
         }
     }
@@ -3729,7 +3731,10 @@ impl TurnHost {
             return TurnOutcome::Stopped;
         }
         let (mut kept, changes) = self.claude_arm(session, &params.cwd);
-        if kept && !self.apply_claude_changes(&session_id, changes) {
+        // A config written a moment ago may not be what the CLI reads yet.
+        let recent = changes.iter().any(|change| matches!(change, Change::McpConfig(_)))
+            && self.claude_config_recent(session, &params.cwd);
+        if kept && !self.apply_claude_changes(&session_id, changes, recent) {
             if self.stop_requested(&session_id) {
                 return TurnOutcome::Stopped;
             }
@@ -4013,7 +4018,7 @@ impl TurnHost {
     /// refusal or a silence the caller launches the process again. Called
     /// from the turn's thread with no lock held: it waits for the answers,
     /// which the reader thread delivers.
-    fn apply_claude_changes(&self, session_id: &str, changes: Vec<Change>) -> bool {
+    fn apply_claude_changes(&self, session_id: &str, changes: Vec<Change>, recent_config: bool) -> bool {
         let epoch = match self.lock().get(session_id) {
             Some(Live::Claude(live)) => live.epoch,
             _ => return false,
@@ -4035,6 +4040,10 @@ impl TurnHost {
                 // again. The panel shows how each server stands, whatever came
                 // of it, and nothing is written in the transcript.
                 match self.claude_control_on(session_id, Some(epoch), request.clone()) {
+                    // A config written within the last two seconds is read, but
+                    // not recorded as read: the CLI keeps the file for about a
+                    // second, so the next message reads it again.
+                    Ok(_) if recent_config => self.ask_claude_mcp(session_id, true),
                     Ok(_) => {
                         self.ask_claude_mcp(session_id, true);
                         match self.lock().get_mut(session_id) {
@@ -5707,10 +5716,8 @@ mod mailbox_tests {
         let second = launches(&world)[1].clone();
         let rows = blocks(&world, &probe.id);
         let carried = second["prompt"].as_str().unwrap();
-        let header = carried
-            .strip_prefix("<turn block=\"")
-            .and_then(|rest| rest.split('"').next())
-            .unwrap_or_else(|| panic!("{carried}"));
+        let header =
+            carried.strip_prefix("<turn block=\"").and_then(|rest| rest.split('"').next()).unwrap_or_else(|| panic!("{carried}"));
         assert_eq!(rows[header.parse::<usize>().unwrap() - 1].text, "y corre los tests", "{carried}");
 
         // Cut, under the trail too.
@@ -5986,10 +5993,7 @@ mod mailbox_tests {
         .expect("child");
         let cwd = dir.to_string_lossy().into_owned();
         let told = host.persona(&bot, Harness::Mcp, true, &cwd).expect("bot persona");
-        assert!(
-            told.starts_with("<bot>") && told.contains("`mcp__crew__delegate`") && told.contains("<turns>"),
-            "{told}"
-        );
+        assert!(told.starts_with("<bot>") && told.contains("`mcp__crew__delegate`") && told.contains("<turns>"), "{told}");
         assert!(told.contains(&format!("Your id is {}.", bot.id)) && told.contains(&format!("You work in {cwd}.")), "{told}");
         let child_told = host.persona(&child, Harness::Mcp, true, &cwd).expect("child persona");
         assert!(child_told.starts_with("<subagent>"), "{child_told}");

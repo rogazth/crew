@@ -310,6 +310,7 @@ impl TurnHost {
         };
         self.transcripts.apply(id, HarnessEvent::SessionProviderBound { provider_session_id: oc.clone() });
         self.transcripts.apply(id, HarnessEvent::SessionStarted {});
+        self.opencode_servers_moved(session, &params.cwd, &conn);
         self.opencode_sync_connectors(session, &conn, &params.cwd);
         self.opencode_read_mcp_soon(id, &params.cwd);
         let window = self.opencode_window(&conn, &params.cwd, session);
@@ -489,29 +490,33 @@ impl TurnHost {
         if epoch != conn.epoch {
             self.opencode_bind(session, conn, &oc)?;
         }
-        self.opencode_servers_moved(session, &params.cwd, since, &now);
         Ok(oc)
     }
 
-    /// The user's servers moved in opencode's config since the binding last
-    /// looked: the shared server reads the folder again (`location/reload`),
-    /// with no line in the transcript. That cancels what every session on the
-    /// server is asking, so while another has an ask open it waits: the old
-    /// fingerprint stays and the next message tries again, as it does when the
-    /// reload fails. The panel reads the folder's servers after, as at every turn.
-    fn opencode_servers_moved(&self, session: &session::Session, cwd: &str, since: &Launch, now: &Launch) {
-        if since.mcp_config == now.mcp_config {
+    /// The user's servers moved in opencode's config since the server last
+    /// read the folder: it reads it again (`location/reload`), with no line in
+    /// the transcript. The server is what reads the config, so what it last
+    /// read is kept per run and folder (`config_read`), and a session that
+    /// opens after the change, or one bound before it, is checked the same.
+    /// A folder the run has not read yet is recorded as it stands. That cancels
+    /// what every session on the server is asking and could cut what another
+    /// is answering, so while another has an ask open or a turn running it
+    /// waits, as it does when the reload fails: the next message tries again.
+    /// Once read, every session of the folder has it. The panel reads the
+    /// folder's servers after, as at every turn.
+    fn opencode_servers_moved(&self, session: &session::Session, cwd: &str, conn: &Conn) {
+        let now = self.mcp_config_of(session, cwd);
+        match self.opencode.config_read(conn.epoch, cwd) {
+            None => return self.opencode.learn_config(conn.epoch, cwd, now),
+            Some(read) if read == now => return,
+            Some(_) => {}
+        }
+        if !self.opencode_busy(session).is_empty() {
             return;
         }
-        match self.reload_opencode(session, cwd) {
-            Ok(OpencodeReload::Done) => return,
-            Ok(OpencodeReload::Waiting(_)) => {}
-            Err(error) => {
-                tracing::warn!(session_id = %session.id, error = %crate::trace::error_text(&error), "opencode.mcp_reload_failed")
-            }
-        }
-        if let Some(Live::Opencode(live)) = self.lock().get_mut(&session.id) {
-            live.applied.mcp_config = since.mcp_config.clone();
+        // `reload_opencode` records what it read, for every session of the folder.
+        if let Err(error) = self.reload_opencode(session, cwd) {
+            tracing::warn!(session_id = %session.id, error = %crate::trace::error_text(&error), "opencode.mcp_reload_failed");
         }
     }
 
@@ -1342,10 +1347,22 @@ impl TurnHost {
         }
         let conn = self.opencode_conn(None)?;
         ok(conn.client().post_json_in("/api/location/reload", None, cwd), "reload")?;
+        // What the server read now is what every session of the folder has.
+        self.opencode.learn_config(conn.epoch, cwd, self.mcp_config_of(session, cwd));
         if session.kind != "bot" {
             self.opencode_menu(Some(&session.id), cwd)?;
         }
         Ok(OpencodeReload::Done)
+    }
+
+    /// The other opencode sessions with a turn running, by name: a reload of
+    /// the shared server in the middle of it could cut it.
+    pub(super) fn opencode_busy(&self, session: &session::Session) -> Vec<String> {
+        self.lock()
+            .iter()
+            .filter(|(id, live)| *id != &session.id && matches!(live, Live::Opencode(live) if live.active))
+            .filter_map(|(id, _)| session::get(&self.store, id.clone()).ok().flatten().map(|row| row.name))
+            .collect()
     }
 
     /// The other opencode sessions with an ask open, by name: a reload of the

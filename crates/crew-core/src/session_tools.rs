@@ -837,18 +837,22 @@ impl SessionTools {
     fn start(&self, caller: &Caller, args: &Value, how: Start) -> Result<Value, String> {
         caller.workspace_id()?;
         if args.get("owner").is_some_and(|owner| !owner.is_null()) {
-            return Err("owner is gone. delegate hands a job to a subagent that returns its result to you; start_session starts a \
+            return Err(
+                "owner is gone. delegate hands a job to a subagent that returns its result to you; start_session starts a \
                  separate session the user can see and talk to, and returns its result to nobody."
-                .into());
+                    .into(),
+            );
         }
         if how == Start::Launch {
             self.no_tab_for_a_subagent(caller)?;
         }
         let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(false);
         if how == Start::Launch && (wait || args.get("timeout_s").is_some_and(|raw| !raw.is_null())) {
-            return Err("start_session does not wait: a separate session returns its result to nobody, so there is nothing to wait \
+            return Err(
+                "start_session does not wait: a separate session returns its result to nobody, so there is nothing to wait \
                  for. To get a job's answer back, use delegate with wait."
-                .into());
+                    .into(),
+            );
         }
         let timeout = wait_seconds(args)?;
         let tool = if how == Start::Delegate { "delegate" } else { "start_session" };
@@ -4869,6 +4873,46 @@ time.sleep(600)
         assert_eq!(launched(&log).len(), 1, "the slow answer launched another process: {:?}", launched(&log));
     }
 
+    /// A config file written as the user did a while ago: the CLI keeps what it
+    /// read of a file for about a second, and Crew reads one written within
+    /// two as not settled.
+    fn write_old(path: &std::path::Path, text: &str) {
+        std::fs::write(path, text);
+        let old = std::time::SystemTime::now() - Duration::from_secs(60);
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(old).unwrap();
+    }
+
+    /// A config written a moment ago may be what the CLI still has cached: it
+    /// is read, but not recorded as read, so the next message reads it again,
+    /// and once it has settled that read is the last.
+    #[test]
+    fn a_claude_config_written_a_moment_ago_is_read_again_until_it_has_settled() {
+        let w = world();
+        w.turns.override_claude_home(w.dir.join("home"));
+        std::fs::create_dir_all(w.dir.join("home")).expect("home");
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.claude(&parent, "one");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        let file = w.dir.join("home/.claude.json");
+        std::fs::write(&file, r#"{"mcpServers": {"a": {"command": "x"}}}"#).expect("config");
+        for text in ["two", "three"] {
+            w.call(&parent, "send_message", json!({ "to": id, "text": text })).expect("send");
+            w.wait(&parent, &id, json!({}));
+            w.settle(&id);
+        }
+        assert_eq!(w.reloads(), ["reload_plugins", "reload_plugins"], "read, not recorded, twice");
+        let old = std::time::SystemTime::now() - Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(old).unwrap();
+        for text in ["four", "five"] {
+            w.call(&parent, "send_message", json!({ "to": id, "text": text })).expect("send");
+            w.wait(&parent, &id, json!({}));
+            w.settle(&id);
+        }
+        assert_eq!(w.reloads().len(), 3, "settled: read once more and recorded");
+        assert_eq!(launched(&log).len(), 1);
+    }
+
     /// A server the user adds to `~/.claude.json` while the session is open is
     /// read by the next message, in place: one `reload_plugins` before it, on
     /// the same process, and no line in the transcript. A message after it, with
@@ -4884,11 +4928,10 @@ time.sleep(600)
         w.settle(&id);
         let before = w.blocks(&id).len();
 
-        std::fs::write(
-            w.dir.join("home/.claude.json"),
+        write_old(
+            &w.dir.join("home/.claude.json"),
             r#"{"numStartups": 3, "mcpServers": {"probe": {"command": "python3", "args": ["probe.py"]}}}"#,
-        )
-        .expect("config");
+        );
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
         assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         w.settle(&id);
@@ -4903,22 +4946,21 @@ time.sleep(600)
         assert!(notes.is_empty(), "the transcript says nothing: {notes:?}");
 
         // What Claude rewrites for itself is not a server.
-        std::fs::write(
-            w.dir.join("home/.claude.json"),
+        write_old(
+            &w.dir.join("home/.claude.json"),
             r#"{"numStartups": 4, "mcpServers": {"probe": {"command": "python3", "args": ["probe.py"]}}}"#,
-        )
-        .expect("config");
+        );
         w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
         assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: three");
         w.settle(&id);
         assert_eq!(w.reloads(), ["reload_plugins"]);
 
         // Changed, then removed: each is read.
-        std::fs::write(w.dir.join("home/.claude.json"), r#"{"mcpServers": {"probe": {"command": "other"}}}"#).expect("config");
+        write_old(&w.dir.join("home/.claude.json"), r#"{"mcpServers": {"probe": {"command": "other"}}}"#);
         w.call(&parent, "send_message", json!({ "to": id, "text": "four" })).expect("send");
         w.wait(&parent, &id, json!({}));
         w.settle(&id);
-        std::fs::write(w.dir.join("home/.claude.json"), "{}").expect("config");
+        write_old(&w.dir.join("home/.claude.json"), "{}");
         w.call(&parent, "send_message", json!({ "to": id, "text": "five" })).expect("send");
         w.wait(&parent, &id, json!({}));
         w.settle(&id);
@@ -4945,8 +4987,7 @@ time.sleep(600)
             .as_str()
             .unwrap()
             .to_string();
-        std::fs::write(std::path::Path::new(&cwd).join(".mcp.json"), r#"{"mcpServers": {"p": {"command": "x"}}}"#)
-            .expect("write");
+        write_old(&std::path::Path::new(&cwd).join(".mcp.json"), r#"{"mcpServers": {"p": {"command": "x"}}}"#);
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
         w.wait(&parent, &id, json!({}));
         w.settle(&id);
@@ -4967,7 +5008,7 @@ time.sleep(600)
         let (id, log) = w.claude(&parent, "one");
         w.wait(&parent, &id, json!({}));
         w.settle(&id);
-        std::fs::write(w.dir.join("home/.claude.json"), r#"{"mcpServers": {"a": {"command": "x"}}}"#).expect("config");
+        write_old(&w.dir.join("home/.claude.json"), r#"{"mcpServers": {"a": {"command": "x"}}}"#);
         std::fs::write(w.dir.join("refuse-reload_plugins"), "").expect("refuse");
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
         assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
@@ -4995,7 +5036,7 @@ time.sleep(600)
         w.type_to(&bot, "one", None, None);
         w.settle(&bot.id);
         let before = w.blocks(&bot.id).len();
-        std::fs::write(w.dir.join("home/.claude.json"), r#"{"mcpServers": {"a": {"command": "x"}}}"#).expect("config");
+        write_old(&w.dir.join("home/.claude.json"), r#"{"mcpServers": {"a": {"command": "x"}}}"#);
         w.type_to(&bot, "two", None, None);
         w.settle(&bot.id);
         assert_eq!(w.reloads(), ["reload_plugins"]);
@@ -5824,6 +5865,67 @@ time.sleep(600)
         let _ = std::fs::remove_file(&file);
     }
 
+    /// The shared server is what reads opencode's config, so what it last read
+    /// is kept for the run and the folder: once one session has had it read,
+    /// the others do not repeat it; a session that opens after a change finds
+    /// the server stale and has it read; and while another session has a turn
+    /// running the reload waits for the next message.
+    #[test]
+    fn opencode_reads_a_changed_config_once_for_the_folder_and_not_under_a_running_turn() {
+        let w = world();
+        let model = "opencode/nemotron-3.5-lightning-free";
+        let reloads = |w: &World| {
+            let logs = std::fs::read_dir(&w.dir).unwrap().flatten().map(|entry| entry.path()).filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("fake-opencode-") && name.ends_with(".log"))
+            });
+            logs.flat_map(|log| std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect::<Vec<_>>())
+                .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+                .filter(|line| line["path"] == "/api/location/reload")
+                .count()
+        };
+        let file = w.dir.join("opencode.json");
+        let write = |n: u32| {
+            std::fs::write(&file, format!(r#"{{"mcp": {{"probe{n}": {{"type": "local", "command": ["x"]}}}}}}"#)).expect("config")
+        };
+        let (a, b) = (w.user_session("opencode", model, "full"), w.user_session("opencode", model, "full"));
+        for session in [&a, &b] {
+            w.type_to(session, "one", None, None);
+            w.settle(&session.id);
+        }
+        assert_eq!(reloads(&w), 0);
+
+        // One read serves both.
+        write(1);
+        w.type_to(&a, "two", None, None);
+        w.settle(&a.id);
+        assert_eq!(reloads(&w), 1);
+        w.type_to(&b, "two", None, None);
+        w.settle(&b.id);
+        assert_eq!(reloads(&w), 1, "the server read it already");
+
+        // A session opened after the next change finds the server stale.
+        write(2);
+        let c = w.user_session("opencode", model, "full");
+        w.type_to(&c, "one", None, None);
+        w.settle(&c.id);
+        assert_eq!(reloads(&w), 2);
+
+        // Not while another session has a turn running.
+        w.type_to(&a, "SLEEP 1.5", None, None);
+        std::thread::sleep(Duration::from_millis(300));
+        write(3);
+        w.type_to(&b, "three", None, None);
+        w.settle(&b.id);
+        assert_eq!(reloads(&w), 2, "a turn was running");
+        w.settle(&a.id);
+        w.type_to(&b, "four", None, None);
+        w.settle(&b.id);
+        assert_eq!(reloads(&w), 3, "the next message reads it");
+        let _ = std::fs::remove_file(&file);
+    }
+
     /// Grok has no request that reads its servers again: one the user adds to
     /// the folder's `.grok/config.toml` is there when the session is opened
     /// again on its conversation, which the next message does; the config as it
@@ -5856,6 +5958,26 @@ time.sleep(600)
         w.wait(&parent, &id, json!({}));
         w.settle(&id);
         assert_eq!(launches_of(&log).len(), 2, "it took: nothing moved since");
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    /// A monitor grok left running is what a session opened again would end:
+    /// a config change waits for it, and the process is kept.
+    #[test]
+    fn a_grok_session_with_a_monitor_running_is_not_opened_again_for_a_config_change() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.grok(&parent, "MONITOR KEEP");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        let config = w.dir.join(".grok");
+        std::fs::create_dir_all(&config).expect("folder");
+        std::fs::write(config.join("config.toml"), "[mcp_servers.probe]\ncommand = \"python3\"\n").expect("config");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        assert_eq!(sent(&log, "session/prompt").len(), 2, "the second message ran");
+        assert_eq!(launches_of(&log).len(), 1, "the monitor would have gone with the process");
         let _ = std::fs::remove_dir_all(&config);
     }
 
@@ -7061,7 +7183,10 @@ time.sleep(600)
         let woke = prompts(&w).into_iter().find(|p| p.contains("<result from=")).expect("the bot was never woken");
         let used = w.turns.context(&id).expect("the child's turn was read").used;
         assert!(
-            woke.contains(&format!("<result from=\"{}\" id=\"{id}\" context_used=\"{used}\">\nreport: x\n</result>", w.row(&id).name)),
+            woke.contains(&format!(
+                "<result from=\"{}\" id=\"{id}\" context_used=\"{used}\">\nreport: x\n</result>",
+                w.row(&id).name
+            )),
             "{woke}"
         );
     }
@@ -7122,7 +7247,11 @@ time.sleep(600)
         assert_eq!(woke.len(), 1, "{woke:?}");
         assert_eq!(woke[0].matches("<result from=").count(), 3, "{}", woke[0]);
         for (n, kid) in kids.iter().enumerate() {
-            assert!(woke[0].contains(&format!("<result from=\"kid {n}\" id=\"{}\">\nkid {n} is done\n</result>", kid.id)), "{}", woke[0]);
+            assert!(
+                woke[0].contains(&format!("<result from=\"kid {n}\" id=\"{}\">\nkid {n} is done\n</result>", kid.id)),
+                "{}",
+                woke[0]
+            );
             assert_eq!(session_events::seen(w.turns.store(), &kid.id).unwrap(), n as i64 + 2);
         }
         let letters: Vec<Block> = w.turns.transcripts().since(&me, 0).0.into_iter().filter(|b| b.from_bot.is_some()).collect();
@@ -7388,11 +7517,7 @@ time.sleep(600)
         w.settle(&me);
         std::thread::sleep(Duration::from_millis(300));
         w.settle(&me);
-        assert!(
-            !prompts(&w).iter().any(|p| p.contains("<result from=")),
-            "the report woke the bot as well: {:?}",
-            prompts(&w)
-        );
+        assert!(!prompts(&w).iter().any(|p| p.contains("<result from=")), "the report woke the bot as well: {:?}", prompts(&w));
         let reports: i64 = w
             .turns
             .store()
@@ -7577,10 +7702,7 @@ time.sleep(600)
         w.heard(&me, &id);
         w.settle(&me);
         let woke = prompts(&w).into_iter().find(|p| p.contains("<approval from=")).expect("the bot was never asked");
-        assert!(
-            woke.contains(&format!("<approval from=\"{}\" id=\"{id}\">\nIt wants to use bash: ", w.row(&id).name)),
-            "{woke}"
-        );
+        assert!(woke.contains(&format!("<approval from=\"{}\" id=\"{id}\">\nIt wants to use bash: ", w.row(&id).name)), "{woke}");
         assert!(woke.contains("Why: outside the workspace"), "{woke}");
         assert!(woke.contains(&format!("{{\"to\": \"{id}\", \"decision\": \"allow\"}}")), "{woke}");
         let request = session_events::latest(w.turns.store(), &id).unwrap().unwrap().request.unwrap();
@@ -7877,7 +7999,9 @@ time.sleep(600)
             None => turn.clone(),
         };
         assert_eq!(steer, untimed);
-        for said in ["<message from=\"Sender\" id=\"s1\" kind=\"session\">", "Reply with `send_message` to `s1`", "No reply is needed"] {
+        for said in
+            ["<message from=\"Sender\" id=\"s1\" kind=\"session\">", "Reply with `send_message` to `s1`", "No reply is needed"]
+        {
             assert!(steer.contains(said), "{said}: {steer}");
         }
         // The parent's own, which answers by its report.
@@ -8410,7 +8534,10 @@ time.sleep(600)
         let id = w.start(&parent, "one");
         w.wait(&parent, &id, json!({}));
         let steer = w.turns.steer_text(&id, &mailbox::user(), "x");
-        assert!(steer.starts_with("<message from=\"the user\" kind=\"user\">\nA person wrote this from the crew command line."), "{steer}");
+        assert!(
+            steer.starts_with("<message from=\"the user\" kind=\"user\">\nA person wrote this from the crew command line."),
+            "{steer}"
+        );
     }
 
     /// Nobody waits on the user's turn, so it ends as a bot's does: done until
@@ -10572,7 +10699,10 @@ time.sleep(600)
         w.settle(&mine.id);
         // The redirect is a message from the caller, in its envelope.
         let prompt = w.launches()[1]["prompt"].as_str().unwrap().to_string();
-        assert!(prompt.contains("<message from=\"Lead\" id=\"") && prompt.trim_end().ends_with("stop, go left\n</message>"), "{prompt}");
+        assert!(
+            prompt.contains("<message from=\"Lead\" id=\"") && prompt.trim_end().ends_with("stop, go left\n</message>"),
+            "{prompt}"
+        );
         assert_eq!(w.row(&mine.id).status, "done");
     }
 
