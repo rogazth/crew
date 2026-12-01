@@ -594,14 +594,16 @@ impl ToolDispatch {
     }
 }
 
-/// A bot's rules, after writing the user's edit when given. Only a bot has
-/// rules.
+/// A bot's memory, after writing the user's edit when given. Only a bot has
+/// one. What the user adds here is theirs; `own` makes learned entries theirs.
 fn bot_rules(store: &Store, id: &str, save: Option<BotRulesSave>) -> Result<BotRules, String> {
     use crew_core::rules::Owner;
     let row = session::get(store, id.to_string())?.filter(|row| row.kind == "bot").ok_or_else(|| format!("No bot {id}"))?;
     let owner = Owner::Bot(&row.id);
-    if let Some(BotRulesSave { add, edit, remove, .. }) = save {
-        save_rules(store, owner, add, edit, remove)?;
+    if let Some(BotRulesSave { add, edit, remove, own, .. }) = save {
+        save_rules(store, owner, add, edit, remove, own.unwrap_or_default())?;
+        // A dialog open on this bot, here or in another window, reads the list again.
+        store.session_changed(&row.id);
     }
     Ok(BotRules { rules: listed_rules(store, owner)? })
 }
@@ -613,7 +615,7 @@ fn workspace_profile(store: &Store, id: &str, save: Option<WorkspaceProfileSave>
     let row = workspace::get(store, id.to_string())?.ok_or_else(|| format!("No workspace {id}"))?;
     let owner = Owner::Workspace(&row.id);
     if let Some(WorkspaceProfileSave { description, add, edit, remove, .. }) = save {
-        save_rules(store, owner, add, edit, remove)?;
+        save_rules(store, owner, add, edit, remove, Vec::new())?;
         if let Some(description) = description {
             workspace::set_description(store, &row.id, &description)?;
         }
@@ -699,6 +701,7 @@ fn save_rules(
     add: Vec<String>,
     edit: Vec<proto::RuleEdit>,
     remove: Vec<String>,
+    own: Vec<String>,
 ) -> Result<(), String> {
     use crew_core::rules::{self, Change};
     let there: Vec<i64> = rules::list(store, owner)?.into_iter().map(|rule| rule.id).collect();
@@ -708,6 +711,7 @@ fn save_rules(
         .filter_map(|label| known(label))
         .map(Change::Remove)
         .chain(edit.into_iter().filter_map(|edit| Some(Change::Edit { id: known(&edit.id)?, body: edit.body })))
+        .chain(own.iter().filter_map(|label| known(label)).map(Change::Own))
         .chain(add.into_iter().filter(|body| !body.trim().is_empty()).map(|body| Change::Add { body, origin: rules::Origin::User }))
         .collect();
     rules::apply(store, owner, changes)?.map_err(|refused| refused.say())?;
@@ -717,7 +721,20 @@ fn save_rules(
 fn listed_rules(store: &Store, owner: crew_core::rules::Owner) -> Result<Vec<proto::Rule>, String> {
     Ok(crew_core::rules::list(store, owner)?
         .into_iter()
-        .map(|rule| proto::Rule { id: owner.label(rule.id), body: rule.body })
+        .map(|rule| match owner {
+            // A workspace's rules are the user's and carry no origin or date.
+            crew_core::rules::Owner::Workspace(_) => proto::Rule { id: owner.label(rule.id), body: rule.body, origin: None, created_at: None },
+            crew_core::rules::Owner::Bot(_) => proto::Rule {
+                id: owner.label(rule.id),
+                body: rule.body,
+                origin: Some(match rule.origin {
+                    crew_core::rules::Origin::User => proto::RuleOrigin::User,
+                    crew_core::rules::Origin::Learned => proto::RuleOrigin::Learned,
+                    crew_core::rules::Origin::Dreaming => proto::RuleOrigin::Dreaming,
+                }),
+                created_at: Some(rule.created_at),
+            },
+        })
         .collect())
 }
 
@@ -3777,54 +3794,72 @@ mod tests {
         handle.shutdown();
     }
 
-    /// What a bot writes with `rules` is what the sheet reads, and the user's edit from the sheet goes by
-    /// id: the bot's rule written meanwhile stays.
+    /// What a bot learns with `memory` is what the sheet reads, with who wrote it and when;
+    /// the user's edit from the sheet goes by id (the bot's entry written meanwhile
+    /// stays), what the user adds there is theirs, and "own" makes a learned
+    /// entry theirs.
     #[tokio::test]
-    async fn the_bot_sheet_reads_and_writes_the_rules_the_bot_keeps() {
+    async fn the_bot_sheet_reads_and_writes_the_memory_the_bot_keeps() {
         let dir = test_dir("bot-rules");
         let (handle, bridge) = test_serve_bridged(&dir);
         let mut ws = connect_authed(&handle).await;
         let session_id = seed_bot(&mut ws, dir.to_str().unwrap()).await;
         let info = bridge.info().expect("info");
-        let add = |content: &str| {
+        let learn = |content: &str| {
             serde_json::json!({
                 "token": bridge.mint(&session_id),
                 "method": "tools/call",
-                "params": { "name": "rules", "arguments": { "action": "add", "content": content } }
+                "params": { "name": "memory", "arguments": { "action": "add", "origin": "learned", "content": content } }
             })
         };
-        let reply = unix_call(&info.socket_path, &add("Never push to master"));
+        let reply = unix_call(&info.socket_path, &learn("The staging deploy needs the VPN"));
         assert!(reply["result"]["isError"].as_bool() != Some(true), "reply: {reply}");
         let read = rpc(&mut ws, 50, "bot_rules_get", serde_json::json!({ "id": session_id })).await;
         let rules: BotRules = serde_json::from_value(read.result.expect("rules")).expect("rules");
         assert_eq!(rules.rules.len(), 1);
         let first = rules.rules[0].clone();
-        assert_eq!((first.id.as_str(), first.body.as_str()), ("r1", "Never push to master"));
+        assert_eq!((first.id.as_str(), first.body.as_str()), ("m1", "The staging deploy needs the VPN"));
+        assert_eq!(first.origin, Some(proto::RuleOrigin::Learned));
+        assert!(first.created_at.is_some_and(|at| at > 0), "{first:?}");
 
-        // The bot writes another while the sheet is open; the sheet's save
-        // edits the first and adds one, and the bot's stays.
-        unix_call(&info.socket_path, &add("Run the tests before pushing"));
+        // The bot learns another while the sheet is open; the sheet's save
+        // edits the first (still learned), adds one (the user's), and the bot's stays.
+        unix_call(&info.socket_path, &learn("Tests live in spec/"));
         let save = serde_json::json!({
             "id": session_id,
-            "edit": [{ "id": "r1", "body": "Never push to main" }],
-            "add": ["Ask before deleting a branch", " "]
+            "edit": [{ "id": "r1", "body": "Staging needs the VPN" }],
+            "add": ["Never push to master", " "]
         });
         let saved: BotRules =
             serde_json::from_value(rpc(&mut ws, 51, "bot_rules_save", save).await.result.expect("saved")).unwrap();
-        let bodies: Vec<&str> = saved.rules.iter().map(|rule| rule.body.as_str()).collect();
-        assert_eq!(bodies, ["Never push to main", "Run the tests before pushing", "Ask before deleting a branch"]);
-        let ids: Vec<&str> = saved.rules.iter().map(|rule| rule.id.as_str()).collect();
-        assert_eq!(ids, ["r1", "r2", "r3"]);
+        let rows: Vec<(&str, &str, Option<proto::RuleOrigin>)> =
+            saved.rules.iter().map(|rule| (rule.id.as_str(), rule.body.as_str(), rule.origin)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("m1", "Staging needs the VPN", Some(proto::RuleOrigin::Learned)),
+                ("m2", "Tests live in spec/", Some(proto::RuleOrigin::Learned)),
+                ("m3", "Never push to master", Some(proto::RuleOrigin::User)),
+            ]
+        );
         let again = rpc(&mut ws, 52, "bot_rules_get", serde_json::json!({ "id": session_id })).await;
         assert_eq!(serde_json::from_value::<BotRules>(again.result.expect("rules")).unwrap(), saved);
 
+        // "Make it yours": only that changes, and an id that is not there is dropped.
+        let own = serde_json::json!({ "id": session_id, "own": ["m2", "m100", "nope"] });
+        let owned: BotRules =
+            serde_json::from_value(rpc(&mut ws, 53, "bot_rules_save", own).await.result.expect("owned")).unwrap();
+        assert_eq!(owned.rules[1].origin, Some(proto::RuleOrigin::User));
+        assert_eq!(owned.rules[1].body, "Tests live in spec/");
+        assert_eq!(owned.rules[0].origin, Some(proto::RuleOrigin::Learned));
+
         let removed = serde_json::json!({ "id": session_id, "remove": ["r1", "r100", "nope"] });
         let left: BotRules =
-            serde_json::from_value(rpc(&mut ws, 53, "bot_rules_save", removed).await.result.expect("removed")).unwrap();
+            serde_json::from_value(rpc(&mut ws, 54, "bot_rules_save", removed).await.result.expect("removed")).unwrap();
         assert_eq!(left.rules.len(), 2);
-        // No most: as many as the user wants.
+        // The user's have no cap: as many as they want.
         let long = serde_json::json!({ "id": session_id, "add": ["x".repeat(20_000)] });
-        assert!(rpc(&mut ws, 54, "bot_rules_save", long).await.result.is_some(), "rules have no cap");
+        assert!(rpc(&mut ws, 55, "bot_rules_save", long).await.result.is_some(), "the user's entries have no cap");
         handle.shutdown();
     }
 
@@ -3922,7 +3957,7 @@ mod tests {
         let edited: WorkspaceProfile =
             serde_json::from_value(rpc(&mut ws, 4, "workspace_profile_save", edit).await.result.expect("edited")).unwrap();
         assert_eq!(edited.description, "The client's site.", "a save without a description keeps it");
-        assert_eq!(edited.rules, [proto::Rule { id: "w2".into(), body: "Never push to main".into() }]);
+        assert_eq!(edited.rules, [proto::Rule { id: "w2".into(), body: "Never push to main".into(), origin: None, created_at: None }]);
         handle.shutdown();
     }
 

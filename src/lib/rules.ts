@@ -1,16 +1,16 @@
-import type { Rule, RuleEdit } from "./protocol";
+import type { Rule, RuleEdit, RuleOrigin } from "./protocol";
 
 /**
- * One rule being edited, a bot's or a workspace's: `id` is the stored rule's
- * (`r3`, `w3`), null for one being added; `key` keeps its row while the text
- * changes.
+ * One entry being edited, a bot's memory or a workspace's rules: `id` is the stored one's
+ * (`m3`, `w3`), null for one being added (the user's, by definition); `key` keeps its row while
+ * the text changes. `origin` and `createdAt` are a bot's entry's: who wrote it and when.
  */
-export type RuleRow = { key: number; id: string | null; text: string };
+export type RuleRow = { key: number; id: string | null; text: string; origin?: RuleOrigin | undefined; createdAt?: number | undefined };
 
 let nextKey = 0;
 
 export function ruleRows(rules: Rule[]): RuleRow[] {
-  return rules.map((rule) => ({ key: nextKey++, id: rule.id, text: rule.body }));
+  return rules.map((rule) => ({ key: nextKey++, id: rule.id, text: rule.body, origin: rule.origin, createdAt: rule.createdAt }));
 }
 
 export function newRuleRow(): RuleRow {

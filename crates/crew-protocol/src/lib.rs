@@ -546,14 +546,33 @@ pub struct BotRules {
     pub rules: Vec<Rule>,
 }
 
-/// One rule: the user's decision about how a bot works (`r3`), or about how
+/// One entry of a bot's memory (`m3`), or one rule the user wrote about how
 /// everyone works in a workspace (`w3`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts")]
 pub struct Rule {
-    /// Its id within its bot or workspace: `r3`, `w3`.
+    /// Its id within its bot or workspace: `m3`, `w3`.
     pub id: String,
     pub body: String,
+    /// Who wrote a bot's entry. A workspace's rules are the user's and say nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<RuleOrigin>,
+    /// When a bot's entry was made, in epoch milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub created_at: Option<i64>,
+}
+
+/// Who wrote an entry of a bot's memory.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub enum RuleOrigin {
+    User,
+    Learned,
+    Dreaming,
 }
 
 /// What the user wrote about a workspace for every session and bot in it:
@@ -667,19 +686,24 @@ pub struct IconUpload {
     pub data: String,
 }
 
-/// `bot_rules_save`: the user's edit of a bot's rules in the bot sheet, by
-/// id (`r3`), applied whole or not at all. An edit or a removal of a rule the
+/// `bot_rules_save`: the user's edit of a bot's memory in the bot sheet, by
+/// id (`m3`), applied whole or not at all. An edit or a removal of a rule the
 /// bot removed meanwhile is dropped.
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export, export_to = "../../../src/lib/protocol.ts")]
 pub struct BotRulesSave {
     pub id: String,
+    /// New entries: the user's, whoever types them.
     #[serde(default)]
     pub add: Vec<String>,
     #[serde(default)]
     pub edit: Vec<RuleEdit>,
     #[serde(default)]
     pub remove: Vec<String>,
+    /// Learned entries that become the user's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub own: Option<Vec<String>>,
 }
 
 /// A rule's new text.

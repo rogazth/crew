@@ -1,7 +1,7 @@
 // A bot's settings, in a dialog over the window (SettingsDialog.tsx): it is not a tab, so it takes no place beside
-// them. The bot's face and name head it. A bot that exists has two pages: General (its instructions, rules, what it
+// them. The bot's face and name head it. A bot that exists has two pages: General (its description, memory, what it
 // runs on and its notifications) and Routines (its own); each change is written as it is made, through the sheet's
-// patch (useBotSheet) and the rules (useRules). A new one is drafted on General alone and made with Create.
+// patch (useBotSheet) and the memory (useRules). A new one is drafted on General alone and made with Create.
 import { BellIcon, CalendarClockIcon, ChevronRightIcon, CpuIcon, LockIcon, PlusIcon, ShuffleIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { BotAvatar } from "./BotAvatar";
@@ -10,7 +10,8 @@ import { AccessPicker } from "./ComposerControls";
 import { Button, IconButton, Switch } from "./kit";
 import { ModelPicker } from "./ModelPicker";
 import { DialogName, DialogNameDraft, EditableFace, InstructionsField, SettingsDialog, type DialogPage } from "./SettingsDialog";
-import { RulesCard, Section } from "./SettingsSection";
+import { MemoryCard } from "./MemoryCard";
+import { Section } from "./SettingsSection";
 import type { useBotSheet } from "../hooks/useBotSheet";
 import { useBotAvatar } from "../hooks/useBotAvatar";
 import { useBotFaces } from "../hooks/useBotFaces";
@@ -19,6 +20,7 @@ import { useRoutines } from "../hooks/useRoutines";
 import { useRules } from "../hooks/useRules";
 import { useSettingsDialog } from "../hooks/useSettingsDialog";
 import { BOT_AVATARS, dealSeeds, type BotFace } from "../lib/botAvatar";
+import { capNote } from "../lib/memory";
 import { SUBMIT_KEYS } from "../lib/hotkey";
 import { DEFAULT_PROVIDER, defaultModelOf, type ProviderId } from "../lib/providers";
 import { describeSchedule, parseSchedule } from "../lib/routines";
@@ -43,7 +45,7 @@ const PAGES: DialogPage<Page>[] = [
   { key: "routines", label: "Routines" },
 ];
 const NEW_PAGES: DialogPage<Page>[] = [{ key: "general", label: "General" }];
-const INSTRUCTIONS = "Who it is, its job and where it works. It reads this every turn.";
+const DESCRIPTION = "Who it is and what it does. Other bots see it.";
 const VARIANTS = 5;
 
 /**
@@ -135,11 +137,11 @@ function BotSettings({
                 <FacePicker seed={seed} face={face} onChange={(next) => patch({ face: next })} />
               </Section>
             )}
-            <Section title="Instructions">
-              <InstructionsField value={bot.description} onKeep={(description) => patch({ description })} placeholder={INSTRUCTIONS} />
+            <Section title="Description">
+              <InstructionsField label="Description" value={bot.description} onKeep={(description) => patch({ description })} placeholder={DESCRIPTION} />
             </Section>
-            <Section title="Rules">
-              <RulesCard rules={rules} />
+            <Section title="Memory" aside={rules.rows ? capNote(rules.rows.flatMap((row) => (row.id ? [{ origin: row.origin, body: row.text }] : []))) : null}>
+              <MemoryCard rules={rules} />
             </Section>
             <Section title="Runs on">
               <RunsOn provider={bot.provider} model={bot.model || defaultModelOf(bot.provider)} autonomy={bot.autonomy} onChange={patch} />
@@ -231,8 +233,8 @@ function NewBot({ sheet, frame }: { sheet: Sheet; frame: Frame }) {
                 <FacePicker seed={seed} face={draft.face} onChange={(face) => update({ face })} />
               </Section>
             )}
-            <Section title="Instructions">
-              <InstructionsField draft value={draft.description} onKeep={(description) => update({ description })} placeholder={INSTRUCTIONS} />
+            <Section title="Description">
+              <InstructionsField draft label="Description" value={draft.description} onKeep={(description) => update({ description })} placeholder={DESCRIPTION} />
             </Section>
             <Section title="Runs on">
               <RunsOn provider={draft.provider} model={draft.model} autonomy={draft.autonomy} onChange={update} />

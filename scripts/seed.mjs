@@ -874,10 +874,33 @@ transcript(scribe.id, [
     text: "Waiting for the user to confirm: change its description to \"Keeps the docs and the changelog in step with the code.\"",
     confirm: { id: "seed-confirm-wait", kind: "description", action: "set", body: "Keeps the docs and the changelog in step with the code.", before: "Keeps the docs in step with the code.", state: "pending" },
   },
+  // A memory entry it asked to save as the user's, waiting too.
+  {
+    role: "system",
+    kind: "note",
+    text: "Waiting for the user to confirm: save to memory: \"Changelog entries are one line each, newest first.\"",
+    confirm: { id: "seed-confirm-memory", kind: "memory", action: "add", body: "Changelog entries are one line each, newest first.", state: "pending" },
+  },
 ]);
 sql.push(
   `INSERT INTO confirmations (id, session_id, kind, action, body, before, state, created_at) VALUES ('seed-confirm-wait', ${q(scribe.id)}, 'description', 'set', ${q("Keeps the docs and the changelog in step with the code.")}, ${q("Keeps the docs in step with the code.")}, 'pending', ${now});`,
 );
+sql.push(
+  `INSERT INTO confirmations (id, session_id, kind, action, body, state, created_at) VALUES ('seed-confirm-memory', ${q(scribe.id)}, 'memory', 'add', ${q("Changelog entries are one line each, newest first.")}, 'pending', ${now});`,
+);
+// Its memory: what the user told it, and what it learned (the dialog shows each with its badge).
+const memory = [
+  ["user", "Never push to master.", 9 * 24 * HOUR],
+  ["user", "Write the docs in plain English, no marketing words.", 6 * 24 * HOUR],
+  ["learned", "The README is the first page people read: its install steps stay at the top.", 3 * 24 * HOUR],
+  ["learned", "The staging deploy needs the VPN.", 26 * HOUR],
+];
+memory.forEach(([source, body, ago], index) => {
+  sql.push(
+    `INSERT INTO bot_rules (bot_id, number, body, source, created_at, updated_at) VALUES (${q(scribe.id)}, ${index + 1}, ${q(body)}, '${source}', ${now - ago}, ${now - ago});`,
+  );
+});
+sql.push(`UPDATE bots SET rules_made = ${memory.length} WHERE id = ${q(scribe.id)};`);
 
 transcript(tabsBot.id, [
   { role: "user", text: "Explore how tabs could say more: working, waiting, unread, failed.", ago: 6 * MIN },
