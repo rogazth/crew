@@ -97,6 +97,11 @@ struct State {
     mcp_env: serde_json::Map<String, Value>,
     /// The connector servers a folder was given since, by folder.
     folders: HashMap<String, Vec<McpServerSpec>>,
+    /// What each folder's config said of the user's MCP servers when this
+    /// run's server last read it (`crate::mcp_config`), with the run's epoch:
+    /// the server is the one that reads the config, so this is per folder and
+    /// per run, not per session. One of an earlier run is as none.
+    config_read: HashMap<String, (u64, String)>,
 }
 
 /// The server's state, shared by every clone of the host.
@@ -148,6 +153,15 @@ impl OpencodeServer {
     /// again): their windows are read again when next needed.
     pub fn forget_windows(&self) {
         self.lock().windows.clear();
+    }
+
+    /// What the server of run `epoch` last read of `cwd`'s config, if it did.
+    pub fn config_read(&self, epoch: u64, cwd: &str) -> Option<String> {
+        self.lock().config_read.get(cwd).filter(|(had, _)| *had == epoch).map(|(_, fingerprint)| fingerprint.clone())
+    }
+
+    pub fn learn_config(&self, epoch: u64, cwd: &str, fingerprint: String) {
+        self.lock().config_read.insert(cwd.to_string(), (epoch, fingerprint));
     }
 
     /// Takes a folder's menu read, unless one is in flight already.

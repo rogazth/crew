@@ -155,15 +155,8 @@ impl TurnHost {
     /// what its process last read, to read it again before the message goes
     /// in (nothing is written in the transcript). A bot gets it too.
     pub(super) fn mcp_config_of(&self, session: &session::Session, cwd: &str) -> String {
-        let home = || std::env::var_os("HOME").filter(|home| !home.is_empty()).map(std::path::PathBuf::from);
         match session.provider.as_str() {
-            "claude" => {
-                let account = crate::agent_accounts::workspace_claude(&self.store, &session.workspace_id).ok().flatten();
-                let env_dir = std::env::var_os(crate::agent_accounts::CLAUDE_ENV).filter(|dir| !dir.is_empty()).map(Into::into);
-                let home = self.claude_home_override().or_else(home);
-                let file = crate::mcp_config::claude_json(account, env_dir, home);
-                crate::mcp_config::claude(file.as_deref(), &Self::claude_cwds(cwd))
-            }
+            "claude" => crate::mcp_config::claude(self.claude_json_of(session).as_deref(), &Self::claude_cwds(cwd)),
             "codex" => {
                 let dir = self.codex_home.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 crate::mcp_config::codex(dir.or_else(crate::provider_session::codex_home).as_deref(), cwd)
@@ -172,6 +165,22 @@ impl TurnHost {
             "opencode" => crate::mcp_config::opencode(crate::provider_session::opencode_config_dir().as_deref(), cwd),
             _ => String::new(),
         }
+    }
+
+    /// Claude's own config file for this session's account.
+    fn claude_json_of(&self, session: &session::Session) -> Option<std::path::PathBuf> {
+        let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).map(std::path::PathBuf::from);
+        let account = crate::agent_accounts::workspace_claude(&self.store, &session.workspace_id).ok().flatten();
+        let env_dir = std::env::var_os(crate::agent_accounts::CLAUDE_ENV).filter(|dir| !dir.is_empty()).map(Into::into);
+        crate::mcp_config::claude_json(account, env_dir, self.claude_home_override().or(home))
+    }
+
+    /// Whether a file Claude reads its servers from was written in the last
+    /// two seconds: the CLI keeps the file for about one, so a reload now may
+    /// not have seen it.
+    pub(super) fn claude_config_recent(&self, session: &session::Session, cwd: &str) -> bool {
+        let files = crate::mcp_config::claude_files(self.claude_json_of(session).as_deref(), &Self::claude_cwds(cwd));
+        crate::mcp_config::written_within(&files, Duration::from_secs(2))
     }
 
     /// What a turn's `system/init` names: the servers and how they stood as it
