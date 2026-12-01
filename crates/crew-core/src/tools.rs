@@ -1,3 +1,4 @@
+use crew_protocol::NoteKind;
 use std::sync::{Arc, RwLock};
 
 use serde_json::{json, Value};
@@ -917,7 +918,7 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
     let store = host.store;
     match name {
         "create_bot" => create_bot(store, host.transcripts, host.on_created, caller, args),
-        "update_description" => update_description(store, host.transcripts, bot(caller, name)?, args),
+        "update_description" => update_description(store, bot(caller, name)?, args),
         "rules" => rules(store, host.transcripts, bot(caller, name)?, args),
         "list_routines" => list_routines(store, caller, args),
         "save_routine" => save_routine(store, host.transcripts, host.on_routines, caller, args),
@@ -937,7 +938,7 @@ fn bot<'a>(caller: &'a Caller, tool: &str) -> Result<&'a Session, String> {
 /// The standing instructions a bot is handed every turn, rewritten by the
 /// bot itself. Whole, not patched: a description assembled from edits nobody
 /// read end to end is one nobody can predict the next turn from.
-fn update_description(store: &Store, transcripts: &TranscriptHub, caller: &Session, args: &Value) -> Result<Value, String> {
+fn update_description(store: &Store, caller: &Session, args: &Value) -> Result<Value, String> {
     let body = text(args.get("text")).ok_or_else(|| "text is required".to_string())?;
     session::update(
         store,
@@ -952,7 +953,6 @@ fn update_description(store: &Store, transcripts: &TranscriptHub, caller: &Sessi
     // The window's sheet and lists hold the row it loaded; this is what tells
     // them, on whichever machine the daemon runs, that it changed.
     store.session_changed(&caller.id);
-    transcripts.append_system(&caller.id, "Description updated by itself");
     Ok(json!({
         "description": body,
         "note": "This is what you will be told you are at the top of your next turn."
@@ -984,16 +984,16 @@ fn rules(store: &Store, transcripts: &TranscriptHub, caller: &Session, args: &Va
     // The chat says what changed, as it does for the description.
     let said = match done.first() {
         Some(Done::Added(rule)) => {
-            transcripts.append_system(&caller.id, &format!("Rule added: \"{}\"", rule.body));
+            transcripts.append_system(&caller.id, &format!("Rule added: \"{}\"", rule.body), NoteKind::Note);
             format!("added {}", label(rule.id))
         }
         Some(Done::Repeated(rule)) => format!("already {}", label(rule.id)),
         Some(Done::Edited(rule)) => {
-            transcripts.append_system(&caller.id, &format!("Rule edited: \"{}\"", rule.body));
+            transcripts.append_system(&caller.id, &format!("Rule edited: \"{}\"", rule.body), NoteKind::Note);
             format!("edited {}", label(rule.id))
         }
         Some(Done::Removed(rule)) => {
-            transcripts.append_system(&caller.id, &format!("Rule removed: \"{}\"", rule.body));
+            transcripts.append_system(&caller.id, &format!("Rule removed: \"{}\"", rule.body), NoteKind::Note);
             format!("removed {}", label(rule.id))
         }
         None => String::new(),
@@ -1046,12 +1046,7 @@ fn create_bot(
     )?;
     let session = session::get(store, session.id.clone())?.unwrap_or(session);
     on_created(&session);
-    transcripts.append_system(&session.id, &format!("Created by {}", me.name));
-    // The creator's own chat, so the roster growing is something the user reads
-    // where they are, not something they find in the sidebar.
-    if matches!(caller, Caller::Bot(_)) {
-        transcripts.append_system(&me.id, &format!("Created bot {name} ({})", session.id));
-    }
+    transcripts.append_system(&session.id, &format!("Created by {}", me.name), NoteKind::Note);
     Ok(json!({
         "id": session.id,
         "name": name,
@@ -1139,7 +1134,7 @@ fn save_routine(
     )?;
     if Some(target.id.as_str()) != caller.session_id() {
         let verb = if existing.is_some() { "updated" } else { "set up" };
-        transcripts.append_system(&target.id, &format!("Routine · {name} {verb} by {}", by(caller)));
+        transcripts.append_system(&target.id, &format!("Routine · {name} {verb} by {}", by(caller)), NoteKind::Quiet);
     }
     on_routines();
     Ok(describe_routine(&row, &target))
@@ -1156,7 +1151,7 @@ fn delete_routine(
     let found = find_routine(store, caller, &id)?;
     routine::delete(store, id)?;
     if Some(found.0.id.as_str()) != caller.session_id() {
-        transcripts.append_system(&found.0.id, &format!("Routine · {} removed by {}", found.1.name, by(caller)));
+        transcripts.append_system(&found.0.id, &format!("Routine · {} removed by {}", found.1.name, by(caller)), NoteKind::Quiet);
     }
     on_routines();
     Ok(Value::String(format!("Deleted \"{}\" from {}.", found.1.name, found.0.name)))
@@ -1503,11 +1498,9 @@ mod tests {
         assert_eq!(after.name, "Coder");
         assert_eq!(after.autonomy, "auto");
 
+        // The call's own row says it: no note beside it.
         let notes = transcripts.window(&coder.id, None, None).blocks;
-        assert!(
-            notes.iter().any(|block| block.text.contains("Description updated by itself")),
-            "the chat does not say it happened"
-        );
+        assert!(!notes.iter().any(|block| block.text.contains("Description updated by itself")), "{notes:?}");
     }
 
     /// The window holds the row it loaded, here or on another machine; the
@@ -1654,12 +1647,9 @@ mod tests {
             session::list(&store, ws.clone()).expect("list").into_iter().find(|row| row.name == "Runner").expect("the bot");
         assert_eq!(made.autonomy, "auto", "autonomy was granted, not inherited");
 
-        // Both chats say it happened: the child's, and the one the user is in.
+        // The child's chat says who made it; the creator's call row says what it made.
         let mine = transcripts.window(&coder.id, None, None).blocks;
-        assert!(
-            mine.iter().any(|block| block.text.contains(&format!("Created bot Runner ({})", made.id))),
-            "the creator's chat does not say a new bot exists"
-        );
+        assert!(!mine.iter().any(|block| block.text.contains("Created bot")), "{mine:?}");
         let theirs = transcripts.window(&made.id, None, None).blocks;
         assert!(theirs.iter().any(|block| block.text.contains("Created by Coder")), "{theirs:?}");
     }

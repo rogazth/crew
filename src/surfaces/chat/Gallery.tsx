@@ -388,7 +388,7 @@ const EXAMPLES: Example[] = [
   // The notices the cleanup took out or turned into something else, in a transcript around them.
   {
     group: "Cleanup",
-    title: "Taken out",
+    title: "Taken out (saved before notices had a kind)",
     blocks: [
       ask("cx1", "Audit the bundle, set up a standup and make a bot for the notes."),
       { id: "cx1-a", role: "system", text: "Crew restarted mid-turn; the turn carries on.", at: at(2) },
@@ -411,6 +411,7 @@ const EXAMPLES: Example[] = [
       { id: "cy1-a", role: "system", text: "Created by Conductor", at: at(3) },
       { id: "cy1-b", role: "assistant", text: "Looking at the harness first.", at: at(2) },
       { id: "cy1-c", role: "system", text: "Stopped by Conductor. The session has exited; its transcript stays here.", at: at(1) },
+      { id: "cy1-d", role: "system", text: "Stopped by Conductor", kind: "note", at: at(1) },
     ],
   },
   {
@@ -434,68 +435,70 @@ const EXAMPLES: Example[] = [
       { id: "cw1-a", role: "system", text: "Compacted the conversation.", at: at(2) },
     ],
   },
-  // Every generic notice the transcript draws, one example each.
+  // Every generic notice the transcript draws, one example each, as it is written now: with its kind.
+  // A `quiet` line is stored but not drawn; the ones here are shown beside what the person sees.
   {
     group: "Notices",
-    title: "Turn and session",
+    title: "Reply and session",
     blocks: [
-      { id: "nt0-0", role: "system", text: "Stopped", at: at(2) },
-      { id: "nt0-1", role: "system", text: "Stopped by Conductor. The session has exited; its transcript stays here.", at: at(2) },
-      { id: "nt0-2", role: "system", text: "Crew restarted mid-turn; the turn carries on.", at: at(2) },
-      { id: "nt0-5", role: "system", text: "Signed in. Send a message to continue.", at: at(2) },
+      { id: "nt0-0", role: "system", text: "Stopped", kind: "quiet", at: at(2) },
+      { id: "nt0-1", role: "system", text: "Stopped by Conductor", kind: "note", at: at(2) },
+      { id: "nt0-5", role: "system", text: "Signed in and ready for your next message.", kind: "note", at: at(2) },
+      { id: "nt0-6", role: "system", text: "Signed in and picking up where it left off.", kind: "note", at: at(2) },
     ],
   },
   {
     group: "Notices",
     title: "A bot's own changes",
     blocks: [
-      { id: "nt1-0", role: "system", text: "New session: the cache went cold after 75 minutes idle, with 81k tokens to write again.", at: at(2) },
-      { id: "nt1-1", role: "system", text: "Description updated by itself", at: at(2) },
-      { id: "nt1-2", role: "system", text: "Rule added: \"Answer in Spanish\"", at: at(2) },
-      { id: "nt1-3", role: "system", text: "Rule removed: \"Answer in Spanish\"", at: at(2) },
-      { id: "nt1-4", role: "system", text: "Created by Conductor", at: at(2) },
-      { id: "nt1-5", role: "system", text: "Created bot Scribe (4f2a…)", at: at(2) },
+      { id: "nt1-0", role: "system", text: "New session: the cache went cold after 75 minutes idle, with 81k tokens to write again.", kind: "quiet", at: at(2) },
+      { id: "nt1-1", role: "system", text: "Started fresh because the conversation got too long.", kind: "note", at: at(2) },
+      { id: "nt1-2", role: "system", text: "Rule added: \"Answer in Spanish\"", kind: "note", at: at(2) },
+      { id: "nt1-3", role: "system", text: "Rule removed: \"Answer in Spanish\"", kind: "note", at: at(2) },
+      { id: "nt1-4", role: "system", text: "Created by Conductor", kind: "note", at: at(2) },
     ],
   },
   {
     group: "Notices",
     title: "Routines and approvals",
     blocks: [
-      { id: "nt2-0", role: "system", text: "Routine · Standup", at: at(2) },
-      { id: "nt2-1", role: "system", text: "Routine · Standup set up by Conductor", at: at(2) },
-      { id: "nt2-2", role: "system", text: "Routine · Standup removed by you", at: at(2) },
+      { id: "nt2-0", role: "system", text: "Routine · Standup", kind: "note", at: at(2) },
+      { id: "nt2-1", role: "system", text: "Routine · Standup set up by Conductor", kind: "quiet", at: at(2) },
+      { id: "nt2-2", role: "system", text: "Routine · Standup removed by you", kind: "quiet", at: at(2) },
     ],
   },
   {
     group: "Notices",
     title: "Context and commands",
     blocks: [
-      { id: "nt3-0", role: "system", text: "Context compacted", at: at(2) },
-      { id: "nt3-2", role: "system", text: "Agent \"Audit bundle size\" finished", at: at(2) },
-      { id: "nt3-5", role: "system", text: "Total cost: $0.12\nTotal duration (API): 41s", at: at(2) },
-      { id: "nt3-6", role: "system", text: "Fast mode is not available: the model does not support it. The turn ran at standard speed.", at: at(2) },
+      { id: "nt3-0", role: "system", text: "Context compacted", kind: "note", at: at(2) },
+      { id: "nt3-2", role: "system", text: "Agent \"Audit bundle size\" finished", kind: "quiet", at: at(2) },
+      { id: "nt3-5", role: "system", text: "Total cost: $0.12\nTotal duration (API): 41s", kind: "note", at: at(2) },
+      { id: "nt3-6", role: "system", text: "Fast mode is not available: this model does not offer it.", kind: "note", at: at(2) },
+      { id: "nt3-7", role: "system", text: "Auto mode is not available here, so Claude will ask before every action.", kind: "note", at: at(2) },
     ],
   },
   {
     group: "Notices",
     title: "Provider specifics",
     blocks: [
-      { id: "nt4-0", role: "system", text: "No goal is set.", at: at(2) },
-      { id: "nt4-1", role: "system", text: "MCP servers\n- notion\n- chrome-devtools", at: at(2) },
-      { id: "nt4-2", role: "system", text: "Rolled back the last 2 turns", at: at(2) },
-      { id: "nt4-3", role: "system", text: "Cursor could not load this session's conversation (not found): it starts a new one.", at: at(2) },
-      { id: "nt4-4", role: "system", text: "Cursor now runs over ACP: this session starts a new conversation.", at: at(2) },
-      { id: "nt4-5", role: "system", text: "Grok stopped: the reply hit the model's output limit.", at: at(2) },
-      { id: "nt4-6", role: "system", text: "opencode 1.4.2 is newer than 1.3.0, the last one Crew was tested with. Its API is still moving: if something misbehaves, that may be why.", at: at(2) },
+      { id: "nt4-0", role: "system", text: "No goal is set.", kind: "note", at: at(2) },
+      { id: "nt4-1", role: "system", text: "MCP servers\n- notion\n- chrome-devtools", kind: "note", at: at(2) },
+      { id: "nt4-2", role: "system", text: "Undid the last 2 replies", kind: "note", at: at(2) },
+      { id: "nt4-3", role: "system", text: "Grok could not load the earlier conversation, so it started a new one.", kind: "note", at: at(2) },
+      { id: "nt4-5", role: "system", text: "Grok stopped because this reply needed too many steps.", kind: "note", at: at(2) },
+      { id: "nt4-6", role: "system", text: "opencode is updating its saved conversations, so this reply may take longer.", kind: "note", at: at(2) },
+      { id: "nt4-7", role: "system", text: "Codex lost the connection and is trying again.", kind: "note", at: at(2) },
     ],
   },
   {
     group: "Notices",
     title: "Errors",
     blocks: [
-      { id: "nt5-0", role: "system", text: "Interrupted", at: at(2) },
-      { id: "nt5-1", role: "system", text: "Turn failed", at: at(2) },
-      { id: "nt5-2", role: "system", text: "Grok is rate limited.", at: at(2) },
+      { id: "nt5-0", role: "system", text: "Interrupted", kind: "quiet", at: at(2) },
+      { id: "nt5-1", role: "system", text: "Claude could not finish this reply.", kind: "error", at: at(2) },
+      { id: "nt5-2", role: "system", text: "Grok is rate limited.", kind: "error", at: at(2) },
+      { id: "nt5-3", role: "system", text: "opencode could not update its saved conversations: disk is full", kind: "error", at: at(2) },
     ],
   },
 ];

@@ -273,7 +273,7 @@ describe("noteBeatOf", () => {
   it("reads who started or stopped this session from the note, and nothing else", () => {
     expect(noteBeatOf("Created by Conductor")).toEqual({ kind: "created", by: "Conductor" });
     expect(noteBeatOf("Stopped by Conductor. The session has exited; its transcript stays here.")).toEqual({ kind: "stopped", by: "Conductor" });
-    expect(noteBeatOf("Stopped by Conductor.")).toBeNull();
+    expect(noteBeatOf("Stopped by Conductor")).toEqual({ kind: "stopped", by: "Conductor" });
     expect(noteBeatOf("Context compacted")).toBeNull();
   });
 });

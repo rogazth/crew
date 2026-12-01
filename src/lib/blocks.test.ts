@@ -164,6 +164,18 @@ describe("turn end", () => {
     expect(note?.usage).toEqual({ durationMs: 1000 });
   });
 
+  it("says what a system line is for: an error unless the writer said otherwise", () => {
+    const blocks = run([
+      { type: "session.error", message: "boom" },
+      { type: "session.error", message: "Interrupted", kind: "quiet" },
+      { type: "session.note", message: "Context compacted", kind: "note" },
+      { type: "session.note", message: "an older writer" },
+      { type: "system.message", text: "Stopped", kind: "quiet" },
+      { type: "system.message", text: "You wrote to Scout", letterId: "L1" },
+    ]);
+    expect(blocks.map((block) => block.kind)).toEqual(["error", "quiet", "note", undefined, "quiet", undefined]);
+  });
+
   it("keeps a reply that is not the error", () => {
     const blocks = run([
       { type: "user.message", text: "hi" },

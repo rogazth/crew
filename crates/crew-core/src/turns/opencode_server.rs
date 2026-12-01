@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crew_protocol::HarnessEvent;
+use crew_protocol::{HarnessEvent, NoteKind};
 use serde_json::Value;
 
 use super::{Live, TurnHost, TurnOutcome};
@@ -51,8 +51,6 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a 1.x database may take to move. A 264 MB one with 276 sessions
 /// took 2.5 s on 2.0.26.
 const MIGRATION_LIMIT: Duration = Duration::from_secs(30 * 60);
-/// How often the migration's progress is said in the transcript.
-const MIGRATION_NOTE_EVERY: Duration = Duration::from_secs(5);
 /// How many lines of what the server printed are kept for an error.
 const OUTPUT_TAIL: usize = 12;
 
@@ -255,7 +253,7 @@ impl TurnHost {
         };
         let port = match rx.recv_timeout(LISTEN_TIMEOUT) {
             Ok(port) => port,
-            Err(_) => return Err(fail(self, "opencode serve did not start.".into())),
+            Err(_) => return Err(fail(self, "opencode could not start.".into())),
         };
         self.opencode.lock().listening = None;
         let mut conn = Conn { port, password: Arc::new(password), version: String::new(), epoch, run_id: run.run_id };
@@ -273,7 +271,8 @@ impl TurnHost {
         conn.version = info.get("version").and_then(Value::as_str).unwrap_or_default().to_string();
         match version_check(&conn.version) {
             Err(why) => return Err(fail(self, why)),
-            Ok(Some(word)) => self.opencode_note(notes, &word),
+            // A newer version than the one Crew was tested with is for the trace: nobody here can act on it.
+            Ok(Some(word)) => tracing::info!(note = %word, "opencode.newer"),
             Ok(None) => {}
         }
         self.opencode_migration(&client, notes)?;
@@ -282,7 +281,7 @@ impl TurnHost {
         let (ready_tx, ready_rx) = mpsc::channel();
         self.opencode_pump(conn.clone(), ready_tx);
         if ready_rx.recv_timeout(LISTEN_TIMEOUT).is_err() {
-            return Err(fail(self, "opencode's event stream did not open.".into()));
+            return Err(fail(self, "opencode could not open its connection.".into()));
         }
         // The server is shared by every opencode session, so this is the one connection there is.
         tracing::info!(provider = "opencode", version = %conn.version, took_ms = crate::trace::ms(began.elapsed()), "provider.connected");
@@ -390,10 +389,10 @@ impl TurnHost {
     }
 
     /// Says something about the server in a session's transcript.
-    fn opencode_note(&self, session_id: Option<&str>, message: &str) {
+    fn opencode_note(&self, session_id: Option<&str>, message: &str, kind: NoteKind) {
         match session_id {
             Some(id) => {
-                self.transcripts.apply(id, HarnessEvent::SessionNote { message: message.to_string() });
+                self.transcripts.apply(id, HarnessEvent::SessionNote { message: message.to_string(), kind: Some(kind) });
             }
             // What the server said (a migration's label, why it failed) is its to say: only that it did is traced.
             None => tracing::info!(len = message.len(), "opencode.note"),
@@ -404,28 +403,30 @@ impl TurnHost {
     /// got. A server that has no such route has nothing to move.
     fn opencode_migration(&self, client: &LocalClient, notes: Option<&str>) -> Result<(), String> {
         let started = Instant::now();
-        let mut said: Option<Instant> = None;
+        let mut said = false;
         loop {
             let reply = match client.get_json("/api/experimental/migration/v1") {
                 Ok(reply) if reply.status == 200 => reply.body,
                 _ => return Ok(()),
             };
             match migration(&reply) {
-                Migration::Done => {
-                    if said.is_some() {
-                        self.opencode_note(notes, "opencode finished moving its sessions to 2.x.");
-                    }
-                    return Ok(());
-                }
+                // That it is done is said by the answer arriving.
+                Migration::Done => return Ok(()),
                 Migration::Failed(why) => {
-                    self.opencode_note(notes, &format!("opencode could not move its 1.x sessions to 2.x: {why}"));
+                    self.opencode_note(
+                        notes,
+                        &format!("opencode could not update its saved conversations: {why}"),
+                        NoteKind::Error,
+                    );
                     return Ok(());
                 }
                 Migration::Running { label, done, total } => {
-                    if said.is_none_or(|at| at.elapsed() >= MIGRATION_NOTE_EVERY) {
+                    if !said {
+                        tracing::info!(label = %label, done, total, "opencode.migration");
                         self.opencode_note(
                             notes,
-                            &format!("opencode is moving its sessions to 2.x, once ({label}: {done} of {total})."),
+                            "opencode is updating its saved conversations, so this reply may take longer.",
+                            NoteKind::Note,
                         );
                         // A turn waiting on this is not a silent one.
                         if let Some(id) = notes {
@@ -433,10 +434,10 @@ impl TurnHost {
                                 live.saw_output = true;
                             }
                         }
-                        said = Some(Instant::now());
+                        said = true;
                     }
                     if started.elapsed() > MIGRATION_LIMIT {
-                        return Err("opencode is still moving its sessions to 2.x. Try again in a while.".into());
+                        return Err("opencode is still updating its saved conversations, so try again in a while.".into());
                     }
                     thread::sleep(Duration::from_millis(500));
                 }
@@ -518,7 +519,7 @@ impl TurnHost {
             let outcome = match data.get("outcome").and_then(Value::as_str) {
                 Some("succeeded") => TurnOutcome::Completed,
                 Some("interrupted") => TurnOutcome::Stopped,
-                Some(_) => TurnOutcome::Failed("The turn failed while Crew was not listening to opencode.".into()),
+                Some(_) => TurnOutcome::Failed("The connection to opencode dropped, so this reply may be incomplete.".into()),
                 None => continue,
             };
             self.transcripts.apply(&id, HarnessEvent::MessageCompleted {});

@@ -271,12 +271,13 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
       // put, because a transcript only grows at the end, and search skips it.
       const settled = settleTurn(blocks, "interrupted");
       const { blocks: kept, usage } = hideDuplicateReply(settled, event.message);
-      return [...kept, { ...newBlock("system", event.message), ...(usage ? { usage } : {}) }];
+      // An error unless the writer said otherwise: an interruption the person asked for is quiet.
+      return [...kept, { ...newBlock("system", event.message), kind: event.kind ?? "error", ...(usage ? { usage } : {}) }];
     }
     case "session.ended":
       return settleTurn(blocks, "interrupted");
     case "session.note":
-      return [...settleStreaming(blocks), newBlock("system", event.message)];
+      return [...settleStreaming(blocks), { ...newBlock("system", event.message), ...(event.kind ? { kind: event.kind } : {}) }];
     case "user.message": {
       const block: Block = {
         ...newBlock("user", event.text),
@@ -289,7 +290,14 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
       return [...blocks, block];
     }
     case "system.message":
-      return [...blocks, { ...newBlock("system", event.text), ...(event.letterId ? { letterId: event.letterId } : {}) }];
+      return [
+        ...blocks,
+        {
+          ...newBlock("system", event.text),
+          ...(event.letterId ? { letterId: event.letterId } : {}),
+          ...(event.kind ? { kind: event.kind } : {}),
+        },
+      ];
     default:
       return blocks;
   }

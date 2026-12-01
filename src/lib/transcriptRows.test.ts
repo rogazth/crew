@@ -752,6 +752,29 @@ describe("tidyNotes", () => {
     expect(approvalBy(out[1]!)).toMatchObject({ passedBy: "Conductor", passedWhy: "It frees 2 GB." });
   });
 
+  it("says what a line is for from its kind: quiet goes, note and error stay, whatever the words", () => {
+    const out = tidyNotes([
+      note("q", "Routine · Standup", { kind: "quiet" }),
+      note("n", "Routine · Standup", { kind: "note" }),
+      note("e", "Turn ended", { kind: "error" }),
+      note("old", "Turn ended"),
+      note("compact", "Compacted the conversation.", { kind: "note" }),
+    ]);
+    expect(out.map((b) => b.id)).toEqual(["n", "e", "compact"]);
+    // Untouched: a typed line is not told by its words.
+    expect(out.find((b) => b.id === "compact")!.text).toBe("Compacted the conversation.");
+  });
+
+  it("still moves a quiet line onto its approval, and gives its usage to the block before when it goes", () => {
+    const out = tidyNotes([approval("a", "rm -rf dist", "allow"), note("n", "Conductor allowed: rm -rf dist", { kind: "quiet" })]);
+    expect(out.map((b) => b.id)).toEqual(["a"]);
+    expect(approvalBy(out[0]!)).toMatchObject({ by: "Conductor", verb: "allowed" });
+    const usage = { durationMs: 1000 };
+    const gone = tidyNotes([{ id: "r", role: "assistant", text: "done" }, note("s", "anything", { kind: "quiet", usage })]);
+    expect(gone).toHaveLength(1);
+    expect(gone[0]!.usage).toEqual(usage);
+  });
+
   it("keeps the turn's usage when the note that carried it goes", () => {
     const usage = { durationMs: 1000 };
     const out = tidyNotes([{ id: "r", role: "assistant", text: "done" }, note("s", "Stopped", { usage })]);

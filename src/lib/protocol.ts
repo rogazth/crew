@@ -273,7 +273,12 @@ letterId?: string,
  * What kind of letter `from_bot` wrote, from the mailbox letter's kind.
  * Absent on a block that is not a bot's letter.
  */
-letterKind?: LetterKind, };
+letterKind?: LetterKind, 
+/**
+ * What a `system` line is for. Absent on any other role, and on a line
+ * written before it existed.
+ */
+kind?: NoteKind, };
 
 export type BlockApproval = { requestId: number, name: string, input?: Record<string, unknown>, decided?: ApprovalDecision, };
 
@@ -801,7 +806,11 @@ export type FolderEntry = { name: string, path: string, dir: boolean,
  */
 ignored: boolean, };
 
-export type HarnessEvent = { "type": "session.started", } | { "type": "session.ended", code?: number | null, } | { "type": "session.error", message: string, } | { "type": "session.note", message: string, } | { "type": "user.message", text: string, hidden?: boolean, files?: Array<AttachedFile>, fromBot?: BotRef, letterId?: string, letterKind?: LetterKind, } | { "type": "system.message", text: string, letterId?: string, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "reasoning.delta", text: string, } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
+export type HarnessEvent = { "type": "session.started", } | { "type": "session.ended", code?: number | null, } | { "type": "session.error", message: string, 
+/**
+ * `error` unless said otherwise: an interruption the person asked for is `quiet`.
+ */
+kind?: NoteKind, } | { "type": "session.note", message: string, kind?: NoteKind, } | { "type": "user.message", text: string, hidden?: boolean, files?: Array<AttachedFile>, fromBot?: BotRef, letterId?: string, letterKind?: LetterKind, } | { "type": "system.message", text: string, letterId?: string, kind?: NoteKind, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "reasoning.delta", text: string, } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
 /**
  * Its report, when it came this way rather than as the call's result.
  */
@@ -1128,6 +1137,12 @@ export type Name = { name: string, };
 export type NamePath = { name: string, path: string, };
 
 export type Names = { names: Array<string>, };
+
+/**
+ * What a system line is for, set by whoever writes it. A block without one is
+ * an older line, and readers fall back to comparing its words.
+ */
+export type NoteKind = "error" | "note" | "quiet";
 
 export type OptionalId = { id: string | null, };
 

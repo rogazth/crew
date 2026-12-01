@@ -85,5 +85,5 @@ pub fn stream_error_message(rec: &Map<String, Value>) -> String {
     let error = rec.get("error").and_then(as_record);
     string_field(error.and_then(|error| error.get("data")).and_then(as_record), "message")
         .or_else(|| string_field(error, "name"))
-        .unwrap_or_else(|| "opencode turn failed.".into())
+        .unwrap_or_else(|| "opencode could not finish this reply.".into())
 }

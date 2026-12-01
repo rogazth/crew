@@ -146,7 +146,9 @@ export function threadBlocks(calls: readonly Block[]): Block[] {
     const state = subagentState(call, detail);
     const note = STATE_NOTE[state];
     if (detail.output?.trim()) blocks.push({ id: `${call.id}:report`, role: "assistant", text: detail.output });
-    else if (state !== "running" && note) blocks.push({ id: `${call.id}:note`, role: "system", text: note });
+    else if (state !== "running" && note) {
+      blocks.push({ id: `${call.id}:note`, role: "system", text: note, kind: state === "failed" ? "error" : "note" });
+    }
   }
   return blocks;
 }

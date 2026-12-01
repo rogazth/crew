@@ -585,6 +585,21 @@ pub struct BlockQuestion {
     pub dismissed: Option<bool>,
 }
 
+/// What a system line is for, set by whoever writes it. A block without one is
+/// an older line, and readers fall back to comparing its words.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "lowercase")]
+pub enum NoteKind {
+    /// Something failed and the person should see it.
+    Error,
+    /// One quiet line worth reading: said in the window, to a model that reads the session, and in search.
+    Note,
+    /// Kept because a position or a later reader needs the block, but never said: not drawn, not read to a
+    /// model, not searched. A reader that leaves one out moves its `usage` to the block before.
+    Quiet,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
@@ -632,6 +647,11 @@ pub struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub letter_kind: Option<LetterKind>,
+    /// What a `system` line is for. Absent on any other role, and on a line
+    /// written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<NoteKind>,
 }
 
 /// How full a session's context window is, as its CLI last reported it.
@@ -671,10 +691,21 @@ pub enum HarnessEvent {
     },
     #[serde(rename = "session.error")]
     #[ts(rename = "session.error")]
-    SessionError { message: String },
+    SessionError {
+        message: String,
+        /// `error` unless said otherwise: an interruption the person asked for is `quiet`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        kind: Option<NoteKind>,
+    },
     #[serde(rename = "session.note")]
     #[ts(rename = "session.note")]
-    SessionNote { message: String },
+    SessionNote {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        kind: Option<NoteKind>,
+    },
     #[serde(rename = "user.message")]
     #[ts(rename = "user.message")]
     UserMessage {
@@ -704,6 +735,9 @@ pub enum HarnessEvent {
         #[serde(default, rename = "letterId", skip_serializing_if = "Option::is_none")]
         #[ts(optional, rename = "letterId")]
         letter_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        kind: Option<NoteKind>,
     },
     #[serde(rename = "session.providerBound")]
     #[ts(rename = "session.providerBound")]

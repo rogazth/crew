@@ -707,7 +707,13 @@ impl SessionTools {
         })?;
         let who = if matches!(by, Answerer::User) { "The user" } else { name.as_str() };
         let verb = if allow { "let it use the user's browser" } else { "said no to its use of the user's browser" };
-        self.turns.transcripts().apply(&target.id, crew_protocol::HarnessEvent::SessionNote { message: format!("{who} {verb}") });
+        self.turns.transcripts().apply(
+            &target.id,
+            crew_protocol::HarnessEvent::SessionNote {
+                message: format!("{who} {verb}"),
+                kind: Some(crew_protocol::NoteKind::Note),
+            },
+        );
         self.saw(caller, target, target.cursor);
         let mut out = json!({ "to": target.name, "id": target.id, "delivery": "answered" });
         let mut text = if allow {
@@ -790,9 +796,13 @@ impl SessionTools {
             ));
         };
         // Who decided, in the session's own transcript, beside the card.
-        self.turns
-            .transcripts()
-            .apply(&target.id, crew_protocol::HarnessEvent::SessionNote { message: format!("{by} {verb}: {title}") });
+        self.turns.transcripts().apply(
+            &target.id,
+            crew_protocol::HarnessEvent::SessionNote {
+                message: format!("{by} {verb}: {title}"),
+                kind: Some(crew_protocol::NoteKind::Quiet),
+            },
+        );
         let said = format!("{}: {title}", if allow { "Allowed" } else { "Denied" });
         let letter = mailbox::record_delivered(&self.store, &target.id, &caller.sender(), &said)?;
         let mut out = json!({ "to": target.name, "id": target.id, "letter_id": letter.id, "delivery": "answered" });
@@ -1721,11 +1731,7 @@ impl SessionTools {
                 std::thread::sleep(Duration::from_millis(50));
             }
         } else {
-            self.turns.exit_idle_child(
-                row,
-                &format!("stopped by {by}"),
-                &format!("Stopped by {by}. The session has exited; its transcript stays here."),
-            );
+            self.turns.exit_idle_child(row, &format!("stopped by {by}"), &format!("Stopped by {by}"));
         }
         Ok(session::get(&self.store, row.id.clone())?.unwrap_or_else(|| row.clone()))
     }
@@ -1968,6 +1974,10 @@ struct Read<'a> {
 impl Read<'_> {
     /// A block's numbered line, unless its role is filtered out.
     fn line(&self, block: &Block, position: usize) -> Option<String> {
+        // A quiet line is stored for its place: the numbering keeps the gap, and nobody is read it.
+        if block.kind == Some(crew_protocol::NoteKind::Quiet) {
+            return None;
+        }
         if let Some(roles) = self.roles {
             if !roles.contains(&role_name(&block.role)) {
                 return None;
@@ -3073,7 +3083,8 @@ while True:
         let text = read["text"].as_str().unwrap();
         let steer = text.find("] and this").expect("the steer is not in the transcript");
         assert!(steer < text.find("report: SLEEP 2 + and this").unwrap(), "{text}");
-        assert_eq!(text.matches("Turn ended").count(), 1, "{text}");
+        // A quiet line: kept for its place, so it is in the transcript and not in what a read says.
+        assert_eq!(w.blocks(&id).iter().filter(|block| block.text == "Turn ended").count(), 1, "{text}");
         // Nothing running: a steer starts a turn, like any message.
         w.settle(&id);
         let idle = w.call(&parent, "send_message", json!({ "to": id, "text": "next", "steer": true })).expect("send");
@@ -3244,7 +3255,8 @@ while True:
         // each ended once, and no error.
         let read = w.call(&parent, "read_session", json!({ "session": id })).expect("read");
         let text = read["text"].as_str().unwrap();
-        assert_eq!(text.matches("Turn ended").count(), 2, "{text}");
+        // A quiet line: kept for its place, so it is in the transcript and not in what a read says.
+        assert_eq!(w.blocks(&id).iter().filter(|block| block.text == "Turn ended").count(), 2, "{text}");
         assert!(text.find("report: remember 4817").unwrap() < text.find("report: what number?").unwrap(), "{text}");
         assert_eq!(w.row(&id).status, "idle");
     }
@@ -3456,7 +3468,11 @@ while True:
         let bot = claude_bot(&w);
         let log = w.dir.join("claude-launch.log");
         let notes = |w: &World| -> Vec<String> {
-            w.blocks(&bot.id).into_iter().map(|block| block.text).filter(|text| text.starts_with("New session")).collect()
+            w.blocks(&bot.id)
+                .into_iter()
+                .map(|block| block.text)
+                .filter(|text| text.starts_with("New session") || text.starts_with("Started fresh"))
+                .collect()
         };
         w.type_to(&bot, "one", None, None);
         w.settle(&bot.id);
@@ -3491,7 +3507,10 @@ while True:
         let launches = launched(&log);
         assert_eq!(launches.len(), 4, "{launches:?}");
         assert!(after_flag(&launches[3], "--resume").is_none(), "{launches:?}");
-        assert_eq!(notes(&w).last().map(String::as_str), Some("New session: the provider no longer has the last one."));
+        assert_eq!(
+            notes(&w).last().map(String::as_str),
+            Some("Started fresh because the earlier conversation is no longer available.")
+        );
     }
 
     /// A bot's idle process goes when its cache's window closes, not after
@@ -4453,7 +4472,7 @@ time.sleep(600)
         let w = world();
         let mine = users_claude(&w);
         w.turns.session_signed_in(&mine.id).expect("restart");
-        assert!(says(&w, &mine.id, "Signed in. Send a message to continue."));
+        assert!(says(&w, &mine.id, "Signed in and ready for your next message."));
         assert_eq!(w.blocks(&mine.id).len(), 1);
     }
 
@@ -4469,7 +4488,7 @@ time.sleep(600)
         std::fs::write(w.dir.join("signed-in"), "").expect("signed in");
         w.turns.session_signed_in(&mine.id).expect("restart");
         assert_eq!(w.settle(&mine.id).status, "done");
-        assert!(says(&w, &mine.id, "Signed in. Continuing."));
+        assert!(says(&w, &mine.id, "Signed in and picking up where it left off."));
         assert!(says(&w, &mine.id, "report: SIGNEDOUT fix the build"));
         let shown: Vec<String> = w
             .blocks(&mine.id)
@@ -4480,7 +4499,7 @@ time.sleep(600)
         assert_eq!(shown, ["SIGNEDOUT fix the build"]);
         // Answered: a second login finds nothing to pick up.
         w.turns.session_signed_in(&mine.id).expect("restart");
-        assert!(says(&w, &mine.id, "Signed in. Send a message to continue."));
+        assert!(says(&w, &mine.id, "Signed in and ready for your next message."));
         w.turns.release(&mine.id);
     }
 
@@ -4500,9 +4519,9 @@ time.sleep(600)
         w.turns.session_signed_in(&mine.id).expect("restart");
         w.settle(&mine.id);
         w.settle(&other.id);
-        assert!(says(&w, &other.id, "Signed in. Continuing."));
+        assert!(says(&w, &other.id, "Signed in and picking up where it left off."));
         assert!(says(&w, &other.id, "report: SIGNEDOUT run the tests"));
-        assert!(!says(&w, &fine.id, "Signed in. Continuing."));
+        assert!(!says(&w, &fine.id, "Signed in and picking up where it left off."));
         assert_eq!(w.row(&fine.id).status, "done", "a session the login did not stop started a turn");
         for id in [&mine.id, &other.id, &fine.id] {
             w.turns.release(id);
@@ -4547,7 +4566,10 @@ time.sleep(600)
         w.turns.session_signed_in(&mine.id).expect("restart");
         w.settle(&mine.id);
         assert!(says(&w, &mine.id, "report: SIGNEDOUT fix the build"));
-        assert!(!says(&w, &other.id, "Signed in. Continuing."), "a login of the CLI's own account picked up the Work one's");
+        assert!(
+            !says(&w, &other.id, "Signed in and picking up where it left off."),
+            "a login of the CLI's own account picked up the Work one's"
+        );
         for id in [&mine.id, &other.id] {
             w.turns.release(id);
         }
@@ -4580,7 +4602,7 @@ time.sleep(600)
         assert_eq!(w.turns.background_list(&mine.id).commands[0].state, BackgroundState::Running);
 
         let refused = w.turns.session_restart(&mine.id, false).expect_err("restarted over running work");
-        assert_eq!(refused, "Still running in the background: Wait in the background. Restarting stops it.");
+        assert_eq!(refused, "Reloading would stop what is still running in the background: Wait in the background.");
         assert_eq!(w.turns.test_agents().running(), vec![mine.id.clone()]);
 
         w.turns.session_restart(&mine.id, true).expect("forced restart");
@@ -5225,7 +5247,8 @@ time.sleep(600)
         let text = read["text"].as_str().unwrap();
         let at = text.find("] and this").expect("the steer is not in the transcript");
         assert!(at < text.find("report: SLEEP 2 + and this").unwrap(), "{text}");
-        assert_eq!(text.matches("Turn ended").count(), 1, "{text}");
+        // A quiet line: kept for its place, so it is in the transcript and not in what a read says.
+        assert_eq!(w.blocks(&id).iter().filter(|block| block.text == "Turn ended").count(), 1, "{text}");
         // Nothing running: it is queued, says so, and starts a turn.
         w.settle(&id);
         let idle = w.call(&parent, "send_message", json!({ "to": id, "text": "next", "steer": true })).expect("send");
@@ -5387,7 +5410,7 @@ time.sleep(600)
         let out = w.wait(&parent, &id, json!({}));
         assert_eq!(out["sessions"][0]["report"], "report: BACKGROUND 0.5 + the background command finished", "{out}");
         let read = w.call(&parent, "read_session", json!({ "session": id })).expect("read");
-        assert_eq!(read["text"].as_str().unwrap().matches("Turn ended").count(), 1, "{read}");
+        assert_eq!(w.blocks(&id).iter().filter(|block| block.text == "Turn ended").count(), 1, "{read}");
     }
 
     /// Until the session's tray lists `count` commands, and that list.
@@ -6688,7 +6711,7 @@ time.sleep(600)
         assert_eq!(last["resumed"], json!(true), "the turn started over instead of carrying on: {last}");
         assert_eq!(last["session"], launches[0]["session"], "{launches:?}");
         let read = w.call(&parent, "read_session", json!({ "session": id })).expect("read");
-        assert!(read["text"].as_str().unwrap().contains("Crew restarted mid-turn"), "{read}");
+        assert!(!read["text"].as_str().unwrap().contains("Crew restarted mid-turn"), "{read}");
     }
 
     // ---------------------------------------------------------------

@@ -28,8 +28,8 @@ use std::thread;
 use std::time::Duration;
 
 use crew_protocol::{
-    ApprovalDecision, ApprovalResolution, AttachedFile, BackgroundState, BotRef, ContextReading, HarnessEvent, SubagentState,
-    ToolStatus, TurnStart, TurnUsage,
+    ApprovalDecision, ApprovalResolution, AttachedFile, BackgroundState, BotRef, ContextReading, HarnessEvent, NoteKind,
+    SubagentState, ToolStatus, TurnStart, TurnUsage,
 };
 use serde_json::{json, Map, Value};
 use tokio::sync::oneshot;
@@ -246,7 +246,7 @@ impl TurnHost {
         let arm = self.opencode_arm(&session, &params.cwd, tx);
         self.watch_for_silence(&id);
         let outcome = match self.opencode_start(&session, &params, history, arm) {
-            Ok(()) => self.block_on(rx).unwrap_or(TurnOutcome::Failed("Turn channel closed".into())),
+            Ok(()) => self.block_on(rx).unwrap_or(TurnOutcome::Failed("The reply stopped before it finished.".into())),
             Err(_) if self.stop_requested(&id) => TurnOutcome::Stopped,
             Err(error) => TurnOutcome::Failed(error),
         };
@@ -306,7 +306,7 @@ impl TurnHost {
                 (oc, resumed)
             }
             Arm::Kept(since) => (self.opencode_settle(session, params, &conn, &since)?, true),
-            Arm::Joined => (self.opencode_bound(id).ok_or("opencode session is gone")?, true),
+            Arm::Joined => (self.opencode_bound(id).ok_or("opencode lost the conversation.")?, true),
         };
         self.transcripts.apply(id, HarnessEvent::SessionProviderBound { provider_session_id: oc.clone() });
         self.transcripts.apply(id, HarnessEvent::SessionStarted {});
@@ -473,7 +473,7 @@ impl TurnHost {
             Some(Live::Opencode(live)) => (live.oc.clone(), live.epoch),
             _ => (None, 0),
         };
-        let oc = oc.ok_or("opencode session is gone")?;
+        let oc = oc.ok_or("opencode lost the conversation.")?;
         let client = conn.client();
         let now = self.applied(session, &params.cwd);
         if now.model != since.model || now.effort != since.effort {
@@ -953,7 +953,7 @@ impl TurnHost {
                     }
                 }
                 "session.compaction.ended" => {
-                    events.push(HarnessEvent::SessionNote { message: "Context compacted".into() });
+                    events.push(HarnessEvent::SessionNote { message: "Context compacted".into(), kind: Some(NoteKind::Note) });
                     stale = true;
                 }
                 "session.execution.succeeded" => {

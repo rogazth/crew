@@ -218,7 +218,10 @@ impl TranscriptHub {
     /// (whatever its provider shows of the call), or one it is party to
     /// without writing or reading it (the user writing to its child).
     pub fn append_system_letter(&self, session_id: &str, text: &str, letter_id: &str) {
-        self.apply(session_id, HarnessEvent::SystemMessage { text: text.to_string(), letter_id: Some(letter_id.to_string()) });
+        self.apply(
+            session_id,
+            HarnessEvent::SystemMessage { text: text.to_string(), letter_id: Some(letter_id.to_string()), kind: None },
+        );
     }
 
     pub fn apply(&self, session_id: &str, event: HarnessEvent) -> u64 {
@@ -287,8 +290,10 @@ impl TranscriptHub {
         seq
     }
 
-    pub fn append_system(&self, session_id: &str, text: &str) {
-        self.apply(session_id, HarnessEvent::SystemMessage { text: text.to_string(), letter_id: None });
+    /// A line of the session's own, with what it is for (`NoteKind`): every
+    /// reader decides from it whether to say it.
+    pub fn append_system(&self, session_id: &str, text: &str, kind: crew_protocol::NoteKind) {
+        self.apply(session_id, HarnessEvent::SystemMessage { text: text.to_string(), letter_id: None, kind: Some(kind) });
     }
 
     pub fn set_working(&self, session_id: &str, working: bool) {
@@ -553,7 +558,7 @@ mod review_tests {
                 let id = id.clone();
                 thread::spawn(move || {
                     for n in 0..50 {
-                        hub.append_system(&id, &format!("line {t}-{n}"));
+                        hub.append_system(&id, &format!("line {t}-{n}"), crew_protocol::NoteKind::Note);
                     }
                 })
             })
@@ -578,10 +583,10 @@ mod review_tests {
         let store = tmp_store();
         let id = bot(&store);
         let hub = TranscriptHub::new(store.clone());
-        hub.append_system(&id, "first");
+        hub.append_system(&id, "first", crew_protocol::NoteKind::Note);
 
         store.with(|conn| conn.pragma_update(None, "query_only", true)).expect("read only");
-        hub.append_system(&id, "second");
+        hub.append_system(&id, "second", crew_protocol::NoteKind::Note);
         store.with(|conn| conn.pragma_update(None, "query_only", false)).expect("writable");
 
         hub.flush(&id);
@@ -627,7 +632,7 @@ mod window_tests {
 
     fn lines(hub: &TranscriptHub, session_id: &str, count: usize) {
         for n in 1..=count {
-            hub.append_system(session_id, &format!("line {n}"));
+            hub.append_system(session_id, &format!("line {n}"), crew_protocol::NoteKind::Note);
         }
     }
 
@@ -727,7 +732,7 @@ mod window_tests {
         let store = tmp_store();
         let id = bot(&store);
         let hub = TranscriptHub::new(store.clone());
-        hub.append_system(&id, "flushed");
+        hub.append_system(&id, "flushed", crew_protocol::NoteKind::Note);
 
         store.with(|conn| conn.pragma_update(None, "query_only", true)).expect("read only");
         hub.apply(&id, HarnessEvent::MessageDelta { text: "still streaming".into() });

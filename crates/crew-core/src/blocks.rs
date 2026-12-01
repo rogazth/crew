@@ -2,7 +2,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crew_protocol::{
     clip, ApprovalDecision, ApprovalResolution, AttachedFile, Block, BlockApproval, BlockQuestion, BlockRole, BlockTool,
-    HarnessEvent, SubagentState, ToolDetail, ToolStatus, STEP_TEXT_LIMIT,
+    HarnessEvent, NoteKind, SubagentState, ToolDetail, ToolStatus, STEP_TEXT_LIMIT,
 };
 
 pub fn new_block(role: BlockRole, text: impl Into<String>) -> Block {
@@ -21,6 +21,7 @@ pub fn new_block(role: BlockRole, text: impl Into<String>) -> Block {
         from_bot: None,
         letter_id: None,
         letter_kind: None,
+        kind: None,
     }
 }
 
@@ -309,7 +310,7 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             }
             next
         }
-        HarnessEvent::SessionError { message } => {
+        HarnessEvent::SessionError { message, kind } => {
             // The CLI says a failed turn twice: once as the assistant's text and
             // once as this error. Hiding the reply leaves the note. The block
             // stays put, because a transcript only grows at the end, and search
@@ -317,14 +318,17 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             let mut next = settle_turn(blocks, ToolStatus::Interrupted);
             let usage = hide_duplicate_reply(&mut next, &message);
             let mut block = new_block(BlockRole::System, message);
+            block.kind = Some(kind.unwrap_or(NoteKind::Error));
             block.usage = usage;
             next.push(block);
             next
         }
         HarnessEvent::SessionEnded { .. } => settle_turn(blocks, ToolStatus::Interrupted),
-        HarnessEvent::SessionNote { message } => {
+        HarnessEvent::SessionNote { message, kind } => {
             let mut next = settle_streaming(blocks);
-            next.push(new_block(BlockRole::System, message));
+            let mut block = new_block(BlockRole::System, message);
+            block.kind = kind;
+            next.push(block);
             next
         }
         HarnessEvent::UserMessage { text, hidden, files, from_bot, letter_id, letter_kind } => {
@@ -342,10 +346,11 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             next.push(block);
             next
         }
-        HarnessEvent::SystemMessage { text, letter_id } => {
+        HarnessEvent::SystemMessage { text, letter_id, kind } => {
             let mut next = blocks;
             let mut block = new_block(BlockRole::System, text);
             block.letter_id = letter_id;
+            block.kind = kind;
             next.push(block);
             next
         }
@@ -496,6 +501,24 @@ mod tests {
         events.into_iter().fold(start, apply_event)
     }
 
+    /// What a system line is for: an error unless the writer said otherwise.
+    #[test]
+    fn a_system_line_carries_what_it_is_for() {
+        let blocks = [
+            HarnessEvent::SessionError { message: "boom".into(), kind: None },
+            HarnessEvent::SessionError { message: "Interrupted".into(), kind: Some(NoteKind::Quiet) },
+            HarnessEvent::SessionNote { message: "Context compacted".into(), kind: Some(NoteKind::Note) },
+            HarnessEvent::SessionNote { message: "older".into(), kind: None },
+            HarnessEvent::SystemMessage { text: "Stopped".into(), letter_id: None, kind: Some(NoteKind::Quiet) },
+        ]
+        .into_iter()
+        .fold(Vec::new(), apply_event);
+        assert_eq!(
+            blocks.iter().map(|block| block.kind).collect::<Vec<_>>(),
+            [Some(NoteKind::Error), Some(NoteKind::Quiet), Some(NoteKind::Note), None, Some(NoteKind::Quiet)]
+        );
+    }
+
     #[test]
     fn streaming_keeps_assistant_and_reasoning_apart() {
         let blocks = run(
@@ -632,7 +655,7 @@ mod tests {
                     letter_id: None,
                     letter_kind: None,
                 },
-                HarnessEvent::SystemMessage { text: "Stopped".into(), letter_id: None },
+                HarnessEvent::SystemMessage { text: "Stopped".into(), letter_id: None, kind: None },
             ],
             vec![],
         );
@@ -662,7 +685,7 @@ mod tests {
                 user("hi"),
                 HarnessEvent::MessageDelta { text: text.into() },
                 HarnessEvent::TurnCompleted { usage: Some(TurnUsage { duration_ms: Some(1000), ..TurnUsage::default() }) },
-                HarnessEvent::SessionError { message: format!("{text}\n") },
+                HarnessEvent::SessionError { message: format!("{text}\n"), kind: None },
             ],
             vec![],
         );
@@ -681,7 +704,7 @@ mod tests {
             vec![
                 user("hi"),
                 HarnessEvent::MessageDelta { text: "on it".into() },
-                HarnessEvent::SessionError { message: "boom".into() },
+                HarnessEvent::SessionError { message: "boom".into(), kind: None },
             ],
             vec![],
         );
@@ -699,7 +722,7 @@ mod tests {
                 HarnessEvent::MessageDelta { text: "boom".into() },
                 HarnessEvent::MessageCompleted {},
                 user("second"),
-                HarnessEvent::SessionError { message: "boom".into() },
+                HarnessEvent::SessionError { message: "boom".into(), kind: None },
             ],
             vec![],
         );
@@ -828,8 +851,8 @@ mod tests {
                 letter_id: None,
                 letter_kind: None,
             },
-            HarnessEvent::SystemMessage { text: "note".into(), letter_id: None },
-            HarnessEvent::SessionNote { message: "note".into() },
+            HarnessEvent::SystemMessage { text: "note".into(), letter_id: None, kind: None },
+            HarnessEvent::SessionNote { message: "note".into(), kind: None },
             HarnessEvent::ReasoningDelta { text: "hm".into() },
             HarnessEvent::MessageDelta { text: "ok".into() },
             HarnessEvent::MessageCompleted {},
@@ -840,7 +863,7 @@ mod tests {
             HarnessEvent::QuestionRequested { request_id: 8, questions: Vec::new() },
             HarnessEvent::QuestionResolved { request_id: 8, answers: None },
             HarnessEvent::TurnCompleted { usage: None },
-            HarnessEvent::SessionError { message: "boom".into() },
+            HarnessEvent::SessionError { message: "boom".into(), kind: None },
             HarnessEvent::SessionEnded { code: Some(1) },
         ]
     }

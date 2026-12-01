@@ -19,7 +19,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crew_protocol::{AttachedFile, EditHunk, HarnessEvent, Question, QuestionOption, ToolDetail, ToolStatus, TurnUsage};
+use crew_protocol::{
+    AttachedFile, EditHunk, HarnessEvent, NoteKind, Question, QuestionOption, ToolDetail, ToolStatus, TurnUsage,
+};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -149,7 +151,7 @@ impl Out {
     }
 
     fn note(&mut self, message: String) {
-        self.event(HarnessEvent::SessionNote { message });
+        self.event(HarnessEvent::SessionNote { message, kind: Some(NoteKind::Note) });
     }
 
     fn turn_ended(&mut self) {
@@ -525,7 +527,7 @@ impl CodexDecoder {
             Some("task_complete" | "turn_complete") => {
                 let error = payload.get("error").and_then(as_record);
                 if let Some(message) = string_field(error, "message") {
-                    out.event(HarnessEvent::SessionError { message });
+                    out.event(HarnessEvent::SessionError { message, kind: None });
                 } else {
                     let duration_ms = payload.get("duration_ms").and_then(Value::as_u64);
                     out.event(HarnessEvent::TurnCompleted {
@@ -536,17 +538,16 @@ impl CodexDecoder {
                 out.turn_ended();
             }
             Some("turn_aborted") => {
-                // An error rather than a note, only so the calls left running
-                // settle as interrupted: the block it adds is the same.
-                out.event(HarnessEvent::SessionError { message: "Interrupted".into() });
+                // An error event, only so the calls left running settle as
+                // interrupted: the block it adds is quiet, the user pressed Esc.
+                out.event(HarnessEvent::SessionError { message: "Interrupted".into(), kind: Some(NoteKind::Quiet) });
                 out.turn_ended();
             }
             // Legacy files keep the dropped turns and only record that they
             // were dropped; the chat cannot take them back out.
             Some("thread_rolled_back") => {
                 let turns = payload.get("num_turns").and_then(Value::as_u64).unwrap_or(0);
-                let noun = if turns == 1 { "turn" } else { "turns" };
-                out.note(format!("Rolled back the last {turns} {noun}"));
+                out.note(if turns == 1 { "Undid the last reply".to_string() } else { format!("Undid the last {turns} replies") });
             }
             _ => {}
         }
@@ -1238,7 +1239,7 @@ mod tests {
         ));
         assert_eq!(blocks[3].text, "cat missing.txt");
         assert_eq!(tool(&blocks[3]).1, &ToolStatus::Failed);
-        assert_eq!(blocks[5].text, "Rolled back the last 1 turn");
+        assert_eq!(blocks[5].text, "Undid the last reply");
         // Compacted once, though two records say so.
         assert_eq!(blocks[8].text, "Context compacted");
         clean(&blocks);

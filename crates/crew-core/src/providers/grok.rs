@@ -179,10 +179,10 @@ pub fn turn_end(result: &Value) -> TurnEnd {
     match result.get("stopReason").and_then(Value::as_str) {
         Some("cancelled") => TurnEnd::Cancelled,
         Some("rate_limit") => TurnEnd::Failed("Grok is rate limited.".into()),
-        Some("error") => TurnEnd::Failed("Grok stopped with an error.".into()),
+        Some("error") => TurnEnd::Failed("Grok could not finish this reply.".into()),
         Some("refusal") => TurnEnd::Failed("The model refused to go on.".into()),
-        Some("max_tokens") => TurnEnd::Completed(Some("Grok stopped: the reply hit the model's output limit.".into())),
-        Some("max_turn_requests") => TurnEnd::Completed(Some("Grok stopped: the turn hit its limit of model requests.".into())),
+        Some("max_tokens") => TurnEnd::Completed(Some("Grok stopped because the reply reached the model's length limit.".into())),
+        Some("max_turn_requests") => TurnEnd::Completed(Some("Grok stopped because this reply needed too many steps.".into())),
         _ => TurnEnd::Completed(None),
     }
 }

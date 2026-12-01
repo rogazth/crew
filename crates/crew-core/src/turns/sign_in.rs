@@ -11,10 +11,10 @@ use crate::session;
 
 /// The note a login leaves when there is nothing to pick up; the client
 /// matches it to retire the sign-in prompt above.
-pub(super) const SIGNED_IN_NOTE: &str = "Signed in. Send a message to continue.";
+pub(super) const SIGNED_IN_NOTE: &str = "Signed in and ready for your next message.";
 /// The note a login leaves when the session picks up where it stopped; the
 /// client matches it too.
-pub(super) const RESUMED_NOTE: &str = "Signed in. Continuing.";
+pub(super) const RESUMED_NOTE: &str = "Signed in and picking up where it left off.";
 /// How far back another session's failure may be for this login to pick it
 /// up: an older one is not a turn the user still waits on.
 const ELSEWHERE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
@@ -220,6 +220,7 @@ mod tests {
             from_bot: None,
             letter_id: None,
             letter_kind: None,
+            kind: None,
         }
     }
 

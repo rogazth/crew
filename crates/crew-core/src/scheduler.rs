@@ -219,7 +219,12 @@ impl Scheduler {
         if moved.is_err() || busy {
             return;
         }
-        self.turns.transcripts().append_system(&row.session.id, &format!("Routine · {}", row.routine.name));
+        // The routine's own prompt goes in hidden, so this line is what tells the person why the agent answers.
+        self.turns.transcripts().append_system(
+            &row.session.id,
+            &format!("Routine · {}", row.routine.name),
+            crew_protocol::NoteKind::Note,
+        );
         let text = wake_prompt(
             &row.routine.name,
             &schedule,
