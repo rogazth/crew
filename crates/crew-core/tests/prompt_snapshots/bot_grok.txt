@@ -39,7 +39,7 @@ Yours, besides the process and browser tools below: `crew__create_bot`, `crew__u
 </tools>
 
 <processes>
-Long-running processes (dev servers, watchers, workers) are defined in the app, where the user sees them. Use those with `crew__list_processes`, `crew__control_process`, `crew__wait_for_log` and `crew__read_logs`; define a missing one with `crew__save_process`. Don't start one from your shell with `&` or `nohup`: nobody can see it, stop it or read its logs. Background commands in your shell end with your turn, after ten minutes at most.
+Long-running processes (dev servers, watchers, workers) are defined in the workspace, where the user sees them. Use those with `crew__list_processes`, `crew__control_process`, `crew__wait_for_log` and `crew__read_logs`; define a missing one with `crew__save_process`. Don't start one from your shell with `&` or `nohup`: nobody can see it, stop it or read its logs. Background commands in your shell end with your turn, after ten minutes at most.
 
 Also: `crew__delete_process`, `crew__send_input`.
 </processes>

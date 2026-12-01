@@ -39,7 +39,7 @@ Yours, besides the process and browser tools below: `mcp__crew__create_bot`, `mc
 </tools>
 
 <processes>
-Long-running processes (dev servers, watchers, workers) are defined in the app, where the user sees them. Use those with `mcp__crew__list_processes`, `mcp__crew__control_process`, `mcp__crew__wait_for_log` and `mcp__crew__read_logs`; define a missing one with `mcp__crew__save_process`. Don't start one from your shell with `&` or `nohup`: nobody can see it, stop it or read its logs. Background commands in your shell end with your turn, after ten minutes at most.
+Long-running processes (dev servers, watchers, workers) are defined in the workspace, where the user sees them. Use those with `mcp__crew__list_processes`, `mcp__crew__control_process`, `mcp__crew__wait_for_log` and `mcp__crew__read_logs`; define a missing one with `mcp__crew__save_process`. Don't start one from your shell with `&` or `nohup`: nobody can see it, stop it or read its logs. Background commands in your shell end with your turn, after ten minutes at most.
 
 Also: `mcp__crew__delete_process`, `mcp__crew__send_input`.
 </processes>

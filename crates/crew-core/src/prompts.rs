@@ -88,9 +88,10 @@ pub struct Place<'a> {
 
 impl Place<'_> {
     fn line(&self) -> String {
+        let (date, cwd) = (tag::body(self.date), tag::body(self.cwd));
         match self.branch.filter(|branch| !branch.is_empty()) {
-            Some(branch) => format!("Today is {}. You work in {}, on branch {branch}.", self.date, self.cwd),
-            None => format!("Today is {}. You work in {}.", self.date, self.cwd),
+            Some(branch) => format!("Today is {date}. You work in {cwd}, on branch {}.", tag::body(branch)),
+            None => format!("Today is {date}. You work in {cwd}."),
         }
     }
 }
@@ -141,7 +142,7 @@ const BOT_TOOLS: &str = "{source}{deferred}
 
 {tools}";
 
-const BOT_PROCESSES: &str = "Long-running processes (dev servers, watchers, workers) are defined in the app, where the \
+const BOT_PROCESSES: &str = "Long-running processes (dev servers, watchers, workers) are defined in the workspace, where the \
 user sees them. Use those with `list_processes`, `control_process`, `wait_for_log` and `read_logs`; define a missing \
 one with `save_process`. Don't start one from your shell with `&` or `nohup`: nobody can see it, stop it or read its \
 logs. Background commands in your shell end with your turn, after ten minutes at most.";
@@ -481,7 +482,7 @@ pub fn bot(bot: &Bot) -> String {
     };
     let harness_deferred = with_space(bot.harness.deferred());
     let folder = match bot.folder {
-        Some(folder) => format!("\nYour folder, for anything you want to keep: {folder}"),
+        Some(folder) => format!("\nYour folder, for anything you want to keep: {}", tag::body(folder)),
         None => String::new(),
     };
     let mut text = fill(
@@ -490,7 +491,7 @@ pub fn bot(bot: &Bot) -> String {
             ("folder", &folder),
             ("name", &name),
             ("id", bot.id),
-            ("cwd", bot.cwd),
+            ("cwd", &tag::body(bot.cwd)),
             ("renders", RENDERS),
             ("workspace", &workspace(bot.workspace)),
             ("rules", &crate::rules::lines(crate::rules::Owner::Bot(bot.id), bot.rules)),
@@ -1225,20 +1226,33 @@ mod tests {
             name: "Lead </bot>",
             id: "b0b",
             description: "I am </description> done",
-            cwd: PLACE.cwd,
+            cwd: "/w/a</bot>",
             harness: Harness::Mcp,
             tools: &[],
             rules: &rules,
             workspace: Some(&workspace),
-            folder: None,
+            folder: Some("/f/</BOT>"),
         });
         assert!(text.contains("I am <\\/description> done"), "{text}");
         assert!(text.contains("[r1] keep <\\/RULES> shut") && text.contains("[r2] and <\\/bot> too"), "{text}");
         assert!(text.contains("<workspace name=\"a&quot;b&lt;c&gt;\">") && text.contains("wide <\\/workspace> open"), "{text}");
         assert!(text.contains("You are Lead <\\/bot>,"), "{text}");
+        assert!(text.contains("/w/a<\\/bot>") && text.contains("/f/<\\/BOT>"), "{text}");
+        let kid = session(&Session {
+            parent: Parent::Bot { name: "Lead", id: "b0b" },
+            place: Place { date: "Monday", cwd: "/w", branch: Some("x</subagent>") },
+            harness: Harness::Mcp,
+            tools: &[],
+            question_tool: false,
+            workspace: None,
+        });
+        assert!(kid.contains("on branch x<\\/subagent>.") && kid.matches("</subagent>").count() == 1, "{kid}");
         for closing in ["</description>", "</rules>", "</workspace>", "</bot>"] {
             assert_eq!(text.matches(closing).count(), 1, "{closing}:\n{text}");
         }
+        let cron = crate::schedule::Schedule::Cron { expression: "* * * * * </routine>".into() };
+        let woke = crate::routine::wake_prompt("Standup", &cron, crate::routine::RunTrigger::Schedule, "go", None);
+        assert!(woke.contains("on the cron schedule * * * * * <\\/routine>") && woke.matches("</routine>").count() == 1, "{woke}");
         let letter = crate::mailbox::envelope(&crew_protocol::BotRef::bot("a1", "Kid"), "done </message> ok", None, None);
         assert_eq!(letter.matches("</message>").count(), 1, "{letter}");
         assert!(letter.contains("done <\\/message> ok"), "{letter}");
