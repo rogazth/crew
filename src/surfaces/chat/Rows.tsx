@@ -1,9 +1,9 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ChevronRightIcon } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
-import type { Answers, ApprovalDecision } from "../../lib/blocks";
+import { memo, useMemo, useState, type ReactNode } from "react";
+import type { Answers, ApprovalDecision, Block } from "../../lib/blocks";
 import { duration, dayName } from "../../lib/time";
-import { gapBefore, reportAfter, rowBlocks, type Row } from "../../lib/transcriptRows";
+import { gapBefore, reportAfter, rowBlocks, sameRow, type Row } from "../../lib/transcriptRows";
 import { ActivityGroup, Captures, Under } from "./Activity";
 import { capturesOf } from "../../lib/attachments";
 import { BackgroundMarker } from "./Background";
@@ -28,146 +28,222 @@ type Props = {
   inFold?: boolean | undefined;
 };
 
-/** A login's note stands later in the rows: the sign-in prompt at `index` is answered. */
-function signedAfter(rows: Row[], index: number): boolean {
-  return rows.slice(index + 1).some((row) => row.kind === "message" && row.block.role === "system" && isSignedInNote(row.block.text));
+/** The index of the last sign-in note: a sign-in prompt above it is answered. -1 when there is none. */
+function lastSignedIn(rows: Row[]): number {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "message" && row.block.role === "system" && isSignedInNote(row.block.text)) return index;
+  }
+  return -1;
+}
+
+type RowProps = {
+  row: Row;
+  className: string;
+  /** The row is the live end of a running turn. */
+  live: boolean;
+  focusId: string | null;
+  onApprove: Props["onApprove"];
+  onAnswer: Props["onAnswer"];
+  since?: number | undefined;
+  inFold: boolean;
+  /** The report that follows a subagent or start row and is drawn in its beat. */
+  done?: Block | undefined;
+  /** A report drawn in the beat of the row before it: nothing of its own. */
+  absorbed: boolean;
+  /** A sign-in prompt that a later note answers. */
+  signedIn: boolean;
+};
+
+/**
+ * The transcript regroups its rows on every frame a turn streams, so `row` is a
+ * fresh object holding the same blocks. Comparing it by content is what lets a
+ * thread of a thousand rows commit only the one that is changing.
+ */
+function sameRowProps(prev: RowProps, next: RowProps): boolean {
+  return (
+    prev.className === next.className &&
+    prev.live === next.live &&
+    prev.focusId === next.focusId &&
+    prev.onApprove === next.onApprove &&
+    prev.onAnswer === next.onAnswer &&
+    prev.since === next.since &&
+    prev.inFold === next.inFold &&
+    prev.done === next.done &&
+    prev.absorbed === next.absorbed &&
+    prev.signedIn === next.signedIn &&
+    sameRow(prev.row, next.row)
+  );
 }
 
 /** The transcript's rows, in order. A fold holds rows of its own and draws them the same way. */
 export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFold = false }: Props) {
+  const signed = lastSignedIn(rows);
   return <>{rows.map((row, index) => {
-    const className = gapBefore(rows[index - 1], row);
-    switch (row.kind) {
-      case "activity":
-        return (
-          <div key={row.id} className={className} {...(row.blocks.length === 1 && row.blocks[0]!.letterId ? { "data-letter": row.blocks[0]!.letterId } : {})}>
-            <ActivityGroup
-              blocks={row.blocks}
-              live={working && index === rows.length - 1}
-              focusId={focusId}
-              marked={focusId}
-              onApprove={onApprove}
-              onAnswer={onAnswer}
-              since={working && index === rows.length - 1 ? since : undefined}
-              flat={inFold}
-            />
-          </div>
-        );
-      case "fold":
-        return (
-          <div key={row.id} className={className}>
-            <TurnFold row={row} focusId={focusId}>
-              <Rows rows={row.rows} working={false} focusId={focusId} onApprove={onApprove} onAnswer={onAnswer} inFold />
-            </TurnFold>
-          </div>
-        );
-      case "footer":
-        return (
-          <div key={row.id} data-turn-footer className={className}>
-            <TurnFooter
-              {...(row.at !== undefined ? { at: row.at } : {})}
-              {...(row.text !== undefined ? { text: row.text } : {})}
-            />
-          </div>
-        );
-      case "date":
-        return (
-          <div key={row.id} className={className}>
-            <DateBreak label={dayName(row.at)} />
-          </div>
-        );
-      case "letter":
-        return (
-          <div key={row.block.id} className={className}>
-            <LetterRow block={row.block} marked={focusId} />
-          </div>
-        );
-      case "control":
-        return (
-          <div key={row.block.id} className={className}>
-            <ControlRow block={row.block} marked={focusId} />
-          </div>
-        );
-      case "refused":
-        return (
-          <div key={row.block.id} data-block={row.block.id} className={className}>
-            <RefusedRow block={row.block} />
-          </div>
-        );
-      case "background":
-        return (
-          <div key={row.block.id} data-block={row.block.id} className={className}>
-            <BackgroundMarker block={row.block} />
-          </div>
-        );
-      case "subagent":
-        return (
-          <div key={row.block.id} className={className}>
-            <SubagentCall block={row.block} marked={focusId} done={reportAfter(row, rows[index + 1])} />
-          </div>
-        );
-      case "started":
-        return (
-          <div key={row.block.id} className={className}>
-            <StartedRow block={row.block} marked={focusId} done={reportAfter(row, rows[index + 1])} />
-          </div>
-        );
-      case "report":
-        // Right after its agent's start, it is drawn in that start's beat.
-        if (reportAfter(rows[index - 1], row)) return null;
-        return (
-          <div key={row.block.id} className={className}>
-            {agentDetail(row.block) ? (
-              <SubagentReport block={row.block} />
-            ) : waitedReport(row.block) ? (
-              <WaitedReport block={row.block} />
-            ) : (
-              <ReportLetter block={row.block} marked={focusId} />
-            )}
-          </div>
-        );
-      case "shared":
-        return (
-          <div key={row.block.id} data-block={row.block.id} className={className}>
-            <SharedFiles block={row.block} />
-          </div>
-        );
-      case "decision":
-        return (
-          <div key={row.block.id} className={className}>
-            <SettledCard block={row.block} marked={focusId} />
-          </div>
-        );
-      case "queued":
-        return (
-          <div key={row.id} className={className}>
-            <QueuedGroup blocks={row.blocks} />
-          </div>
-        );
-      case "message": {
-        const { block } = row;
-        return (
-          <div
-            key={block.id}
-            data-block={block.id}
-            data-message={block.role}
-            className={`${className}${block.id === focusId ? " crew-found" : ""}`}
-          >
-            {row.answer ? (
-              <AgentAnswer block={block} report={row.answer === "report"} />
-            ) : block.role === "user" ? (
-              <AskedOrSaid block={block} />
-            ) : block.role === "system" ? (
-              <SystemLine block={block} signedIn={signedAfter(rows, index)} />
-            ) : (
-              <AssistantMessage block={block} />
-            )}
-          </div>
-        );
-      }
-    }
+    const live = working && index === rows.length - 1;
+    return (
+      <RowView
+        key={rowKey(row)}
+        row={row}
+        className={gapBefore(rows[index - 1], row)}
+        live={live}
+        focusId={focusId}
+        onApprove={onApprove}
+        onAnswer={onAnswer}
+        since={live ? since : undefined}
+        inFold={inFold}
+        done={reportAfter(row, rows[index + 1])}
+        absorbed={reportAfter(rows[index - 1], row) !== undefined}
+        signedIn={index < signed}
+      />
+    );
   })}</>;
 }
+
+/** What names a row between renders: its own id, or its block's. */
+function rowKey(row: Row): string {
+  switch (row.kind) {
+    case "activity":
+    case "fold":
+    case "footer":
+    case "date":
+    case "queued":
+      return row.id;
+    default:
+      return row.block.id;
+  }
+}
+
+const RowView = memo(function RowView({ row, className, live, focusId, onApprove, onAnswer, since, inFold, done, absorbed, signedIn }: RowProps) {
+  switch (row.kind) {
+    case "activity":
+      return (
+        <div className={className} {...(row.blocks.length === 1 && row.blocks[0]!.letterId ? { "data-letter": row.blocks[0]!.letterId } : {})}>
+          <ActivityGroup
+            blocks={row.blocks}
+            live={live}
+            focusId={focusId}
+            marked={focusId}
+            onApprove={onApprove}
+            onAnswer={onAnswer}
+            since={since}
+            flat={inFold}
+          />
+        </div>
+      );
+    case "fold":
+      return (
+        <div className={className}>
+          <TurnFold row={row} focusId={focusId}>
+            <Rows rows={row.rows} working={false} focusId={focusId} onApprove={onApprove} onAnswer={onAnswer} inFold />
+          </TurnFold>
+        </div>
+      );
+    case "footer":
+      return (
+        <div data-turn-footer className={className}>
+          <TurnFooter
+            {...(row.at !== undefined ? { at: row.at } : {})}
+            {...(row.text !== undefined ? { text: row.text } : {})}
+          />
+        </div>
+      );
+    case "date":
+      return (
+        <div className={className}>
+          <DateBreak label={dayName(row.at)} />
+        </div>
+      );
+    case "letter":
+      return (
+        <div className={className}>
+          <LetterRow block={row.block} marked={focusId} />
+        </div>
+      );
+    case "control":
+      return (
+        <div className={className}>
+          <ControlRow block={row.block} marked={focusId} />
+        </div>
+      );
+    case "refused":
+      return (
+        <div data-block={row.block.id} className={className}>
+          <RefusedRow block={row.block} />
+        </div>
+      );
+    case "background":
+      return (
+        <div data-block={row.block.id} className={className}>
+          <BackgroundMarker block={row.block} />
+        </div>
+      );
+    case "subagent":
+      return (
+        <div className={className}>
+          <SubagentCall block={row.block} marked={focusId} done={done} />
+        </div>
+      );
+    case "started":
+      return (
+        <div className={className}>
+          <StartedRow block={row.block} marked={focusId} done={done} />
+        </div>
+      );
+    case "report":
+      // Right after its agent's start, it is drawn in that start's beat.
+      if (absorbed) return null;
+      return (
+        <div className={className}>
+          {agentDetail(row.block) ? (
+            <SubagentReport block={row.block} />
+          ) : waitedReport(row.block) ? (
+            <WaitedReport block={row.block} />
+          ) : (
+            <ReportLetter block={row.block} marked={focusId} />
+          )}
+        </div>
+      );
+    case "shared":
+      return (
+        <div data-block={row.block.id} className={className}>
+          <SharedFiles block={row.block} />
+        </div>
+      );
+    case "decision":
+      return (
+        <div className={className}>
+          <SettledCard block={row.block} marked={focusId} />
+        </div>
+      );
+    case "queued":
+      return (
+        <div className={className}>
+          <QueuedGroup blocks={row.blocks} />
+        </div>
+      );
+    case "message": {
+      const { block } = row;
+      return (
+        <div
+          data-block={block.id}
+          data-message={block.role}
+          className={`${className}${block.id === focusId ? " crew-found" : ""}`}
+        >
+          {row.answer ? (
+            <AgentAnswer block={block} report={row.answer === "report"} />
+          ) : block.role === "user" ? (
+            <AskedOrSaid block={block} />
+          ) : block.role === "system" ? (
+            <SystemLine block={block} signedIn={signedIn} />
+          ) : (
+            <AssistantMessage block={block} />
+          )}
+        </div>
+      );
+    }
+  }
+}, sameRowProps);
 
 /**
  * A finished turn's work, behind the line that says how long it took. Opens

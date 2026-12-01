@@ -695,3 +695,48 @@ export function underway(blocks: readonly Block[], working: boolean): Block | un
   if (waiting.length === 0) return undefined;
   return waiting.reduce((earliest, block) => ((block.at ?? 0) < (earliest.at ?? 0) ? block : earliest));
 }
+
+function sameList<T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    if (!same(a[index]!, b[index]!)) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether two rows draw the same thing. The rows are rebuilt on every frame a
+ * turn streams, so they are fresh objects over the same blocks: what is compared
+ * is the blocks held, by identity, and the row's own fields.
+ */
+export function sameRow(a: Row, b: Row): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    const x = left[key];
+    const y = right[key];
+    if (x === y) continue;
+    if (key === "blocks") {
+      if (!sameList(x as Block[], y as Block[], Object.is)) return false;
+    } else if (key === "rows") {
+      if (!sameList(x as Row[], y as Row[], sameRow)) return false;
+    } else if (key === "usage") {
+      if (!sameUsage(x as TurnUsage, y as TurnUsage)) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameUsage(a: TurnUsage, b: TurnUsage): boolean {
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.is(left[key], right[key]));
+}
