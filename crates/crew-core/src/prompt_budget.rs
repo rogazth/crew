@@ -82,7 +82,7 @@ fn workspace() -> Workspace {
         name: "App".into(),
         id: "w1".into(),
         description: "A small web app.".into(),
-        rules: vec![crate::rules::Rule { id: 1, body: "Reply in plain language.".into(), created_at: 0, updated_at: 0 }],
+        rules: vec![crate::rules::Rule { id: 1, body: "Reply in plain language.".into(), origin: crate::rules::Origin::User, created_at: 0, updated_at: 0 }],
     }
 }
 

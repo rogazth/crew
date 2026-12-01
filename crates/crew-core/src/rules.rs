@@ -8,11 +8,18 @@
 //! A rule is a row with an id the bot edits or removes it by (`r3`, numbered
 //! within the bot and never given twice).
 //!
-//! The description is still who the bot is, its job and where it works.
+//! They are now the bot's one memory: a list where each entry says who wrote
+//! it. An entry of the user's is a decision they gave the bot (or told it to
+//! remember) and has no cap; a learned one is what the bot (or the dreaming)
+//! noticed, it yields to the user's, and the learned hold [`LEARNED_MAX_ENTRIES`]
+//! entries or [`LEARNED_MAX_CHARS`] characters between them. The label is
+//! `m3`; `r3`, what an entry was called before, still finds it.
+//!
+//! The description is who the bot is and what it does.
 //!
 //! A workspace has rules too (`w3`), the user's decisions for every session
-//! and bot that works in it, written only by the user. Neither has a most:
-//! they hold as many as the user wants.
+//! and bot that works in it, written only by the user. They hold as many as
+//! the user wants.
 
 use crew_protocol::{Block, BlockRole};
 use rusqlite::{params, Connection};
@@ -55,10 +62,11 @@ CREATE TABLE IF NOT EXISTS bot_notes (
 );
 ";
 
-/// One row per rule. `number` is the rule's id within its bot (`r3`).
-/// `message_id` and `source` are from when a rule cited the user's message and
-/// said who wrote it; nothing reads them now, and a new rule leaves them at
-/// their defaults.
+/// One row per rule. `number` is the rule's id within its bot (`m3`).
+/// `source` says who wrote it (see [`Origin`]); `message_id` is from when a rule
+/// cited the user's message, and nothing reads it now. The column's default,
+/// `'bot'`, is never relied on: a write names its origin, and any value this
+/// code does not know as learned reads as the user's, the safe side.
 const RULES_TABLE: &str = "
 CREATE TABLE IF NOT EXISTS bot_rules (
   id          INTEGER PRIMARY KEY,
@@ -123,8 +131,55 @@ pub struct Rule {
     /// Its number within the bot: what [`label`] names it by.
     pub id: i64,
     pub body: String,
+    pub origin: Origin,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// Who wrote an entry. The workspace's are always the user's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    User,
+    /// The bot noticed it itself.
+    Learned,
+    /// The dreaming wrote it (it counts as learned).
+    Dreaming,
+}
+
+impl Origin {
+    /// How `source` holds it. Whatever is not `learned` or `dreaming` (`user`,
+    /// the old `bot` and `notes`, a default) is the user's: a write that
+    /// forgot its origin must not make an unprotected entry.
+    pub fn from_source(source: &str) -> Self {
+        match source {
+            "learned" => Origin::Learned,
+            "dreaming" => Origin::Dreaming,
+            _ => Origin::User,
+        }
+    }
+
+    pub fn source(self) -> &'static str {
+        match self {
+            Origin::User => "user",
+            Origin::Learned => "learned",
+            Origin::Dreaming => "dreaming",
+        }
+    }
+
+    /// Not the user's: it counts against the cap and yields to theirs.
+    pub fn learned(self) -> bool {
+        self != Origin::User
+    }
+}
+
+/// The learned entries hold this many, or [`LEARNED_MAX_CHARS`] characters
+/// between them. The user's have no cap.
+pub const LEARNED_MAX_ENTRIES: usize = 200;
+pub const LEARNED_MAX_CHARS: usize = 8_000;
+
+/// How many learned entries there are and how many characters they hold.
+pub fn learned_usage(rules: &[Rule]) -> (usize, usize) {
+    rules.iter().filter(|rule| rule.origin.learned()).fold((0, 0), |(n, chars), rule| (n + 1, chars + rule.body.chars().count()))
 }
 
 /// Whose rules: a bot's (`r3`) or a workspace's (`w3`), each numbered within
@@ -153,32 +208,37 @@ impl Owner<'_> {
 
     fn prefix(&self) -> char {
         match self {
-            Owner::Bot(_) => 'r',
+            Owner::Bot(_) => 'm',
             Owner::Workspace(_) => 'w',
         }
     }
 
-    /// `r3` or `w3`: how a rule is named wherever it is shown or taken: the
+    /// `m3` or `w3`: how a rule is named wherever it is shown or taken: the
     /// prompt, the tool, the CLI, the bot sheet, the workspace's settings.
     pub fn label(&self, id: i64) -> String {
         format!("{}{id}", self.prefix())
     }
 
-    /// A rule's id as it may be written: `r3`, `R3` or `3` for a bot.
+    /// An id as it may be written: `m3`, `M3`, `3` or, for a bot, the `r3` an
+    /// entry used to be called.
     pub fn parse(&self, text: &str) -> Option<i64> {
         let text = text.trim();
         let prefix = self.prefix();
-        let digits = text.strip_prefix([prefix, prefix.to_ascii_uppercase()]).unwrap_or(text);
+        let digits = match self {
+            Owner::Bot(_) => text.strip_prefix(['m', 'M', 'r', 'R']),
+            Owner::Workspace(_) => text.strip_prefix([prefix, prefix.to_ascii_uppercase()]),
+        }
+        .unwrap_or(text);
         digits.parse().ok().filter(|id| *id > 0)
     }
 }
 
-/// `r3`: a bot's rule as it is named.
+/// `m3`: a bot's entry as it is named.
 pub fn label(id: i64) -> String {
     Owner::Bot("").label(id)
 }
 
-/// A bot's rule id as the bot may write it: `r3`, `R3` or `3`.
+/// A bot's entry id as the bot may write it: `m3`, `r3` or `3`.
 pub fn parse_label(text: &str) -> Option<i64> {
     Owner::Bot("").parse(text)
 }
@@ -190,11 +250,19 @@ pub fn list(store: &Store, owner: Owner) -> Result<Vec<Rule>, String> {
 
 fn read(conn: &Connection, owner: Owner) -> rusqlite::Result<Vec<Rule>> {
     let (table, column, _) = owner.tables();
+    // A workspace's table has no `source`: its rules are the user's.
+    let source = if matches!(owner, Owner::Bot(_)) { "source" } else { "'user'" };
     conn.prepare_cached(&format!(
-        "SELECT number, body, created_at, updated_at FROM {table} WHERE {column} = ?1 ORDER BY number"
+        "SELECT number, body, {source}, created_at, updated_at FROM {table} WHERE {column} = ?1 ORDER BY number"
     ))?
     .query_map(params![owner.id()], |row| {
-        Ok(Rule { id: row.get(0)?, body: row.get(1)?, created_at: row.get(2)?, updated_at: row.get(3)? })
+        Ok(Rule {
+            id: row.get(0)?,
+            body: row.get(1)?,
+            origin: Origin::from_source(&row.get::<_, String>(2)?),
+            created_at: row.get(3)?,
+            updated_at: row.get(4)?,
+        })
     })?
     .collect()
 }
@@ -208,9 +276,13 @@ pub fn tidy(body: &str) -> String {
 /// What a write to the rules does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    Add { body: String },
+    /// A new entry, with who wrote it. A workspace's has no origin to keep.
+    Add { body: String, origin: Origin },
+    /// Its words change; who wrote it does not.
     Edit { id: i64, body: String },
     Remove(i64),
+    /// A learned entry becomes the user's. Only the window asks for it.
+    Own(i64),
 }
 
 /// What a change did.
@@ -223,6 +295,8 @@ pub enum Done {
     Edited(Rule),
     /// The rule as it was.
     Removed(Rule),
+    /// The entry as it is now the user's.
+    Owned(Rule),
 }
 
 /// Why a write was refused, said so the bot can fix it in one more call.
@@ -232,6 +306,8 @@ pub enum Refused {
     Asked(String),
     /// No rule has this id; `ids` are the ones there are.
     Unknown { id: i64, ids: Vec<i64> },
+    /// The learned entries would pass their cap.
+    Full { entries: usize, chars: usize },
 }
 
 impl Refused {
@@ -239,11 +315,15 @@ impl Refused {
     pub fn say(&self) -> String {
         match self {
             Refused::Asked(why) => why.clone(),
-            Refused::Unknown { id, ids } if ids.is_empty() => format!("No rule {}: you have no rules yet.", label(*id)),
+            Refused::Unknown { id, ids } if ids.is_empty() => format!("No entry {}: your memory is empty.", label(*id)),
             Refused::Unknown { id, ids } => format!(
-                "No rule {}. Your rules are {}.",
+                "No entry {}. Your entries are {}.",
                 label(*id),
                 ids.iter().map(|id| label(*id)).collect::<Vec<_>>().join(", ")
+            ),
+            Refused::Full { .. } => format!(
+                "Your learned entries are full ({LEARNED_MAX_ENTRIES} entries or {} characters). Merge or remove some first.",
+                thousands(LEARNED_MAX_CHARS)
             ),
         }
     }
@@ -276,14 +356,37 @@ fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Resul
         Some(rule) => Ok(rule.clone()),
         None => Err(Refused::Unknown { id, ids: rules.iter().map(|rule| rule.id).collect() }),
     };
+    // The learned entries, as they would be with `entries` more and `chars` more characters.
+    let over = |entries: isize, chars: isize| {
+        let (n, held) = learned_usage(&rules);
+        let (n, held) = (n as isize + entries, held as isize + chars);
+        // A write that does not grow what is already over is let through: it can shrink it.
+        (entries > 0 || chars > 0) && (n > LEARNED_MAX_ENTRIES as isize || held > LEARNED_MAX_CHARS as isize)
+    };
+    let full = Refused::Full { entries: learned_usage(&rules).0, chars: learned_usage(&rules).1 };
+    let source_of = |origin: Origin| match owner {
+        Owner::Bot(_) => origin.source(),
+        Owner::Workspace(_) => "user",
+    };
     Ok(match change {
-        Change::Add { body } => {
+        Change::Add { body, origin } => {
             let body = tidy(&body);
             if body.is_empty() {
-                return Ok(Err(Refused::Asked("content is required: the rule.".into())));
+                return Ok(Err(Refused::Asked("content is required: the entry.".into())));
             }
             if let Some(same) = rules.iter().find(|rule| rule.body == body) {
+                // The user saying what a learned entry already says makes it theirs.
+                if same.origin.learned() && !origin.learned() {
+                    conn.execute(
+                        &format!("UPDATE {table} SET source = 'user', updated_at = ?3 WHERE {column} = ?1 AND number = ?2"),
+                        params![owner.id(), same.id, now],
+                    )?;
+                    return Ok(Ok(Done::Owned(read(conn, owner)?.into_iter().find(|rule| rule.id == same.id).expect("just owned"))));
+                }
                 return Ok(Ok(Done::Repeated(same.clone())));
+            }
+            if origin.learned() && over(1, body.chars().count() as isize) {
+                return Ok(Err(full));
             }
             // The next number this owner has never had.
             let id: i64 = conn.query_row(
@@ -291,19 +394,29 @@ fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Resul
                 params![owner.id()],
                 |row| row.get(0),
             )?;
-            conn.execute(
-                &format!("INSERT INTO {table} ({column}, number, body, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)"),
-                params![owner.id(), id, body, now],
-            )?;
+            match owner {
+                Owner::Bot(_) => conn.execute(
+                    "INSERT INTO bot_rules (bot_id, number, body, source, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                    params![owner.id(), id, body, source_of(origin), now],
+                )?,
+                Owner::Workspace(_) => conn.execute(
+                    &format!("INSERT INTO {table} ({column}, number, body, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)"),
+                    params![owner.id(), id, body, now],
+                )?,
+            };
             Ok(Done::Added(read(conn, owner)?.into_iter().find(|rule| rule.id == id).expect("just added")))
         }
         Change::Edit { id, body } => {
             let body = tidy(&body);
             if body.is_empty() {
-                return Ok(Err(Refused::Asked("content is required: what the rule becomes. To drop it, remove it.".into())));
+                return Ok(Err(Refused::Asked("content is required: what the entry becomes. To drop it, remove it.".into())));
             }
-            if let Err(refused) = find(id) {
-                return Ok(Err(refused));
+            let old = match find(id) {
+                Ok(rule) => rule,
+                Err(refused) => return Ok(Err(refused)),
+            };
+            if old.origin.learned() && over(0, body.chars().count() as isize - old.body.chars().count() as isize) {
+                return Ok(Err(full));
             }
             conn.execute(
                 &format!("UPDATE {table} SET body = ?3, updated_at = ?4 WHERE {column} = ?1 AND number = ?2"),
@@ -319,6 +432,18 @@ fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Resul
             conn.execute(&format!("DELETE FROM {table} WHERE {column} = ?1 AND number = ?2"), params![owner.id(), id])?;
             Ok(Done::Removed(rule))
         }
+        Change::Own(id) => {
+            if let Err(refused) = find(id) {
+                return Ok(Err(refused));
+            }
+            if matches!(owner, Owner::Bot(_)) {
+                conn.execute(
+                    "UPDATE bot_rules SET source = 'user', updated_at = ?3 WHERE bot_id = ?1 AND number = ?2 AND source IN ('learned', 'dreaming')",
+                    params![owner.id(), id, now],
+                )?;
+            }
+            Ok(Done::Owned(read(conn, owner)?.into_iter().find(|rule| rule.id == id).expect("just owned")))
+        }
     })
 }
 
@@ -330,11 +455,39 @@ pub fn typed_by_user(block: &Block) -> bool {
 
 /// The rules as the prompt shows them, one a line: `[r1] Never push to
 /// master.` A rule is the user's text, so it cannot close the block it is in.
+/// The prompt is not told about the memory's labels until it shows the memory
+/// as one block (`memory_lines`).
 pub fn lines(owner: Owner, rules: &[Rule]) -> String {
     if rules.is_empty() {
         return "None yet.".into();
     }
-    rules.iter().map(|rule| format!("[{}] {}", owner.label(rule.id), crate::prompts::tag::body(&tidy(&rule.body)))).collect::<Vec<_>>().join("\n")
+    let shown = |id: i64| match owner {
+        Owner::Bot(_) => format!("r{id}"),
+        Owner::Workspace(_) => owner.label(id),
+    };
+    rules.iter().map(|rule| format!("[{}] {}", shown(rule.id), crate::prompts::tag::body(&tidy(&rule.body)))).collect::<Vec<_>>().join("\n")
+}
+
+/// A bot's memory as it is shown, one entry a line, each with who wrote it:
+/// `m1 (user) Never push to master.` and `m4 (learned, 2026-11-12) The staging
+/// deploy needs the VPN.` The date is the day the entry was made.
+pub fn memory_lines(rules: &[Rule]) -> String {
+    if rules.is_empty() {
+        return "None yet.".into();
+    }
+    rules
+        .iter()
+        .map(|rule| {
+            let who = match rule.origin {
+                Origin::User => "user".to_string(),
+                Origin::Learned | Origin::Dreaming => {
+                    format!("learned, {}", crate::store::stamp(rule.created_at).split(' ').next().unwrap_or_default())
+                }
+            };
+            format!("{} ({who}) {}", label(rule.id), crate::prompts::tag::body(&tidy(&rule.body)))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn thousands(n: usize) -> String {
@@ -374,7 +527,11 @@ mod tests {
     }
 
     fn add(body: &str) -> Change {
-        Change::Add { body: body.into() }
+        Change::Add { body: body.into(), origin: Origin::User }
+    }
+
+    fn learn(body: &str) -> Change {
+        Change::Add { body: body.into(), origin: Origin::Learned }
     }
 
     fn bodies(store: &Store, bot: &str) -> Vec<String> {
@@ -419,7 +576,7 @@ mod tests {
         assert_eq!(bodies(&store, &bot), ["Never push to main"]);
         let unknown = apply(&store, Owner::Bot(&bot), vec![Change::Remove(second.id)]).unwrap().unwrap_err();
         assert_eq!(unknown, Refused::Unknown { id: second.id, ids: vec![first.id] });
-        assert_eq!(unknown.say(), format!("No rule r{}. Your rules are r{}.", second.id, first.id));
+        assert_eq!(unknown.say(), format!("No entry m{}. Your entries are m{}.", second.id, first.id));
         assert!(matches!(apply(&store, Owner::Bot(&bot), vec![add("  ")]).unwrap(), Err(Refused::Asked(_))));
     }
 
@@ -473,12 +630,12 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_is_named_r_and_its_id() {
-        assert_eq!(label(3), "r3");
-        for written in ["r3", "R3", "3", " r3 "] {
+    fn an_entry_is_named_m_and_its_id() {
+        assert_eq!(label(3), "m3");
+        for written in ["m3", "M3", "3", " m3 ", "r3", "R3"] {
             assert_eq!(parse_label(written), Some(3), "{written}");
         }
-        for wrong in ["", "r", "rx", "0", "-1", "3a"] {
+        for wrong in ["", "r", "m", "rx", "0", "-1", "3a", "w3"] {
             assert_eq!(parse_label(wrong), None, "{wrong}");
         }
     }
@@ -502,7 +659,7 @@ mod tests {
         assert_eq!(typed, [true, false, false, false, false]);
     }
 
-    /// The prompt's lines: each rule's id and its words, nothing of who.
+    /// The prompt's lines for now: each rule's id and its words, nothing of who.
     #[test]
     fn each_rule_is_one_line() {
         let (store, bot, _) = store();
@@ -544,5 +701,122 @@ mod tests {
         }
         assert!(!store.with(|conn| crate::store::has_table(conn, "bot_notes")).unwrap());
         assert_eq!(added(apply(&store, Owner::Bot(&bot), vec![add("Ask first")])).id, 3);
+    }
+
+    /// What is in `source` decides who wrote an entry, and only `learned` and
+    /// `dreaming` are not the user's: a `bot` from before the memory, a `notes` from
+    /// before the rules, or the column's default (an `INSERT` that forgot to
+    /// say) are all the user's, ids and words as they were.
+    #[test]
+    fn old_sources_read_as_the_users_and_keep_their_ids() {
+        let (store, bot, _) = store();
+        store
+            .with(|conn| {
+                conn.execute_batch("UPDATE bots SET rules_made = 4;")?;
+                for (number, source) in [(1, "notes"), (2, "bot"), (3, "learned"), (4, "dreaming")] {
+                    conn.execute(
+                        "INSERT INTO bot_rules (bot_id, number, body, source, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 1, 1)",
+                        params![bot, number, format!("entry {number}"), source],
+                    )?;
+                }
+                // Written without a source, as the code used to: the default is `bot`.
+                conn.execute(
+                    "INSERT INTO bot_rules (bot_id, number, body, created_at, updated_at) VALUES (?1, 5, 'entry 5', 1, 1)",
+                    params![bot],
+                )
+            })
+            .unwrap();
+        let rules = list(&store, Owner::Bot(&bot)).unwrap();
+        assert_eq!(
+            rules.iter().map(|rule| (rule.id, rule.origin)).collect::<Vec<_>>(),
+            [(1, Origin::User), (2, Origin::User), (3, Origin::Learned), (4, Origin::Dreaming), (5, Origin::User)]
+        );
+        assert!(!Origin::User.learned() && Origin::Learned.learned() && Origin::Dreaming.learned());
+    }
+
+    /// The learned hold 200 entries or 8,000 characters, only they count, and
+    /// the user's have no cap.
+    #[test]
+    fn learned_entries_stop_at_their_cap_and_user_entries_do_not() {
+        let fresh = store;
+        let (store, bot, _) = fresh();
+        let owner = Owner::Bot(&bot);
+        for n in 0..LEARNED_MAX_ENTRIES {
+            apply(&store, owner, vec![learn(&format!("fact {n}"))]).unwrap().unwrap();
+        }
+        let refused = apply(&store, owner, vec![learn("one more")]).unwrap().unwrap_err();
+        assert_eq!(refused, Refused::Full { entries: LEARNED_MAX_ENTRIES, chars: learned_usage(&list(&store, owner).unwrap()).1 });
+        assert!(refused.say().starts_with("Your learned entries are full (200 entries or 8,000 characters)."), "{}", refused.say());
+        // The user's own are not held back by it, and do not count.
+        for n in 0..5 {
+            apply(&store, owner, vec![add(&format!("order {n}"))]).unwrap().unwrap();
+        }
+        assert_eq!(learned_usage(&list(&store, owner).unwrap()).0, LEARNED_MAX_ENTRIES);
+        // Removing one makes room.
+        apply(&store, owner, vec![Change::Remove(1)]).unwrap().unwrap();
+        apply(&store, owner, vec![learn("one more")]).unwrap().unwrap();
+
+        // By characters: a long entry is refused, and so is an edit that grows over.
+        let (store, bot, _) = fresh();
+        let owner = Owner::Bot(&bot);
+        let long = "x".repeat(LEARNED_MAX_CHARS - 10);
+        let first = added(apply(&store, owner, vec![learn(&long)]));
+        assert!(matches!(apply(&store, owner, vec![learn(&"y".repeat(11))]).unwrap(), Err(Refused::Full { .. })));
+        assert!(matches!(
+            apply(&store, owner, vec![Change::Edit { id: first.id, body: "z".repeat(LEARNED_MAX_CHARS + 1) }]).unwrap(),
+            Err(Refused::Full { .. })
+        ));
+        // A user entry of any size goes in, and shortening a learned one is always fine.
+        apply(&store, owner, vec![add(&"u".repeat(LEARNED_MAX_CHARS * 2))]).unwrap().unwrap();
+        apply(&store, owner, vec![Change::Edit { id: first.id, body: "short".into() }]).unwrap().unwrap();
+    }
+
+    /// An entry an old transcript or a model's memory calls `r3` is found by it.
+    #[test]
+    fn an_old_r_label_still_finds_its_entry() {
+        let (store, bot, _) = store();
+        let owner = Owner::Bot(&bot);
+        let first = added(apply(&store, owner, vec![add("Never push to master")]));
+        let id = owner.parse("r1").expect("parsed");
+        assert_eq!(id, first.id);
+        apply(&store, owner, vec![Change::Edit { id, body: "Never push to main".into() }]).unwrap().unwrap();
+        assert_eq!(bodies(&store, &bot), ["Never push to main"]);
+        // A workspace has no `r`.
+        assert_eq!(Owner::Workspace("w").parse("r1"), None);
+    }
+
+    /// An edit keeps who wrote it, "make it mine" changes only that, and the
+    /// user saying what a learned entry says makes it theirs.
+    #[test]
+    fn who_wrote_an_entry_changes_only_when_the_user_takes_it() {
+        let (store, bot, _) = store();
+        let owner = Owner::Bot(&bot);
+        let learned = added(apply(&store, owner, vec![learn("The VPN is needed")]));
+        let edited = apply(&store, owner, vec![Change::Edit { id: learned.id, body: "The VPN is needed for staging".into() }]).unwrap().unwrap();
+        assert!(matches!(&edited[..], [Done::Edited(rule)] if rule.origin == Origin::Learned));
+        let owned = apply(&store, owner, vec![Change::Own(learned.id)]).unwrap().unwrap();
+        assert!(matches!(&owned[..], [Done::Owned(rule)] if rule.origin == Origin::User && rule.body == "The VPN is needed for staging"));
+        assert_eq!(learned_usage(&list(&store, owner).unwrap()), (0, 0));
+
+        let other = added(apply(&store, owner, vec![learn("Tests live in spec/")]));
+        let same = apply(&store, owner, vec![add("Tests live in spec/")]).unwrap().unwrap();
+        assert!(matches!(&same[..], [Done::Owned(rule)] if rule.id == other.id && rule.origin == Origin::User), "{same:?}");
+        // The other way round it is just the same entry.
+        let again = apply(&store, owner, vec![learn("Tests live in spec/")]).unwrap().unwrap();
+        assert!(matches!(&again[..], [Done::Repeated(rule)] if rule.origin == Origin::User));
+    }
+
+    #[test]
+    fn lines_say_each_entrys_origin() {
+        let (store, bot, _) = store();
+        let owner = Owner::Bot(&bot);
+        apply(&store, owner, vec![add("Never push to master."), learn("The staging deploy needs the VPN.")]).unwrap().unwrap();
+        store.with(|conn| conn.execute("UPDATE bot_rules SET created_at = ?1", params![1_792_000_000_000i64])).unwrap();
+        let day = crate::store::stamp(1_792_000_000_000).split(' ').next().unwrap().to_string();
+        assert_eq!(
+            memory_lines(&list(&store, owner).unwrap()),
+            format!("m1 (user) Never push to master.\nm2 (learned, {day}) The staging deploy needs the VPN.")
+        );
+        assert_eq!(memory_lines(&[]), "None yet.");
     }
 }
