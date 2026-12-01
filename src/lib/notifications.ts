@@ -53,6 +53,17 @@ export type DispatchResult = { delivered: true } | { delivered: false; reason: S
 export const COOLDOWN_MS = 5000;
 const PREFS_WAIT_MS = 1000;
 const COOLDOWN_KEYS = 50;
+/** One kind of news chimes once in this long: forty sessions finishing together are one chime, not forty clips on top of each other, while a question still sounds through them. */
+export const SOUND_GAP_MS = 800;
+const lastSound = new Map<string, number>();
+
+/** Claims the moment for `kind` of news; false while that kind chimed within {@link SOUND_GAP_MS}. */
+export function reserveSound(kind: string, now: number): boolean {
+  const last = lastSound.get(kind);
+  if (last !== undefined && now - last < SOUND_GAP_MS) return false;
+  lastSound.set(kind, now);
+  return true;
+}
 
 /** The session whose tab is on screen, when no page covers it. */
 let visible: string | null = null;
@@ -131,7 +142,7 @@ export async function dispatchNotification(event: NotificationEvent): Promise<Di
   if (!banner) {
     // No banner to answer for macOS: its last word on notifications decides the sound.
     const blocked = (await notificationStatus().catch(() => "unknown")) === "blocked";
-    if (!blocked) void playSound(kind.sound, prefs.volume);
+    if (!blocked && (test || reserveSound(event.source, Date.now()))) void playSound(kind.sound, prefs.volume);
     if (toast || (!blocked && kind.sound !== "none")) return { delivered: true };
     return skip(blocked ? "blocked" : "suppressed-focus");
   }
@@ -144,7 +155,7 @@ export async function dispatchNotification(event: NotificationEvent): Promise<Di
     silent: kind.sound !== "system",
   }).catch(() => "unsupported" as const);
   // Blocked means silent too. The OS's own sound rides on the banner.
-  if (result !== "blocked" && kind.sound !== "system") void playSound(kind.sound, prefs.volume);
+  if (result !== "blocked" && kind.sound !== "system" && (test || reserveSound(event.source, Date.now()))) void playSound(kind.sound, prefs.volume);
   return result === "shown" ? { delivered: true } : skip(result);
 }
 
@@ -168,5 +179,6 @@ export function announceSession(session: Announced, source: NotificationSource, 
 /** Forgets what went out, for tests. */
 export function resetNotifications(): void {
   recent.clear();
+  lastSound.clear();
   visible = null;
 }
