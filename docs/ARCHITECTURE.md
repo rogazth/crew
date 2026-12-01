@@ -133,6 +133,15 @@ The window is how long the provider keeps its prompt cache after the last reques
 
 A learned window grows when a small episode carried on past it finds its cache still warm, and shrinks when one carried on within it finds the cache gone (`cache_windows` in the store). A bot's idle process goes when its window closes.
 
+## The `/` menu
+
+What a session's `/` lists is one catalog per session, built by the daemon (`crates/crew-core/src/commands.rs`) and pushed to the window as `commands-changed` (`src/lib/slashCommands.ts`). It is curated, not the CLI's whole list:
+
+- **Crew's actions** run when picked and leave nothing in the draft: `model`, `effort`, `access`, `fast` (only where the provider offers it) and `reload`. `reload` answers to `/restart` too. It lets go of the CLI so the next message starts it again on the same conversation, reading skills, plugins, settings and servers afresh. It writes nothing in the transcript (a toast says it was done), waits for the reply to finish, and asks first when background work would stop with it.
+- **The provider's commands** are only `compact` and a short list per provider (Claude `goal`; Codex `review`, `goal`). Any other is hidden from the menu and still runs if typed in full. A command only works as the message's first word, so mid-message the menu offers skills and Crew's actions alone.
+- **Skills** keep the place their reader gave them. Those that came with the CLI wait behind one closed row until it is opened or something is typed.
+- **Who has what:** sessions and subagents have all of it, `/reload` and `/compact` included. A bot has Crew's actions without `reload` and none of the provider's commands: it starts a new conversation by itself when its context goes cold or fills.
+
 ## Sessions a caller starts
 
 `delegate` starts a subagent. Its report wakes the parent, or answers a `wait: true`. What a subagent's own CLI asks goes to whoever can decide it, and wakes the parent only when that is the parent: a question always does (the parent wrote the task; if it does not know, it asks the user with its own question tool), an approval only when the parent runs with full autonomy, which allows or denies it. An approval the parent cannot decide, or anything a paused parent would sit on, goes to the user instead: they are notified in the chat they drive, however deep the subagent, and a `wait: true` on it returns `waiting_for_user` at once. Either way the card stays on the subagent's transcript, and the first answer counts. The event says whom it asked (`asksOf`), so the chat's agent clip counts as needing the user only what is theirs; it opens upward into a row each, with Deny and Allow for an approval or a request for the user's browser, while a question opens its agent. At start, questions and approvals still waiting in a box are disposed: their subagent asks again as it carries on.
