@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { toast, Toaster as Sonner } from "sonner";
 import type { NotificationSource } from "../lib/notifications";
 import type { NotificationTarget } from "../lib/notify";
-import { attachToasts, TOAST_MS, type ToastNews } from "../lib/toasts";
+import { attachToasts, foldedTitle, folds, reserveToast, TOAST_MS, type ToastNews } from "../lib/toasts";
+import { makeRoom, type Held } from "../lib/toastStack";
 import type { Session } from "../lib/types";
 import { BotAvatar } from "./BotAvatar";
 import { ProviderIcon } from "./ProviderIcon";
@@ -34,6 +35,8 @@ const VISIBLE = 3;
  * sight and the sidebar keeps their mark.
  */
 const HELD = VISIBLE + 2;
+/** The count of folded news is redrawn this often at most. */
+const FOLD_MS = 300;
 /** A press that moves further than this was a swipe, not a click. */
 const CLICK_SLOP = 4;
 
@@ -99,10 +102,63 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
   useEffect(() => {
     const byKey = new Map<string, string>();
     /** Every toast up, oldest first. */
-    const held: string[] = [];
+    const held: Held[] = [];
+    const release = (id: string) => {
+      const at = held.findIndex((entry) => entry.id === id);
+      if (at >= 0) held.splice(at, 1);
+    };
+    // Room is made from news that asks nothing of the user; approvals, questions and errors stay up.
+    const makeRoomFor = (id: string) => {
+      for (const closed of makeRoom(held, HELD, id)) toast.dismiss(closed);
+    };
     let serial = 0;
-    return attachToasts({
+    /** Times of the toasts drawn lately, by source: past a few, the news folds into one count. */
+    const drawn = new Map<string, number[]>();
+    let folded: { id: string; count: number; source: ToastNews["source"] } | null = null;
+    let foldTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // The count is redrawn at most every few hundred ms, however fast the news comes.
+    const drawFold = () => {
+      foldTimer = null;
+      if (!folded) return;
+      const { id, count, source } = folded;
+      const title = foldedTitle(count);
+      if (!held.some((entry) => entry.id === id)) held.push({ id, source });
+      makeRoomFor(id);
+      toast(title, {
+        id,
+        testId: id,
+        className: "toast-title-only",
+        icon: <Face news={{ title, body: "", source, target: null }} session={undefined} />,
+        duration: TOAST_MS[source],
+        onDismiss: () => leaveFold(id),
+        onAutoClose: () => leaveFold(id),
+      });
+    };
+    const leaveFold = (id: string) => {
+      forget(undefined, id);
+      if (folded?.id === id) folded = null;
+    };
+
+    const detach = attachToasts({
       show: (news) => {
+        if (folds(news)) {
+          const recent = drawn.get(news.source) ?? [];
+          drawn.set(news.source, recent);
+          if (!reserveToast(recent, Date.now())) {
+            // The count stands for it now: the toast this session had before is out of date.
+            const old = byKey.get(news.key ?? news.target?.sessionId ?? "");
+            if (old) {
+              byKey.delete(news.key ?? news.target?.sessionId ?? "");
+              release(old);
+              toast.dismiss(old);
+            }
+            folded ??= { id: `toast-${++serial}`, count: 0, source: news.source };
+            folded.count += 1;
+            foldTimer ??= setTimeout(drawFold, FOLD_MS);
+            return;
+          }
+        }
         const id = `toast-${++serial}`;
         const sessionId = news.target?.sessionId;
         const key = news.key ?? sessionId;
@@ -111,16 +167,12 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
           const last = byKey.get(key);
           if (last) {
             toast.dismiss(last);
-            const at = held.indexOf(last);
-            if (at >= 0) held.splice(at, 1);
+            release(last);
           }
           byKey.set(key, id);
         }
-        held.push(id);
-        while (held.length > HELD) {
-          const oldest = held.shift();
-          if (oldest) toast.dismiss(oldest);
-        }
+        held.push({ id, source: news.source });
+        makeRoomFor(id);
         targets.current.set(id, news.target);
         const session = latest.current.sessions.find((candidate) => candidate.id === sessionId);
         // Who it is about, and a line of what they said.
@@ -139,16 +191,19 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
           if (!match(key)) continue;
           byKey.delete(key);
           toast.dismiss(id);
-          const at = held.indexOf(id);
-          if (at >= 0) held.splice(at, 1);
+          release(id);
         }
       },
     });
 
+    return () => {
+      if (foldTimer) clearTimeout(foldTimer);
+      detach();
+    };
+
     function forget(key: string | undefined, id: string) {
       targets.current.delete(id);
-      const at = held.indexOf(id);
-      if (at >= 0) held.splice(at, 1);
+      release(id);
       if (key && byKey.get(key) === id) byKey.delete(key);
     }
   }, []);
