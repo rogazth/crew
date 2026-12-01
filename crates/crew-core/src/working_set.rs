@@ -954,8 +954,8 @@ mod tests {
         );
         assert_eq!(with_turn(None, &turn(7, 9, Some("")), ""), "<turn blocks=\"7-9\" date=\"Monday, 30 November 2026\"/>");
         assert_eq!(
-            with_turn(None, &Turn { first: 2, last: 2, date: "", branch: Some("a\"b") }, "<rules_update>\nx\n</rules_update>"),
-            "<turn block=\"2\" branch=\"a&quot;b\"/>\n\n<rules_update>\nx\n</rules_update>",
+            with_turn(None, &Turn { first: 2, last: 2, date: "", branch: Some("a\"b") }, "<memory_update>\nx\n</memory_update>"),
+            "<turn block=\"2\" branch=\"a&quot;b\"/>\n\n<memory_update>\nx\n</memory_update>",
             "the notes go under the marker, a branch is escaped"
         );
     }

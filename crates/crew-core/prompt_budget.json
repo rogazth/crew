@@ -1,14 +1,14 @@
 {
   "bot_grok": {
-    "maxBytes": 5010,
+    "maxBytes": 5035,
     "crewMentions": 1
   },
   "bot_mcp": {
-    "maxBytes": 5374,
+    "maxBytes": 5389,
     "crewMentions": 1
   },
   "bot_opencode": {
-    "maxBytes": 4908,
+    "maxBytes": 4935,
     "crewMentions": 1
   },
   "mcp_instructions_bot": {

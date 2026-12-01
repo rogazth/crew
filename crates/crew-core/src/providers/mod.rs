@@ -523,6 +523,13 @@ pub fn crew_label(name: &str, input: &Map<String, Value>) -> Option<String> {
         }
         "create_bot" => about("Create bot", short("name")),
         "update_description" => "Update description".into(),
+        "memory" => match (field("action").as_deref(), quoted("content"), short("id")) {
+            (Some("add"), content, _) => about("Add to memory", content),
+            (Some("edit"), _, id) => about("Edit memory", id),
+            (Some("remove"), _, id) => about("Remove from memory", id),
+            _ => "Memory".into(),
+        },
+        // What `memory` was called, in a transcript saved then.
         "rules" => match (field("action").as_deref(), quoted("content"), short("id")) {
             (Some("add"), content, _) => about("Add rule", content),
             (Some("edit"), _, id) => about("Edit rule", id),
@@ -849,6 +856,12 @@ mod tests {
                 "Add rule “Never push to master”",
             ),
             ("rules", serde_json::json!({ "action": "remove", "id": "r3" }), "Remove rule r3"),
+            (
+                "memory",
+                serde_json::json!({ "action": "add", "origin": "user", "content": "Never push to master" }),
+                "Add to memory “Never push to master”",
+            ),
+            ("memory", serde_json::json!({ "action": "remove", "id": "m3" }), "Remove from memory m3"),
             ("save_routine", serde_json::json!({ "name": "Morning digest" }), "Save routine Morning digest"),
             ("delete_routine", serde_json::json!({ "routine_id": "r_8f2c" }), "Delete routine r_8f2c"),
             ("boil_kettle", serde_json::json!({}), "Boil kettle"),

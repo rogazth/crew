@@ -1230,7 +1230,7 @@ impl TurnHost {
         if driven(session) == Some(Driven::Bot) {
             let rules = crate::rules::list(&self.store, crate::rules::Owner::Bot(&session.id)).unwrap_or_default();
             let named = |ids: &[i64]| rules.iter().filter(|rule| ids.contains(&rule.id)).cloned().collect::<Vec<_>>();
-            notes.extend(crate::prompts::rules_update(&named(&changes.added), &named(&changes.edited), &changes.removed));
+            notes.extend(crate::prompts::memory_update(&named(&changes.added), &named(&changes.edited), &changes.removed));
         }
         crate::prompt_state::set_seen(&self.store, &session.id, &now);
         notes.join("\n\n")
@@ -5749,7 +5749,7 @@ mod mailbox_tests {
         assert!(system.starts_with("<bot>\nYou are Coder,"), "the persona is on every turn: {system}");
         let prompt = second["prompt"].as_str().unwrap();
         assert!(system.contains("`crew_read_session`") && !prompt.contains("You are Coder,"), "{prompt}");
-        assert!(system.contains("<rules>\n"), "the rules are on every turn: {system}");
+        assert!(system.contains("<memory>\n"), "the memory is on every turn: {system}");
         assert!(prompt.contains("· user] el parser se cae con tabs"), "{prompt}");
         assert!(prompt.contains("· you] report: el parser se cae con tabs"), "the reply is in the tail too: {prompt}");
         assert!(!prompt.contains("New session"), "the note is the chat's, not the tail's: {prompt}");
@@ -6034,7 +6034,7 @@ mod mailbox_tests {
         assert!(folder.is_dir(), "{}", folder.display());
         assert!(folder.ends_with("workspaces/w/bots/keeper"), "{}", folder.display());
         let system = launch["system"].as_str().unwrap();
-        assert!(system.contains(&format!("\nYour folder, for anything you want to keep: {}\n", folder.display())), "{system}");
+        assert!(system.contains(&format!("\nYour folder, for files you want to keep: {}\n", folder.display())), "{system}");
         assert_eq!(launch["env"][crate::bot_folder::ENV], json!(folder.to_string_lossy()), "{launch}");
     }
 
@@ -6512,7 +6512,7 @@ mod mailbox_tests {
         }
         // They were there before the conversation began: the first turn after is told them.
         let told = notes(&world, &bot);
-        assert!(told.contains("Added [m1] Keep it short.") && told.contains("Added [m3] Never push."), "{told}");
+        assert!(told.contains("Added m1 (user) Keep it short.") && told.contains("Added m3 (user) Never push."), "{told}");
         assert_eq!(notes(&world, &bot), "", "told once");
 
         let owner = crate::rules::Owner::Bot(&bot.id);
@@ -6523,10 +6523,10 @@ mod mailbox_tests {
         ];
         crate::rules::apply(store, owner, changes).expect("apply").expect("done");
         let told = notes(&world, &bot);
-        assert!(told.starts_with("<rules_update>\n") && told.ends_with("\n</rules_update>"), "{told}");
-        assert!(told.contains("Added [m4] Spike is yours."), "{told}");
-        assert!(told.contains("Edited [m2] Run the tests before every push."), "{told}");
-        assert!(told.contains("Removed [m3]."), "{told}");
+        assert!(told.starts_with("<memory_update>\n") && told.ends_with("\n</memory_update>"), "{told}");
+        assert!(told.contains("Added m4 (user) Spike is yours."), "{told}");
+        assert!(told.contains("Edited m2 (user) Run the tests before every push."), "{told}");
+        assert!(told.contains("Removed m3."), "{told}");
         assert!(!told.contains("Keep it short."), "what did not change is not said again: {told}");
         assert!(!told.contains("_update>\n\n<"), "one note: {told}");
         assert_eq!(notes(&world, &bot), "");
@@ -6536,7 +6536,7 @@ mod mailbox_tests {
             .expect("apply")
             .expect("done");
         let told = notes(&world, &bot);
-        assert_eq!(told, "<rules_update>\nYour rules changed since your instructions were written:\nEdited [m1] Keep it very short.\n</rules_update>");
+        assert_eq!(told, "<memory_update>\nYour memory changed since your instructions were written:\nEdited m1 (user) Keep it very short.\n</memory_update>");
     }
 
     #[test]
@@ -6557,7 +6557,7 @@ mod mailbox_tests {
             assert!(told.starts_with("<workspace_update>\n"), "{}: {told}", session.kind);
             assert!(told.contains("This replaces the `<workspace>` in your instructions:"), "{told}");
             assert!(told.contains("The client's shop.") && told.contains("[w1] Reply in plain language."), "whole: {told}");
-            assert!(!told.contains("rules_update") && !told.contains("description_update"), "{told}");
+            assert!(!told.contains("memory_update") && !told.contains("description_update"), "{told}");
             assert_eq!(notes(&world, session), "", "told once: {}", session.kind);
         }
         // Emptied, it says so.
@@ -6644,7 +6644,7 @@ mod mailbox_tests {
         let session = crate::session::get(world.host.test_store(), bot.id.clone()).unwrap().unwrap();
         assert_eq!(world.host.instruction_notes(&session, &cwd, false, false), "");
         let told = world.host.system_prompt(&session, Harness::Mcp, false, &cwd).expect("a prompt");
-        assert!(told.contains("[m1] Never push."), "{told}");
+        assert!(told.contains("m1 (user) Never push."), "{told}");
         assert_eq!(notes(&world, &bot), "", "it was written with the rule in it");
     }
 
@@ -6672,7 +6672,7 @@ mod mailbox_tests {
         crate::session::clear_provider_session(store, &bot.id).unwrap();
         let session = crate::session::get(store, bot.id.clone()).unwrap().unwrap();
         let fresh = world.host.system_prompt(&session, Harness::Mcp, false, &cwd).expect("a prompt");
-        assert!(fresh.contains("[m1] Never push.") && fresh.contains("The client's shop."), "{fresh}");
+        assert!(fresh.contains("m1 (user) Never push.") && fresh.contains("The client's shop."), "{fresh}");
         assert!(crate::prompt_state::get(store, &bot.id).expect("row").conversation.is_none());
     }
 
@@ -6820,6 +6820,51 @@ mod mailbox_tests {
         assert!(status.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&status.stderr));
     }
 
+    /// What the user adds to a bot's memory in the window arrives as a note with only that entry,
+    /// without cutting the episode; making a learned entry theirs arrives as an edit (who wrote
+    /// it is part of what the bot was told), and what the bot learned itself is not told back.
+    #[test]
+    fn a_memory_change_arrives_as_a_diff_without_cutting() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let coder = bot(&world, &ws, "Coder");
+        let owner = crate::rules::Owner::Bot(&coder.id);
+        add_rule(&world, &coder, "Never push to master.");
+        turn(&world, &coder, "one");
+        // The user adds one in the dialog; the bot learns another with its own tool, which it knows.
+        add_rule(&world, &coder, "Spike is yours: create or delete it without asking.");
+        let learned = crate::memory::write(
+            store,
+            world.host.transcripts(),
+            &coder.id,
+            crate::rules::Change::Add { body: "The staging deploy needs the VPN.".into(), origin: crate::rules::Origin::Learned },
+        )
+        .expect("learned");
+        assert_eq!(learned.answer, "added m3");
+        turn(&world, &coder, "two");
+        let all = launches(&world);
+        assert_eq!(all[0]["session"], all[1]["session"], "the same session: nothing cut it");
+        assert_eq!(all[0]["system"], all[1]["system"], "the prompt it began with");
+        let prompt = all[1]["prompt"].as_str().unwrap();
+        assert!(
+            prompt.contains(
+                "<memory_update>\nYour memory changed since your instructions were written:\n\
+                 Added m2 (user) Spike is yours: create or delete it without asking.\n</memory_update>"
+            ),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("Never push to master") && !prompt.contains("staging deploy"), "{prompt}");
+
+        // Keeping the learned one as the user's changes only who wrote it: told as an edit.
+        crate::rules::apply(store, owner, vec![crate::rules::Change::Own(3)]).unwrap().unwrap();
+        turn(&world, &coder, "three");
+        let prompt = launches(&world)[2]["prompt"].as_str().unwrap().to_string();
+        assert!(prompt.contains("Edited m3 (user) The staging deploy needs the VPN."), "{prompt}");
+        let episode = crate::bot_episode::get(store, &coder.id).unwrap().expect("an episode");
+        assert_eq!(episode.turns, 3);
+    }
+
     #[test]
     fn a_new_rule_does_not_cut_and_arrives_as_a_note() {
         let world = world();
@@ -6836,9 +6881,9 @@ mod mailbox_tests {
         assert_eq!(all[1]["resumed"], json!(true));
         let prompt = all[1]["prompt"].as_str().unwrap();
         assert!(prompt.starts_with("<turn block=\"3\" date=\""), "{prompt}");
-        assert!(prompt.contains("\"/>\n\n<rules_update>\n"), "{prompt}");
-        assert!(prompt.contains("Added [m1] Spike is yours: create or delete it without asking."), "{prompt}");
-        assert!(prompt.ends_with("</rules_update>\n\ntwo"), "{prompt}");
+        assert!(prompt.contains("\"/>\n\n<memory_update>\n"), "{prompt}");
+        assert!(prompt.contains("Added m1 (user) Spike is yours: create or delete it without asking."), "{prompt}");
+        assert!(prompt.ends_with("</memory_update>\n\ntwo"), "{prompt}");
         assert!(!all[2]["prompt"].as_str().unwrap().contains("_update"), "told once: {}", all[2]["prompt"]);
         let episode = crate::bot_episode::get(world.host.test_store(), &coder.id).unwrap().expect("an episode");
         assert_eq!(episode.turns, 3);
@@ -6891,7 +6936,7 @@ mod mailbox_tests {
         turn(&world, &coder, "two");
         let all = launches(&world);
         assert_ne!(all[0]["session"], all[1]["session"], "a new session");
-        assert!(all[1]["system"].as_str().unwrap().contains("[m1] Never push."), "{}", all[1]["system"]);
+        assert!(all[1]["system"].as_str().unwrap().contains("m1 (user) Never push."), "{}", all[1]["system"]);
         assert!(!all[1]["prompt"].as_str().unwrap().contains("_update"), "{}", all[1]["prompt"]);
         assert!(blocks(&world, &coder.id).iter().any(|block| block.text == "Started fresh because the model changed."));
     }

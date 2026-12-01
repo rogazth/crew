@@ -99,11 +99,13 @@ pub enum Asked {
 
 /// What the tool that asked answers while it waits: the only thing the agent
 /// sees in the turn that asked.
-pub fn pending_answer() -> serde_json::Value {
-    serde_json::json!({
-        "pending": true,
-        "note": "Not applied yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose."
-    })
+pub fn pending_answer(kind: ConfirmKind) -> serde_json::Value {
+    let note = match kind {
+        ConfirmKind::Description => "Not applied yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose.",
+        // What a bot says next is "done, saved" unless it is told plainly that it is not.
+        ConfirmKind::Memory => "Not saved yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose.",
+    };
+    serde_json::json!({ "pending": true, "note": note })
 }
 
 fn state_str(state: ConfirmState) -> &'static str {
@@ -404,8 +406,9 @@ fn decide(
         return Ok(get(store, id)?.map(|row| row.state).unwrap_or(state));
     }
     resolve_card(transcripts, &row, state);
-    // Work 7 hooks here: what was applied is already in the agent's instructions
-    // now, so the next turn must not tell it again as a change (`prompt_state::absorb_*`).
+    // What was applied is not told again as a change: `set_description` and `memory::apply`
+    // move what the agent has seen (`prompt_state::absorb_*`), and it hears the outcome as a
+    // `<confirmation>` instead.
     store.session_changed(&row.session_id);
     Ok(state)
 }
