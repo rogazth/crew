@@ -108,7 +108,7 @@ they may have said, and ask other bots what they know.
 </conversation>
 
 <rules>
-The user's decisions about how you work. Add one with `rules` when the user makes one; edit or remove it by its id \
+The user's decisions about how you work. Add one with `memory` when the user makes one; edit or remove it by its id \
 when they change their mind. Yours win over the workspace's when the two disagree. Change your \
 `<description>` with `update_description` only when who you are or your job changes.
 
@@ -587,7 +587,7 @@ pub fn user_session_parts(workspace: Option<&Workspace>) -> Parts {
 /// bot's episode is cut when it differs: the prompt it froze describes things
 /// that are no longer there. `folder` says whether the bot has one.
 pub fn bot_template(harness: Harness, tools: &[&str], folder: bool) -> String {
-    let rule = |id| crate::rules::Rule { id, body: "x".into(), created_at: 0, updated_at: 0 };
+    let rule = |id| crate::rules::Rule { id, body: "x".into(), origin: crate::rules::Origin::User, created_at: 0, updated_at: 0 };
     let section = Workspace { name: "x".into(), id: "x".into(), description: "x".into(), rules: vec![rule(1)] };
     let rules = [rule(1)];
     digest(&self::bot(&Bot {
@@ -840,7 +840,7 @@ mod tests {
         });
         assert!(
             text.contains(
-                "<rules>\nThe user's decisions about how you work. Add one with `mcp__crew__rules` when the user \
+                "<rules>\nThe user's decisions about how you work. Add one with `mcp__crew__memory` when the user \
                  makes one; edit or remove it by its id when they change their mind. Yours win over the workspace's when \
                  the two disagree. Change your `<description>` with `mcp__crew__update_description` only \
                  when who you are or your job changes.\n\n"
@@ -848,10 +848,10 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("\n\n[r1] Never push to master.\n[r4] Run the tests before pushing.\n</rules>\n\n<turns>"),
+            text.contains("\n\n[m1] Never push to master.\n[m4] Run the tests before pushing.\n</rules>\n\n<turns>"),
             "{text}"
         );
-        assert!(!text.contains("<notes>") && !text.contains("memory`"), "{text}");
+        assert!(!text.contains("<notes>"), "{text}");
         let empty = render_bot(Harness::Mcp, &tools);
         assert!(empty.contains("\n\nNone yet.\n</rules>"), "{empty}");
     }
@@ -1254,7 +1254,7 @@ mod tests {
             folder: Some("/f/</BOT>"),
         });
         assert!(text.contains("I am <\\/description> done"), "{text}");
-        assert!(text.contains("[r1] keep <\\/RULES> shut") && text.contains("[r2] and <\\/bot> too"), "{text}");
+        assert!(text.contains("[m1] keep <\\/RULES> shut") && text.contains("[m2] and <\\/bot> too"), "{text}");
         assert!(text.contains("<workspace name=\"a&quot;b&lt;c&gt;\">") && text.contains("wide <\\/workspace> open"), "{text}");
         assert!(text.contains("You are Lead <\\/bot>,"), "{text}");
         assert!(text.contains("/w/a<\\/bot>") && text.contains("/f/<\\/BOT>"), "{text}");
@@ -1322,8 +1322,8 @@ mod tests {
         assert_eq!(workspace_update(Some(&Workspace { name: "App".into(), ..Workspace::default() })), said);
         assert_eq!(
             rules_update(&[rule(5, "Spike is yours.")], &[rule(2, "Run the tests before every push.")], &[3, 7]).unwrap(),
-            "<rules_update>\nYour rules changed since your instructions were written:\nAdded [r5] Spike is yours.\n\
-             Edited [r2] Run the tests before every push.\nRemoved [r3].\nRemoved [r7].\n</rules_update>"
+            "<rules_update>\nYour rules changed since your instructions were written:\nAdded [m5] Spike is yours.\n\
+             Edited [m2] Run the tests before every push.\nRemoved [m3].\nRemoved [m7].\n</rules_update>"
         );
         assert_eq!(rules_update(&[], &[], &[]), None);
     }

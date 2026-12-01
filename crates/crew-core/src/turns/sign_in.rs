@@ -159,17 +159,17 @@ impl TurnHost {
 
     /// Starts what a login interrupted. The user's messages are already on
     /// screen, so the turn's own copy of them is hidden.
-    fn pick_up(&self, session_id: &str, pending: Pending) -> Result<(), String> {
+    pub(super) fn pick_up(&self, session_id: &str, pending: Pending) -> Result<(), String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or("No such session")?;
         // Signing in is the user saying go on: what a failure held waits no more.
         self.user_wrote(session_id);
-        let (text, files) = match pending {
+        let (text, files, again) = match pending {
             Pending::Letters => {
                 self.wake(session_id);
                 return Ok(());
             }
-            Pending::Again { text, files } => (text, files),
-            Pending::CarryOn => (CARRY_ON.to_string(), Vec::new()),
+            Pending::Again { text, files } => (text, files, true),
+            Pending::CarryOn => (CARRY_ON.to_string(), Vec::new(), false),
         };
         let cwd = session::cwd(&self.store, &session).unwrap_or_default();
         self.begin(
@@ -189,6 +189,9 @@ impl TurnHost {
                 skills: None,
             },
             Vec::new(),
+            // The user's own message, sent again after they signed in, is still
+            // theirs; "carry on" is Crew's.
+            again,
         )?;
         // A hidden turn reads as nobody's, and a subagent would report it to
         // its parent; this one is the user's, as the turn it repeats was.

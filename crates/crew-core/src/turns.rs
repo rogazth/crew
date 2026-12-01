@@ -847,6 +847,12 @@ pub struct TurnHost {
     /// a check on it alone let a message that arrived in between start a
     /// second turn on the same session.
     running: Arc<Mutex<HashSet<String>>>,
+    /// Sessions whose running turn the user wrote in: they started it by
+    /// typing, a card of theirs began it, or they steered into it since. What
+    /// a bot may only do for the user (save an entry as theirs, change or
+    /// remove one) asks this, and the turn's end clears it. It is marked at
+    /// the user's own doors, never inferred from the shape of a `TurnStart`.
+    user_turns: Arc<Mutex<HashSet<String>>>,
     /// What each session has running in the background, kept for the life of
     /// the session rather than of a turn or a process.
     background: crate::background::BackgroundHost,
@@ -933,6 +939,7 @@ impl TurnHost {
             held: Arc::new(Mutex::new(HashSet::new())),
             batch_window: Arc::new(Mutex::new((BATCH_WAIT, BATCH_MAX))),
             running: Arc::new(Mutex::new(HashSet::new())),
+            user_turns: Arc::new(Mutex::new(HashSet::new())),
             background,
             commands: crate::commands::CommandsHost::default(),
             mcp_status: crate::mcp_status::McpHost::default(),
@@ -1372,7 +1379,19 @@ impl TurnHost {
     }
 
     pub fn start(&self, params: TurnStart) -> Result<TurnStarted, String> {
-        self.begin(params, Vec::new())
+        self.begin(params, Vec::new(), false)
+    }
+
+    /// A turn the user's message starts: [`TurnHost::start`], marked as one the
+    /// user wrote in.
+    fn start_user_turn(&self, params: TurnStart) -> Result<TurnStarted, String> {
+        self.begin(params, Vec::new(), true)
+    }
+
+    /// Whether the user wrote in the turn this session has running: what lets
+    /// a bot save, change or remove an entry of the user's memory.
+    pub fn user_wrote_this_turn(&self, session_id: &str) -> bool {
+        self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id)
     }
 
     /// A message the user sent from the window.
@@ -1417,7 +1436,7 @@ impl TurnHost {
         };
         if !self.is_running(&session.id) && mailbox::waiting_count(&self.store, &session.id)? == 0 {
             let started = if drive == Some(Driven::Bot) {
-                self.start(params.clone()).map(|started| TurnStarted { delivery: Some("started".into()), ..started })
+                self.start_user_turn(params.clone()).map(|started| TurnStarted { delivery: Some("started".into()), ..started })
             } else {
                 self.start_with_letter(&session, params.clone())
             };
@@ -1444,7 +1463,7 @@ impl TurnHost {
             dispatch_of(&params),
         )?;
         params.letter_id = Some(letter.id.clone());
-        match self.start(params) {
+        match self.start_user_turn(params) {
             Ok(started) => {
                 self.tell_parent(session, &letter.id);
                 Ok(TurnStarted { delivery: Some("started".into()), letter_id: Some(letter.id), ..started })
@@ -1580,7 +1599,7 @@ impl TurnHost {
     /// transcript as its own message, with its own sender, and the model is
     /// handed their envelopes one after the other. They count as delivered
     /// when this turn ends.
-    fn begin(&self, mut params: TurnStart, letters: Vec<mailbox::Letter>) -> Result<TurnStarted, String> {
+    fn begin(&self, mut params: TurnStart, letters: Vec<mailbox::Letter>, by_user: bool) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, params.session_id.clone())?.ok_or_else(|| "Session not found".to_string())?;
         // Every turn starts here, whoever asked: a retired provider's session takes none.
         session::refuse_retired(&session)?;
@@ -1600,6 +1619,17 @@ impl TurnHost {
             }
         }
         self.clear_stop(&params.session_id);
+        {
+            // Set or cleared here, once the turn is ours, so a mark a turn that
+            // failed to start left cannot reach the next.
+            let user = by_user || letters.iter().any(|letter| typed_by_user(&letter.from));
+            let mut marked = self.user_turns.lock().unwrap_or_else(|e| e.into_inner());
+            if user {
+                marked.insert(params.session_id.clone());
+            } else {
+                marked.remove(&params.session_id);
+            }
+        }
         if drive == Driven::Child {
             self.note_starter(&params, &letters);
         }
@@ -2931,6 +2961,7 @@ impl TurnHost {
                 self.settling.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.clone());
             }
             running.remove(&session_id);
+            self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
             self.claim_unclaimed(&mut running, &session_id)
         };
         // Taken after the turn is out of `running`, so a Send now that comes
@@ -3054,6 +3085,7 @@ impl TurnHost {
                 skills: None,
             },
             letters.clone(),
+            false,
         );
         if started.is_err() {
             // Something else took the bot between the turn ending and this
@@ -3817,6 +3849,29 @@ impl TurnHost {
     /// image and the other files as paths to read, Codex takes every one as a
     /// path in the text.
     pub(crate) fn steer_files(
+        &self,
+        session_id: &str,
+        text: &str,
+        from: crew_protocol::BotRef,
+        letter: Option<String>,
+        files: Vec<AttachedFile>,
+        rest: Vec<Extra>,
+    ) -> Result<(), String> {
+        // The user writing into a turn makes it theirs from now: marked before
+        // the write, so a tool call the message provokes finds it.
+        let by_user = typed_by_user(&from);
+        let was = by_user && self.user_wrote_this_turn(session_id);
+        if by_user {
+            self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.to_string());
+        }
+        let steered = self.steer_into(session_id, text, from, letter, files, rest);
+        if steered.is_err() && by_user && !was {
+            self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
+        }
+        steered
+    }
+
+    fn steer_into(
         &self,
         session_id: &str,
         text: &str,
@@ -5846,6 +5901,125 @@ mod mailbox_tests {
         assert!(crate::confirmations::untold(store, &probe.id).is_empty());
     }
 
+    /// A turn that does not end at once, started the way `how` says, for the
+    /// tests that look at a turn while it runs.
+    fn slow_turn(world: &World, session: &crate::session::Session, from_bot: Option<crew_protocol::BotRef>, hidden: Option<bool>, by_user: bool) {
+        let params = TurnStart {
+            session_id: session.id.clone(),
+            cwd: world.dir.to_string_lossy().into_owned(),
+            text: "SLEEP 1.5".into(),
+            files: None,
+            mentions: None,
+            hidden,
+            from_bot,
+            sent_at: None,
+            nonce: None,
+            letter_id: None,
+            mode: None,
+            command: None,
+            skills: None,
+        };
+        if by_user {
+            world.host.start_by_user(params).expect("start by user");
+        } else {
+            world.host.start(params).expect("start");
+        }
+        for _ in 0..200 {
+            if world.host.is_running(&session.id) && !launches(world).is_empty() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("the turn never started");
+    }
+
+    /// Only the user's own doors mark a turn as theirs: what they type, a card
+    /// of theirs that starts it, what they steer into it. A letter from a
+    /// bot, a routine's hidden prompt, and an internal `start` that has
+    /// the default shape of a message (no sender, not hidden) are none of them.
+    #[test]
+    fn user_wrote_this_turn_is_true_only_for_what_the_user_wrote() {
+        let world = world();
+        let ws = workspace(&world);
+
+        // Typed: theirs while it runs, and not a turn later.
+        let typed = bot(&world, &ws, "Typed");
+        slow_turn(&world, &typed, None, None, true);
+        assert!(world.host.user_wrote_this_turn(&typed.id));
+        settle(&world, &typed.id);
+        assert!(!world.host.user_wrote_this_turn(&typed.id), "the turn's end clears it");
+
+        // A card of the user's (a letter from `user`) carries it too.
+        let carded = bot(&world, &ws, "Carded");
+        mailbox::enqueue(world.host.test_store(), &carded.id, &mailbox::user(), "SLEEP 1.5").unwrap();
+        assert!(world.host.drain_mailbox(&carded.id));
+        assert!(world.host.user_wrote_this_turn(&carded.id));
+        settle(&world, &carded.id);
+
+        // Another bot's letter, a routine's prompt, an internal start with no sender: not theirs.
+        let other = bot(&world, &ws, "Other");
+        let from_bot = bot(&world, &ws, "FromBot");
+        slow_turn(&world, &from_bot, Some(crew_protocol::BotRef::bot(other.id.clone(), "Other")), None, false);
+        assert!(!world.host.user_wrote_this_turn(&from_bot.id));
+        settle(&world, &from_bot.id);
+        let routine = bot(&world, &ws, "Routine");
+        slow_turn(&world, &routine, None, Some(true), false);
+        assert!(!world.host.user_wrote_this_turn(&routine.id));
+        settle(&world, &routine.id);
+        let internal = bot(&world, &ws, "Internal");
+        slow_turn(&world, &internal, None, None, false);
+        assert!(!world.host.user_wrote_this_turn(&internal.id), "the shape of a TurnStart is not the user");
+        // And the user steering into it makes it theirs from then on. The server
+        // takes a steer once it has the turn in hand, a moment after it launched.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let steered = world
+            .host
+            .start_by_user(TurnStart {
+                session_id: internal.id.clone(),
+                cwd: world.dir.to_string_lossy().into_owned(),
+                text: "also this".into(),
+                files: None,
+                mentions: None,
+                hidden: None,
+                from_bot: None,
+                sent_at: None,
+                nonce: None,
+                letter_id: None,
+                mode: Some("steer".into()),
+                command: None,
+                skills: None,
+            })
+            .expect("steer");
+        assert_eq!(steered.delivery.as_deref(), Some("steered"), "{steered:?}");
+        assert!(world.host.user_wrote_this_turn(&internal.id));
+        settle(&world, &internal.id);
+        assert!(!world.host.user_wrote_this_turn(&internal.id));
+    }
+
+    /// Signing in again resends the message the user typed as a hidden turn: it is
+    /// still theirs. "Carry on" after a lapse is Crew's.
+    #[test]
+    fn a_turn_resent_after_signing_in_is_still_the_users() {
+        use crate::turns::sign_in::Pending;
+        let world = world();
+        let ws = workspace(&world);
+        let again = bot(&world, &ws, "Again");
+        world.host.pick_up(&again.id, Pending::Again { text: "SLEEP 1.5".into(), files: Vec::new() }).expect("pick up");
+        for _ in 0..200 {
+            if world.host.is_running(&again.id) && !launches(&world).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(world.host.user_wrote_this_turn(&again.id));
+        settle(&world, &again.id);
+
+        let carry = bot(&world, &ws, "Carry");
+        world.host.pick_up(&carry.id, Pending::CarryOn).expect("pick up");
+        assert!(!world.host.user_wrote_this_turn(&carry.id));
+        settle(&world, &carry.id);
+    }
+
     /// A bot has a folder of its own from its first turn: its prompt says
     /// where in one line, and its shell finds it in `CREW_SCRATCH_SELF`.
     #[test]
@@ -6321,7 +6495,7 @@ mod mailbox_tests {
     }
 
     fn add_rule(world: &World, bot: &crate::session::Session, body: &str) {
-        let change = crate::rules::Change::Add { body: body.into() };
+        let change = crate::rules::Change::Add { body: body.into(), origin: crate::rules::Origin::User };
         crate::rules::apply(world.host.test_store(), crate::rules::Owner::Bot(&bot.id), vec![change])
             .expect("apply")
             .expect("done");
@@ -6338,21 +6512,21 @@ mod mailbox_tests {
         }
         // They were there before the conversation began: the first turn after is told them.
         let told = notes(&world, &bot);
-        assert!(told.contains("Added [r1] Keep it short.") && told.contains("Added [r3] Never push."), "{told}");
+        assert!(told.contains("Added [m1] Keep it short.") && told.contains("Added [m3] Never push."), "{told}");
         assert_eq!(notes(&world, &bot), "", "told once");
 
         let owner = crate::rules::Owner::Bot(&bot.id);
         let changes = vec![
-            crate::rules::Change::Add { body: "Spike is yours.".into() },
+            crate::rules::Change::Add { body: "Spike is yours.".into(), origin: crate::rules::Origin::User },
             crate::rules::Change::Edit { id: 2, body: "Run the tests before every push.".into() },
             crate::rules::Change::Remove(3),
         ];
         crate::rules::apply(store, owner, changes).expect("apply").expect("done");
         let told = notes(&world, &bot);
         assert!(told.starts_with("<rules_update>\n") && told.ends_with("\n</rules_update>"), "{told}");
-        assert!(told.contains("Added [r4] Spike is yours."), "{told}");
-        assert!(told.contains("Edited [r2] Run the tests before every push."), "{told}");
-        assert!(told.contains("Removed [r3]."), "{told}");
+        assert!(told.contains("Added [m4] Spike is yours."), "{told}");
+        assert!(told.contains("Edited [m2] Run the tests before every push."), "{told}");
+        assert!(told.contains("Removed [m3]."), "{told}");
         assert!(!told.contains("Keep it short."), "what did not change is not said again: {told}");
         assert!(!told.contains("_update>\n\n<"), "one note: {told}");
         assert_eq!(notes(&world, &bot), "");
@@ -6362,7 +6536,7 @@ mod mailbox_tests {
             .expect("apply")
             .expect("done");
         let told = notes(&world, &bot);
-        assert_eq!(told, "<rules_update>\nYour rules changed since your instructions were written:\nEdited [r1] Keep it very short.\n</rules_update>");
+        assert_eq!(told, "<rules_update>\nYour rules changed since your instructions were written:\nEdited [m1] Keep it very short.\n</rules_update>");
     }
 
     #[test]
@@ -6376,7 +6550,7 @@ mod mailbox_tests {
             assert_eq!(notes(&world, session), "", "nothing changed: {}", session.kind);
         }
         crate::workspace::set_description(store, &ws, "The client's shop.").unwrap();
-        let rule = crate::rules::Change::Add { body: "Reply in plain language.".into() };
+        let rule = crate::rules::Change::Add { body: "Reply in plain language.".into(), origin: crate::rules::Origin::User };
         crate::rules::apply(store, crate::rules::Owner::Workspace(&ws), vec![rule]).unwrap().unwrap();
         for session in &sessions {
             let told = notes(&world, session);
@@ -6470,7 +6644,7 @@ mod mailbox_tests {
         let session = crate::session::get(world.host.test_store(), bot.id.clone()).unwrap().unwrap();
         assert_eq!(world.host.instruction_notes(&session, &cwd, false, false), "");
         let told = world.host.system_prompt(&session, Harness::Mcp, false, &cwd).expect("a prompt");
-        assert!(told.contains("[r1] Never push."), "{told}");
+        assert!(told.contains("[m1] Never push."), "{told}");
         assert_eq!(notes(&world, &bot), "", "it was written with the rule in it");
     }
 
@@ -6498,7 +6672,7 @@ mod mailbox_tests {
         crate::session::clear_provider_session(store, &bot.id).unwrap();
         let session = crate::session::get(store, bot.id.clone()).unwrap().unwrap();
         let fresh = world.host.system_prompt(&session, Harness::Mcp, false, &cwd).expect("a prompt");
-        assert!(fresh.contains("[r1] Never push.") && fresh.contains("The client's shop."), "{fresh}");
+        assert!(fresh.contains("[m1] Never push.") && fresh.contains("The client's shop."), "{fresh}");
         assert!(crate::prompt_state::get(store, &bot.id).expect("row").conversation.is_none());
     }
 
@@ -6663,7 +6837,7 @@ mod mailbox_tests {
         let prompt = all[1]["prompt"].as_str().unwrap();
         assert!(prompt.starts_with("<turn block=\"3\" date=\""), "{prompt}");
         assert!(prompt.contains("\"/>\n\n<rules_update>\n"), "{prompt}");
-        assert!(prompt.contains("Added [r1] Spike is yours: create or delete it without asking."), "{prompt}");
+        assert!(prompt.contains("Added [m1] Spike is yours: create or delete it without asking."), "{prompt}");
         assert!(prompt.ends_with("</rules_update>\n\ntwo"), "{prompt}");
         assert!(!all[2]["prompt"].as_str().unwrap().contains("_update"), "told once: {}", all[2]["prompt"]);
         let episode = crate::bot_episode::get(world.host.test_store(), &coder.id).unwrap().expect("an episode");
@@ -6717,7 +6891,7 @@ mod mailbox_tests {
         turn(&world, &coder, "two");
         let all = launches(&world);
         assert_ne!(all[0]["session"], all[1]["session"], "a new session");
-        assert!(all[1]["system"].as_str().unwrap().contains("[r1] Never push."), "{}", all[1]["system"]);
+        assert!(all[1]["system"].as_str().unwrap().contains("[m1] Never push."), "{}", all[1]["system"]);
         assert!(!all[1]["prompt"].as_str().unwrap().contains("_update"), "{}", all[1]["prompt"]);
         assert!(blocks(&world, &coder.id).iter().any(|block| block.text == "Started fresh because the model changed."));
     }

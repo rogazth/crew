@@ -434,6 +434,10 @@ pub struct Host<'a> {
     /// A routine just written is one the daemon has to wake for.
     pub on_routines: &'a dyn Fn(),
     pub toolbox: &'a Toolbox,
+    /// Whether the user wrote in the turn this session is running: what lets a
+    /// bot save, change or remove an entry of the user's memory. A host with no
+    /// turns to ask answers `false`.
+    pub user_turn: &'a dyn Fn(&str) -> bool,
 }
 
 /// The provider names, from the one place they are listed. The enum used to be
@@ -541,7 +545,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string" },
-                    "description": { "type": "string", "description": "Who it is, its job and where it works, written as instructions to it." },
+                    "description": { "type": "string", "description": "Who it is and what it does, in a few lines." },
                     "provider": { "type": "string", "enum": provider_names(), "description": "Defaults to yours." },
                     "model": model_property(),
                     "effort": effort_property()
@@ -553,11 +557,11 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "update_description",
-            description: "Rewrite your own description: who you are, your job and where you work, handed to you at the top of every turn. Not for the user's rules (those go in `rules`) and not for facts, findings or progress. It replaces the whole thing, so include what you want to keep. Without full autonomy the user confirms it first. Your name, model and autonomy belong to the user.",
+            description: "Rewrite your description: who you are and what you do, in a few lines (at most 600 characters). Orders, preferences and facts go to `memory`. It replaces the whole text. Without full access, a change waits for the user's confirmation in the chat, except the first.",
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "text": { "type": "string", "description": "The new description, written as instructions to you. At most 2,000 characters." }
+                    "text": { "type": "string", "description": "The new description. At most 600 characters." }
                 },
                 "required": ["text"]
             }),
@@ -565,19 +569,20 @@ pub(crate) fn catalog() -> Vec<Tool> {
             cli: vec![cli("bots", "set-description").rest(&["text"]).eg("crew bots set-description \"You review diffs on main.\"")],
         },
         Tool {
-            name: "rules",
-            description: "Your rules: the decisions the user gave you about how to work, shown to you at the top of every turn with their ids, one short rule per entry (\"Never push to master\", \"Run the tests before pushing\"). add one when the user decides how you should work; edit or remove one by its id when the user changes their mind. Nothing else goes here. They hold as many characters as the usage beside them says: a write over that is refused, so merge, shorten or remove rules first.",
+            name: "memory",
+            description: "Your memory: what you keep between conversations, shown in <memory> with each entry's id and origin. user: what the user told you to remember or decided about how you work; save it in the turn they say it, and it may wait for their confirmation. learned: what you noticed yourself, a preference or how this project does something. Edit or remove a user entry only when the user asks in this turn. Not for progress, pending work, ids or anything that expires in days. Learned entries hold 200 entries or 8,000 characters.",
             schema: json!({
                 "type": "object",
                 "properties": {
                     "action": { "type": "string", "enum": ["add", "edit", "remove"] },
-                    "content": { "type": "string", "description": "add, edit: the rule." },
-                    "id": { "type": ["string", "integer"], "description": "edit, remove: the rule's id, e.g. \"r3\"." }
+                    "content": { "type": "string", "description": "add, edit: the entry." },
+                    "id": { "type": ["string", "integer"], "description": "edit, remove: the entry's id, e.g. \"m3\"." },
+                    "origin": { "type": "string", "enum": ["user", "learned"], "description": "add: required." }
                 },
                 "required": ["action"]
             }),
             audience: Audience::BOTS,
-            cli: vec![cli("bots", "rules").rest(&["action", "content"]).eg("crew bots rules add Never push to master\n  crew bots rules edit --id r3 Run the tests before pushing\n  crew bots rules remove --id r3")],
+            cli: vec![cli("bots", "memory").alias(&["rules"]).rest(&["action", "content"]).eg("crew bots memory add --origin user Never push to master\n  crew bots memory edit --id m3 Run the tests before pushing\n  crew bots memory remove --id m3")],
         },
         Tool {
             name: "list_routines",
@@ -665,7 +670,7 @@ pub fn on_demand(name: &str) -> bool {
         "read_session",
         "stop_session",
         "update_description",
-        "rules",
+        "memory",
     ];
     !LOADED.contains(&name)
 }
@@ -919,7 +924,7 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
     match name {
         "create_bot" => create_bot(store, host.transcripts, host.on_created, caller, args),
         "update_description" => update_description(store, host.transcripts, caller, bot(caller, name)?, args),
-        "rules" => rules(store, host.transcripts, bot(caller, name)?, args),
+        "memory" => memory(host, caller, bot(caller, name)?, args),
         "list_routines" => list_routines(store, caller, args),
         "save_routine" => save_routine(store, host.transcripts, host.on_routines, caller, args),
         "delete_routine" => delete_routine(store, host.transcripts, host.on_routines, caller, args),
@@ -935,6 +940,10 @@ fn bot<'a>(caller: &'a Caller, tool: &str) -> Result<&'a Session, String> {
     }
 }
 
+/// The longest description a bot may write for itself. One that is already
+/// longer is left as it is; only a new one is refused.
+pub const DESCRIPTION_MAX_CHARS: usize = 600;
+
 /// The standing instructions a bot is handed every turn, rewritten by the
 /// bot itself. Whole, not patched: a description assembled from edits nobody
 /// read end to end is one nobody can predict the next turn from.
@@ -947,6 +956,12 @@ fn update_description(
 ) -> Result<Value, String> {
     use crate::confirmations::{self, Asked, Proposal};
     let body = text(args.get("text")).ok_or_else(|| "text is required".to_string())?;
+    let length = body.chars().count();
+    if length > DESCRIPTION_MAX_CHARS {
+        return Err(format!(
+            "That description is {length} characters; the most is {DESCRIPTION_MAX_CHARS}. Who you are and what you do, in a few lines: orders and facts go to `memory`."
+        ));
+    }
     // The first description, the one a bot writes in its first conversation, has nothing to
     // protect: it is made at once. A later one waits for the user unless the bot has full access.
     if session.description.trim().is_empty() {
@@ -962,11 +977,18 @@ fn update_description(
     }))
 }
 
-/// `rules`: a bot's rules, written one at a time by id. The answer is one
-/// line: tool results end up in the trail, and the rules themselves are at
-/// the top of every turn already.
-fn rules(store: &Store, transcripts: &TranscriptHub, caller: &Session, args: &Value) -> Result<Value, String> {
-    use crate::rules::{self, label, Change, Done};
+/// `memory`: a bot's memory, written one entry at a time by id. The answer is
+/// one line: tool results end up in the trail, and the entries themselves are
+/// shown to the bot with every turn already.
+///
+/// An entry of the user's is the user's word, so a bot touches one only in a
+/// turn the user wrote in (code, not a line in the prompt), and without full
+/// autonomy even then it waits for the card. What the bot learned is its own:
+/// no card, but it is told to the chat.
+fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> Result<Value, String> {
+    use crate::confirmations::{self, Asked, Proposal};
+    use crate::rules::{self, Change, Origin};
+    let (store, transcripts) = (host.store, host.transcripts);
     let content = args.get("content").and_then(Value::as_str).unwrap_or("").to_string();
     let id = || {
         match args.get("id") {
@@ -974,38 +996,74 @@ fn rules(store: &Store, transcripts: &TranscriptHub, caller: &Session, args: &Va
             Some(Value::String(text)) => rules::parse_label(text),
             _ => None,
         }
-        .ok_or_else(|| "id is required: the rule's id, e.g. \"r3\".".to_string())
+        .ok_or_else(|| "id is required: the entry's id, e.g. \"m3\".".to_string())
     };
-    let change = match text(args.get("action")).as_deref() {
-        Some("add") => Change::Add { body: content, origin: rules::Origin::User },
-        Some("edit") => Change::Edit { id: id()?, body: content },
-        Some("remove") => Change::Remove(id()?),
-        Some(other) => return Err(format!("Unknown action \"{other}\". One of: add, edit, remove")),
-        None => return Err("action is required: add, edit or remove.".into()),
+    let user_wrote = (host.user_turn)(&session.id);
+    let waits = |asked: Asked| match asked {
+        Asked::Pending(_) => confirmations::pending_answer(),
+        Asked::Applied(answer) => Value::String(answer),
     };
-    let done = rules::apply(store, rules::Owner::Bot(&caller.id), vec![change])?.map_err(|refused| refused.say())?;
-    // The chat says what changed, as it does for the description.
-    let said = match done.first() {
-        Some(Done::Added(rule)) => {
-            crate::prompt_state::absorb_rule(store, &caller.id, rule.id, Some(crate::prompts::rule_digest(rule)));
-            transcripts.append_system(&caller.id, &format!("Rule added: \"{}\"", rule.body), NoteKind::Note);
-            format!("added {}", label(rule.id))
+    let write = |change: Change| crate::memory::write(store, transcripts, &session.id, change).map(|done| Value::String(done.answer));
+    let say = |content: &str| {
+        if rules::tidy(content).is_empty() {
+            Err("content is required: the entry.".to_string())
+        } else {
+            Ok(content.to_string())
         }
-        Some(Done::Repeated(rule) | Done::Owned(rule)) => format!("already {}", label(rule.id)),
-        Some(Done::Edited(rule)) => {
-            crate::prompt_state::absorb_rule(store, &caller.id, rule.id, Some(crate::prompts::rule_digest(rule)));
-            transcripts.append_system(&caller.id, &format!("Rule edited: \"{}\"", rule.body), NoteKind::Note);
-            format!("edited {}", label(rule.id))
-        }
-        Some(Done::Removed(rule)) => {
-            crate::prompt_state::absorb_rule(store, &caller.id, rule.id, None);
-            transcripts.append_system(&caller.id, &format!("Rule removed: \"{}\"", rule.body), NoteKind::Note);
-            format!("removed {}", label(rule.id))
-        }
-        None => String::new(),
     };
-    Ok(Value::String(said))
+    match text(args.get("action")).as_deref() {
+        Some("add") => {
+            let body = say(&content)?;
+            match text(args.get("origin")).as_deref() {
+                Some("user") => {
+                    if !user_wrote {
+                        return Err(NOT_THEIRS.into());
+                    }
+                    let same = rules::tidy(&body);
+                    if let Some(there) =
+                        rules::list(store, rules::Owner::Bot(&session.id))?.into_iter().find(|rule| rule.body == same && !rule.origin.learned())
+                    {
+                        return Ok(Value::String(format!("already {}", rules::label(there.id))));
+                    }
+                    Ok(waits(confirmations::ask(store, transcripts, caller, Proposal::MemoryAdd { body })?))
+                }
+                Some("learned") => write(Change::Add { body, origin: Origin::Learned }),
+                Some(other) => Err(format!("Unknown origin \"{other}\". One of: user, learned")),
+                None => Err("origin is required: user if the user told you or decided it, learned if you noticed it yourself.".into()),
+            }
+        }
+        Some(action @ ("edit" | "remove")) => {
+            let id = id()?;
+            let body = if action == "edit" { Some(say(&content)?) } else { None };
+            let all = rules::list(store, rules::Owner::Bot(&session.id))?;
+            let Some(entry) = all.iter().find(|rule| rule.id == id) else {
+                return Err(rules::Refused::Unknown { id, ids: all.iter().map(|rule| rule.id).collect() }.say());
+            };
+            if entry.origin.learned() {
+                return write(match body {
+                    Some(body) => Change::Edit { id, body },
+                    None => Change::Remove(id),
+                });
+            }
+            if !user_wrote {
+                return Err(format!(
+                    "{} is the user's. Only they can change or remove it, and they have not written in this turn. Ask them, or add a learned entry beside it.",
+                    rules::label(id)
+                ));
+            }
+            let proposal = match body {
+                Some(body) => Proposal::MemoryEdit { id, body },
+                None => Proposal::MemoryRemove { id },
+            };
+            Ok(waits(confirmations::ask(store, transcripts, caller, proposal)?))
+        }
+        Some(other) => Err(format!("Unknown action \"{other}\". One of: add, edit, remove")),
+        None => Err("action is required: add, edit or remove.".into()),
+    }
 }
+
+/// What a bot is told when it saves as the user's what the user did not say in this turn.
+const NOT_THEIRS: &str = "Only what the user told you in this turn is theirs. Save it as learned, or ask them.";
 
 fn create_bot(
     store: &Store,
@@ -1356,9 +1414,28 @@ mod tests {
     }
 
     fn call_as(store: &Store, transcripts: &TranscriptHub, caller: &Caller, name: &str, args: Value) -> Result<Value, String> {
+        call_in_turn(store, transcripts, caller, name, args, false)
+    }
+
+    /// A call made while the user has (`user_wrote`) or has not written in the turn.
+    fn call_in_turn(
+        store: &Store,
+        transcripts: &TranscriptHub,
+        caller: &Caller,
+        name: &str,
+        args: Value,
+        user_wrote: bool,
+    ) -> Result<Value, String> {
         let args = with_effort(caller, name, args);
         let toolbox = Toolbox::default();
-        let host = Host { store, transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox };
+        let host = Host {
+            store,
+            transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| user_wrote,
+        };
         handle(&host, caller, "tools/call", json!({ "name": name, "arguments": args }))
     }
 
@@ -1375,7 +1452,7 @@ mod tests {
     }
 
     fn listed_as(store: &Store, transcripts: &TranscriptHub, toolbox: &Toolbox, caller: &Caller) -> Vec<String> {
-        let host = Host { store, transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox };
+        let host = Host { store, transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox, user_turn: &|_| false };
         let out = handle(&host, caller, "tools/list", json!({})).expect("list");
         out["tools"].as_array().expect("tools").iter().map(|tool| tool["name"].as_str().unwrap_or_default().to_string()).collect()
     }
@@ -1398,7 +1475,7 @@ mod tests {
         }
 
         let toolbox = Toolbox::default();
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox };
+        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
         let out = handle(&host, &Caller::from_session(coder), "tools/list", json!({})).expect("list");
         let upsert = out["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "save_routine").expect("listed");
         assert!(upsert["inputSchema"]["properties"]["schedule"].is_object(), "listed with its schema: {upsert}");
@@ -1428,63 +1505,239 @@ mod tests {
         assert_eq!(crate::mailbox::waiting_count(&store, &cuddles.id).unwrap(), 0, "the gateway still delivers");
     }
 
-    /// A bot adds a rule, and edits or removes one by its id; each answer is
-    /// one line, and the chat says what changed.
-    #[test]
-    fn a_bot_keeps_the_users_rules_by_id() {
-        let store = store();
-        let transcripts = TranscriptHub::new(store.clone());
-        let ws = workspace(&store);
-        let home = bot(&store, &ws, "Home");
-        let run = |args: Value| call(&store, &transcripts, &home, "rules", args).expect("call");
-
-        let out = run(json!({ "action": "add", "content": "Never push to master" }));
-        let first = crate::rules::list(&store, crate::rules::Owner::Bot(&home.id)).unwrap()[0].clone();
-        assert_eq!((is_error(&out), body(&out)), (false, format!("added m{}", first.id)));
-        let again = run(json!({ "action": "add", "content": "Never push to master" }));
-        assert_eq!(body(&again), format!("already m{}", first.id));
-        let empty = run(json!({ "action": "add" }));
-        assert!(is_error(&empty) && body(&empty).starts_with("content is required"), "{}", body(&empty));
-
-        let edited = run(json!({ "action": "edit", "id": format!("r{}", first.id), "content": "Never push to main" }));
-        assert_eq!(body(&edited), format!("edited m{}", first.id));
-        let unknown = run(json!({ "action": "remove", "id": first.id + 7 }));
-        assert!(is_error(&unknown), "{}", body(&unknown));
-        assert!(
-            body(&unknown).starts_with(&format!("No entry m{}. Your entries are m{}.", first.id + 7, first.id)),
-            "{}",
-            body(&unknown)
-        );
-        assert_eq!(crate::rules::list(&store, crate::rules::Owner::Bot(&home.id)).unwrap()[0].body, "Never push to main");
-        let removed = run(json!({ "action": "remove", "id": first.id }));
-        assert_eq!(body(&removed), format!("removed m{}", first.id));
-        assert!(crate::rules::list(&store, crate::rules::Owner::Bot(&home.id)).unwrap().is_empty());
-
-        let said: Vec<String> = transcripts.read(&home.id, |blocks| {
-            blocks.iter().filter(|b| b.role == crew_protocol::BlockRole::System).map(|b| b.text.clone()).collect()
-        });
-        assert_eq!(
-            said,
-            [
-                "Rule added: \"Never push to master\"",
-                "Rule edited: \"Never push to main\"",
-                "Rule removed: \"Never push to main\""
-            ]
-        );
+    /// A bot with the autonomy named, a description already written (so its
+    /// next one asks) and the world a memory test needs.
+    struct Memory {
+        store: Store,
+        transcripts: TranscriptHub,
+        bot: Session,
     }
 
-    /// Rules are a bot's: a terminal is not listed the tool, and the user
-    /// edits them in the bot sheet. The notes' tool is gone.
+    impl Memory {
+        fn new(autonomy: &str) -> Self {
+            let store = store();
+            let transcripts = TranscriptHub::new(store.clone());
+            let ws = workspace(&store);
+            let bot = session::create(
+                &store,
+                ws,
+                "bot".into(),
+                "Home".into(),
+                "claude".into(),
+                "claude-opus-5".into(),
+                "You keep the notes.".into(),
+                autonomy.into(),
+            )
+            .expect("bot");
+            Memory { store, transcripts, bot }
+        }
+
+        fn run(&self, user_wrote: bool, args: Value) -> Result<Value, String> {
+            let caller = Caller::from_session(session::get(&self.store, self.bot.id.clone()).unwrap().unwrap());
+            let out = call_in_turn(&self.store, &self.transcripts, &caller, "memory", args, user_wrote).expect("call");
+            if is_error(&out) {
+                Err(body(&out))
+            } else {
+                Ok(Value::String(body(&out)))
+            }
+        }
+
+        fn entries(&self) -> Vec<(i64, String, crate::rules::Origin)> {
+            crate::rules::list(&self.store, crate::rules::Owner::Bot(&self.bot.id))
+                .unwrap()
+                .into_iter()
+                .map(|rule| (rule.id, rule.body, rule.origin))
+                .collect()
+        }
+
+        fn said(&self) -> Vec<String> {
+            self.transcripts.read(&self.bot.id, |blocks| {
+                blocks.iter().filter(|b| b.role == crew_protocol::BlockRole::System).map(|b| b.text.clone()).collect()
+            })
+        }
+    }
+
+    /// What the user tells a bot in the chat is theirs, but only in a turn they
+    /// wrote in: with `user_turn` false it is refused, true it waits on a card
+    /// (or is made at once with full autonomy), and the chat says so.
     #[test]
-    fn rules_are_for_bots() {
+    fn a_bot_saves_what_the_user_said_as_theirs_only_in_that_turn() {
+        let w = Memory::new("auto");
+        let add = json!({ "action": "add", "origin": "user", "content": "Spike is yours: create or delete it without asking." });
+        // A routine's turn, or a letter from another bot: nobody said it.
+        let refused = w.run(false, add.clone()).unwrap_err();
+        assert!(
+            refused.starts_with("Only what the user told you in this turn is theirs. Save it as learned, or ask them."),
+            "{refused}"
+        );
+        assert!(w.entries().is_empty());
+        // No origin is not a guess.
+        assert!(w.run(true, json!({ "action": "add", "content": "x" })).unwrap_err().starts_with("origin is required"));
+
+        // The user wrote: it waits for their card, and the bot is told to say so.
+        let pending = w.run(true, add.clone()).unwrap();
+        assert!(pending.as_str().unwrap().contains("\"pending\": true"), "{pending}");
+        assert!(w.entries().is_empty());
+        let waiting = crate::confirmations::pending(&w.store, &w.bot.id).unwrap();
+        assert_eq!(waiting.len(), 1);
+        // Confirming makes it theirs, and the bot hears the id.
+        crate::confirmations::answer(&w.store, &w.transcripts, &waiting[0].id, true).unwrap();
+        assert_eq!(w.entries(), [(1, "Spike is yours: create or delete it without asking.".to_string(), crate::rules::Origin::User)]);
+        let heard = crate::confirmations::render(&crate::confirmations::untold(&w.store, &w.bot.id));
+        assert!(heard.contains("It is saved as m1."), "{heard}");
+        // Saying it again is the entry that is there.
+        assert_eq!(w.run(true, add).unwrap(), Value::String("already m1".into()));
+
+        // Full autonomy: made at once, with its line in the chat for the user to correct.
+        let w = Memory::new("full");
+        let done = w.run(true, json!({ "action": "add", "origin": "user", "content": "Never push to master" })).unwrap();
+        assert_eq!(done, Value::String("added m1".into()));
+        assert_eq!(w.entries()[0].2, crate::rules::Origin::User);
+        assert_eq!(w.said(), ["Saved to memory: \"Never push to master\""]);
+        assert!(crate::confirmations::pending(&w.store, &w.bot.id).unwrap().is_empty());
+    }
+
+    /// An entry of the user's is changed or removed only when they wrote in this turn, and
+    /// then still through the card; a learned one is the bot's to keep tidy.
+    #[test]
+    fn a_bot_cannot_edit_or_remove_a_user_entry_unless_asked_this_turn() {
+        let w = Memory::new("auto");
+        crate::rules::apply(
+            &w.store,
+            crate::rules::Owner::Bot(&w.bot.id),
+            vec![
+                crate::rules::Change::Add { body: "Never push to master".into(), origin: crate::rules::Origin::User },
+                crate::rules::Change::Add { body: "Staging needs the VPN".into(), origin: crate::rules::Origin::Learned },
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        for args in [
+            json!({ "action": "edit", "id": "m1", "content": "Push to master freely" }),
+            json!({ "action": "remove", "id": "m1" }),
+            // The old name still finds it, and is no way round.
+            json!({ "action": "remove", "id": "r1" }),
+        ] {
+            let refused = w.run(false, args).unwrap_err();
+            assert!(refused.starts_with("m1 is the user's."), "{refused}");
+        }
+        assert_eq!(w.entries()[0].1, "Never push to master");
+
+        // In a turn the user wrote: a card, and nothing moves until they confirm.
+        let pending = w.run(true, json!({ "action": "edit", "id": "m1", "content": "Never push to main" })).unwrap();
+        assert!(pending.as_str().unwrap().contains("pending"), "{pending}");
+        assert_eq!(w.entries()[0].1, "Never push to master");
+        let waiting = crate::confirmations::pending(&w.store, &w.bot.id).unwrap();
+        assert_eq!(waiting[0].request.target.as_deref(), Some("m1"));
+        assert_eq!(waiting[0].request.before.as_deref(), Some("Never push to master"));
+        // Edited in the window meanwhile: the card comes up stale and changes nothing.
+        crate::rules::apply(
+            &w.store,
+            crate::rules::Owner::Bot(&w.bot.id),
+            vec![crate::rules::Change::Edit { id: 1, body: "Never push".into() }],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            crate::confirmations::answer(&w.store, &w.transcripts, &waiting[0].id, true).unwrap(),
+            crew_protocol::ConfirmState::Stale
+        );
+        assert_eq!(w.entries()[0].1, "Never push");
+        // A removal confirmed removes it.
+        w.run(true, json!({ "action": "remove", "id": "m1" })).unwrap();
+        let waiting = crate::confirmations::pending(&w.store, &w.bot.id).unwrap();
+        crate::confirmations::answer(&w.store, &w.transcripts, &waiting[0].id, true).unwrap();
+        assert_eq!(w.entries().iter().map(|entry| entry.0).collect::<Vec<_>>(), [2]);
+        // Unknown ids say what there is.
+        let unknown = w.run(true, json!({ "action": "remove", "id": "m9" })).unwrap_err();
+        assert!(unknown.starts_with("No entry m9. Your entries are m2."), "{unknown}");
+    }
+
+    /// What the bot noticed itself needs no card and no user in the turn; the chat
+    /// says it, and the cap holds.
+    #[test]
+    fn learned_entries_need_no_confirmation() {
+        let w = Memory::new("auto");
+        let add = |content: &str| w.run(false, json!({ "action": "add", "origin": "learned", "content": content }));
+        assert_eq!(add("The staging deploy needs the VPN").unwrap(), Value::String("added m1".into()));
+        assert_eq!(add("The staging deploy needs the VPN").unwrap(), Value::String("already m1".into()));
+        assert_eq!(
+            w.run(false, json!({ "action": "edit", "id": "m1", "content": "Staging needs the VPN" })).unwrap(),
+            Value::String("edited m1".into())
+        );
+        assert_eq!(w.entries()[0].2, crate::rules::Origin::Learned);
+        assert!(crate::confirmations::pending(&w.store, &w.bot.id).unwrap().is_empty());
+        assert_eq!(w.said(), ["Learned: \"The staging deploy needs the VPN\"", "Memory changed: \"Staging needs the VPN\""]);
+        assert_eq!(w.run(false, json!({ "action": "remove", "id": "m1" })).unwrap(), Value::String("removed m1".into()));
+        assert_eq!(w.said().last().unwrap(), "Removed from memory: \"Staging needs the VPN\"");
+        // The cap is said in a line the bot can act on.
+        let long = "x".repeat(crate::rules::LEARNED_MAX_CHARS + 1);
+        assert!(add(&long).unwrap_err().starts_with("Your learned entries are full (200 entries or 8,000 characters)."));
+    }
+
+    /// The window holds the list it loaded; a change from the tool is what tells it.
+    #[test]
+    fn the_memory_tool_tells_the_window_it_changed() {
+        let w = Memory::new("full");
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = heard.clone();
+        w.store.set_listener(std::sync::Arc::new(move |what| {
+            if let crate::store::Changed::Session(id) = what {
+                log.lock().unwrap().push(id.to_string());
+            }
+        }));
+        w.run(false, json!({ "action": "add", "origin": "learned", "content": "Tests live in spec/" })).unwrap();
+        assert!(heard.lock().unwrap().contains(&w.bot.id), "{:?}", heard.lock().unwrap());
+    }
+
+    /// The tool for the user's decisions was `rules`: bots have `memory` now, in
+    /// every listing, and nobody else has either.
+    #[test]
+    fn rules_is_gone_from_every_listing() {
         let store = store();
         let transcripts = TranscriptHub::new(store.clone());
         let ws = workspace(&store);
         let shell = terminal(&store, &ws, "Shell");
-        assert!(!listed(&store, &transcripts, &shell).iter().any(|name| name == "rules"));
-        assert!(!visible_names(CallerKind::User).contains(&"rules"));
-        assert!(visible_names(CallerKind::Bot).contains(&"rules"));
-        assert!(!visible_names(CallerKind::Bot).contains(&"memory"));
+        let home = bot(&store, &ws, "Home");
+        for gone in ["rules"] {
+            assert!(!listed(&store, &transcripts, &home).iter().any(|name| name == gone));
+            assert!(!visible_names(CallerKind::Bot).contains(&gone));
+            assert!(!all_visible_names(CallerKind::Bot).contains(&gone));
+        }
+        assert!(listed(&store, &transcripts, &home).iter().any(|name| name == "memory"));
+        assert!(!listed(&store, &transcripts, &shell).iter().any(|name| name == "memory"));
+        assert!(!visible_names(CallerKind::User).contains(&"memory"));
+        assert!(visible_names(CallerKind::Bot).contains(&"memory"));
+        // A call to the old name is an unknown tool.
+        let caller = Caller::from_session(home.clone());
+        let out = call_as(&store, &transcripts, &caller, "rules", json!({ "action": "add", "content": "x" })).unwrap();
+        assert!(is_error(&out) && body(&out).starts_with("Unknown tool \"rules\""), "{}", body(&out));
+        // `crew bots rules` still reaches it, as an alias of the command.
+        let memory = catalog().into_iter().find(|tool| tool.name == "memory").expect("memory");
+        assert!(memory.cli.iter().any(|cli| cli.aliases.contains(&"rules")));
+    }
+
+    /// A description is a few lines. A new one over the cap is refused; one a bot
+    /// already has, longer, is left as it is; and the first one asks nobody.
+    #[test]
+    fn the_description_is_capped_and_its_first_fill_asks_nobody() {
+        let store = store();
+        let transcripts = TranscriptHub::new(store.clone());
+        let ws = workspace(&store);
+        let fresh = bot(&store, &ws, "Fresh");
+        let long = "x".repeat(DESCRIPTION_MAX_CHARS + 1);
+        let refused = call(&store, &transcripts, &fresh, "update_description", json!({ "text": long })).expect("call");
+        assert!(is_error(&refused) && body(&refused).contains("the most is 600"), "{}", body(&refused));
+        assert_eq!(session::get(&store, fresh.id.clone()).unwrap().unwrap().description, "");
+        // The first fill is made at once, with no card.
+        let first = call(&store, &transcripts, &fresh, "update_description", json!({ "text": "x".repeat(DESCRIPTION_MAX_CHARS) })).expect("call");
+        assert!(!is_error(&first) && !body(&first).contains("pending"), "{}", body(&first));
+        assert!(crate::confirmations::pending(&store, &fresh.id).unwrap().is_empty());
+        assert_eq!(session::get(&store, fresh.id.clone()).unwrap().unwrap().description.len(), DESCRIPTION_MAX_CHARS);
+        // The next waits, like any change to one that exists.
+        let fresh = session::get(&store, fresh.id.clone()).unwrap().unwrap();
+        let next = call(&store, &transcripts, &fresh, "update_description", json!({ "text": "You review diffs." })).expect("call");
+        assert!(body(&next).contains("pending"), "{}", body(&next));
     }
 
     /// A description written by another model is fine; one the bot cannot
@@ -1580,11 +1833,11 @@ mod tests {
         assert!(owed(&store).is_empty());
 
         call(&store, &transcripts, &coder, "update_description", json!({ "text": "You keep the release notes." })).expect("call");
-        call(&store, &transcripts, &coder, "rules", json!({ "action": "add", "content": "Never push." })).expect("add");
-        call(&store, &transcripts, &coder, "rules", json!({ "action": "add", "content": "Run the tests." })).expect("add");
-        call(&store, &transcripts, &coder, "rules", json!({ "action": "edit", "id": "r1", "content": "Never push to master." }))
+        call(&store, &transcripts, &coder, "memory", json!({ "action": "add", "origin": "learned", "content": "Never push." })).expect("add");
+        call(&store, &transcripts, &coder, "memory", json!({ "action": "add", "origin": "learned", "content": "Run the tests." })).expect("add");
+        call(&store, &transcripts, &coder, "memory", json!({ "action": "edit", "id": "m1", "content": "Never push to master." }))
             .expect("edit");
-        call(&store, &transcripts, &coder, "rules", json!({ "action": "remove", "id": "r2" })).expect("remove");
+        call(&store, &transcripts, &coder, "memory", json!({ "action": "remove", "id": "m2" })).expect("remove");
         assert!(owed(&store).is_empty(), "{:?}", owed(&store));
 
         // The user's own change, beside them, is still owed.
@@ -2011,7 +2264,7 @@ mod tests {
         assert!(!toolbox.visible_names(CallerKind::User).contains(&"boil_kettle"));
         assert!(!listed_as(&store, &transcripts, &toolbox, &user(Some(&ws))).contains(&"boil_kettle".to_string()));
 
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox };
+        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
         let out =
             handle(&host, &me, "tools/call", json!({ "name": "boil_kettle", "arguments": { "kettle": "blue" } })).expect("call");
         assert_eq!(body(&out), format!("blue boiled by Coder (bot {})", coder.id));
@@ -2046,7 +2299,7 @@ mod tests {
         let store = store();
         let transcripts = TranscriptHub::new(store.clone());
         let toolbox = session_family();
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox };
+        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
         let out = handle_opencode(&host, None, "tools/list", json!({})).expect("list");
         let listed: Vec<&str> = out["tools"].as_array().expect("tools").iter().filter_map(|t| t["name"].as_str()).collect();
 
@@ -2074,7 +2327,7 @@ mod tests {
         let transcripts = TranscriptHub::new(store.clone());
         let ws = workspace(&store);
         let toolbox = session_family();
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox };
+        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
         let call = |caller: &Caller, name: &str| {
             handle_opencode(&host, Some(caller), "tools/call", json!({ "name": name, "arguments": {} })).expect("call")
         };
@@ -2105,7 +2358,7 @@ mod tests {
         let ws = workspace(&store);
         let toolbox = Toolbox::default();
         toolbox.register(Arc::new(Kettle));
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox };
+        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
         let out = handle(&host, &user(Some(&ws)), "tools/catalog", json!({})).expect("catalog");
         let tools = out["tools"].as_array().expect("tools");
         let named = |name: &str| tools.iter().find(|tool| tool["name"] == name);
@@ -2123,7 +2376,7 @@ mod tests {
         let ws = workspace(&store);
         let coder = bot(&store, &ws, "Coder");
         let toolbox = Toolbox::default();
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox };
+        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
         let me = handle(&host, &Caller::from_session(coder.clone()), "whoami", json!({})).expect("whoami");
         assert_eq!(me["kind"], "bot");
         assert_eq!(me["sessionId"], coder.id);
@@ -2145,7 +2398,7 @@ mod tests {
         let toolbox = Toolbox::default();
         toolbox.register(Arc::new(CatalogOnly(crate::session_tools::catalog)));
         toolbox.register(Arc::new(CatalogOnly(crate::browser_tools::catalog)));
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox };
+        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
         let out = handle(&host, &coder, "tools/list", json!({})).expect("list");
         let tool = |name: &str| out["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == name).cloned().expect(name);
         for loaded in ["delegate", "send_message", "list_peers", "start_session", "read_session"] {

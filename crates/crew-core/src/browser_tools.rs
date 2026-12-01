@@ -1515,6 +1515,7 @@ mod tests {
             on_created: &|_| {},
             on_routines: &|| {},
             toolbox: &toolbox,
+            user_turn: &|_| false,
         };
         let me = Caller::User { workspace_id: Some("w1".into()) };
         let call = json!({ "name": "browser_screenshot", "arguments": { "tab": "browser:a" } });

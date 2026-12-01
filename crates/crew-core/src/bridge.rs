@@ -707,6 +707,7 @@ mod tests {
                 on_created: &|_| {},
                 on_routines: &|| {},
                 toolbox: &self.toolbox,
+                user_turn: &|_| false,
             })
         }
     }

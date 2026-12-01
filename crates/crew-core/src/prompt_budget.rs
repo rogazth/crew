@@ -147,7 +147,7 @@ fn texts() -> BTreeMap<String, String> {
 
     for (label, who) in callers(&store) {
         out.insert(format!("mcp_instructions_{label}"), tools::instructions(&toolbox, &who));
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox };
+        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
         let list = tools::handle(&host, &who, "tools/list", json!({})).expect("tools/list");
         out.insert(format!("tools_list_{label}"), list["tools"].to_string());
     }

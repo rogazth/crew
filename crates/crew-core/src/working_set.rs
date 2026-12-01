@@ -376,28 +376,40 @@ fn first_paragraph(text: &str, number: usize) -> String {
     }
 }
 
-/// A call to Crew's `rules`, as any harness names it.
-fn is_rules(tool: &crew_protocol::BlockTool) -> bool {
-    let crew = match &tool.detail {
-        Some(ToolDetail::Mcp { server, tool, .. }) => server == "crew" && tool == "rules",
-        _ => false,
-    };
-    crew || ["mcp__crew__rules", "crew_rules", "crew__rules"].contains(&tool.name.as_str())
+/// A call to Crew's `memory` (or the `rules` it was before, in a block that
+/// was saved then), as any harness names it: what it is called.
+fn memory_tool(tool: &crew_protocol::BlockTool) -> Option<&'static str> {
+    [("memory", "memory"), ("rules", "rules")].into_iter().find_map(|(name, said)| {
+        let crew = match &tool.detail {
+            Some(ToolDetail::Mcp { server, tool, .. }) => server == "crew" && tool == name,
+            _ => false,
+        };
+        let named = [format!("mcp__crew__{name}"), format!("crew_{name}"), format!("crew__{name}")].contains(&tool.name);
+        (crew || named).then_some(said)
+    })
 }
 
-/// `rules: added r3`: what the call answered, in one line. Its answer is
-/// short by design; a refusal says only that it was one.
+fn is_rules(tool: &crew_protocol::BlockTool) -> bool {
+    memory_tool(tool).is_some()
+}
+
+/// `memory: added m3`: what the call answered, in one line. Its answer is
+/// short by design; a refusal says only that it was one, and a change that
+/// waits for the user's confirmation says so.
 fn rules_line(tool: &crew_protocol::BlockTool) -> String {
+    let name = memory_tool(tool).unwrap_or("memory");
     let answer = match &tool.detail {
         Some(ToolDetail::Mcp { output, .. }) => output.as_deref(),
         Some(ToolDetail::Output { text }) => Some(text.as_str()),
         _ => None,
     };
+    let waiting = answer.is_some_and(|text| text.trim_start().starts_with('{') && text.contains("\"pending\""));
     let answer = answer.and_then(|text| text.lines().map(str::trim).find(|line| !line.is_empty()));
     match (&tool.status, answer) {
-        (ToolStatus::Failed, _) => "rules: refused".to_string(),
-        (_, Some(answer)) => format!("rules: {}", clip(answer, 80)),
-        (status, None) => format!("rules{}", outcome(status)),
+        (ToolStatus::Failed, _) => format!("{name}: refused"),
+        (_, Some(_)) if waiting => format!("{name}: waiting for the user"),
+        (_, Some(answer)) => format!("{name}: {}", clip(answer, 80)),
+        (status, None) => format!("{name}{}", outcome(status)),
     }
 }
 
@@ -888,6 +900,39 @@ mod tests {
         assert_eq!(
             unstamped(&out),
             "[tool] tools: Grep x5\n[tool] rules: added r3\n[tool] rules: refused\n[tool] tools: Grep x5"
+        );
+    }
+
+    /// The memory tool reads as one line in every spelling, an old `rules` block
+    /// still does, and a change waiting on the user's card says so.
+    #[test]
+    fn a_memory_call_is_one_line_in_every_spelling() {
+        let call = |name: &str, tool: &str, answer: &str| {
+            let mut block = new_block(BlockRole::Tool, "");
+            block.tool = Some(BlockTool {
+                call_id: "m".into(),
+                name: name.into(),
+                title: name.into(),
+                status: ToolStatus::Completed,
+                detail: Some(ToolDetail::Mcp {
+                    server: "crew".into(),
+                    tool: tool.into(),
+                    input: None,
+                    output: Some(answer.into()),
+                }),
+            });
+            block
+        };
+        let blocks = vec![
+            call("mcp__crew__memory", "memory", "added m3"),
+            call("crew_memory", "memory", "{\n  \"pending\": true,\n  \"note\": \"Not applied yet\"\n}"),
+            call("crew__memory", "memory", "edited m2"),
+            call("mcp__crew__rules", "rules", "added r3"),
+        ];
+        let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
+        assert_eq!(
+            unstamped(&out),
+            "[tool] memory: added m3\n[tool] memory: waiting for the user\n[tool] memory: edited m2\n[tool] rules: added r3"
         );
     }
 

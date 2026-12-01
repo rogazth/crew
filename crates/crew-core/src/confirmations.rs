@@ -20,6 +20,8 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::caller::Caller;
 use crate::prompts::tag;
+use crate::memory;
+use crate::rules;
 use crate::session;
 use crate::store::{now_millis, Store};
 use crate::transcript::TranscriptHub;
@@ -50,11 +52,17 @@ fn locked() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// What an agent asks for. Memory entries join when the memory does.
+/// What an agent asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proposal {
     /// Its whole description, replaced.
     Description { body: String },
+    /// A new entry of the user's in its memory.
+    MemoryAdd { body: String },
+    /// Entry `id` of the user's, reworded.
+    MemoryEdit { id: i64, body: String },
+    /// Entry `id` of the user's, forgotten.
+    MemoryRemove { id: i64 },
 }
 
 /// The request as it is stored and shown, whatever it is about.
@@ -193,26 +201,51 @@ pub fn pending_cards(store: &Store, session_id: &str) -> Result<Vec<crew_protoco
 }
 
 impl Proposal {
-    fn request(&self, before: String) -> Request {
+    fn request(&self, before: Option<String>) -> Request {
+        let memory = |action: &str, id: Option<i64>, body: Option<&String>| Request {
+            kind: ConfirmKind::Memory,
+            action: action.into(),
+            target: id.map(rules::label),
+            body: body.cloned(),
+            before: before.clone(),
+        };
         match self {
             Proposal::Description { body } => Request {
                 kind: ConfirmKind::Description,
                 action: "set".into(),
                 target: None,
                 body: Some(body.clone()),
-                before: Some(before),
+                before,
             },
+            Proposal::MemoryAdd { body } => memory("add", None, Some(body)),
+            Proposal::MemoryEdit { id, body } => memory("edit", Some(*id), Some(body)),
+            Proposal::MemoryRemove { id } => memory("remove", Some(*id), None),
         }
     }
 
-    /// What it replaces, as it is now.
-    fn current(&self, store: &Store, session_id: &str) -> Result<String, String> {
+    /// What it replaces, as it is now. A new entry replaces nothing.
+    fn current(&self, store: &Store, session_id: &str) -> Result<Option<String>, String> {
         match self {
-            Proposal::Description { .. } => Ok(session::get(store, session_id.to_string())?
-                .ok_or_else(|| "This session no longer exists in Crew".to_string())?
-                .description),
+            Proposal::Description { .. } => Ok(Some(
+                session::get(store, session_id.to_string())?
+                    .ok_or_else(|| "This session no longer exists in Crew".to_string())?
+                    .description,
+            )),
+            Proposal::MemoryAdd { .. } => Ok(None),
+            Proposal::MemoryEdit { id, .. } | Proposal::MemoryRemove { id } => {
+                Ok(Some(entry(store, session_id, *id).map_err(|refused| refused.say())?.body))
+            }
         }
     }
+}
+
+/// An entry of `session_id`'s memory, or why there is none.
+fn entry(store: &Store, session_id: &str, id: i64) -> Result<rules::Rule, rules::Refused> {
+    let all = rules::list(store, rules::Owner::Bot(session_id)).unwrap_or_default();
+    all.iter()
+        .find(|rule| rule.id == id)
+        .cloned()
+        .ok_or_else(|| rules::Refused::Unknown { id, ids: all.iter().map(|rule| rule.id).collect() })
 }
 
 /// An agent asks for a change.
@@ -224,19 +257,33 @@ impl Proposal {
 pub fn ask(store: &Store, transcripts: &TranscriptHub, caller: &Caller, proposal: Proposal) -> Result<Asked, String> {
     let session = caller.session().ok_or_else(|| "Only an agent's own session asks the user to confirm".to_string())?;
     if caller.full_autonomy() {
-        return apply_now(store, &session.id, &proposal).map(Asked::Applied);
+        return apply_now(store, transcripts, &session.id, &proposal).map(Asked::Applied);
     }
     let before = proposal.current(store, &session.id)?;
     request(store, transcripts, &session.id, proposal.request(before)).map(Asked::Pending)
 }
 
-/// What `answer` writes to the card of a change made unattended: the same
-/// line the user would read after confirming it.
-fn apply_now(store: &Store, session_id: &str, proposal: &Proposal) -> Result<String, String> {
+/// A change made unattended. What it answers is what the tool says to the
+/// agent; a memory change also leaves its line in the chat, so the user can
+/// say "no, not that" (the description has none: the call's own row is enough).
+fn apply_now(store: &Store, transcripts: &TranscriptHub, session_id: &str, proposal: &Proposal) -> Result<String, String> {
     match proposal {
         Proposal::Description { body } => {
             set_description(store, session_id, body)?;
             Ok("Description changed".into())
+        }
+        Proposal::MemoryAdd { body } => memory::write(
+            store,
+            transcripts,
+            session_id,
+            rules::Change::Add { body: body.clone(), origin: rules::Origin::User },
+        )
+        .map(|done| done.answer),
+        Proposal::MemoryEdit { id, body } => {
+            memory::write(store, transcripts, session_id, rules::Change::Edit { id: *id, body: body.clone() }).map(|done| done.answer)
+        }
+        Proposal::MemoryRemove { id } => {
+            memory::write(store, transcripts, session_id, rules::Change::Remove(*id)).map(|done| done.answer)
         }
     }
 }
@@ -343,12 +390,13 @@ fn decide(
         resolve_card(transcripts, &row, row.state);
         return Ok(row.state);
     }
-    let state = if !apply { ConfirmState::Declined } else { revalidate_and_apply(store, &row)? };
-    // The row first: it is the truth, and the card follows it.
+    let (state, made) = if !apply { (ConfirmState::Declined, None) } else { revalidate_and_apply(store, &row)? };
+    // The row first: it is the truth, and the card follows it. A new entry
+    // keeps the id it was given, which is what the agent is told later.
     let changed = store.with(|conn| {
         conn.execute(
-            "UPDATE confirmations SET state = ?2, decided_at = ?3 WHERE id = ?1 AND state = 'pending'",
-            params![id, state_str(state), now_millis()],
+            "UPDATE confirmations SET state = ?2, decided_at = ?3, target = COALESCE(?4, target) WHERE id = ?1 AND state = 'pending'",
+            params![id, state_str(state), now_millis(), made],
         )
     })?;
     if changed == 0 {
@@ -369,21 +417,40 @@ fn resolve_card(transcripts: &TranscriptHub, row: &Row, state: ConfirmState) {
     );
 }
 
-/// Makes the change if what it is about is still what the agent saw.
-fn revalidate_and_apply(store: &Store, row: &Row) -> Result<ConfirmState, String> {
+/// Makes the change if what it is about is still what the agent saw. The
+/// second is the label a new memory entry was given.
+fn revalidate_and_apply(store: &Store, row: &Row) -> Result<(ConfirmState, Option<String>), String> {
+    let body = row.request.body.clone().unwrap_or_default();
     match (row.request.kind, row.request.action.as_str()) {
         (ConfirmKind::Description, "set") => {
             let now = session::get(store, row.session_id.clone())?
                 .ok_or_else(|| "The session this was asked in no longer exists".to_string())?
                 .description;
             if Some(&now) != row.request.before.as_ref() {
-                return Ok(ConfirmState::Stale);
+                return Ok((ConfirmState::Stale, None));
             }
-            set_description(store, &row.session_id, row.request.body.as_deref().unwrap_or_default())?;
-            Ok(ConfirmState::Applied)
+            set_description(store, &row.session_id, &body)?;
+            Ok((ConfirmState::Applied, None))
         }
-        // The memory's confirmations are the memory's work: nothing makes one yet.
-        (kind, action) => Err(format!("Confirming {action} on {} is not available yet", kind_str(kind))),
+        (ConfirmKind::Memory, "add") => {
+            let done = memory::apply(store, &row.session_id, rules::Change::Add { body, origin: rules::Origin::User })?;
+            Ok((ConfirmState::Applied, Some(done.label)))
+        }
+        (ConfirmKind::Memory, action @ ("edit" | "remove")) => {
+            let Some(id) = row.request.target.as_deref().and_then(rules::parse_label) else {
+                return Ok((ConfirmState::Stale, None));
+            };
+            // Still the entry the agent saw, word for word: the user may have
+            // changed it, or taken it out, in the window since.
+            match entry(store, &row.session_id, id) {
+                Ok(now) if Some(&now.body) == row.request.before.as_ref() => {}
+                _ => return Ok((ConfirmState::Stale, None)),
+            }
+            let change = if action == "edit" { rules::Change::Edit { id, body } } else { rules::Change::Remove(id) };
+            memory::apply(store, &row.session_id, change)?;
+            Ok((ConfirmState::Applied, None))
+        }
+        (kind, action) => Err(format!("Confirming {action} on {} is not available", kind_str(kind))),
     }
 }
 
@@ -449,7 +516,11 @@ pub fn render(outcomes: &[Outcome]) -> String {
                     ("applied", "The user confirmed your new description. It is in place.".to_string())
                 }
                 (ConfirmState::Applied, ConfirmKind::Memory) => {
-                    ("applied", format!("The user confirmed {}. It is done.", asked(&outcome.request)))
+                    let done = match (outcome.request.action.as_str(), outcome.request.target.as_deref()) {
+                        ("add", Some(id)) => format!("It is saved as {id}."),
+                        _ => "It is done.".to_string(),
+                    };
+                    ("applied", format!("The user confirmed {}. {done}", asked(&outcome.request)))
                 }
                 (ConfirmState::Stale, _) => (
                     "stale",
@@ -489,7 +560,7 @@ fn changed(request: &Request) -> String {
     }
 }
 
-fn quoted(text: Option<&str>) -> String {
+pub(crate) fn quoted(text: Option<&str>) -> String {
     let text = text.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
     let clipped: String = text.chars().take(240).collect();
     if clipped.chars().count() < text.chars().count() {

@@ -11,7 +11,7 @@ When a turn starts a new session, a `<history>` block brings the latest part of 
 </conversation>
 
 <rules>
-The user's decisions about how you work. Add one with `crew_rules` when the user makes one; edit or remove it by its id when they change their mind. Yours win over the workspace's when the two disagree. Change your `<description>` with `crew_update_description` only when who you are or your job changes.
+The user's decisions about how you work. Add one with `crew_memory` when the user makes one; edit or remove it by its id when they change their mind. Yours win over the workspace's when the two disagree. Change your `<description>` with `crew_update_description` only when who you are or your job changes.
 
 None yet.
 </rules>
@@ -35,7 +35,7 @@ Do not:
 <tools>
 Your harness lists these tools as `crew_<name>`, from the `crew` MCP server.
 
-Yours, besides the process and browser tools below: `crew_create_bot`, `crew_update_description`, `crew_rules`, `crew_list_routines`, `crew_save_routine`, `crew_delete_routine`, `crew_list_peers`, `crew_send_message`, `crew_delegate`, `crew_start_session`, `crew_start_sessions`, `crew_read_session`, `crew_stop_session`, `crew_interrupt_session`, `crew_update_session`.
+Yours, besides the process and browser tools below: `crew_create_bot`, `crew_update_description`, `crew_memory`, `crew_list_routines`, `crew_save_routine`, `crew_delete_routine`, `crew_list_peers`, `crew_send_message`, `crew_delegate`, `crew_start_session`, `crew_start_sessions`, `crew_read_session`, `crew_stop_session`, `crew_interrupt_session`, `crew_update_session`.
 </tools>
 
 <processes>
