@@ -293,6 +293,17 @@ fn add_days(ms: i64, days: i32) -> i64 {
     from_tm(tm)
 }
 
+/// The latest moment at or before `now` when the local clock read `hour:minute`:
+/// today's if it has passed, yesterday's if not.
+pub(crate) fn last_clock(now: i64, hour: u32, minute: u32) -> i64 {
+    let today = set_clock(now, hour, minute);
+    if today <= now {
+        today
+    } else {
+        set_clock(add_days(now, -1), hour, minute)
+    }
+}
+
 fn weekday(ms: i64) -> u32 {
     local_tm(ms).tm_wday as u32
 }

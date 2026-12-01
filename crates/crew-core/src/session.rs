@@ -75,6 +75,10 @@ pub struct Session {
     /// How many changes it asked for wait on the user's confirmation.
     #[serde(default)]
     pub pending_confirms: i64,
+    /// Whether the bot tidies its memory overnight (see `dreaming`); `None`
+    /// for what is not a bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dreaming: Option<bool>,
 }
 
 /// How many turns in a row letters may start in a session before it waits for
@@ -193,8 +197,9 @@ pub const SESSION_COLUMNS: &str = "s.id, s.workspace_id, s.kind, COALESCE(b.name
                                    COALESCE((SELECT CAST(value AS INTEGER) FROM app_state
                                               WHERE key = 'auto_turns:' || s.id), 0),
                                    (SELECT COUNT(*) FROM confirmations c
-                                     WHERE c.session_id = s.id AND c.state = 'pending')";
-pub const SESSION_COLUMN_COUNT: usize = 26;
+                                     WHERE c.session_id = s.id AND c.state = 'pending'),
+                                   b.dreaming";
+pub const SESSION_COLUMN_COUNT: usize = 27;
 
 /// What [`SESSION_COLUMNS`] reads from.
 pub const SESSIONS: &str = "sessions s LEFT JOIN bots b ON b.id = s.bot_id";
@@ -232,6 +237,7 @@ pub fn row_to_session(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Sessio
         auto_turns: row.get(at + 24)?,
         paused: row.get::<_, i64>(at + 24)? >= PAUSE_AFTER,
         pending_confirms: row.get(at + 25)?,
+        dreaming: row.get::<_, Option<i64>>(at + 26)?.map(|on| on != 0),
     })
 }
 
@@ -474,6 +480,8 @@ fn insert(
     let id = uuid::Uuid::new_v4().to_string();
     let session = Session {
         bot_id: (kind == "bot").then(|| id.clone()),
+        // A new bot tidies its memory overnight; the ones that were there before this existed do not.
+        dreaming: (kind == "bot").then_some(true),
         id,
         workspace_id,
         status: if kind == "child" { "starting".into() } else { "idle".into() },
@@ -507,8 +515,8 @@ fn insert(
         if session.bot_id.is_some() {
             tx.execute(
                 "INSERT INTO bots
-                   (id, workspace_id, name, description, notifications, autonomy, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                   (id, workspace_id, name, description, notifications, autonomy, created_at, updated_at, dreaming)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
                 params![
                     session.id,
                     session.workspace_id,
@@ -610,6 +618,18 @@ pub fn update(
         tx.commit()
     })?;
     Ok(())
+}
+
+/// Turns the overnight tidy-up of a bot's memory on or off. Turning it on
+/// forgets the failures that had turned it off.
+pub fn set_dreaming(store: &Store, id: &str, on: bool) -> Result<(), String> {
+    store.with(|conn| {
+        conn.execute(
+            "UPDATE bots SET dreaming = ?2, dream_failures = CASE WHEN ?2 THEN 0 ELSE dream_failures END WHERE id = ?1",
+            params![id, on],
+        )?;
+        Ok(())
+    })
 }
 
 /// The autonomies a session can have, least to most.

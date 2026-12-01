@@ -248,7 +248,7 @@ pub fn list(store: &Store, owner: Owner) -> Result<Vec<Rule>, String> {
     store.with(|conn| read(conn, owner))
 }
 
-fn read(conn: &Connection, owner: Owner) -> rusqlite::Result<Vec<Rule>> {
+pub(crate) fn read(conn: &Connection, owner: Owner) -> rusqlite::Result<Vec<Rule>> {
     let (table, column, _) = owner.tables();
     // A workspace's table has no `source`: its rules are the user's.
     let source = if matches!(owner, Owner::Bot(_)) { "source" } else { "'user'" };
@@ -359,7 +359,7 @@ pub fn apply(store: &Store, owner: Owner, changes: Vec<Change>) -> Result<Result
     })
 }
 
-fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Result<Result<Done, Refused>> {
+pub(crate) fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Result<Result<Done, Refused>> {
     let now = now_millis();
     let (table, column, counter) = owner.tables();
     let rules = read(conn, owner)?;
@@ -466,6 +466,17 @@ fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Resul
             Ok(Done::Owned(read(conn, owner)?.into_iter().find(|rule| rule.id == id).expect("just owned")))
         }
     })
+}
+
+/// Puts an entry back as it was, with its number, text, origin and time: what
+/// undoing a removal does. Numbers are never given twice, so the number is
+/// free; the cap is not checked, since the entry was there before.
+pub(crate) fn restore(conn: &Connection, bot_id: &str, rule: &Rule) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO bot_rules (bot_id, number, body, source, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![bot_id, rule.id, rule.body, rule.origin.source(), rule.created_at, rule.updated_at],
+    )?;
+    Ok(())
 }
 
 /// A message the user typed in this conversation, not a letter, a line of
