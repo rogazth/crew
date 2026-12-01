@@ -1502,11 +1502,32 @@ impl TurnHost {
         }
         // Under the tail, the header of this turn names the blocks its message
         // took, numbered as the trail's messages are.
+        // How the changes it asked for ended, told once, at the start of whatever turn comes next:
+        // facts, not state, so they go even when the episode was cut. A bot reads them above this
+        // turn's header; any other session, before its message.
+        let outcomes = crate::confirmations::untold(&self.store, &params.session_id);
+        let outcome_notes = (!outcomes.is_empty()).then(|| crate::confirmations::render(&outcomes));
+        if let Some(notes) = outcome_notes.as_ref().filter(|_| drive != Driven::Bot) {
+            params.text = format!("{notes}\n\n{}", params.text);
+        }
         let history = trail.map(|trail| {
             let last = self.transcripts.len(&params.session_id);
             let first = (last + 1).saturating_sub(appended).max(1);
-            Memory { trail: working_set::with_turn(trail, first, last), header: working_set::with_turn(None, first, last) }
+            let trail = match &outcome_notes {
+                Some(notes) => Some(match trail {
+                    Some(trail) => format!("{trail}\n\n{notes}"),
+                    None => notes.clone(),
+                }),
+                None => trail,
+            };
+            Memory {
+                trail: working_set::with_turn(trail, first, last),
+                header: working_set::with_turn(outcome_notes.clone(), first, last),
+            }
         });
+        if !outcomes.is_empty() {
+            crate::confirmations::told(&self.store, &outcomes.iter().map(|outcome| outcome.id.clone()).collect::<Vec<_>>());
+        }
         self.transcripts.set_working(&params.session_id, true);
         self.transcripts.set_status(&params.session_id, "working", session.provider_session_id.as_deref());
         let host = self.clone();
@@ -5425,6 +5446,57 @@ mod mailbox_tests {
             let n: i64 = line[2..].split(' ').next().unwrap().parse().unwrap();
             assert!(crate::rules::typed_by_user(&rows[n as usize - 1]), "{line}");
         }
+    }
+
+    /// How a change the bot asked for ended reaches it once, in the header of its next
+    /// turn, above the header and not in the transcript's tail; the turn after that
+    /// is not told again.
+    #[test]
+    fn a_bot_hears_how_its_request_ended_in_the_next_turn_and_only_there() {
+        let world = world();
+        let ws = workspace(&world);
+        let probe = bot(&world, &ws, "Probe");
+        turn(&world, &probe, "hola");
+        settle(&world, &probe.id);
+        // Without full access, so the change waits.
+        let me = session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap();
+        session::update(
+            world.host.test_store(),
+            me.id,
+            me.name,
+            me.provider,
+            me.model,
+            me.description,
+            me.notifications,
+            "auto".into(),
+        )
+        .unwrap();
+
+        let caller =
+            crate::caller::Caller::from_session(session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap());
+        let asked = crate::confirmations::ask(
+            world.host.test_store(),
+            world.host.transcripts(),
+            &caller,
+            crate::confirmations::Proposal::Description { body: "You keep the notes.".into() },
+        )
+        .expect("ask");
+        let crate::confirmations::Asked::Pending(id) = asked else { panic!("it applied") };
+        // Still waiting: the next turn has nothing to say about it.
+        turn(&world, &probe, "sigues ahi?");
+        settle(&world, &probe.id);
+        assert!(!launches(&world)[1]["prompt"].as_str().unwrap().contains("<confirmation"));
+
+        crate::confirmations::answer(world.host.test_store(), world.host.transcripts(), &id, true).expect("answer");
+        turn(&world, &probe, "y ahora?");
+        settle(&world, &probe.id);
+        let heard = launches(&world)[2]["prompt"].as_str().unwrap().to_string();
+        assert_eq!(heard.matches("<confirmation kind=\"description\" outcome=\"applied\">").count(), 1, "{heard}");
+        assert!(heard.find("</confirmation>").unwrap() < heard.find("<turn block=").unwrap(), "{heard}");
+
+        turn(&world, &probe, "listo");
+        settle(&world, &probe.id);
+        assert!(!launches(&world)[3]["prompt"].as_str().unwrap().contains("<confirmation"), "told once");
     }
 
     /// A bot has a folder of its own from its first turn: its prompt says
