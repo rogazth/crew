@@ -600,6 +600,59 @@ pub enum NoteKind {
     Quiet,
 }
 
+/// What a change an agent asked for, and waits on the user to confirm, is about.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub enum ConfirmKind {
+    /// The agent's own description.
+    Description,
+    /// An entry of the agent's memory.
+    Memory,
+}
+
+/// Where a confirmation stands. Only `pending` waits; the rest are how it ended.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub enum ConfirmState {
+    Pending,
+    /// The user confirmed and the change was made.
+    Applied,
+    /// The user turned it down.
+    Declined,
+    /// The user confirmed, but what it changes was not what the agent saw: nothing was touched.
+    Stale,
+    /// The agent asked again for the same thing; the newer request is the one that waits.
+    Replaced,
+}
+
+/// A card in the chat: a change the agent asks the user to confirm. The
+/// block's `text` is what a model that reads the session sees; the window
+/// draws its own copy from these fields.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct BlockConfirm {
+    pub id: String,
+    pub kind: ConfirmKind,
+    /// `set`, `add`, `edit` or `remove`.
+    pub action: String,
+    /// The entry an `edit` or `remove` is about, as the agent names it ("m3").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<String>,
+    /// The text the agent proposes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub body: Option<String>,
+    /// The text it would replace, as it was when the agent asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub before: Option<String>,
+    pub state: ConfirmState,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
@@ -652,6 +705,12 @@ pub struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<NoteKind>,
+    /// Set on the `system` line that is a confirmation card: a change the
+    /// agent asked for, waiting on the user or settled. A line that is not a
+    /// card has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirm: Option<BlockConfirm>,
 }
 
 /// How full a session's context window is, as its CLI last reported it.
@@ -738,6 +797,21 @@ pub enum HarnessEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         kind: Option<NoteKind>,
+        /// The line is a confirmation card. A window that does not know the
+        /// field draws it as the note its `text` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        confirm: Option<BlockConfirm>,
+    },
+    /// A confirmation card was settled: its state and the line a model reads change.
+    #[serde(rename = "confirm.resolved")]
+    #[ts(rename = "confirm.resolved")]
+    ConfirmResolved {
+        #[serde(rename = "confirmId")]
+        #[ts(rename = "confirmId")]
+        confirm_id: String,
+        state: ConfirmState,
+        text: String,
     },
     #[serde(rename = "session.providerBound")]
     #[ts(rename = "session.providerBound")]

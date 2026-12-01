@@ -752,6 +752,7 @@ fn proto_session(row: &crew_core::session::Session) -> proto::Session {
             title: event.title.clone(),
         }),
         paused: row.paused,
+        pending_confirms: row.pending_confirms,
     }
 }
 
@@ -2086,6 +2087,14 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let store = hosts.store.clone();
             block(move || mailbox::dispose_users(&store, &session_id, &letter_id)).await?;
             Ok(Value::Null)
+        }
+        // The user's answer to a card an agent's change waits on: the change is made, or not, against
+        // what is there now, and the card says how it ended.
+        "confirm_answer" => {
+            let proto::ConfirmAnswer { confirm_id, apply } = parse(params)?;
+            let store = hosts.store.clone();
+            let transcripts = hosts.turns.transcripts().clone();
+            json(block(move || crew_core::confirmations::answer(&store, &transcripts, &confirm_id, apply)).await?)
         }
         "session_mark_read" => {
             let Id { id } = parse(params)?;

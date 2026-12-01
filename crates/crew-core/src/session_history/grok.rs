@@ -211,7 +211,10 @@ fn usage_of(update: &Map<String, Value>) -> TurnUsage {
 }
 
 /// A submitted prompt. `<user_query>` is the wrapper around it. Anything else
-/// that starts with `<` (`<user_info>`, `<git_status>`, a reminder) was injected.
+/// that starts with `<` (`<user_info>`, `<git_status>`, a reminder) was injected,
+/// except a text that opens with a tag Crew writes (`<workspace>`, `<message>`…):
+/// a session of the user's gets its workspace pasted on its first message, and a
+/// session that then looks empty would be cleared as disposable.
 fn user_prompt(update: &Map<String, Value>) -> Option<String> {
     let text = chunk_text(update)?;
     let trimmed = text.trim();
@@ -221,6 +224,9 @@ fn user_prompt(update: &Map<String, Value>) -> Option<String> {
     if let Some(body) = user_query_body(trimmed) {
         let body = body.trim();
         return (!body.is_empty()).then(|| body.to_string());
+    }
+    if crate::prompts::tag::opens_with_tag(trimmed) {
+        return Some(trimmed.to_string());
     }
     if trimmed.starts_with('<') {
         return None;
@@ -496,6 +502,42 @@ mod tests {
         let rows: Vec<&str> = blocks.iter().map(|block| block.text.as_str()).collect();
         assert_eq!(rows, ["Read hello", "ok"]);
         assert!(blocks.iter().all(|block| block.streaming != Some(true)));
+    }
+
+    /// A prompt that opens with a tag Crew writes is the user's conversation
+    /// (a session of the user's gets its workspace pasted on its first message);
+    /// what the CLI injects is not, and neither is a generic tag Crew also uses
+    /// inside its blocks.
+    #[test]
+    fn a_prompt_that_opens_with_a_tag_of_crews_is_a_conversation() {
+        let chunk = |text: &str| {
+            let line = serde_json::json!({"params": {"update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}}}});
+            line.to_string()
+        };
+        for yes in [
+            "<message from=\"a\" id=\"b\">hola</message>",
+            "<turn block=\"1\"/>\n\nhola",
+            "<workspace name=\"x\">\nA small web app.\n</workspace>\n\nhola",
+            "<bot>\nYou are Lead",
+        ] {
+            assert!(line_has_user_prompt(&chunk(yes)), "{yes}");
+            let blocks = decode(&format!("{}\n", chunk(yes)));
+            assert_eq!(blocks.first().map(|block| block.text.as_str()), Some(yes.trim()), "{yes}");
+        }
+        for no in [
+            "<user_info>home</user_info>",
+            "<git_status>clean</git_status>",
+            "<system-reminder>done</system-reminder>",
+            "<rules>x</rules>",
+            "<tools>",
+        ] {
+            assert!(!line_has_user_prompt(&chunk(no)), "{no}");
+        }
+        // Nothing the CLI recorded in the fixtures as injected passes for a prompt.
+        for line in include_str!("../../tests/fixtures/grok/acp.jsonl").lines() {
+            let injected = line.contains("<user_info>") || line.contains("<git_status>") || line.contains("<system-reminder>");
+            assert!(!(injected && line_has_user_prompt(line)), "{line}");
+        }
     }
 
     #[test]

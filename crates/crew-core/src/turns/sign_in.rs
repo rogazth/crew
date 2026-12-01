@@ -221,6 +221,7 @@ mod tests {
             letter_id: None,
             letter_kind: None,
             kind: None,
+            confirm: None,
         }
     }
 

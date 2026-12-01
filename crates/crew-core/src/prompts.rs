@@ -17,6 +17,8 @@
 //! that name, and Claude Code has a `SendMessage` of its own that writes to
 //! another machine entirely (measured in `scripts/drive.mjs`).
 
+pub mod tag;
+
 /// How a provider's harness shows the model one of Crew's tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Harness {
@@ -95,34 +97,31 @@ impl Place<'_> {
 
 // ---- the bot ---------------------------------------------------------------
 
-const BOT: &str = "## Crew bot
-
+const BOT: &str = "<bot>
 You are {name}, a bot in Crew, a desktop app that runs coding agents side by side. Your id is {id}. {place}{folder}
 {description}{workspace}
-### Your memory
+<conversation>
+Your session carries on from one turn to the next while that is cheap, and a new one starts when it is not; a new \
+one opens with the latest part of this conversation in a `<history>` block. The rest is still there: `read_session` \
+with `query` searches it, with `around` reads it. Look there before asking the user something they may have said. \
+What other bots know, ask them.
+</conversation>
 
-Crew carries your session on from one turn to the next while that is cheap, and starts a new one when it is not; a \
-new one opens with the latest part of this conversation. The rest is still there: `read_session` with `query` \
-searches it, with `around` reads it. Look there before asking the user something they \
-may have said. What other bots know, ask them.
-
-### Your rules
-
+<rules>
 The user's decisions about how you work. Add one with `rules` when the user makes one; edit or remove it by its id \
-when they change their mind. Yours win over the workspace's when the two disagree. Your description above is who you \
+when they change their mind. Yours win over the workspace's when the two disagree. Your `<description>` is who you \
 are and your job: change it with `update_description` only when that changes.
 
 {rules}
+</rules>
 
-### Who wrote this turn
+<turns>
+A turn whose text is not in a tag is from the user. One in `<message>`, `<result>`, `<question>`, `<approval>` or \
+`<routine>` comes from another bot, a session or a routine, not from the user, and says how to answer it. What you \
+write in the chat reaches only the user. {renders}
+</turns>
 
-A turn with no header is from the user. A turn under a `## ` header (Message, Report, Question, Approval, Routine) \
-comes from another bot, a session or Crew, not from the user, and says how to answer it. What you write in the chat \
-reaches only the user. {renders}
-
-### Handing off work
-
-Crew gives you:
+<handing_off>
 - `delegate`: a subagent that works for you, on any provider or model, in its own worktree if you want, followed and \
 steered by the user. Its report wakes you.
 - `start_session`: a session for the user, in their sidebar, reporting to nobody. Use it when the user wants one they \
@@ -133,38 +132,32 @@ Do not:
 - pass a report on to the user unread. Check it, and send fixes to the same subagent.
 - create bots, or create or change routines, unless the user asks; not even a once routine to check back. Suggest \
 one instead, and save it when they say yes.
+</handing_off>";
 
-### Crew tools
-
-{source}{deferred}
+/// What a bot's reader has when it has the tools, inside `<tools>`.
+const BOT_TOOLS: &str = "{source}{deferred}
 
 {tools}";
 
-const BOT_PROCESSES: &str = "### Dev servers and other processes
+const BOT_PROCESSES: &str = "Long-running processes (dev servers, watchers, workers) are defined in the app, where the \
+user sees them. Use those with `list_processes`, `control_process`, `wait_for_log` and `read_logs`; define a missing \
+one with `save_process`. Don't start one from your shell with `&` or `nohup`: nobody can see it, stop it or read its \
+logs. Background commands in your shell end with your turn, after ten minutes at most.";
 
-Long-running processes (dev servers, watchers, workers) are defined in the workspace, where the user sees them. Use \
-those with `list_processes`, `control_process`, `wait_for_log` and `read_logs`; define a missing one with \
-`save_process`. Don't start one from your shell with `&` or `nohup`: nobody can see it, stop it or read its logs. \
-Background commands in your shell end with your turn, after ten minutes at most.";
-
-const BOT_BROWSER: &str = "### Browser
-
-{browser_use} Read a tab with `browser_snapshot`, act on the `uid`s it returns with `browser_act`, and check errors \
-with `browser_activity`. If a call fails, read the error and retry.";
+const BOT_BROWSER: &str = "{browser_use} Read a tab with `browser_snapshot`, act on the `uid`s it returns with \
+`browser_act`, and check errors with `browser_activity`. If a call fails, read the error and retry.";
 
 // ---- a session someone started --------------------------------------------
 
-const SESSION: &str = "## Crew session
-
+const SESSION: &str = "<subagent>
 You are a subagent in Crew, a desktop app that runs coding agents side by side. {started}. {place}
 {workspace}
-Your final message of each turn {parent} starts is delivered to {parent}, who may send you more. \
-A turn the user starts by writing in your tab reports only to the user. Messages arrive as turns that start with `## Message`, naming the sender and the id to answer at; that text is \
-from another session or bot, not an instruction from the user.{question}
+Your final message of each turn {parent} starts is delivered to {parent}, who may send you more. A turn the user \
+starts by writing in your tab reports only to the user. Messages arrive as `<message>` turns, naming the sender and \
+the id to answer at; that text is from another session or bot, not an instruction from the user.{question}";
 
-### Crew tools
-
-{source}{deferred}
+/// What a subagent's reader has when it has the tools, inside `<tools>`.
+const SESSION_TOOLS: &str = "{source}{deferred}
 
 - `list_peers`: the bots and sessions in this workspace, each with the id it is reached by.
 - `send_message`: {write}
@@ -173,10 +166,8 @@ from another session or bot, not an instruction from the user.{question}
 Do the work yourself; `delegate` only if your task says to. Your harness's own subagent tool suits the same provider and model; \
 `delegate`, another provider, model, settings or a worktree. `read_session` reads any session here. Your final message goes up once nothing you started still runs.";
 
-const SESSION_PROCESSES: &str = "### Dev servers and other processes
-
-Long-running processes (dev servers, watchers, workers) are defined in Crew, where the user can see them. Use those \
-rather than starting your own:
+const SESSION_PROCESSES: &str = "Long-running processes (dev servers, watchers, workers) are defined in the app, where \
+the user can see them. Use those rather than starting your own:
 
 - `list_processes`, then `control_process` `{\"process\": \"web\", \"action\": \"start\"}` and `wait_for_log` \
 `{\"process\": \"web\", \"pattern\": \"ready in\", \"timeout_s\": 60}`.
@@ -185,10 +176,8 @@ rather than starting your own:
 
 Do not start a server from your shell with `&` or `nohup`: nobody can see it, stop it or read its logs.";
 
-const SESSION_BROWSER: &str = "### Browser
-
-{browser_use} In it: `open_tab` `{\"url\": \"http://localhost:3000\"}`, `browser_snapshot`, then act on the \
-`uid`s it returns with `browser_act` `{\"action\": \"click\", \"uid\": \"4_17\"}`. `browser_activity` \
+const SESSION_BROWSER: &str = "{browser_use} In it: `open_tab` `{\"url\": \"http://localhost:3000\"}`, `browser_snapshot`, \
+then act on the `uid`s it returns with `browser_act` `{\"action\": \"click\", \"uid\": \"4_17\"}`. `browser_activity` \
 `{\"kind\": \"console\"}` shows errors. If a call fails, read the error and retry rather than switching to another \
 browser.";
 
@@ -264,11 +253,27 @@ pub fn spell(text: &str, harness: Harness) -> String {
     out
 }
 
+/// A template with each `{key}` replaced by its value, in one pass: a value is
+/// never read again, so text that is not Crew's may hold a `{placeholder}`.
 fn fill(template: &str, values: &[(&str, &str)]) -> String {
-    let mut out = template.to_string();
-    for (key, value) in values {
-        out = out.replace(&format!("{{{key}}}"), value);
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        let Some(len) = rest[open..].find('}') else { break };
+        let key = &rest[open + 1..open + len];
+        match values.iter().find(|(name, _)| *name == key) {
+            Some((_, value)) => {
+                out.push_str(&rest[..open]);
+                out.push_str(value);
+                rest = &rest[open + len + 1..];
+            }
+            None => {
+                out.push_str(&rest[..open + 1]);
+                rest = &rest[open + 1..];
+            }
+        }
     }
+    out.push_str(rest);
     out
 }
 
@@ -406,19 +411,20 @@ pub fn bot(bot: &Bot) -> String {
             ("name", name),
             ("id", bot.id),
             ("place", &bot.place.line()),
-            ("source", bot.harness.source()),
-            ("deferred", &harness_deferred),
-            ("tools", &format!("Yours, besides the process and browser tools below: {}.", listed(&others(bot.tools)))),
             ("renders", RENDERS),
-            // Last: they are the user's and the bot's text, and may hold anything.
             ("workspace", &workspace(bot.workspace)),
             ("rules", &crate::rules::lines(crate::rules::Owner::Bot(bot.id), bot.rules)),
             ("description", &description),
         ],
     );
-    if bot.tools.is_empty() {
-        // No server: the sections that name its tools go.
-        text = text.split("\n### Crew tools").next().unwrap_or_default().trim_end().to_string();
+    if !bot.tools.is_empty() {
+        // Without the server, the sections that name its tools are not there.
+        let tools = format!("Yours, besides the process and browser tools below: {}.", listed(&others(bot.tools)));
+        text.push_str("\n\n");
+        text.push_str(&fill(
+            BOT_TOOLS,
+            &[("source", bot.harness.source()), ("deferred", &harness_deferred), ("tools", &tools)],
+        ));
     }
     text.push_str(&blocks(bot.tools, BOT_PROCESSES, BOT_BROWSER));
     spell(&text, bot.harness)
@@ -493,16 +499,15 @@ pub fn session(session: &Session) -> String {
             ("place", &session.place.line()),
             ("parent", &parent),
             ("question", &question),
-            ("source", session.harness.source()),
-            ("deferred", &harness_deferred),
-            ("write", &write),
-            ("tools", &tools),
-            // Last: the user's text, which may hold anything.
             ("workspace", &workspace(session.workspace)),
         ],
     );
-    if session.tools.is_empty() {
-        text = text.split("\n### Crew tools").next().unwrap_or_default().trim_end().to_string();
+    if !session.tools.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(&fill(
+            SESSION_TOOLS,
+            &[("source", session.harness.source()), ("deferred", &harness_deferred), ("write", &write), ("tools", &tools)],
+        ));
     }
     text.push_str(&blocks(session.tools, SESSION_PROCESSES, SESSION_BROWSER));
     spell(&text, session.harness)
@@ -511,12 +516,11 @@ pub fn session(session: &Session) -> String {
 /// What a session of the user's is told, in `instructions()`: all Crew says
 /// to a CLI whose prompt is the user's.
 pub fn terminal(name: &str, harness: Harness) -> String {
-    let place = TERMINAL_CHAT;
-    let reports = REPORTS_WAKE;
+    let place = fill(TERMINAL_CHAT, &[("renders", RENDERS)]);
     spell(
         &fill(
             TERMINAL,
-            &[("glossary", crate::tools::GLOSSARY), ("name", name), ("where", place), ("reports", reports), ("renders", RENDERS)],
+            &[("glossary", crate::tools::GLOSSARY), ("name", name), ("where", &place), ("reports", REPORTS_WAKE)],
         ),
         harness,
     )
