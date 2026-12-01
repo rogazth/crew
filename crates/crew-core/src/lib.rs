@@ -37,6 +37,8 @@ pub mod messages;
 pub mod paths;
 pub mod process;
 pub mod process_tools;
+#[cfg(test)]
+mod prompt_budget;
 pub mod prompts;
 pub mod provider_job;
 pub mod provider_login;
