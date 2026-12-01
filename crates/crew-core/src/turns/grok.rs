@@ -219,7 +219,7 @@ impl TurnHost {
         let mcp = self.mcp();
         let carries = carries_conversation(&session);
         let resume = conversation_to_resume(&session);
-        let persona = self.persona(&session, Harness::Grok, mcp.is_some(), &params.cwd);
+        let persona = self.system_prompt(&session, Harness::Grok, mcp.is_some(), &params.cwd);
         let model = Some(session.model.as_str()).filter(|model| !model.is_empty()).map(str::to_string);
         let effort = Some(session.effort.as_str()).filter(|effort| !effort.is_empty()).map(str::to_string);
         let files = path_list(&params, &HashSet::new());

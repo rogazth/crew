@@ -282,7 +282,7 @@ impl TurnHost {
         let carries = carries_conversation(&session);
         // Every turn: Codex keeps no system prompt Crew can set, and newer
         // catalogs override developer instructions.
-        let instructions = self.persona(&session, Harness::Mcp, self.mcp().is_some(), &params.cwd);
+        let instructions = self.system_prompt(&session, Harness::Mcp, self.mcp().is_some(), &params.cwd);
         let files = path_list(&params, &HashSet::new());
         let text = match (carries, &history) {
             // A bot carrying on its thread: this turn's header over the message.
@@ -1458,7 +1458,7 @@ fn codex_item(
             }
         }
         "contextCompaction" if completed => {
-            events.push(HarnessEvent::SessionNote { message: "Context compacted".into(), kind: Some(NoteKind::Note) });
+            events.push(HarnessEvent::SessionNote { message: crate::prompt_state::COMPACTED.into(), kind: Some(NoteKind::Note) });
         }
         _ => {
             let Some(row) = exec_item(item).filter(is_tool_item) else {

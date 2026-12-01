@@ -36,18 +36,41 @@ pub fn history(blocks: &[Block], harness: Harness) -> Option<String> {
     render(blocks, TAIL_BUDGET, harness)
 }
 
-/// The trail with the marker of this turn under it, a `<turn block="N"/>` that
-/// names the blocks the turn's message took (`first` to `last`, 1-based),
-/// numbered as the trail's messages are. A first turn has no trail and still
-/// the marker.
-pub fn with_turn(trail: Option<String>, first: usize, last: usize) -> String {
-    let marker = match first == last {
-        true => tag::marker(tag::TURN, &[("block", &last.to_string())]),
-        false => tag::marker(tag::TURN, &[("blocks", &format!("{first}-{last}"))]),
+/// What heads a turn: the blocks its message took (`first` to `last`,
+/// 1-based, numbered as the trail's messages are), today's date and the
+/// branch the bot is on. They are here and not in the system prompt so that
+/// the prompt stays the same from one day and one branch to the next.
+pub struct Turn<'a> {
+    pub first: usize,
+    pub last: usize,
+    pub date: &'a str,
+    pub branch: Option<&'a str>,
+}
+
+/// The trail with the heading of this turn under it, `<turn block="N" date=…
+/// branch=…/>`, and under it `notes`: what the user changed since the
+/// session's instructions were written, as `prompt_state` found it (empty for
+/// none). A first turn has no trail and still the heading.
+pub fn with_turn(trail: Option<String>, turn: &Turn, notes: &str) -> String {
+    let blocks = match turn.first == turn.last {
+        true => ("block", turn.last.to_string()),
+        false => ("blocks", format!("{}-{}", turn.first, turn.last)),
     };
+    let mut attrs: Vec<(&str, &str)> = vec![(blocks.0, &blocks.1)];
+    if !turn.date.is_empty() {
+        attrs.push(("date", turn.date));
+    }
+    if let Some(branch) = turn.branch.filter(|branch| !branch.is_empty()) {
+        attrs.push(("branch", branch));
+    }
+    let mut head = tag::marker(tag::TURN, &attrs);
+    if !notes.is_empty() {
+        head.push_str("\n\n");
+        head.push_str(notes);
+    }
     match trail {
-        Some(trail) => format!("{trail}\n\n{marker}"),
-        None => marker,
+        Some(trail) => format!("{trail}\n\n{head}"),
+        None => head,
     }
 }
 
@@ -868,16 +891,28 @@ mod tests {
         );
     }
 
-    /// The marker under the trail names the block the turn's message took,
-    /// or the blocks, when it carries several letters.
+    /// The heading under the trail names the block the turn's message took (or
+    /// the blocks, when it carries several letters), the date and the branch,
+    /// and carries the notes of what changed since the instructions.
     #[test]
-    fn the_turns_marker_names_its_block() {
-        assert_eq!(with_turn(None, 1, 1), "<turn block=\"1\"/>");
+    fn the_turns_heading_names_its_block_its_day_and_its_branch_and_carries_the_notes() {
+        let day = "Monday, 30 November 2026";
+        let turn = |first, last, branch| Turn { first, last, date: day, branch };
         assert_eq!(
-            with_turn(Some("<history>\nnote\n</history>".into()), 7, 7),
-            "<history>\nnote\n</history>\n\n<turn block=\"7\"/>"
+            with_turn(None, &turn(1, 1, Some("master")), ""),
+            "<turn block=\"1\" date=\"Monday, 30 November 2026\" branch=\"master\"/>"
         );
-        assert_eq!(with_turn(None, 7, 9), "<turn blocks=\"7-9\"/>");
+        assert_eq!(
+            with_turn(Some("<history>\nnote\n</history>".into()), &turn(7, 7, None), ""),
+            "<history>\nnote\n</history>\n\n<turn block=\"7\" date=\"Monday, 30 November 2026\"/>",
+            "a folder with no git has no branch"
+        );
+        assert_eq!(with_turn(None, &turn(7, 9, Some("")), ""), "<turn blocks=\"7-9\" date=\"Monday, 30 November 2026\"/>");
+        assert_eq!(
+            with_turn(None, &Turn { first: 2, last: 2, date: "", branch: Some("a\"b") }, "<rules_update>\nx\n</rules_update>"),
+            "<turn block=\"2\" branch=\"a&quot;b\"/>\n\n<rules_update>\nx\n</rules_update>",
+            "the notes go under the marker, a branch is escaped"
+        );
     }
 
     /// A message cannot close the block that holds the trail, and the budget

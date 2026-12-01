@@ -412,7 +412,7 @@ impl TurnHost {
         self.opencode_bind(session, conn, &oc)?;
         // A child, and a bot's episode, are told who they are on their first turn.
         let first = resume.is_none();
-        let persona = self.persona(session, Harness::Opencode, self.mcp().is_some(), &params.cwd);
+        let persona = self.system_prompt(session, Harness::Opencode, self.mcp().is_some(), &params.cwd);
         if let Some(persona) = persona.filter(|_| first) {
             ok(
                 client.put_json(
@@ -976,7 +976,10 @@ impl TurnHost {
                     }
                 }
                 "session.compaction.ended" => {
-                    events.push(HarnessEvent::SessionNote { message: "Context compacted".into(), kind: Some(NoteKind::Note) });
+                    events.push(HarnessEvent::SessionNote {
+                        message: crate::prompt_state::COMPACTED.into(),
+                        kind: Some(NoteKind::Note),
+                    });
                     stale = true;
                 }
                 "session.execution.succeeded" => {

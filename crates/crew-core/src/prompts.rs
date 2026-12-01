@@ -98,19 +98,18 @@ impl Place<'_> {
 // ---- the bot ---------------------------------------------------------------
 
 const BOT: &str = "<bot>
-You are {name}, a bot in Crew, a desktop app that runs coding agents side by side. Your id is {id}. {place}{folder}
+You are {name}, a bot in Crew, a desktop app that runs coding agents side by side. Your id is {id}. You work in {cwd}.{folder}
 {description}{workspace}
 <conversation>
-Your session carries on from one turn to the next while that is cheap, and a new one starts when it is not; a new \
-one opens with the latest part of this conversation in a `<history>` block. The rest is still there: `read_session` \
-with `query` searches it, with `around` reads it. Look there before asking the user something they may have said. \
-What other bots know, ask them.
+When a turn starts a new session, a `<history>` block brings the latest part of this conversation. The rest is \
+still there: `read_session` with `query` searches it, with `around` reads it. Look there before asking the user what \
+they may have said, and ask other bots what they know.
 </conversation>
 
 <rules>
 The user's decisions about how you work. Add one with `rules` when the user makes one; edit or remove it by its id \
-when they change their mind. Yours win over the workspace's when the two disagree. Your `<description>` is who you \
-are and your job: change it with `update_description` only when that changes.
+when they change their mind. Yours win over the workspace's when the two disagree. Change your \
+`<description>` with `update_description` only when who you are or your job changes.
 
 {rules}
 </rules>
@@ -119,6 +118,9 @@ are and your job: change it with `update_description` only when that changes.
 A turn whose text is not in a tag is from the user. One in `<message>`, `<result>`, `<question>`, `<approval>` or \
 `<routine>` comes from another bot, a session or a routine, not from the user, and says how to answer it. What you \
 write in the chat reaches only the user. {renders}
+
+Each turn opens with `<turn>`: its block for `read_session`, the date and your branch. A `<description_update>`, \
+`<workspace_update>` or `<rules_update>` under it replaces what these instructions say.
 </turns>
 
 <handing_off>
@@ -325,7 +327,9 @@ pub struct Bot<'a> {
     pub name: &'a str,
     pub id: &'a str,
     pub description: &'a str,
-    pub place: Place<'a>,
+    /// Where it works. Today's date and its branch are not here: they head
+    /// each turn (`working_set::with_turn`), so this text can stay the same.
+    pub cwd: &'a str,
     pub harness: Harness,
     /// What `tools/list` answers it with; empty when Crew's server is not
     /// there, and then nothing about tools is said.
@@ -361,14 +365,13 @@ impl Workspace {
     }
 }
 
-/// The workspace's `<workspace>` block, with a line break either side; empty
-/// when the user wrote nothing about it. Its name and text are the user's, so
-/// they go through [`tag::attr`] and [`tag::body`].
-pub fn workspace(workspace: Option<&Workspace>) -> String {
-    let Some(workspace) = workspace else { return String::new() };
+/// What a workspace says, inside its block: the description, then its rules.
+/// None when the user wrote nothing. The text is the user's, so it goes
+/// through [`tag::body`].
+fn workspace_text(workspace: &Workspace) -> Option<String> {
     let description = workspace.description.trim();
     if description.is_empty() && workspace.rules.is_empty() {
-        return String::new();
+        return None;
     }
     let mut parts = Vec::new();
     if !description.is_empty() {
@@ -378,7 +381,83 @@ pub fn workspace(workspace: Option<&Workspace>) -> String {
         let lines = crate::rules::lines(crate::rules::Owner::Workspace(&workspace.id), &workspace.rules);
         parts.push(format!("Rules for everyone who works here:\n{lines}"));
     }
-    format!("\n{}\n", tag::block(tag::WORKSPACE, &[("name", workspace.name.trim())], &parts.join("\n\n")))
+    Some(parts.join("\n\n"))
+}
+
+/// The workspace's `<workspace>` block, with a line break either side; empty
+/// when the user wrote nothing about it. Its name is the user's, so it goes
+/// through [`tag::attr`].
+pub fn workspace(workspace: Option<&Workspace>) -> String {
+    let Some(workspace) = workspace else { return String::new() };
+    match workspace_text(workspace) {
+        Some(text) => format!("\n{}\n", tag::block(tag::WORKSPACE, &[("name", workspace.name.trim())], &text)),
+        None => String::new(),
+    }
+}
+
+// ---- what changed since the instructions were written ----------------------------
+
+/// A change to a bot's name or description, as a note at the start of a turn:
+/// `name` when it was renamed, `description` (`""` when cleared) when that
+/// changed. None when neither did.
+pub fn description_update(name: Option<&str>, description: Option<&str>) -> Option<String> {
+    let mut lines = Vec::new();
+    if let Some(name) = name {
+        lines.push(format!("The user renamed you to {}.", tag::body(name.trim())));
+    }
+    match description.map(str::trim) {
+        Some("") => lines.push("The user cleared your description.".to_string()),
+        Some(text) => {
+            lines.push(format!("The user changed your description. It replaces your `<description>`:\n{}", tag::body(text)))
+        }
+        None => {}
+    }
+    (!lines.is_empty()).then(|| tag::block(tag::DESCRIPTION_UPDATE, &[], &lines.join("\n")))
+}
+
+/// A change to the workspace's description or rules, whole, since it replaces
+/// what the instructions say. `None` or an empty workspace says it is cleared.
+pub fn workspace_update(workspace: Option<&Workspace>) -> String {
+    let said = workspace.and_then(|workspace| workspace_text(workspace).map(|text| (workspace, text)));
+    let body = match said {
+        Some((workspace, text)) => format!(
+            "The user changed the workspace \"{}\". This replaces the `<workspace>` in your instructions:\n{text}",
+            tag::body(workspace.name.trim())
+        ),
+        None => "The user cleared what the workspace said; nothing replaces it.".to_string(),
+    };
+    tag::block(tag::WORKSPACE_UPDATE, &[], &body)
+}
+
+/// A change to a bot's own rules: those added or edited, in full, and the ids
+/// of those removed. None when there is none.
+pub fn rules_update(added: &[crate::rules::Rule], edited: &[crate::rules::Rule], removed: &[i64]) -> Option<String> {
+    let line = |verb: &str, rule: &crate::rules::Rule| {
+        format!("{verb} [{}] {}", crate::rules::label(rule.id), tag::body(&crate::rules::tidy(&rule.body)))
+    };
+    let mut lines = vec!["Your rules changed since your instructions were written:".to_string()];
+    lines.extend(added.iter().map(|rule| line("Added", rule)));
+    lines.extend(edited.iter().map(|rule| line("Edited", rule)));
+    lines.extend(removed.iter().map(|id| format!("Removed [{}].", crate::rules::label(*id))));
+    (lines.len() > 1).then(|| tag::block(tag::RULES_UPDATE, &[], &lines.join("\n")))
+}
+
+/// `text` without the notes at its start: what a reader of the message wants
+/// when the notes were put ahead of it for the model.
+pub fn without_notes(text: &str) -> &str {
+    let mut rest = text;
+    'notes: loop {
+        let trimmed = rest.trim_start();
+        for name in [tag::DESCRIPTION_UPDATE, tag::WORKSPACE_UPDATE, tag::RULES_UPDATE] {
+            if trimmed.starts_with(&format!("<{name}>")) {
+                if let Some(end) = trimmed.find(&tag::close(name)) {
+                    rest = &trimmed[end + tag::close(name).len()..];
+                    continue 'notes;
+                }
+            }
+        }
+        return if std::ptr::eq(rest, text) { text } else { rest.trim_start() };
+    }
 }
 
 /// What a session of the user's is told in its system prompt: the same
@@ -411,7 +490,7 @@ pub fn bot(bot: &Bot) -> String {
             ("folder", &folder),
             ("name", &name),
             ("id", bot.id),
-            ("place", &bot.place.line()),
+            ("cwd", bot.cwd),
             ("renders", RENDERS),
             ("workspace", &workspace(bot.workspace)),
             ("rules", &crate::rules::lines(crate::rules::Owner::Bot(bot.id), bot.rules)),
@@ -434,10 +513,11 @@ pub fn bot(bot: &Bot) -> String {
 /// What of a prompt is the user's, as digests: what a session was told of it,
 /// so the next turn can say what changed since (see [`crate::prompt_state`]).
 /// A part is empty when the prompt does not carry it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Parts {
-    /// A bot's name and description. Bots only.
-    pub identity: String,
+    /// A bot's name, and its description (both trimmed). Bots only.
+    pub name: String,
+    pub description: String,
     /// The `<workspace>` block as rendered; `""` when the user wrote nothing.
     pub workspace: String,
     /// Each of a bot's rules, by id, as a digest of its text. Bots only.
@@ -462,18 +542,32 @@ pub fn rule_digest(rule: &crate::rules::Rule) -> String {
     digest(&crate::rules::tidy(&rule.body))
 }
 
-/// A bot's name and description as one digest: what `<description_update>` is
-/// about.
-pub fn identity_digest(name: &str, description: &str) -> String {
-    digest(&format!("{}\n{}", name.trim(), description.trim()))
+/// A bot's name as a digest.
+pub fn name_digest(name: &str) -> String {
+    digest(name.trim())
+}
+
+/// A bot's description as a digest; `""` for none, so that no description is
+/// the same on both sides of a comparison.
+pub fn description_digest(description: &str) -> String {
+    match description.trim() {
+        "" => String::new(),
+        text => digest(text),
+    }
 }
 
 /// The user's parts of what [`bot`] renders for `bot`.
 pub fn bot_parts(bot: &Bot) -> Parts {
+    parts_of_bot(bot.name, bot.description, bot.rules, bot.workspace)
+}
+
+/// [`bot_parts`] from what a bot is made of, for a caller that has no [`Bot`].
+pub fn parts_of_bot(name: &str, description: &str, rules: &[crate::rules::Rule], workspace: Option<&Workspace>) -> Parts {
     Parts {
-        identity: identity_digest(bot.name, bot.description),
-        workspace: workspace_digest(bot.workspace),
-        rules: bot.rules.iter().map(|rule| (rule.id, rule_digest(rule))).collect(),
+        name: name_digest(name),
+        description: description_digest(description),
+        workspace: workspace_digest(workspace),
+        rules: rules.iter().map(|rule| (rule.id, rule_digest(rule))).collect(),
     }
 }
 
@@ -499,7 +593,7 @@ pub fn bot_template(harness: Harness, tools: &[&str], folder: bool) -> String {
         name: "x",
         id: "x",
         description: "x",
-        place: Place { date: "x", cwd: "x", branch: Some("x") },
+        cwd: "x",
         harness,
         tools,
         rules: &rules,
@@ -623,7 +717,7 @@ mod tests {
             name: "Lead",
             id: "b0b",
             description: "You keep the roadmap.",
-            place: PLACE,
+            cwd: PLACE.cwd,
             harness,
             tools,
             rules: &[],
@@ -705,11 +799,12 @@ mod tests {
         let text = render_bot(Harness::Mcp, &every(CallerKind::Bot));
         assert!(text.starts_with("<bot>\nYou are Lead, a bot in Crew"), "{text}");
         assert!(text.ends_with("\n</bot>"), "{text}");
-        assert!(text.contains("Your id is b0b. Today is Monday, 5 October 2026. You work in /work/app, on branch main.\n\n<description>\nYou keep the roadmap.\n</description>\n\n<conversation>"), "{text}");
+        assert!(text.contains("Your id is b0b. You work in /work/app.\n\n<description>\nYou keep the roadmap.\n</description>\n\n<conversation>"), "{text}");
         assert!(text.contains("`<message>`, `<result>`, `<question>`, `<approval>` or `<routine>`"), "{text}");
         assert!(text.contains("not from the user, and says how to answer it"), "{text}");
         assert!(text.contains("`mcp__crew__read_session` with `query` searches it, with `around` reads it."), "{text}");
-        let memory = text.split("<conversation>").nth(1).and_then(|rest| rest.split("</conversation>").next()).unwrap_or_default();
+        let memory =
+            text.split("<conversation>").nth(1).and_then(|rest| rest.split("</conversation>").next()).unwrap_or_default();
         assert!(!memory.contains("update_description"), "the description is not a notebook:\n{memory}");
         assert!(text.contains("Background commands in your shell end with your turn"), "{text}");
         assert!(text.contains("Never move to the user's browser on your own."), "{text}");
@@ -735,7 +830,7 @@ mod tests {
             name: "Home",
             id: "b0b",
             description: "You run the house.",
-            place: PLACE,
+            cwd: PLACE.cwd,
             harness: Harness::Mcp,
             tools: &tools,
             rules: &rules,
@@ -746,8 +841,8 @@ mod tests {
             text.contains(
                 "<rules>\nThe user's decisions about how you work. Add one with `mcp__crew__rules` when the user \
                  makes one; edit or remove it by its id when they change their mind. Yours win over the workspace's when \
-                 the two disagree. Your `<description>` is who you are and your job: change it with \
-                 `mcp__crew__update_description` only when that changes.\n\n"
+                 the two disagree. Change your `<description>` with `mcp__crew__update_description` only \
+                 when who you are or your job changes.\n\n"
             ),
             "{text}"
         );
@@ -775,7 +870,7 @@ mod tests {
             name: "Home",
             id: "b0b",
             description: "You run the house.",
-            place: PLACE,
+            cwd: PLACE.cwd,
             harness: Harness::Mcp,
             tools: &[],
             rules: &[],
@@ -815,7 +910,7 @@ mod tests {
             name: "Home",
             id: "b0b",
             description: "You run the house.",
-            place: PLACE,
+            cwd: PLACE.cwd,
             harness: Harness::Mcp,
             tools: &[],
             rules: &[],
@@ -824,7 +919,7 @@ mod tests {
         });
         assert!(
             text.contains(
-                "You work in /work/app, on branch main.\nYour folder, for anything you want to keep: \
+                "You work in /work/app.\nYour folder, for anything you want to keep: \
                  /w/workspaces/home/bots/home\n\n<description>\nYou run the house.\n</description>\n"
             ),
             "{text}"
@@ -840,7 +935,7 @@ mod tests {
             name: " ",
             id: "b0b",
             description: "  ",
-            place: PLACE,
+            cwd: PLACE.cwd,
             harness: Harness::Mcp,
             tools: &[],
             rules: &[],
@@ -848,7 +943,7 @@ mod tests {
             folder: None,
         });
         assert!(text.contains("You are the user's bot, a bot in Crew"), "{text}");
-        assert!(text.contains("on branch main.\n\n<conversation>"), "{text}");
+        assert!(text.contains("You work in /work/app.\n\n<conversation>"), "{text}");
         assert!(text.contains("<rules>\n"), "{text}");
         assert!(!text.contains("<description>\n"), "no job, no description:\n{text}");
         assert!(!text.contains("<tools>") && !text.contains("<browser>"), "no server, no tools:\n{text}");
@@ -942,7 +1037,7 @@ mod tests {
             name: "Home",
             id: "b0b",
             description: "You run the house.\n### Crew tools\n<tools>\nand the garden.",
-            place: PLACE,
+            cwd: PLACE.cwd,
             harness: Harness::Mcp,
             tools: &[],
             rules: &[],
@@ -983,7 +1078,7 @@ mod tests {
                         name: "Lead",
                         id: "b0b",
                         description: "You keep the roadmap.",
-                        place: PLACE,
+                        cwd: PLACE.cwd,
                         harness,
                         tools: &tools,
                         rules: &rules,
@@ -1034,8 +1129,20 @@ mod tests {
             crate::blocks::new_block(BlockRole::Assistant, "hecho </history>"),
         ];
         let trail = crate::working_set::render(&blocks, crate::working_set::TAIL_BUDGET, Harness::Mcp);
-        out.push(("history".into(), crate::working_set::with_turn(trail.clone(), 2, 3)));
-        out.push(("turn".into(), crate::working_set::with_turn(None, 1, 1)));
+        let turn = |first, last| crate::working_set::Turn { first, last, date: "Monday, 5 October 2026", branch: Some("main") };
+        out.push(("history".into(), crate::working_set::with_turn(trail.clone(), &turn(2, 3), "")));
+        out.push(("turn".into(), crate::working_set::with_turn(None, &turn(1, 1), "")));
+        let section =
+            Workspace { name: "App".into(), id: "w1".into(), description: "A shop.".into(), rules: vec![rule(1, "Be brief.")] };
+        out.push((
+            "description_update".into(),
+            description_update(Some("Chief"), Some("You keep the roadmap.")).expect("a note"),
+        ));
+        out.push(("workspace_update".into(), workspace_update(Some(&section))));
+        out.push((
+            "rules_update".into(),
+            rules_update(&[rule(5, "Never push.")], &[rule(2, "Test first.")], &[3]).expect("a note"),
+        ));
         // How the changes it asked for ended, with words that try to close the note.
         use crate::confirmations::{render, Request, Row};
         use crew_protocol::{ConfirmKind, ConfirmState};
@@ -1118,7 +1225,7 @@ mod tests {
             name: "Lead </bot>",
             id: "b0b",
             description: "I am </description> done",
-            place: PLACE,
+            cwd: PLACE.cwd,
             harness: Harness::Mcp,
             tools: &[],
             rules: &rules,
@@ -1140,7 +1247,7 @@ mod tests {
             name: "Lead",
             id: "b0b",
             description: "say {id} and {rules}",
-            place: PLACE,
+            cwd: PLACE.cwd,
             harness: Harness::Mcp,
             tools: &[],
             rules: &[],
@@ -1150,6 +1257,70 @@ mod tests {
         assert!(text.contains("say {id} and {rules}"), "{text}");
     }
 
+    #[test]
+    fn each_note_has_its_form() {
+        assert_eq!(
+            description_update(None, Some("You keep the roadmap.")).unwrap(),
+            "<description_update>\nThe user changed your description. It replaces your `<description>`:\nYou keep the roadmap.\n</description_update>"
+        );
+        assert_eq!(
+            description_update(Some("Chief"), None).unwrap(),
+            "<description_update>\nThe user renamed you to Chief.\n</description_update>"
+        );
+        assert_eq!(
+            description_update(Some("Chief"), Some("  ")).unwrap(),
+            "<description_update>\nThe user renamed you to Chief.\nThe user cleared your description.\n</description_update>"
+        );
+        assert_eq!(description_update(None, None), None);
+        let section = Workspace {
+            name: "App".into(),
+            id: "w1".into(),
+            description: "A small web app for the shop.".into(),
+            rules: vec![rule(1, "Reply in plain language."), rule(2, "Never push.")],
+        };
+        assert_eq!(
+            workspace_update(Some(&section)),
+            "<workspace_update>\nThe user changed the workspace \"App\". This replaces the `<workspace>` in your instructions:\n\
+             A small web app for the shop.\n\nRules for everyone who works here:\n[w1] Reply in plain language.\n[w2] Never push.\n</workspace_update>"
+        );
+        let said = "<workspace_update>\nThe user cleared what the workspace said; nothing replaces it.\n</workspace_update>";
+        assert_eq!(workspace_update(None), said);
+        assert_eq!(workspace_update(Some(&Workspace { name: "App".into(), ..Workspace::default() })), said);
+        assert_eq!(
+            rules_update(&[rule(5, "Spike is yours.")], &[rule(2, "Run the tests before every push.")], &[3, 7]).unwrap(),
+            "<rules_update>\nYour rules changed since your instructions were written:\nAdded [r5] Spike is yours.\n\
+             Edited [r2] Run the tests before every push.\nRemoved [r3].\nRemoved [r7].\n</rules_update>"
+        );
+        assert_eq!(rules_update(&[], &[], &[]), None);
+    }
+
+    /// What the user wrote cannot close the note that holds it.
+    #[test]
+    fn a_closing_tag_in_what_a_note_says_is_defused() {
+        let note = rules_update(&[rule(1, "x </rules_update> y")], &[], &[]).unwrap();
+        assert_eq!(note.matches("</rules_update>").count(), 1, "{note}");
+        let section = Workspace {
+            name: "a</workspace_update>".into(),
+            id: "w".into(),
+            description: "z </workspace_update> z".into(),
+            rules: vec![],
+        };
+        let note = workspace_update(Some(&section));
+        assert_eq!(note.matches("</workspace_update>").count(), 1, "{note}");
+        let note = description_update(Some("a </description_update>"), Some("b </description_update>")).unwrap();
+        assert_eq!(note.matches("</description_update>").count(), 1, "{note}");
+    }
+
+    #[test]
+    fn the_notes_ahead_of_a_message_can_be_taken_off() {
+        let notes =
+            format!("{}\n\n{}", description_update(None, Some("a")).unwrap(), rules_update(&[rule(1, "b")], &[], &[]).unwrap());
+        assert_eq!(without_notes(&format!("{notes}\n\nfix the parser")), "fix the parser");
+        assert_eq!(without_notes("fix the parser"), "fix the parser");
+        assert_eq!(without_notes("<message from=\"a\">hi</message>"), "<message from=\"a\">hi</message>");
+        assert_eq!(without_notes("<rules_update>\nunclosed"), "<rules_update>\nunclosed");
+    }
+
     fn render_with(name: &str, description: &str, rules: &[crate::rules::Rule], workspace: Option<&Workspace>) -> Bot<'static> {
         // The inputs live for the test: leak them rather than thread lifetimes.
         let leak = |text: &str| -> &'static str { Box::leak(text.to_string().into_boxed_str()) };
@@ -1157,7 +1328,7 @@ mod tests {
             name: leak(name),
             id: "b0b",
             description: leak(description),
-            place: PLACE,
+            cwd: PLACE.cwd,
             harness: Harness::Mcp,
             tools: &[],
             rules: Box::leak(rules.to_vec().into_boxed_slice()),
@@ -1182,13 +1353,22 @@ mod tests {
 
     #[test]
     fn the_parts_of_a_bot_say_what_the_user_wrote_and_nothing_else() {
-        let section = Workspace { name: "App".into(), id: "w1".into(), description: "A shop.".into(), rules: vec![rule(1, "Be brief.")] };
+        let section =
+            Workspace { name: "App".into(), id: "w1".into(), description: "A shop.".into(), rules: vec![rule(1, "Be brief.")] };
         let rules = [rule(1, "Run the tests."), rule(4, "Never push.")];
         let a = bot_parts(&render_with("Lead", "You keep the roadmap.", &rules, Some(&section)));
         assert_eq!(a.rules.keys().copied().collect::<Vec<_>>(), [1, 4]);
-        assert_eq!(a, bot_parts(&render_with("Lead", "  You keep the roadmap.\n", &rules, Some(&section))), "whitespace around is not a change");
-        assert_ne!(a.identity, bot_parts(&render_with("Lead", "You keep the notes.", &rules, Some(&section))).identity);
-        assert_ne!(a.identity, bot_parts(&render_with("Chief", "You keep the roadmap.", &rules, Some(&section))).identity);
+        assert_eq!(
+            a,
+            bot_parts(&render_with("Lead", "  You keep the roadmap.\n", &rules, Some(&section))),
+            "whitespace around is not a change"
+        );
+        let renamed = bot_parts(&render_with("Chief", "You keep the roadmap.", &rules, Some(&section)));
+        let rewritten = bot_parts(&render_with("Lead", "You keep the notes.", &rules, Some(&section)));
+        assert_eq!(a.name, rewritten.name, "a new description is not a new name");
+        assert_ne!(a.description, rewritten.description);
+        assert_eq!(a.description, renamed.description, "a new name is not a new description");
+        assert_ne!(a.name, renamed.name);
         let edited = [rule(1, "Run the tests."), rule(4, "Push when told.")];
         let b = bot_parts(&render_with("Lead", "You keep the roadmap.", &edited, Some(&section)));
         assert_eq!((a.rules[&1].as_str(), a.rules[&4].as_str() == b.rules[&4]), (b.rules[&1].as_str(), false));

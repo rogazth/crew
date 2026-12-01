@@ -348,6 +348,9 @@ pub fn set_description(store: &Store, session_id: &str, body: &str) -> Result<()
     // The window's sheet and lists hold the row they loaded; this is what tells
     // them, on whichever machine the daemon runs, that it changed.
     store.session_changed(session_id);
+    // The agent wrote it, or the user confirmed what it asked for, and the outcome tells it: it is
+    // not told again as a change of its instructions (`prompt_state`).
+    crate::prompt_state::absorb_description(store, session_id, body);
     Ok(())
 }
 
