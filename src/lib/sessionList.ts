@@ -27,3 +27,76 @@ export function applyUpdated(held: Session, row: Session): Session {
     ...(row.paused !== undefined ? { paused: row.paused } : {}),
   };
 }
+
+export type SessionChange = (session: Session) => Session;
+export type SessionEdit = readonly [id: string, change: SessionChange];
+
+/**
+ * Edits by session id, applied in order over every workspace's list in one
+ * pass. A list nothing touched keeps its identity, and so does the registry
+ * when no edit changed a row.
+ */
+export function editRegistry(registry: Record<string, Session[]>, edits: readonly SessionEdit[]): Record<string, Session[]> {
+  const byId = new Map<string, SessionChange[]>();
+  for (const [id, change] of edits) {
+    const chain = byId.get(id);
+    if (chain) chain.push(change);
+    else byId.set(id, [change]);
+  }
+  let next = registry;
+  for (const [workspace, list] of Object.entries(registry)) {
+    let edited: Session[] | null = null;
+    list.forEach((session, at) => {
+      const chain = byId.get(session.id);
+      if (!chain) return;
+      const row = chain.reduce((held, change) => change(held), session);
+      if (row === session) return;
+      edited ??= list.slice();
+      edited[at] = row;
+    });
+    if (edited) next = { ...next, [workspace]: edited };
+  }
+  return next;
+}
+
+/** How long a burst of edits from the daemon waits to land as one render. */
+export const EDIT_WINDOW_MS = 100;
+
+/**
+ * Edits the daemon's events cause, handed to `apply` at most once per
+ * `windowMs`: the first goes at once, the ones that follow close behind it
+ * wait for the window to end and go together. A user's own edit passes
+ * `now`, which takes whatever waits along with it so the order holds.
+ */
+export function editQueue(apply: (edits: SessionEdit[]) => void, windowMs = EDIT_WINDOW_MS) {
+  let waiting: SessionEdit[] = [];
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let last = -Infinity;
+
+  function flush() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    if (waiting.length === 0) return;
+    const batch = waiting;
+    waiting = [];
+    last = Date.now();
+    apply(batch);
+  }
+
+  return {
+    push(id: string, change: SessionChange, now = false) {
+      waiting.push([id, change]);
+      if (now) return flush();
+      if (timer !== null) return;
+      const left = last + windowMs - Date.now();
+      if (left <= 0) flush();
+      else timer = setTimeout(flush, left);
+    },
+    flush,
+    cancel() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      waiting = [];
+    },
+  };
+}
