@@ -35,6 +35,8 @@ type Props = {
   /** The last block a search hit sent the reader to: scrolled to once, and
    *  left marked so the phase holding it stays open. */
   focusId: string | null;
+  /** Pending confirmation cards older than the page held: they belong at the foot all the same. */
+  waitingCards?: Block[] | undefined;
   /** False while the chat's find is open: it places the word it found, not the row holding it. */
   placeFocus?: boolean;
   onApprove: (requestId: number, decision: ApprovalDecision) => void;
@@ -88,6 +90,7 @@ export function Transcript({
   loadingEarlier,
   onLoadEarlier,
   focusId,
+  waitingCards: outside,
   placeFocus = true,
   onApprove,
   onAnswer,
@@ -115,7 +118,7 @@ export function Transcript({
   const { rows, queued } = useMemo(() => {
     const grouped = groupRows(blocks, calls.size > 0 ? new Set(calls.keys()) : undefined);
     // A card still waiting on the user does not scroll away with what the agent does after it: it stays at the foot until answered.
-    const waitingCards = grouped.filter(waitsOnConfirm);
+    const waitingCards = [...(outside && outside.length > 0 ? groupRows(outside).filter(waitsOnConfirm) : []), ...grouped.filter(waitsOnConfirm)];
     const split = splitQueued(waitingCards.length > 0 ? grouped.filter((row) => !waitsOnConfirm(row)) : grouped);
     // The message the agent is already working on is that turn's prompt. It
     // sits above the working line; only what is still waiting stays queued.
@@ -126,7 +129,7 @@ export function Transcript({
       : split.rows;
     const shown = inThread ? threadRows(rows, working) : foldTurns(rows, working);
     return { rows: waitingCards.length > 0 ? [...shown, ...waitingCards] : shown, queued };
-  }, [blocks, calls, inThread, working]);
+  }, [blocks, outside, calls, inThread, working]);
 
   const onScroll = useCallback(() => {
     const el = scroller.current;

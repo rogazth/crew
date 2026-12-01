@@ -47,6 +47,7 @@ export function DefaultChatSurface({
   readOnly = false,
   finding = null,
   onCloseFind,
+  waitingCards,
 }: ChatSurfaceProps) {
   const surface = useRef<HTMLDivElement>(null);
   // The row the find left the reader on keeps its mark, but closing the bar
@@ -93,6 +94,7 @@ export function DefaultChatSurface({
             loadingEarlier={loadingEarlier}
             onLoadEarlier={onLoadEarlier}
             focusId={focusId}
+            waitingCards={waitingCards}
             placeFocus={finding === null}
             onApprove={onApprove}
             onAnswer={onAnswer}

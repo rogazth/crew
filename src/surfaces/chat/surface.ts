@@ -63,4 +63,6 @@ export type ChatSurfaceProps = {
   /** ⌘F's find bar is open, and each press bumps this. Absent or null: closed. */
   finding?: number | null;
   onCloseFind?: () => void;
+  /** Cards still waiting on the user that sit before the page held: drawn at the foot with the rest. */
+  waitingCards?: Block[];
 };

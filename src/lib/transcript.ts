@@ -21,6 +21,8 @@ export type ThreadSnapshot = {
   /** The last block a search hit sent the reader to. Kept, not consumed: the
    *  chat scrolls to it once and leaves it marked. */
   focusId: string | null;
+  /** Cards still waiting on the user that the page held does not reach back to. */
+  waitingCards: Block[];
 };
 
 type Thread = {
@@ -35,6 +37,8 @@ type Thread = {
   more: boolean;
   loadingEarlier: boolean;
   focusId: string | null;
+  /** Every pending confirmation card the daemon knows, from the last read. */
+  cards: Block[];
   snapshot: ThreadSnapshot;
   loading: Promise<void> | null;
   /** The page before the first one, while it is on its way. */
@@ -50,6 +54,7 @@ const EMPTY: ThreadSnapshot = {
   more: false,
   loadingEarlier: false,
   focusId: null,
+  waitingCards: [],
 };
 
 const threads = new Map<string, Thread>();
@@ -93,6 +98,7 @@ function thread(id: string): Thread {
       more: false,
       loadingEarlier: false,
       focusId: null,
+      cards: [],
       snapshot: EMPTY,
       loading: null,
       earlier: null,
@@ -154,6 +160,8 @@ export async function reload(id: string): Promise<void> {
   try {
     const page = await client.request<MessagePage>("transcript_tail", { sessionId: id, limit: PAGE });
     take(row, page);
+    // A card older than the page is still something to answer.
+    row.cards = page.waiting ?? [];
     row.env = env;
   } catch {
     /* keep whatever we already have */
@@ -245,9 +253,15 @@ async function fetchEarlier(row: Thread, id: string): Promise<void> {
   publish(row);
 }
 
+/** A card that was answered no longer waits, wherever it sits. */
+function settleCards(row: Thread, event: HarnessEvent): void {
+  if (event.type === "confirm.resolved" && row.cards.length > 0) row.cards = row.cards.filter((card) => card.confirm?.id !== event.confirmId);
+}
+
 export function apply(id: string, event: HarnessEvent): void {
   const row = thread(id);
   row.blocks = applyEvent(row.blocks, event);
+  settleCards(row, event);
   schedule(row);
 }
 
@@ -260,6 +274,7 @@ function applyRemote(id: string, seq: number, event: HarnessEvent): void {
   }
   row.seq = seq;
   row.blocks = applyEvent(row.blocks, event);
+  settleCards(row, event);
   schedule(row);
 }
 
@@ -291,8 +306,16 @@ function schedule(row: Thread): void {
   });
 }
 
+/** The waiting cards the blocks in hand do not hold: the same list while nothing changed, so a memo on it holds. */
+function outsideCards(row: Thread): Block[] {
+  const out = row.cards.filter((card) => !row.blocks.some((block) => block.confirm?.id === card.confirm?.id));
+  const held = row.snapshot.waitingCards;
+  return out.length === held.length && out.every((card, at) => card.confirm?.id === held[at]?.confirm?.id) ? held : out;
+}
+
 function publish(row: Thread): void {
   row.snapshot = {
+    waitingCards: outsideCards(row),
     blocks: row.blocks,
     ready: row.ready,
     working: row.working,
