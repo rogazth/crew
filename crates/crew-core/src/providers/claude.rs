@@ -1366,7 +1366,7 @@ mod tests {
     /// the CLI expands it. A turn that is a command carries no note.
     #[test]
     fn a_note_ahead_of_a_skill_is_the_block_before_it() {
-        let note = "<workspace_update>\nThe user cleared what the workspace said; nothing replaces it.\n</workspace_update>";
+        let note = "<workspace_update>\nWhat the workspace said was cleared; nothing replaces it.\n</workspace_update>";
         let typed = format!("{note}\n\n/lint src");
         let skill = build_claude_dispatch_message("s", None, &typed, &[], &[], None, &skills(&["lint"]));
         assert_eq!(blocks(&skill), [text(note), text("/lint src")]);

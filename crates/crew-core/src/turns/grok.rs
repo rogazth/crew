@@ -195,8 +195,10 @@ enum Process {
     Launched(Value),
 }
 
-struct Texts {
-    fresh: String,
+struct Texts<'a> {
+    /// For a conversation that is new, built when it is: Grok may turn out not to have the one
+    /// the turn meant to resume, and then the prompt is written again.
+    fresh: Box<dyn Fn() -> String + 'a>,
     resumed: String,
 }
 
@@ -232,7 +234,7 @@ impl TurnHost {
         let mcp = self.mcp();
         let carries = carries_conversation(&session);
         let resume = conversation_to_resume(&session);
-        let persona = self.system_prompt(&session, Harness::Grok, mcp.is_some(), &params.cwd);
+        let persona = || self.system_prompt(&session, Harness::Grok, mcp.is_some(), &params.cwd);
         let model = Some(session.model.as_str()).filter(|model| !model.is_empty()).map(str::to_string);
         let effort = Some(session.effort.as_str()).filter(|effort| !effort.is_empty()).map(str::to_string);
         let files = path_list(&params, &HashSet::new());
@@ -241,21 +243,25 @@ impl TurnHost {
             // message, or, should the provider not have the session any
             // more, the persona and the tail as for a new one.
             (true, Some(memory)) => Texts {
-                fresh: build_grok_prompt(persona.as_deref().unwrap_or_default(), Some(&memory.trail), &params.text, &files),
+                fresh: Box::new(|| {
+                    build_grok_prompt(persona().as_deref().unwrap_or_default(), Some(&memory.trail), &params.text, &files)
+                }),
                 resumed: memory.headed(&self.child_prompt(None, true, &params)),
             },
             (true, None) => Texts {
-                fresh: self.child_prompt(persona.as_deref(), false, &params),
-                resumed: self.child_prompt(persona.as_deref(), true, &params),
+                fresh: Box::new(|| self.child_prompt(persona().as_deref(), false, &params)),
+                resumed: self.child_prompt(None, true, &params),
             },
             (false, _) => {
-                let text = build_grok_prompt(
-                    persona.as_deref().unwrap_or_default(),
-                    history.as_ref().map(|memory| memory.trail.as_str()),
-                    &params.text,
-                    &files,
-                );
-                Texts { fresh: text.clone(), resumed: text }
+                let fresh = || {
+                    build_grok_prompt(
+                        persona().as_deref().unwrap_or_default(),
+                        history.as_ref().map(|memory| memory.trail.as_str()),
+                        &params.text,
+                        &files,
+                    )
+                };
+                Texts { resumed: fresh(), fresh: Box::new(fresh) }
             }
         };
         let process = match kept {
@@ -348,7 +354,7 @@ impl TurnHost {
         cwd: &str,
         resume: Option<&str>,
         process: Process,
-        texts: &Texts,
+        texts: &Texts<'_>,
         options: (Option<&str>, Option<&str>),
     ) -> Result<(), String> {
         let (model, effort) = options;
@@ -367,6 +373,7 @@ impl TurnHost {
             self.grok_failure(session_id, "Grok could not start", &error)
         })?;
         let mut text = &texts.resumed;
+        let fresh;
         let mut acp_session = None;
         if let Some(id) = resume {
             let (method, params) = session_request(cwd, Some(id), &servers);
@@ -375,6 +382,8 @@ impl TurnHost {
                 Err(_) if self.stop_requested(session_id) => return Err("cancelled".into()),
                 Err(error) if session_missing(&error) => {
                     crate::trace::connect_failed("grok", session_id, "load", &error);
+                    // The prompt saved for that conversation is not the new one's: written again.
+                    crate::prompt_state::clear(&self.store, session_id);
                     let message = "Grok could not load the earlier conversation, so it started a new one.".to_string();
                     self.transcripts.apply(session_id, HarnessEvent::SessionNote { message, kind: Some(NoteKind::Note) });
                 }
@@ -388,7 +397,8 @@ impl TurnHost {
         let acp_session = match acp_session {
             Some(id) => id,
             None => {
-                text = &texts.fresh;
+                fresh = (texts.fresh)();
+                text = &fresh;
                 let (method, params) = session_request(cwd, None, &servers);
                 let created = self
                     .grok_call(session_id, method, params, OPEN_TIMEOUT, false)
@@ -1512,6 +1522,33 @@ mod tests {
         assert_eq!((k.count("session/new"), k.count("session/load")), (1, 1));
         let blocks = k.host.transcripts().since(&k.session, 0).0;
         assert!(blocks.iter().any(|block| block.text.contains("report: two")), "the load's replay was shown: {blocks:?}");
+    }
+
+    /// Grok has not the conversation the saved prompt was written for: the new one begins
+    /// with the prompt as it is now.
+    #[test]
+    fn a_grok_that_lost_the_conversation_gets_the_prompt_up_to_date() {
+        let k = Kept::new("bot");
+        let store = k.host.test_store();
+        let change = |change| crate::rules::apply(store, crate::rules::Owner::Bot(&k.session), vec![change]).unwrap().unwrap();
+        change(crate::rules::Change::Add { body: "Never push.".into(), origin: crate::rules::Origin::User });
+        k.say("one");
+        let told = |k: &Kept| -> Vec<String> {
+            k.log()
+                .iter()
+                .filter(|line| line["method"] == "session/prompt")
+                .map(|line| line["params"]["prompt"].to_string())
+                .collect()
+        };
+        assert!(told(&k)[0].contains("Never push."), "{:?}", told(&k));
+        change(crate::rules::Change::Remove(1));
+        k.host.release(&k.session);
+        crate::session::set_provider_session(store, k.session.clone(), "gone".into()).unwrap();
+        k.say("two");
+        let prompts = told(&k);
+        assert_eq!(k.count("session/load"), 1, "it tried");
+        assert_eq!(k.count("session/new"), 2, "and began another");
+        assert!(prompts[1].contains("<bot>") && !prompts[1].contains("Never push."), "{}", prompts[1]);
     }
 
     #[test]
