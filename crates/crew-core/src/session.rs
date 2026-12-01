@@ -611,7 +611,11 @@ pub const AUTONOMIES: [&str; 2] = ["auto", "full"];
 /// Full stays full; anything else is auto. `ask` and `edits`, which Crew
 /// no longer has, come in from older rows and older machines: never more.
 fn autonomy_or_default(value: String) -> String {
-    if value.trim() == "full" { "full".into() } else { "auto".into() }
+    if value.trim() == "full" {
+        "full".into()
+    } else {
+        "auto".into()
+    }
 }
 
 /// What the composer's chips change: the model, its effort, its service tier
@@ -958,6 +962,28 @@ pub const RETENTION_KEY: &str = "sessions:retention";
 pub fn retention_days(store: &Store) -> Result<Option<u32>, String> {
     let raw = crate::settings::get(store, RETENTION_KEY)?;
     Ok(raw.and_then(|raw| raw.trim().parse::<u32>().ok()).filter(|days| *days > 0))
+}
+
+/// Where Settings keeps the context a subagent's Claude compacts at.
+pub const COMPACT_WINDOW_KEY: &str = "sessions:compact-window";
+/// What a subagent compacts at when nobody chose.
+pub const COMPACT_WINDOW_DEFAULT: u64 = 200_000;
+
+/// The window a subagent's Claude is launched to compact at: a number in
+/// [`crate::bot_episode::CONTEXT_RANGE`] (brought into it when out), the
+/// default when absent or unreadable, and `None` for "off", which leaves the
+/// variable unset and the CLI to its own settings.
+pub fn compact_window_of(raw: Option<&str>) -> Option<u64> {
+    let raw = raw.map(str::trim);
+    if raw == Some("off") {
+        return None;
+    }
+    let range = &crate::bot_episode::CONTEXT_RANGE;
+    Some(raw.and_then(|raw| raw.parse::<u64>().ok()).map_or(COMPACT_WINDOW_DEFAULT, |n| n.clamp(*range.start(), *range.end())))
+}
+
+pub fn compact_window(store: &Store) -> Option<u64> {
+    compact_window_of(crate::settings::get(store, COMPACT_WINDOW_KEY).ok().flatten().as_deref())
 }
 
 /// The retention the daemon may act on by itself: none on a copy no client has
@@ -1404,6 +1430,21 @@ mod tests {
             crate::settings::set(&store, RETENTION_KEY, Some(raw), crate::settings::GLOBAL).expect("set");
             assert_eq!(retention_days(&store).unwrap(), days, "{raw}");
         }
+    }
+
+    #[test]
+    fn the_compact_window_is_a_number_in_range_off_or_the_default() {
+        assert_eq!(compact_window_of(None), Some(200_000));
+        assert_eq!(compact_window_of(Some("350000")), Some(350_000));
+        assert_eq!(compact_window_of(Some("5")), Some(100_000));
+        assert_eq!(compact_window_of(Some("5000000")), Some(1_000_000));
+        assert_eq!(compact_window_of(Some("off")), None);
+        assert_eq!(compact_window_of(Some(" off ")), None);
+        assert_eq!(compact_window_of(Some("garbage")), Some(200_000));
+        let (store, _) = world();
+        assert_eq!(compact_window(&store), Some(200_000));
+        crate::settings::set(&store, COMPACT_WINDOW_KEY, Some("off"), crate::settings::GLOBAL).expect("set");
+        assert_eq!(compact_window(&store), None);
     }
 
     #[test]

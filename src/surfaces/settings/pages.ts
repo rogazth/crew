@@ -101,6 +101,8 @@ export type IndexEntry = { id: string; label: string; page: SettingsSectionId; k
 
 const SETTINGS: IndexEntry[] = [
   { id: "retention", label: "Delete inactive sessions", page: "general", keywords: "cleanup retention old" },
+  { id: "compact-window", label: "Subagent memory", page: "general", keywords: "compact summarize context window subagents long" },
+  { id: "context-cap", label: "Bot conversation limit", page: "general", keywords: "context cap bots new conversation tokens cost" },
   { id: "notify-needs-you", label: "Dock badge", page: "notifications", keywords: "dock badge needs you waiting" },
   { id: "login", label: "Open at login", page: "general", keywords: "startup launch sign in boot routines" },
   { id: "access", label: "Permissions", page: "providers", keywords: "access bypass danger skip approvals yolo full" },
