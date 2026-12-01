@@ -40,6 +40,16 @@ CREATE TABLE IF NOT EXISTS confirmations (
 );
 CREATE INDEX IF NOT EXISTS confirmations_session_idx ON confirmations (session_id, state);";
 
+/// One answer or one request at a time. An answer reads the row, revalidates
+/// and applies, then writes the state: two windows, or a request that
+/// replaces the card being answered, must not interleave in between. Not
+/// `store.with`: the reads and writes the change makes take that themselves.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn locked() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// What an agent asks for. Memory entries join when the memory does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proposal {
@@ -159,6 +169,29 @@ pub fn pending(store: &Store, session_id: &str) -> Result<Vec<Row>, String> {
     })
 }
 
+/// The cards that wait on the user, as blocks, for a window whose page of the
+/// transcript does not reach back to them: it draws them at the foot all the
+/// same. Built from the rows, so they are there whatever the page.
+pub fn pending_cards(store: &Store, session_id: &str) -> Result<Vec<crew_protocol::Block>, String> {
+    Ok(pending(store, session_id)?
+        .into_iter()
+        .map(|row| {
+            let mut block = crate::blocks::new_block(crew_protocol::BlockRole::System, requested_text(&row.request));
+            block.kind = Some(NoteKind::Note);
+            block.confirm = Some(BlockConfirm {
+                id: row.id,
+                kind: row.request.kind,
+                action: row.request.action,
+                target: row.request.target,
+                body: row.request.body,
+                before: row.request.before,
+                state: ConfirmState::Pending,
+            });
+            block
+        })
+        .collect())
+}
+
 impl Proposal {
     fn request(&self, before: String) -> Request {
         match self {
@@ -211,17 +244,13 @@ fn apply_now(store: &Store, session_id: &str, proposal: &Proposal) -> Result<Str
 /// The part of `ask` that does not depend on what is asked: the row, the
 /// replacement, the card and the announcement. Returns the card's id.
 pub fn request(store: &Store, transcripts: &TranscriptHub, session_id: &str, request: Request) -> Result<String, String> {
-    // An `add` is a new thing every time and never takes another's place; the
-    // same words asked twice are one card, and its id comes back.
-    if request.action == "add" {
-        if let Some(same) = pending(store, session_id)?
-            .into_iter()
-            .find(|row| row.request.kind == request.kind && row.request.action == "add" && row.request.body == request.body)
-        {
-            return Ok(same.id);
-        }
+    let guard = locked();
+    // The same thing asked again while it waits is the card already there: its id comes back.
+    if let Some(same) = pending(store, session_id)?.into_iter().find(|row| row.request == request) {
+        return Ok(same.id);
     }
     let id = uuid::Uuid::new_v4().to_string();
+    // An `add` is a new thing every time and never takes another's place.
     let replaced: Vec<Row> = if request.action == "add" {
         Vec::new()
     } else {
@@ -246,6 +275,7 @@ pub fn request(store: &Store, transcripts: &TranscriptHub, session_id: &str, req
         )?;
         tx.commit()
     })?;
+    drop(guard);
     for old in replaced {
         let state = ConfirmState::Replaced;
         transcripts.apply(
@@ -283,7 +313,32 @@ pub fn request(store: &Store, transcripts: &TranscriptHub, session_id: &str, req
 /// nothing and comes back with the state it has, and the card is told again so
 /// a window that missed it catches up.
 pub fn answer(store: &Store, transcripts: &TranscriptHub, id: &str, apply: bool) -> Result<ConfirmState, String> {
+    decide(store, transcripts, None, id, apply)
+}
+
+/// [`answer`] for a window: the card must be in the session it says it answers in.
+pub fn answer_in(
+    store: &Store,
+    transcripts: &TranscriptHub,
+    session_id: &str,
+    id: &str,
+    apply: bool,
+) -> Result<ConfirmState, String> {
+    decide(store, transcripts, Some(session_id), id, apply)
+}
+
+fn decide(
+    store: &Store,
+    transcripts: &TranscriptHub,
+    session_id: Option<&str>,
+    id: &str,
+    apply: bool,
+) -> Result<ConfirmState, String> {
+    let _one_at_a_time = locked();
     let row = get(store, id)?.ok_or_else(|| "That confirmation no longer exists".to_string())?;
+    if session_id.is_some_and(|session| session != row.session_id) {
+        return Err("That confirmation is not in this session".to_string());
+    }
     if row.state != ConfirmState::Pending {
         resolve_card(transcripts, &row, row.state);
         return Ok(row.state);
@@ -615,7 +670,7 @@ mod tests {
     fn a_new_request_replaces_the_pending_one_and_two_adds_both_wait() {
         let w = world("auto");
         let first = w.pending_id();
-        let second = w.pending_id();
+        let Asked::Pending(second) = w.ask("A different description.") else { panic!() };
         assert_ne!(first, second);
         assert_eq!(get(&w.store, &first).unwrap().unwrap().state, ConfirmState::Replaced);
         assert_eq!(pending(&w.store, &w.bot.id).unwrap().iter().map(|row| row.id.clone()).collect::<Vec<_>>(), [second.clone()]);
@@ -679,6 +734,94 @@ mod tests {
             "{text}"
         );
         assert_eq!(text.matches("</confirmation>").count(), 2, "{text}");
+    }
+
+    /// Asking for what already waits is the same card, not a second one that replaces it.
+    #[test]
+    fn asking_again_for_the_same_thing_returns_the_card_that_waits() {
+        let w = world("auto");
+        let first = w.pending_id();
+        assert_eq!(w.pending_id(), first);
+        assert_eq!(pending(&w.store, &w.bot.id).unwrap().len(), 1);
+        assert_eq!(w.cards().len(), 1);
+    }
+
+    /// What a window asks for when its page does not reach back to a card.
+    #[test]
+    fn the_cards_that_wait_come_as_blocks_whatever_the_page() {
+        let w = world("auto");
+        let Asked::Pending(answered) = w.ask("Another.") else { panic!() };
+        answer(&w.store, &w.transcripts, &answered, false).unwrap();
+        let id = w.pending_id();
+        let cards = pending_cards(&w.store, &w.bot.id).unwrap();
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        let card = cards[0].confirm.as_ref().unwrap();
+        assert_eq!((card.id.as_str(), card.state), (id.as_str(), ConfirmState::Pending));
+        assert_ne!(card.id, answered);
+        assert!(cards[0].text.starts_with("Waiting for the user to confirm: "), "{}", cards[0].text);
+        assert!(pending_cards(&w.store, "nobody").unwrap().is_empty());
+    }
+
+    /// An answer for a session the card is not in is turned down.
+    #[test]
+    fn an_answer_in_another_session_is_refused() {
+        let w = world("auto");
+        let id = w.pending_id();
+        assert!(answer_in(&w.store, &w.transcripts, "someone-else", &id, true).is_err());
+        assert_eq!(get(&w.store, &id).unwrap().unwrap().state, ConfirmState::Pending);
+        assert_eq!(answer_in(&w.store, &w.transcripts, &w.bot.id, &id, true).unwrap(), ConfirmState::Applied);
+    }
+
+    /// Two windows answer at once, one applying and one declining: one wins whole, and the
+    /// description and the row agree on it.
+    #[test]
+    fn two_windows_answering_at_once_leave_one_outcome() {
+        for round in 0..20 {
+            let w = world("auto");
+            let id = w.pending_id();
+            let (a, b) = std::thread::scope(|scope| {
+                let apply = scope.spawn(|| answer(&w.store, &w.transcripts, &id, true).unwrap());
+                let decline = scope.spawn(|| answer(&w.store, &w.transcripts, &id, false).unwrap());
+                (apply.join().unwrap(), decline.join().unwrap())
+            });
+            let row = get(&w.store, &id).unwrap().unwrap();
+            assert_eq!(a, b, "both are told the same outcome (round {round})");
+            assert_eq!(row.state, a);
+            let applied = w.description() == "A new description.";
+            assert_eq!(applied, row.state == ConfirmState::Applied, "the description and the row disagree (round {round})");
+            assert_eq!(w.cards().len(), 1);
+            assert_eq!(w.cards()[0].confirm.as_ref().unwrap().state, row.state);
+        }
+    }
+
+    /// A request that replaces the card being answered waits its turn: the answer is whole
+    /// before the card is replaced, or the card is replaced and the answer finds it so.
+    #[test]
+    fn a_replacing_request_and_an_answer_at_once_do_not_cross() {
+        for round in 0..20 {
+            let w = world("auto");
+            let first = w.pending_id();
+            let second = std::thread::scope(|scope| {
+                let answering = scope.spawn(|| answer(&w.store, &w.transcripts, &first, true).unwrap());
+                let asking = scope.spawn(|| w.ask("A different description."));
+                answering.join().unwrap();
+                match asking.join().unwrap() {
+                    Asked::Pending(id) => id,
+                    other => panic!("{other:?}"),
+                }
+            });
+            let row = get(&w.store, &first).unwrap().unwrap();
+            let applied = w.description() == "A new description.";
+            assert_eq!(
+                applied,
+                row.state == ConfirmState::Applied,
+                "round {round}: {:?} with the description {:?}",
+                row.state,
+                w.description()
+            );
+            assert!(matches!(row.state, ConfirmState::Applied | ConfirmState::Replaced));
+            assert_eq!(get(&w.store, &second).unwrap().unwrap().state, ConfirmState::Pending);
+        }
     }
 
     /// Nobody there (a routine's turn): it stays, and nothing expires it.

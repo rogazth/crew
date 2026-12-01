@@ -123,6 +123,7 @@ impl TranscriptHub {
                 working: false,
                 status: "idle".into(),
                 seq: 0,
+                waiting: None,
             };
         };
         let end = match before_pos {
@@ -140,6 +141,7 @@ impl TranscriptHub {
             working: row.working,
             status: row.status.clone(),
             seq: row.seq,
+            waiting: None,
         }
     }
 
@@ -220,7 +222,12 @@ impl TranscriptHub {
     pub fn append_system_letter(&self, session_id: &str, text: &str, letter_id: &str) {
         self.apply(
             session_id,
-            HarnessEvent::SystemMessage { text: text.to_string(), letter_id: Some(letter_id.to_string()), kind: None, confirm: None },
+            HarnessEvent::SystemMessage {
+                text: text.to_string(),
+                letter_id: Some(letter_id.to_string()),
+                kind: None,
+                confirm: None,
+            },
         );
     }
 
@@ -301,7 +308,10 @@ impl TranscriptHub {
     /// A line of the session's own, with what it is for (`NoteKind`): every
     /// reader decides from it whether to say it.
     pub fn append_system(&self, session_id: &str, text: &str, kind: crew_protocol::NoteKind) {
-        self.apply(session_id, HarnessEvent::SystemMessage { text: text.to_string(), letter_id: None, kind: Some(kind), confirm: None });
+        self.apply(
+            session_id,
+            HarnessEvent::SystemMessage { text: text.to_string(), letter_id: None, kind: Some(kind), confirm: None },
+        );
     }
 
     pub fn set_working(&self, session_id: &str, working: bool) {

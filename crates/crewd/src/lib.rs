@@ -2091,10 +2091,10 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         // The user's answer to a card an agent's change waits on: the change is made, or not, against
         // what is there now, and the card says how it ended.
         "confirm_answer" => {
-            let proto::ConfirmAnswer { session_id: _, confirm_id, apply } = parse(params)?;
+            let proto::ConfirmAnswer { session_id, confirm_id, apply } = parse(params)?;
             let store = hosts.store.clone();
             let transcripts = hosts.turns.transcripts().clone();
-            json(block(move || crew_core::confirmations::answer(&store, &transcripts, &confirm_id, apply)).await?)
+            json(block(move || crew_core::confirmations::answer_in(&store, &transcripts, &session_id, &confirm_id, apply)).await?)
         }
         "session_mark_read" => {
             let Id { id } = parse(params)?;
@@ -2702,7 +2702,23 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "transcript_tail" => {
             let TranscriptTail { session_id, limit, before_pos } = parse(params)?;
             let turns = hosts.turns.clone();
-            json(block(move || Ok(turns.transcripts().window(&session_id, limit, before_pos))).await?)
+            let store = hosts.store.clone();
+            json(
+                block(move || {
+                    let mut page = turns.transcripts().window(&session_id, limit, before_pos);
+                    // The newest page also names the cards waiting on the user that it does not reach back to.
+                    if before_pos.is_none() {
+                        let held: Vec<&str> = page.blocks.iter().filter_map(|block| block.confirm.as_ref().map(|card| card.id.as_str())).collect();
+                        let outside: Vec<_> = crew_core::confirmations::pending_cards(&store, &session_id)?
+                            .into_iter()
+                            .filter(|card| card.confirm.as_ref().is_some_and(|card| !held.contains(&card.id.as_str())))
+                            .collect();
+                        page.waiting = (!outside.is_empty()).then_some(outside);
+                    }
+                    Ok(page)
+                })
+                .await?,
+            )
         }
         "messages_search" => {
             let query: SearchQuery = parse(params)?;
@@ -3836,6 +3852,9 @@ mod tests {
                 before: Some("You keep the notes.".into()),
             };
             let id = crew_core::confirmations::request(&store, &transcripts, &bot.id, request).expect("request");
+            // Lines after the card push it out of a short page.
+            transcripts.append_system(&bot.id, "one", proto::NoteKind::Note);
+            transcripts.append_system(&bot.id, "two", proto::NoteKind::Note);
             transcripts.flush(&bot.id);
             (bot.id, id)
         };
@@ -3844,6 +3863,17 @@ mod tests {
         // Another window, to hear what the answer tells everyone.
         let mut watcher = connect_authed(&handle).await;
         let _ = rpc(&mut watcher, 1, "ping", serde_json::json!({})).await;
+        // A page of the transcript that does not reach the card still names it as waiting.
+        let tail = rpc(&mut ws, 5, "transcript_tail", serde_json::json!({ "sessionId": session_id, "limit": 1 })).await;
+        let tail = tail.result.expect("page");
+        assert_eq!(tail["blocks"].as_array().map(Vec::len), Some(1));
+        assert_eq!(tail["waiting"][0]["confirm"]["id"], confirm_id, "{tail}");
+        // One that reaches it does not say it twice.
+        let whole = rpc(&mut ws, 7, "transcript_tail", serde_json::json!({ "sessionId": session_id })).await;
+        assert!(whole.result.expect("page").get("waiting").is_none());
+        // An answer from the wrong session is refused and leaves the card waiting.
+        let wrong = serde_json::json!({ "sessionId": "someone-else", "confirmId": confirm_id, "apply": true });
+        assert!(rpc(&mut ws, 6, "confirm_answer", wrong).await.error.is_some());
         let params = serde_json::json!({ "sessionId": session_id, "confirmId": confirm_id, "apply": true });
         let answered = rpc(&mut ws, 1, "confirm_answer", params.clone()).await;
         assert_eq!(answered.result, Some(serde_json::json!("applied")), "{answered:?}");

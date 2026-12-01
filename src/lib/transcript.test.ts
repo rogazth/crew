@@ -69,6 +69,38 @@ function paint() {
   for (const frame of queued) frame();
 }
 
+describe("a confirmation card older than the page", () => {
+  const card: Block = {
+    id: "card",
+    role: "system",
+    text: "Waiting for the user to confirm: change its description",
+    kind: "note",
+    confirm: { id: "c1", kind: "description", action: "set", body: "New.", before: "Old.", state: "pending" },
+  };
+
+  it("comes with the page, stays while it waits and goes once it is answered", async () => {
+    request.mockResolvedValue({ ...page([said("last")], 9, { from: 300, more: true }), waiting: [card] });
+    const transcript = await load("s1");
+    expect(transcript.read("s1").blocks.map((b) => b.id)).toEqual(["last"]);
+    expect(transcript.read("s1").waitingCards.map((b) => b.id)).toEqual(["card"]);
+    // The same list while nothing changed, so what is memoised on it holds.
+    const held = transcript.read("s1").waitingCards;
+    transcript.apply("s1", { type: "message.delta", text: "more" });
+    paint();
+    expect(transcript.read("s1").waitingCards).toBe(held);
+
+    remote()({ sessionId: "s1", seq: 10, event: { type: "confirm.resolved", confirmId: "c1", state: "applied", text: "Description changed" } });
+    paint();
+    expect(transcript.read("s1").waitingCards).toEqual([]);
+  });
+
+  it("is not said twice when the page holds it", async () => {
+    request.mockResolvedValue({ ...page([card], 9), waiting: [card] });
+    const transcript = await load("s1");
+    expect(transcript.read("s1").waitingCards).toEqual([]);
+  });
+});
+
 describe("transcript", () => {
   it("opens a thread from the daemon and publishes it once", async () => {
     request.mockResolvedValue(page([said("hello")], 4));

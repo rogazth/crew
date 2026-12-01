@@ -23,6 +23,12 @@ pub struct MessagePage {
     /// events that arrive while the window is in flight.
     #[ts(type = "number")]
     pub seq: u64,
+    /// The confirmation cards still waiting on the user that this page does not
+    /// reach back to, so the chat can draw them at its foot all the same. Only
+    /// the newest page carries them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting: Option<Vec<Block>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]

@@ -599,7 +599,11 @@ export type CommandsReload = { sessionId: string, };
 /**
  * The user's answer to a confirmation card: `apply` makes the change, otherwise it is discarded.
  */
-export type ConfirmAnswer = { confirmId: string, apply: boolean, };
+export type ConfirmAnswer = { 
+/**
+ * The session the card is in: how a window reaches the machine that holds it.
+ */
+sessionId: string, confirmId: string, apply: boolean, };
 
 /**
  * What a change an agent asked for, and waits on the user to confirm, is about.
@@ -1179,7 +1183,13 @@ export type MessagePage = { blocks: Array<Block>, fromPos: number, toPos: number
  * The live event counter, so a client can order the transcript-apply
  * events that arrive while the window is in flight.
  */
-seq: number, };
+seq: number, 
+/**
+ * The confirmation cards still waiting on the user that this page does not
+ * reach back to, so the chat can draw them at its foot all the same. Only
+ * the newest page carries them.
+ */
+waiting?: Array<Block>, };
 
 export type Name = { name: string, };
 
