@@ -3937,14 +3937,27 @@ impl TurnHost {
     ) -> Result<(), String> {
         // The user writing into a turn makes it theirs from now: marked before
         // the write, so a tool call the message provokes finds it.
+        // A message from a subagent or another bot takes the mark away: what it provokes is not
+        // the user's word, and the user steering in again marks it once more.
         let by_user = typed_by_user(&from);
-        let was = by_user && self.user_wrote_this_turn(session_id);
-        if by_user {
-            self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.to_string());
+        let was = self.user_wrote_this_turn(session_id);
+        {
+            let mut marked = self.user_turns.lock().unwrap_or_else(|e| e.into_inner());
+            if by_user {
+                marked.insert(session_id.to_string());
+            } else {
+                marked.remove(session_id);
+            }
         }
         let steered = self.steer_into(session_id, text, from, letter, files, rest);
-        if steered.is_err() && by_user && !was {
-            self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
+        if steered.is_err() && was != self.user_wrote_this_turn(session_id) {
+            // Nothing was taken: it is as it was.
+            let mut marked = self.user_turns.lock().unwrap_or_else(|e| e.into_inner());
+            if was {
+                marked.insert(session_id.to_string());
+            } else {
+                marked.remove(session_id);
+            }
         }
         steered
     }
@@ -6069,6 +6082,15 @@ mod mailbox_tests {
             })
             .expect("steer");
         assert_eq!(steered.delivery.as_deref(), Some("steered"), "{steered:?}");
+        assert!(world.host.user_wrote_this_turn(&internal.id));
+        // A subagent's or another bot's message steered in takes it away: what it provokes is not theirs.
+        let steer_from = |from: crew_protocol::BotRef| {
+            world.host.steer_files(&internal.id, "from elsewhere", from, None, Vec::new(), Vec::new()).expect("steer")
+        };
+        steer_from(crew_protocol::BotRef::bot(other.id.clone(), "Other"));
+        assert!(!world.host.user_wrote_this_turn(&internal.id), "a bot's steer is not the user's");
+        // And the user steering in again makes it theirs once more.
+        steer_from(mailbox::user());
         assert!(world.host.user_wrote_this_turn(&internal.id));
         settle(&world, &internal.id);
         assert!(!world.host.user_wrote_this_turn(&internal.id));

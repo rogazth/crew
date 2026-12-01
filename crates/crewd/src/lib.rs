@@ -806,6 +806,9 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         crew_core::store::Changed::Mailbox(id) => {
             heard.emit("mailbox-changed", proto::MailboxChanged { session_id: id.to_string() })
         }
+        crew_core::store::Changed::Workspace(id) => {
+            heard.emit("workspace-changed", proto::WorkspaceChanged { workspace_id: id.to_string() })
+        }
         crew_core::store::Changed::Session(id) => {
             if let Ok(Some(row)) = session::get(&rows, id.to_string()) {
                 heard.emit("session-updated", SessionUpdated { session: proto_session(&row) });

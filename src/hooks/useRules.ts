@@ -3,9 +3,9 @@ import * as api from "../lib/api";
 import { client } from "../lib/client";
 import { changesMemoryOf } from "../lib/memory";
 import { ruleChanges, ruleRows, type RuleChanges, type RuleRow } from "../lib/rules";
-import type { Rule } from "../lib/protocol";
+import type { Rule, WorkspaceChanged } from "../lib/protocol";
 
-/** Whose entries: a bot's memory, which it writes too, or a workspace's rules, which only the user writes. */
+/** Whose entries: a bot's memory, which it writes too, or a workspace's rules, which a session writes only when the user asks. */
 export type RulesOwner = { kind: "bot" | "workspace"; id: string };
 
 const read = (owner: RulesOwner): Promise<Rule[]> =>
@@ -45,12 +45,19 @@ export function useRules(owner: RulesOwner | null) {
         })
         .catch(() => !cancelled && setError(kind === "bot" ? "The memory could not be read." : "The rules could not be read."));
     void load();
-    // Only a bot's list changes without the window: the others write what the user wrote here.
-    const off = kind === "bot" ? client.on("session-updated", (payload) => changesMemoryOf(id, payload) && void load()) : () => {};
-    const offReconnect = kind === "bot" ? client.onReconnect(() => void load()) : () => {};
+    // A bot's list changes without the window (it learned something, the dreaming ran), and a workspace's when a
+    // session writes a rule for the user; each listens to its own event and ignores the other.
+    const offSession = client.on("session-updated", (payload) => {
+      if (kind === "bot" && changesMemoryOf(id, payload)) void load();
+    });
+    const offWorkspace = client.on("workspace-changed", (payload) => {
+      if (kind === "workspace" && (payload as WorkspaceChanged).workspaceId === id) void load();
+    });
+    const offReconnect = client.onReconnect(() => void load());
     return () => {
       cancelled = true;
-      off();
+      offSession();
+      offWorkspace();
       offReconnect();
     };
   }, [kind, id]);

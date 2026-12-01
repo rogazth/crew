@@ -616,7 +616,7 @@ sessionId: string, confirmId: string, apply: boolean, };
 /**
  * What a change an agent asked for, and waits on the user to confirm, is about.
  */
-export type ConfirmKind = "description" | "memory";
+export type ConfirmKind = "description" | "memory" | "workspaceDescription" | "workspaceRules";
 
 /**
  * Where a confirmation stands. Only `pending` waits; the rest are how it ended.
@@ -2453,6 +2453,12 @@ home: boolean, };
  * for the CLI's own); with none, it follows the default.
  */
 export type WorkspaceAccountSet = { workspaceId: string, provider: string, accountId?: string, };
+
+/**
+ * A workspace's description or rules changed without its own window writing them (a session did, for the
+ * user): a page that shows them reads again. Pushed as `workspace-changed`.
+ */
+export type WorkspaceChanged = { workspaceId: string, };
 
 /**
  * A workspace's icon as the user chose it, and what it shows.

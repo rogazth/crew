@@ -109,6 +109,15 @@ pub struct MailboxChanged {
     pub session_id: String,
 }
 
+/// A workspace's description or rules changed without its own window writing them (a session did, for the
+/// user): a page that shows them reads again. Pushed as `workspace-changed`.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct WorkspaceChanged {
+    pub workspace_id: String,
+}
+
 /// What a subagent waits on has reached the user, who answers it in Crew: its
 /// parent passed it on, or could not be woken to deal with it. Pushed as
 /// `user-asked`.

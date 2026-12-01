@@ -889,12 +889,22 @@ transcript(scribe.id, [
     text: "Waiting for the user to confirm: save to memory: \"Changelog entries are one line each, newest first.\"",
     confirm: { id: "seed-confirm-memory", kind: "memory", action: "add", body: "Changelog entries are one line each, newest first.", state: "pending" },
   },
+  // An order for everyone who works here: the card says so, and it waits like the others.
+  {
+    role: "system",
+    kind: "note",
+    text: "Waiting for the user to confirm: save for the whole workspace: \"Never push to the remote without asking first.\"",
+    confirm: { id: "seed-confirm-workspace", kind: "workspaceRules", action: "add", body: "Never push to the remote without asking first.", state: "pending" },
+  },
 ]);
 sql.push(
   `INSERT INTO confirmations (id, session_id, kind, action, body, before, state, created_at) VALUES ('seed-confirm-wait', ${q(scribe.id)}, 'description', 'set', ${q("Keeps the docs and the changelog in step with the code.")}, ${q("Keeps the docs in step with the code.")}, 'pending', ${now});`,
 );
 sql.push(
   `INSERT INTO confirmations (id, session_id, kind, action, body, state, created_at) VALUES ('seed-confirm-memory', ${q(scribe.id)}, 'memory', 'add', ${q("Changelog entries are one line each, newest first.")}, 'pending', ${now});`,
+);
+sql.push(
+  `INSERT INTO confirmations (id, session_id, kind, action, body, state, created_at) VALUES ('seed-confirm-workspace', ${q(scribe.id)}, 'workspace_rules', 'add', ${q("Never push to the remote without asking first.")}, 'pending', ${now});`,
 );
 // Its memory: what the user told it, and what it learned (the dialog shows each with its badge).
 const memory = [

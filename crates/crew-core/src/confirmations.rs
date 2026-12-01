@@ -513,31 +513,34 @@ fn revalidate_and_apply(store: &Store, row: &Row) -> Result<(ConfirmState, Optio
             Ok((ConfirmState::Applied, None))
         }
         (ConfirmKind::WorkspaceDescription, "set") => {
+            // Compared with what is there and made in one transaction: the window may write meanwhile.
             let workspace = workspace_of(store, &row.session_id)?;
-            if Some(&crate::workspace::description(store, &workspace)?) != row.request.before.as_ref() {
-                return Ok((ConfirmState::Stale, None));
-            }
-            workspace_edit::apply_description(store, &row.session_id, &workspace, &body)?;
-            Ok((ConfirmState::Applied, None))
+            let before = row.request.before.clone().unwrap_or_default();
+            Ok(match workspace_edit::apply_description(store, &row.session_id, &workspace, &body, Some(&before))? {
+                workspace_edit::Wrote::Applied(_) => (ConfirmState::Applied, None),
+                workspace_edit::Wrote::Stale => (ConfirmState::Stale, None),
+            })
         }
         (ConfirmKind::WorkspaceRules, "add") => {
             let workspace = workspace_of(store, &row.session_id)?;
-            let done = workspace_edit::apply_rule(store, &row.session_id, &workspace, rules::Change::Add { body, origin: rules::Origin::User })?;
-            Ok((ConfirmState::Applied, Some(done.label)))
+            let change = rules::Change::Add { body, origin: rules::Origin::User };
+            Ok(match workspace_edit::apply_rule(store, &row.session_id, &workspace, change, None)? {
+                workspace_edit::Wrote::Applied(done) => (ConfirmState::Applied, Some(done.label)),
+                workspace_edit::Wrote::Stale => (ConfirmState::Stale, None),
+            })
         }
         (ConfirmKind::WorkspaceRules, action @ ("edit" | "remove")) => {
             let Some(id) = row.request.target.as_deref().and_then(|label| rules::Owner::Workspace("").parse(label)) else {
                 return Ok((ConfirmState::Stale, None));
             };
             let workspace = workspace_of(store, &row.session_id)?;
-            // Still the rule the agent saw, word for word.
-            match workspace_edit::rule(store, &workspace, id) {
-                Ok(now) if Some(&now.body) == row.request.before.as_ref() => {}
-                _ => return Ok((ConfirmState::Stale, None)),
-            }
+            // Still the rule the agent saw, word for word, checked where it is made.
             let change = if action == "edit" { rules::Change::Edit { id, body } } else { rules::Change::Remove(id) };
-            workspace_edit::apply_rule(store, &row.session_id, &workspace, change)?;
-            Ok((ConfirmState::Applied, None))
+            let before = row.request.before.clone().unwrap_or_default();
+            Ok(match workspace_edit::apply_rule(store, &row.session_id, &workspace, change, Some(&before))? {
+                workspace_edit::Wrote::Applied(_) => (ConfirmState::Applied, None),
+                workspace_edit::Wrote::Stale => (ConfirmState::Stale, None),
+            })
         }
         (kind, action) => Err(format!("Confirming {action} on {} is not available", kind_str(kind))),
     }
