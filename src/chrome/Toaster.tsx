@@ -1,6 +1,6 @@
 import { BellIcon, CheckIcon, CircleAlertIcon, MessageCircleQuestionIcon, ShieldQuestionIcon, SquareTerminalIcon, WifiIcon, type LucideIcon as Icon } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { toast, Toaster as Sonner, useSonner } from "sonner";
+import { toast, Toaster as Sonner } from "sonner";
 import type { NotificationSource } from "../lib/notifications";
 import type { NotificationTarget } from "../lib/notify";
 import { attachToasts, TOAST_MS, type ToastNews } from "../lib/toasts";
@@ -27,6 +27,13 @@ const WIDTH = 320;
 const ROW = 46;
 const GAP = 5;
 const VISIBLE = 3;
+/**
+ * Toasts kept in the stack at once: the ones in view and two behind them. Sonner
+ * measures and moves every one it holds on each change, so a burst of dozens
+ * of sessions finishing would cost a layout apiece; the older ones were out of
+ * sight and the sidebar keeps their mark.
+ */
+const HELD = VISIBLE + 2;
 /** A press that moves further than this was a swipe, not a click. */
 const CLICK_SLOP = 4;
 
@@ -50,7 +57,6 @@ const rowOf = (target: EventTarget) => (target instanceof Element ? target.close
  * stack, dismisses every one.
  */
 export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTarget) => void; sessions: Session[] }) {
-  const { toasts } = useSonner();
   // Sonner's own hover ends at the stack; this one also holds it open over Clear all.
   const [hovered, setHovered] = useState(false);
   const [live, setLive] = useState(0);
@@ -72,8 +78,9 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
     return () => observer.disconnect();
   }, []);
 
-  // Nothing left to hold open, even if the pointer never left.
-  if (toasts.length === 0 && hovered) setHovered(false);
+  // Nothing left to hold open, even if the pointer never left. `live` is read off the stack itself: a subscription to
+  // sonner's list would render this for every toast made, moved and removed, which a burst of sessions finishing makes dozens.
+  if (live === 0 && hovered) setHovered(false);
 
   // Native, not React's: a row removed from under the pointer sends React no mouseleave, and the stack would stay open.
   useEffect(() => {
@@ -91,6 +98,8 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
 
   useEffect(() => {
     const byKey = new Map<string, string>();
+    /** Every toast up, oldest first. */
+    const held: string[] = [];
     let serial = 0;
     return attachToasts({
       show: (news) => {
@@ -100,8 +109,17 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
         if (key) {
           // One per thing it is news of: the latest replaces the last and comes to the front.
           const last = byKey.get(key);
-          if (last) toast.dismiss(last);
+          if (last) {
+            toast.dismiss(last);
+            const at = held.indexOf(last);
+            if (at >= 0) held.splice(at, 1);
+          }
           byKey.set(key, id);
+        }
+        held.push(id);
+        while (held.length > HELD) {
+          const oldest = held.shift();
+          if (oldest) toast.dismiss(oldest);
         }
         targets.current.set(id, news.target);
         const session = latest.current.sessions.find((candidate) => candidate.id === sessionId);
@@ -121,12 +139,16 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
           if (!match(key)) continue;
           byKey.delete(key);
           toast.dismiss(id);
+          const at = held.indexOf(id);
+          if (at >= 0) held.splice(at, 1);
         }
       },
     });
 
     function forget(key: string | undefined, id: string) {
       targets.current.delete(id);
+      const at = held.indexOf(id);
+      if (at >= 0) held.splice(at, 1);
       if (key && byKey.get(key) === id) byKey.delete(key);
     }
   }, []);
