@@ -23,6 +23,8 @@ use crate::store::{now_millis, Store};
 pub const MAX_FAILURES: i64 = 10;
 /// The most entries a night adds.
 pub const MAX_ADDS: usize = 6;
+/// The most entries a night rewrites.
+pub const MAX_EDITS: usize = 6;
 /// The longest entry. One sentence is a good deal shorter.
 const MAX_CONTENT: usize = 400;
 /// The shortest quote that proves anything.
@@ -255,25 +257,33 @@ pub fn parse(value: &Value) -> Result<Vec<Op>, String> {
 /// an entry dropped for nothing costs less than a secret kept.
 pub fn looks_like_secret(text: &str) -> bool {
     use std::sync::OnceLock;
-    static PATTERNS: OnceLock<[regex::Regex; 3]> = OnceLock::new();
-    let [keyword, prefix, run] = PATTERNS.get_or_init(|| {
+    static PATTERNS: OnceLock<[regex::Regex; 4]> = OnceLock::new();
+    let [keyword, said, prefix, run] = PATTERNS.get_or_init(|| {
         [
             // A word that names a secret, then `:` or `=` and a value.
-            regex::Regex::new(r"(?i)(password|passwd|contraseña|clave|token|secret|api[ _-]?key|apikey|bearer)\s*[:=]\s*\S")
-                .unwrap(),
+            regex::Regex::new(
+                r"(?i)\b(password|passwd|pass|pwd|contraseña|clave|token|secret|api[ _-]?key|apikey|bearer)\s*[:=]\s*\S",
+            )
+            .unwrap(),
+            // ...or said in words: "the staging password is hunter2-x", "la clave de staging es x9".
+            regex::Regex::new(
+                r"(?i)\b(password|passwd|pass|pwd|contraseña|clave|token|secret|api[ _-]?key|apikey|bearer)\b[^.:=\n]{0,40}?\b(is|es|are|son)\s+\S*[0-9_\-+/=!@#$%^&*]",
+            )
+            .unwrap(),
             regex::Regex::new(r"(?:\bsk-|\bghp_|\bgho_|\bxoxb-|\bxoxp-|\bAKIA|-----BEGIN)").unwrap(),
             regex::Regex::new(r"[A-Za-z0-9_\-+/=]{24,}").unwrap(),
         ]
     });
+    // A path or a URL is long and holds letters and digits, but it has a shape: one that starts at the root, or a text with a URL in it.
+    let shaped = text.contains("://");
     keyword.is_match(text)
+        || said.is_match(text)
         || prefix.is_match(text)
         || run.find_iter(text).any(|found| {
             let run = found.as_str();
             run.chars().any(|c| c.is_ascii_alphabetic())
                 && run.chars().any(|c| c.is_ascii_digit())
-                // A path or a URL is long and holds letters and digits, but it has a shape.
-                && !run.contains("//")
-                && run.matches('/').count() < 2
+                && !(shaped || run.starts_with('/'))
         })
 }
 
@@ -292,7 +302,7 @@ pub fn validate(ops: Vec<Op>, memory: &[Rule], quotes: &[String]) -> (Vec<Op>, u
     let existing: HashSet<String> = memory.iter().map(|rule| normal(&rule.body)).collect();
     let mut touched = HashSet::new();
     let mut adds = HashSet::new();
-    let (mut added, mut removed) = (0, 0);
+    let (mut added, mut removed, mut edited) = (0, 0, 0);
     let mut kept = Vec::new();
     let mut dropped = 0;
     for mut op in ops {
@@ -318,7 +328,7 @@ pub fn validate(ops: Vec<Op>, memory: &[Rule], quotes: &[String]) -> (Vec<Op>, u
                         return false;
                     }
                     if op.kind == Kind::Edit {
-                        return normal(&op.content) != normal(&rule.body);
+                        return normal(&op.content) != normal(&rule.body) && edited < MAX_EDITS;
                     }
                     removed < allowed_removes
                 }
@@ -331,7 +341,7 @@ pub fn validate(ops: Vec<Op>, memory: &[Rule], quotes: &[String]) -> (Vec<Op>, u
         match op.kind {
             Kind::Add => added += 1,
             Kind::Remove => removed += 1,
-            Kind::Edit => {}
+            Kind::Edit => edited += 1,
         }
         if op.kind != Kind::Add {
             touched.insert(op.id);
@@ -627,7 +637,7 @@ pub fn undo(store: &Store, bot_id: &str, pass_id: i64) -> Result<Undone, String>
                     None => restored += 1,
                 },
                 Applied::Edit { id, before, after } => match current(*id) {
-                    Some(rule) if rule.body == *after => {
+                    Some(rule) if rule.origin.learned() && rule.body == *after => {
                         tx.execute(
                             "UPDATE bot_rules SET body = ?3, updated_at = ?4 WHERE bot_id = ?1 AND number = ?2",
                             params![bot_id, id, before, now_millis()],
@@ -637,7 +647,8 @@ pub fn undo(store: &Store, bot_id: &str, pass_id: i64) -> Result<Undone, String>
                     _ => kept += 1,
                 },
                 Applied::Remove { id, body, origin, created_at, updated_at } => {
-                    if current(*id).is_some() {
+                    // Its number taken, or its words already written under another: not put back twice.
+                    if current(*id).is_some() || now.iter().any(|rule| rule.body == *body) {
                         kept += 1;
                     } else {
                         let rule = Rule {
@@ -809,7 +820,7 @@ mod tests {
         assert!(due(&store, &hub, now).is_empty());
 
         say(&hub, &bot, "hola");
-        assert_eq!(due(&store, &hub, now), [bot.clone()]);
+        assert_eq!(due(&store, &hub, now), vec![bot.clone()]);
 
         // Once read, the same blocks are not news.
         let read = input(&hub.read(&bot, |blocks| blocks.to_vec()), 0);
@@ -845,7 +856,7 @@ mod tests {
         apply(&store, &bot, vec![], &[], new_pass(at(2026, 11, 30, 23, 0), 0)).unwrap();
         say(&hub, &bot, "otra");
         // Asleep through 3:00, awake at 9:00: the first tick runs it.
-        assert_eq!(due(&store, &hub, at(2026, 12, 1, 9, 0)), [bot.clone()]);
+        assert_eq!(due(&store, &hub, at(2026, 12, 1, 9, 0)), vec![bot.clone()]);
         // It ran at 3:05; the rest of the day it does not run again.
         apply(&store, &bot, vec![], &[], new_pass(at(2026, 12, 1, 3, 5), 2)).unwrap();
         say(&hub, &bot, "y otra");
@@ -859,7 +870,7 @@ mod tests {
         let (store, bot) = store();
         let hub = TranscriptHub::new(store.clone());
         say(&hub, &bot, "hola");
-        assert_eq!(due(&store, &hub, at(2026, 12, 1, 3, 1)), [bot.clone()]);
+        assert_eq!(due(&store, &hub, at(2026, 12, 1, 3, 1)), vec![bot.clone()]);
         failed(&store, &bot, "claude: no answer", new_pass(at(2026, 12, 1, 3, 5), 9)).unwrap();
         // Not retried on the next tick, nor the rest of the day; and the cursor did not move.
         assert!(due(&store, &hub, at(2026, 12, 1, 3, 15)).is_empty());
@@ -1005,6 +1016,14 @@ mod tests {
     }
 
     #[test]
+    fn a_night_rewrites_at_most_six_entries() {
+        let memory: Vec<Rule> = (1..=8).map(|id| rule(id, &format!("Learned {id}"), Origin::Learned)).collect();
+        let edits: Vec<Op> = (1..=8).map(|id| op(Kind::Edit, id, &format!("Rewritten {id}"), "")).collect();
+        let (stands, dropped) = validate(edits, &memory, &[]);
+        assert_eq!((stands.len(), dropped), (6, 2));
+    }
+
+    #[test]
     fn nothing_that_reads_like_a_credential_is_saved_or_touched() {
         for secret in [
             "The staging password: hunter2",
@@ -1022,6 +1041,14 @@ mod tests {
             "-----BEGIN RSA PRIVATE KEY-----",
             "the value is a3f9c2e1b7d84a6f90c1e2d3b4a5f607",
             "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MDEyMw==",
+            // Said in words, not with `:` or `=`.
+            "la clave de staging es hunter2-x",
+            "The staging password is hunter2!",
+            "Their pwd are a1b2",
+            "pass: x",
+            // A secret key with slashes in it is not a path.
+            "AWS secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
         ] {
             assert!(looks_like_secret(secret), "{secret}");
         }
@@ -1031,6 +1058,9 @@ mod tests {
             "Rebased onto commit a3f9c2e",
             "The user wants answers in two lines",
             "Passwords live in 1Password, never in the repo",
+            "The token is handled by the SDK",
+            "La clave es la del manager",
+            "We bypass the cache",
             "The token refresh is handled by the SDK",
             "abcdefghijklmnopqrstuvwxyzabcdef",
         ] {
@@ -1217,6 +1247,28 @@ mod tests {
         assert_eq!(now.iter().find(|rule| rule.id == 7).unwrap().origin, Origin::User);
         assert_eq!(now.iter().find(|rule| rule.id == 2).unwrap().body, "Always use the VPN.");
         assert_eq!(now.iter().find(|rule| rule.id == 3).unwrap().body, "The ticket is 4312.");
+    }
+
+    /// An entry the user made theirs is not rewritten by an undo, even if it still says what the run wrote.
+    #[test]
+    fn undo_leaves_an_edited_entry_the_user_made_theirs() {
+        let (store, bot, _, pass) = one_night();
+        rules::apply(&store, Owner::Bot(&bot), vec![Change::Own(2)]).unwrap().unwrap();
+        let undone = undo(&store, &bot, pass.id).unwrap();
+        assert_eq!(undone, Undone { restored: 2, kept: 1 });
+        let entry = memory(&store, &bot).into_iter().find(|rule| rule.id == 2).unwrap();
+        assert_eq!((entry.body.as_str(), entry.origin), ("The staging deploy needs the VPN.", Origin::User));
+    }
+
+    /// A removed entry whose words the user wrote again meanwhile is not put back beside it.
+    #[test]
+    fn undo_does_not_bring_back_an_entry_that_was_written_again() {
+        let (store, bot, _, pass) = one_night();
+        put(&store, &bot, "The ticket is 4312.", Origin::User);
+        let undone = undo(&store, &bot, pass.id).unwrap();
+        assert_eq!(undone, Undone { restored: 2, kept: 1 });
+        let same = memory(&store, &bot).into_iter().filter(|rule| rule.body == "The ticket is 4312.").count();
+        assert_eq!(same, 1);
     }
 
     #[test]

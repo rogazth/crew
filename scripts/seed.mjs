@@ -289,6 +289,12 @@ const scribe = await session("crew", "bot", "Scribe", {
   status: "done",
   ago: 12 * MIN,
 });
+// Tidies its memory overnight: entries of the user's, learned and from the tidy-up, and last night's run (see the block below).
+const gardener = await session("crew", "bot", "Gardener", {
+  model: "claude-opus-5-5",
+  description: "Keeps the garden notes: what grows where, and when to water it.",
+  ago: 9 * HOUR,
+});
 await session("crew", "bot", "Tester", { provider: "grok", status: "error", ago: 40 * MIN, description: "Runs the e2e suite." });
 const archivist = await session("crew", "bot", "Archivist", { ago: 3 * 24 * HOUR, description: "Idle for days." });
 await session("crew", "terminal", "claude — design tokens", { status: "working", ago: 0 });
@@ -587,6 +593,34 @@ transcript(
       : { role: "assistant", text: `Release ${(i + 1) / 2}: ${["two fixes", "a new setting", "faster startup", "a docs pass"][((i - 1) / 2) % 4]}, filed under docs/releases.` },
   ),
 );
+
+// What the overnight tidy-up left in Gardener's memory: one entry added, one edited, one removed, and a row to undo them
+// (the dialog's "Tidy memory overnight" row). The entries it holds now are m1, m2 and m5; m4 is the one it removed.
+const tidied = [
+  ["user", "Never water on Sundays.", 8 * 24 * HOUR, 8 * 24 * HOUR],
+  ["learned", "The staging deploy needs the VPN.", 5 * 24 * HOUR, 9 * HOUR],
+  ["dreaming", "The user wants answers in two lines.", 9 * HOUR, 9 * HOUR],
+];
+const tidiedNumbers = [1, 2, 5];
+tidied.forEach(([source, body, made, changed], index) => {
+  sql.push(
+    `INSERT INTO bot_rules (bot_id, number, body, source, created_at, updated_at) VALUES (${q(gardener.id)}, ${tidiedNumbers[index]}, ${q(body)}, '${source}', ${now - made}, ${now - changed});`,
+  );
+});
+sql.push(`UPDATE bots SET rules_made = 5 WHERE id = ${q(gardener.id)};`);
+const dreamChanges = [
+  { op: "add", id: 5, body: "The user wants answers in two lines.", quote: "con dos líneas basta" },
+  { op: "edit", id: 2, before: "The deploy needs the VPN.", after: "The staging deploy needs the VPN." },
+  { op: "remove", id: 4, body: "The ticket is 4312.", origin: "learned", created_at: now - 2 * 24 * HOUR, updated_at: now - 2 * 24 * HOUR },
+];
+sql.push(
+  `INSERT INTO dream_passes (bot_id, started_at, finished_at, status, to_block, changes, dropped) VALUES (${q(gardener.id)}, ${now - 9 * HOUR}, ${now - 9 * HOUR + 40_000}, 'ok', 3, ${q(JSON.stringify(dreamChanges))}, 1);`,
+);
+transcript(gardener.id, [
+  { role: "user", text: "deja de mandarme tablas, con dos líneas basta", ago: 20 * HOUR },
+  { role: "assistant", text: "Hecho: dos líneas." },
+  { role: "system", kind: "note", text: "Memory tidied overnight: 1 learned, 1 changed, 1 removed.", ago: 9 * HOUR },
+]);
 
 // A picture to attach: the app's own icon, copied into the repo.
 const shot = join(crewRepo, "docs/tabs-before.png");

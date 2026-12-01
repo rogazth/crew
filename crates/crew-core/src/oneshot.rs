@@ -87,7 +87,15 @@ pub(crate) fn claude_reply(answer: &Value) -> Result<Reply, String> {
         let said = answer.get("result").and_then(Value::as_str).and_then(first_line).unwrap_or_else(|| "it failed".into());
         return Err(format!("claude: {said}"));
     }
-    let usage = Some(json!({ "usage": answer.get("usage"), "cost_usd": answer.get("total_cost_usd") }));
+    // Only the counts: the CLI's `usage` also holds its cache tiers and speed.
+    let used = |key: &str| answer.get("usage").and_then(|usage| usage.get(key)).cloned();
+    let usage = Some(json!({
+        "input_tokens": used("input_tokens"),
+        "output_tokens": used("output_tokens"),
+        "cache_read_input_tokens": used("cache_read_input_tokens"),
+        "cache_creation_input_tokens": used("cache_creation_input_tokens"),
+        "cost_usd": answer.get("total_cost_usd"),
+    }));
     if let Some(value) = answer.get("structured_output").filter(|value| value.is_object()) {
         return Ok(Reply { value: value.clone(), usage });
     }
@@ -243,10 +251,12 @@ mod tests {
 
     #[test]
     fn claude_reads_the_structured_answer_or_the_text() {
-        let structured = json!({ "is_error": false, "structured_output": { "operations": [1] }, "result": "{\"operations\":[]}", "total_cost_usd": 0.001 });
+        let structured = json!({ "is_error": false, "structured_output": { "operations": [1] }, "result": "{\"operations\":[]}", "total_cost_usd": 0.001, "usage": { "input_tokens": 2, "output_tokens": 310, "service_tier": "standard" } });
         let reply = claude_reply(&structured).unwrap();
         assert_eq!(reply.value, json!({ "operations": [1] }));
-        assert_eq!(reply.usage.unwrap()["cost_usd"], 0.001);
+        let usage = reply.usage.unwrap();
+        assert_eq!((&usage["cost_usd"], &usage["input_tokens"], &usage["output_tokens"]), (&json!(0.001), &json!(2), &json!(310)));
+        assert!(usage.get("service_tier").is_none());
         // Without it, the text, which may be fenced.
         for text in ["{\"operations\":[]}", "```json\n{\"operations\":[]}\n```", "```\n{\"operations\":[]}\n```"] {
             let reply = claude_reply(&json!({ "is_error": false, "result": text })).unwrap();
@@ -299,5 +309,21 @@ echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}'"#
         let error = run(Command::new(&cli), "p", "claude", Duration::from_millis(300)).unwrap_err();
         assert_eq!(error, "claude: no answer in 0 s");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// Against the real `claude` on this machine: `cargo test -p crew-core --lib real_claude -- --ignored`.
+    /// It costs a fraction of a cent.
+    #[test]
+    #[ignore = "runs the real claude"]
+    fn real_claude_answers_the_schema() {
+        let binary = shell_path::resolve("claude").expect("claude on PATH");
+        let system = crate::prompts::dream_system("Lead");
+        let prompt = crate::prompts::dream_message(
+            "m1 (user) Never push to master.",
+            "[#1 user] deja de mandarme tablas, con dos líneas basta\n[you] Hecho: dos líneas.",
+        );
+        let reply = claude_json(Path::new(&binary), None, &system, &prompt, &schema()).unwrap();
+        println!("{reply:#?}");
+        assert!(crate::dreaming::parse(&reply.value).is_ok());
     }
 }
