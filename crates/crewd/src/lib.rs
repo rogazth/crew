@@ -1144,6 +1144,18 @@ async fn run(
             }
         }
     });
+    // Bots tidy their memory once a night (see `crew_core::dreaming`): this tick finds the ones
+    // due, which is also what makes a machine that slept through 3 AM run it when it wakes.
+    let dreaming = hosts.turns.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval_at(tokio::time::Instant::now() + DREAM_GRACE, DREAM_EVERY);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            every.tick().await;
+            let turns = dreaming.clone();
+            let _ = tokio::task::spawn_blocking(move || turns.dream_due()).await;
+        }
+    });
 
     loop {
         tokio::select! {
@@ -1725,6 +1737,11 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How often the daemon lets go of sessions Settings no longer keeps.
 const EXPIRE_EVERY: Duration = Duration::from_secs(60 * 60);
 const EXPIRE_GRACE: Duration = Duration::from_secs(15 * 60);
+
+/// How often the daemon looks for a bot whose memory is due its night's tidy-up, and
+/// how long after it starts the first look is.
+const DREAM_EVERY: Duration = Duration::from_secs(10 * 60);
+const DREAM_GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// How often idle processes are looked at.
 const RELEASE_EVERY: Duration = Duration::from_secs(20);
