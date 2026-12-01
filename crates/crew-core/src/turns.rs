@@ -238,6 +238,15 @@ fn unavailable_provider(provider: &str) -> String {
         .unwrap_or_else(|| format!("{provider} is not available in Crew. Start a new session with another agent."))
 }
 
+/// Whether a bot has said something the user can read after a message of theirs. A first
+/// turn that failed before any reply leaves it false, so the next still asks for a description.
+fn has_answered_the_user(blocks: &[crew_protocol::Block]) -> bool {
+    let Some(first) = blocks.iter().position(crate::rules::typed_by_user) else {
+        return false;
+    };
+    blocks[first..].iter().any(|block| block.role == crew_protocol::BlockRole::Assistant && block.hidden != Some(true))
+}
+
 /// What a turn opens with, beyond its message.
 #[derive(Default)]
 pub(crate) struct Opening {
@@ -1655,6 +1664,11 @@ impl TurnHost {
                 working_set::history(blocks, crate::prompts::Harness::for_provider(&session.provider))
             })
         });
+        // A new bot has no description and has not answered the user yet: this turn, if the user
+        // is in it, is its first conversation. Read before this turn's blocks are written.
+        let new_bot = drive == Driven::Bot
+            && session.description.trim().is_empty()
+            && self.transcripts.read(&params.session_id, |blocks| !has_answered_the_user(blocks));
         if let Some((message, kind)) = cut.as_ref().and_then(crate::bot_episode::Cut::note) {
             self.transcripts.apply(&params.session_id, HarnessEvent::SessionNote { message, kind: Some(kind) });
         }
@@ -1746,7 +1760,13 @@ impl TurnHost {
         // How the turn opens: what the changes it asked for came to, and what the user changed
         // since its instructions were written. A message that joins a turn already running (a
         // steer) carries none: the next turn does.
-        let opening = self.prompt_turn(&session, &params.cwd, carries, params.command.is_some());
+        let mut opening = self.prompt_turn(&session, &params.cwd, carries, params.command.is_some());
+        // Only that turn is told, and not as something the bot has seen (`seen` is untouched), so
+        // the next one does not bring it again.
+        if new_bot && self.user_wrote_this_turn(&params.session_id) {
+            let first = crate::prompts::first_turn();
+            opening.notes = if opening.notes.is_empty() { first } else { format!("{}\n\n{first}", opening.notes) };
+        }
         if drive != Driven::Bot {
             // Ahead of the message, after its block in the transcript was written.
             if let Some(ahead) = opening.ahead_of_message() {
@@ -5997,14 +6017,15 @@ mod mailbox_tests {
     }
 
     /// Signing in again resends the message the user typed as a hidden turn: it is
-    /// still theirs. "Carry on" after a lapse is Crew's.
+    /// still theirs. A routine's prompt, resent the same way, and "carry on" are not,
+    /// and the new bot of a routine is not asked for its description.
     #[test]
     fn a_turn_resent_after_signing_in_is_still_the_users() {
         use crate::turns::sign_in::Pending;
         let world = world();
         let ws = workspace(&world);
         let again = bot(&world, &ws, "Again");
-        world.host.pick_up(&again.id, Pending::Again { text: "SLEEP 1.5".into(), files: Vec::new() }).expect("pick up");
+        world.host.pick_up(&again.id, Pending::Again { text: "SLEEP 1.5".into(), files: Vec::new(), typed: true }).expect("pick up");
         for _ in 0..200 {
             if world.host.is_running(&again.id) && !launches(&world).is_empty() {
                 break;
@@ -6018,6 +6039,29 @@ mod mailbox_tests {
         world.host.pick_up(&carry.id, Pending::CarryOn).expect("pick up");
         assert!(!world.host.user_wrote_this_turn(&carry.id));
         settle(&world, &carry.id);
+
+        // A routine cut by the login: its transcript says so, and the retry is not the user's.
+        let routine = bot(&world, &ws, "Routine");
+        let blocks = [
+            crate::blocks::new_block(BlockRole::System, "Routine · Digest"),
+            {
+                let mut prompt = crate::blocks::new_block(BlockRole::User, "SLEEP 1.5");
+                prompt.hidden = Some(true);
+                prompt
+            },
+            crate::blocks::new_block(BlockRole::System, "Failed to authenticate: OAuth session expired and could not be refreshed"),
+        ];
+        let pending = crate::turns::sign_in::pending(&blocks).expect("goes again");
+        world.host.pick_up(&routine.id, pending).expect("pick up");
+        for _ in 0..200 {
+            if world.host.is_running(&routine.id) && !launches(&world).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(!world.host.user_wrote_this_turn(&routine.id), "a routine's retry is not the user writing");
+        assert!(!launches(&world).last().unwrap()["prompt"].as_str().unwrap().contains("<first_turn>"));
+        settle(&world, &routine.id);
     }
 
     /// A bot has a folder of its own from its first turn: its prompt says
@@ -6863,6 +6907,115 @@ mod mailbox_tests {
         assert!(prompt.contains("Edited m3 (user) The staging deploy needs the VPN."), "{prompt}");
         let episode = crate::bot_episode::get(store, &coder.id).unwrap().expect("an episode");
         assert_eq!(episode.turns, 3);
+    }
+
+    #[test]
+    fn a_bot_has_answered_only_with_a_reply_the_user_can_read_after_their_message() {
+        let user = || crate::blocks::new_block(crew_protocol::BlockRole::User, "hola");
+        let reply = |hidden: bool| {
+            let mut block = crate::blocks::new_block(crew_protocol::BlockRole::Assistant, "hola!");
+            block.hidden = hidden.then_some(true);
+            block
+        };
+        assert!(!has_answered_the_user(&[]));
+        // A reply with no message of the user's before it (a routine's) is not an answer to them.
+        assert!(!has_answered_the_user(&[reply(false)]));
+        assert!(!has_answered_the_user(&[user()]));
+        // The first turn failed: an error, no reply.
+        assert!(!has_answered_the_user(&[user(), crate::blocks::new_block(crew_protocol::BlockRole::System, "the CLI failed")]));
+        assert!(!has_answered_the_user(&[user(), reply(true)]));
+        assert!(has_answered_the_user(&[user(), reply(false)]));
+    }
+
+    /// A turn the user typed, as the window sends it.
+    fn typed_turn(world: &World, session: &crate::session::Session, text: &str) {
+        world
+            .host
+            .start_by_user(TurnStart {
+                session_id: session.id.clone(),
+                cwd: world.dir.to_string_lossy().into_owned(),
+                text: text.into(),
+                files: None,
+                mentions: None,
+                hidden: None,
+                from_bot: None,
+                sent_at: None,
+                nonce: None,
+                letter_id: None,
+                mode: None,
+                command: None,
+                skills: None,
+            })
+            .expect("start");
+        settle(world, &session.id);
+    }
+
+    /// A bot with no description, in its first conversation with the user, is asked to write
+    /// its own when the exchange is done: in that turn and no other, and not for a bot that
+    /// has one, nor for a turn the user is not in.
+    #[test]
+    fn a_new_bots_first_turn_asks_it_for_its_description() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+
+        // A routine's turn is not a conversation with the user: nothing is asked yet.
+        let fresh = bot(&world, &ws, "Fresh");
+        world
+            .host
+            .start(TurnStart {
+                session_id: fresh.id.clone(),
+                cwd: world.dir.to_string_lossy().into_owned(),
+                text: "wake up".into(),
+                files: None,
+                mentions: None,
+                hidden: Some(true),
+                from_bot: None,
+                sent_at: None,
+                nonce: None,
+                letter_id: None,
+                mode: None,
+                command: None,
+                skills: None,
+            })
+            .expect("start");
+        settle(&world, &fresh.id);
+        assert!(!launches(&world)[0]["prompt"].as_str().unwrap().contains("<first_turn>"));
+
+        typed_turn(&world, &fresh, "hola, ayudame con el changelog");
+        let prompt = launches(&world)[1]["prompt"].as_str().unwrap().to_string();
+        assert_eq!(prompt.matches("<first_turn>").count(), 1, "{prompt}");
+        assert!(prompt.contains("This is your first conversation with the user."), "{prompt}");
+        assert!(prompt.contains("`update_description`"), "{prompt}");
+        assert!(prompt.find("<first_turn>").unwrap() > prompt.find("<turn block=").unwrap(), "under the turn's heading: {prompt}");
+
+        // The next turn does not bring it again, and nothing about it is owed as a change.
+        typed_turn(&world, &fresh, "gracias");
+        assert!(!launches(&world)[2]["prompt"].as_str().unwrap().contains("first_turn"), "{}", launches(&world)[2]["prompt"]);
+
+        // A first turn that failed before it answered does not use the note up: the next one asks.
+        let failed = bot(&world, &ws, "Failed");
+        world.host.transcripts().append_user(&failed.id, "hola", false, None, None);
+        world.host.transcripts().append_system(&failed.id, "The CLI failed to start.", crew_protocol::NoteKind::Error);
+        typed_turn(&world, &failed, "otra vez");
+        let again = launches(&world).pop().unwrap();
+        assert_eq!(again["prompt"].as_str().unwrap().matches("<first_turn>").count(), 1, "{again}");
+
+        // A bot made with a description has nothing to write.
+        let described = crate::session::create(
+            store,
+            ws.clone(),
+            "bot".into(),
+            "Described".into(),
+            "opencode".into(),
+            "m".into(),
+            "You keep the changelog.".into(),
+            "full".into(),
+        )
+        .expect("bot");
+        typed_turn(&world, &described, "hola");
+        let last = launches(&world).pop().unwrap();
+        assert!(!last["prompt"].as_str().unwrap().contains("first_turn"), "{last}");
     }
 
     #[test]

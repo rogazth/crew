@@ -441,13 +441,26 @@ pub fn memory_update(added: &[crate::rules::Rule], edited: &[crate::rules::Rule]
     (lines.len() > 1).then(|| tag::block(tag::MEMORY_UPDATE, &[], &lines.join("\n")))
 }
 
+/// What a new bot is told in its first conversation with the user, and only in
+/// that turn: write its own description when the exchange is done. It is not part
+/// of what the bot has seen, so no later turn repeats it.
+pub fn first_turn() -> String {
+    tag::block(
+        tag::FIRST_TURN,
+        &[],
+        "This is your first conversation with the user. When this exchange is done, write your description with \
+         `update_description`: who you are and what you do, in a few lines. Tell the user in one line what you saved and \
+         that they can ask you to change it.",
+    )
+}
+
 /// `text` without the notes at its start: what a reader of the message wants
 /// when the notes were put ahead of it for the model.
 pub fn without_notes(text: &str) -> &str {
     let mut rest = text;
     'notes: loop {
         let trimmed = rest.trim_start();
-        for name in [tag::DESCRIPTION_UPDATE, tag::WORKSPACE_UPDATE, tag::MEMORY_UPDATE] {
+        for name in [tag::DESCRIPTION_UPDATE, tag::WORKSPACE_UPDATE, tag::MEMORY_UPDATE, tag::FIRST_TURN] {
             if trimmed.starts_with(&format!("<{name}>")) {
                 if let Some(end) = trimmed.find(&tag::close(name)) {
                     rest = &trimmed[end + tag::close(name).len()..];
@@ -1342,6 +1355,15 @@ mod tests {
              Edited m2 (user) Run the tests before every push.\nRemoved m3.\nRemoved m7.\n</memory_update>"
         );
         assert_eq!(memory_update(&[], &[], &[]), None);
+    }
+
+    /// The first-conversation note is one block that `without_notes` takes off a message.
+    #[test]
+    fn the_first_turn_note_is_one_block_a_reader_can_drop() {
+        let note = first_turn();
+        assert!(note.starts_with("<first_turn>\nThis is your first conversation with the user."), "{note}");
+        assert!(note.ends_with("\n</first_turn>"), "{note}");
+        assert_eq!(without_notes(&format!("{note}\n\nhola")), "hola");
     }
 
     /// What the user wrote cannot close the note that holds it.

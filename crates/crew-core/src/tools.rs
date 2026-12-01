@@ -1041,8 +1041,8 @@ fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> 
             };
             if entry.origin.learned() {
                 return write(match body {
-                    Some(body) => Change::Edit { id, body },
-                    None => Change::Remove(id),
+                    Some(body) => Change::EditLearned { id, body },
+                    None => Change::RemoveLearned(id),
                 });
             }
             if !user_wrote {

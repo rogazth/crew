@@ -278,9 +278,14 @@ pub fn tidy(body: &str) -> String {
 pub enum Change {
     /// A new entry, with who wrote it. A workspace's has no origin to keep.
     Add { body: String, origin: Origin },
-    /// Its words change; who wrote it does not.
+    /// Its words change; who wrote it does not. The user's edit: held to no cap.
     Edit { id: i64, body: String },
     Remove(i64),
+    /// What the bot does to an entry it believes is its own (learned): [`Change::Edit`] held to the
+    /// learned cap, refused if the entry turned out to be the user's by the time it is written.
+    EditLearned { id: i64, body: String },
+    /// [`Change::Remove`] with the same check.
+    RemoveLearned(i64),
     /// A learned entry becomes the user's. Only the window asks for it.
     Own(i64),
 }
@@ -308,6 +313,8 @@ pub enum Refused {
     Unknown { id: i64, ids: Vec<i64> },
     /// The learned entries would pass their cap.
     Full { entries: usize, chars: usize },
+    /// The bot tried to change an entry that is the user's (it became theirs after the bot read it).
+    Mine(i64),
 }
 
 impl Refused {
@@ -320,6 +327,10 @@ impl Refused {
                 "No entry {}. Your entries are {}.",
                 label(*id),
                 ids.iter().map(|id| label(*id)).collect::<Vec<_>>().join(", ")
+            ),
+            Refused::Mine(id) => format!(
+                "{} is the user's. Only they can change or remove it, and they have not written in this turn. Ask them, or add a learned entry beside it.",
+                label(*id)
             ),
             Refused::Full { .. } => format!(
                 "Your learned entries are full ({LEARNED_MAX_ENTRIES} entries or {} characters). Merge or remove some first.",
@@ -368,6 +379,9 @@ fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Resul
         Owner::Bot(_) => origin.source(),
         Owner::Workspace(_) => "user",
     };
+    // What the bot does to a learned entry is checked here, in the transaction, against what is stored
+    // now: the tool read the origin earlier, and the user may have taken the entry since.
+    let by_bot = matches!(change, Change::EditLearned { .. } | Change::RemoveLearned(_));
     Ok(match change {
         Change::Add { body, origin } => {
             let body = tidy(&body);
@@ -406,7 +420,7 @@ fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Resul
             };
             Ok(Done::Added(read(conn, owner)?.into_iter().find(|rule| rule.id == id).expect("just added")))
         }
-        Change::Edit { id, body } => {
+        Change::Edit { id, body } | Change::EditLearned { id, body } => {
             let body = tidy(&body);
             if body.is_empty() {
                 return Ok(Err(Refused::Asked("content is required: what the entry becomes. To drop it, remove it.".into())));
@@ -415,7 +429,11 @@ fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Resul
                 Ok(rule) => rule,
                 Err(refused) => return Ok(Err(refused)),
             };
-            if old.origin.learned() && over(0, body.chars().count() as isize - old.body.chars().count() as isize) {
+            if by_bot && !old.origin.learned() {
+                return Ok(Err(Refused::Mine(id)));
+            }
+            // Only the bot's own edit is held to the cap: the user's is theirs to make.
+            if by_bot && over(0, body.chars().count() as isize - old.body.chars().count() as isize) {
                 return Ok(Err(full));
             }
             conn.execute(
@@ -424,11 +442,14 @@ fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusqlite::Resul
             )?;
             Ok(Done::Edited(read(conn, owner)?.into_iter().find(|rule| rule.id == id).expect("just edited")))
         }
-        Change::Remove(id) => {
+        Change::Remove(id) | Change::RemoveLearned(id) => {
             let rule = match find(id) {
                 Ok(rule) => rule,
                 Err(refused) => return Ok(Err(refused)),
             };
+            if by_bot && !rule.origin.learned() {
+                return Ok(Err(Refused::Mine(id)));
+            }
             conn.execute(&format!("DELETE FROM {table} WHERE {column} = ?1 AND number = ?2"), params![owner.id(), id])?;
             Ok(Done::Removed(rule))
         }
@@ -757,12 +778,35 @@ mod tests {
         let first = added(apply(&store, owner, vec![learn(&long)]));
         assert!(matches!(apply(&store, owner, vec![learn(&"y".repeat(11))]).unwrap(), Err(Refused::Full { .. })));
         assert!(matches!(
-            apply(&store, owner, vec![Change::Edit { id: first.id, body: "z".repeat(LEARNED_MAX_CHARS + 1) }]).unwrap(),
+            apply(&store, owner, vec![Change::EditLearned { id: first.id, body: "z".repeat(LEARNED_MAX_CHARS + 1) }]).unwrap(),
             Err(Refused::Full { .. })
         ));
         // A user entry of any size goes in, and shortening a learned one is always fine.
         apply(&store, owner, vec![add(&"u".repeat(LEARNED_MAX_CHARS * 2))]).unwrap().unwrap();
-        apply(&store, owner, vec![Change::Edit { id: first.id, body: "short".into() }]).unwrap().unwrap();
+        apply(&store, owner, vec![Change::EditLearned { id: first.id, body: "short".into() }]).unwrap().unwrap();
+        // The user's own edit of a learned entry is held to no cap.
+        apply(&store, owner, vec![Change::Edit { id: first.id, body: "z".repeat(LEARNED_MAX_CHARS + 1) }]).unwrap().unwrap();
+    }
+
+    /// The bot's edit or removal of what it believed learned is refused once the entry is the
+    /// user's: decided against what is stored when it is written, not what the tool read.
+    #[test]
+    fn the_bot_cannot_change_an_entry_that_became_the_users() {
+        let (store, bot, _) = store();
+        let owner = Owner::Bot(&bot);
+        let entry = added(apply(&store, owner, vec![learn("Staging needs the VPN")]));
+        apply(&store, owner, vec![Change::Own(entry.id)]).unwrap().unwrap();
+        for change in [Change::EditLearned { id: entry.id, body: "Staging is open".into() }, Change::RemoveLearned(entry.id)] {
+            let refused = apply(&store, owner, vec![change]).unwrap().unwrap_err();
+            assert_eq!(refused, Refused::Mine(entry.id));
+            assert!(refused.say().starts_with("m1 is the user's."), "{}", refused.say());
+        }
+        assert_eq!(bodies(&store, &bot), ["Staging needs the VPN"]);
+        // The user's own changes go through, and a learned entry is the bot's to change.
+        let other = added(apply(&store, owner, vec![learn("Tests live in spec/")]));
+        apply(&store, owner, vec![Change::EditLearned { id: other.id, body: "Tests live in test/".into() }]).unwrap().unwrap();
+        apply(&store, owner, vec![Change::RemoveLearned(other.id)]).unwrap().unwrap();
+        apply(&store, owner, vec![Change::Remove(entry.id)]).unwrap().unwrap();
     }
 
     /// An entry an old transcript or a model's memory calls `r3` is found by it.
