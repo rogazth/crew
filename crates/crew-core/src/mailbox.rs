@@ -243,14 +243,12 @@ pub fn envelope(from: &BotRef, body: &str, at: Option<i64>, parent: Option<&str>
     } else if parent == Some(from.id.as_str()) {
         attrs.push(("from", &from.name));
         attrs.push(("id", &from.id));
-        reply = "It started you: your result at the end of this turn reaches it, so there is no need for `send_message`. \
-                 No reply is needed beyond it."
-            .to_string();
+        reply = "It started you: your result at the end of this turn reaches it, so there is no need for `send_message`.".to_string();
     } else {
         attrs.push(("from", &from.name));
         attrs.push(("id", &from.id));
         reply = format!(
-            "Reply with `send_message` to `{}` if you want to answer. No reply is needed: end your turn when you have \
+            "Answer with `send_message` to `{}` if you want to. No answer is needed: end your turn when you have \
              nothing to add.",
             from.id
         );
@@ -311,7 +309,7 @@ pub fn approval_envelope(from: &BotRef, body: &str) -> String {
     } else {
         format!(
             "\n\nDecide it with send_message to {id}: {{\"to\": \"{id}\", \"decision\": \"allow\"}} or \"deny\". The \
-             user can answer it in Crew too; the first answer counts.",
+             user can answer it too; the first answer counts.",
             id = from.id
         )
     };
@@ -1399,7 +1397,7 @@ mod tests {
         let letter = envelope(&sender("s1"), "the branch is green", None, None);
         assert_eq!(
             letter,
-            "<message from=\"Coder\" id=\"s1\" kind=\"bot\">\nReply with `send_message` to `s1` if you want to answer. No reply is \
+            "<message from=\"Coder\" id=\"s1\" kind=\"bot\">\nAnswer with `send_message` to `s1` if you want to. No answer is \
              needed: end your turn when you have nothing to add.\n\nthe branch is green\n</message>"
         );
     }
@@ -1430,7 +1428,7 @@ mod tests {
         let terminal = BotRef { id: "t1".into(), name: "shell".into(), kind: Some("terminal".into()) };
         let out = envelope(&terminal, "hi", None, None);
         assert!(
-            out.starts_with("<message from=\"shell\" id=\"t1\" kind=\"terminal\">\nReply with `send_message` to `t1`"),
+            out.starts_with("<message from=\"shell\" id=\"t1\" kind=\"terminal\">\nAnswer with `send_message` to `t1`"),
             "{out}"
         );
         let user = BotRef { id: String::new(), name: "You".into(), kind: Some("user".into()) };
@@ -1443,12 +1441,12 @@ mod tests {
         let session = BotRef { id: "c1".into(), name: "codex: fix".into(), kind: Some("session".into()) };
         let from_session = envelope(&session, "hi", None, None);
         assert!(
-            from_session.contains("<message from=\"codex: fix\" id=\"c1\" kind=\"session\">\nReply with `send_message` to `c1`"),
+            from_session.contains("<message from=\"codex: fix\" id=\"c1\" kind=\"session\">\nAnswer with `send_message` to `c1`"),
             "{from_session}"
         );
-        assert!(from_session.contains("No reply is needed"), "{from_session}");
+        assert!(from_session.contains("No answer is needed"), "{from_session}");
         let parent = envelope(&sender("p1"), "more", None, Some("p1"));
-        assert!(parent.contains("your result at the end of this turn reaches it") && !parent.contains("Reply with"), "{parent}");
+        assert!(parent.contains("your result at the end of this turn reaches it") && !parent.contains("Answer with"), "{parent}");
         assert!(parent.contains("<message from=\"Coder\" id=\"p1\" kind=\"bot\">"), "{parent}");
         let shell = envelope(&terminal, "the job", None, Some("t1"));
         assert!(shell.contains("your result at the end of this turn reaches it"), "{shell}");
@@ -1628,7 +1626,7 @@ mod tests {
         let from = BotRef { id: "c1".into(), name: "codex: fix".into(), kind: Some("session".into()) };
         let out = render(&Letter::new("p1", &from, "a question about the API", MESSAGE, None), None, None);
         assert!(out.starts_with("<message from=\"codex: fix\" id=\"c1\" kind=\"session\" at=\""), "{out}");
-        assert!(out.contains("Reply with `send_message` to `c1`"), "{out}");
+        assert!(out.contains("Answer with `send_message` to `c1`"), "{out}");
         assert!(!out.contains("wait_for_session") && !out.contains("read_session"), "{out}");
     }
 

@@ -2225,12 +2225,12 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "send_message",
             description: concat!(
-                "Write to a bot or a session in this workspace: any but yourself, and none that runs with more autonomy than you have (list_peers says write for each; the user can write to any). A letter to a session that has exited, a subagent included, resumes it on its conversation (the result says resumed); a subagent may always write to the session that started it. ",
+                "Write to a bot or a session in this workspace: any but yourself, and none that runs with more autonomy than you have (list_peers says write for each; the user can write to any). A message to a session that has exited, a subagent included, resumes it on its conversation (the call says resumed); a subagent may always write to the session that started it. ",
                 "It arrives as a turn, in an envelope naming you: your name and id, and what kind of sender you are. Idle, the reader starts on it now. Busy, it goes into the running turn and is read at the reader's next step, without interrupting a tool, so the turn's answer takes it into account (Claude, Codex and opencode); Cursor and Grok read it when their turn ends. ",
                 "steer: false holds it until the current turn ends instead, for something that must not touch the work in progress. ",
                 "To a subagent that is waiting on a question, it answers the question, from anyone who may write to it: text answers a single question (free text is fine), answers gives one answer per question, in order. ",
                 "To a subagent you started that is waiting on an approval you were told of (only full autonomy hears of them): decision allow or deny (text, if any, follows as a message). What you cannot decide goes to the user, not to you. ",
-                "The result says how it went: delivery started, queued, steered or answered. A reply, if any, reaches you as a message of its own, if your CLI has turns to put it in."
+                "The call returns how it went: delivery started, queued, steered or answered. A reply, if any, reaches you as a message of its own."
             ),
             schema: json!({
                 "type": "object",
@@ -2249,7 +2249,7 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "delegate",
             description: concat!(
-                "Hand one job to a subagent: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, nested under you. It sees nothing of your conversation: put everything it needs in the prompt. Your CLI's own subagent tool (Agent, spawn_agent) is for a helper of the same provider and model; delegate is for another provider or model, set autonomy or effort, or a worktree of its own. ",
+                "Hand one job to a subagent: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, nested under you. It sees nothing of your conversation: put everything it needs in the prompt. Your harness's own subagent tool (Agent, spawn_agent) is for a helper of the same provider and model; delegate is for another provider or model, set autonomy or effort, or a worktree of its own. ",
                 "Each time it ends a turn you started, its final message, its result, comes back to you; a bot or a session is woken by it as a turn of its own (results that come close together are one turn), so end your turn rather than wait or poll. A turn the user starts in its tab returns its result only to the user. read_session reads what it did, send_message gives it more or answers its question, stop_session ends it. ",
                 "wait: true blocks until its turn ends and returns the result, or earlier with its questions if it asks one or waits on the user; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
                 "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. A subagent keeps its conversation, and every request it makes reads all of it again: send it what follows from its job (a fix, an answer) and delegate a new job to a new subagent. If it finished or was stopped, your next send_message resumes it. ",
@@ -2264,7 +2264,7 @@ pub fn catalog() -> Vec<Tool> {
             description: concat!(
                 "Start a separate session: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, that shows in the sidebar like one the user opened. It is the user's: it works for the user, returns its result to nobody, is not capped and is not ended when idle. ",
                 "Use it when the user wants a session they can see and talk to. Do not use it just because the user said \"subagent\": that is delegate. ",
-                "It sees nothing of your conversation: put everything it needs in the prompt. Its first prompt arrives in a message naming you, so it can answer with send_message to your id (unless your CLI takes no letters); to coordinate, say so in the prompt (\"product decisions: ask me with send_message to <your id>, not the user\"). read_session and stop_session are for subagents. ",
+                "It sees nothing of your conversation: put everything it needs in the prompt. Its first prompt arrives in a message naming you, so it can answer with send_message to your id; to coordinate, say so in the prompt (\"product decisions: ask me with send_message to <your id>, not the user\"). read_session and stop_session are for subagents. ",
                 "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. request_id makes the call safe to retry: the same id from you returns the session the first call made. For several at once, start_sessions."
             ),
             schema: start_schema(false),
@@ -2275,7 +2275,7 @@ pub fn catalog() -> Vec<Tool> {
             name: "start_sessions",
             description: concat!(
                 "Start several separate sessions in one call: sessions is a list of 1 to 20 entries, each what start_session takes (prompt, model and effort, which are required; provider, worktree, name, autonomy), each with its own prompt. Each is the user's, like one start_session makes: it shows in the sidebar, returns its result to nobody and is not capped. ",
-                "Each entry succeeds or fails on its own, and the result lists both: sessions has one result per entry, in order, with ok, and on a failure the error. A worktree made for an entry that then failed is kept and named in its result. More than 20 entries is refused whole, before anything starts. ",
+                "Each entry succeeds or fails on its own, and the call returns both: sessions has one item per entry, in order, with ok, and on a failure the error. A worktree made for an entry that then failed is kept and named in its item. More than 20 entries is refused whole, before anything starts. ",
                 "request_id makes the whole call safe to retry. Use it for independent jobs that each need a session of their own; for one, use start_session."
             ),
             schema: json!({
@@ -3013,7 +3013,7 @@ while True:
         // turn and kept by opencode; the message is the message alone.
         for launch in &launches {
             let system = launch["system"].as_str().unwrap();
-            assert!(system.contains("is delivered to"), "{system}");
+            assert!(system.contains("delivered to"), "{system}");
             assert!(system.contains("`crew_send_message`") && system.contains("Do the work yourself;"), "{system}");
         }
         let prompt = launches[0]["prompt"].as_str().unwrap();
@@ -5254,7 +5254,7 @@ time.sleep(600)
             "the persona is in the message: {turn}"
         );
         let context = turn["additionalContext"]["crew"]["value"].as_str().unwrap_or_default();
-        assert!(context.contains("is delivered to"), "{context}");
+        assert!(context.contains("delivered to"), "{context}");
         assert!(context.contains("`mcp__crew__send_message`") && !context.contains("find_tool"), "{context}");
 
         let more = w.call(&parent, "send_message", json!({ "to": id, "text": "what number?" })).expect("send");
@@ -7979,7 +7979,7 @@ time.sleep(600)
         // The first prompt is a message from the launcher, in the envelope that names it.
         let first = w.claude_inputs().into_iter().next().expect("the CLI was never handed a prompt");
         assert!(first[0].1.starts_with(&format!("<message from=\"Lead\" id=\"{me}\" kind=\"bot\"")), "{first:?}");
-        assert!(first[0].1.contains(&format!("Reply with `send_message` to `{me}`")), "{first:?}");
+        assert!(first[0].1.contains(&format!("Answer with `send_message` to `{me}`")), "{first:?}");
         assert!(first[0].1.trim_end().ends_with("Carry on with the plan: step 2.\n</message>"), "{first:?}");
         let said = w.blocks(&id).into_iter().find(|block| block.role == BlockRole::User).expect("the prompt");
         assert_eq!(said.text, "Carry on with the plan: step 2.");
@@ -8070,7 +8070,7 @@ time.sleep(600)
     }
 
     /// Decision 13: a steer and a turn read one envelope: the sender's name and
-    /// id, what kind of sender it is, how to reply and that no reply is needed.
+    /// id, what kind of sender it is, how to answer and that no answer is needed.
     /// Only the time a waiting letter was written differs.
     #[test]
     fn a_steer_and_a_turn_read_the_same_envelope() {
@@ -8088,7 +8088,7 @@ time.sleep(600)
         };
         assert_eq!(steer, untimed);
         for said in
-            ["<message from=\"Sender\" id=\"s1\" kind=\"session\">", "Reply with `send_message` to `s1`", "No reply is needed"]
+            ["<message from=\"Sender\" id=\"s1\" kind=\"session\">", "Answer with `send_message` to `s1`", "No answer is needed"]
         {
             assert!(steer.contains(said), "{said}: {steer}");
         }

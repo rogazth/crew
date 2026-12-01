@@ -38,7 +38,7 @@ These are said the same way here, in the MCP `instructions()` and in every sessi
 - **Subagent**: a session started with `delegate` to do one job for its parent. Nested, returns its result to its parent, and keeps its conversation, which each of its requests reads again: a message resumes it, and the guidance is one job per subagent (what follows from its job goes to it, a new job to a new one).
 - **Independent session**: a session started with `start_session`. It belongs to the user and returns its result to nobody. `launched_by` records who started it and grants nothing.
 - **Message**: a letter written with `send_message`. It arrives as a turn, in a `<message from="…" id="…" kind="…">` tag naming the writer (a subagent's result is a `<result>`, its question a `<question>`, its approval an `<approval>`, a routine a `<routine>`).
-- **Result**: a subagent's last message of a turn its parent started. It needs no tool.
+- **Result**: a subagent's final message of a turn its parent started. It needs no tool.
 
 The window adds four, which the daemon does not use:
 
