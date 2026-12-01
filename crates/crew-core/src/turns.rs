@@ -2071,14 +2071,18 @@ impl TurnHost {
         self.commands.catalog(provider, cwd, crate::commands::crew_actions(offers_fast(provider)), crate::store::now_millis())
     }
 
-    /// The context a session holds (`used`), if it has been read: what the
-    /// result of a child says of it. A sender that is not a session, or has no
-    /// reading yet, has none; never 0.
+    /// The context a session holds (`used`), as the bot reads it: only a
+    /// reading that is not stale and not 0. A sender that is not a session has none.
     pub fn context_used_by(&self, from: &crew_protocol::BotRef) -> Option<u64> {
         if from.id.is_empty() {
             return None;
         }
-        self.context(&from.id).map(|reading| reading.used)
+        self.context_used(&from.id)
+    }
+
+    /// [`Self::context_used_by`] for a session's id.
+    pub fn context_used(&self, session_id: &str) -> Option<u64> {
+        self.context(session_id).filter(|reading| reading.stale != Some(true)).map(|reading| reading.used).filter(|used| *used > 0)
     }
 
     /// The session's newest context reading, if one came, in this run or a
@@ -4811,6 +4815,13 @@ impl TurnHost {
             self.publish_context(session_id, |_| Some(ContextReading { used, window: None, auto_compact_at: None, stale: None }));
         }
         if let Some((compacted, fallback)) = ask {
+            // After a compaction the count held is from before it: stale until
+            // the CLI's own answer comes in.
+            if compacted {
+                self.publish_context(session_id, |last| {
+                    last.map(|last| ContextReading { stale: Some(true), ..last.clone() })
+                });
+            }
             self.ask_claude_context(session_id, compacted, fallback);
         }
         if let Some((held, epoch, turn)) = hold {
@@ -6723,6 +6734,19 @@ mod context_tests {
     #[test]
     fn a_session_without_a_reading_has_no_context() {
         assert_eq!(TurnHost::test_new().context("s1"), None);
+    }
+
+    /// A compaction makes what was read stale at once, before the CLI's
+    /// answer on another thread corrects it.
+    #[test]
+    fn a_compaction_marks_the_reading_stale_until_the_cli_answers() {
+        let host = TurnHost::test_new();
+        let id = a_session(&host);
+        host.record_context(&id, reading(90_000, Some(200_000), None));
+        host.test_install_claude(&id);
+        host.handle_claude_line(&id, r#"{"type":"system","subtype":"compact_boundary"}"#);
+        assert_eq!(host.context(&id).map(|r| r.stale), Some(Some(true)));
+        assert_eq!(host.context_used(&id), None);
     }
 
     #[test]
