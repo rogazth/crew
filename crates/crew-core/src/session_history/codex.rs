@@ -1061,6 +1061,16 @@ mod tests {
     use super::super::History;
     use super::*;
 
+    /// A tag Crew writes never matches what Codex hides as its own context.
+    #[test]
+    fn no_tag_of_crews_is_taken_for_what_codex_injected() {
+        for name in crate::prompts::tag::TAGS {
+            for text in [format!("<{name}>\nhi\n</{name}>"), format!("<{name} a=\"b\">hi</{name}>"), format!("<{name}/>")] {
+                assert!(!is_injected(&text), "<{name}> is hidden: {text}");
+            }
+        }
+    }
+
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("crew-codex-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");

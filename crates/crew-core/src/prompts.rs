@@ -17,6 +17,8 @@
 //! that name, and Claude Code has a `SendMessage` of its own that writes to
 //! another machine entirely (measured in `scripts/drive.mjs`).
 
+pub mod tag;
+
 /// How a provider's harness shows the model one of Crew's tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Harness {
