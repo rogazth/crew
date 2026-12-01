@@ -3184,6 +3184,11 @@ while True:
             (started["id"].as_str().unwrap().to_string(), self.dir.join("claude-launch.log"))
         }
 
+        /// The `reload_plugins` the fake CLI was asked, one to an entry.
+        fn reloads(&self) -> Vec<String> {
+            self.claude_control().into_iter().map(|line| line.trim_end().to_string()).collect()
+        }
+
         /// What the fake CLI was asked to change, one request to a line; its
         /// `initialize`, at every launch, is not a change.
         fn claude_control(&self) -> Vec<String> {
@@ -4731,6 +4736,146 @@ time.sleep(600)
         assert_eq!(launched(&log).len(), 1, "the slow answer launched another process: {:?}", launched(&log));
     }
 
+    /// A server the user adds to `~/.claude.json` while the session is open is
+    /// read by the next message, in place: one `reload_plugins` before it, on
+    /// the same process, and no line in the transcript. A message after it, with
+    /// the config as it was, asks nothing (a reload rewrites the cache).
+    #[test]
+    fn a_claude_session_reads_a_server_added_to_the_config_before_its_next_message() {
+        let w = world();
+        w.turns.override_claude_home(w.dir.join("home"));
+        std::fs::create_dir_all(w.dir.join("home")).expect("home");
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.claude(&parent, "one");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        let before = w.blocks(&id).len();
+
+        std::fs::write(
+            w.dir.join("home/.claude.json"),
+            r#"{"numStartups": 3, "mcpServers": {"probe": {"command": "python3", "args": ["probe.py"]}}}"#,
+        )
+        .expect("config");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        w.settle(&id);
+        assert_eq!(w.reloads(), ["reload_plugins"]);
+        assert_eq!(launched(&log).len(), 1, "a reload is not a launch: {:?}", launched(&log));
+        let notes: Vec<_> = w
+            .blocks(&id)
+            .into_iter()
+            .skip(before)
+            .filter(|block| block.role == BlockRole::System && block.text != "Turn ended")
+            .collect();
+        assert!(notes.is_empty(), "the transcript says nothing: {notes:?}");
+
+        // What Claude rewrites for itself is not a server.
+        std::fs::write(
+            w.dir.join("home/.claude.json"),
+            r#"{"numStartups": 4, "mcpServers": {"probe": {"command": "python3", "args": ["probe.py"]}}}"#,
+        )
+        .expect("config");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        w.settle(&id);
+        assert_eq!(w.reloads(), ["reload_plugins"]);
+
+        // Changed, then removed: each is read.
+        std::fs::write(w.dir.join("home/.claude.json"), r#"{"mcpServers": {"probe": {"command": "other"}}}"#).expect("config");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "four" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        std::fs::write(w.dir.join("home/.claude.json"), "{}").expect("config");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "five" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        assert_eq!(w.reloads(), ["reload_plugins", "reload_plugins", "reload_plugins"]);
+        assert_eq!(launched(&log).len(), 1);
+    }
+
+    /// A project's `.mcp.json` is read the same way, and the approval Claude
+    /// asks for it is Claude's: the reload changes no setting of it.
+    #[test]
+    fn a_claude_session_reads_a_project_mcp_json_written_while_it_is_open() {
+        let w = world();
+        w.turns.override_claude_home(w.dir.join("home"));
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.claude(&parent, "one");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        let cwd = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .next()
+            .unwrap()["cwd"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        std::fs::write(std::path::Path::new(&cwd).join(".mcp.json"), r#"{"mcpServers": {"p": {"command": "x"}}}"#)
+            .expect("write");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        assert_eq!(w.reloads(), ["reload_plugins"]);
+        assert_eq!(launched(&log).len(), 1);
+        let _ = std::fs::remove_file(std::path::Path::new(&cwd).join(".mcp.json"));
+    }
+
+    /// A Claude that cannot read its servers again is not launched again for
+    /// it: that would end what it runs in the background. The turn goes on with
+    /// the servers it has, and the next message asks again.
+    #[test]
+    fn a_claude_that_refuses_the_reload_is_kept_and_asked_again_with_the_next_message() {
+        let w = world();
+        w.turns.override_claude_home(w.dir.join("home"));
+        std::fs::create_dir_all(w.dir.join("home")).expect("home");
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.claude(&parent, "one");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        std::fs::write(w.dir.join("home/.claude.json"), r#"{"mcpServers": {"a": {"command": "x"}}}"#).expect("config");
+        std::fs::write(w.dir.join("refuse-reload_plugins"), "").expect("refuse");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        w.settle(&id);
+        assert_eq!(launched(&log).len(), 1, "{:?}", launched(&log));
+        w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        w.settle(&id);
+        assert_eq!(w.reloads(), ["reload_plugins", "reload_plugins"]);
+        assert_eq!(launched(&log).len(), 1);
+        // It took this time: a third message asks nothing.
+        w.call(&parent, "send_message", json!({ "to": id, "text": "four" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        assert_eq!(w.reloads().len(), 2);
+    }
+
+    /// A bot is in it too, on the same fingerprint and with no note.
+    #[test]
+    fn a_claude_bot_reads_a_server_added_to_the_config_before_its_next_message() {
+        let w = world();
+        w.turns.override_claude_home(w.dir.join("home"));
+        std::fs::create_dir_all(w.dir.join("home")).expect("home");
+        let bot = claude_bot(&w);
+        w.type_to(&bot, "one", None, None);
+        w.settle(&bot.id);
+        let before = w.blocks(&bot.id).len();
+        std::fs::write(w.dir.join("home/.claude.json"), r#"{"mcpServers": {"a": {"command": "x"}}}"#).expect("config");
+        w.type_to(&bot, "two", None, None);
+        w.settle(&bot.id);
+        assert_eq!(w.reloads(), ["reload_plugins"]);
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1);
+        let notes: Vec<_> = w
+            .blocks(&bot.id)
+            .into_iter()
+            .skip(before)
+            .filter(|block| block.role == BlockRole::System && block.text != "Turn ended")
+            .collect();
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
     /// A CLI that refuses a setting is not left on the old one under the new
     /// name: the process goes and another takes its place, launched with the
     /// settings, and the turn still runs. A model is asked for twice before
@@ -4828,6 +4973,55 @@ time.sleep(600)
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .filter(|line| line.get("argv").is_some())
             .collect()
+    }
+
+    /// A server the user adds to Codex's `config.toml` while the session is
+    /// open is started by the next message, on the same process
+    /// (`config/mcpServer/reload`), with no line in the transcript. What Codex
+    /// rewrites there for itself (a folder it trusts) is not a server.
+    #[test]
+    fn a_codex_session_reads_a_server_added_to_its_config_before_its_next_message() {
+        let w = world();
+        let home = w.dir.join("codex-home");
+        std::fs::create_dir_all(&home).expect("home");
+        w.turns.override_codex_home(&home);
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.codex(&parent, "one", None);
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        let before = w.blocks(&id).len();
+        assert!(sent(&log, "config/mcpServer/reload").is_empty());
+
+        std::fs::write(home.join("config.toml"), "[projects.\"/x\"]\ntrust_level = \"trusted\"\n").expect("config");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        assert!(sent(&log, "config/mcpServer/reload").is_empty(), "a trusted folder is not a server");
+
+        std::fs::write(home.join("config.toml"), "[mcp_servers.probe]\ncommand = \"python3\"\nargs = [\"probe.py\"]\n")
+            .expect("config");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        w.settle(&id);
+        assert_eq!(sent(&log, "config/mcpServer/reload").len(), 1);
+        assert_eq!(launched(&log).len(), 1, "a reload is not a launch");
+        let reload = std::fs::read_to_string(&log).unwrap();
+        let at = |method: &str| reload.lines().position(|line| line.contains(&format!("\"method\": \"{method}\"")));
+        let turns: Vec<_> = reload.lines().enumerate().filter(|(_, line)| line.contains("\"method\": \"turn/start\"")).collect();
+        assert!(at("config/mcpServer/reload").unwrap() < turns.last().unwrap().0, "read before the message goes in");
+        let notes: Vec<_> = w
+            .blocks(&id)
+            .into_iter()
+            .skip(before)
+            .filter(|block| block.role == BlockRole::System && block.text != "Turn ended")
+            .collect();
+        assert!(notes.is_empty(), "{notes:?}");
+
+        // It took: the same config asks nothing more.
+        w.call(&parent, "send_message", json!({ "to": id, "text": "four" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        assert_eq!(sent(&log, "config/mcpServer/reload").len(), 1);
     }
 
     /// One app server for a child: the first turn opens a thread with Crew's
@@ -5396,6 +5590,84 @@ time.sleep(600)
         assert_eq!(next["sessions"][0]["report"], "report: and this", "{next}");
         assert_eq!(sent(&log, "session/prompt").len(), 2);
         assert_eq!(launches_of(&log).len(), 1, "both prompts ran on the one process");
+    }
+
+    /// opencode's server reads the folder again for a server the user adds to
+    /// its `opencode.json`, before the next message and with no line in the
+    /// transcript; the config as it was asks nothing.
+    #[test]
+    fn an_opencode_session_reloads_its_folder_for_a_server_added_to_its_config() {
+        let w = world();
+        let mine = w.user_session("opencode", "opencode/nemotron-3.5-lightning-free", "full");
+        // The fake logs every request it takes in a file of its own.
+        let reloads = |w: &World| {
+            let logs = std::fs::read_dir(&w.dir).unwrap().flatten().map(|entry| entry.path()).filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("fake-opencode-") && name.ends_with(".log"))
+            });
+            logs.flat_map(|log| std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect::<Vec<_>>())
+                .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+                .filter(|line| line["path"] == "/api/location/reload")
+                .count()
+        };
+        w.type_to(&mine, "one", None, None);
+        w.settle(&mine.id);
+        let before = w.blocks(&mine.id).len();
+        assert_eq!(reloads(&w), 0);
+
+        let file = w.dir.join("opencode.json");
+        std::fs::write(&file, r#"{"mcp": {"probe": {"type": "local", "command": ["python3", "probe.py"]}}}"#).expect("config");
+        w.type_to(&mine, "two", None, None);
+        w.settle(&mine.id);
+        assert_eq!(reloads(&w), 1);
+        let notes: Vec<_> = w
+            .blocks(&mine.id)
+            .into_iter()
+            .skip(before)
+            .filter(|block| block.role == BlockRole::System && block.text != "Turn ended")
+            .collect();
+        assert!(notes.is_empty(), "{notes:?}");
+
+        w.type_to(&mine, "three", None, None);
+        w.settle(&mine.id);
+        assert_eq!(reloads(&w), 1, "it took: nothing moved since");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// Grok has no request that reads its servers again: one the user adds to
+    /// the folder's `.grok/config.toml` is there when the session is opened
+    /// again on its conversation, which the next message does; the config as it
+    /// was, or one with no server in it that is new, keeps the process.
+    #[test]
+    fn a_grok_session_is_opened_again_for_a_server_added_to_its_config() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.grok(&parent, "one");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        assert_eq!(launches_of(&log).len(), 1);
+
+        let config = w.dir.join(".grok");
+        std::fs::create_dir_all(&config).expect("folder");
+        std::fs::write(config.join("config.toml"), "model = \"grok-4.5\"\n").expect("config");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        w.settle(&id);
+        assert_eq!(launches_of(&log).len(), 1, "no server in it: the process is kept");
+
+        std::fs::write(config.join("config.toml"), "[mcp_servers.probe]\ncommand = \"python3\"\n").expect("config");
+        w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        w.settle(&id);
+        assert_eq!(launches_of(&log).len(), 2, "the session is opened again to read it");
+        assert_eq!(sent(&log, "session/load").len(), 1, "on the same conversation");
+
+        w.call(&parent, "send_message", json!({ "to": id, "text": "four" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        assert_eq!(launches_of(&log).len(), 2, "it took: nothing moved since");
+        let _ = std::fs::remove_dir_all(&config);
     }
 
     /// Claude carries on by itself when a command it backgrounded ends, with

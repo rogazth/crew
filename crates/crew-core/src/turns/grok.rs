@@ -145,6 +145,15 @@ impl GrokLive {
         self.applied.as_ref().is_some_and(|had| had.autonomy == now.autonomy && had.cwd == now.cwd)
     }
 
+    /// Whether the servers it was opened with are the ones `~/.grok/config.toml`
+    /// and the folder's `.grok/config.toml` name now. Grok has no request that
+    /// reads them again, so a session that moved on is opened again on its
+    /// conversation, which is the one thing that ends what it runs in the
+    /// background: that waits for the next message with none running.
+    fn reads_servers_of(&self, now: &Launch) -> bool {
+        self.applied.as_ref().is_some_and(|had| had.mcp_config == now.mcp_config)
+    }
+
     pub(super) fn release(&mut self) {
         self.calls.clear();
         for (_, pending) in self.approvals.drain() {
@@ -263,6 +272,7 @@ impl TurnHost {
         let session_id = session.id.as_str();
         let applied = self.applied(session, cwd);
         let alive = self.agents.running().iter().any(|id| id == session_id);
+        let background = self.running_in_background(session_id);
         let tx = {
             let mut map = self.lock();
             match map.get_mut(session_id) {
@@ -273,7 +283,8 @@ impl TurnHost {
                         && live.prompt_id.is_none()
                         && live.acp_session.is_some()
                         && live.acp_session == conversation_to_resume(session)
-                        && live.runs_as(&applied) =>
+                        && live.runs_as(&applied)
+                        && (live.reads_servers_of(&applied) || background) =>
                 {
                     live.begin_turn(tx);
                     live.autonomy = applied.autonomy;

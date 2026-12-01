@@ -68,7 +68,7 @@ pub(super) struct OpencodeLive {
     pub(super) oc: Option<String>,
     /// The server launch it was bound on: a later one is bound again.
     epoch: u64,
-    applied: Launch,
+    pub(super) applied: Launch,
     /// The folder it runs in, for its menu.
     cwd: String,
     /// Its model's window, for the meter.
@@ -489,7 +489,30 @@ impl TurnHost {
         if epoch != conn.epoch {
             self.opencode_bind(session, conn, &oc)?;
         }
+        self.opencode_servers_moved(session, &params.cwd, since, &now);
         Ok(oc)
+    }
+
+    /// The user's servers moved in opencode's config since the binding last
+    /// looked: the shared server reads the folder again (`location/reload`),
+    /// with no line in the transcript. That cancels what every session on the
+    /// server is asking, so while another has an ask open it waits: the old
+    /// fingerprint stays and the next message tries again, as it does when the
+    /// reload fails. The panel reads the folder's servers after, as at every turn.
+    fn opencode_servers_moved(&self, session: &session::Session, cwd: &str, since: &Launch, now: &Launch) {
+        if since.mcp_config == now.mcp_config {
+            return;
+        }
+        match self.reload_opencode(session, cwd) {
+            Ok(OpencodeReload::Done) => return,
+            Ok(OpencodeReload::Waiting(_)) => {}
+            Err(error) => {
+                tracing::warn!(session_id = %session.id, error = %crate::trace::error_text(&error), "opencode.mcp_reload_failed")
+            }
+        }
+        if let Some(Live::Opencode(live)) = self.lock().get_mut(&session.id) {
+            live.applied.mcp_config = since.mcp_config.clone();
+        }
     }
 
     /// The window of the model the session runs, from `/api/model` (read

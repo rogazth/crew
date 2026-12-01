@@ -163,7 +163,7 @@ pub(super) enum ChildBoard {
 pub(super) struct CodexLive {
     epoch: u64,
     /// What it was launched with.
-    applied: Launch,
+    pub(super) applied: Launch,
     thread_id: Option<String>,
     /// The folder the thread was opened in. Its skills are read for it.
     cwd: String,
@@ -298,10 +298,14 @@ impl TurnHost {
         // told only what moved since, so what the user's own config says of
         // the sandbox (its network access) is not reset by a turn that did not
         // change it.
+        let now = self.applied(&session, &params.cwd);
         let overrides = match &since {
-            Some(since) => self.applied(&session, &params.cwd).turn_overrides_since(since),
+            Some(since) => now.turn_overrides_since(since),
             None => Map::new(),
         };
+        // The user's servers, if they moved in `config.toml` since the thread
+        // read them: before the message goes in, with no line in the transcript.
+        let servers_read = since.as_ref().is_some_and(|since| self.codex_servers_moved(&session_id, since, &now));
         // A command is the whole message: its files, skills and history do not
         // go. The rest is a turn, with the skills it invokes loaded ahead.
         let start = match CodexCommand::read(&params.text, params.command.as_deref()) {
@@ -320,6 +324,9 @@ impl TurnHost {
                     if let (Some(since), false) = (since, settings_sent) {
                         if let Some(Live::Codex(live)) = self.lock().get_mut(&session_id) {
                             live.applied = since;
+                            if servers_read {
+                                live.applied.mcp_config = now.mcp_config.clone();
+                            }
                         }
                     }
                     self.block_on(turn_rx).unwrap_or(TurnOutcome::Failed("The reply stopped before it finished.".into()))
@@ -498,6 +505,31 @@ impl TurnHost {
                 Err(_) => {}
             }
         });
+    }
+
+    /// A kept thread whose user servers moved in the config since it read
+    /// them has Codex start them again (`config/mcpServer/reload`), and the
+    /// panel reads how they stand. Nothing else is done: the process is kept,
+    /// so what it runs in the background goes on. A reload that fails puts the
+    /// old fingerprint back, and the next message asks again. Says whether the
+    /// servers were read.
+    fn codex_servers_moved(&self, session_id: &str, since: &Launch, now: &Launch) -> bool {
+        if since.mcp_config == now.mcp_config {
+            return false;
+        }
+        match self.codex_call(session_id, "config/mcpServer/reload", Value::Null, CATALOG_TIMEOUT) {
+            Ok(_) => {
+                self.codex_read_mcp(session_id);
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%session_id, error = %crate::trace::error_text(&error), "codex.mcp_reload_failed");
+                if let Some(Live::Codex(live)) = self.lock().get_mut(session_id) {
+                    live.applied.mcp_config = since.mcp_config.clone();
+                }
+                false
+            }
+        }
     }
 
     /// Reads the folder's skills past Codex's cache and has it start its MCP
