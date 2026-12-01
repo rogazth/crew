@@ -888,3 +888,32 @@ export async function workingScenario(ctx) {
   }
   return out;
 }
+
+// ---------- A3b. the same burst, into a thread full of subagent calls and their reports ----------
+
+export async function burstAgentsScenario(ctx) {
+  const out = {};
+  await reload(ctx);
+  await goTo(ctx, "cuddles");
+  await settle(ctx, { quiet: 1000 });
+  const bot = heavy(ctx.manifest, "cuddles").openTabs[0];
+  const S = 15;
+  const have = await loadEarlier(ctx, 400, null);
+  for (const agents of [0, 150]) {
+    if (agents) await ctx.page.evaluate(([id, n]) => window.__crewPerf.agentTurns(id, n), [bot, agents]);
+    await sleep(800);
+    const runs = [];
+    for (let r = 0; r < ctx.opts.runs; r++) {
+      runs.push(await measure(ctx, async () => { await startTurn(ctx, bot, "cuddles", streamText(S, 100, 3)); await sleep(S * 1000); }, { quiet: 1500, max: 25_000 }));
+      await sleep(2500);
+    }
+    out[`${agents} agents over ${have} blocks`] = {
+      scriptMsPerSec: stats(runs.map((m) => Math.round((m.main.script / S) * 10) / 10)),
+      layoutStyleMsPerSec: stats(runs.map((m) => Math.round(((m.main.layout + m.main.style) / S) * 10) / 10)),
+      longTasks: stats(runs.map((m) => m.longTasks)),
+      longestTask: stats(runs.map((m) => m.longestTask)),
+      commitsPerSec: stats(runs.map((m) => Math.round((m.commits / S) * 10) / 10)),
+    };
+  }
+  return out;
+}

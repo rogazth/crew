@@ -152,6 +152,7 @@ const SCENARIOS = {
   tabs: S.tabsScenario,
   hidden: S.hiddenScenario,
   burst: S.burstScenario,
+  burstagents: S.burstAgentsScenario,
   lifecycle: S.lifecycleScenario,
   huge: S.hugeScenario,
   storm: S.stormScenario,
