@@ -113,7 +113,8 @@ export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFol
   /** One row, memoized: while a turn streams, only the row that changed draws again. */
   const view = (row: Row, index: number, gap: string) => {
     const live = working && index === rows.length - 1;
-    const className = gap;
+    // Rows far off screen skip their layout and paint; the last one is the live edge and always draws.
+    const className = `${gap}${inFold || index === rows.length - 1 ? "" : " crew-row"}`.trimStart();
     return (
       <RowView
         key={rowKey(row)}
