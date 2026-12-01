@@ -13,6 +13,7 @@ import type {
   ToolStatus,
   TurnUsage,
 } from "./protocol";
+import { isNoReply } from "./noReply";
 
 export type {
   BotRef,
@@ -280,6 +281,8 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
     }
     case "session.ended":
       return settleTurn(blocks, "interrupted");
+    case "reply.quiet":
+      return hideQuietReply(blocks);
     case "session.note":
       return [...settleStreaming(blocks), { ...newBlock("system", event.message), ...(event.kind ? { kind: event.kind } : {}) }];
     case "user.message": {
@@ -382,6 +385,41 @@ function hideDuplicateReply(blocks: Block[], message: string): { blocks: Block[]
     return { blocks: next, ...(usage ? { usage } : {}) };
   }
   return { blocks };
+}
+
+/**
+ * The reply of the turn now ending, when it is only the quiet marker: hidden, so no row, no search hit
+ * and no line of anyone's reading shows it. Its cost moves onto the step before when that step is this
+ * turn's and carries none; otherwise it stays on the hidden block, and the turn's cost is not lost.
+ */
+function hideQuietReply(blocks: Block[]): Block[] {
+  let start = 0;
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    if (blocks[index]!.role === "user") {
+      start = index + 1;
+      break;
+    }
+  }
+  let at = -1;
+  for (let index = blocks.length - 1; index >= start; index -= 1) {
+    if (blocks[index]!.role === "assistant") {
+      at = index;
+      break;
+    }
+  }
+  if (at < 0 || !isNoReply(blocks[at]!.text)) return blocks;
+  const reply = blocks[at]!;
+  const next = blocks.slice();
+  const before = at > start ? blocks[at - 1]! : undefined;
+  if (reply.usage && before && !before.hidden && !before.usage) {
+    // The turn closed with the marker: its footer carries the closing time with it.
+    const { usage, ...rest } = reply;
+    next[at - 1] = { ...before, usage, ...(reply.at !== undefined ? { at: reply.at } : {}) };
+    next[at] = { ...rest, hidden: true };
+  } else {
+    next[at] = { ...reply, hidden: true };
+  }
+  return next;
 }
 
 function appendStreaming(blocks: Block[], role: "assistant" | "reasoning", text: string): Block[] {

@@ -316,6 +316,8 @@ fn parts(block: &Block, latest: bool, number: usize) -> Option<(String, String)>
                 None => ("user".to_string(), text),
             })
         }
+        // A reply that was only the quiet marker told nobody anything: it is not in the history.
+        BlockRole::Assistant if block.hidden == Some(true) => None,
         // A bot's bubbles are cut by a `---` line the history has no use for: they read as paragraphs.
         BlockRole::Assistant if latest => {
             let text = clip(&crate::blocks::join_bubbles(&block.text), LATEST_LIMIT);
@@ -822,6 +824,31 @@ mod tests {
              [you] Corto.\n\
              [#4 · user] otra\n\
              [you] Último. Entero."
+        );
+    }
+
+    /// `NO_REPLY` answered nobody, so the history does not carry it; what the routine that asked
+    /// for it said still does, as it always has.
+    #[test]
+    fn a_quiet_reply_is_not_in_the_history() {
+        let mut routine = new_block(BlockRole::User, "resume el día");
+        routine.hidden = Some(true);
+        let mut quiet = new_block(BlockRole::Assistant, "NO_REPLY");
+        quiet.hidden = Some(true);
+        let blocks = vec![
+            new_block(BlockRole::User, "hola"),
+            new_block(BlockRole::Assistant, "Hola."),
+            routine,
+            quiet,
+            new_block(BlockRole::User, "y ahora?"),
+        ];
+        let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
+        assert_eq!(
+            unstamped(&out),
+            "[#1 · user] hola\n\
+             [you] Hola.\n\
+             [user] resume el día\n\
+             [#5 · user] y ahora?"
         );
     }
 

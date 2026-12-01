@@ -2000,6 +2000,10 @@ impl Read<'_> {
         if block.kind == Some(crew_protocol::NoteKind::Quiet) {
             return None;
         }
+        // A bot's `NO_REPLY` is no reply: the gap in the numbering says it was there.
+        if block.role == BlockRole::Assistant && block.hidden == Some(true) {
+            return None;
+        }
         if let Some(roles) = self.roles {
             if !roles.contains(&role_name(&block.role)) {
                 return None;
@@ -6629,6 +6633,31 @@ time.sleep(600)
         assert_eq!(after["text"], "#3 [assistant] La encontré.", "{after}");
         let gone = w.call(&bot, "read_session", json!({ "around": 999 }));
         assert!(gone.is_err_and(|e| e.contains("no block #999")));
+    }
+
+    /// A bot's `NO_REPLY` is stored hidden and is not read: the line is skipped and the numbering
+    /// keeps its place, as it does for a quiet note.
+    #[test]
+    fn read_session_skips_a_quiet_reply_and_keeps_the_numbering() {
+        let w = world();
+        let reader = w.session("bot", "Reader", "full");
+        let bot = w.session("bot", "Home", "full");
+        let id = conversation(&w, &bot, &["hola", "Hola.", "algo nuevo?"]);
+        let transcripts = w.turns.transcripts();
+        transcripts.apply(&id, crew_protocol::HarnessEvent::MessageDelta { text: "NO_REPLY".into() });
+        transcripts.apply(&id, crew_protocol::HarnessEvent::TurnCompleted { usage: None });
+        transcripts.apply(&id, crew_protocol::HarnessEvent::ReplyQuiet {});
+        transcripts.append_user(&id, "y ahora?", false, None, None);
+        transcripts.flush(&id);
+        let read = w.call(&reader, "read_session", json!({ "session": id })).expect("read");
+        let text = read["text"].as_str().unwrap();
+        assert!(!text.contains("NO_REPLY"), "{text}");
+        assert!(text.contains("[assistant] Hola.") && text.contains("[user] algo nuevo?"), "{text}");
+        let numbers: Vec<usize> =
+            text.lines().filter_map(|line| line.strip_prefix('#')?.split(' ').next()?.parse().ok()).collect();
+        assert_eq!(numbers, [1, 2, 3, 4, 6], "the hidden reply (#5) kept its number: {text}");
+        let found = w.call(&reader, "read_session", json!({ "query": "NO_REPLY", "session": id })).expect("search");
+        assert!(found["hits"].as_array().unwrap().is_empty(), "{found}");
     }
 
     /// A bot's bubbles read as paragraphs in `read_session`; a session's own `---` is its text.

@@ -87,6 +87,20 @@ describe("groupRows", () => {
     expect((rows[0] as { block: Block }).block.text).toBe("done");
   });
 
+  // A bot that answered `NO_REPLY` left its reply hidden, and the cost on the step before: the turn is
+  // its steps and one footer, and no line of its own.
+  it("draws a quiet turn with no message row and the footer under the step before", () => {
+    const rows = groupRows([
+      block("user", "any news?", { hidden: true }),
+      block("tool", "git status", { usage: COST }),
+      block("assistant", "NO_REPLY", { hidden: true }),
+    ]);
+    expect(kinds(rows)).toEqual(["activity", "footer"]);
+    expect((rows[1] as { usage: TurnUsage }).usage).toEqual(COST);
+    const alone = groupRows([block("user", "any news?", { hidden: true }), block("assistant", "NO_REPLY", { hidden: true, usage: COST })]);
+    expect(kinds(alone)).toEqual([]);
+  });
+
   it("breaks the day only when the day changes", () => {
     const at = new Date(2026, 8, 17, 9, 0).getTime();
     const rows = groupRows([

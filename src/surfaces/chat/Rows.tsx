@@ -17,6 +17,7 @@ import { SettledCard } from "./SettledCard";
 import { ConfirmCard } from "./ConfirmCard";
 import { StartBlock, LaterLine, Letter, RefusedLetter } from "./Orchestration";
 import { eventsOf, hiddenEv, isLetterEv, settledBy, type Ev } from "../../lib/orchestrationEvents";
+import { couldBecomeNoReply, isNoReply } from "../../lib/noReply";
 import { useChatSession, useLetterScope, useOrchCtx } from "./context";
 
 type Props = {
@@ -87,10 +88,13 @@ function sameRowProps(prev: RowProps, next: RowProps): boolean {
 }
 
 /** The transcript's rows, in order. A fold holds rows of its own and draws them the same way. */
-export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFold = false }: Props) {
+export function Rows({ rows: all, working, focusId, onApprove, onAnswer, since, inFold = false }: Props) {
   const { inThread } = useLetterScope();
   // A bot's replies are bubbles; a thread's and an agent's own chat keep their column.
   const bot = useChatSession()?.bot === true && !inThread;
+  // A bot with nothing to say answers `NO_REPLY`: no bubble, not even for the moment between the text
+  // arriving and the daemon marking the block hidden, nor while it is still being written.
+  const rows = useMemo(() => (bot ? all.filter((row) => !isQuietReply(row)) : all), [all, bot]);
   const ctx = useOrchCtx();
   const proto = !inThread && !inFold;
   const settled = proto ? settledBy(rows) : new Map();
@@ -168,6 +172,11 @@ export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFol
     })}</>;
   }
   return <>{rows.map((row, index) => view(row, index, gapBefore(rows[index - 1], row)))}</>;
+}
+
+function isQuietReply(row: Row): boolean {
+  if (row.kind !== "message" || row.block.role !== "assistant") return false;
+  return isNoReply(row.block.text) || (row.block.streaming === true && couldBecomeNoReply(row.block.text));
 }
 
 const rowKey = (row: Row): string => ("block" in row ? row.block.id : row.id);

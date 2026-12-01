@@ -207,6 +207,48 @@ describe("turn end", () => {
   });
 });
 
+describe("a quiet reply", () => {
+  const tool = [
+    { type: "tool.started", callId: "c1", name: "bash", title: "git status" },
+    { type: "tool.updated", callId: "c1", status: "completed" },
+  ] as const;
+  const turn = (first: readonly Parameters<typeof applyEvent>[1][], reply: string) => [
+    ...first,
+    { type: "message.delta", text: reply } as const,
+    { type: "turn.completed", usage: { costUsd: 0.03 } } as const,
+    { type: "reply.quiet" } as const,
+  ];
+
+  // Mirrors `a_quiet_reply_is_hidden_and_its_cost_moves_to_the_step_before` in crew-core's blocks.rs.
+  it("is hidden and its cost moves to the step before", () => {
+    const blocks = run(turn(tool, "NO_REPLY"), [newBlock("user", "check the deploy")]);
+    const [, step, reply] = blocks;
+    expect(step?.role).toBe("tool");
+    expect(reply).toMatchObject({ role: "assistant", hidden: true });
+    expect(reply?.usage).toBeUndefined();
+    expect(step?.usage).toEqual({ costUsd: 0.03 });
+    expect(step?.at).toBe(reply?.at);
+  });
+
+  it("keeps its cost on the hidden block when the turn was only the marker", () => {
+    const routine = { ...newBlock("user", "any news?"), hidden: true };
+    const blocks = run(turn([], "**NO_REPLY**"), [newBlock("assistant", "earlier"), routine]);
+    expect(blocks.at(-1)).toMatchObject({ hidden: true, usage: { costUsd: 0.03 } });
+    expect(blocks[0]?.usage).toBeUndefined();
+    expect(blocks[0]?.hidden).toBeUndefined();
+  });
+
+  it("leaves a real reply alone", () => {
+    for (const said of ["Nothing new. NO_REPLY", "Done.", ""]) {
+      const blocks = run(turn(tool, said), [newBlock("user", "check the deploy")]);
+      expect(blocks.find((b) => b.role === "assistant")?.hidden, said).toBeUndefined();
+      expect(blocks[1]?.usage, said).toBeUndefined();
+    }
+    const old = newBlock("assistant", "NO_REPLY");
+    expect(run([{ type: "reply.quiet" }], [old, newBlock("user", "hi")])[0]?.hidden).toBeUndefined();
+  });
+});
+
 describe("confirmation cards", () => {
   const confirm = { id: "c1", kind: "description" as const, action: "set", body: "New.", before: "Old.", state: "pending" as const };
 

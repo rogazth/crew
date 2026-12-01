@@ -1706,7 +1706,7 @@ pub(crate) fn fake_opencode_server(dir: &std::path::Path) -> (String, std::path:
 /// form, `MCP` calls `crew_list_peers`, `TOKENS` reports a bigger step,
 /// `FAIL` fails the execution, `CRASH` kills the server, `HOLDSTEERS` leaves
 /// what is steered in unread, and `SELFSTART n` has the server start a turn
-/// by itself n seconds after this one ends; a message ending in `SILENT`
+/// by itself n seconds after this one ends; `QUIET` answers exactly `NO_REPLY`, and a message ending in `SILENT`
 /// is taken and never answered.
 #[cfg(test)]
 const FAKE_OPENCODE: &str = r##"#!/usr/bin/env python3
@@ -1899,7 +1899,7 @@ def run_turn(s, item):
         emit("session.step.ended", {"sessionID": sid, "assistantMessageID": msg, "finish": "tool-calls", "cost": 0, "tokens": tokens()})
         emit("session.execution.failed", {"sessionID": sid, "error": {"type": "provider", "message": "boom"}})
         return finish(s, "failed")
-    reply = "report: " + " + ".join(heard)
+    reply = "NO_REPLY" if "QUIET" in last else "report: " + " + ".join(heard)
     half = len(reply) // 2
     emit("session.text.started", {"sessionID": sid, "assistantMessageID": msg, "ordinal": 0})
     for piece in (reply[:half], reply[half:]):
