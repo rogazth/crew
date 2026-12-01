@@ -113,7 +113,10 @@ export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFol
   /** One row, memoized: while a turn streams, only the row that changed draws again. */
   const view = (row: Row, index: number, gap: string) => {
     const live = working && index === rows.length - 1;
-    const className = gap;
+    // In the main transcript, rows far off screen skip their layout and paint; the last one is the
+    // live edge and always draws. An agent's panel and a fold draw every row: they land on a row by
+    // its place, and a skipped row has neither its height nor its text yet.
+    const className = `${gap}${proto && index !== rows.length - 1 ? " crew-row" : ""}`.trimStart();
     return (
       <RowView
         key={rowKey(row)}
