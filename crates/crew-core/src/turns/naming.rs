@@ -196,6 +196,8 @@ impl TurnHost {
                 .filter(|text| !text.is_empty())
                 .collect()
         });
+        // The notes of changed instructions that ride ahead of the message are not the user's words.
+        let now = now.map(crate::prompts::without_notes);
         if let Some(now) = now.map(str::trim).filter(|text| !text.is_empty()) {
             if texts.last().map(String::as_str) != Some(now) {
                 texts.push(now.to_string());

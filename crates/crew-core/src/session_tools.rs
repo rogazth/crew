@@ -3545,6 +3545,125 @@ while True:
         assert_eq!(w.turns.idle_limit(&bot.id, Duration::from_secs(3600)), Duration::from_secs(240));
     }
 
+    fn add_bot_rule(w: &World, bot: &Session, body: &str) {
+        let change = crate::rules::Change::Add { body: body.into() };
+        crate::rules::apply(w.turns.store(), crate::rules::Owner::Bot(&bot.id), vec![change]).expect("apply").expect("done");
+    }
+
+    /// The text of every block of each message the fake Claude was handed.
+    fn claude_said(w: &World) -> Vec<String> {
+        w.claude_inputs()
+            .into_iter()
+            .map(|blocks| blocks.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\n\n"))
+            .collect()
+    }
+
+    /// A relaunch of a conversation hands the CLI the prompt it began with, byte
+    /// for byte, so the provider's cache of it holds; what the user changed since
+    /// arrives in the message.
+    #[test]
+    fn a_claude_relaunch_reuses_the_saved_prompt_and_the_note_comes_in_the_message() {
+        let w = world();
+        let bot = claude_bot(&w);
+        let log = w.dir.join("claude-launch.log");
+        w.type_to(&bot, "one", None, None);
+        w.settle(&bot.id);
+        let conversation = w.row(&bot.id).provider_session_id.expect("a conversation");
+
+        // Its process let go, the conversation still in Claude's file; the user writes a rule.
+        assert_eq!(w.turns.release_idle(Duration::from_millis(1), Duration::from_secs(3600)), vec![bot.id.clone()]);
+        w.claude_wrote(&conversation);
+        add_bot_rule(&w, &bot, "Spike is yours: create or delete it without asking.");
+        w.type_to(&bot, "two", None, None);
+        w.settle(&bot.id);
+
+        let launches = launched(&log);
+        assert_eq!(launches.len(), 2, "{launches:?}");
+        assert_eq!(after_flag(&launches[1], "--resume").as_deref(), Some(conversation.as_str()), "{launches:?}");
+        let (first, second) =
+            (after_flag(&launches[0], "--append-system-prompt"), after_flag(&launches[1], "--append-system-prompt"));
+        assert!(first.as_deref().is_some_and(|told| told.contains("None yet.")), "{first:?}");
+        assert_eq!(first, second, "the same prompt");
+        let said = claude_said(&w);
+        assert!(!said[0].contains("_update"), "{said:?}");
+        assert!(said[1].contains("<rules_update>\n") && said[1].contains("Added [r1] Spike is yours"), "{said:?}");
+        assert!(said[1].ends_with("\n\ntwo"), "{said:?}");
+        let episode = crate::bot_episode::get(w.turns.store(), &bot.id).expect("read").expect("an episode");
+        assert_eq!(episode.turns, 2, "the same episode");
+    }
+
+    /// A model change cuts: the new conversation begins with the prompt as it
+    /// is now, and no note.
+    #[test]
+    fn a_claude_bot_whose_model_changes_starts_over_with_the_prompt_up_to_date() {
+        let w = world();
+        let bot = claude_bot(&w);
+        w.type_to(&bot, "one", None, None);
+        w.settle(&bot.id);
+        add_bot_rule(&w, &bot, "Never push.");
+        session::update(
+            w.turns.store(),
+            bot.id.clone(),
+            bot.name.clone(),
+            "claude".into(),
+            "opus".into(),
+            String::new(),
+            bot.notifications,
+            bot.autonomy.clone(),
+        )
+        .expect("update");
+        w.type_to(&bot, "two", None, None);
+        w.settle(&bot.id);
+        let launches = launched(&w.dir.join("claude-launch.log"));
+        assert_eq!(launches.len(), 2, "{launches:?}");
+        assert!(
+            after_flag(&launches[1], "--append-system-prompt").is_some_and(|told| told.contains("[r1] Never push.")),
+            "{launches:?}"
+        );
+        assert!(!claude_said(&w)[1].contains("_update"), "{:?}", claude_said(&w));
+    }
+
+    /// What the user wrote about the workspace reaches a session of theirs
+    /// ahead of their next message, once, and the chat keeps what they typed.
+    #[test]
+    fn a_users_session_is_told_what_the_workspace_changed_ahead_of_its_next_message() {
+        let w = world();
+        w.turns.override_binary("claude", fake_claude(&w.dir));
+        w.turns.override_claude_home(w.dir.join("home"));
+        let mine = w.user_session("claude", "", "full");
+        w.say(&mine, "hello");
+        crate::workspace::set_description(w.turns.store(), &mine.workspace_id, "The client's shop.").unwrap();
+        w.say(&mine, "again");
+        w.say(&mine, "and once more");
+        let said = claude_said(&w);
+        assert_eq!(said[0], "hello");
+        assert!(said[1].starts_with("<workspace_update>\n") && said[1].contains("The client's shop."), "{said:?}");
+        assert!(said[1].ends_with("</workspace_update>\n\nagain"), "{said:?}");
+        assert_eq!(said[2], "and once more", "told once");
+        let typed: Vec<String> =
+            w.blocks(&mine.id).into_iter().filter(|block| block.role == BlockRole::User).map(|block| block.text).collect();
+        assert_eq!(typed, ["hello", "again", "and once more"], "the chat holds what was typed");
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1, "no new session for it");
+    }
+
+    #[test]
+    fn a_subagent_is_told_what_the_workspace_changed_ahead_of_its_next_message() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.claude(&parent, "hello");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        crate::workspace::set_description(w.turns.store(), &w.workspace, "The client's shop.").unwrap();
+        w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        let said = claude_said(&w);
+        assert!(!said[0].contains("_update"), "{said:?}");
+        assert!(said[1].starts_with("<workspace_update>\n") && said[1].contains("The client's shop."), "{said:?}");
+        assert!(said[1].contains("again"), "{said:?}");
+        assert_eq!(launched(&log).len(), 1, "the same process");
+    }
+
     /// A bot's turn waits for what it left running in the background, as a
     /// child's does: the CLI wakes on it, and what the bot says then ends the
     /// turn. The process stays for the next one.
@@ -5264,6 +5383,62 @@ time.sleep(600)
         assert_eq!(sent(&log, "thread/resume").len(), 1);
     }
 
+    /// Codex is handed its instructions with every turn: while its thread lasts
+    /// they are the same text, whatever the user changed, which comes in the
+    /// message.
+    #[test]
+    fn codex_gets_the_same_instructions_every_turn_and_the_note_in_the_message() {
+        let w = world();
+        let (fake, log) = crate::turns::fake_codex(&w.dir);
+        w.turns.override_binary("codex", fake);
+        let bot = session::create(
+            w.turns.store(),
+            w.workspace.clone(),
+            "bot".into(),
+            "robin".into(),
+            "codex".into(),
+            "gpt-5.6-luna".into(),
+            String::new(),
+            "full".into(),
+        )
+        .expect("bot");
+        let say = |text: &str| {
+            w.turns
+                .start(TurnStart {
+                    session_id: bot.id.clone(),
+                    cwd: w.dir.to_string_lossy().into_owned(),
+                    text: text.into(),
+                    files: None,
+                    mentions: None,
+                    hidden: None,
+                    from_bot: None,
+                    sent_at: None,
+                    nonce: None,
+                    letter_id: None,
+                    mode: None,
+                    command: None,
+                    skills: None,
+                })
+                .expect("start");
+            w.settle(&bot.id);
+        };
+        say("one");
+        add_bot_rule(&w, &bot, "Never push.");
+        crate::workspace::set_description(w.turns.store(), &w.workspace, "The client's shop.").unwrap();
+        say("two");
+        let turns = sent(&log, "turn/start");
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[0]["additionalContext"], turns[1]["additionalContext"], "the same instructions");
+        let first = turns[0]["additionalContext"]["crew"]["value"].as_str().unwrap_or_default();
+        assert!(first.contains("None yet.") && !first.contains("The client's shop."), "{first}");
+        let text = turns[1]["input"][0]["text"].as_str().unwrap_or_default();
+        assert!(text.starts_with("<turn block=\"3\" date=\""), "{text}");
+        assert!(text.contains("<workspace_update>") && text.contains("The client's shop."), "{text}");
+        assert!(text.contains("<rules_update>") && text.contains("Added [r1] Never push."), "{text}");
+        assert!(text.ends_with("\n\ntwo"), "{text}");
+        assert_eq!(sent(&log, "thread/start").len(), 1, "the same thread");
+    }
+
     /// A bot carries its thread on while the cache is warm, on the process it
     /// kept, and starts a new one when the episode is cut.
     #[test]
@@ -5309,7 +5484,7 @@ time.sleep(600)
         // The persona goes with every turn; Codex keeps one copy of what does not change.
         let carried = sent(&log, "turn/start")[1].clone();
         let text = carried["input"][0]["text"].as_str().unwrap_or_default().to_string();
-        assert!(text.starts_with("<turn block=\"3\"/>"), "{carried}");
+        assert!(text.starts_with("<turn block=\"3\" date=\""), "{carried}");
         assert!(!text.contains("<history>"), "{carried}");
 
         age_episode(&w, &bot.id, 2 * 3_600_000, 80_000);

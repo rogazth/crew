@@ -1361,6 +1361,20 @@ mod tests {
         assert_eq!(blocks(&leading), [text("/fmt then /lint")], "nothing before it, so no block ahead of it");
     }
 
+    /// A note of changed instructions rides ahead of the message, in the block
+    /// before the skill: the slash is still the start of the last block, where
+    /// the CLI expands it. A turn that is a command carries no note.
+    #[test]
+    fn a_note_ahead_of_a_skill_is_the_block_before_it() {
+        let note = "<workspace_update>\nThe user cleared what the workspace said; nothing replaces it.\n</workspace_update>";
+        let typed = format!("{note}\n\n/lint src");
+        let skill = build_claude_dispatch_message("s", None, &typed, &[], &[], None, &skills(&["lint"]));
+        assert_eq!(blocks(&skill), [text(note), text("/lint src")]);
+        let after = format!("{note}\n\ncheck it /lint");
+        let skill = build_claude_dispatch_message("s", None, &after, &[], &[], None, &skills(&["lint"]));
+        assert_eq!(blocks(&skill), [text(&format!("{note}\n\ncheck it")), text("/lint")]);
+    }
+
     /// The attached-files note rides in the block ahead of the slash. At the
     /// end of the block that holds it, it would become the command's arguments.
     #[test]

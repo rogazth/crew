@@ -60,7 +60,12 @@ impl TurnHost {
     pub(super) fn bot_episode_start(&self, mut session: Session, cwd: &str) -> (Session, Option<Cut>) {
         let now = crate::store::now_millis();
         let harness = Harness::for_provider(&session.provider);
-        let persona = bot_episode::digest(&self.persona(&session, harness, self.mcp().is_some(), cwd).unwrap_or_default());
+        // What the episode froze is told apart by Crew's own text, the harness and
+        // the tools: what the user wrote reaches the bot as a note instead.
+        let persona = {
+            let tools = self.prompt_tools(&session, self.mcp().is_some());
+            crate::prompts::bot_template(harness, &tools, self.bot_folder(&session).is_some())
+        };
         let episode = bot_episode::get(&self.store, &session.id).ok().flatten();
         let window = episode.as_ref().map_or(0, |episode| self.cache_window(&session, episode.cache_ttl_ms));
         let next = Next {
@@ -111,6 +116,7 @@ impl TurnHost {
                 self.opencode_drop(&session.id, oc);
             }
             let _ = session::clear_provider_session(&self.store, &session.id);
+            crate::prompt_state::clear(&self.store, &session.id);
             session.provider_session_id = None;
             let _ = bot_episode::clear(&self.store, &session.id);
             self.forget_context(&session.id);

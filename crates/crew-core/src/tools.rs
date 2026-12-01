@@ -958,7 +958,7 @@ fn update_description(
     }
     Ok(json!({
         "description": body,
-        "note": "This is what you will be told you are at the top of your next turn."
+        "note": "Saved. This is your description from now on; the one in your instructions is the old one."
     }))
 }
 
@@ -987,15 +987,18 @@ fn rules(store: &Store, transcripts: &TranscriptHub, caller: &Session, args: &Va
     // The chat says what changed, as it does for the description.
     let said = match done.first() {
         Some(Done::Added(rule)) => {
+            crate::prompt_state::absorb_rule(store, &caller.id, rule.id, Some(crate::prompts::rule_digest(rule)));
             transcripts.append_system(&caller.id, &format!("Rule added: \"{}\"", rule.body), NoteKind::Note);
             format!("added {}", label(rule.id))
         }
         Some(Done::Repeated(rule)) => format!("already {}", label(rule.id)),
         Some(Done::Edited(rule)) => {
+            crate::prompt_state::absorb_rule(store, &caller.id, rule.id, Some(crate::prompts::rule_digest(rule)));
             transcripts.append_system(&caller.id, &format!("Rule edited: \"{}\"", rule.body), NoteKind::Note);
             format!("edited {}", label(rule.id))
         }
         Some(Done::Removed(rule)) => {
+            crate::prompt_state::absorb_rule(store, &caller.id, rule.id, None);
             transcripts.append_system(&caller.id, &format!("Rule removed: \"{}\"", rule.body), NoteKind::Note);
             format!("removed {}", label(rule.id))
         }
@@ -1552,6 +1555,42 @@ mod tests {
         let cards =
             transcripts.window(&trusted.id, None, None).blocks.into_iter().filter(|block| block.confirm.is_some()).count();
         assert_eq!(cards, 0, "with full access there is no card");
+    }
+
+    /// What the bot changed with its own tools it knows already: its session's
+    /// record of what it was told moves with it, so the next turn does not
+    /// say it again. What the user changes is not touched.
+    #[test]
+    fn what_the_bot_changed_itself_is_not_repeated() {
+        let store = store();
+        let transcripts = TranscriptHub::new(store.clone());
+        let ws = workspace(&store);
+        let coder = bot(&store, &ws, "Coder");
+        let now = |store: &Store| {
+            let row = session::get(store, coder.id.clone()).expect("get").expect("bot");
+            let rules = crate::rules::list(store, crate::rules::Owner::Bot(&coder.id)).unwrap();
+            crate::prompts::parts_of_bot(&row.name, &row.description, &rules, None)
+        };
+        let seen = now(&store);
+        let frozen = crate::prompt_state::Frozen { conversation: None, text: "p".into(), seen: seen.clone(), base: seen };
+        crate::prompt_state::put(&store, &coder.id, &frozen);
+        let owed = |store: &Store| {
+            crate::prompt_state::diff(&crate::prompt_state::get(store, &coder.id).expect("row").seen, &now(store))
+        };
+        assert!(owed(&store).is_empty());
+
+        call(&store, &transcripts, &coder, "update_description", json!({ "text": "You keep the release notes." })).expect("call");
+        call(&store, &transcripts, &coder, "rules", json!({ "action": "add", "content": "Never push." })).expect("add");
+        call(&store, &transcripts, &coder, "rules", json!({ "action": "add", "content": "Run the tests." })).expect("add");
+        call(&store, &transcripts, &coder, "rules", json!({ "action": "edit", "id": "r1", "content": "Never push to master." }))
+            .expect("edit");
+        call(&store, &transcripts, &coder, "rules", json!({ "action": "remove", "id": "r2" })).expect("remove");
+        assert!(owed(&store).is_empty(), "{:?}", owed(&store));
+
+        // The user's own change, beside them, is still owed.
+        let edit = crate::rules::Change::Edit { id: 1, body: "Never push to main.".into() };
+        crate::rules::apply(&store, crate::rules::Owner::Bot(&coder.id), vec![edit]).unwrap().unwrap();
+        assert_eq!(owed(&store).edited, vec![1]);
     }
 
     /// The window holds the row it loaded, here or on another machine; the

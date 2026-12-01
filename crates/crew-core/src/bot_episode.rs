@@ -97,8 +97,10 @@ pub struct Episode {
     pub model: String,
     pub effort: String,
     pub cwd: String,
-    /// A digest of the persona the episode started under: its system prompt,
-    /// or its first message, is that text and no other.
+    /// A digest of the template the episode's system prompt was built on:
+    /// Crew's own text, the harness and the tools, without anything the user
+    /// wrote (`prompts::bot_template`). What the user changes arrives as a
+    /// note instead (`prompt_state`).
     pub persona: String,
     pub started_at: i64,
     /// When its last request went out, as near as Crew can tell: the cache's
@@ -138,7 +140,9 @@ pub enum Cut {
     /// The provider no longer holds the conversation.
     Lost,
     Failed,
-    Persona,
+    /// Crew's own prompt, the harness or the tools changed: the one the episode
+    /// froze describes things that are no longer there.
+    Template,
     Model,
     Moved,
     Full {
@@ -157,7 +161,7 @@ impl Cut {
             Cut::First => "first",
             Cut::Lost => "lost",
             Cut::Failed => "failed",
-            Cut::Persona => "persona",
+            Cut::Template => "template",
             Cut::Model => "model",
             Cut::Moved => "moved",
             Cut::Full { .. } => "full",
@@ -174,8 +178,9 @@ impl Cut {
             Cut::First => None,
             Cut::Lost => said("the earlier conversation is no longer available"),
             Cut::Failed => said("the last reply failed"),
-            // Trabajo 7 takes this note out with the persona cut.
-            Cut::Persona => Some(("New session: the bot's instructions changed.".into(), NoteKind::Note)),
+            // Once per bot after an update of the app, and not something the user
+            // can act on: kept, not shown.
+            Cut::Template => Some(("New session: the bot's tools or built-in instructions changed.".into(), NoteKind::Quiet)),
             Cut::Model => said("the model changed"),
             Cut::Moved => said("the bot now works in another folder"),
             Cut::Full { .. } => said("the conversation got too long"),
@@ -231,7 +236,7 @@ pub fn decide(episode: Option<&Episode>, next: &Next, window_ms: i64, limits: Li
         return Decision::Cut(Cut::Moved);
     }
     if episode.persona != next.persona {
-        return Decision::Cut(Cut::Persona);
+        return Decision::Cut(Cut::Template);
     }
     if let Some(used) = episode.context_used.filter(|used| *used >= cap(limits, episode.context_window)) {
         return Decision::Cut(Cut::Full { used });
@@ -578,7 +583,7 @@ mod tests {
         assert_eq!(decide(Some(&episode()), &Next { model: "sonnet", ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::Model));
         assert_eq!(decide(Some(&episode()), &Next { effort: "low", ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::Model));
         assert_eq!(decide(Some(&episode()), &Next { cwd: "/other", ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::Moved));
-        assert_eq!(decide(Some(&episode()), &Next { persona: "p2", ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::Persona));
+        assert_eq!(decide(Some(&episode()), &Next { persona: "p2", ..next(at) }, HOUR, LIMITS), Decision::Cut(Cut::Template));
     }
 
     #[test]

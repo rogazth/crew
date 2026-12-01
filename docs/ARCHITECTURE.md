@@ -101,13 +101,21 @@ All sessions go through `TurnHost` (`crates/crew-core/src/turns.rs`). They diffe
 
 | | Starts from | Prompt | Process between turns |
 |---|---|---|---|
-| Bot | its episode's provider session, or a clean one when the episode is cut | a new session: description, rules, folder, conversation tail; a carried one: the turn's `<turn block="N"/>` marker | kept while its cache is warm |
+| Bot | its episode's provider session, or a clean one when the episode is cut | a new session: description, rules, folder, conversation tail; a carried one: the turn's `<turn block="N" date branch/>` heading and any notes of what changed | kept while its cache is warm |
 | Subagent | its own provider conversation | an envelope naming its parent | kept |
-| User's session | its own provider conversation | none: runs as the user's CLI | kept |
+| User's session | its own provider conversation | none: runs as the user's CLI, told only its `<workspace>` | kept |
 
 A kept process is released after a failed turn or 30 idle minutes, and the next message resumes the conversation by its provider id.
 
-Every prompt Crew injects is built from tags, never markdown headings: `<bot>` or `<subagent>` as the root, a block per layer inside it (`<description>`, `<workspace>`, `<conversation>`, `<rules>`, `<turns>`, `<handing_off>`, `<tools>`, `<processes>`, `<browser>`), and, in a turn, `<history>` (the tail of a cut episode), `<turn block="N"/>`, and the letters (`<message>`, `<result>`, `<question>`, `<approval>`, `<routine>`). `crates/crew-core/src/prompts/tag.rs` holds the names, the only list of them. What is not Crew's (a description, a rule, a letter) goes through `tag::body`, which turns a closing tag of ours into `<\/name>`, and its names through `tag::attr`, so it cannot end the block that holds it. Grok's history reader drops a user message that opens with `<`, except one that opens with a tag Crew writes (`tag::opens_with_tag`): a session of the user's opens with its `<workspace>`, and without the exception it would look empty and be cleared as disposable.
+Every prompt Crew injects is built from tags, never markdown headings: `<bot>` or `<subagent>` as the root, a block per layer inside it (`<description>`, `<workspace>`, `<conversation>`, `<rules>`, `<turns>`, `<handing_off>`, `<tools>`, `<processes>`, `<browser>`), and, in a turn, `<history>` (the tail of a cut episode), `<turn block="N" date="…" branch="…"/>` with the notes under it (`<description_update>`, `<workspace_update>`, `<rules_update>`), and the letters (`<message>`, `<result>`, `<question>`, `<approval>`, `<routine>`). `crates/crew-core/src/prompts/tag.rs` holds the names, the only list of them. What is not Crew's (a description, a rule, a letter) goes through `tag::body`, which turns a closing tag of ours into `<\/name>`, and its names through `tag::attr`, so it cannot end the block that holds it. Grok's history reader drops a user message that opens with `<`, except one that opens with a tag Crew writes (`tag::opens_with_tag`): a session of the user's opens with its `<workspace>`, and without the exception it would look empty and be cleared as disposable.
+
+### The prompt a conversation keeps, and what changes after it
+
+A provider caches the prompt it was given, so a session keeps the system prompt its conversation began with (`session_prompts`, `crates/crew-core/src/prompt_state.rs`) and every process or turn that carries the conversation on is handed that same text: Claude's `--append-system-prompt` on a relaunch, Codex's instructions on every turn, opencode's instruction entry and Grok's first message when they open a session. The row is for one provider conversation. When the session's conversation is another (the provider or model changed, the episode was cut, the CLI began a new one after `/clear`), the text is written again from what the user has now.
+
+What the user changes afterwards is not a new prompt: the next turn opens with a note, only of what changed, which replaces what the prompt says. A bot is told of its name and description (`<description_update>`), the workspace's description and rules, whole (`<workspace_update>`), and its own rules, as those added, edited and removed (`<rules_update>`). A subagent and a session of the user's are told only of the workspace. The row keeps a digest of each part (`seen`) and compares at the start of each turn. What a bot changed itself with `update_description` and `rules` moves `seen` with it, and is not told back. The date and branch are not in the prompt: they head every bot turn, in `<turn>`. Notes of a bot go under that heading; for the others they go ahead of the message, in the block before a skill's slash, and a turn that is a command leaves them for the next. A message that joins a turn already running carries none.
+
+The row also keeps the parts the text was written with (`base`). A compaction, or the CLI moving to a new conversation under the same text, loses the notes, so `seen` goes back to `base` and what changed since the text is said again.
 
 ### A bot's episode
 
@@ -115,7 +123,7 @@ A bot carries one provider session on, an episode, while that costs less than st
 
 | Before the turn | Then |
 |---|---|
-| no episode, the last turn failed, or the model, effort, folder or persona changed | cut |
+| no episode, the last turn failed, or the model, effort or folder changed, or the template did (Crew's own prompt text, the harness or the tools: not what the user wrote) | cut |
 | context past the cap: the least of the setting (`bots:context-cap`, 200k by default, 100k to 1M), 90% of the model's window, and 90% of where its provider compacts by itself when that is known | cut |
 | idle less than the cache's window | carry on |
 | idle past the window, under 50k tokens of context | carry on: writing it again costs about a new session's prefix |

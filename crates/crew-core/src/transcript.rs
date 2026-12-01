@@ -244,6 +244,12 @@ impl TranscriptHub {
         }
         if let HarnessEvent::SessionProviderBound { provider_session_id } = &event {
             let _ = session::set_provider_session(&self.store, session_id.to_string(), provider_session_id.clone());
+            // The text this conversation started with is kept for it; a new one gets a new text.
+            crate::prompt_state::bind(&self.store, session_id, provider_session_id);
+        }
+        if matches!(&event, HarnessEvent::SessionNote { message, .. } if message == crate::prompt_state::COMPACTED) {
+            // What a compaction summarises, the notes of changed instructions go with: say them again.
+            crate::prompt_state::resend(&self.store, session_id);
         }
         let flush_now = matches!(
             event,

@@ -107,7 +107,7 @@ fn texts() -> BTreeMap<String, String> {
                 name: "Lead",
                 id: "b0b",
                 description: "You keep the roadmap.",
-                place: PLACE,
+                cwd: PLACE.cwd,
                 harness,
                 tools: &bot_tools,
                 rules: &[],
