@@ -1,23 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
+import { client } from "../lib/client";
+import { changesMemoryOf } from "../lib/memory";
 import { ruleChanges, ruleRows, type RuleChanges, type RuleRow } from "../lib/rules";
 import type { Rule } from "../lib/protocol";
 
-/** Whose rules: a bot's, which it writes too, or a workspace's, which only the user writes. */
+/** Whose entries: a bot's memory, which it writes too, or a workspace's rules, which only the user writes. */
 export type RulesOwner = { kind: "bot" | "workspace"; id: string };
 
 const read = (owner: RulesOwner): Promise<Rule[]> =>
   owner.kind === "bot" ? api.getBotRules(owner.id).then((r) => r.rules) : api.getWorkspaceProfile(owner.id).then((p) => p.rules);
 
-const write = (owner: RulesOwner, changes: RuleChanges): Promise<Rule[]> =>
+const write = (owner: RulesOwner, changes: RuleChanges & { own?: string[] }): Promise<Rule[]> =>
   owner.kind === "bot"
     ? api.saveBotRules(owner.id, changes).then((r) => r.rules)
     : api.saveWorkspaceProfile(owner.id, changes).then((p) => p.rules);
 
 /**
- * Rules as their editor shows them: read when it opens, and each change
- * written as it is made, by id, so a rule written meanwhile (by the bot, or in
- * another window) survives. `owner` null is a bot being made, which has none yet.
+ * Entries as their editor shows them: read when it opens, and again whenever the daemon says the
+ * bot's row changed (the bot learned something, the dreaming ran, another window saved), and each
+ * change written as it is made, by id, so an entry written meanwhile survives. `owner` null is a
+ * bot being made, which has none yet.
  */
 export function useRules(owner: RulesOwner | null) {
   const kind = owner?.kind ?? null;
@@ -30,15 +33,25 @@ export function useRules(owner: RulesOwner | null) {
   useEffect(() => {
     if (!kind || !id) return;
     let cancelled = false;
-    read({ kind, id })
-      .then((rules) => {
-        if (cancelled) return;
-        saved.current = rules;
-        setRows(ruleRows(rules));
-      })
-      .catch(() => !cancelled && setError("The rules could not be read."));
+    let first = true;
+    const load = () =>
+      read({ kind, id })
+        .then((rules) => {
+          if (cancelled) return;
+          saved.current = rules;
+          // The first read makes the rows; a later one keeps each row's key so nothing remounts under the caret.
+          setRows((prev) => (first || !prev ? ruleRows(rules) : merge(rules, prev)));
+          first = false;
+        })
+        .catch(() => !cancelled && setError(kind === "bot" ? "The memory could not be read." : "The rules could not be read."));
+    void load();
+    // Only a bot's list changes without the window: the others write what the user wrote here.
+    const off = kind === "bot" ? client.on("session-updated", (payload) => changesMemoryOf(id, payload) && void load()) : () => {};
+    const offReconnect = kind === "bot" ? client.onReconnect(() => void load()) : () => {};
     return () => {
       cancelled = true;
+      off();
+      offReconnect();
     };
   }, [kind, id]);
 
@@ -61,7 +74,23 @@ export function useRules(owner: RulesOwner | null) {
     [kind, id],
   );
 
-  return { rows, error, commit };
+  /** A learned entry becomes the user's: only that changes. */
+  const own = useCallback(
+    async (entry: string) => {
+      if (kind !== "bot" || !id) return;
+      setError(null);
+      try {
+        const written = await write({ kind, id }, { add: [], edit: [], remove: [], own: [entry] });
+        saved.current = written;
+        setRows((prev) => (prev ? merge(written, prev) : prev));
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
+    },
+    [kind, id],
+  );
+
+  return { rows, error, commit, own };
 }
 
 /** The stored rules in the rows' order, keeping each row's key so nothing remounts under the caret; an empty new row stays. */

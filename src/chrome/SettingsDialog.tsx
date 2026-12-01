@@ -236,11 +236,14 @@ export function InstructionsField({
   onKeep,
   placeholder,
   draft = false,
+  label = "Instructions",
 }: {
   value: string;
   onKeep: (text: string) => void;
   placeholder: string;
   draft?: boolean;
+  /** What it is called to assistive tech: a bot's is its description, a workspace's its instructions. */
+  label?: string;
 }) {
   const [typed, setTyped] = useState<string | null>(null);
   const count = (typed ?? value).length;
@@ -249,7 +252,7 @@ export function InstructionsField({
     <div className="relative rounded-xl bg-card px-4">
       {draft ? (
         <textarea
-          aria-label="Instructions"
+          aria-label={label}
           value={value}
           placeholder={placeholder}
           onChange={(event) => onKeep(event.target.value)}
@@ -257,7 +260,7 @@ export function InstructionsField({
         />
       ) : (
         <Kept
-          label="Instructions"
+          label={label}
           value={value}
           onKeep={onKeep}
           onEmpty={() => value && onKeep("")}

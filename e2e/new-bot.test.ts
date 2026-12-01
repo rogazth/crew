@@ -19,15 +19,15 @@ after(async () => {
   await crew?.close();
 });
 
-/** The blank tab's Bot row, a name and its instructions, Create: resolves to the session crewd made for it. */
-async function newBot(name: string, instructions = "") {
+/** The blank tab's Bot row, a name and its description, Create: resolves to the session crewd made for it. */
+async function newBot(name: string, description = "") {
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
   await newTabPick(crew, "Bot");
   const dialog = crew.window.getByRole("dialog", { name: "New bot" });
   await dialog.waitFor();
   await dialog.getByLabel("Name", { exact: true }).fill(name);
-  if (instructions) await dialog.getByLabel("Instructions", { exact: true }).fill(instructions);
+  if (description) await dialog.getByLabel("Description", { exact: true }).fill(description);
   await dialog.getByRole("button", { name: "Create bot" }).click();
   await dialog.waitFor({ state: "detached" });
   return waitFor(async () => (await sessions(crew, workspace.id)).find((row) => row.name === name), {
@@ -57,7 +57,7 @@ test("New Bot keeps what the dialog was given, and Create with no name goes back
   assert.equal(made.description, "Reviews every pull request.");
 });
 
-test("A bot's settings open in the dialog, and a rename, its instructions and a rule are kept as they are made", async () => {
+test("A bot's settings open in the dialog, and a rename, its description and a memory entry are kept as they are made", async () => {
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
   const bot = await newBot("Keeper");
@@ -89,24 +89,24 @@ test("A bot's settings open in the dialog, and a rename, its instructions and a 
   const name = dialog.getByLabel("Name", { exact: true });
   await name.fill("Warden");
   await name.press("Enter");
-  await dialog.getByLabel("Instructions", { exact: true }).fill("Guards the main branch.");
-  await dialog.getByRole("button", { name: "Add a rule" }).click();
-  await dialog.getByLabel("New rule", { exact: true }).fill("Never force-push");
-  await dialog.getByLabel("New rule", { exact: true }).press("Enter");
+  await dialog.getByLabel("Description", { exact: true }).fill("Guards the main branch.");
+  await dialog.getByRole("button", { name: "Add to memory" }).click();
+  await dialog.getByLabel("New memory entry", { exact: true }).fill("Never force-push");
+  await dialog.getByLabel("New memory entry", { exact: true }).press("Enter");
 
   await waitFor(
     async () => {
       const row = (await sessions(crew, workspace.id)).find((s) => s.id === bot.id);
       return row?.name === "Warden" && row.description === "Guards the main branch.";
     },
-    { message: "crewd keeps the new name and the instructions" },
+    { message: "crewd keeps the new name and the description" },
   );
   const { rules } = await waitFor(
     async () => {
       const read = await crew.request<{ rules: Rule[] }>("bot_rules_get", { id: bot.id });
       return read.rules.length > 0 && read;
     },
-    { message: "crewd keeps the rule" },
+    { message: "crewd keeps the memory entry" },
   );
   assert.deepEqual(
     rules.map((rule) => rule.body),

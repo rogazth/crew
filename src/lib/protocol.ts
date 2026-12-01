@@ -336,11 +336,19 @@ kind?: string, };
 export type BotRules = { rules: Array<Rule>, };
 
 /**
- * `bot_rules_save`: the user's edit of a bot's rules in the bot sheet, by
- * id (`r3`), applied whole or not at all. An edit or a removal of a rule the
+ * `bot_rules_save`: the user's edit of a bot's memory in the bot sheet, by
+ * id (`m3`), applied whole or not at all. An edit or a removal of a rule the
  * bot removed meanwhile is dropped.
  */
-export type BotRulesSave = { id: string, add: Array<string>, edit: Array<RuleEdit>, remove: Array<string>, };
+export type BotRulesSave = { id: string, 
+/**
+ * New entries: the user's, whoever types them.
+ */
+add: Array<string>, edit: Array<RuleEdit>, remove: Array<string>, 
+/**
+ * Learned entries that become the user's.
+ */
+own?: Array<string>, };
 
 /**
  * Every pending request and grant, as the `browser-access` event and `browser_access_list`.
@@ -1743,19 +1751,32 @@ export type RoutineRunNow = { routineId: string, };
 export type RoutineUpsert = { id: string | null, sessionId: string, name: string, enabled: boolean, prompt: string, schedule: string, nextRunAt?: number, createdBy: string | null, };
 
 /**
- * One rule: the user's decision about how a bot works (`r3`), or about how
+ * One entry of a bot's memory (`m3`), or one rule the user wrote about how
  * everyone works in a workspace (`w3`).
  */
 export type Rule = { 
 /**
- * Its id within its bot or workspace: `r3`, `w3`.
+ * Its id within its bot or workspace: `m3`, `w3`.
  */
-id: string, body: string, };
+id: string, body: string, 
+/**
+ * Who wrote a bot's entry. A workspace's rules are the user's and say nothing.
+ */
+origin?: RuleOrigin, 
+/**
+ * When a bot's entry was made, in epoch milliseconds.
+ */
+createdAt?: number, };
 
 /**
  * A rule's new text.
  */
 export type RuleEdit = { id: string, body: string, };
+
+/**
+ * Who wrote an entry of a bot's memory.
+ */
+export type RuleOrigin = "user" | "learned" | "dreaming";
 
 export type ScheduledRoutine = { routine: Routine, session: Session, cwd: string, };
 
