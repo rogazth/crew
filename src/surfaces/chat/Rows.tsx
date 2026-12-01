@@ -80,12 +80,13 @@ function sameRowProps(prev: RowProps, next: RowProps): boolean {
 export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFold = false }: Props) {
   const signed = lastSignedIn(rows);
   return <>{rows.map((row, index) => {
+    // Rows far off screen skip their layout and paint; the last one is the live edge and always draws.
     const live = working && index === rows.length - 1;
     return (
       <RowView
         key={rowKey(row)}
         row={row}
-        className={gapBefore(rows[index - 1], row)}
+        className={`${gapBefore(rows[index - 1], row)}${inFold || index === rows.length - 1 ? "" : " crew-row"}`.trimStart()}
         live={live}
         focusId={focusId}
         onApprove={onApprove}

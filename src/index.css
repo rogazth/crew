@@ -835,6 +835,14 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 .crew-float-ground:hover svg {
   stroke-width: 2.1;
 }
+/* A transcript row far from the viewport is not laid out or painted. `auto` remembers
+   its real height once seen, so the scrollbar and the reader's place stay steady.
+   The ring a found message wears reaches past the box: the clip margin leaves it room. */
+.crew-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+  overflow-clip-margin: 16px;
+}
 .crew-prose {
   font-size: var(--chat-text);
   line-height: calc(var(--chat-text) * 1.43);
