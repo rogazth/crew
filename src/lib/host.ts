@@ -271,7 +271,7 @@ export async function daemonInfo(): Promise<DaemonInfo> {
 /**
  * In a plain browser, `npm run web:design`'s dev server runs the checkout's
  * crewd and hands out its token (dev/daemon.ts). The socket goes through the
- * page's own host, so it works on loopback and over the tailnet alike.
+ * page's own host, so it works on loopback and through a proxy to it alike.
  */
 async function devDaemonInfo(): Promise<DaemonInfo> {
   const response = await fetch("/__crew/daemon");
