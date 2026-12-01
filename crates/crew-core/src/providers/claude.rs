@@ -818,7 +818,11 @@ pub fn turn_failed(rec: &Map<String, Value>) -> Option<String> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    errors.into_iter().next().or_else(|| string_field(Some(rec), "result")).or_else(|| Some("Claude turn failed.".into()))
+    errors
+        .into_iter()
+        .next()
+        .or_else(|| string_field(Some(rec), "result"))
+        .or_else(|| Some("Claude could not finish this reply.".into()))
 }
 
 pub fn is_message_start(rec: &Map<String, Value>) -> bool {
@@ -2137,7 +2141,7 @@ mod tests {
             .iter()
             .enumerate()
             .filter_map(|(at, event)| match event {
-                HarnessEvent::SessionNote { message } => Some((at, message)),
+                HarnessEvent::SessionNote { message, .. } => Some((at, message)),
                 _ => None,
             })
             .collect();
@@ -2189,7 +2193,7 @@ mod tests {
             .take()
             .into_iter()
             .filter_map(|event| match event {
-                HarnessEvent::SessionNote { message } => Some(message),
+                HarnessEvent::SessionNote { message, .. } => Some(message),
                 _ => None,
             })
             .collect();

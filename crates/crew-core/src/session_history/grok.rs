@@ -22,7 +22,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crew_protocol::{HarnessEvent, ToolDetail, TurnUsage};
+use crew_protocol::{HarnessEvent, NoteKind, ToolDetail, TurnUsage};
 use serde_json::{Map, Value};
 
 use super::{Decoded, Decoder};
@@ -161,8 +161,12 @@ impl GrokDecoder {
         self.stopped();
         let stop = string_field(Some(update), "stop_reason").unwrap_or_default();
         let done = match stop.as_str() {
-            "cancelled" | "canceled" | "aborted" | "interrupted" => HarnessEvent::SessionError { message: "Interrupted".into() },
-            "error" | "failed" | "refusal" => HarnessEvent::SessionError { message: "Turn failed".into() },
+            "cancelled" | "canceled" | "aborted" | "interrupted" => {
+                HarnessEvent::SessionError { message: "Interrupted".into(), kind: Some(NoteKind::Quiet) }
+            }
+            "error" | "failed" | "refusal" => {
+                HarnessEvent::SessionError { message: "Grok could not finish this reply.".into(), kind: None }
+            }
             _ => HarnessEvent::TurnCompleted { usage: Some(usage_of(update)) },
         };
         out.push(event(at_ms, done));

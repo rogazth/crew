@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 use crew_protocol::{
-    ApprovalDecision, ApprovalResolution, AttachedFile, AttachedFileKind, ContextReading, HarnessEvent, ToolStatus, TurnStart,
-    TurnStarted,
+    ApprovalDecision, ApprovalResolution, AttachedFile, AttachedFileKind, ContextReading, HarnessEvent, NoteKind, ToolStatus,
+    TurnStart, TurnStarted,
 };
 use serde_json::{json, Map, Value};
 
@@ -147,8 +147,7 @@ pub const RELEASE_AFTER: Duration = Duration::from_secs(30 * 60);
 pub const PIN_CAP: Duration = Duration::from_secs(4 * 60 * 60);
 const STDERR_TAIL: usize = 12;
 /// Said once when Claude starts in another mode than the auto it was asked for.
-const AUTO_REFUSED: &str =
-    "Claude has no auto mode for this model or organization, so it asks before every action. Choose another model, or Full access.";
+const AUTO_REFUSED: &str = "Auto mode is not available here, so Claude will ask before every action.";
 
 /// Whether a session running with `autonomy` would do what `request` asks
 /// without asking anyone: what a parent may decide for its child. Full does
@@ -562,7 +561,10 @@ fn woken(live: &mut ClaudeLive, events: &mut Vec<HarnessEvent>) {
     if live.woken_by.is_empty() {
         return;
     }
-    events.push(HarnessEvent::SessionNote { message: std::mem::take(&mut live.woken_by).join(" · ") });
+    events
+        .push(HarnessEvent::SessionNote {
+            message: std::mem::take(&mut live.woken_by).join(" · "), kind: Some(NoteKind::Quiet)
+        });
 }
 
 /// One Claude Code process and the conversation it carries. What lives as long
@@ -844,7 +846,7 @@ type Hook = Box<dyn FnOnce() + Send>;
 
 /// Why opencode was not reloaded: the sessions named wait on an answer the reload would cancel.
 fn opencode_waiting_error(names: &[String]) -> String {
-    format!("{} waits on an answer, and reloading now would cancel it. Reload once it is answered.", names.join(", "))
+    format!("Reloading now would cancel an answer still waited on by {}.", names.join(", "))
 }
 
 impl TurnHost {
@@ -1409,8 +1411,8 @@ impl TurnHost {
                 working_set::history(blocks, crate::prompts::Harness::for_provider(&session.provider))
             })
         });
-        if let Some(message) = cut.as_ref().and_then(crate::bot_episode::Cut::note) {
-            self.transcripts.apply(&params.session_id, HarnessEvent::SessionNote { message });
+        if let Some((message, kind)) = cut.as_ref().and_then(crate::bot_episode::Cut::note) {
+            self.transcripts.apply(&params.session_id, HarnessEvent::SessionNote { message, kind: Some(kind) });
         }
         // Each letter is a block of its own; otherwise the turn's text is one.
         let appended = letters.len().max(1);
@@ -1551,7 +1553,7 @@ impl TurnHost {
             _ => false,
         };
         if session.kind == "child" && stale {
-            self.transcripts.append_system(session_id, "Stopped");
+            self.transcripts.append_system(session_id, "Stopped", NoteKind::Quiet);
             self.transcripts.set_status(session_id, "idle", None);
             self.transcripts.flush(session_id);
             self.child_event(&session, "turn", "stopped", None);
@@ -1715,7 +1717,7 @@ impl TurnHost {
             .map(|command| command.description.filter(|text| !text.trim().is_empty()).unwrap_or(command.command))
             .collect();
         if !force && !running.is_empty() {
-            return Err(format!("Still running in the background: {}. Restarting stops it.", running.join(", ")));
+            return Err(format!("Reloading would stop what is still running in the background: {}.", running.join(", ")));
         }
         // Asked before anything is let go: a refusal leaves the session as it was.
         if session.provider == "opencode" {
@@ -1747,7 +1749,7 @@ impl TurnHost {
             return match self.reload_opencode(&session, &cwd)? {
                 OpencodeReload::Done => {
                     if let Some(note) = signed_in {
-                        self.transcripts.append_system(session_id, note);
+                        self.transcripts.append_system(session_id, note, NoteKind::Note);
                     }
                     Ok(())
                 }
@@ -1755,7 +1757,7 @@ impl TurnHost {
             };
         }
         if let Some(note) = signed_in {
-            self.transcripts.append_system(session_id, note);
+            self.transcripts.append_system(session_id, note, NoteKind::Note);
         }
         // The restart is done: a folder that cannot be read only leaves the menu as fresh as it was.
         if session.provider == "claude" && session.kind != "bot" {
@@ -2685,13 +2687,13 @@ impl TurnHost {
                 self.transcripts.flush(&session_id);
             }
             TurnOutcome::Failed(message) => {
-                self.transcripts.apply(&session_id, HarnessEvent::SessionError { message });
+                self.transcripts.apply(&session_id, HarnessEvent::SessionError { message, kind: None });
                 self.transcripts.set_status(&session_id, "error", None);
                 self.transcripts.flush(&session_id);
             }
             TurnOutcome::Stopped => {
                 self.transcripts.apply(&session_id, HarnessEvent::SessionEnded { code: None });
-                self.transcripts.append_system(&session_id, "Stopped");
+                self.transcripts.append_system(&session_id, "Stopped", NoteKind::Quiet);
                 self.transcripts.set_status(&session_id, "idle", None);
                 self.transcripts.flush(&session_id);
                 // A stop is the user saying enough; whatever is queued waits
@@ -2987,21 +2989,20 @@ impl TurnHost {
         let (kind, detail, status) = match (outcome, exit_by) {
             (_, Some(by)) => {
                 self.transcripts.apply(id, HarnessEvent::SessionEnded { code: None });
-                self.transcripts
-                    .append_system(id, &format!("Stopped by {by}. The session has exited; its transcript stays here."));
+                self.transcripts.append_system(id, &format!("Stopped by {by}"), NoteKind::Note);
                 ("exited", format!("stopped by {by}"), "exited")
             }
             (TurnOutcome::Completed, None) => {
-                self.transcripts.append_system(id, "Turn ended");
+                self.transcripts.append_system(id, "Turn ended", NoteKind::Quiet);
                 ("turn", "completed".to_string(), "idle")
             }
             (TurnOutcome::Failed(message), None) => {
-                self.transcripts.apply(id, HarnessEvent::SessionError { message: message.clone() });
+                self.transcripts.apply(id, HarnessEvent::SessionError { message: message.clone(), kind: None });
                 ("error", message, "error")
             }
             (TurnOutcome::Stopped, None) => {
                 self.transcripts.apply(id, HarnessEvent::SessionEnded { code: None });
-                self.transcripts.append_system(id, "Stopped");
+                self.transcripts.append_system(id, "Stopped", NoteKind::Quiet);
                 ("turn", "stopped".to_string(), "idle")
             }
         };
@@ -3211,7 +3212,7 @@ impl TurnHost {
     pub fn exit_idle_child(&self, session: &crate::session::Session, why: &str, note: &str) {
         // A child that kept its process for the next turn has no next turn.
         self.release(&session.id);
-        self.transcripts.append_system(&session.id, note);
+        self.transcripts.append_system(&session.id, note, NoteKind::Note);
         self.transcripts.set_status(&session.id, "exited", None);
         self.transcripts.flush(&session.id);
         let _ = mailbox::drop_waiting(&self.store, &session.id);
@@ -3257,7 +3258,6 @@ impl TurnHost {
                     }
                 }
             };
-            self.transcripts.append_system(&row.id, "Crew restarted mid-turn; the turn carries on.");
             let started = self.start(TurnStart {
                 session_id: row.id.clone(),
                 cwd,
@@ -3274,7 +3274,7 @@ impl TurnHost {
                 skills: None,
             });
             if let Err(error) = started {
-                self.transcripts.apply(&row.id, HarnessEvent::SessionError { message: error.clone() });
+                self.transcripts.apply(&row.id, HarnessEvent::SessionError { message: error.clone(), kind: None });
                 self.transcripts.set_status(&row.id, "error", None);
                 self.child_event(&row, "error", &error, None);
             }
@@ -3417,7 +3417,7 @@ impl TurnHost {
             let _in_turn = span.enter();
             let started = Instant::now();
             tracing::info!(kind = %row.kind, adopted = true, "turn.start");
-            let outcome = host.block_on(rx).unwrap_or(TurnOutcome::Failed("Turn channel closed".into()));
+            let outcome = host.block_on(rx).unwrap_or(TurnOutcome::Failed("The reply stopped before it finished.".into()));
             trace_turn_end(&outcome, started);
             if row.provider == "opencode" {
                 host.opencode_turn_ended(&row, &outcome);
@@ -3473,7 +3473,7 @@ impl TurnHost {
                 return if self.stop_requested(&session_id) {
                     TurnOutcome::Stopped
                 } else {
-                    TurnOutcome::Failed("Claude session is gone".into())
+                    TurnOutcome::Failed("Claude stopped before it could answer.".into())
                 };
             };
             if self.stop_requested(&session_id) {
@@ -3509,7 +3509,7 @@ impl TurnHost {
             return TurnOutcome::Failed(error);
         }
         self.ask_claude_title(session, params);
-        self.block_on(turn_rx).unwrap_or(TurnOutcome::Failed("Turn channel closed".into()))
+        self.block_on(turn_rx).unwrap_or(TurnOutcome::Failed("The reply stopped before it finished.".into()))
     }
 
     /// Write a message into a Claude child's running turn. Claude reads it at
@@ -3777,7 +3777,7 @@ impl TurnHost {
         let session_id = session.id.clone();
         let claude_session_id = match self.lock().get(&session_id) {
             Some(Live::Claude(live)) => live.claude_session_id.clone(),
-            _ => return Err("Claude session is gone".into()),
+            _ => return Err("Claude stopped before it could answer.".into()),
         };
         if !kept {
             self.launch_claude(session, params, &claude_session_id)?;
@@ -3905,7 +3905,7 @@ impl TurnHost {
         let ctrl = {
             let mut map = self.lock();
             let Some(Live::Claude(live)) = map.get_mut(&session_id) else {
-                return Err("Claude session is gone".into());
+                return Err("Claude stopped before it could answer.".into());
             };
             let id = format!("ctrl-{}", live.next_control);
             live.next_control += 1;
@@ -3953,9 +3953,9 @@ impl TurnHost {
                     })
                     .unwrap_or_default();
                 return Err(if stderr.trim().is_empty() {
-                    "Claude Code did not start.".into()
+                    "Claude Code could not start.".into()
                 } else {
-                    format!("Claude Code did not start.\n{}", stderr.trim())
+                    format!("Claude Code could not start.\n{}", stderr.trim())
                 });
             }
             Err(_) => {
@@ -4235,7 +4235,10 @@ impl TurnHost {
                     self.mcp_init(session_id, &servers);
                 }
                 if auto_refused {
-                    self.transcripts.apply(session_id, HarnessEvent::SessionNote { message: AUTO_REFUSED.into() });
+                    self.transcripts.apply(
+                        session_id,
+                        HarnessEvent::SessionNote { message: AUTO_REFUSED.into(), kind: Some(NoteKind::Note) },
+                    );
                 }
                 if let Some(epoch) = adopt {
                     self.adopt_claude_turn(session_id, epoch);
@@ -4327,7 +4330,7 @@ impl TurnHost {
                 }
             }
             if is_compact_boundary(&rec) {
-                events.push(HarnessEvent::SessionNote { message: "Context compacted".into() });
+                events.push(HarnessEvent::SessionNote { message: "Context compacted".into(), kind: Some(NoteKind::Note) });
                 ask = Some((true, None));
             } else if type_name.as_deref() == Some("system") && subtype.as_deref() == Some("local_command_output") {
                 // What a command the CLI ran itself printed. The 2.1.295 CLI
@@ -4336,7 +4339,7 @@ impl TurnHost {
                 let output =
                     string_field(Some(&rec), "content").and_then(|content| crate::command_output::local_command_output(&content));
                 if let Some(message) = output {
-                    events.push(HarnessEvent::SessionNote { message });
+                    events.push(HarnessEvent::SessionNote { message, kind: Some(NoteKind::Note) });
                 }
             } else if type_name.as_deref() == Some("stream_event") {
                 woken(live, &mut events);
@@ -4436,7 +4439,7 @@ impl TurnHost {
                 if live.applied.service_tier.as_deref() == Some("fast") && !live.fast_refused {
                     if let Some(message) = fast_reason.as_deref().and_then(crate::provider_session::claude_fast_refusal) {
                         live.fast_refused = true;
-                        events.push(HarnessEvent::SessionNote { message });
+                        events.push(HarnessEvent::SessionNote { message, kind: Some(NoteKind::Note) });
                     }
                 }
                 if live.waits_for_background && !live.background.is_empty() && failed.is_none() && !live.cancelled {
@@ -4842,8 +4845,8 @@ fn path_list(params: &TurnStart, skip: &HashSet<String>) -> Vec<String> {
 fn exit_message(provider: &str, code: Option<i32>, stderr: &[String]) -> String {
     let tail = stderr.join("\n").trim().to_string();
     let head = match code {
-        None => format!("{provider} stopped"),
-        Some(code) => format!("{provider} exited with code {code}"),
+        None => format!("{provider} stopped unexpectedly"),
+        Some(code) => format!("{provider} stopped unexpectedly (code {code})"),
     };
     if tail.is_empty() {
         format!("{head}.")

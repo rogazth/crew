@@ -47,6 +47,8 @@ struct Extra {
     letter_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     letter_kind: Option<crew_protocol::LetterKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<crew_protocol::NoteKind>,
 }
 
 const DEFAULT_LIMIT: u32 = 50;
@@ -147,6 +149,8 @@ struct ExtraRef<'a> {
     letter_id: Option<&'a String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     letter_kind: Option<crew_protocol::LetterKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<crew_protocol::NoteKind>,
 }
 
 fn extra_of(block: &Block) -> ExtraRef<'_> {
@@ -161,6 +165,7 @@ fn extra_of(block: &Block) -> ExtraRef<'_> {
         from_bot: block.from_bot.as_ref(),
         letter_id: block.letter_id.as_ref(),
         letter_kind: block.letter_kind,
+        kind: block.kind,
     }
 }
 
@@ -207,6 +212,7 @@ fn row_to_block(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Block> {
         from_bot: extra.from_bot,
         letter_id: extra.letter_id,
         letter_kind: extra.letter_kind,
+        kind: extra.kind,
     })
 }
 
@@ -323,7 +329,9 @@ pub fn find(store: &Store, query: SearchQuery, find: &Find) -> Result<Vec<Found>
          WHERE messages_fts MATCH ?1
            -- A hidden block is not part of the conversation anyone reads: a
            -- routine's wake-up prompt is sent that way.
-           AND json_extract(m.extra_json, '$.hidden') IS NOT 1",
+           AND json_extract(m.extra_json, '$.hidden') IS NOT 1
+           -- A quiet line is stored for its place, and is not said anywhere.
+           AND json_extract(m.extra_json, '$.kind') IS NOT 'quiet'",
         MARK_OPEN,
         MARK_CLOSE,
         find.tokens.clamp(1, 64)
@@ -603,6 +611,26 @@ mod tests {
         assert_eq!(hits[0].session_name, "searchable");
         assert_eq!(hits[0].pos, 1);
         assert!(hits[0].snippet.contains(MARK_OPEN));
+    }
+
+    /// A quiet line is stored for its place and is said nowhere: search does not find it, and the
+    /// kind survives the trip through the table.
+    #[test]
+    fn search_skips_a_quiet_line_and_the_kind_is_stored() {
+        let store = store();
+        let id = session(&store, "quiet");
+        let mut quiet = say(BlockRole::System, "Routine · marketplace sweep set up by Conductor");
+        quiet.kind = Some(crew_protocol::NoteKind::Quiet);
+        let mut said = say(BlockRole::System, "Routine · marketplace sweep");
+        said.kind = Some(crew_protocol::NoteKind::Note);
+        write(&store, &id, &[quiet, said, say(BlockRole::System, "an older line about the marketplace")]);
+        let hits = search(&store, SearchQuery { query: "marketplace".into(), ..Default::default() }).expect("search");
+        assert_eq!(hits.iter().map(|hit| hit.pos).collect::<Vec<_>>(), [2, 3], "{hits:?}");
+        let stored = store.with(|conn| all(conn, &id)).expect("all");
+        assert_eq!(
+            stored.iter().map(|block| block.kind).collect::<Vec<_>>(),
+            [Some(crew_protocol::NoteKind::Quiet), Some(crew_protocol::NoteKind::Note), None]
+        );
     }
 
     #[test]

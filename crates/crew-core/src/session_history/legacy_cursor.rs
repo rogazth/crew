@@ -14,7 +14,7 @@
 
 use std::sync::LazyLock;
 
-use crew_protocol::{EditHunk, HarnessEvent, ToolDetail, TurnUsage};
+use crew_protocol::{EditHunk, HarnessEvent, NoteKind, ToolDetail, TurnUsage};
 use serde_json::{Map, Value};
 
 use super::claude::days_from_civil;
@@ -141,8 +141,10 @@ impl LegacyCursorDecoder {
     fn turn_ended(&mut self, rec: &Map<String, Value>) -> Vec<Decoded> {
         let ended = Decoded::TurnEnded { at_ms: self.turn_at };
         let out = match rec.get("status").and_then(Value::as_str) {
-            Some("aborted") => vec![self.event(HarnessEvent::SessionError { message: "Interrupted".into() }), ended],
-            Some("error") => vec![self.event(HarnessEvent::SessionError { message: "Turn failed".into() }), ended],
+            Some("aborted") => {
+                vec![self.event(HarnessEvent::SessionError { message: "Interrupted".into(), kind: Some(NoteKind::Quiet) }), ended]
+            }
+            Some("error") => vec![self.event(HarnessEvent::SessionError { message: "Turn failed".into(), kind: None }), ended],
             _ => vec![self.event(HarnessEvent::TurnCompleted { usage: closed() }), ended],
         };
         self.turn_at = None;

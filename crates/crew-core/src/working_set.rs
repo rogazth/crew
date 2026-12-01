@@ -299,6 +299,8 @@ fn parts(block: &Block, latest: bool, number: usize) -> Option<(String, String)>
             let text = first_paragraph(&block.text, number);
             (!text.is_empty()).then(|| ("you".to_string(), text))
         }
+        // A quiet line is kept for its place, not for anyone to read.
+        BlockRole::System if block.kind == Some(crew_protocol::NoteKind::Quiet) => None,
         BlockRole::System => {
             let text = clip(&block.text, LINE_LIMIT);
             (!text.is_empty()).then(|| ("crew".to_string(), text))
@@ -817,6 +819,18 @@ mod tests {
         long.push(new_block(BlockRole::User, "al final"));
         let out = render(&long, TAIL_BUDGET, Harness::Opencode).expect("history");
         assert!(out.contains(&format!("[#{} · ", TAIL_BLOCKS + 6)), "{out}");
+    }
+
+    /// A quiet line is kept for its place: the bot is not read it.
+    #[test]
+    fn a_quiet_line_is_not_in_the_bots_history() {
+        let mut quiet = new_block(BlockRole::System, "Stopped");
+        quiet.kind = Some(crew_protocol::NoteKind::Quiet);
+        let mut said = new_block(BlockRole::System, "Started fresh because the model changed.");
+        said.kind = Some(crew_protocol::NoteKind::Note);
+        let blocks = vec![new_block(BlockRole::User, "hola"), quiet, said];
+        let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
+        assert_eq!(unstamped(&out), "[#1 · user] hola\n[crew] Started fresh because the model changed.");
     }
 
     /// A change to the rules is one short line, never folded into a run of

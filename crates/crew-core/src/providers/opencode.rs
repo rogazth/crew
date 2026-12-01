@@ -298,7 +298,7 @@ pub fn error_message(data: &Value) -> String {
         .map(str::trim)
         .filter(|message| !message.is_empty())
         .map(str::to_string)
-        .unwrap_or_else(|| "opencode turn failed.".into())
+        .unwrap_or_else(|| "opencode could not finish this reply.".into())
 }
 
 /// The text a tool answered with: its content's text parts, in order.

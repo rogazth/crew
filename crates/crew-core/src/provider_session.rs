@@ -732,7 +732,7 @@ pub fn claude_fast_refusal(reason: &str) -> Option<String> {
         "model_not_allowed" => "this model does not offer it".to_string(),
         other => format!("Claude Code turned it down ({other})"),
     };
-    Some(format!("Fast mode is not available: {why}. The turn ran at standard speed."))
+    Some(format!("Fast mode is not available: {why}."))
 }
 
 /// Asks Claude's CLI for the fast-mode state off the caller's thread when it is
@@ -1855,7 +1855,7 @@ note
     #[test]
     fn a_refused_fast_turn_says_why() {
         let note = claude_fast_refusal("extra_usage_disabled").expect("a note");
-        assert!(note.contains("extra usage") && note.contains("standard speed"), "{note}");
+        assert!(note.contains("extra usage"), "{note}");
         assert!(claude_fast_refusal("preference").is_some());
         for reason in ["sdk_opt_in_required", "network_error", "pending"] {
             assert_eq!(claude_fast_refusal(reason), None, "{reason}");

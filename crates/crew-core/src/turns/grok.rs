@@ -20,7 +20,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use crew_protocol::{ApprovalDecision, ApprovalResolution, CommandEntry, HarnessEvent, ToolStatus};
+use crew_protocol::{ApprovalDecision, ApprovalResolution, CommandEntry, HarnessEvent, NoteKind, ToolStatus};
 use serde_json::{json, Map, Value};
 use tokio::sync::oneshot;
 
@@ -243,7 +243,7 @@ impl TurnHost {
         let outcome = match process.and_then(|process| {
             self.grok_open(&session_id, &params.cwd, resume.as_deref(), process, &texts, (model.as_deref(), effort.as_deref()))
         }) {
-            Ok(()) => self.block_on(turn_rx).unwrap_or(TurnOutcome::Failed("Turn channel closed".into())),
+            Ok(()) => self.block_on(turn_rx).unwrap_or(TurnOutcome::Failed("The reply stopped before it finished.".into())),
             Err(_) if self.stop_requested(&session_id) => TurnOutcome::Stopped,
             Err(error) => TurnOutcome::Failed(error),
         };
@@ -341,7 +341,7 @@ impl TurnHost {
         let began = std::time::Instant::now();
         self.grok_call(session_id, "initialize", initialize_params(), INIT_TIMEOUT, false).map_err(|error| {
             crate::trace::connect_failed("grok", session_id, "initialize", &error);
-            self.grok_failure(session_id, "Grok did not start", &error)
+            self.grok_failure(session_id, "Grok could not start", &error)
         })?;
         let mut text = &texts.resumed;
         let mut acp_session = None;
@@ -352,12 +352,12 @@ impl TurnHost {
                 Err(_) if self.stop_requested(session_id) => return Err("cancelled".into()),
                 Err(error) if session_missing(&error) => {
                     crate::trace::connect_failed("grok", session_id, "load", &error);
-                    let message = format!("Grok could not load this session's conversation ({error}): it starts a new one.");
-                    self.transcripts.apply(session_id, HarnessEvent::SessionNote { message });
+                    let message = "Grok could not load the earlier conversation, so it started a new one.".to_string();
+                    self.transcripts.apply(session_id, HarnessEvent::SessionNote { message, kind: Some(NoteKind::Note) });
                 }
                 Err(error) => {
                     crate::trace::connect_failed("grok", session_id, "load", &error);
-                    return Err(self.grok_failure(session_id, "Grok could not load this session", &error));
+                    return Err(self.grok_failure(session_id, "Grok could not load the conversation", &error));
                 }
             }
         }
@@ -369,7 +369,7 @@ impl TurnHost {
                 let (method, params) = session_request(cwd, None, &servers);
                 let created = self
                     .grok_call(session_id, method, params, OPEN_TIMEOUT, false)
-                    .map_err(|error| self.grok_failure(session_id, "Grok could not open a session", &error))?;
+                    .map_err(|error| self.grok_failure(session_id, "Grok could not open a conversation", &error))?;
                 new_session_id(&created).ok_or_else(|| "Grok opened no session.".to_string())?
             }
         };
@@ -666,7 +666,7 @@ impl TurnHost {
             GrokAsk::Allow(option) => self.grok_reply(session_id, &rpc_id, permission_response(Some(&option))),
             GrokAsk::Plan { text } => {
                 if !text.is_empty() {
-                    self.transcripts.apply(session_id, HarnessEvent::SessionNote { message: text });
+                    self.transcripts.apply(session_id, HarnessEvent::SessionNote { message: text, kind: Some(NoteKind::Note) });
                 }
                 self.grok_reply(session_id, &rpc_id, plan_response());
             }
@@ -920,7 +920,7 @@ fn end_from(live: &mut GrokLive, answer: &Result<Value, String>) -> (Vec<Harness
             TurnEnd::Completed(note) => {
                 let mut events = vec![HarnessEvent::MessageCompleted {}];
                 if let Some(message) = note {
-                    events.push(HarnessEvent::SessionNote { message });
+                    events.push(HarnessEvent::SessionNote { message, kind: Some(NoteKind::Note) });
                 }
                 events.push(HarnessEvent::TurnCompleted { usage: None });
                 (events, TurnOutcome::Completed)

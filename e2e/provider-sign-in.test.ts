@@ -109,7 +109,7 @@ test("a login picks up every chat it stopped, and leaves the others alone", asyn
     [second, "run the tests"],
     [first, "fix the build"],
   ] as const) {
-    await waitFor(async () => (await says(session, "Signed in. Continuing.")) && (await says(session, `Reply 1: ${asked}`)), {
+    await waitFor(async () => (await says(session, "Signed in and picking up where it left off.")) && (await says(session, `Reply 1: ${asked}`)), {
       message: `${asked}: the chat goes on after the login`,
       timeout: 20_000,
     });
@@ -119,7 +119,7 @@ test("a login picks up every chat it stopped, and leaves the others alone", asyn
     const shown = (await blocks(session)).filter((block) => block.role === "user" && !block.hidden).map((block) => block.text);
     assert.deepEqual(shown, [asked], "the message shows once");
   }
-  assert.equal(await says(fine, "Signed in. Continuing."), false, "a chat the login did not stop was touched");
+  assert.equal(await says(fine, "Signed in and picking up where it left off."), false, "a chat the login did not stop was touched");
 
   await sessionRow(crew, first).first().click({ force: true });
   await chatLine(crew, "Reply 1: fix the build").waitFor();
@@ -226,7 +226,7 @@ test("a Codex chat's card shows the code to enter, and the chat goes on once sig
   );
 
   await writeFile(path.join(crew.home, "fake-codex-approve"), "");
-  await waitFor(async () => (await says(session, "Signed in. Continuing.")) && (await says(session, "Done.")), {
+  await waitFor(async () => (await says(session, "Signed in and picking up where it left off.")) && (await says(session, "Done.")), {
     message: "the chat goes on after the login",
     timeout: 20_000,
   });

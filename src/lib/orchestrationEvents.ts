@@ -68,7 +68,8 @@ export type NoteBeatOf = { kind: "created" | "stopped"; by: string };
 export function noteBeatOf(text: string): NoteBeatOf | null {
   const created = /^Created by (.+)$/.exec(text);
   if (created) return { kind: "created", by: created[1]! };
-  const stopped = /^Stopped by (.+?)\. The session has exited; its transcript stays here\.$/.exec(text);
+  // The short form is what is written now; the long one is in chats already saved.
+  const stopped = /^Stopped by (.+?)(?:\. The session has exited; its transcript stays here\.)?$/.exec(text);
   return stopped ? { kind: "stopped", by: stopped[1]! } : null;
 }
 

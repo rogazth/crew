@@ -106,7 +106,11 @@ export function isShared(block: Block): boolean {
 export type ApprovalBy = { by?: string; verb?: "allowed" | "denied"; passedBy?: string; passedWhy?: string };
 export const approvalBy = (block: Block): ApprovalBy => (block.approval ?? {}) as ApprovalBy;
 
-/** Notes that say nothing the transcript does not already show, or that are Crew's own housekeeping. */
+/**
+ * Notes that say nothing the transcript does not already show, or that are Crew's own housekeeping. A line
+ * written now says so itself (`kind: "quiet"`); these are how a line saved before that is told, and nothing
+ * writes most of them any more.
+ */
 const QUIET_NOTES: readonly RegExp[] = [
   /^Turn ended$/,
   /^Ended after \d+ minutes? idle\./,
@@ -138,8 +142,9 @@ const QUIET_NOTES: readonly RegExp[] = [
 ];
 
 /**
- * The notes the transcript no longer draws, dropped;
- * who decided or passed on an approval, moved onto that approval; one word for compaction.
+ * What a system line is for decides what is drawn: a `quiet` one is dropped (its usage goes to the block
+ * before), a `note` or an `error` stays. A line with no `kind` was saved before there was one, and is told by
+ * its words. Who decided or passed on an approval is moved onto that approval, whatever the line's kind.
  */
 export function tidyNotes(blocks: Block[]): Block[] {
   const out: Block[] = [];
@@ -163,12 +168,17 @@ export function tidyNotes(blocks: Block[]): Block[] {
       continue;
     }
     const text = block.text;
-    if (QUIET_NOTES.some((re) => re.test(text))) {
+    const typed = block.kind !== undefined;
+    if (!typed && QUIET_NOTES.some((re) => re.test(text))) {
       drop(block);
       continue;
     }
-    if (text === "Compacted the conversation.") {
+    if (!typed && text === "Compacted the conversation.") {
       out.push({ ...block, text: "Context compacted" });
+      continue;
+    }
+    if (block.kind === "error" || block.kind === "note") {
+      out.push(block);
       continue;
     }
     // "{by} allowed: {title}", on a settled approval with that very title.
@@ -189,6 +199,10 @@ export function tidyNotes(blocks: Block[]): Block[] {
         drop(block);
         continue;
       }
+    }
+    if (block.kind === "quiet") {
+      drop(block);
+      continue;
     }
     out.push(block);
   }

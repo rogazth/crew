@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::SystemTime;
 
-use crew_protocol::{Block, HarnessEvent, SubagentState, ToolDetail, ToolStatus, TurnUsage};
+use crew_protocol::{Block, HarnessEvent, NoteKind, SubagentState, ToolDetail, ToolStatus, TurnUsage};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -185,7 +185,7 @@ impl Out {
     }
 
     fn note(&mut self, message: String) {
-        self.event(HarnessEvent::SessionNote { message });
+        self.event(HarnessEvent::SessionNote { message, kind: Some(NoteKind::Note) });
     }
 
     fn turn_ended(&mut self) {
@@ -284,9 +284,9 @@ impl ClaudeDecoder {
             }
             Some(Said::Note(note)) => out.note(note),
             Some(Said::Interrupted) => {
-                // An error rather than a note, only so the calls left running
-                // settle as interrupted: the block it adds is the same.
-                out.event(HarnessEvent::SessionError { message: "Interrupted".into() });
+                // An error event, only so the calls left running settle as
+                // interrupted: the block it adds is quiet, the user pressed Esc.
+                out.event(HarnessEvent::SessionError { message: "Interrupted".into(), kind: Some(NoteKind::Quiet) });
                 out.turn_ended();
             }
             None => {}
@@ -385,7 +385,7 @@ impl Wake {
     fn marker(self) -> Decoded {
         let message =
             if self.summaries.is_empty() { "A background task finished".to_string() } else { self.summaries.join(" · ") };
-        Decoded::Event { event: HarnessEvent::SessionNote { message }, at_ms: self.at_ms }
+        Decoded::Event { event: HarnessEvent::SessionNote { message, kind: Some(NoteKind::Quiet) }, at_ms: self.at_ms }
     }
 }
 
@@ -962,7 +962,7 @@ mod tests {
             .iter()
             .map(|event| match event {
                 HarnessEvent::UserMessage { text, .. } => format!("user: {text}"),
-                HarnessEvent::SessionNote { message } | HarnessEvent::SessionError { message } => {
+                HarnessEvent::SessionNote { message, .. } | HarnessEvent::SessionError { message, .. } => {
                     format!("note: {message}")
                 }
                 other => format!("{other:?}"),
@@ -1083,7 +1083,7 @@ mod tests {
         let finished = decoder.finish();
         assert!(matches!(
             finished.as_slice(),
-            [Decoded::Event { event: HarnessEvent::SessionNote { message }, .. }] if message == "Agent \"A\" finished"
+            [Decoded::Event { event: HarnessEvent::SessionNote { message, .. }, .. }] if message == "Agent \"A\" finished"
         ));
         assert!(decoder.finish().is_empty());
     }

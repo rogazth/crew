@@ -482,7 +482,7 @@ pub fn turn_end(params: &Value) -> (Option<String>, TurnEnd) {
         .map(str::to_string);
     let end = match (status, error) {
         (Some("interrupted"), _) => TurnEnd::Interrupted,
-        (Some("failed"), error) => TurnEnd::Failed(error.unwrap_or_else(|| "Codex turn failed.".into())),
+        (Some("failed"), error) => TurnEnd::Failed(error.unwrap_or_else(|| "Codex could not finish this reply.".into())),
         (_, Some(error)) => TurnEnd::Failed(error),
         _ => TurnEnd::Completed,
     };
@@ -1374,7 +1374,7 @@ mod protocol_tests {
         assert_eq!(end("completed", Value::Null), (Some("u1".into()), TurnEnd::Completed));
         assert_eq!(end("interrupted", Value::Null).1, TurnEnd::Interrupted);
         assert_eq!(end("failed", json!({ "message": "usage limit" })).1, TurnEnd::Failed("usage limit".into()));
-        assert_eq!(end("failed", Value::Null).1, TurnEnd::Failed("Codex turn failed.".into()));
+        assert_eq!(end("failed", Value::Null).1, TurnEnd::Failed("Codex could not finish this reply.".into()));
     }
 
     /// The approvals Codex sends, as the card shows them and as they are answered.

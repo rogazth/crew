@@ -15,7 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crew_protocol::{Block, HarnessEvent, ToolStatus, TurnUsage};
+use crew_protocol::{Block, HarnessEvent, NoteKind, ToolStatus, TurnUsage};
 use rusqlite::{params, Connection, ErrorCode, OpenFlags};
 use serde_json::{Map, Value};
 
@@ -544,7 +544,7 @@ impl Builder {
             self.apply(&message.id, message.created, vec![event]);
         }
         for part in message.parts.iter().filter(|part| part.kind() == Some("compaction")) {
-            let note = HarnessEvent::SessionNote { message: "Context compacted".into() };
+            let note = HarnessEvent::SessionNote { message: "Context compacted".into(), kind: Some(NoteKind::Note) };
             self.apply(&part.id, part.created, vec![note]);
         }
     }
@@ -584,7 +584,7 @@ impl Builder {
             if let Some(usage) = self.end_turn(time_field(&message.data, "completed")) {
                 events.push(HarnessEvent::TurnCompleted { usage: Some(usage) });
             }
-            events.push(HarnessEvent::SessionError { message: message_text });
+            events.push(HarnessEvent::SessionError { message: message_text, kind: aborted.then_some(NoteKind::Quiet) });
             let at = time_field(&message.data, "completed").unwrap_or(message.updated);
             self.apply(&format!("{}.error", message.id), at, events);
         }
@@ -632,7 +632,7 @@ impl Builder {
         // A step can stop for a reason that is not success; the turn that died
         // mid-answer says so, as an agent turn does.
         if let Some(reason) = step_failure(&part.rec) {
-            events.push(HarnessEvent::SessionError { message: reason });
+            events.push(HarnessEvent::SessionError { message: reason, kind: None });
         }
         self.apply(&part.id, part.created, events);
     }

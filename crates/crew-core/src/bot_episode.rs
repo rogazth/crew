@@ -19,6 +19,7 @@
 //! at least 30 minutes for GPT-5.6 and later. xAI and the models behind
 //! opencode publish nothing, so their window is learned (see [`learned_from`]).
 
+use crew_protocol::NoteKind;
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 
@@ -164,25 +165,32 @@ impl Cut {
         }
     }
 
-    /// What the chat says of it; nothing for a first turn, which cuts nothing.
-    pub fn note(&self) -> Option<String> {
-        Some(match self {
-            Cut::First => return None,
-            Cut::Lost => "New session: the provider no longer has the last one.".into(),
-            Cut::Failed => "New session: the last turn failed.".into(),
-            Cut::Persona => "New session: the bot's instructions changed.".into(),
-            Cut::Model => "New session: the model changed.".into(),
-            Cut::Moved => "New session: the bot works in another folder now.".into(),
-            Cut::Full { used } => format!("New session: the last one held {}.", tokens(*used)),
-            Cut::Cold { idle_ms, used: 0, .. } => format!("New session: the cache went cold after {} idle.", minutes(*idle_ms)),
-            Cut::Cold { idle_ms, used, .. } => {
+    /// What the chat says of it, and how: nothing for a first turn, which
+    /// cuts nothing. A cold cache happens too often to say each time, so it is
+    /// kept and not shown.
+    pub fn note(&self) -> Option<(String, NoteKind)> {
+        let said = |text: &str| Some((format!("Started fresh because {text}."), NoteKind::Note));
+        match self {
+            Cut::First => None,
+            Cut::Lost => said("the earlier conversation is no longer available"),
+            Cut::Failed => said("the last reply failed"),
+            // Trabajo 7 takes this note out with the persona cut.
+            Cut::Persona => Some(("New session: the bot's instructions changed.".into(), NoteKind::Note)),
+            Cut::Model => said("the model changed"),
+            Cut::Moved => said("the bot now works in another folder"),
+            Cut::Full { .. } => said("the conversation got too long"),
+            Cut::Cold { idle_ms, used: 0, .. } => {
+                Some((format!("New session: the cache went cold after {} idle.", minutes(*idle_ms)), NoteKind::Quiet))
+            }
+            Cut::Cold { idle_ms, used, .. } => Some((
                 format!(
                     "New session: the cache went cold after {} idle, with {} to write again.",
                     minutes(*idle_ms),
                     tokens(*used)
-                )
-            }
-        })
+                ),
+                NoteKind::Quiet,
+            )),
+        }
     }
 }
 
@@ -650,12 +658,19 @@ mod tests {
         assert_eq!(Cut::First.note(), None);
         assert_eq!(
             Cut::Cold { idle_ms: 75 * 60_000, window_ms: 0, used: 80_123 }.note().unwrap(),
-            "New session: the cache went cold after 75 minutes idle, with 81k tokens to write again."
+            (
+                "New session: the cache went cold after 75 minutes idle, with 81k tokens to write again.".to_string(),
+                NoteKind::Quiet
+            )
         );
-        assert_eq!(Cut::Full { used: 200_000 }.note().unwrap(), "New session: the last one held 200k tokens.");
+        assert_eq!(
+            Cut::Full { used: 200_000 }.note().unwrap(),
+            ("Started fresh because the conversation got too long.".to_string(), NoteKind::Note)
+        );
         assert_eq!(
             Cut::Cold { idle_ms: 600_000, window_ms: 0, used: 0 }.note().unwrap(),
-            "New session: the cache went cold after 10 minutes idle."
+            ("New session: the cache went cold after 10 minutes idle.".to_string(), NoteKind::Quiet)
         );
+        assert_eq!(Cut::Failed.note().unwrap(), ("Started fresh because the last reply failed.".to_string(), NoteKind::Note));
     }
 }

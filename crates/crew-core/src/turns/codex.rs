@@ -24,8 +24,8 @@ use std::thread;
 use std::time::Duration;
 
 use crew_protocol::{
-    ApprovalDecision, ApprovalResolution, BackgroundState, CommandEntry, ContextReading, HarnessEvent, McpState, SubagentState,
-    ToolDetail,
+    ApprovalDecision, ApprovalResolution, BackgroundState, CommandEntry, ContextReading, HarnessEvent, McpState, NoteKind,
+    SubagentState, ToolDetail,
 };
 use serde_json::{json, Map, Value};
 use tokio::sync::oneshot;
@@ -97,6 +97,8 @@ struct Follow {
     seen_tools: HashSet<String>,
     /// The agent message being written, and what of it is in the transcript.
     message: Option<(String, String)>,
+    /// The turn's first retry has been said; the rest would only be noise.
+    retry_said: bool,
 }
 
 /// A thread other than the one Crew opened: an agent the model spawned. It
@@ -320,7 +322,7 @@ impl TurnHost {
                             live.applied = since;
                         }
                     }
-                    self.block_on(turn_rx).unwrap_or(TurnOutcome::Failed("Turn channel closed".into()))
+                    self.block_on(turn_rx).unwrap_or(TurnOutcome::Failed("The reply stopped before it finished.".into()))
                 }
                 Err(_) if self.stop_requested(&session_id) => TurnOutcome::Stopped,
                 Err(error) => TurnOutcome::Failed(error),
@@ -414,7 +416,7 @@ impl TurnHost {
                 Some(Live::Codex(live)) => live.thread_id.clone(),
                 _ => None,
             };
-            return thread.ok_or_else(|| TurnOutcome::Failed("Codex has no thread open.".into()));
+            return thread.ok_or_else(|| TurnOutcome::Failed("Codex has no open conversation.".into()));
         }
         // A stop that came before the CLI was there to take it.
         if self.stop_requested(session_id) {
@@ -459,7 +461,7 @@ impl TurnHost {
         let began = std::time::Instant::now();
         self.codex_call(session_id, "initialize", initialize_params(), INIT_TIMEOUT).map_err(|error| {
             crate::trace::connect_failed("codex", session_id, "initialize", &error);
-            self.codex_failure(session_id, "Codex did not start", &error)
+            self.codex_failure(session_id, "Codex could not start", &error)
         })?;
         self.codex_notify(session_id, "initialized", json!({}))?;
         let (method, params) = thread_request(thread);
@@ -625,7 +627,8 @@ impl TurnHost {
             .codex_call(session_id, method, params, OPEN_TIMEOUT)
             .map_err(|error| self.codex_failure(session_id, &format!("Codex did not run {method}"), &error))?;
         if let Some(command) = command.as_ref().filter(|command| !command.runs_as_turn()) {
-            self.transcripts.apply(session_id, HarnessEvent::SessionNote { message: command.note(&started) });
+            self.transcripts
+                .apply(session_id, HarnessEvent::SessionNote { message: command.note(&started), kind: Some(NoteKind::Note) });
             self.transcripts.apply(session_id, HarnessEvent::TurnCompleted { usage: None });
             self.signal(session_id, TurnOutcome::Completed);
             return Ok(false);
@@ -1312,12 +1315,15 @@ impl TurnHost {
                     }
                 }
                 "error" => {
-                    // A retry says so; a final one ends the turn with its own
+                    // A retry is said once, in words of our own (what the API sends
+                    // is its own noise); a final one ends the turn with its own
                     // `turn/completed`.
-                    if params.get("willRetry").and_then(Value::as_bool) == Some(true) {
-                        if let Some(message) = params.pointer("/error/message").and_then(Value::as_str) {
-                            events.push(HarnessEvent::SessionNote { message: message.to_string() });
-                        }
+                    if params.get("willRetry").and_then(Value::as_bool) == Some(true) && !live.follow.retry_said {
+                        live.follow.retry_said = true;
+                        events.push(HarnessEvent::SessionNote {
+                            message: "Codex lost the connection and is trying again.".into(),
+                            kind: Some(NoteKind::Note),
+                        });
                     }
                 }
                 _ => {}
@@ -1420,7 +1426,7 @@ fn codex_item(
             }
         }
         "contextCompaction" if completed => {
-            events.push(HarnessEvent::SessionNote { message: "Context compacted".into() });
+            events.push(HarnessEvent::SessionNote { message: "Context compacted".into(), kind: Some(NoteKind::Note) });
         }
         _ => {
             let Some(row) = exec_item(item).filter(is_tool_item) else {

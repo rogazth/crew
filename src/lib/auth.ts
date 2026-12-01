@@ -46,11 +46,13 @@ export function loginArgv(provider: string, remote: boolean): string[] | null {
 }
 
 /** What the session notes once a login restarted its CLI; the sign-in prompt before it is done. */
-export const SIGNED_IN_NOTE = "Signed in. Send a message to continue.";
+export const SIGNED_IN_NOTE = "Signed in and ready for your next message.";
 /** The same, when the turn the login interrupted goes again by itself. */
-export const RESUMED_NOTE = "Signed in. Continuing.";
+export const RESUMED_NOTE = "Signed in and picking up where it left off.";
+/** What those two said before: chats already saved hold them, and their sign-in card must stay retired. */
+const OLD_SIGNED_IN_NOTES: readonly string[] = ["Signed in. Send a message to continue.", "Signed in. Continuing."];
 
 /** Whether a system line is a login's note, which answers the sign-in prompt above it. */
 export function isSignedInNote(text: string): boolean {
-  return text === SIGNED_IN_NOTE || text === RESUMED_NOTE;
+  return text === SIGNED_IN_NOTE || text === RESUMED_NOTE || OLD_SIGNED_IN_NOTES.includes(text);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAuthFailure, loginArgv } from "./auth";
+import { isAuthFailure, isSignedInNote, loginArgv, RESUMED_NOTE, SIGNED_IN_NOTE } from "./auth";
 
 describe("isAuthFailure", () => {
   it("recognizes a Claude OAuth session that can no longer refresh", () => {
@@ -24,6 +24,16 @@ describe("isAuthFailure", () => {
   it("leaves an ordinary failure alone", () => {
     expect(isAuthFailure("Claude exited with code 1.")).toBe(false);
     expect(isAuthFailure("boom")).toBe(false);
+  });
+});
+
+describe("isSignedInNote", () => {
+  it("retires the sign-in card for both notes, and for what chats already saved say", () => {
+    expect(isSignedInNote(SIGNED_IN_NOTE)).toBe(true);
+    expect(isSignedInNote(RESUMED_NOTE)).toBe(true);
+    expect(isSignedInNote("Signed in. Send a message to continue.")).toBe(true);
+    expect(isSignedInNote("Signed in. Continuing.")).toBe(true);
+    expect(isSignedInNote("Signed in as someone")).toBe(false);
   });
 });
 
