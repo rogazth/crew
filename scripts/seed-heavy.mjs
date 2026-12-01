@@ -15,7 +15,8 @@
 // Re-running wipes the directory. Build the daemon first: cargo build -p crewd.
 // Never touches the user's own data: it only writes under CREW_USER_DATA.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 
 const REPO = new URL("..", import.meta.url).pathname;
@@ -359,7 +360,12 @@ await new Promise((resolve) => daemon.on("exit", resolve));
 
 function flush() {
   const body = sql.splice(0).join("\n");
-  execFileSync("sqlite3", [join(DATA, "crew.sqlite3")], { input: `PRAGMA trusted_schema = ON;\nBEGIN;\n${body}\nCOMMIT;\n`, maxBuffer: 1 << 30 });
+  const db = new DatabaseSync(join(DATA, "crew.sqlite3"));
+  try {
+    db.exec(`PRAGMA trusted_schema = ON;\nBEGIN;\n${body}\nCOMMIT;`);
+  } finally {
+    db.close();
+  }
 }
 let totalBlocks = 0;
 let hugeTool = null;
@@ -406,5 +412,13 @@ const manifest = {
   bySize: Object.fromEntries(plan.map((p) => [p.w.key, sessionRows.filter((s) => s.ws === p.w.key && s.parent === undefined).sort((a, b) => a.blocks - b.blocks).map((s) => ({ id: s.id, blocks: s.blocks, kind: s.kind, provider: s.provider, tree: s.tree }))])),
 };
 writeFileSync(join(DATA, "perf-manifest.json"), JSON.stringify(manifest, null, 2));
-const mb = (execFileSync("du", ["-sk", join(DATA, "crew.sqlite3")]).toString().split("\t")[0] / 1024).toFixed(0);
+// The database as seeded, to put back before each scenario: a run streams turns into it.
+{
+  const db = new DatabaseSync(join(DATA, "crew.sqlite3"));
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  db.close();
+  for (const ext of ["-wal", "-shm"]) rmSync(join(DATA, `crew.sqlite3${ext}`), { force: true });
+  copyFileSync(join(DATA, "crew.sqlite3"), join(DATA, "crew.sqlite3.pristine"));
+}
+const mb = (statSync(join(DATA, "crew.sqlite3")).size / 1048576).toFixed(0);
 console.log(`seed-heavy (${TIER}): ${plan.length} workspaces, ${sessionRows.length} sessions, ${totalBlocks} blocks, db ${mb} MB, in ${DATA}`);

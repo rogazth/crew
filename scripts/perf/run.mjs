@@ -14,10 +14,27 @@
 // the user's data: the app runs on .perf/profile-<tier>, with a HOME of its own and
 // a fake claude, so no provider, account or repository of the user's is reached.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { connectDaemon, launch, loadManifest, quit, ROOT, sleep } from "./lib.mjs";
 import * as S from "./scenarios.mjs";
+
+// ---------- one run at a time, headless on Linux ----------
+// Every run takes a machine-wide lock (CREW_PERF_LOCK, default: .perf/run.lock of the perf-workspace-switch worktree), so parallel fixers never measure at the same time; on Linux with no display it runs under xvfb.
+// The runner re-executes itself once: `CREW_PERF_WRAPPED=1` marks the inner run.
+if (process.env.CREW_PERF_WRAPPED !== "1") {
+  const lock = process.env.CREW_PERF_LOCK || "/home/agent/.crew/worktrees/crew/perf-workspace-switch/.perf/run.lock";
+  mkdirSync(join(lock, ".."), { recursive: true });
+  const inner = [process.execPath, new URL(import.meta.url).pathname, ...process.argv.slice(2)];
+  const headless = process.platform === "linux" && !process.env.DISPLAY ? ["xvfb-run", "-a", "-s", "-screen 0 1920x1080x24"] : [];
+  const wrapped = ["flock", lock, ...headless, ...inner];
+  if (process.platform === "darwin") wrapped.splice(0, 2); // no flock on macOS: runs unlocked
+  console.log(`perf: waiting for ${lock}`);
+  const { spawnSync } = await import("node:child_process");
+  const done = spawnSync(wrapped[0], wrapped.slice(1), { stdio: "inherit", env: { ...process.env, CREW_PERF_WRAPPED: "1" } });
+  process.exit(done.status ?? 1);
+}
+
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -56,7 +73,13 @@ const opts = {
 
 const sh = (cmd, args, env = {}) => execFileSync(cmd, args, { cwd: ROOT, stdio: "inherit", env: { ...process.env, ...env } });
 if (!existsSync(join(ROOT, "node_modules"))) sh("npm", ["ci"]);
+// CREW_PERF_CREWD: a crewd built elsewhere (the worktree that holds the suite), linked in place of building one here.
+if (process.env.CREW_PERF_CREWD && !existsSync(join(ROOT, "target/debug/crewd"))) {
+  mkdirSync(join(ROOT, "target/debug"), { recursive: true });
+  symlinkSync(process.env.CREW_PERF_CREWD, join(ROOT, "target/debug/crewd"));
+}
 if (!existsSync(join(ROOT, "target/debug/crewd"))) sh("cargo", ["build", "-p", "crewd"]);
+if (!existsSync(join(ROOT, "node_modules/electron/dist")) || !existsSync(join(ROOT, "node_modules/electron/path.txt"))) sh(process.execPath, ["node_modules/electron/install.js"]);
 if (!existsSync(join(ROOT, "electron-dist/main.cjs"))) {
   const { compileElectron } = await import("../compile-electron.mjs");
   await compileElectron();
@@ -68,7 +91,6 @@ if (mode === "prod" && (has("rebuild") || !existsSync(join(ROOT, "dist/index.htm
 if (has("reseed") || !existsSync(join(profile, "perf-manifest.json"))) {
   sh(process.execPath, ["scripts/seed-heavy.mjs"], { CREW_SEED_SCALE: tier, CREW_USER_DATA: profile });
 }
-// A pristine copy of the profile's database is not kept: each scenario starts from a fresh seed when `--fresh` says so.
 
 let swapped = false;
 function swapCrewd() {
@@ -105,10 +127,11 @@ function environment() {
     crewd: crewdKind,
     date: new Date().toISOString(),
     node: process.version,
-    machine: out("sysctl", ["-n", "machdep.cpu.brand_string"]),
-    cores: out("sysctl", ["-n", "hw.ncpu"]),
-    memGb: Math.round(Number(out("sysctl", ["-n", "hw.memsize"])) / 2 ** 30),
-    os: out("sw_vers", ["-productVersion"]),
+    platform: process.platform,
+    machine: process.platform === "linux" ? out("sh", ["-c", "grep -m1 'model name' /proc/cpuinfo | cut -d: -f2"]) : out("sysctl", ["-n", "machdep.cpu.brand_string"]),
+    cores: process.platform === "linux" ? out("nproc", []) : out("sysctl", ["-n", "hw.ncpu"]),
+    memGb: process.platform === "linux" ? Math.round(Number(out("sh", ["-c", "awk '/MemTotal/ {print $2}' /proc/meminfo"])) / 2 ** 20) : Math.round(Number(out("sysctl", ["-n", "hw.memsize"])) / 2 ** 30),
+    os: process.platform === "linux" ? out("uname", ["-sr"]) : out("sw_vers", ["-productVersion"]),
     electron: out("node", ["-p", "require('electron/package.json').version"]),
     commit: out("git", ["rev-parse", "--short", "HEAD"]),
     opts,
@@ -164,6 +187,11 @@ try {
     if (!fn) {
       console.error(`perf: no scenario ${name}`);
       continue;
+    }
+    // The database as seeded: an earlier run streamed turns into it.
+    if (existsSync(join(profile, "crew.sqlite3.pristine"))) {
+      for (const ext of ["", "-wal", "-shm"]) rmSync(join(profile, `crew.sqlite3${ext}`), { force: true });
+      copyFileSync(join(profile, "crew.sqlite3.pristine"), join(profile, "crew.sqlite3"));
     }
     // Each scenario starts a fresh app on the profile (the daemon, the window and the stores are cold).
     const t0 = Date.now();

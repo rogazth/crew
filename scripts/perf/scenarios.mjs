@@ -4,7 +4,7 @@
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import {
-  RAIL, composer, connectDaemon, crewdPid, heap, launch, measure, metrics, metricDelta, profiled, psOf, quit, railMark, reload, reset, reactCount, settle, sessionTab, sleep, stats, armVisible, collect,
+  MOD, RAIL, composer, connectDaemon, crewdPid, heap, launch, measure, metrics, metricDelta, profiled, psOf, quit, railMark, reload, reset, reactCount, settle, sessionTab, sleep, stats, armVisible, collect,
 } from "./lib.mjs";
 
 const RAW = (ctx, name) => join(ctx.raw, name);
@@ -197,7 +197,7 @@ async function setTabs(ctx, key, ids) {
 
 /** ⌘⇧]: the next tab, wrapping: the strip may hold more tabs than it draws. */
 async function stepTab(ctx) {
-  await ctx.page.keyboard.press("Meta+Shift+]");
+  await ctx.page.keyboard.press(`${MOD}+Shift+]`);
 }
 
 /** The tab strip's session ids, in order. */
@@ -209,7 +209,7 @@ async function typeText(ctx, text, delay = 60) {
   await ctx.page.keyboard.type(text, { delay });
 }
 async function clearComposer(ctx) {
-  await ctx.page.keyboard.press("Meta+a");
+  await ctx.page.keyboard.press(`${MOD}+a`);
   await ctx.page.keyboard.press("Backspace");
 }
 
@@ -852,7 +852,7 @@ export async function workingScenario(ctx) {
   const hiddenTabs = mine.slice(1, 3).map((id) => ({ id, ws: "crew" }));
   // Make the other tabs drawn so they are mounted behind the visible one.
   for (let i = 0; i < crewTabs.length; i++) {
-    await ctx.page.keyboard.press("Meta+Shift+]");
+    await ctx.page.keyboard.press(`${MOD}+Shift+]`);
     await sleep(500);
   }
   await settle(ctx, { quiet: 800 });
