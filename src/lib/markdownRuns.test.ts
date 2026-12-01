@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupRuns, isHeadingOnly } from "./markdownRuns";
+import { groupRuns, isHeadingOnly, joinBubbles } from "./markdownRuns";
 
 const kinds = (text: string) => groupRuns(text).map((run) => run.kind);
 
@@ -86,5 +86,85 @@ describe("isHeadingOnly", () => {
     expect(isHeadingOnly("# A\n\n## B")).toBe(true);
     expect(isHeadingOnly("## Diff\n\nsee below")).toBe(false);
     expect(isHeadingOnly("#hashtag")).toBe(false);
+  });
+});
+
+describe("groupRuns in a bot's reply", () => {
+  const bot = (text: string, streaming = false) => groupRuns(text, { bot: true, streaming });
+  const texts = (text: string) => bot(text).map((run) => run.text);
+
+  it("cuts at a line of dashes, with or without a blank line before it", () => {
+    expect(texts("One idea.\n---\nAnother.")).toEqual(["One idea.", "Another."]);
+    expect(texts("One idea.\n\n---\n\nAnother.")).toEqual(["One idea.\n", "\nAnother."]);
+    expect(texts("A\n---------\nB\n--- \nC")).toEqual(["A", "B", "C"]);
+  });
+
+  it("leaves a rule as a rule everywhere else", () => {
+    expect(kinds("One idea.\n\n---\n\nAnother.")).toEqual(["prose", "wide", "prose"]);
+    // A session's reply does not cut: dashes under text stay a heading.
+    expect(groupRuns("Title\n---\nbody")).toEqual([{ kind: "prose", text: "Title\n---\nbody" }]);
+  });
+
+  it("cuts only three or more hyphens from column 0, nothing else on the line", () => {
+    expect(bot("a\n--\nb")).toHaveLength(1);
+    expect(bot("a\n- - -\nb")).toHaveLength(1);
+    expect(bot("a\n***\nb")).toHaveLength(1);
+    expect(bot("a\n\n***\n\nb").map((run) => run.kind)).toEqual(["prose", "wide", "prose"]);
+    expect(bot("a\n  ---\nb")).toHaveLength(1);
+    expect(bot("a\n--- b\nc")).toHaveLength(1);
+    expect(bot("a\n> ---\nb").map((run) => run.kind)).toEqual(["prose", "wide", "prose"]);
+  });
+
+  it("leaves no empty bubble for a leading, trailing or repeated separator", () => {
+    expect(texts("---\nA")).toEqual(["A"]);
+    expect(texts("A\n---")).toEqual(["A"]);
+    expect(texts("A\n---\n---\n\n---\nB")).toEqual(["A", "B"]);
+    expect(bot("---")).toEqual([]);
+  });
+
+  it("keeps a list whole and does not cut inside a fence", () => {
+    expect(texts("Try:\n\n- one\n- two\n---\nDone?")).toEqual(["Try:\n\n- one\n- two", "Done?"]);
+    expect(bot("Before\n```md\n---\ninside\n```\nAfter")).toEqual([
+      { kind: "prose", text: "Before" },
+      { kind: "wide", text: "```md\n---\ninside\n```" },
+      { kind: "prose", text: "After" },
+    ]);
+  });
+
+  it("goes with wide blocks: bubble, block, bubble, cut, bubble", () => {
+    const runs = bot("Intro\n```\ncode\n```\nOutro\n---\nQuestion?");
+    expect(runs.map((run) => run.kind)).toEqual(["prose", "wide", "prose", "prose"]);
+    expect(runs.map((run) => run.text)).toEqual(["Intro", "```\ncode\n```", "Outro", "Question?"]);
+  });
+
+  it("holds a last line of marker characters while streaming, so nothing flashes", () => {
+    expect(texts("One.\n--")).toEqual(["One.\n--"]);
+    expect(bot("One.\n--", true)).toEqual([{ kind: "prose", text: "One." }]);
+    expect(bot("One.\n---", true)).toEqual([{ kind: "prose", text: "One." }]);
+    expect(bot("One.\n-", true)).toEqual([{ kind: "prose", text: "One." }]);
+    // The separator is complete with its newline; the next bubble is born with its first character.
+    expect(bot("One.\n---\n", true)).toEqual([{ kind: "prose", text: "One." }]);
+    expect(bot("One.\n---\nT", true)).toEqual([
+      { kind: "prose", text: "One." },
+      { kind: "prose", text: "T" },
+    ]);
+    // A line with words is never held, and neither is code that happens to be dashes.
+    expect(bot("One.\n- item", true)).toEqual([{ kind: "prose", text: "One.\n- item" }]);
+    expect(bot("```\n---", true)).toEqual([{ kind: "wide", text: "```\n---" }]);
+  });
+
+  it("does not hold anything outside a bot's chat", () => {
+    expect(groupRuns("One.\n--", { streaming: true })).toEqual([{ kind: "prose", text: "One.\n--" }]);
+  });
+});
+
+describe("joinBubbles", () => {
+  it("joins the bubbles with a blank line, with no separator left", () => {
+    expect(joinBubbles("One.\n---\nTwo:\n\n- a\n- b\n---\nThree?")).toBe("One.\n\nTwo:\n\n- a\n- b\n\nThree?");
+  });
+
+  it("drops empty bubbles and leaves fences whole", () => {
+    expect(joinBubbles("---\nOne\n---\n---\n```\n---\n```\n---")).toBe("One\n\n```\n---\n```");
+    expect(joinBubbles("No separator here.")).toBe("No separator here.");
   });
 });

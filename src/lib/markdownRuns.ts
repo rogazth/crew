@@ -6,6 +6,17 @@ const RULE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const IMAGE_ONLY = /^ {0,3}!\[[^\]]*\]\([^)]*\)\s*$/;
 const TABLE_DIVIDER = /^ {0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const HEADING = /^ {0,3}#{1,6}(?:\s|$)/;
+/** A bot's "new bubble": three or more hyphens from column 0 and nothing after them but spaces. */
+const CUT = /^-{3,}[ \t]*$/;
+/** A last line that is still only marker characters: it may turn into `---`, a `- item` or `***`. */
+const PARTIAL_MARK = /^ {0,3}[-*_ \t]+$/;
+
+export type RunOptions = {
+  /** A bot's chat: a `---` line cuts the text into bubbles instead of drawing a rule. */
+  bot?: boolean;
+  /** The text is still arriving: its last line is held while it could still become a separator. */
+  streaming?: boolean;
+};
 
 function closesFence(line: string, marker: string): boolean {
   const match = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
@@ -19,8 +30,9 @@ function closesFence(line: string, marker: string): boolean {
  * the parser's blocks so a fence inside a list still breaks out. Fences
  * indented four or more spaces stay in the prose, as do lazy quote lines.
  */
-export function groupRuns(text: string): Run[] {
-  const lines = text.split("\n");
+export function groupRuns(text: string, options: RunOptions = {}): Run[] {
+  const { bot = false, streaming = false } = options;
+  const lines = bot && streaming ? withoutPartialMark(text.split("\n")) : text.split("\n");
   const runs: Run[] = [];
   let prose: string[] = [];
   const push = (chunk: string[]) => {
@@ -68,6 +80,13 @@ export function groupRuns(text: string): Run[] {
       i = j;
       continue;
     }
+    // In a bot's chat the separator cuts with or without a blank line before it: under a text line it would
+    // otherwise be a setext heading. Leading, trailing and repeated ones leave no empty run.
+    if (bot && CUT.test(line)) {
+      flush();
+      i++;
+      continue;
+    }
     // A run of dashes under a text line is a setext heading, not a rule.
     const afterBlank = i === 0 || lines[i - 1]!.trim() === "";
     if (afterBlank && IMAGE_ONLY.test(line)) {
@@ -98,4 +117,43 @@ export function groupRuns(text: string): Run[] {
 /** A run that is only headings labels the wide block after it; it gets no bubble. */
 export function isHeadingOnly(text: string): boolean {
   return text.split("\n").every((line) => line.trim() === "" || HEADING.test(line));
+}
+
+/**
+ * While a bot's reply streams, its last line is held back if it is only marker characters:
+ * `--` is not drawn and `---` waits for its newline, so a bubble never shows them or flashes
+ * as a title. Inside an open fence the line is code and stays.
+ */
+function withoutPartialMark(lines: string[]): string[] {
+  const last = lines[lines.length - 1];
+  if (last === undefined || !PARTIAL_MARK.test(last)) return lines;
+  let fence: string | null = null;
+  for (const line of lines.slice(0, -1)) {
+    if (fence === null) fence = FENCE.exec(line)?.[1] ?? null;
+    else if (closesFence(line, fence)) fence = null;
+  }
+  return fence === null ? lines.slice(0, -1) : lines;
+}
+
+/**
+ * A bot's reply as one text for places with no bubbles (a notification, the copy button): its
+ * bubbles joined by a blank line, the separator gone. Fences are left whole.
+ */
+export function joinBubbles(text: string): string {
+  const parts: string[][] = [[]];
+  let fence: string | null = null;
+  for (const line of text.split("\n")) {
+    if (fence === null) {
+      fence = FENCE.exec(line)?.[1] ?? null;
+      if (fence === null && CUT.test(line)) {
+        parts.push([]);
+        continue;
+      }
+    } else if (closesFence(line, fence)) fence = null;
+    parts[parts.length - 1]!.push(line);
+  }
+  return parts
+    .map((part) => part.join("\n").trim())
+    .filter((part) => part !== "")
+    .join("\n\n");
 }

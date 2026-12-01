@@ -869,8 +869,8 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   box-shadow: var(--shadow-float);
 }
 
-/* The agent's turn: prose in a grey bubble on the left, at the user's width
-   mirrored; code, quotes, tables and images break out to the column. */
+/* The agent's turn: prose flush on the canvas, and code, quotes, tables and images
+   at the column's width. A bot's is bubbles instead (`.is-bot`, below). */
 .crew-md {
   display: flex;
   flex-direction: column;
@@ -881,7 +881,7 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   letter-spacing: -0.1px;
 }
 /* The agent's prose sits flush on the canvas, as ChatGPT and Grok set it: the
-   reading column is the container, not a bubble. */
+   reading column is the container, not a bubble. Only a bot's reply is bubbles. */
 .crew-md-prose {
   max-width: 100%;
   padding: 0;
@@ -1349,14 +1349,46 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   padding: 2px 0 4px 27px;
 }
 
-/* A message from a bot: a letter in the timeline, framed rather than
-   filled, so the right-hand side stays the things you typed. */
-.crew-bubble.is-from-bot {
-  max-width: 100%;
-  border-radius: 14px;
+/* A bot's reply: each prose run is a bubble on the left, the thread's look
+   (`.crew-thread-bubble`) at the chat's own size, so the bot reads like a DM
+   and the user's bubbles stay on the right. A line of `---` in the reply cuts
+   one bubble from the next (lib/markdownRuns). Code, quotes, tables and images
+   stay outside, at the column's width. Sessions and subagents are not bots:
+   their prose keeps the column. */
+.crew-md.is-bot {
+  gap: 8px;
+}
+.crew-md.is-bot .crew-md-prose {
+  width: fit-content;
+  /* A DM's gutter on a wide column; the whole width on a narrow one. */
+  max-width: max(88%, min(100%, 420px));
+  padding: 10px 16px;
+  border-radius: 20px;
+  background: var(--color-fill);
+  font-size: var(--chat-text);
+  line-height: calc(var(--chat-text) * 1.57);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.crew-md.is-bot .crew-md-label {
+  padding-top: 0;
+}
+/* What a bot says between two calls is a note on its work, not a message: when its
+   next call arrives the bubble fades to plain muted text. The text keeps its place
+   (the top padding stays) and the note sits against its call. */
+[data-narration] .crew-md.is-bot .crew-md-prose {
+  padding-bottom: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+}
+/* The link's blue on the grey fill is 4.2:1; a touch of the text colour clears 4.5. */
+.crew-md.is-bot .crew-md-prose [data-streamdown="link"] {
+  color: color-mix(in oklch, var(--color-link) 85%, var(--color-text));
+}
+.crew-md.is-bot .crew-md-prose :is(.crew-inline-code, .crew-file-ref) {
+  background: color-mix(in srgb, var(--color-canvas) 70%, transparent);
+}
+.crew-md.is-bot .crew-md-prose .crew-file-ref:hover {
   background: var(--color-canvas);
-  box-shadow: inset 0 0 0 1px var(--color-border);
-  color: var(--color-text);
 }
 
 /* A letter in a pair's thread: grey, built for a long report, its markdown

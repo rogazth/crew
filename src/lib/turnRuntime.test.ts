@@ -209,6 +209,15 @@ describe("news of a session asking", () => {
     expect(frames.length).toBeGreaterThan(0);
   });
 
+  // A bot may open with a separator or split its reply: the banner reads the words, never the `---`.
+  it("never shows a bot's separator in the banner", async () => {
+    await transcript.load(bot.id);
+    emit("transcript-apply", { sessionId: bot.id, seq: 1, event: { type: "message.delta", text: "---\nFirst bubble.\n---\nSecond bubble." } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 2, event: { type: "message.completed" } });
+    status("done");
+    await vi.waitFor(() => expect(bodies()).toEqual(["First bubble."]), { timeout: 3000 });
+  });
+
   it("falls back to the vague line when nothing explains it", async () => {
     status("needs-input");
     await vi.waitFor(() => expect(bodies()).toEqual(["Needs your input"]), { timeout: 3000 });

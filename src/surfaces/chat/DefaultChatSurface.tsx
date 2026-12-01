@@ -66,8 +66,8 @@ export function DefaultChatSurface({
     field.current?.focus();
   };
   const chatSession = useMemo(
-    () => ({ id: session.id, provider: session.provider }),
-    [session.id, session.provider],
+    () => ({ id: session.id, provider: session.provider, ...(session.kind === "bot" ? { bot: true } : {}) }),
+    [session.id, session.provider, session.kind],
   );
   return (
     <ChatSessionContext value={chatSession}>

@@ -16,7 +16,7 @@ import { waitedReport } from "../../lib/orchestration";
 import { SettledCard } from "./SettledCard";
 import { StartBlock, LaterLine, Letter, RefusedLetter } from "./Orchestration";
 import { eventsOf, hiddenEv, isLetterEv, settledBy, type Ev } from "../../lib/orchestrationEvents";
-import { useLetterScope, useOrchCtx } from "./context";
+import { useChatSession, useLetterScope, useOrchCtx } from "./context";
 
 type Props = {
   rows: Row[];
@@ -39,6 +39,8 @@ function signedAfter(rows: Row[], index: number): boolean {
 /** The transcript's rows, in order. A fold holds rows of its own and draws them the same way. */
 export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFold = false }: Props) {
   const { inThread } = useLetterScope();
+  // A bot's replies are bubbles; a thread's and an agent's own chat keep their column.
+  const bot = useChatSession()?.bot === true && !inThread;
   const ctx = useOrchCtx();
   const proto = !inThread && !inFold;
   const settled = proto ? settledBy(rows) : new Map();
@@ -205,6 +207,7 @@ export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFol
             data-message={block.role}
             className={`${className}${block.id === focusId ? " crew-found" : ""}`}
           >
+            {...(bot && !row.answer && block.role === "assistant" && (inFold || rows[index + 1]?.kind === "activity") ? { "data-narration": "" } : {})}
             {row.answer ? (
               <AgentAnswer block={block} report={row.answer === "report"} />
             ) : block.role === "user" ? (
@@ -212,7 +215,7 @@ export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFol
             ) : block.role === "system" ? (
               <SystemLine block={block} signedIn={signedAfter(rows, index)} />
             ) : (
-              <AssistantMessage block={block} />
+              <AssistantMessage block={block} bot={bot} />
             )}
           </div>
         );
