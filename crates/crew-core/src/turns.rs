@@ -1494,7 +1494,7 @@ impl TurnHost {
                         if as_typed(letter) {
                             letter.text.clone()
                         } else {
-                            mailbox::render(letter, session.parent_id.as_deref())
+                            mailbox::render(letter, session.parent_id.as_deref(), self.context_used_by(&letter.from))
                         }
                     })
                     .collect::<Vec<_>>()
@@ -1887,6 +1887,16 @@ impl TurnHost {
 
     fn commands_catalog(&self, provider: &str, cwd: &str) -> crew_protocol::CommandCatalog {
         self.commands.catalog(provider, cwd, crate::commands::crew_actions(offers_fast(provider)), crate::store::now_millis())
+    }
+
+    /// The context a session holds (`used`), if it has been read: what the
+    /// result of a child says of it. A sender that is not a session, or has no
+    /// reading yet, has none; never 0.
+    pub fn context_used_by(&self, from: &crew_protocol::BotRef) -> Option<u64> {
+        if from.id.is_empty() {
+            return None;
+        }
+        self.context(&from.id).map(|reading| reading.used)
     }
 
     /// The session's newest context reading, if one came, in this run or a
@@ -3710,7 +3720,7 @@ impl TurnHost {
     ) -> String {
         use crew_protocol::LetterKind;
         match kind {
-            Some(LetterKind::Report) => mailbox::report_envelope(from, text),
+            Some(LetterKind::Report) => mailbox::report_envelope(from, text, self.context_used_by(from)),
             Some(LetterKind::Question) => mailbox::question_envelope(from, text),
             Some(LetterKind::Approval) => mailbox::approval_envelope(from, text),
             _ => self.steer_text(session_id, from, text),

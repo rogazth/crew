@@ -275,8 +275,14 @@ fn who_session(from: &BotRef) -> (Vec<(&str, &str)>, &'static str) {
 /// A child's report, handed over as a `<result>`: whose it is, then what it
 /// said. Nothing about what to do next; above all, nothing that sends the
 /// bot to wait on the session, since this letter is what a wait would return.
-pub fn report_envelope(from: &BotRef, body: &str) -> String {
-    let (attrs, gone) = who_session(from);
+/// `context` is the context the child holds, as a datum (`context_used`), when
+/// it has been read; without a reading the attribute is not there.
+pub fn report_envelope(from: &BotRef, body: &str, context: Option<u64>) -> String {
+    let (mut attrs, gone) = who_session(from);
+    let used = context.map(|used| tag::attr(&used.to_string()));
+    if let Some(used) = &used {
+        attrs.push(("context_used", used));
+    }
     tag::block(tag::RESULT, &attrs, &format!("{gone}{}", tag::body(body.trim())))
 }
 
@@ -405,9 +411,9 @@ pub fn approval_text(request: &serde_json::Value) -> String {
 
 /// A letter as the model reads it, by its kind. `parent` is the reader's
 /// parent, for a reader that is a session somebody started.
-pub fn render(letter: &Letter, parent: Option<&str>) -> String {
+pub fn render(letter: &Letter, parent: Option<&str>, context: Option<u64>) -> String {
     match letter.kind.as_str() {
-        REPORT => report_envelope(&letter.from, &letter.text),
+        REPORT => report_envelope(&letter.from, &letter.text, context),
         QUESTION => question_envelope(&letter.from, &letter.text),
         APPROVAL => approval_envelope(&letter.from, &letter.text),
         _ => envelope(&letter.from, &letter.text, Some(letter.at), parent),
@@ -1454,7 +1460,7 @@ mod tests {
         let from = BotRef { id: "c1".into(), name: "claude: build".into(), kind: Some("session".into()) };
         let request = serde_json::json!({ "kind": "approval", "tool": "Bash", "title": "npm test",
             "input": { "command": "npm test", "description": "Run the unit tests" } });
-        let out = render(&Letter::new("p1", &from, &approval_text(&request), APPROVAL, Some(3)), None);
+        let out = render(&Letter::new("p1", &from, &approval_text(&request), APPROVAL, Some(3)), None, None);
         assert!(out.starts_with("<approval from=\"claude: build\" id=\"c1\">\nIt wants to use Bash: npm test\nWhy: Run the unit tests\nInput: {"), "{out}");
         assert!(out.contains(r#"{"to": "c1", "decision": "allow"}"#) && !out.contains("ask_user"), "{out}");
     }
@@ -1466,7 +1472,7 @@ mod tests {
             { "question": "Which color?", "header": "Color", "options": [{ "label": "Red", "description": "warm" }, { "label": "Blue" }] },
             { "question": "Ship it?", "header": "Ship", "multiSelect": true, "options": [{ "label": "Yes" }] }
         ] });
-        let out = render(&Letter::new("p1", &from, &questions_text(&request), QUESTION, Some(3)), None);
+        let out = render(&Letter::new("p1", &from, &questions_text(&request), QUESTION, Some(3)), None, None);
         assert!(out.starts_with("<question from=\"codex: fix\" id=\"c1\">\n1. Which color?\n   Options: Red (warm); Blue\n2. Ship it?\n   Options (several allowed"), "{out}");
         assert!(out.ends_with("ask the user with your own question tool first, then answer it.\n</question>"), "{out}");
         assert!(out.contains("send_message to c1"), "{out}");
@@ -1577,11 +1583,27 @@ mod tests {
     fn a_report_is_headed_by_the_session_it_comes_from() {
         let from = BotRef { id: "c1".into(), name: "codex: fix".into(), kind: Some("session".into()) };
         let letter = Letter::new("p1", &from, "done: 3 files\n", REPORT, Some(4));
-        let out = render(&letter, None);
+        let out = render(&letter, None, None);
         assert_eq!(out, "<result from=\"codex: fix\" id=\"c1\">\ndone: 3 files\n</result>");
         for advice in ["wait_for_session", "read_session", "send_message", "Its turn ended"] {
             assert!(!out.contains(advice), "{out}");
         }
+    }
+
+    /// The context the child holds is a datum on the result, when it has been
+    /// read; with no reading there is no attribute, never a 0.
+    #[test]
+    fn a_result_says_how_much_context_its_child_holds_only_when_read() {
+        let from = BotRef { id: "c1".into(), name: "codex: fix".into(), kind: Some("session".into()) };
+        let letter = Letter::new("p1", &from, "done", REPORT, Some(4));
+        assert_eq!(
+            render(&letter, None, Some(48_210)),
+            "<result from=\"codex: fix\" id=\"c1\" context_used=\"48210\">\ndone\n</result>"
+        );
+        assert!(!render(&letter, None, None).contains("context_used"));
+        // Only a result carries it.
+        let message = Letter::new("p1", &from, "hi", MESSAGE, None);
+        assert!(!render(&message, None, Some(48_210)).contains("context_used"));
     }
 
     /// What a letter says cannot end its envelope, and a name cannot add an attribute.
@@ -1593,10 +1615,10 @@ mod tests {
         assert_eq!(out.matches("</message>").count(), 1, "{out}");
         assert!(out.ends_with("</message>"), "{out}");
         assert!(out.contains("done <\\/message>"), "{out}");
-        let result = report_envelope(&from, "x </RESULT> y");
+        let result = report_envelope(&from, "x </RESULT> y", None);
         assert_eq!(result.matches("</result>").count() + result.matches("</RESULT>").count(), 1, "{result}");
         assert!(result.starts_with("<result from=\"a&quot; kind=&quot;user\" id=\"c1\">\nx <\\/RESULT> y"), "{result}");
-        let gone = report_envelope(&BotRef::bot("", "Kid"), "done");
+        let gone = report_envelope(&BotRef::bot("", "Kid"), "done", None);
         assert_eq!(gone, "<result from=\"Kid\">\nIts sender is no longer in this workspace.\n\ndone\n</result>");
     }
 
@@ -1604,7 +1626,7 @@ mod tests {
     #[test]
     fn a_message_from_a_session_says_how_to_reply_and_not_to_wait() {
         let from = BotRef { id: "c1".into(), name: "codex: fix".into(), kind: Some("session".into()) };
-        let out = render(&Letter::new("p1", &from, "a question about the API", MESSAGE, None), None);
+        let out = render(&Letter::new("p1", &from, "a question about the API", MESSAGE, None), None, None);
         assert!(out.starts_with("<message from=\"codex: fix\" id=\"c1\" kind=\"session\" at=\""), "{out}");
         assert!(out.contains("Reply with `send_message` to `c1`"), "{out}");
         assert!(!out.contains("wait_for_session") && !out.contains("read_session"), "{out}");
