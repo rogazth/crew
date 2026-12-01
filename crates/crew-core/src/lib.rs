@@ -23,6 +23,7 @@ pub mod confirmations;
 pub mod connectors;
 pub mod cookie_import;
 pub mod cron;
+pub mod dreaming;
 pub mod duration;
 #[cfg(test)]
 pub(crate) mod fakes;

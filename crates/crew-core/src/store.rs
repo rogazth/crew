@@ -678,6 +678,13 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (59, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 60 {
+        let tx = conn.unchecked_transaction()?;
+        // The overnight tidy-up of each bot's memory, and its runs.
+        crate::dreaming::migrate_v60(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (60, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
