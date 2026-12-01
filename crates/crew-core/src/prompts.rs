@@ -404,12 +404,12 @@ pub fn workspace(workspace: Option<&Workspace>) -> String {
 pub fn description_update(name: Option<&str>, description: Option<&str>) -> Option<String> {
     let mut lines = Vec::new();
     if let Some(name) = name {
-        lines.push(format!("The user renamed you to {}.", tag::body(name.trim())));
+        lines.push(format!("You are now called {}.", tag::body(name.trim())));
     }
     match description.map(str::trim) {
-        Some("") => lines.push("The user cleared your description.".to_string()),
+        Some("") => lines.push("Your description was cleared.".to_string()),
         Some(text) => {
-            lines.push(format!("The user changed your description. It replaces your `<description>`:\n{}", tag::body(text)))
+            lines.push(format!("Your description changed. It replaces your `<description>`:\n{}", tag::body(text)))
         }
         None => {}
     }
@@ -422,10 +422,10 @@ pub fn workspace_update(workspace: Option<&Workspace>) -> String {
     let said = workspace.and_then(|workspace| workspace_text(workspace).map(|text| (workspace, text)));
     let body = match said {
         Some((workspace, text)) => format!(
-            "The user changed the workspace \"{}\". This replaces the `<workspace>` in your instructions:\n{text}",
+            "The workspace \"{}\" changed. This replaces the `<workspace>` in your instructions:\n{text}",
             tag::body(workspace.name.trim())
         ),
-        None => "The user cleared what the workspace said; nothing replaces it.".to_string(),
+        None => "What the workspace said was cleared; nothing replaces it.".to_string(),
     };
     tag::block(tag::WORKSPACE_UPDATE, &[], &body)
 }
@@ -1324,15 +1324,15 @@ mod tests {
     fn each_note_has_its_form() {
         assert_eq!(
             description_update(None, Some("You keep the roadmap.")).unwrap(),
-            "<description_update>\nThe user changed your description. It replaces your `<description>`:\nYou keep the roadmap.\n</description_update>"
+            "<description_update>\nYour description changed. It replaces your `<description>`:\nYou keep the roadmap.\n</description_update>"
         );
         assert_eq!(
             description_update(Some("Chief"), None).unwrap(),
-            "<description_update>\nThe user renamed you to Chief.\n</description_update>"
+            "<description_update>\nYou are now called Chief.\n</description_update>"
         );
         assert_eq!(
             description_update(Some("Chief"), Some("  ")).unwrap(),
-            "<description_update>\nThe user renamed you to Chief.\nThe user cleared your description.\n</description_update>"
+            "<description_update>\nYou are now called Chief.\nYour description was cleared.\n</description_update>"
         );
         assert_eq!(description_update(None, None), None);
         let section = Workspace {
@@ -1343,10 +1343,10 @@ mod tests {
         };
         assert_eq!(
             workspace_update(Some(&section)),
-            "<workspace_update>\nThe user changed the workspace \"App\". This replaces the `<workspace>` in your instructions:\n\
+            "<workspace_update>\nThe workspace \"App\" changed. This replaces the `<workspace>` in your instructions:\n\
              A small web app for the shop.\n\nRules for everyone who works here:\n[w1] Reply in plain language.\n[w2] Never push.\n</workspace_update>"
         );
-        let said = "<workspace_update>\nThe user cleared what the workspace said; nothing replaces it.\n</workspace_update>";
+        let said = "<workspace_update>\nWhat the workspace said was cleared; nothing replaces it.\n</workspace_update>";
         assert_eq!(workspace_update(None), said);
         assert_eq!(workspace_update(Some(&Workspace { name: "App".into(), ..Workspace::default() })), said);
         assert_eq!(

@@ -842,6 +842,9 @@ pub struct TurnHost {
     /// handed, sealed as told once the provider read them (or the turn ended
     /// without failing), so a turn that fails first does not use them up.
     confirming: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    /// What a turn's notes of changed instructions will make the session know, written when
+    /// the provider reads the turn (`confirm_carried`) and dropped if it never does.
+    noting: Arc<Mutex<HashMap<String, (crate::prompts::Parts, crate::prompt_state::Changes)>>>,
     /// Sessions with a timer running to hand over a batch of letters.
     batching: Arc<Mutex<HashSet<String>>>,
     /// Sessions whose last turn failed before reading its letters: they wait
@@ -944,6 +947,7 @@ impl TurnHost {
             user_started: Arc::new(Mutex::new(HashSet::new())),
             carrying: Arc::new(Mutex::new(HashMap::new())),
             confirming: Arc::new(Mutex::new(HashMap::new())),
+            noting: Arc::new(Mutex::new(HashMap::new())),
             batching: Arc::new(Mutex::new(HashSet::new())),
             held: Arc::new(Mutex::new(HashSet::new())),
             batch_window: Arc::new(Mutex::new((BATCH_WAIT, BATCH_MAX))),
@@ -1190,12 +1194,12 @@ impl TurnHost {
     /// agent asked for came to, told once (`confirmations`; sealed when the provider reads
     /// the turn, see [`TurnHost::confirm_carried`]), and what the user
     /// changed since its instructions were written (`instruction_notes`).
-    pub(crate) fn prompt_turn(&self, session: &crate::session::Session, cwd: &str, carries: bool, is_command: bool) -> Opening {
+    pub(crate) fn prompt_turn(&self, session: &crate::session::Session, cwd: &str, carries: bool, command: Option<&str>) -> Opening {
         // Facts, not state, so they go even when the episode was cut or the turn is a command.
         let outcomes = crate::confirmations::untold(&self.store, &session.id);
         let rendered = (!outcomes.is_empty()).then(|| crate::confirmations::render(&outcomes));
         let outcome_ids = outcomes.iter().map(|outcome| outcome.id.clone()).collect();
-        Opening { outcomes: rendered, outcome_ids, notes: self.instruction_notes(session, cwd, carries, is_command) }
+        Opening { outcomes: rendered, outcome_ids, notes: self.instruction_notes(session, cwd, carries, command) }
     }
 
     /// The notes of what the user changed since a session's
@@ -1209,16 +1213,26 @@ impl TurnHost {
         session: &crate::session::Session,
         cwd: &str,
         carries: bool,
-        is_command: bool,
+        command: Option<&str>,
     ) -> String {
         let harness = Harness::for_provider(&session.provider);
         let mcp = self.mcp().is_some();
-        if !carries {
+        // Whatever an earlier turn left to be sealed is not this turn's.
+        self.noting.lock().unwrap_or_else(|e| e.into_inner()).remove(&session.id);
+        // A conversation that was never bound has not read the text it was written for:
+        // there is nothing to carry notes on, and a row for it is written again.
+        let unbound = session.provider_session_id.as_deref().map_or(true, str::is_empty);
+        if !carries || unbound {
             crate::prompt_state::clear(&self.store, &session.id);
         }
         // Creates the row (no notes) when there is none or it is for another conversation.
         let frozen = self.frozen_prompt(session, harness, mcp, cwd);
-        if !carries || is_command {
+        if command == Some("clear") && session.provider == "claude" {
+            // The CLI starts a conversation that has none of the notes, and says its id only
+            // with the next turn's init, after that turn's notes were built.
+            crate::prompt_state::resend(&self.store, &session.id);
+        }
+        if !carries || unbound || command.is_some() {
             return String::new();
         }
         let now = self.prompt_parts(session);
@@ -1241,7 +1255,8 @@ impl TurnHost {
             let named = |ids: &[i64]| rules.iter().filter(|rule| ids.contains(&rule.id)).cloned().collect::<Vec<_>>();
             notes.extend(crate::prompts::memory_update(&named(&changes.added), &named(&changes.edited), &changes.removed));
         }
-        crate::prompt_state::set_seen(&self.store, &session.id, &now);
+        // Known once the provider has read the turn; see `confirm_carried`.
+        self.noting.lock().unwrap_or_else(|e| e.into_inner()).insert(session.id.clone(), (now, changes));
         notes.join("\n\n")
     }
 
@@ -1760,7 +1775,7 @@ impl TurnHost {
         // How the turn opens: what the changes it asked for came to, and what the user changed
         // since its instructions were written. A message that joins a turn already running (a
         // steer) carries none: the next turn does.
-        let mut opening = self.prompt_turn(&session, &params.cwd, carries, params.command.is_some());
+        let mut opening = self.prompt_turn(&session, &params.cwd, carries, params.command.as_deref());
         // Only that turn is told, and not as something the bot has seen (`seen` is untouched), so
         // the next one does not bring it again.
         if new_bot && self.user_wrote_this_turn(&params.session_id) {
@@ -2961,12 +2976,7 @@ impl TurnHost {
             }
             self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.clone());
         }
-        // Outcomes the provider never read stay untold when the turn failed: the next one brings them.
-        if matches!(outcome, TurnOutcome::Failed(_)) {
-            self.confirming.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
-        } else {
-            self.seal_outcomes(&session_id);
-        }
+        self.settle_handoffs(&session_id, &outcome);
         let delivered: Vec<String> = carried.into_iter().filter(|id| !released.contains(id)).collect();
         let _ = mailbox::delivered(&self.store, &delivered);
         // The turn is over: the next one may start, and the drain below is
@@ -3150,6 +3160,32 @@ impl TurnHost {
             let _ = mailbox::delivered(&self.store, &read);
         }
         self.seal_outcomes(session_id);
+        self.seal_notes(session_id);
+    }
+
+    /// What a turn's end does with what it opened with and the provider never confirmed it read.
+    /// The outcomes of changes the agent asked for stay untold when the turn failed: the next
+    /// turn brings them. The notes of changed instructions are told only when it completed: a
+    /// turn that failed or was stopped (a relaunch cancelled) may never have handed them over.
+    fn settle_handoffs(&self, session_id: &str, outcome: &TurnOutcome) {
+        if matches!(outcome, TurnOutcome::Failed(_)) {
+            self.confirming.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
+        } else {
+            self.seal_outcomes(session_id);
+        }
+        if matches!(outcome, TurnOutcome::Completed) {
+            self.seal_notes(session_id);
+        } else {
+            self.noting.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
+        }
+    }
+
+    /// The session has the notes its turn opened with: it knows what they say now.
+    fn seal_notes(&self, session_id: &str) {
+        let heard = self.noting.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
+        if let Some((now, changes)) = heard {
+            crate::prompt_state::mark_seen(&self.store, session_id, &now, &changes);
+        }
     }
 
     /// The agent has the outcomes its turn opened with: they are told.
@@ -5913,7 +5949,7 @@ mod mailbox_tests {
         assert_eq!(crate::confirmations::untold(store, &probe.id).len(), 1, "the failed turn did not use it up");
 
         // The turn after it brings them, and a turn that read them seals them.
-        let opening = world.host.prompt_turn(&row, &world.dir.to_string_lossy(), false, false);
+        let opening = world.host.prompt_turn(&row, &world.dir.to_string_lossy(), false, None);
         assert_eq!(opening.outcome_ids, [id.clone()]);
         assert!(opening.outcomes.is_some_and(|told| told.contains("outcome=\"applied\"")));
         world.host.confirming.lock().unwrap().insert(probe.id.clone(), vec![id]);
@@ -6525,7 +6561,7 @@ mod mailbox_tests {
         .expect("session");
         let cwd = world.dir.to_string_lossy().into_owned();
         // A first turn: nothing to carry on, so a fresh prompt and no notes.
-        assert_eq!(world.host.instruction_notes(&row, &cwd, kind != "bot", false), "");
+        assert_eq!(world.host.instruction_notes(&row, &cwd, kind != "bot", None), "");
         world
             .host
             .transcripts()
@@ -6535,7 +6571,10 @@ mod mailbox_tests {
 
     fn notes(world: &World, session: &crate::session::Session) -> String {
         let session = crate::session::get(world.host.test_store(), session.id.clone()).unwrap().unwrap();
-        world.host.instruction_notes(&session, &world.dir.to_string_lossy(), carries_conversation(&session), false)
+        let told = world.host.instruction_notes(&session, &world.dir.to_string_lossy(), carries_conversation(&session), None);
+        // The provider read the turn.
+        world.host.confirm_carried(&session.id);
+        told
     }
 
     fn add_rule(world: &World, bot: &crate::session::Session, body: &str) {
@@ -6610,7 +6649,7 @@ mod mailbox_tests {
         let told = notes(&world, &sessions[2]);
         assert_eq!(
             told,
-            "<workspace_update>\nThe user cleared what the workspace said; nothing replaces it.\n</workspace_update>"
+            "<workspace_update>\nWhat the workspace said was cleared; nothing replaces it.\n</workspace_update>"
         );
     }
 
@@ -6656,12 +6695,12 @@ mod mailbox_tests {
         edit("Coder", "You keep the release notes.");
         assert_eq!(
             notes(&world, &bot),
-            "<description_update>\nThe user changed your description. It replaces your `<description>`:\nYou keep the release notes.\n</description_update>"
+            "<description_update>\nYour description changed. It replaces your `<description>`:\nYou keep the release notes.\n</description_update>"
         );
         edit("Chief", "You keep the release notes.");
-        assert_eq!(notes(&world, &bot), "<description_update>\nThe user renamed you to Chief.\n</description_update>");
+        assert_eq!(notes(&world, &bot), "<description_update>\nYou are now called Chief.\n</description_update>");
         edit("Chief", "");
-        assert_eq!(notes(&world, &bot), "<description_update>\nThe user cleared your description.\n</description_update>");
+        assert_eq!(notes(&world, &bot), "<description_update>\nYour description was cleared.\n</description_update>");
     }
 
     /// A message that is a command carries nothing else: its notes wait.
@@ -6672,7 +6711,7 @@ mod mailbox_tests {
         let mine = begun(&world, &ws, "terminal", "Mine");
         crate::workspace::set_description(world.host.test_store(), &ws, "The client's shop.").unwrap();
         let cwd = world.dir.to_string_lossy().into_owned();
-        assert_eq!(world.host.instruction_notes(&mine, &cwd, true, true), "");
+        assert_eq!(world.host.instruction_notes(&mine, &cwd, true, Some("compact")), "");
         assert!(notes(&world, &mine).contains("The client's shop."));
     }
 
@@ -6686,7 +6725,7 @@ mod mailbox_tests {
         add_rule(&world, &bot, "Never push.");
         let cwd = world.dir.to_string_lossy().into_owned();
         let session = crate::session::get(world.host.test_store(), bot.id.clone()).unwrap().unwrap();
-        assert_eq!(world.host.instruction_notes(&session, &cwd, false, false), "");
+        assert_eq!(world.host.instruction_notes(&session, &cwd, false, None), "");
         let told = world.host.system_prompt(&session, Harness::Mcp, false, &cwd).expect("a prompt");
         assert!(told.contains("m1 (user) Never push."), "{told}");
         assert_eq!(notes(&world, &bot), "", "it was written with the rule in it");
@@ -6750,7 +6789,7 @@ mod mailbox_tests {
         let moved = crate::session::get(store, mine.id.clone()).unwrap().unwrap();
         assert_eq!(moved.provider_session_id, None);
         // The turn that follows: nothing to carry on, a fresh prompt, no note.
-        assert_eq!(world.host.instruction_notes(&moved, &cwd, true, false), "");
+        assert_eq!(world.host.instruction_notes(&moved, &cwd, true, None), "");
         let told = world.host.system_prompt(&moved, Harness::Opencode, false, &cwd).expect("a prompt");
         assert!(told.contains("The client's shop."), "{told}");
     }
@@ -6785,6 +6824,88 @@ mod mailbox_tests {
             (before, Some("after-clear")),
             "the text stays, the conversation moves"
         );
+    }
+
+    /// The notes a session was handed are what it knows only once the provider read them: a
+    /// turn that failed or was stopped first brings them again with the next.
+    #[test]
+    fn notes_a_turn_never_handed_over_come_again_with_the_next() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let bot = begun(&world, &ws, "bot", "Coder");
+        let session = || crate::session::get(store, bot.id.clone()).unwrap().unwrap();
+        let cwd = world.dir.to_string_lossy().into_owned();
+        let ask = || world.host.instruction_notes(&session(), &cwd, true, None);
+        add_rule(&world, &bot, "Never push.");
+
+        let told = ask();
+        assert!(told.contains("Added m1 (user) Never push."), "{told}");
+        world.host.settle_handoffs(&bot.id, &TurnOutcome::Failed("no login".into()));
+        assert_eq!(ask(), told, "a failed turn handed over nothing");
+        world.host.settle_handoffs(&bot.id, &TurnOutcome::Stopped);
+        assert_eq!(ask(), told, "nor did one stopped while its process was relaunched");
+        // The provider read it.
+        world.host.confirm_carried(&bot.id);
+        assert_eq!(ask(), "");
+        // A turn that completed without saying so did hand it over.
+        add_rule(&world, &bot, "Run the tests.");
+        let told = ask();
+        assert!(told.contains("Added m2") && !told.contains("m1"), "{told}");
+        world.host.settle_handoffs(&bot.id, &TurnOutcome::Completed);
+        assert_eq!(ask(), "");
+
+        // What the bot changed itself in the meantime is not undone by the seal.
+        add_rule(&world, &bot, "Keep it short.");
+        let told = ask();
+        assert!(told.contains("m3"), "{told}");
+        crate::prompt_state::absorb_description(store, &bot.id, "You ship.");
+        world.host.confirm_carried(&bot.id);
+        let seen = crate::prompt_state::get(store, &bot.id).expect("row").seen;
+        assert_eq!(seen.description, crate::prompts::description_digest("You ship."));
+    }
+
+    /// Claude's `/clear` says the new conversation's id only with the next turn's init, after
+    /// that turn's notes were built: the command itself says the notes are gone.
+    #[test]
+    fn a_clear_says_the_notes_again_in_the_turn_after_it_in_the_order_it_happens() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let mine = begun(&world, &ws, "terminal", "Mine");
+        let cwd = world.dir.to_string_lossy().into_owned();
+        let session = || crate::session::get(store, mine.id.clone()).unwrap().unwrap();
+        crate::workspace::set_description(store, &ws, "The client's shop.").unwrap();
+        let told = notes(&world, &mine);
+        assert!(told.contains("The client's shop."));
+
+        // The `/clear` itself: a command, no notes of its own.
+        assert_eq!(world.host.instruction_notes(&session(), &cwd, true, Some("clear")), "");
+        // The next turn is built before the CLI says its new id, which comes with its init, before
+        // the CLI echoes the message.
+        assert_eq!(world.host.instruction_notes(&session(), &cwd, true, None), told, "the turn after /clear");
+        world.host.transcripts().apply(&mine.id, HarnessEvent::SessionProviderBound { provider_session_id: "after-clear".into() });
+        world.host.confirm_carried(&mine.id);
+        assert_eq!(notes(&world, &mine), "", "and the id that follows does not say it twice");
+    }
+
+    /// A conversation that was never bound has not read the text it was written for.
+    #[test]
+    fn a_session_whose_first_turn_never_bound_a_conversation_is_written_a_prompt_again() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let kid = crate::session::create_child(store, ws.clone(), "Kid".into(), "claude".into(), "m".into(), "full".into(), None, None)
+            .expect("child");
+        let cwd = world.dir.to_string_lossy().into_owned();
+        assert_eq!(world.host.instruction_notes(&kid, &cwd, true, None), "");
+        let before = crate::prompt_state::get(store, &kid.id).expect("row");
+        // The first turn failed before anything bound; the user writes about the workspace.
+        crate::workspace::set_description(store, &ws, "The client's shop.").unwrap();
+        assert_eq!(world.host.instruction_notes(&kid, &cwd, true, None), "", "no note on a conversation that has nothing");
+        let after = crate::prompt_state::get(store, &kid.id).expect("row");
+        assert_ne!(before.base, after.base);
+        assert_eq!(after.seen, after.base, "the row says what it was written with");
     }
 
     fn episode_of(session: &crate::session::Session, cwd: &str, persona: &str) -> crate::bot_episode::Episode {
@@ -7045,6 +7166,28 @@ mod mailbox_tests {
         let typed: Vec<String> =
             blocks(&world, &coder.id).into_iter().filter(|block| block.role == BlockRole::User).map(|block| block.text).collect();
         assert_eq!(typed, ["one", "two", "three"]);
+    }
+
+    /// opencode lost the conversation the saved prompt was written for: the new one
+    /// begins with the prompt as it is now, not the old one and a note of the last change.
+    #[test]
+    fn an_opencode_that_lost_the_conversation_gets_the_prompt_up_to_date() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let coder = bot(&world, &ws, "Coder");
+        add_rule(&world, &coder, "Never push.");
+        turn(&world, &coder, "one");
+        assert!(launches(&world)[0]["system"].as_str().unwrap().contains("m1 (user) Never push."));
+        crate::rules::apply(store, crate::rules::Owner::Bot(&coder.id), vec![crate::rules::Change::Remove(1)]).unwrap().unwrap();
+        // opencode has no such conversation any more.
+        world.host.release(&coder.id);
+        crate::session::set_provider_session(store, coder.id.clone(), "ses_gone".into()).unwrap();
+        turn(&world, &coder, "two");
+        let all = launches(&world);
+        let last = all.last().unwrap();
+        assert_ne!(last["session"], all[0]["session"], "a new session");
+        assert!(!last["system"].as_str().unwrap().contains("Never push."), "the rule is gone: {}", last["system"]);
     }
 
     #[test]

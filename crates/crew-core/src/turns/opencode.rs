@@ -413,6 +413,11 @@ impl TurnHost {
         self.opencode_bind(session, conn, &oc)?;
         // A child, and a bot's episode, are told who they are on their first turn.
         let first = resume.is_none();
+        if first && conversation_to_resume(session).is_some() {
+            // opencode no longer has the conversation the saved prompt was written for: the new
+            // one begins with the prompt as it is now, not that one and a note of the last change.
+            crate::prompt_state::clear(&self.store, &session.id);
+        }
         let persona = self.system_prompt(session, Harness::Opencode, self.mcp().is_some(), &params.cwd);
         if let Some(persona) = persona.filter(|_| first) {
             ok(

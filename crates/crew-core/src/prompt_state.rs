@@ -104,6 +104,30 @@ pub fn set_seen(store: &Store, session_id: &str, seen: &Parts) {
     });
 }
 
+/// The session was handed the notes of `changes`: what it knows moves to `now`
+/// for those parts alone, so what its own tools changed meanwhile (`absorb_*`) stays.
+pub fn mark_seen(store: &Store, session_id: &str, now: &Parts, changes: &Changes) {
+    update_seen(store, session_id, |seen| {
+        if changes.name {
+            seen.name = now.name.clone();
+        }
+        if changes.description {
+            seen.description = now.description.clone();
+        }
+        if changes.workspace {
+            seen.workspace = now.workspace.clone();
+        }
+        for id in changes.added.iter().chain(&changes.edited) {
+            if let Some(digest) = now.rules.get(id) {
+                seen.rules.insert(*id, digest.clone());
+            }
+        }
+        for id in &changes.removed {
+            seen.rules.remove(id);
+        }
+    });
+}
+
 /// Reads the row's `seen`, changes it and writes it back in one step: a bot's
 /// tools run in the middle of a turn, beside whatever else writes it.
 fn update_seen(store: &Store, session_id: &str, change: impl FnOnce(&mut Parts)) {
