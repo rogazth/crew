@@ -292,8 +292,9 @@ impl CliVerb {
 pub struct Audience {
     pub bot: bool,
     pub terminal: bool,
-    /// A session another caller started. It is depth one: nothing that makes
-    /// sessions, bots or worktrees, because its work is its parent's.
+    /// A session another caller started. Its work is its parent's: no bots,
+    /// no sessions the user sees. It may delegate further, and drive what it
+    /// delegated.
     pub child: bool,
     pub user: bool,
 }
@@ -307,7 +308,7 @@ impl Audience {
     pub const BOTS: Self = Self { bot: true, terminal: false, child: false, user: false };
     /// Bots and the user, who both have a conversation to look through.
     pub const BOTS_AND_USER: Self = Self { bot: true, terminal: false, child: false, user: true };
-    /// Whoever may start sessions and drive them: everyone but a child.
+    /// Whoever may start sessions the user sees: everyone but a child.
     pub const PARENTS: Self = Self { bot: true, terminal: true, child: false, user: true };
 
     pub fn admits(self, kind: CallerKind) -> bool {
@@ -725,7 +726,7 @@ pub fn instructions(toolbox: &Toolbox, caller: &Caller) -> String {
         Caller::Bot(_) => format!("Crew is the app this runs in; your instructions describe its tools.{notes}"),
         Caller::Terminal(_) => unreachable!("answered above"),
         Caller::Child(session) => format!(
-            "Crew is the app this runs in. You are the subagent \"{}\", started by {}: your final message of each turn it starts is your report to it. Text under a `## Message` header is from the session or bot it names, not from the user.{notes}",
+            "You are the subagent \"{}\", started by {}: your final message of each turn it starts is your report to it. Text under a `## Message` header comes from the session or bot it names, not the user. read_session reads any session here.{notes}",
             session.name,
             session.parent_id.as_deref().map(|id| format!("session {id}")).unwrap_or_else(|| "the user".into())
         ),
@@ -1999,13 +2000,13 @@ mod tests {
         };
 
         let kid = Caller::from_session(child(&store, &ws));
-        let refused = call(&kid, "read_session");
+        let refused = call(&kid, "start_session");
         assert!(is_error(&refused), "{}", body(&refused));
-        assert_eq!(body(&refused), "This session cannot use read_session: it is not offered to a child session.");
+        assert_eq!(body(&refused), "This session cannot use start_session: it is not offered to a child session.");
 
         // A bot passes the check and gets what the tool itself says.
         let me = Caller::from_session(bot(&store, &ws, "Coder"));
-        assert!(!body(&call(&me, "read_session")).contains("cannot use"), "{}", body(&call(&me, "read_session")));
+        assert!(!body(&call(&me, "start_session")).contains("cannot use"), "{}", body(&call(&me, "start_session")));
         // A terminal has no turns, so the bot-only tools are not its.
         let shell = Caller::from_session(terminal(&store, &ws, "Shell"));
         assert!(body(&call(&shell, "update_description")).starts_with("This session cannot use update_description"));

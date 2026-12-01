@@ -1022,6 +1022,7 @@ impl TurnHost {
         let parent = session.parent_id.as_deref().and_then(|id| session::get(&self.store, id.to_string()).ok().flatten());
         let parent = match &parent {
             Some(row) if row.kind == "terminal" => crate::prompts::Parent::Terminal { name: &row.name, id: &row.id },
+            Some(row) if row.kind == "child" => crate::prompts::Parent::Child { name: &row.name, id: &row.id },
             Some(row) => crate::prompts::Parent::Bot { name: &row.name, id: &row.id },
             None => crate::prompts::Parent::User,
         };
@@ -3124,6 +3125,13 @@ impl TurnHost {
         if matches!(kind, "turn" | "error") && self.user_started.lock().unwrap_or_else(|e| e.into_inner()).contains(&session.id) {
             return None;
         }
+        // A subagent that delegated reports when its work is done, not at each
+        // turn's end: while what it started still runs, or reports of it wait
+        // to start its next turn, its parent would get a result that is not
+        // one, and then another when that turn ends.
+        if (kind, outcome) == ("turn", "completed") && self.has_work_underway(session) {
+            return None;
+        }
         let from = crew_protocol::BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("session".into()) };
         if kind == "needs-input" {
             let request = request?;
@@ -3162,6 +3170,25 @@ impl TurnHost {
             (Some(what), false) => format!("{what}\n\n{report}"),
         };
         Some(mailbox::Letter::new(&parent.id, &from, &body, mailbox::REPORT, Some(cursor)))
+    }
+
+    /// Whether `session` has subagents of its own that have not finished:
+    /// working, waiting on an answer or an approval, or with letters still on
+    /// their way; or letters of theirs waiting to start its next turn.
+    fn has_work_underway(&self, session: &crate::session::Session) -> bool {
+        let Ok(rows) = session::list(&self.store, session.workspace_id.clone()) else {
+            return false;
+        };
+        let kids: Vec<&crate::session::Session> =
+            rows.iter().filter(|row| row.kind == "child" && row.parent_id.as_deref() == Some(session.id.as_str())).collect();
+        let running = kids.iter().any(|kid| {
+            !matches!(kid.status.as_str(), "idle" | "error" | "exited" | "done")
+                || (kid.status != "exited" && mailbox::undelivered_count(&self.store, &kid.id).is_ok_and(|count| count > 0))
+        });
+        running
+            || (!self.is_stalled(&session.id)
+                && mailbox::waiting(&self.store, &session.id)
+                    .is_ok_and(|letters| letters.iter().any(|letter| kids.iter().any(|kid| kid.id == letter.from.id))))
     }
 
     /// Stop a child for good: its turn ends as an exit. An idle child has no
@@ -3841,6 +3868,20 @@ impl TurnHost {
                 if session.kind == "bot" {
                     env.insert(CACHE_TTL_ENV.into(), "1h".into());
                 }
+                // A subagent works long on one conversation and nothing else
+                // cuts it, so Claude compacts it at the window Settings holds
+                // ("off": the variable is left unset, and the CLI's own
+                // settings rule). A bot never compacts: its episode is cut
+                // (`bot_episode::cap`). Read at launch, and deliberately not
+                // part of `Launch`: a change would relaunch every idle
+                // subagent and write its whole cache again, for a tuning that
+                // reaches each the next time it starts (idle ones go within
+                // 30 minutes).
+                if session.kind == "child" {
+                    if let Some(window) = crate::session::compact_window(&self.store) {
+                        env.insert(COMPACT_WINDOW_ENV.into(), window.to_string());
+                    }
+                }
                 // The workspace's account; the default's is whatever crewd was started with.
                 if let Some(dir) = &account {
                     env.insert(crate::agent_accounts::CLAUDE_ENV.into(), dir.to_string_lossy().into_owned());
@@ -3868,20 +3909,6 @@ impl TurnHost {
             };
             let id = format!("ctrl-{}", live.next_control);
             live.next_control += 1;
-                // A subagent works long on one conversation and nothing else
-                // cuts it, so Claude compacts it at the window Settings holds
-                // ("off": the variable is left unset, and the CLI's own
-                // settings rule). A bot never compacts: its episode is cut
-                // (`bot_episode::cap`). Read at launch, and deliberately not
-                // part of `Launch`: a change would relaunch every idle
-                // subagent and write its whole cache again, for a tuning that
-                // reaches each the next time it starts (idle ones go within
-                // 30 minutes).
-                if session.kind == "child" {
-                    if let Some(window) = crate::session::compact_window(&self.store) {
-                        env.insert(COMPACT_WINDOW_ENV.into(), window.to_string());
-                    }
-                }
             // Not a call waited on: its answer is what tells the CLI is up,
             // and it is also the first to list the commands.
             live.init_id = Some(id.clone());
@@ -5564,7 +5591,7 @@ mod mailbox_tests {
         assert!(child_told.starts_with("## Crew session"), "{child_told}");
         assert!(
             child_told.contains(&format!("B, a bot (id {}), started you", bot.id))
-                && child_told.contains("you cannot delegate or start sessions"),
+                && child_told.contains("Do the work yourself;"),
             "{child_told}"
         );
         assert!(child_told.contains("your question tool reaches B"), "{child_told}");

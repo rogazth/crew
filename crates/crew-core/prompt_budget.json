@@ -64,7 +64,7 @@
     "crewMentions": 4
   },
   "tools_list_child": {
-    "maxBytes": 19129,
+    "maxBytes": 26628,
     "crewMentions": 2
   },
   "tools_list_terminal": {
