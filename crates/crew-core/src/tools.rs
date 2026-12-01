@@ -2767,6 +2767,38 @@ mod tests {
         assert_eq!(w.description(), "Mine now.");
     }
 
+    /// A page that shows the workspace's description and rules reads them again when a session writes them,
+    /// once the change is committed; a change that was refused or went stale tells nobody.
+    #[test]
+    fn a_session_writing_the_workspace_tells_the_window_once_it_is_made() {
+        use crate::workspace_edit::{apply_rule, Wrote};
+        let w = Place::new("full");
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = heard.clone();
+        w.store.set_listener(std::sync::Arc::new(move |what| {
+            if let crate::store::Changed::Workspace(id) = what {
+                log.lock().unwrap().push(id.to_string());
+            }
+        }));
+        w.run(&w.bot, true, "workspace_rules", json!({ "action": "add", "content": PUSH })).unwrap();
+        w.run(&w.shell, true, "update_workspace_description", json!({ "text": "A shop." })).unwrap();
+        assert_eq!(*heard.lock().unwrap(), [w.workspace.clone(), w.workspace.clone()]);
+        // The rule is not the one the agent saw: nothing is written and nobody is told.
+        let stale = apply_rule(
+            &w.store,
+            &w.bot.id,
+            &w.workspace,
+            crate::rules::Change::Edit { id: 1, body: "Never push.".into() },
+            Some("Something it never saw."),
+        )
+        .unwrap();
+        assert_eq!(stale, Wrote::Stale);
+        assert_eq!(w.rules(), [(1, PUSH.to_string())]);
+        // An id that is not there is refused, and tells nobody either.
+        assert!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "remove", "id": "w9" })).is_err());
+        assert_eq!(heard.lock().unwrap().len(), 2);
+    }
+
     /// What the agent changed itself it knows: the next turn does not tell it back as a note, but a
     /// session that did not know the workspace as it was keeps what it had, and is told it whole.
     #[test]

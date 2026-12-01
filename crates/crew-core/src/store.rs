@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS app_state (
 pub enum Changed<'a> {
     Mailbox(&'a str),
     Session(&'a str),
+    /// A workspace's description or rules changed (a session wrote them): a page showing them reads again.
+    Workspace(&'a str),
     /// What `subagent`, of `session`'s, waits on has reached the user.
     UserAsked {
         session: &'a str,
@@ -135,6 +137,11 @@ impl Store {
     /// What a subagent waits on has reached the user.
     pub fn user_asked(&self, session: &str, subagent: &str, kind: &str, text: &str) {
         self.changed(Changed::UserAsked { session, subagent, kind, text });
+    }
+
+    /// The workspace's description or rules changed. Called once the write is done.
+    pub fn workspace_changed(&self, workspace_id: &str) {
+        self.changed(Changed::Workspace(workspace_id));
     }
 
     /// Something a session's row is read with changed: an event of its own,

@@ -1,4 +1,4 @@
-import { BrainIcon, CheckIcon, FileTextIcon, XIcon } from "lucide-react";
+import { BrainIcon, CheckIcon, FileTextIcon, FolderIcon, XIcon } from "lucide-react";
 import { memo, useState } from "react";
 import { Button } from "../../chrome/kit";
 import * as api from "../../lib/api";
@@ -20,7 +20,7 @@ export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block:
   const [busy, setBusy] = useState(false);
   if (!confirm) return null;
   const found = marked === block.id ? " crew-found" : "";
-  const Icon = confirm.kind === "memory" ? BrainIcon : FileTextIcon;
+  const Icon = confirm.kind === "memory" ? BrainIcon : confirm.kind === "workspaceDescription" || confirm.kind === "workspaceRules" ? FolderIcon : FileTextIcon;
 
   if (confirm.state !== "pending") {
     const failed = confirm.state === "stale";

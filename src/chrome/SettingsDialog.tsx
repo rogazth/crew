@@ -242,7 +242,7 @@ export function InstructionsField({
   onKeep: (text: string) => void;
   placeholder: string;
   draft?: boolean;
-  /** What it is called to assistive tech: a bot's is its description, a workspace's its instructions. */
+  /** What it is called to assistive tech: a bot's and a workspace's is its description. */
   label?: string;
 }) {
   const [typed, setTyped] = useState<string | null>(null);

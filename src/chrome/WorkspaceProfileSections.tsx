@@ -1,33 +1,46 @@
-// What the user writes about a workspace for every session and bot in it, over its settings page's General: the
-// instructions (`crew_core::workspace::description`) and the rules (`w3`), which only the user writes. Crew hands
-// them to its bots every turn, to a subagent on its first, and to a session of the user's when it starts.
+// What the workspace says for every session and bot in it, over its settings page's General: the description
+// (`crew_core::workspace::description`, what this project is) and the rules (`w3`, the orders). The user writes both
+// here; a bot or a session of the user's writes them too when the user asks, through a card the user confirms (or a
+// line in its chat with full access). Crew hands them to its bots every turn, to a subagent on its first, and to a
+// session of the user's when it starts.
 import { useEffect, useState } from "react";
 import { Kept, RulesCard, Section } from "./SettingsSection";
 import { useRules } from "../hooks/useRules";
 import * as api from "../lib/api";
+import { client } from "../lib/client";
+import type { WorkspaceChanged } from "../lib/protocol";
 import type { Workspace } from "../lib/types";
 
 export function WorkspaceProfileSections({ workspace }: { workspace: Workspace }) {
   return (
     <>
-      <Instructions workspace={workspace} />
+      <Description workspace={workspace} />
       <Rules workspace={workspace} />
     </>
   );
 }
 
 /** Free text, kept when the edit ends; the repo's AGENTS.md and CLAUDE.md are read besides it. */
-function Instructions({ workspace }: { workspace: Workspace }) {
+function Description({ workspace }: { workspace: Workspace }) {
   const [description, setDescription] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    api
-      .getWorkspaceProfile(workspace.id)
-      .then((profile) => !cancelled && setDescription(profile.description))
-      .catch(() => !cancelled && setError("The instructions could not be read."));
+    const load = () =>
+      api
+        .getWorkspaceProfile(workspace.id)
+        .then((profile) => !cancelled && setDescription(profile.description))
+        .catch(() => !cancelled && setError("The description could not be read."));
+    void load();
+    // A session writes it too, when the user asks: read again, so a save from here does not undo it.
+    const off = client.on("workspace-changed", (payload) => {
+      if ((payload as WorkspaceChanged).workspaceId === workspace.id) void load();
+    });
+    const offReconnect = client.onReconnect(() => void load());
     return () => {
       cancelled = true;
+      off();
+      offReconnect();
     };
   }, [workspace.id]);
 
@@ -41,7 +54,7 @@ function Instructions({ workspace }: { workspace: Workspace }) {
   };
 
   return (
-    <Section title="Instructions">
+    <Section title="Description">
       <div className="rounded-xl bg-card px-4">
         {description === null && !error ? (
           <p className="py-3.5 text-[13px] text-text-muted">Reading…</p>
@@ -49,15 +62,15 @@ function Instructions({ workspace }: { workspace: Workspace }) {
           <Kept
             value={description ?? ""}
             onKeep={keep}
-            label="Instructions"
+            label="Description"
             onEmpty={() => description && keep("")}
-            placeholder="What every agent here should know about this project."
+            placeholder="What this project is. Orders go in Rules."
             className="block min-h-[132px] w-full py-3.5 text-[13.5px] leading-[21px]"
           />
         )}
       </div>
       <p className="mt-1.5 text-[11.5px] text-text-muted">
-        Every bot and session here reads these, besides the repo's AGENTS.md and CLAUDE.md.
+        What this project is, in a few lines. Every bot and session here reads it, besides the repo's AGENTS.md and CLAUDE.md. Orders for everyone go in Rules.
       </p>
       {error && <p className="mt-1.5 text-[12px] text-danger">{error}</p>}
     </Section>

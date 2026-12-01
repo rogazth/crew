@@ -133,19 +133,25 @@ pub fn mark_seen(store: &Store, session_id: &str, now: &Parts, changes: &Changes
 fn update_seen(store: &Store, session_id: &str, change: impl FnOnce(&mut Parts)) {
     let _ = store.with(|conn| {
         let tx = conn.unchecked_transaction()?;
-        let seen: Option<String> = tx
-            .query_row("SELECT seen FROM session_prompts WHERE session_id = ?1", params![session_id], |row| row.get(0))
-            .optional()?;
-        if let Some(seen) = seen {
-            let mut seen = parse(seen);
-            change(&mut seen);
-            tx.execute(
-                "UPDATE session_prompts SET seen = ?2, updated_at = ?3 WHERE session_id = ?1",
-                params![session_id, write(&seen), now_millis()],
-            )?;
-        }
+        update_seen_in(&tx, session_id, change)?;
         tx.commit()
     });
+}
+
+/// [`update_seen`] on a connection that is already in a transaction of its own.
+fn update_seen_in(conn: &rusqlite::Connection, session_id: &str, change: impl FnOnce(&mut Parts)) -> rusqlite::Result<()> {
+    let seen: Option<String> = conn
+        .query_row("SELECT seen FROM session_prompts WHERE session_id = ?1", params![session_id], |row| row.get(0))
+        .optional()?;
+    if let Some(seen) = seen {
+        let mut seen = parse(seen);
+        change(&mut seen);
+        conn.execute(
+            "UPDATE session_prompts SET seen = ?2, updated_at = ?3 WHERE session_id = ?1",
+            params![session_id, write(&seen), now_millis()],
+        )?;
+    }
+    Ok(())
 }
 
 /// The provider bound `conversation` to the session. A row with none takes it
@@ -188,12 +194,13 @@ pub fn absorb_description(store: &Store, session_id: &str, description: &str) {
 
 /// A session changed the workspace's description or rules itself: it knows, so it is not told, if
 /// it knew the workspace as it was (`before`). One that did not is told the whole block as a note.
-pub fn absorb_workspace(store: &Store, session_id: &str, before: &str, after: &str) {
-    update_seen(store, session_id, |seen| {
+/// Inside the transaction that made the change, so a change that lands between is never absorbed.
+pub fn absorb_workspace_in(conn: &rusqlite::Connection, session_id: &str, before: &str, after: &str) -> rusqlite::Result<()> {
+    update_seen_in(conn, session_id, |seen| {
         if seen.workspace == before {
             seen.workspace = after.to_string();
         }
-    });
+    })
 }
 
 /// A bot added or edited one of its rules (`digest`), or removed it (None).
