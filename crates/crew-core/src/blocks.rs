@@ -374,6 +374,66 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
     }
 }
 
+/// A bot's reply as one text for the places that have no bubbles (its history
+/// tail, `read_session`): the bubbles joined by a blank line, the `---` that cut
+/// them gone. A fence is left whole, and so is a rule inside it. Mirrors
+/// `joinBubbles` in `src/lib/markdownRuns.ts`.
+pub fn join_bubbles(text: &str) -> String {
+    let mut parts: Vec<Vec<&str>> = vec![Vec::new()];
+    let mut fence: Option<String> = None;
+    for line in text.split('\n') {
+        match &fence {
+            None => {
+                fence = opens_fence(line);
+                if fence.is_none() && is_cut(line) {
+                    parts.push(Vec::new());
+                    continue;
+                }
+            }
+            Some(marker) => {
+                if closes_fence(line, marker) {
+                    fence = None;
+                }
+            }
+        }
+        if let Some(part) = parts.last_mut() {
+            part.push(line);
+        }
+    }
+    parts.iter().map(|part| part.join("\n").trim().to_string()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+
+/// A line that cuts a bubble: three or more hyphens from column 0 and nothing
+/// after them but spaces.
+fn is_cut(line: &str) -> bool {
+    let rest = line.trim_end_matches([' ', '\t']);
+    rest.len() >= 3 && rest.bytes().all(|byte| byte == b'-')
+}
+
+/// The marker of the fence `line` opens: three or more backticks or tildes,
+/// after at most three spaces.
+fn opens_fence(line: &str) -> Option<String> {
+    let body = line.trim_start_matches(' ');
+    if line.len() - body.len() > 3 {
+        return None;
+    }
+    let mark = body.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let run = body.chars().take_while(|c| *c == mark).count();
+    (run >= 3).then(|| mark.to_string().repeat(run))
+}
+
+/// Whether `line` closes a fence opened with `marker`: the same character, at
+/// least as many, and nothing else.
+fn closes_fence(line: &str, marker: &str) -> bool {
+    let body = line.trim_start_matches(' ');
+    if line.len() - body.len() > 3 {
+        return false;
+    }
+    let body = body.trim_end();
+    let Some(mark) = marker.chars().next() else { return false };
+    body.len() >= marker.len() && body.chars().all(|c| c == mark)
+}
+
 pub fn is_question_tool(name: &str) -> bool {
     name.eq_ignore_ascii_case("askuserquestion")
 }
@@ -514,6 +574,19 @@ mod tests {
 
     fn run(events: Vec<HarnessEvent>, start: Vec<Block>) -> Vec<Block> {
         events.into_iter().fold(start, apply_event)
+    }
+
+    /// The table `joinBubbles` is tested with, in `markdownRuns.test.ts`.
+    #[test]
+    fn bubbles_join_with_a_blank_line_outside_fences() {
+        assert_eq!(join_bubbles("One.\n---\nTwo:\n\n- a\n- b\n---\nThree?"), "One.\n\nTwo:\n\n- a\n- b\n\nThree?");
+        assert_eq!(join_bubbles("---\nOne\n---\n---\n```\n---\n```\n---"), "One\n\n```\n---\n```");
+        assert_eq!(join_bubbles("No separator here."), "No separator here.");
+        // Only hyphens from column 0 cut: a table divider, a rule of stars and an indented rule stay.
+        assert_eq!(join_bubbles("a\n***\nb\n  ---\nc\n|---|---|"), "a\n***\nb\n  ---\nc\n|---|---|");
+        assert_eq!(join_bubbles("One\n-----  \nTwo"), "One\n\nTwo");
+        // A fence closes only with its own character, at least as long.
+        assert_eq!(join_bubbles("~~~\n---\n```\n---\n~~~\n---\nafter"), "~~~\n---\n```\n---\n~~~\n\nafter");
     }
 
     /// What a system line is for: an error unless the writer said otherwise.

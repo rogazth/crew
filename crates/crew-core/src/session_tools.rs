@@ -1458,7 +1458,7 @@ impl SessionTools {
             args.get("max_bytes").and_then(Value::as_u64).map(|n| (n as usize).clamp(1, READ_MAX)).unwrap_or(READ_DEFAULT);
         let tools = args.get("include_tools").and_then(Value::as_bool).unwrap_or(false);
         let roles = roles(args)?;
-        let read = Read { budget, tools, roles: roles.as_deref() };
+        let read = Read { budget, tools, roles: roles.as_deref(), bot: row.as_ref().is_some_and(|row| row.kind == "bot") };
         if let Some(query) = text(args.get("query")) {
             return self.search(caller, row.as_ref(), &query, args, &read);
         }
@@ -1663,7 +1663,8 @@ impl SessionTools {
             return Ok(out);
         };
         // The best hit with its neighbours, in what the budget has left.
-        let left = Read { budget: read.budget.saturating_sub(spent).max(1024), tools: read.tools, roles: None };
+        let bot = session::get(&self.store, top.session_id.clone()).ok().flatten().is_some_and(|row| row.kind == "bot");
+        let left = Read { budget: read.budget.saturating_sub(spent).max(1024), tools: read.tools, roles: None, bot };
         let at = top.pos.max(1) as usize;
         if let Some((text, start, end)) =
             self.turns.transcripts().read(&top.session_id, |blocks| left.around(blocks, at, TOP_WINDOW))
@@ -1987,6 +1988,9 @@ struct Read<'a> {
     tools: bool,
     /// The roles to show; `None` is every one.
     roles: Option<&'a [&'a str]>,
+    /// The conversation is a bot's: its replies are in bubbles, which read as paragraphs here.
+    /// A session's own `---` is a rule, and stays.
+    bot: bool,
 }
 
 impl Read<'_> {
@@ -2001,7 +2005,7 @@ impl Read<'_> {
                 return None;
             }
         }
-        Some(render(block, position, self.tools))
+        Some(render(block, position, self.tools, self.bot))
     }
 
     /// The lines from `window` blocks before `at` (1-based) to as many after,
@@ -2072,7 +2076,7 @@ fn roles(args: &Value) -> Result<Option<Vec<&'static str>>, String> {
 }
 
 /// One block as a numbered line of the transcript.
-fn render(block: &Block, position: usize, tools: bool) -> String {
+fn render(block: &Block, position: usize, tools: bool, bot: bool) -> String {
     let (who, body) = match block.role {
         BlockRole::User => {
             let who = match &block.from_bot {
@@ -2082,6 +2086,7 @@ fn render(block: &Block, position: usize, tools: bool) -> String {
             };
             (who, block.text.trim().to_string())
         }
+        BlockRole::Assistant if bot => ("assistant".into(), crate::blocks::join_bubbles(&block.text)),
         BlockRole::Assistant => ("assistant".into(), block.text.trim().to_string()),
         BlockRole::Reasoning => ("thinking".into(), block.text.trim().to_string()),
         BlockRole::System => ("crew".into(), block.text.trim().to_string()),
@@ -6550,7 +6555,12 @@ time.sleep(600)
     /// A bot's conversation, written straight into its transcript: a tool
     /// call between every pair of messages, as a real turn has.
     fn conversation(w: &World, bot: &Caller, lines: &[&str]) -> String {
-        let id = bot.session_id().unwrap().to_string();
+        conversation_in(w, bot.session_id().unwrap(), lines)
+    }
+
+    fn conversation_in(w: &World, id: &str, lines: &[&str]) -> String {
+        let id = id.to_string();
+        let id = id.as_str();
         let transcripts = w.turns.transcripts();
         for (n, line) in lines.iter().enumerate() {
             match n % 2 {
@@ -6579,8 +6589,8 @@ time.sleep(600)
                 }
             }
         }
-        transcripts.flush(&id);
-        id
+        transcripts.flush(id);
+        id.to_string()
     }
 
     /// The search answers where each hit is, by the number its line reads
@@ -6619,6 +6629,26 @@ time.sleep(600)
         assert_eq!(after["text"], "#3 [assistant] La encontré.", "{after}");
         let gone = w.call(&bot, "read_session", json!({ "around": 999 }));
         assert!(gone.is_err_and(|e| e.contains("no block #999")));
+    }
+
+    /// A bot's bubbles read as paragraphs in `read_session`; a session's own `---` is its text.
+    #[test]
+    fn read_session_joins_a_bots_bubbles_and_leaves_a_sessions_rules() {
+        let w = world();
+        let reader = w.session("bot", "Reader", "full");
+        let bot = w.session("bot", "Home", "full");
+        let said = "Listo.\n---\nCorrí los tests y pasan.\n---\n```\n---\n```";
+        let id = conversation(&w, &bot, &["arregla", said]);
+        let read = w.call(&reader, "read_session", json!({ "session": id })).expect("a bot");
+        let text = read["text"].as_str().unwrap();
+        assert!(text.contains("[assistant] Listo.\n\nCorrí los tests y pasan.\n\n```\n---\n```"), "{text}");
+        let found = w.call(&reader, "read_session", json!({ "query": "tests", "session": id })).expect("search");
+        assert!(found["top"]["text"].as_str().unwrap().contains("Listo.\n\nCorrí"), "{found}");
+
+        let chat = w.user_session("opencode", MODEL, "full");
+        let session_id = conversation_in(&w, &chat.id, &["arregla", said]);
+        let read = w.call(&reader, "read_session", json!({ "session": session_id })).expect("a session");
+        assert!(read["text"].as_str().unwrap().contains("[assistant] Listo.\n---\nCorrí"), "{read}");
     }
 
     /// A search looks in what was said: tool rows only when asked for.

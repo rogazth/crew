@@ -167,4 +167,11 @@ describe("joinBubbles", () => {
     expect(joinBubbles("---\nOne\n---\n---\n```\n---\n```\n---")).toBe("One\n\n```\n---\n```");
     expect(joinBubbles("No separator here.")).toBe("No separator here.");
   });
+
+  // The same table as `bubbles_join_with_a_blank_line_outside_fences` in crew-core's blocks.rs.
+  it("cuts only on hyphens from column 0, and a fence closes with its own character", () => {
+    expect(joinBubbles("a\n***\nb\n  ---\nc\n|---|---|")).toBe("a\n***\nb\n  ---\nc\n|---|---|");
+    expect(joinBubbles("One\n-----  \nTwo")).toBe("One\n\nTwo");
+    expect(joinBubbles("~~~\n---\n```\n---\n~~~\n---\nafter")).toBe("~~~\n---\n```\n---\n~~~\n\nafter");
+  });
 });
