@@ -65,7 +65,7 @@ const PaneContext = createContext<HTMLElement | null>(null);
 
 export function TurnChat({ session, sessions, cwd, active, trail, readOnly = false, focusLetter }: Props) {
   const embedded = trail !== undefined;
-  const { blocks: held, ready, working, more, loadingEarlier, loadEarlier, focusId } = useThread(session.id);
+  const { blocks: held, ready, working, more, loadingEarlier, loadEarlier, focusId } = useThread(session.id, active);
   // A fresh session moved to another worktree arrives with what was written in the one it replaces.
   const [carried] = useState(() => takeCarried(session.id));
   const [draft, setDraft] = useState(carried?.draft ?? "");
