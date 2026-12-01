@@ -186,6 +186,16 @@ pub fn absorb_description(store: &Store, session_id: &str, description: &str) {
     update_seen(store, session_id, |seen| seen.description = digest);
 }
 
+/// A session changed the workspace's description or rules itself: it knows, so it is not told, if
+/// it knew the workspace as it was (`before`). One that did not is told the whole block as a note.
+pub fn absorb_workspace(store: &Store, session_id: &str, before: &str, after: &str) {
+    update_seen(store, session_id, |seen| {
+        if seen.workspace == before {
+            seen.workspace = after.to_string();
+        }
+    });
+}
+
 /// A bot added or edited one of its rules (`digest`), or removed it (None).
 pub fn absorb_rule(store: &Store, session_id: &str, rule_id: i64, digest: Option<String>) {
     update_seen(store, session_id, |seen| match digest {

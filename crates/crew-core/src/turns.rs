@@ -1195,8 +1195,10 @@ impl TurnHost {
     /// the turn, see [`TurnHost::confirm_carried`]), and what the user
     /// changed since its instructions were written (`instruction_notes`).
     pub(crate) fn prompt_turn(&self, session: &crate::session::Session, cwd: &str, carries: bool, command: Option<&str>) -> Opening {
-        // Facts, not state, so they go even when the episode was cut or the turn is a command.
-        let outcomes = crate::confirmations::untold(&self.store, &session.id);
+        // Facts, not state, so they go even when the episode was cut. Not into a command, whose
+        // message is the command alone: a session of the user's asks for confirmations too, and
+        // the outcome waits, untold, for the next turn.
+        let outcomes = if command.is_some() { Vec::new() } else { crate::confirmations::untold(&self.store, &session.id) };
         let rendered = (!outcomes.is_empty()).then(|| crate::confirmations::render(&outcomes));
         let outcome_ids = outcomes.iter().map(|outcome| outcome.id.clone()).collect();
         Opening { outcomes: rendered, outcome_ids, notes: self.instruction_notes(session, cwd, carries, command) }
@@ -6348,7 +6350,7 @@ mod mailbox_tests {
             .unwrap()
             .unwrap();
         let section =
-            "<workspace name=\"shop\">\nThe client's shop.\n\nRules for everyone who works here:\n[w1] Never deploy on Fridays\n</workspace>\n";
+            "<workspace name=\"shop\">\nFor everyone who works here: you, the other bots, subagents and the user's sessions.\n\nThe client's shop.\n\nRules:\n[w1] Never deploy on Fridays\n</workspace>\n";
         let told = host.persona(&bot, Harness::Mcp, true, &cwd).unwrap();
         assert!(told.contains(section), "{told}");
         let child_told = host.persona(&child, Harness::Mcp, true, &cwd).unwrap();
@@ -6852,6 +6854,65 @@ mod mailbox_tests {
         let cwd = world.dir.to_string_lossy().into_owned();
         assert_eq!(world.host.instruction_notes(&mine, &cwd, true, Some("compact")), "");
         assert!(notes(&world, &mine).contains("The client's shop."));
+    }
+
+    /// What a session saves to the workspace reaches every other session in it as a note at its
+    /// next turn, and not the one that saved it: that one knows.
+    #[test]
+    fn a_workspace_order_a_session_saved_reaches_the_others_as_a_note() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let (writer, other, mine, kid) = (
+            begun(&world, &ws, "bot", "Writer"),
+            begun(&world, &ws, "bot", "Other"),
+            begun(&world, &ws, "terminal", "Mine"),
+            begun(&world, &ws, "child", "Kid"),
+        );
+        let order = "Never push to the remote without asking me first.";
+        let change = crate::rules::Change::Add { body: order.into(), origin: crate::rules::Origin::User };
+        let done = crate::workspace_edit::write_rule(store, world.host.transcripts(), &writer.id, &ws, change).expect("saved");
+        assert_eq!(done.answer, "added w1 to the workspace's rules");
+        assert_eq!(notes(&world, &writer), "", "it wrote it, it knows");
+        for session in [&other, &mine, &kid] {
+            let told = notes(&world, session);
+            assert!(told.starts_with("<workspace_update>\n") && told.contains(&format!("[w1] {order}")), "{}: {told}", session.name);
+            assert!(told.contains("For everyone who works here"), "{told}");
+            assert_eq!(notes(&world, session), "", "told once");
+        }
+    }
+
+    /// A session of the user's asks for confirmations too, and a command is the whole message: how
+    /// the change ended waits for the next turn, instead of being put in front of the command.
+    #[test]
+    fn a_command_turn_does_not_carry_how_a_change_ended() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let mine = begun(&world, &ws, "terminal", "Mine");
+        // One that asks before it acts: with full autonomy nothing waits.
+        let me = crate::session::get(store, mine.id.clone()).unwrap().unwrap();
+        crate::session::update(store, me.id, me.name, me.provider, me.model, me.description, me.notifications, "auto".into()).unwrap();
+        let mine = crate::session::get(store, mine.id.clone()).unwrap().unwrap();
+        let caller = crate::caller::Caller::from_session(mine.clone());
+        let proposal = crate::confirmations::Proposal::WorkspaceRuleAdd { body: "Commits in English.".into() };
+        let crate::confirmations::Asked::Pending(id) =
+            crate::confirmations::ask(store, world.host.transcripts(), &caller, proposal).expect("ask")
+        else {
+            panic!("it applied")
+        };
+        crate::confirmations::answer(store, world.host.transcripts(), &id, true).expect("answer");
+        let row = crate::session::get(store, mine.id.clone()).unwrap().unwrap();
+        let cwd = world.dir.to_string_lossy().into_owned();
+
+        let command = world.host.prompt_turn(&row, &cwd, true, Some("compact"));
+        assert!(command.outcomes.is_none() && command.outcome_ids.is_empty() && command.ahead_of_message().is_none());
+        assert_eq!(crate::confirmations::untold(store, &mine.id).len(), 1, "still untold");
+        // The next turn that is a message brings it, in front of the text.
+        let next = world.host.prompt_turn(&row, &cwd, true, None);
+        assert_eq!(next.outcome_ids, [id]);
+        let ahead = next.ahead_of_message().expect("told");
+        assert!(ahead.contains("kind=\"workspace_rules\" outcome=\"applied\"") && ahead.contains("saved as w1"), "{ahead}");
     }
 
     /// A turn that starts a new conversation is handed a prompt that is up to
