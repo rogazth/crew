@@ -47,6 +47,18 @@ type Props = {
   since?: number | undefined;
 };
 
+/** The working prompt as the transcript draws it, the same copy while the block is the same. */
+const SETTLED_PROMPTS = new WeakMap<Block, Block>();
+
+function settledPrompt(prompt: Block): Block {
+  let copy = SETTLED_PROMPTS.get(prompt);
+  if (!copy) {
+    copy = { ...prompt, streaming: false };
+    SETTLED_PROMPTS.set(prompt, copy);
+  }
+  return copy;
+}
+
 /** A card the agent is stopped on: the time is the reader's, not the agent's. */
 function waiting(blocks: Block[]): boolean {
   return blocks.some(awaitsUser);
@@ -107,7 +119,7 @@ export function Transcript({
     const prompt = underway(blocks, working);
     const queued = prompt ? split.queued.filter((block) => block.id !== prompt.id) : split.queued;
     const rows = prompt
-      ? [...split.rows, { kind: "message" as const, block: { ...prompt, streaming: false } }]
+      ? [...split.rows, { kind: "message" as const, block: settledPrompt(prompt) }]
       : split.rows;
     return { rows: inThread ? threadRows(rows, working) : foldTurns(rows, working), queued };
   }, [blocks, calls, inThread, working]);

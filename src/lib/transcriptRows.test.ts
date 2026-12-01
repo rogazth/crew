@@ -818,3 +818,30 @@ describe("sameRow", () => {
     expect(sameRow(user!, note!)).toBe(false);
   });
 });
+
+describe("native reports across frames", () => {
+  const agent = (id: string, at: number) =>
+    block("tool", "Agent", {
+      id,
+      at,
+      tool: {
+        callId: id,
+        name: "Agent",
+        title: "Agent",
+        status: "completed",
+        detail: { kind: "agent", description: "look", output: "found it", state: "done" },
+      },
+    });
+
+  it("draws a report that did not change as the same block, so its rows can sit out a frame", () => {
+    const blocks = [block("user", "go", { at: 1 }), agent("call-1", 2), agent("call-2", 3), block("assistant", "streaming", { at: 4, streaming: true })];
+    const first = groupRows(blocks).filter((row) => row.kind === "report");
+    const second = groupRows(blocks.slice()).filter((row) => row.kind === "report");
+    expect(first).toHaveLength(2);
+    first.forEach((row, index) => {
+      expect(row.kind === "report" && second[index]?.kind === "report" && row.block === second[index]!.block).toBe(true);
+    });
+    const changed = groupRows([blocks[0]!, { ...blocks[1]!, at: 9 }, blocks[2]!, blocks[3]!]).filter((row) => row.kind === "report");
+    expect(first.some((row, index) => !sameRow(row, changed[index]!))).toBe(true);
+  });
+});

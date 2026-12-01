@@ -368,6 +368,18 @@ function rowEndAt(row: Row): number | undefined {
  * went on only once it had it: the report landed before whatever the agent did
  * next that was not another call of the same batch.
  */
+/** The copy of a report block that carries its row's id: the same one while the block is the same, so its rows can sit out a frame. */
+const REPORT_COPIES = new WeakMap<Block, Block>();
+
+function reportCopy(block: Block): Block {
+  let copy = REPORT_COPIES.get(block);
+  if (!copy) {
+    copy = { ...block, id: `${block.id}:report` };
+    REPORT_COPIES.set(block, copy);
+  }
+  return copy;
+}
+
 function withNativeReports(rows: Row[], blocks: readonly Block[]): Row[] {
   const reports = blocks
     .map((block, index) => ({ block, at: nativeReportAt(block) ?? waitedReportAt(blocks, index) }))
@@ -377,7 +389,7 @@ function withNativeReports(rows: Row[], blocks: readonly Block[]): Row[] {
   const out = rows.slice();
   for (const { block, at } of reports) {
     // The start row stays as it is; a suffixed id keeps both rows apart.
-    const report: Row = { kind: "report", block: { ...block, id: `${block.id}:report` } };
+    const report: Row = { kind: "report", block: reportCopy(block) };
     const found = out.findIndex((row) => {
       const end = rowEndAt(row);
       return end !== undefined && end > at;
