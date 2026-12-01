@@ -143,6 +143,7 @@ fn texts() -> BTreeMap<String, String> {
             }),
         );
     }
+    out.insert("dream_system".into(), prompts::dream_system("Lead"));
     out.insert("user_session".into(), prompts::user_session(Some(&workspace())).expect("a workspace with text"));
 
     for (label, who) in callers(&store) {
