@@ -1,7 +1,7 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ChevronRightIcon } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
-import type { Answers, ApprovalDecision } from "../../lib/blocks";
+import type { Answers, ApprovalDecision, Block } from "../../lib/blocks";
 import { duration, dayName } from "../../lib/time";
 import { gapBefore, isStepRow, reportAfter, rowBlocks, STEP_GAP, type Row } from "../../lib/transcriptRows";
 import { ActivityGroup, Captures, Under } from "./Activity";
@@ -66,22 +66,24 @@ export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFol
       // Steps in a row sit apart by the one rule, whatever kind each is.
       const gap = stepLike(index) && stepLike(index - 1) ? STEP_GAP : gapBefore(prev, row);
       const evs = evsAt[index];
-      if (row.kind === "report" && reportAfter(prev, row)) return null;
+      // A row that draws nothing of its own (a report its start line already says) still has its place, for a search hit to go to.
+      const hidden = (block: Block) => <span key={rowKey(row)} data-block={block.id} className="block h-0" />;
+      if (row.kind === "report" && reportAfter(prev, row)) return hidden(row.block);
       // A refused send: the letter's line in red, not the prompt and the error.
-      if (row.kind === "refused") return <div key={rowKey(row)} className={gap}><RefusedLetter block={row.block} /></div>;
+      if (row.kind === "refused") return <div key={rowKey(row)} className={gap}><RefusedLetter block={row.block} marked={focusId} /></div>;
       if (!evs) return <div key={rowKey(row)}>{renderRow(row, index, gap)}</div>;
       let content: ReactNode;
       if (childStart(index)) {
         if (index > 0 && childStart(index - 1)) return null;
         const run: Ev[] = [];
         for (let at = index; at < rows.length && childStart(at); at++) run.push(...evsAt[at]!);
-        content = <StartBlock evs={run} />;
+        content = <StartBlock evs={run} marked={focusId} />;
       } else {
         const shown = evs.filter((ev) => !hiddenEv(ev));
-        if (shown.length === 0) return null;
+        if (shown.length === 0) return "block" in row ? hidden(row.block) : null;
         content = (
           <div className="flex flex-col gap-2">
-            {shown.map((ev: Ev) => (isLetterEv(ev) ? <Letter key={ev.agent} ev={ev} /> : ev.starts ? <StartBlock key={ev.agent} evs={[ev]} /> : <LaterLine key={ev.agent} ev={ev} />))}
+            {shown.map((ev: Ev) => (isLetterEv(ev) ? <Letter key={ev.agent} ev={ev} marked={focusId} /> : ev.starts ? <StartBlock key={ev.agent} evs={[ev]} marked={focusId} /> : <LaterLine key={ev.agent} ev={ev} marked={focusId} />))}
           </div>
         );
       }
@@ -205,9 +207,9 @@ export function Rows({ rows, working, focusId, onApprove, onAnswer, since, inFol
             key={block.id}
             data-block={block.id}
             data-message={block.role}
+            {...(bot && !row.answer && block.role === "assistant" && (inFold || rows[index + 1]?.kind === "activity") ? { "data-narration": "" } : {})}
             className={`${className}${block.id === focusId ? " crew-found" : ""}`}
           >
-            {...(bot && !row.answer && block.role === "assistant" && (inFold || rows[index + 1]?.kind === "activity") ? { "data-narration": "" } : {})}
             {row.answer ? (
               <AgentAnswer block={block} report={row.answer === "report"} />
             ) : block.role === "user" ? (

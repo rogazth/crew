@@ -12,7 +12,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Session } from "../src/lib/types.ts";
-import { holdsFor, installFakeOpencode, launchCrew, newSession, sessions, waitFor, type Crew, composerOf, turnOver } from "./harness.ts";
+import { holdsFor, installFakeOpencode, launchCrew, MOD, newSession, pressChord, sessions, waitFor, type Crew, composerOf, turnOver } from "./harness.ts";
 
 const run = promisify(execFile);
 const CREW = path.join(fileURLToPath(new URL("..", import.meta.url)), "target/debug/crew");
@@ -114,6 +114,48 @@ test("Crew calls draw as steps that say who and to whom, never the words: agents
 
   await row("See who is in the workspace").scrollIntoViewIfNeeded();
   await shoot("transcript-orchestrator");
+});
+
+test("the chat's search finds the orchestration rows too, each step landing on one", async () => {
+  const bar = crew.window.locator("[data-find-bar]");
+  const field = bar.getByRole("textbox");
+  /** Where the step landed: the row its mark sits in, or the row that flashed when the row does not show the word (a listing's answer, say). */
+  const landed = () =>
+    crew.window.evaluate(() => {
+      const marks = [...((CSS.highlights.get("crew-find-current") ?? new Set()) as Iterable<Range>)];
+      const rows = marks.map((range) => range.startContainer.parentElement?.closest("[data-block]")).filter((row) => row != null);
+      if (rows.length === 0) rows.push(...document.querySelectorAll(".crew-found"));
+      return rows.map((row) => ({ id: row.getAttribute("data-block"), start: row.querySelector("[data-agent-start]") !== null }));
+    });
+  /** Steps through every hit of a search: whether each landed, and whether any was an agent's start lines. */
+  async function stepThrough(term: string) {
+    await pressChord(crew, `${MOD}+f`);
+    await bar.waitFor();
+    // The bar settles (it selects its field as it opens) before a query goes in.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await field.fill(term);
+    // The bar offers the last query again as it opens: let this one replace it before its count is read.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await bar.getByText(/\d+ of \d+/).waitFor({ timeout: 15_000 });
+    const count = Number(/of (\d+)/.exec((await bar.textContent()) ?? "")?.[1]);
+    const rows = new Map<string | null, boolean>();
+    for (let step = 0; step < count; step++) {
+      await waitFor(async () => (await landed()).length > 0, { message: `"${term}", step ${step}: lands on a row of the transcript` });
+      for (const row of await landed()) rows.set(row.id, row.start);
+      await field.press("Enter");
+    }
+    assert.equal(rows.size, count, `"${term}": each hit is a row of its own`);
+    assert.ok([...rows.keys()].every((id) => id), `"${term}": and every one has its place in the transcript`);
+    await field.press("Escape");
+    await bar.waitFor({ state: "detached" });
+    return [...rows.values()];
+  }
+
+  // The control calls that name a session.
+  assert.ok((await stepThrough("billing-ui")).length >= 2);
+  // A subagent's start: found at its lines, under the count. The last flash has faded first.
+  await new Promise((resolve) => setTimeout(resolve, 2600));
+  assert.deepEqual(await stepThrough("callers"), [true]);
 });
 
 /** What the chat's CLI was launched with: the socket and token it speaks to crewd as the session. */
