@@ -301,16 +301,22 @@ test("/clear moves the session to the CLI's new conversation: what follows goes 
   assert.deepEqual(await heard(crew, cwd, moved), ["after the clear"], "the message after /clear went to the new conversation");
   assert.ok(!(await heard(crew, cwd, session.id)).includes("after the clear"), "the old conversation took the message after /clear");
 
-  // /restart, and the next message resumes the new conversation, not the old.
+  // /reload (typed as its old name, /restart), and the next message resumes the new conversation, not the old.
   const field = composerOf(crew, session);
   await field.fill("/restart");
   await crew.window
     .getByRole("listbox", { name: "Commands" })
     .getByRole("option")
-    .filter({ has: crew.window.getByText("/restart", { exact: true }) })
+    .filter({ has: crew.window.getByText("/reload", { exact: true }) })
     .waitFor();
-  await field.press("Enter");
-  await chatLine(crew, "Restarted. The CLI starts again with the next message.").waitFor();
+  // It leaves nothing in the transcript: a toast says it was done. The toaster has no box of its own, so it is
+  // attached rather than visible, and an Enter that lands before the menu has settled is pressed again.
+  const toast = crew.window.locator("[data-toaster]").filter({ hasText: "reloads with your next message" });
+  for (let tries = 0; tries < 3 && (await toast.count()) === 0; tries++) {
+    await field.press("Enter");
+    await toast.waitFor({ state: "attached", timeout: 4000 }).catch(() => undefined);
+  }
+  assert.equal(await toast.count(), 1, "the toast says it was done");
   await sendInChat(crew, "where are we");
   await chatLine(crew, "Reply 1: where are we").waitFor();
   await idle(crew, session);

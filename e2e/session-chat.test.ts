@@ -241,10 +241,17 @@ test("a / in the chat lists the CLI's commands and skills with Crew's actions, a
   // The fake answers `initialize` with its commands and `reload_skills` with the skill among them.
   await field.fill("/");
   await menu.waitFor();
-  for (const name of ["model", "effort", "access", "writing-for-agents", "cold-run", "compact", "context"]) {
+  // The menu is curated: Crew's actions, the user's own commands and skills, and `compact`. What the CLI and its
+  // plugins bring (here `context`) waits behind one closed row until something is typed.
+  for (const name of ["model", "effort", "access", "reload", "writing-for-agents", "cold-run", "compact"]) {
     await entry(name).waitFor();
   }
-  assert.match((await entry("writing-for-agents").textContent()) ?? "", /Write documents for agents\s*skill/);
+  assert.equal(await entry("context").count(), 0, "the CLI's own command is listed before anything is typed");
+  await menu.getByRole("option").filter({ hasText: "More from Claude" }).waitFor();
+  assert.match((await entry("writing-for-agents").textContent()) ?? "", /Write documents for agents/);
+  // A skill wears the bolt, named for assistive tech; a command wears none.
+  await entry("writing-for-agents").getByLabel("Skill").waitFor();
+  assert.equal(await entry("cold-run").getByLabel("Skill").count(), 0);
   assert.match((await entry("cold-run").textContent()) ?? "", /<folder>/);
 
   // Crew's own actions open the chips' menus and leave nothing in the draft.
@@ -287,6 +294,9 @@ test("a / in the chat lists the CLI's commands and skills with Crew's actions, a
   await field.fill("tighten the intro with /writ");
   await entry("writing-for-agents").waitFor();
   await field.press("Tab");
+  // The caret is put back after the picked name on the next frame; an Enter before that lands inside the word and picks again.
+  await menu.waitFor({ state: "detached" });
+  await crew.window.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
   await waitFor(() => crew.window.getByRole("button", { name: "Send", exact: true }).isEnabled(), { message: "the composer can send" });
   await field.press("Enter");
   await waitFor(async () => (await heard(workspace.path, session)).length === 1, { message: "the CLI took the message in" });
@@ -297,7 +307,7 @@ test("a / in the chat lists the CLI's commands and skills with Crew's actions, a
   await idle(session);
 });
 
-test("/restart in the chat lets go of the CLI, and the next message launches it again on the same conversation", async () => {
+test("/reload, also typed as /restart, lets go of the CLI, and the next message launches it again on the same conversation", async () => {
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
   const session = await newChat(workspace.id);
@@ -311,10 +321,17 @@ test("/restart in the chat lets go of the CLI, and the next message launches it 
   const field = composer(session);
   const menu = crew.window.getByRole("listbox", { name: "Commands" });
   await field.fill("/restart");
-  await menu.getByRole("option").filter({ has: crew.window.getByText("/restart", { exact: true }) }).waitFor();
-  await field.press("Enter");
-  await said("Restarted. The CLI starts again with the next message.").waitFor();
-  assert.equal(await editorText(field), "", "/restart stayed in the draft");
+  await menu.getByRole("option").filter({ has: crew.window.getByText("/reload", { exact: true }) }).waitFor();
+  // It leaves nothing in the transcript: a toast says it was done. The toaster has no box of its own, so it is
+  // attached rather than visible, and an Enter that lands before the menu has settled is pressed again.
+  const toast = crew.window.locator("[data-toaster]").filter({ hasText: "reloads with your next message" });
+  for (let tries = 0; tries < 3 && (await toast.count()) === 0; tries++) {
+    await field.press("Enter");
+    await toast.waitFor({ state: "attached", timeout: 4000 }).catch(() => undefined);
+  }
+  assert.equal(await toast.count(), 1, "the toast says it was done");
+  assert.equal(await editorText(field), "", "/reload stayed in the draft");
+  assert.equal(await crew.window.getByText(/^(Restarted|Reloaded)\b/).count(), 0, "it writes nothing in the transcript");
   await waitFor(() => !alive(first.pid), { message: "the CLI was let go" });
 
   await send("what number?");
@@ -324,24 +341,6 @@ test("/restart in the chat lets go of the CLI, and the next message launches it 
   assert.equal(launches.length, 2, "the next message did not launch the CLI again");
   const resumed = launches[1]!.argv;
   assert.equal(resumed[resumed.indexOf("--resume") + 1], session.id, resumed.join(" "));
-});
-
-test("/reload in the chat asks the CLI for its plugins and then its skills, and says what it read", async () => {
-  const [workspace] = crew.workspaces;
-  assert.ok(workspace);
-  const session = await newChat(workspace.id);
-  await send("hello");
-  await said("Reply 1: hello").waitFor();
-  await idle(session);
-  const before = (await controls()).length;
-
-  const field = composer(session);
-  await field.fill("/reload");
-  await crew.window.getByRole("listbox", { name: "Commands" }).getByRole("option").filter({ has: crew.window.getByText("/reload", { exact: true }) }).waitFor();
-  await field.press("Enter");
-  await said(/^Reloaded plugins and skills: \d+ commands?, 1 skill\.$/).waitFor();
-  assert.deepEqual((await controls()).slice(before).map((line) => line.trim()), ["reload_plugins", "reload_skills"]);
-  assert.equal((await launchesOf(session)).length, 1, "a reload launched the CLI again");
 });
 
 // What the user writes while a turn runs. The fake claude takes it into the

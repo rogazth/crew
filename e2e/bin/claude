@@ -215,8 +215,8 @@ function serve() {
   const replay = argv.includes("--replay-user-messages");
   const SKILLS = ["writing-for-agents"];
   const MENU = [
-    { name: "cold-run", description: "Run the cold start check", argumentHint: "<folder>" },
-    { name: "writing-for-agents", description: "Write documents for agents", argumentHint: "" },
+    { name: "cold-run", description: "Run the cold start check (user)", argumentHint: "<folder>" },
+    { name: "writing-for-agents", description: "Write documents for agents (user)", argumentHint: "" },
     { name: "compact", description: "Free up context", argumentHint: "<hint>" },
     { name: "context", description: "Show what fills the context", argumentHint: "" },
   ];
