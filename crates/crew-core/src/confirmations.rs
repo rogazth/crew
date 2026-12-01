@@ -19,6 +19,7 @@ use crew_protocol::{BlockConfirm, ConfirmKind, ConfirmState, HarnessEvent, NoteK
 use rusqlite::{params, OptionalExtension};
 
 use crate::caller::Caller;
+use crate::prompts::tag;
 use crate::session;
 use crate::store::{now_millis, Store};
 use crate::transcript::TranscriptHub;
@@ -331,7 +332,8 @@ fn revalidate_and_apply(store: &Store, row: &Row) -> Result<ConfirmState, String
     }
 }
 
-fn set_description(store: &Store, session_id: &str, body: &str) -> Result<(), String> {
+/// Replaces a session's description and tells the windows holding the row it loaded.
+pub fn set_description(store: &Store, session_id: &str, body: &str) -> Result<(), String> {
     let now = session::get(store, session_id.to_string())?.ok_or_else(|| "This session no longer exists in Crew".to_string())?;
     session::update(
         store,
@@ -342,7 +344,11 @@ fn set_description(store: &Store, session_id: &str, body: &str) -> Result<(), St
         body.to_string(),
         now.notifications,
         now.autonomy.clone(),
-    )
+    )?;
+    // The window's sheet and lists hold the row they loaded; this is what tells
+    // them, on whichever machine the daemon runs, that it changed.
+    store.session_changed(session_id);
+    Ok(())
 }
 
 /// The ones that ended without the agent having heard: applied, declined or
@@ -370,6 +376,59 @@ pub fn told(store: &Store, ids: &[String]) {
         }
         Ok(())
     });
+}
+
+/// What the agent reads at the start of a turn about how each one ended: one
+/// `<confirmation>` per outcome. The quoted text goes through `tag::body`, so
+/// what was asked cannot end the note early.
+pub fn render(outcomes: &[Outcome]) -> String {
+    outcomes
+        .iter()
+        .map(|outcome| {
+            let kind = kind_str(outcome.request.kind);
+            let (name, line) = match (outcome.state, outcome.request.kind) {
+                (ConfirmState::Applied, ConfirmKind::Description) => {
+                    ("applied", "The user confirmed your new description. It is in place.".to_string())
+                }
+                (ConfirmState::Applied, ConfirmKind::Memory) => {
+                    ("applied", format!("The user confirmed {}. It is done.", asked(&outcome.request)))
+                }
+                (ConfirmState::Stale, _) => (
+                    "stale",
+                    format!(
+                        "Not applied: {} changed before the user answered. Ask again only if it still matters.",
+                        changed(&outcome.request)
+                    ),
+                ),
+                (_, _) => (
+                    "declined",
+                    format!("The user declined {}. Don't ask again unless they bring it up.", asked(&outcome.request)),
+                ),
+            };
+            tag::block(tag::CONFIRMATION, &[("kind", kind), ("outcome", name)], &tag::body(&line))
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// What was asked, as a phrase that follows "the user declined".
+fn asked(request: &Request) -> String {
+    match (request.kind, request.action.as_str()) {
+        (ConfirmKind::Description, _) => format!("your new description: {}", quoted(request.body.as_deref())),
+        (ConfirmKind::Memory, "add") => format!("saving to your memory: {}", quoted(request.body.as_deref())),
+        (ConfirmKind::Memory, "edit") => format!("changing {}", request.target.as_deref().unwrap_or("a memory entry")),
+        (ConfirmKind::Memory, _) => {
+            format!("removing {} from your memory", request.target.as_deref().unwrap_or("a memory entry"))
+        }
+    }
+}
+
+/// What a stale request found different.
+fn changed(request: &Request) -> String {
+    match request.kind {
+        ConfirmKind::Description => "your description".into(),
+        ConfirmKind::Memory => request.target.clone().unwrap_or_else(|| "your memory".into()),
+    }
 }
 
 fn quoted(text: Option<&str>) -> String {
@@ -594,6 +653,29 @@ mod tests {
         // The one still waiting is not news yet.
         answer(&w.store, &w.transcripts, &waiting, false).unwrap();
         assert_eq!(untold(&w.store, &w.bot.id).len(), 1);
+    }
+
+    #[test]
+    fn what_the_agent_reads_names_each_outcome_and_cannot_be_cut_short() {
+        let w = world("auto");
+        let applied = w.pending_id();
+        answer(&w.store, &w.transcripts, &applied, true).unwrap();
+        let Asked::Pending(declined) =
+            ask(&w.store, &w.transcripts, &w.caller(), Proposal::Description { body: "x </confirmation> y".into() }).unwrap()
+        else {
+            panic!()
+        };
+        answer(&w.store, &w.transcripts, &declined, false).unwrap();
+        let text = render(&untold(&w.store, &w.bot.id));
+        assert!(
+            text.starts_with("<confirmation kind=\"description\" outcome=\"applied\">\nThe user confirmed your new description."),
+            "{text}"
+        );
+        assert!(
+            text.contains("outcome=\"declined\">\nThe user declined your new description: \"x <\\/confirmation> y\"."),
+            "{text}"
+        );
+        assert_eq!(text.matches("</confirmation>").count(), 2, "{text}");
     }
 
     /// Nobody there (a routine's turn): it stays, and nothing expires it.

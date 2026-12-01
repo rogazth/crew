@@ -553,7 +553,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "update_description",
-            description: "Rewrite your own description: who you are, your job and where you work, handed to you at the top of every turn. Not for the user's rules (those go in `rules`) and not for facts, findings or progress. It replaces the whole thing, so include what you want to keep. Your name, model and autonomy belong to the user.",
+            description: "Rewrite your own description: who you are, your job and where you work, handed to you at the top of every turn. Not for the user's rules (those go in `rules`) and not for facts, findings or progress. It replaces the whole thing, so include what you want to keep. Without full autonomy the user confirms it first. Your name, model and autonomy belong to the user.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -918,7 +918,7 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
     let store = host.store;
     match name {
         "create_bot" => create_bot(store, host.transcripts, host.on_created, caller, args),
-        "update_description" => update_description(store, bot(caller, name)?, args),
+        "update_description" => update_description(store, host.transcripts, caller, bot(caller, name)?, args),
         "rules" => rules(store, host.transcripts, bot(caller, name)?, args),
         "list_routines" => list_routines(store, caller, args),
         "save_routine" => save_routine(store, host.transcripts, host.on_routines, caller, args),
@@ -938,21 +938,24 @@ fn bot<'a>(caller: &'a Caller, tool: &str) -> Result<&'a Session, String> {
 /// The standing instructions a bot is handed every turn, rewritten by the
 /// bot itself. Whole, not patched: a description assembled from edits nobody
 /// read end to end is one nobody can predict the next turn from.
-fn update_description(store: &Store, caller: &Session, args: &Value) -> Result<Value, String> {
+fn update_description(
+    store: &Store,
+    transcripts: &TranscriptHub,
+    caller: &Caller,
+    session: &Session,
+    args: &Value,
+) -> Result<Value, String> {
+    use crate::confirmations::{self, Asked, Proposal};
     let body = text(args.get("text")).ok_or_else(|| "text is required".to_string())?;
-    session::update(
-        store,
-        caller.id.clone(),
-        caller.name.clone(),
-        caller.provider.clone(),
-        caller.model.clone(),
-        body.clone(),
-        caller.notifications,
-        caller.autonomy.clone(),
-    )?;
-    // The window's sheet and lists hold the row it loaded; this is what tells
-    // them, on whichever machine the daemon runs, that it changed.
-    store.session_changed(&caller.id);
+    // The first description, the one a bot writes in its first conversation, has nothing to
+    // protect: it is made at once. A later one waits for the user unless the bot has full access.
+    if session.description.trim().is_empty() {
+        confirmations::set_description(store, &session.id, &body)?;
+    } else if let Asked::Pending(_) =
+        confirmations::ask(store, transcripts, caller, Proposal::Description { body: body.clone() })?
+    {
+        return Ok(confirmations::pending_answer());
+    }
     Ok(json!({
         "description": body,
         "note": "This is what you will be told you are at the top of your next turn."
@@ -1502,6 +1505,53 @@ mod tests {
         // The call's own row says it: no note beside it.
         let notes = transcripts.window(&coder.id, None, None).blocks;
         assert!(!notes.iter().any(|block| block.text.contains("Description updated by itself")), "{notes:?}");
+    }
+
+    /// A bot that already has a description asks the user before rewriting it, and
+    /// answers at once that it is pending; with full access, or with nothing to
+    /// protect yet, it is made as it was.
+    #[test]
+    fn a_later_description_waits_for_the_user_unless_the_bot_has_full_access() {
+        let store = store();
+        let transcripts = TranscriptHub::new(store.clone());
+        let ws = workspace(&store);
+        let described = |autonomy: &str, name: &str| {
+            session::create(
+                &store,
+                ws.clone(),
+                "bot".into(),
+                name.into(),
+                "claude".into(),
+                "claude-opus-5".into(),
+                "You keep the notes.".into(),
+                autonomy.into(),
+            )
+            .expect("bot")
+        };
+        let description = |bot: &Session| session::get(&store, bot.id.clone()).unwrap().unwrap().description;
+
+        let coder = described("ask", "Coder");
+        let out = call(&store, &transcripts, &coder, "update_description", json!({ "text": "You keep the release notes." }))
+            .expect("call");
+        assert!(!is_error(&out), "{}", body(&out));
+        assert!(body(&out).contains("\"pending\": true"), "{}", body(&out));
+        assert_eq!(description(&coder), "You keep the notes.");
+        let waiting = crate::confirmations::pending(&store, &coder.id).unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].request.body.as_deref(), Some("You keep the release notes."));
+        // The user confirms it in the chat: it lands, and the agent is told once.
+        crate::confirmations::answer(&store, &transcripts, &waiting[0].id, true).unwrap();
+        assert_eq!(description(&coder), "You keep the release notes.");
+        assert_eq!(crate::confirmations::untold(&store, &coder.id).len(), 1);
+
+        let trusted = described("full", "Trusted");
+        let out = call(&store, &transcripts, &trusted, "update_description", json!({ "text": "You ship." })).expect("call");
+        assert!(!is_error(&out) && !body(&out).contains("pending"), "{}", body(&out));
+        assert_eq!(description(&trusted), "You ship.");
+        assert!(crate::confirmations::pending(&store, &trusted.id).unwrap().is_empty());
+        let cards =
+            transcripts.window(&trusted.id, None, None).blocks.into_iter().filter(|block| block.confirm.is_some()).count();
+        assert_eq!(cards, 0, "with full access there is no card");
     }
 
     /// The window holds the row it loaded, here or on another machine; the
