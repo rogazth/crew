@@ -1,0 +1,138 @@
+/* Composer v1 (prototype). Tokens come from index.html; nothing here has a raw colour except the thumbnail art. */
+:where(.sheet) { position: relative; }
+:root { --cmp-bg: var(--sheet); --cmp-line: oklch(26% 0.01 70 / 0.14); --cmp-shadow: 0 1px 2px rgb(40 30 20 / 0.05), 0 8px 28px -10px rgb(40 30 20 / 0.22); }
+html[data-theme="dark"] { --cmp-bg: color-mix(in oklab, var(--sheet), white 5%); --cmp-line: oklch(100% 0 0 / 0.14); --cmp-shadow: 0 8px 28px -10px rgb(0 0 0 / 0.65); }
+
+/* Where it lives when index.html has no [data-composer-host] yet. */
+.cmp-auto-host { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; pointer-events: none; }
+@media (min-width: 1000px) { html[data-panel="on"] .vB1 .cmp-auto-host { right: var(--panel-w); } }
+[data-composer-host] { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; pointer-events: none; }
+[data-composer-host] > .cmp { pointer-events: none; }
+
+/* The chat clears the composer so the last line is never under it. */
+.zone.body .chat { padding-bottom: calc(var(--cmp-h, 120px) + 52px); }
+.msg-u { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-files { align-self: flex-end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: -14px; max-width: 82%; }
+.msg-files span { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 9px; border-radius: 8px; background: var(--fill); font-size: 12px; color: var(--muted); }
+.msg-files span b { font-weight: 400; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.cmp { position: relative; container-type: inline-size; pointer-events: none; }
+/* The soft fade: the conversation dissolves into the sheet above the field. */
+.cmp::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; top: -56px; pointer-events: none; border-radius: 0 0 var(--r-sheet) var(--r-sheet);
+  background: linear-gradient(to bottom, transparent, var(--sheet) 56px); }
+.cmp-col { position: relative; max-width: 680px; margin: 0 auto; padding: 0 32px 16px; pointer-events: none; }
+.cmp-card { position: relative; pointer-events: auto; background: var(--cmp-bg); border-radius: 20px; box-shadow: 0 0 0 1px var(--cmp-line), var(--cmp-shadow); transition: box-shadow 150ms; }
+.cmp-card:focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--text) 28%, transparent), var(--cmp-shadow); }
+
+.cmp svg { display: block; flex: none; }
+.cmp button { -webkit-app-region: no-drag; }
+.cmp button:focus-visible { outline: 1.5px solid var(--text); outline-offset: 1px; }
+
+/* queued messages */
+.cmp-q { display: flex; flex-direction: column; gap: 4px; padding: 8px 8px 0; }
+.cmp-q:empty { display: none; }
+.cmp-qi { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 4px 0 10px; border-radius: 12px; background: var(--fill); color: var(--muted); font-size: 13px; }
+.cmp-qi .qt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.cmp-qi .ql { flex: none; font-size: 11.5px; color: var(--muted); }
+.cmp-qi .ibtn { width: 24px; height: 24px; border-radius: 7px; }
+@container (max-width: 460px) { .cmp-qi .ql { display: none; } }
+
+/* attachments */
+.cmp-atts { display: flex; gap: 8px; align-items: center; padding: 12px 12px 0; overflow-x: auto; scrollbar-width: none; }
+.cmp-atts:empty { display: none; }
+.cmp-atts::-webkit-scrollbar { display: none; }
+.att { position: relative; flex: none; }
+.att .rm { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: var(--cmp-bg); color: var(--text); box-shadow: 0 0 0 1px var(--cmp-line); opacity: 0; transition: opacity 120ms; }
+.att:hover .rm, .att:focus-within .rm, .att .rm:focus-visible { opacity: 1; }
+@media (hover: none) { .att .rm { opacity: 1; } }
+.att .rm:hover { background: var(--selected); }
+.att.img { width: 52px; height: 52px; border-radius: 12px; background: var(--fill) center / cover no-repeat; box-shadow: inset 0 0 0 0.5px var(--hairline); }
+.att.file { display: flex; align-items: center; gap: 8px; height: 52px; max-width: 240px; padding: 0 12px 0 10px; border-radius: 12px; background: var(--fill); }
+.att.file .fi { color: var(--icon); }
+.att.file .fn { display: flex; flex: 0 1 auto; min-width: 0; flex-direction: column; gap: 1px; }
+.att.file .nm { display: flex; white-space: nowrap; font-size: 13px; line-height: 18px; color: var(--text); }
+.att.file .nm .fst { flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.att.file .nm .fex { flex: none; }
+.att.file small { font-size: 11.5px; line-height: 15px; color: var(--muted); }
+.att.cmd { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 9px; border-radius: 999px; background: var(--selected); font-size: 13px; }
+.att.cmd .rm { position: static; width: 18px; height: 18px; opacity: 0.7; box-shadow: none; background: none; }
+.att.cmd .rm:hover { opacity: 1; background: var(--hover); }
+
+/* the field */
+.cmp-ta { display: block; width: 100%; box-sizing: border-box; resize: none; border: 0; outline: 0; background: none; margin: 0; overscroll-behavior: contain;
+  padding: 14px 18px 6px; min-height: 48px; font: 14px/1.55 var(--sans); color: var(--text); caret-color: var(--text); }
+.cmp-ta::placeholder { color: var(--muted); opacity: 1; }
+.cmp-ta::-webkit-scrollbar { width: 8px; } .cmp-ta::-webkit-scrollbar-thumb { background: var(--selected); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+
+/* the quiet row */
+.cmp-row { display: flex; align-items: center; gap: 4px; padding: 2px 8px 8px; }
+.cmp-row .sp { flex: 1; }
+.cmp-row .ibtn { color: var(--muted); }
+.cmp-row .ibtn:hover { color: var(--text); }
+.who { position: relative; min-width: 0; }
+.who-b { display: flex; align-items: center; gap: 7px; max-width: 100%; height: 28px; padding: 0 8px 0 5px; border-radius: 8px; color: var(--muted); font-size: 13px; -webkit-app-region: no-drag; }
+.who-b:hover, .who-b[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+.who-b img { width: 20px; height: 20px; border-radius: 50%; }
+.who-b .wn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-b .wm { color: var(--muted); font-size: 12px; opacity: 0.8; }
+.cmp-send { position: relative; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; flex: none; background: var(--fill); color: var(--muted); transition: background 140ms, color 140ms, transform 100ms; -webkit-app-region: no-drag; }
+.cmp-send[data-mode="rest"] { cursor: default; }
+.cmp-send[data-mode="send"], .cmp-send[data-mode="stop"] { background: var(--text); color: var(--sheet); }
+.cmp-send[data-mode="send"]:hover, .cmp-send[data-mode="stop"]:hover { background: color-mix(in oklab, var(--text) 82%, var(--sheet)); }
+.cmp-send[data-mode="send"]:active, .cmp-send[data-mode="stop"]:active { transform: scale(0.94); }
+.cmp-send[data-mode="stop"]::after { content: ""; position: absolute; left: -3px; top: -3px; width: calc(100% + 6px); height: calc(100% + 6px); box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--selected); border-top-color: var(--text); animation: cmp-spin 1.2s linear infinite; pointer-events: none; }
+@keyframes cmp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cmp-send[data-mode="stop"]::after { content: ""; position: absolute; left: -3px; top: -3px; width: calc(100% + 6px); height: calc(100% + 6px); box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--selected); border-top-color: var(--text); animation: cmp-spin 1.2s linear infinite; pointer-events: none; } }
+
+/* menus */
+.cmpw { position: relative; }
+.cmp-menu { position: absolute; z-index: 4; left: 0; bottom: calc(100% + 8px); width: min(360px, 100%); max-height: 320px; overflow-y: auto; padding: 6px; pointer-events: auto;
+  background: var(--cmp-bg); border-radius: 14px; box-shadow: 0 0 0 1px var(--cmp-line), 0 14px 40px -12px rgb(40 30 20 / 0.3); -webkit-user-select: none; user-select: none; }
+html[data-theme="dark"] .cmp-menu { box-shadow: 0 0 0 1px var(--cmp-line), 0 14px 40px -12px rgb(0 0 0 / 0.7); }
+.cmp-menu[hidden] { display: none; }
+.cmp-menu .gl { padding: 8px 10px 4px; font-size: 11px; font-weight: 500; color: var(--muted); }
+.cmp-menu .gl:first-child { padding-top: 4px; }
+.mi { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 5px 10px; border-radius: 9px; text-align: left; }
+.mi[aria-selected="true"], .mi:hover { background: var(--selected); }
+.mi .mic { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--icon); }
+.mi img.mic { border-radius: 50%; }
+.mi .mt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mi .mn { font-size: 13.5px; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mi .md { font-size: 12px; line-height: 16px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mi .ck { flex: none; color: var(--text); }
+.cmp-menu .none { padding: 12px 10px; color: var(--muted); font-size: 13px; }
+.who-menu { left: 8px; bottom: calc(100% + 8px); width: 280px; max-width: 100%; }
+.seg { display: flex; gap: 2px; margin: 2px 4px 4px; padding: 2px; border-radius: 10px; background: var(--fill); }
+.seg button { flex: 1; height: 28px; border-radius: 8px; font-size: 12.5px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--cmp-bg); color: var(--text); box-shadow: 0 0 0 0.5px var(--cmp-line), 0 1px 2px rgb(0 0 0 / 0.06); }
+.mdiv { height: 1px; margin: 6px 4px; background: var(--hairline); }
+
+/* thinking, the answer, stopped */
+.cmp-think { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.cmp-think img { width: 18px; height: 18px; border-radius: 50%; animation: cmp-pulse 1.8s ease-in-out infinite; }
+@keyframes cmp-pulse { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .cmp-think img { animation: none; } }
+.cmp-stopped { margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--muted); }
+.msg-a { overflow-wrap: anywhere; }
+
+/* jump to latest */
+.cmp-jump { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 13px 0 10px;
+  border-radius: 999px; background: var(--cmp-bg); color: var(--text); font-size: 12.5px; pointer-events: auto; box-shadow: 0 0 0 1px var(--cmp-line), 0 6px 18px -8px rgb(40 30 20 / 0.3); }
+.cmp-jump[hidden] { display: none; }
+.cmp-jump:hover { background: color-mix(in oklab, var(--cmp-bg), var(--text) 5%); }
+
+/* centred: a new blank chat. The composer sits in the middle of the pane with a greeting above. */
+.cmp-hello { display: none; }
+:is([data-composer-host], .cmp-auto-host):has(> .cmp[data-mode="centered"]) { top: 0; }
+.cmp[data-mode="centered"] { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; padding-top: var(--hh, 52px); }
+.cmp[data-mode="centered"]::before { display: none; }
+.cmp[data-mode="centered"] .cmp-col { padding-bottom: 0; width: 100%; box-sizing: border-box; }
+.cmp[data-mode="centered"] .cmp-hello { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-bottom: 24px; text-align: center; pointer-events: none; }
+.cmp-hello img { width: 44px; height: 44px; }
+.cmp-hello h2 { margin: 0; font: 600 22px/1.25 var(--sans); letter-spacing: -0.01em; color: var(--text); }
+.cmp[data-mode="centered"] .cmp-menu, .cmp[data-mode="centered"] .cmp-jump { bottom: auto; top: calc(100% + 8px); }
+/* A blank chat has nothing above the greeting (this also keeps the "Centered" demo honest over the mock conversation). */
+.sheet:has(.cmp[data-mode="centered"]) .zone.body .chat > :not([data-cmp-msg]) { display: none; }
+
+.cmp-qi .qsend { flex: none; height: 22px; padding: 0 9px; border-radius: 7px; font-size: 12px; color: var(--text); background: var(--selected); }
+.cmp-qi .qsend:hover { background: color-mix(in oklab, var(--selected), var(--text) 8%); }

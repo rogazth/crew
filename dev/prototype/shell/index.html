@@ -1,0 +1,1630 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throwaway. Never commit.
+  Layer 0 decided: B's sidebar, straight on the glass. Workspaces are a row of marks (no menu).
+  Now: the sidebar filled in, tabs in the sheet's header row, and what material the right panel is.
+    ?panel=on|off  off must look identical in all three; below 1000px the panel hides
+    ?side=on|off   the sidebar folds (button at x=84)
+    ?bar=on|min|off  the prototype bar (starts folded in the Electron window)
+
+  Visible copy is real app copy (Crew is a general AI app). Nothing is captioned: empty is empty.
+
+  Layers (add one at a time, in this order):
+    0 skeleton   decided
+    1 sidebar    <- filled in this round
+    1b tabs      <- this round
+    2 sheet      header, composer, chat
+    3 objects    bubbles, widgets, cards
+    4 moments    empty states, ASCII, loading
+
+  Rules every layer keeps:
+    - Only the ground lets the wallpaper through. The sheet is opaque: no text over wallpaper.
+    - Colour comes from the tokens below. No raw colours inside a layer.
+    - In the real app the window is opaque and paints the wallpaper itself (main.cjs, #desk).
+      In the browser backdrop-filter stands in for it.
+-->
+<html lang="es" data-theme="light" data-panel="on" data-side="on" data-tabs="pills" data-wall="none">
+<head>
+<script>if (new URLSearchParams(location.search).get("shell") === "electron") document.documentElement.dataset.shell = "electron"; if (new URLSearchParams(location.search).get("shot")) document.documentElement.dataset.shot = "";</script>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Crew shell prototype</title>
+<style>
+  /* ── Tokens ───────────────────────────────────────────── */
+  @property --side-w { syntax: "<length>"; inherits: true; initial-value: 260px; }
+  :root {
+    --glass: 0.4; /* how much wallpaper shows through the ground, 0..1 */
+    --ground: 246 243 238;
+    --island: rgb(255 255 255 / 0.5);
+    --island-hover: rgb(255 255 255 / 0.66);
+    --home-bg: oklch(91% 0.006 75); /* --island over the glass, flattened so nothing shows through it */
+    --lens-bg: rgb(255 255 255 / 0.3); /* matte: a fill and nothing else, no edge, no shadow */
+    --ok: oklch(66% 0.13 150);
+    --danger: oklch(55% 0.17 27);
+    --sheet: #fdfcfa;
+    --text: oklch(26% 0.01 70);
+    --icon: oklch(40% 0.012 70);
+    --muted: oklch(52% 0.012 70);
+    --muted-glass: oklch(40% 0.012 70); /* --muted tuned for text that sits straight on the glass */
+    --hairline: oklch(26% 0.01 70 / 0.09);
+    --fill: oklch(26% 0.01 70 / 0.06);
+    --hover: oklch(26% 0.01 70 / 0.06);
+    --selected: oklch(26% 0.01 70 / 0.1);
+    --sheet-recessed: oklch(93.2% 0.007 75); /* the panel: a visible step under the sheet (99%), a touch under the ground token (96%), well above the glass of a dark wallpaper */
+    --tab-on: oklch(26% 0.01 70 / 0.065); /* active tab: a step under --selected so it does not compete with the sidebar row */
+    --tab-hover: oklch(26% 0.01 70 / 0.045);
+    --shade: oklch(26% 0.01 70 / 0.09); /* scroll cue under the header */
+    --attention: oklch(72% 0.15 65);
+    --mark-bg: oklch(82% 0.06 var(--h, 70));
+    --mark-fg: oklch(32% 0.07 var(--h, 70));
+    --shadow-sheet: 0 0 0 0.5px rgb(40 30 20 / 0.08), 0 1px 2px rgb(40 30 20 / 0.05), 0 10px 32px -10px rgb(40 30 20 / 0.2);
+    --shadow-pane: 0 0 0 0.5px rgb(40 30 20 / 0.10), 0 0 28px 2px rgb(40 30 20 / 0.10); /* the main pane one layer above the sidebar and the panel: a 0.5px edge and a wide, faint blur */
+    --shadow-window: 0 0 0 0.5px rgb(0 0 0 / 0.25), 0 30px 80px -20px rgb(0 0 0 / 0.5);
+    --r-window: 12px;
+    --r-sheet: 14px;
+    --gap: 8px;
+    --side-w: 260px;
+    --panel-w: 320px;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  }
+  html[data-theme="dark"] {
+    --ground: 24 23 21;
+    --island: rgb(255 255 255 / 0.1);
+    --island-hover: rgb(255 255 255 / 0.17);
+    --home-bg: oklch(40% 0.008 75);
+    --lens-bg: rgb(255 255 255 / 0.09);
+    --ok: oklch(74% 0.13 150);
+    --danger: oklch(72% 0.15 27);
+    --sheet: oklch(21% 0.004 70);
+    --text: oklch(95% 0.005 70);
+    --icon: oklch(84% 0.006 70);
+    --muted: oklch(72% 0.008 70);
+    --muted-glass: oklch(80% 0.008 70);
+    --hairline: oklch(100% 0 0 / 0.09);
+    --fill: oklch(100% 0 0 / 0.08);
+    --hover: oklch(100% 0 0 / 0.07);
+    --selected: oklch(100% 0 0 / 0.12);
+    --sheet-recessed: oklch(15.5% 0.004 70); /* dark: a step darker than the sheet (21%); the glass round it is lighter than both */
+    --tab-on: oklch(100% 0 0 / 0.08);
+    --tab-hover: oklch(100% 0 0 / 0.055);
+    --shade: rgb(0 0 0 / 0.3);
+    --attention: oklch(78% 0.14 70);
+    --mark-bg: oklch(42% 0.07 var(--h, 70));
+    --mark-fg: oklch(92% 0.04 var(--h, 70));
+    --shadow-sheet: 0 0 0 0.5px rgb(255 255 255 / 0.08), 0 10px 32px -10px rgb(0 0 0 / 0.6);
+    --shadow-pane: 0 0 0 0.5px rgb(255 255 255 / 0.10), 0 0 28px 2px rgb(0 0 0 / 0.30); /* dark leans on the edge more than the blur */
+  }
+  @property --pv { syntax: "<number>"; inherits: true; initial-value: 0; } /* B4: how far the panel has slid out, 0 closed, 1 open */
+  /* The sidebar's collapse is ChatGPT desktop's: one progress 0..1 (--side-w, as a length), the same spring both ways (stiffness 799,
+     damping 50.9, mass 1: zeta 0.9, about 0.1% overshoot), written out as a CSS linear() easing sampled from the spring's step response. */
+  html { --spring: linear(0, 0.0198, 0.0698, 0.1385, 0.2175, 0.3006, 0.3833, 0.4628, 0.537, 0.6049, 0.6659, 0.7201, 0.7674, 0.8084, 0.8435, 0.8733, 0.8984, 0.9193, 0.9365, 0.9507, 0.9622, 0.9714, 0.9788, 0.9846, 0.9892, 0.9927, 0.9954, 0.9974, 0.9988, 0.9999, 1.0006, 1.001, 1.0013, 1.0015, 1.0015, 1.0015, 1.0014, 1.0013, 1.0012, 1.0011, 1); transition: --side-w 300ms var(--spring), --pv 200ms cubic-bezier(.22, 1, .36, 1); }
+  /* the main pane, the sidebar's opacity and the first tab's offset all follow the one animated length */
+  :root { --sw: clamp(0px, var(--side-w), 260px); --open: calc(var(--sw) / 260px); /* 1 open, 0 folded, on the one animated curve */ }
+  html[data-side="off"] { --side-w: 0px; }
+
+  /* ── Desktop: the wallpaper behind the window ─────────── */
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 13px/1.4 var(--sans);
+    color: var(--text);
+    background: #6f7c86;
+    overflow: hidden;
+  }
+  /* The chrome is not text: Cmd+A selects nothing in it. Only where content will live, and in inputs, text selects. */
+  body, button { -webkit-user-select: none; user-select: none; cursor: default; }
+  [data-selectable], [data-selectable] * { -webkit-user-select: text; user-select: text; cursor: auto; }
+  [data-selectable] :is(button, a, summary, label, select, [role="button"], [role="switch"], [role="tab"], [role="menuitem"], [role="checkbox"], [data-tip]), [data-selectable] :is(button, a, summary, label, select, [role="button"], [role="switch"], [role="tab"], [role="menuitem"]) * { -webkit-user-select: none; user-select: none; cursor: default; } /* controls keep the arrow and are never selected; only text and fields get the I-beam */
+  [data-selectable] :is(input, textarea) { cursor: text; }
+  [data-selectable]:empty { -webkit-user-select: none; user-select: none; } /* empty zones add a stray newline to a select-all */
+  input, textarea { -webkit-user-select: text; user-select: text; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: default; }
+  /* The wallpaper lives on #desk, fixed behind everything. In Electron the page moves it (see the script). */
+  #desk {
+    position: fixed; z-index: -1; left: 0; top: 0; overflow: hidden;
+    width: var(--desk-w, 100vw); height: var(--desk-h, 100vh);
+    transform-origin: 50% 50%;
+    will-change: transform;
+    background: #6f7c86;
+  }
+  #desk::before { content: ""; position: absolute; inset: 0; background: #6f7c86 center / cover no-repeat; }
+  html[data-wall="mine"] #desk::before, html[data-wall="other"] #desk::before { background-image: var(--custom-wall, url(wallpaper.jpg)); }
+  /* Stress case: bright and busy. */
+  html[data-wall="busy"] #desk::before {
+    background-image:
+      repeating-linear-gradient(115deg, rgb(255 255 255 / 0.55) 0 14px, transparent 14px 60px),
+      conic-gradient(from 40deg at 30% 40%, #ff5fa2, #ffd84d, #4dd6ff, #ffffff, #7dff9b, #ff5fa2);
+  }
+  html[data-wall="dark"] #desk::before {
+    background-image:
+      radial-gradient(60% 50% at 78% 82%, #ff7a3d 0%, transparent 70%),
+      radial-gradient(50% 60% at 15% 20%, #233a7a 0%, transparent 75%),
+      linear-gradient(#07080d, #0c0d14);
+  }
+  /* No wallpaper at all (mobile, web, a machine without vibrancy): our own ground with grain. */
+  html[data-wall="none"] #desk::before {
+    background-image:
+      var(--grain),
+      radial-gradient(90% 70% at 70% 100%, rgb(var(--ground)) 0%, transparent 70%),
+      linear-gradient(oklch(62% 0.02 70), oklch(40% 0.015 70));
+  }
+  :root {
+    --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* ── Window: one pane of glass ────────────────────────── */
+  .win {
+    position: fixed;
+    inset: 28px 28px 84px;
+    display: grid;
+    border-radius: var(--r-window);
+    overflow: hidden;
+    background: var(--grain), rgb(var(--ground) / calc(1 - var(--glass)));
+    -webkit-backdrop-filter: blur(60px) saturate(170%);
+    backdrop-filter: blur(60px) saturate(170%);
+    box-shadow: var(--shadow-window);
+  }
+  /* Electron: opaque window, the wallpaper is painted by #desk. */
+  html[data-shell="electron"] .win { inset: 0; border-radius: 0; box-shadow: none; }
+  html[data-shell="electron"]:not([data-shot]) .lights { display: none; } /* the real ones show; --shot draws these where they are */
+  /* The window drags from its top strip, as the real app's does. */
+  html[data-shell="electron"] body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--hh); -webkit-app-region: drag; z-index: -1; } /* behind the window: at z 5 it sat over the header and took every click (elementFromPoint gave BODY on the tabs). The drag region is geometry, not paint order. */
+  /* Baked glass: no backdrop-filter (it re-blurs every frame while the layer moves). The blur and the
+     saturation are static filters on a tiny pre-blurred copy of the picture. #desk::before overscans so
+     the blurred edge never shows. */
+  html[data-shell="electron"] .win { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  html[data-shell="electron"] #desk::before { inset: -90px; filter: blur(36px) saturate(170%); }
+  html[data-shell="electron"][data-wall="mine"] #desk::before { background-image: var(--soft-wall, var(--custom-wall)); }
+  html:not([data-shell="electron"]) .only-electron { display: none !important; }
+
+  
+  /* One fixed place for the lights in both states: their centre line (32px) is the sheet header's (10px inset + 44px / 2). */
+  .lights { position: absolute; top: calc((var(--hh) - 12px) / 2); left: 16px; display: flex; gap: 8px; z-index: 6; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.15); }
+  .lights i:nth-child(1) { background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+
+  /* Fixed to the window, not to the sidebar: it stays put when the sidebar folds. */
+  .collapse { position: fixed; left: calc(var(--wx) + 84px); top: calc(var(--wy) + (var(--hh) - 28px) / 2); width: 28px; height: 28px; z-index: 6; -webkit-app-region: no-drag; }
+
+
+  /* Icon buttons (28px hit area, 16px icon). */
+  .ibtn { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--icon); -webkit-app-region: no-drag; }
+  .ibtn:hover { background: var(--hover); color: var(--text); }
+  .ibtn svg, .collapse svg { display: block; }
+  .collapse { display: grid; place-items: center; border-radius: 8px; color: var(--icon); }
+  .collapse:hover { background: var(--hover); color: var(--text); }
+
+  .zone { position: relative; min-width: 0; min-height: 0; }
+
+  /* ── Sidebar: lightly filled, straight on the glass ────── */
+  .side { width: var(--sw); overflow: hidden; min-width: 0; }
+  .side-in { width: 260px; height: 100%; display: grid; grid-template-rows: 28px 28px minmax(0, 1fr) 40px; gap: 14px; padding: calc(var(--hh) + 2px) 10px 10px 12px; opacity: var(--open); }
+  .spaces { position: relative; display: flex; gap: 8px; align-items: center; }
+  /* The active workspace's lens: frosted glass set a step lighter than the sidebar, 4px proud of the mark all round, BEHIND the marks.
+     It slides to the next mark on the sidebar's spring (--spring), so it passes behind the icons in between. --i is the mark's index. */
+  .lens { position: absolute; z-index: 0; left: 0; top: -4px; width: 36px; height: 36px; border-radius: 12px; pointer-events: none;
+    background: var(--lens-bg);
+    transform: translateX(calc(var(--i) * 36px - 4px)); }
+  /* The lens's own motion: critically damped (zeta 1, omega 30), so it never overshoots; it has settled by 300ms. Sampled as linear(). */
+  .lens.go { --lens-ease: linear(0, 0.0218, 0.0754, 0.1472, 0.2275, 0.3101, 0.3908, 0.467, 0.5372, 0.6007, 0.6575, 0.7075, 0.7513, 0.7894, 0.8222, 0.8503, 0.8743, 0.8947, 0.912, 0.9266, 0.9389, 0.9492, 0.9579, 0.9651, 0.9711, 0.9761, 0.9803, 0.9837, 0.9866, 0.989, 0.9909, 0.9925, 0.9939, 0.995, 0.9959, 0.9966, 0.9972, 0.9977, 0.9982, 0.9985, 1);
+    transition: transform 300ms var(--lens-ease); } /* only after the first paint: it must not slide in from x=0 */
+  @media (prefers-reduced-motion: reduce) { .lens.go { transition: none; } }
+  .mark {
+    position: relative; z-index: 1; flex: none; width: 28px; height: 28px; border-radius: 8px;
+    display: grid; place-items: center; font: 600 12px/1 var(--sans);
+    background: var(--mark-bg); color: var(--mark-fg); -webkit-app-region: no-drag; /* fully opaque: the lens passes behind it */
+  }
+  .mark.img { background: none; overflow: hidden; }
+  /* --z scales an image whose artwork has transparent margin (crew.png: 6px of 64 on every side) until the artwork fills the 28px box,
+     so the ring sits 1px from what is seen, not from the box. */
+  .mark.img img { width: 100%; height: 100%; object-fit: contain; border-radius: 8px; display: block; transform: scale(var(--z, 1)); }
+  .mark.home { background: var(--home-bg); color: var(--icon); }
+  .mark.cur { opacity: 1; } /* the lens is what marks it */
+  .mark:hover { opacity: 1; }
+  .mark .dot { position: absolute; top: -2px; right: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--attention); box-shadow: 0 0 0 1.5px rgb(var(--ground) / 0.9); }
+  .ws { position: relative; display: flex; align-items: center; justify-content: space-between; padding-left: 2px; }
+  /* Places: Routines, Services and Workspace settings as a row of three icon buttons under the title. Each opens a tab. */
+  .side-in { grid-template-rows: 28px 28px 28px minmax(0, 1fr) 40px; }
+  .wsname { display: inline-flex; align-items: center; margin-left: -6px; padding: 5px 6px; font: 600 15px/1 var(--sans); letter-spacing: -0.01em; }
+  .places { display: flex; align-items: center; gap: 4px; margin-left: -4px; }
+  /* The tooltip: one small dark pill below the icon, after a short delay and a quick fade (script: showTip). */
+  .tip { position: fixed; z-index: 40; padding: 5px 8px; border-radius: 7px; background: rgb(28 26 24 / 0.94); color: #f4f2ee; font: 500 11.5px/1 var(--sans); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 100ms; }
+  .tip.on { opacity: 1; }
+  .pbtn { position: relative; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--icon); -webkit-app-region: no-drag; }
+  .pbtn:hover { background: var(--hover); color: var(--text); }
+  .pbtn svg { display: block; }
+  .pbtn .cnt { position: absolute; top: 1px; right: -1px; min-width: 12px; height: 12px; padding: 0 3px; border-radius: 6px; background: var(--selected); color: var(--text); font: 600 8px/12px var(--sans); text-align: center; }
+  .plus { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--island); color: var(--text); -webkit-app-region: no-drag; }
+  .plus:hover { background: var(--island-hover); } /* a light lift of its own fill, as small a step as .ibtn:hover */
+  .list { overflow-y: auto; overflow-x: hidden; min-height: 0; margin: 0 -4px 0 -4px; padding: 0 4px; }
+  /* Thin overlay scrollbar: only a thumb, only while the pointer is over the list; the bottom edge fades instead of cutting. */
+  .list::-webkit-scrollbar { width: 6px; }
+  .list::-webkit-scrollbar-thumb { background: transparent; border-radius: 3px; }
+  .list:hover::-webkit-scrollbar-thumb { background: var(--selected); }
+  .list[data-fade="true"] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
+  /* Bots: one per row like a chat list. The avatar is the figure's own silhouette, on nothing; two lines of text beside it. */
+  .brow { display: flex; align-items: center; gap: 10px; width: 100%; height: 52px; padding: 0 8px; border-radius: 8px; text-align: left; -webkit-app-region: no-drag; }
+  .brow:hover { background: var(--hover); }
+  .brow.sel { background: var(--selected); }
+  .brow .face { position: relative; flex: none; width: 36px; height: 36px; }
+  .brow .face img { display: block; width: 36px; height: 36px; }
+  .brow .bt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .brow .bn, .brow .bp { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .brow .bn { font: 500 13.5px/18px var(--sans); color: var(--text); }
+  .brow .bp { font: 400 12px/16px var(--sans); color: var(--muted-glass); }
+  /* The badge sits on the avatar's bottom-right, a 2px ring of the glass colour cutting it from the figure. */
+  .bdg { position: absolute; right: -3px; bottom: -2px; width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 2px rgb(var(--ground) / 0.9); }
+  .bdg.need { background: var(--attention); }
+  .bdg.busy { background: rgb(var(--ground)); }
+  .bdg.busy::after { content: ""; position: absolute; inset: 2px; }
+  .acts { display: flex; gap: 8px; }
+  .grp-l { font: 500 11px/1 var(--sans); color: var(--muted-glass); padding: 0 8px; margin: 16px 0 6px; }
+  .grp-l:first-child { margin-top: 0; }
+  .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border-radius: 8px; text-align: left; -webkit-app-region: no-drag; }
+  .row:hover { background: var(--hover); }
+  .row.sel { background: var(--selected); }
+  .row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .row .m { flex: none; font-size: 11px; color: var(--muted-glass); font-variant-numeric: tabular-nums; }
+  .st { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+  .st.need { background: var(--attention); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  /* THE spinner: a faint full track and a moving arc. Give any element the class "spinner" and a width and height (14px by default);
+     --sp-w sets the line, --sp-dur the turn. The sidebar's working dot (.st.busy), the avatar badge and the Work panel's row wear it too. */
+  .spinner, .st.busy, .bdg.busy::after, .wr .spin { box-sizing: border-box; border-radius: 50%; border: var(--sp-w, 1.5px) solid color-mix(in oklab, var(--icon) 22%, transparent); border-top-color: var(--icon); animation: spin var(--sp-dur, 1s) linear infinite; }
+  .spinner { display: inline-block; flex: none; width: 14px; height: 14px; }
+  @media (prefers-reduced-motion: reduce) { .spinner, .st.busy, .bdg.busy::after { animation: none; } html { transition: none; } }
+  .foot { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 4px; }
+  .me { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--island); font: 600 10px/1 var(--sans); color: var(--icon); }
+
+  /* ── Tabs: pills, quiet, compact. One header row, no divider ────────── */
+  /* The strip is laid out by the script (tab engine below): every tab is absolutely placed at an x with a width, so a new tab can grow
+     from 0, a closed one can collapse, the others slide, and ONE shared highlight (.hl) slides under the active one. Everything moves on
+     --crit, the lens's critically damped spring (zeta 1, omega 30): it settles in 300ms and never overshoots. */
+  :root { --crit: linear(0, 0.0218, 0.0754, 0.1472, 0.2275, 0.3101, 0.3908, 0.467, 0.5372, 0.6007, 0.6575, 0.7075, 0.7513, 0.7894, 0.8222, 0.8503, 0.8743, 0.8947, 0.912, 0.9266, 0.9389, 0.9492, 0.9579, 0.9651, 0.9711, 0.9761, 0.9803, 0.9837, 0.9866, 0.989, 0.9909, 0.9925, 0.9939, 0.995, 0.9959, 0.9966, 0.9972, 0.9977, 0.9982, 0.9985, 1); }
+  /* Three styles share one engine and one overflow rule: tabs keep their natural width while they fit; when they do not, the inactive ones
+     shrink evenly (label ellipsized) down to a minimum, the active one keeps its natural width, and below the minimum the strip scrolls a
+     window of whole tabs. No style ever turns a tab into a bare icon.
+       pills       a soft fill slides under the active tab.
+       connected   the header is a recessed band; the active tab is the sheet's own colour and flows into the content below.
+       agents      every tab opens with its agent's face (or the file's / page's icon); the state sits on the face like the sidebar's badge. */
+  /* The style (data-style on each .tabgroup) is the page's choice for the MAIN strip; the right panel's strip is always pills. */
+  .tabgroup { --tab-h: 28px; --tab-top: 0px; --tab-c: 14px; --tab-band: 28px; --hl-bg: var(--sheet); --ring: var(--sheet); }
+  .tabgroup[data-style="connected"] { --tab-h: 44px; --tab-top: 0px; --tab-c: 22px; --tab-band: 44px; } /* the tab is the header's full height: it stands on the content's edge and its top is the pane's top, label on the lights' centre line */
+  .rpanel .tabgroup { --ring: var(--sheet-recessed); }
+  .tabgroup { position: relative; display: flex; align-items: center; min-width: 0; flex: none; height: var(--tab-band); -webkit-app-region: no-drag; }
+  .tabgroup[data-style="connected"] { margin: 0 -10px; } /* room for the inverted corners at the first and last tab */
+  /* The strip's width is set by the script (the tabs that show), so only that box is a no-drag zone of the header. */
+  .tabs { position: relative; width: 0; height: var(--tab-band); overflow: hidden; -webkit-app-region: no-drag; transition: width 300ms var(--crit);
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--ml, 0px), #000 calc(var(--mw, 100%) - var(--mr, 0px)), transparent var(--mw, 100%));
+    mask-image: linear-gradient(to right, transparent, #000 var(--ml, 0px), #000 calc(var(--mw, 100%) - var(--mr, 0px)), transparent var(--mw, 100%)); }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs-in { position: relative; height: var(--tab-band); transition: width 300ms var(--crit); }
+  .hl { position: absolute; left: 0; top: var(--tab-top); height: var(--tab-h); width: 0; border-radius: 8px; background: var(--tab-on); pointer-events: none; opacity: 0;
+    transition: transform 300ms var(--crit), width 300ms var(--crit); }
+  .hl.on { opacity: 1; }
+  .tabs.still, .tabs.still .hl, .tabs.still .tab, .tabs.still .tabs-in, .tabs.still .sep { transition: none !important; }
+  .tab {
+    position: absolute; left: 0; top: var(--tab-top); display: flex; align-items: center; height: var(--tab-h); padding-bottom: calc(var(--tab-h) - 2 * var(--tab-c)); overflow: hidden; text-align: left;
+    padding-left: 10px; padding-right: 10px; border-radius: 8px; color: var(--muted); font-size: 13px; -webkit-app-region: no-drag;
+    transition: transform 300ms var(--crit), width 300ms var(--crit), background 120ms, color 120ms, opacity 150ms;
+  }
+  .tab.closing { pointer-events: none; opacity: 0; }
+  .tab .l { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity 120ms; }
+  .tab.on { color: var(--text); font-weight: 500; }
+  .tab:hover:not(.on) { background: var(--tab-hover); color: var(--text); }
+  /* Unread: the label is at full weight and full ink until the tab is opened. */
+  .tab[data-unread]:not(.on) { color: var(--text); font-weight: 500; }
+  /* State marks, the sidebar's own sizes: an 8px spinner (a faint track and a moving arc, like the Work panel's) while the bot works, the
+     attention dot when it needs you. pills and connected carry them in front of the label; agents put them on the agent's face. */
+  .tab .si, .tab .ti { position: absolute; left: 10px; display: none; pointer-events: none; }
+  .tab .si { top: calc(var(--tab-c) - 4px); width: 8px; height: 8px; border-radius: 50%; }
+  /* .si.busy also wears the shared .spinner class (faint track, moving arc); the size comes from here */
+  .tab .si.need { background: var(--attention); }
+  .tab[data-st] .si { display: block; }
+  .tab[data-st] .l { margin-left: 14px; }
+  .tab .ti { top: calc(var(--tab-c) - 8px); transition: opacity 120ms; }
+  .tab .ti.av { width: 16px; height: 16px; object-fit: contain; }
+  .tabgroup[data-style="agents"] .tab .ti { display: block; }
+  .tabgroup[data-style="agents"] .tab .l, .tabgroup[data-style="agents"] .tab[data-st] .l { margin-left: 22px; }
+  .tabgroup[data-style="agents"] .tab[data-st] .si.busy { top: calc(var(--tab-c) + 1px); left: 21px; width: 8px; height: 8px; --sp-w: 1.25px; background: var(--ring); box-shadow: 0 0 0 1.5px var(--ring); }
+  .tabgroup[data-style="agents"] .tab[data-st] .si.need { top: calc(var(--tab-c) - 10px); left: 22px; width: 7px; height: 7px; box-shadow: 0 0 0 1.5px var(--ring); }
+  .tabgroup[data-style="agents"] .tab:not(.on):not([data-unread]) .ti { opacity: 0.72; } /* inactive tabs are a little dimmer */
+  .tabgroup[data-style="agents"] .tab:not(.on):not([data-unread]):hover .ti { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .hl, .tab, .tabs-in, .tabs { transition: none !important; } }
+  /* The close mark takes no room: it sits over the end of the label and the label fades under it. Hover or keyboard focus only. */
+  .tab .x { position: absolute; right: 4px; top: calc(var(--tab-c) - 8px); display: grid; place-items: center; width: 16px; height: 16px; border-radius: 5px; opacity: 0; transition: opacity 120ms; }
+  .tab:hover .x, .tab:focus-visible .x { opacity: 0.85; }
+  .tab .x:hover { background: var(--selected); opacity: 1; }
+  .tab[data-x]:hover .l, .tab[data-x]:focus-visible .l { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent calc(100% - 10px)); mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent calc(100% - 10px)); }
+  /* pills and agents: the shared highlight is a soft fill, one step quieter than the sidebar's selected row.
+     connected: the highlight is the active tab itself, the sheet's colour with rounded top corners and two inverted corners at its foot, so
+     tab and content are one surface; the band behind is the recessed tone, inactive tabs are text on it with thin separators that step
+     aside next to the active or hovered tab. No line anywhere. */
+  /* The band is the recessed tone, the panel's own, so there is no colour jump where they meet: with the panel open the pane's top-right
+     corner is rounded, the band stops with the pane like a card's top edge, and a square of the panel's tone sits behind that corner
+     (without it the corner shows the window's ground, lighter than the panel in dark). */
+  /* --ew is how much of the band's left end is left unpainted (0, or the pane's corner radius while the first tab is active on the edge):
+     there the sheet itself is the corner, so the arc is painted exactly once, by the pane, and the tab's fill takes over from there. */
+  @property --ew { syntax: "<length>"; inherits: true; initial-value: 0px; }
+  html[data-tabs="connected"] .sheet > .head { background: linear-gradient(to right, transparent var(--ew), var(--sheet-recessed) var(--ew)); border-radius: var(--r-window) 0 0 0; transition: --ew 300ms var(--crit); }
+  html[data-tabs="connected"] .sheet > .head::after { display: none; }
+  html[data-tabs="connected"][data-panel="on"] .sheet, html[data-tabs="connected"][data-panel="on"] .sheet > .head { border-top-right-radius: var(--r-window); }
+  html[data-tabs="connected"][data-panel="on"] .stage::before { content: ""; position: absolute; z-index: 1; top: 0; right: calc(var(--pv) * var(--panel-w)); width: var(--r-window); height: var(--r-window); background: var(--sheet-recessed); }
+  .tabgroup[data-style="connected"] .hl { border-radius: 10px 10px 0 0; background: var(--hl-bg); }
+  .tabgroup[data-style="connected"] .hl::before, .tabgroup[data-style="connected"] .hl::after { content: ""; position: absolute; bottom: 0; width: 10px; height: 10px; }
+  .tabgroup[data-style="connected"] .hl::before { left: -10px; background: radial-gradient(circle at 0 0, transparent 9.5px, var(--hl-bg) 10px); }
+  .tabgroup[data-style="connected"] .hl::after { right: -10px; background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--hl-bg) 10px); }
+  /* the panel's tabs are short and many: a little less padding */
+  .rpanel .tab { padding-left: 8px; padding-right: 8px; }
+  /* The first tab with the sidebar open starts exactly at the pane's left edge (no strip inset). Active, its top-left corner is the pane's
+     (same radius) and its left side runs straight down into the content: no inverted curve there. Its label keeps its x either way. */
+  .tabgroup[data-style="connected"] .hl[data-el] { border-top-left-radius: 0; } /* starts at x = the corner radius; the pane paints the corner */
+  .tabgroup[data-style="connected"] .hl[data-el]::before { display: none; }
+  .tabgroup[data-style="connected"] .tab { border-radius: 10px 10px 0 0; }
+  .sep { display: none; position: absolute; left: 0; top: calc(var(--tab-top) + var(--tab-c) - 8px); width: 1px; height: 16px; margin-left: -0.5px; background: var(--hairline); pointer-events: none; transition: transform 300ms var(--crit), opacity 120ms; }
+  .tabgroup[data-style="connected"] .sep { display: block; }
+  .sep.off { opacity: 0; }
+  .tab.drag { z-index: 2; transition: width 300ms var(--crit), background 120ms, color 120ms; background: color-mix(in oklab, var(--sheet), var(--text) 7%); box-shadow: 0 0 0 0.5px var(--hairline), 0 3px 10px -3px rgb(40 30 20 / 0.25); }
+  .tabs.dragging .hl { transition: width 300ms var(--crit); }
+  .tabgroup[data-style="connected"] .tab.drag { background: var(--hl-bg); border-radius: 10px 10px 0 0; box-shadow: none; }
+  .tabtip { position: fixed; z-index: 40; pointer-events: none; max-width: 320px; padding: 5px 9px; border-radius: 7px; background: var(--text); color: var(--sheet); font-size: 12px; line-height: 1.35; box-shadow: 0 6px 18px -6px rgb(0 0 0 / 0.35); opacity: 0; transition: opacity 100ms; }
+  .tabtip.show { opacity: 1; }
+  .tabtip small { display: block; font-size: 11px; opacity: 0.7; }
+  .head { position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; min-width: 0; height: var(--hh); padding: 0 44px 0 10px; }
+  /* No divider under the header. When the body below is scrolled, a soft shade appears under it instead. */
+  .head::after, .ptabs::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 12px; pointer-events: none; opacity: 0; transition: opacity 150ms; background: linear-gradient(var(--shade), transparent); }
+  .head[data-scrolled="true"]::after, .ptabs[data-scrolled="true"]::after { opacity: 1; }
+  .sheet.swap > .head::after { transition: none; }
+  .zone.body { overflow-y: auto; overscroll-behavior: contain; }
+  /* The same thin overlay scrollbar as the sidebar list: a thumb only, shown while the pointer is over the pane or it is scrolling. */
+  .zone.body::-webkit-scrollbar { width: 10px; }
+  .zone.body::-webkit-scrollbar-track { background: transparent; }
+  .zone.body::-webkit-scrollbar-thumb { background: transparent; border: 3px solid transparent; border-radius: 6px; background-clip: padding-box; }
+  .zone.body:hover::-webkit-scrollbar-thumb, .zone.body.scrolling::-webkit-scrollbar-thumb { background-color: var(--selected); }
+  /* Content mock: a plain conversation and a few Work rows, only to judge the tabs in context. */
+  .chat { max-width: 680px; margin: 0 auto; padding: 28px 32px 56px; display: flex; flex-direction: column; gap: 22px; font-size: 14px; line-height: 1.6; }
+  .chat p, .chat ul { margin: 0 0 12px; } .chat p:last-child, .chat ul:last-child { margin-bottom: 0; }
+  .chat ul { padding-left: 20px; } .chat li { margin: 0 0 6px; padding-left: 2px; }
+  .chat b { font-weight: 600; }
+  .msg-u { align-self: flex-end; max-width: 82%; padding: 9px 14px; border-radius: 16px; background: var(--fill); }
+  .work { padding: 10px 10px 24px; display: flex; flex-direction: column; gap: 2px; }
+  .wr { display: flex; align-items: flex-start; gap: 10px; padding: 8px 8px; border-radius: 8px; font-size: 13px; line-height: 1.4; }
+  .wr:hover { background: var(--hover); }
+  .wr .ic { flex: none; display: grid; place-items: center; width: 16px; height: 16px; margin-top: 1px; color: var(--icon); }
+  .wr .tx { min-width: 0; flex: 1; } .wr .tx b { display: block; font-weight: 500; } .wr .tx small { display: block; margin-top: 1px; font-size: 12px; color: var(--muted); }
+  .wr .spin { width: 14px; height: 14px; --sp-w: 1.75px; }
+  @media (prefers-reduced-motion: reduce) { .wr .spin { animation: none; } }
+  /* The composer belongs to conversations only. It is hidden, not removed (composer.js would re-dock it): visibility keeps its box and its draft. */
+  .stage > .sheet:not([data-kind="chat"]) [data-composer-host], .stage > .sheet:not([data-kind="chat"]) .cmp-auto-host { visibility: hidden; pointer-events: none; }
+  .stage > .sheet:not([data-kind="chat"]) .zone.body .chat { padding-bottom: 56px; }
+  /* A bot mid-answer: three quiet dots after the last words. */
+  .typing { display: inline-flex; gap: 4px; align-items: center; height: 1em; margin-left: 4px; vertical-align: middle; }
+  .typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: typing 1.2s ease-in-out infinite; }
+  .typing i:nth-child(2) { animation-delay: 0.15s; } .typing i:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes typing { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .typing i { animation: none; opacity: 0.6; } }
+  /* A blank "New chat" has nothing in the pane: the greeting and the centred composer are composer.js's (it reads blank:true from shell:tabchange). */
+  .zone.body .chat:empty { display: none; }
+  /* Places pages (Routines, Services, Workspace settings): placeholders in the sheet's own typography. */
+  .page { max-width: 680px; margin: 0 auto; padding: 32px 32px 56px; font-size: 14px; line-height: 1.5; }
+  .page h1 { margin: 0 0 4px; font: 600 20px/1.3 var(--sans); letter-spacing: -0.01em; }
+  .page .sub { margin: 0 0 20px; color: var(--muted); }
+  .prow { display: flex; align-items: center; gap: 14px; padding: 14px 0; }
+  .prow + .prow { border-top: 1px solid var(--hairline); }
+  .prow .av { flex: none; width: 36px; height: 36px; }
+  .prow .tx { flex: 1; min-width: 0; }
+  .prow .tx b { display: block; font-weight: 500; }
+  .prow .tx small { display: block; margin-top: 1px; font-size: 13px; color: var(--muted); }
+  .prow .meta { flex: none; font-size: 13px; color: var(--muted); text-align: right; }
+  .sw { position: relative; flex: none; width: 36px; height: 22px; border-radius: 999px; background: var(--selected); transition: background 150ms; -webkit-app-region: no-drag; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--sheet); box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform 150ms; }
+  .sw[aria-checked="true"] { background: var(--text); }
+  .sw[aria-checked="true"]::after { transform: translateX(14px); }
+  .sbtn { flex: none; height: 28px; padding: 0 12px; border-radius: 8px; background: var(--fill); font-size: 13px; -webkit-app-region: no-drag; }
+  .sbtn:hover { background: var(--selected); }
+  .sdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .sdot.off { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
+  .field { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
+  .field + .field { border-top: 1px solid var(--hairline); }
+  .field > label { flex: none; width: 110px; color: var(--muted); font-size: 13px; }
+  .field .val { flex: 1; min-width: 0; }
+  .field input[type="text"] { width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--hairline); background: var(--sheet); color: inherit; font: inherit; }
+  .field .mk { display: block; flex: none; width: 28px; height: 28px; border-radius: 8px; overflow: hidden; }
+  .field .mk img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .page h2 { margin: 28px 0 4px; font: 600 13px/1.3 var(--sans); color: var(--muted); }
+  /* Workspace settings, rebuilt as a profile you read and write into, not a form: identity, house rules, one sentence of
+     notification choices, account chips, a line of location, a quiet way out. Rhythm is spacing and type; no dividers, no sub-tabs. */
+  .wsp { max-width: 560px; margin: 0 auto; padding: 64px 32px 140px; font-size: 15px; line-height: 1.65; }
+  .wsp-id { display: flex; align-items: center; gap: 16px; margin-bottom: 44px; }
+  .wsp .face { flex: none; display: grid; place-items: center; width: 64px; height: 64px; border-radius: 18px; overflow: hidden; background: var(--mark-bg); color: var(--mark-fg); font: 600 22px/1 var(--sans); }
+  .wsp .face.home { background: var(--fill); color: var(--icon); }
+  .wsp .face img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .wsp-name { min-width: 0; flex: 1; margin-left: -8px; padding: 4px 8px; border: 0; border-radius: 10px; background: none; color: inherit; text-align: left; font: 600 28px/1.25 var(--sans); letter-spacing: -0.02em; -webkit-app-region: no-drag; }
+  .wsp-blk { margin-bottom: 40px; }
+  .wsp-lab { margin: 0 0 8px; font: 500 12px/1.3 var(--sans); color: var(--muted); }
+  .wsp-rules { padding: 10px 16px; border-radius: 14px; background: var(--fill); }
+  /* Rules: one quiet surface, rules as body text separated by air. An open rule keeps the exact box of a closed one (same padding, font, line height). */
+  .wsp-lab .cnt { margin-left: 4px; opacity: 0.75; }
+  .wsp-rules { display: flex; flex-direction: column; gap: 8px; padding: 8px 6px; border-radius: 14px; background: var(--fill); }
+  .ri { position: relative; display: block; width: 100%; padding: 4px 10px; border-radius: 9px; text-align: left; font-size: 13.5px; line-height: 1.45; letter-spacing: 0; -webkit-app-region: no-drag; }
+  button.ri:hover { background: var(--hover); }
+  .ri .rs { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  .ri .rs.cut { -webkit-mask: linear-gradient(#000, #000) top / 100% calc(100% - 1.45em) no-repeat, linear-gradient(90deg, #000 calc(100% - 3.2em), transparent) bottom / 100% 1.45em no-repeat; mask: linear-gradient(#000, #000) top / 100% calc(100% - 1.45em) no-repeat, linear-gradient(90deg, #000 calc(100% - 3.2em), transparent) bottom / 100% 1.45em no-repeat; }
+  .ri.open { background: var(--sheet); box-shadow: 0 1px 2px rgb(40 30 20 / 0.06), 0 8px 20px -8px rgb(40 30 20 / 0.2); animation: fin 140ms ease-out; }
+  @keyframes fin { from { background-color: transparent; box-shadow: none; } }
+  .ri.open textarea { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; letter-spacing: inherit; resize: none; field-sizing: content; min-height: 1.45em; outline: none; overflow: hidden; -webkit-user-select: text; user-select: text; } .ri.open textarea::placeholder { color: var(--muted); opacity: 0.8; }
+  .ract-w { display: grid; animation: rin 160ms ease-out; } .ract-w > .ract { overflow: hidden; min-height: 0; }
+  @keyframes rin { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
+  .ract-w { grid-template-rows: 1fr; }
+  .ract { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+  .ract-w > .ract { margin-top: 0; padding: 8px 0 2px; }
+  .ract button { height: 28px; padding: 0 12px; border-radius: 999px; color: var(--muted); font-size: 12.5px; -webkit-app-region: no-drag; } .ract button:hover { color: var(--text); background: var(--hover); }
+  .ract button.go { background: var(--text); color: var(--sheet); font-weight: 500; } .ract button.go:hover { background: var(--text); color: var(--sheet); opacity: 0.86; }
+  .ract button:disabled { opacity: 0.3; pointer-events: none; }
+  .ract .rm { margin-left: auto; padding: 0 4px; background: none; } .ract .rm:hover { background: none; text-decoration: underline; text-underline-offset: 3px; }
+  .rgone { display: flex; align-items: center; gap: 6px; padding: 4px 10px; color: var(--muted); font-size: 13px; }
+  .rgone button { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+  .rnew { display: block; width: 100%; padding: 4px 10px; border-radius: 9px; text-align: left; color: var(--muted); font-size: 13.5px; line-height: 1.45; -webkit-app-region: no-drag; } .rnew:hover { background: var(--hover); color: var(--text); }
+  .sugg { margin-bottom: 10px; padding: 10px 12px; border-radius: 14px; background: color-mix(in oklab, var(--text) 5%, transparent); font-size: 13px; line-height: 1.4; }
+  .sg-h { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); } .sg-h .av { flex: none; width: 20px; height: 20px; }
+  .sg-q { margin: 6px 0 0; font-size: 13.5px; line-height: 1.45; }
+  .sugg .ract { margin-top: 8px; }
+  /* Name: the same box at rest and in edit; the field fades in, nothing moves. Check and x sit inside its right end. */
+  .wsp-nm { position: relative; display: block; min-width: 0; flex: 1; }
+  .wsp-nm .wsp-name { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 2px 8px; border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left; font: 600 28px/1.25 var(--sans); letter-spacing: -0.02em; overflow-wrap: anywhere; outline: none; }
+  .compact .wsp-nm .wsp-name { font-size: 20px; }
+  .wsp-nm { margin-left: -8px; }
+  .wsp-nm button.wsp-name { cursor: default; } .wsp-nm button.wsp-name:hover { background: var(--hover); }
+  .wsp-nm.edit input.wsp-name { padding-right: 64px; background: var(--sheet); box-shadow: 0 0 0 1.5px var(--icon), 0 8px 22px -10px rgb(40 30 20 / 0.28); cursor: text; animation: fin 140ms ease-out; -webkit-user-select: text; user-select: text; }
+  .nm-act { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px; }
+  .mini { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; color: var(--icon); -webkit-app-region: no-drag; } .mini:hover { background: var(--hover); color: var(--text); }
+  /* Footer: where it lives, and the one way out. */
+  .wsp-foot { margin-top: 8px; }
+  .floc { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+  .floc .fic { flex: none; display: grid; place-items: center; color: var(--icon); }
+  .floc .fpath { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .fshow { flex: none; padding: 3px 8px; margin-right: -8px; border-radius: 8px; color: var(--muted); font-size: 13px; -webkit-app-region: no-drag; } .fshow:hover { background: var(--hover); color: var(--text); }
+  .frm { display: inline-flex; align-items: center; gap: 6px; margin-top: 36px; padding: 5px 10px 5px 8px; margin-left: -8px; border-radius: 9px; color: var(--danger); font-size: 13.5px; font-weight: 500; -webkit-app-region: no-drag; } .frm:hover { background: color-mix(in oklab, var(--danger) 10%, transparent); }
+  .frm-ask { margin: 36px 0 0; font-size: 13.5px; }
+  .ract.frmact { margin-top: 8px; } .ract button.danger.go { background: var(--danger); color: var(--sheet); }
+  .place .tx small.when { display: inline-block; max-width: 100%; } .when { cursor: default; outline: none; border-radius: 4px; } .when:focus-visible { box-shadow: 0 0 0 2px var(--hairline); }
+  .wsp-sent { margin: 0; font-size: 18px; line-height: 2; letter-spacing: -0.005em; }
+  .pickwrap { position: relative; }
+  .pick { padding: 0 2px; border-radius: 4px; border-bottom: 1.5px dashed color-mix(in oklab, var(--text) 35%, transparent); color: inherit; -webkit-app-region: no-drag; }
+  .pick:hover, .pick[aria-expanded="true"] { background: var(--hover); border-bottom-style: solid; }
+  .pick.none { color: var(--muted); }
+  .pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: -10px; min-width: 190px; padding: 4px; border-radius: 12px; background: var(--sheet); box-shadow: var(--shadow-sheet), 0 12px 32px -8px rgb(0 0 0 / 0.25); font-size: 13.5px; line-height: 1.4; letter-spacing: 0; }
+  .popo { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border-radius: 8px; text-align: left; white-space: nowrap; }
+  .popo:hover { background: var(--hover); }
+  .popo i { flex: none; width: 16px; height: 16px; display: grid; place-items: center; color: var(--icon); }
+  .achips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .achip { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 6px; border-radius: 999px; background: var(--fill); font-size: 14px; transition: opacity 120ms; -webkit-app-region: no-drag; }
+  .achip:hover { background: var(--selected); }
+  .achip.off { opacity: 0.45; }
+  .achip .am { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--sheet); font: 600 10px/1 var(--sans); }
+  .wsp .lnk { margin-left: 4px; color: var(--muted); font-size: 13px; } .wsp .lnk:hover { color: var(--text); }
+  .wsp-loc { margin: 0 0 20px; color: var(--muted); font-size: 14px; }
+  .wsp-loc .path { color: var(--text); }
+  .wsp-loc .chg { margin-left: 6px; color: var(--muted); opacity: 0; transition: opacity 120ms; } .wsp-loc:hover .chg, .wsp-loc:focus-within .chg { opacity: 1; } .wsp-loc .chg:hover { color: var(--text); }
+  /* Place pages in the right panel */
+  .place { overflow-y: auto; }
+  .place::-webkit-scrollbar { width: 10px; } .place::-webkit-scrollbar-track { background: transparent; }
+  .place::-webkit-scrollbar-thumb { background: transparent; border: 3px solid transparent; border-radius: 6px; background-clip: padding-box; }
+  .place:hover::-webkit-scrollbar-thumb, .place.scrolling::-webkit-scrollbar-thumb { background-color: var(--selected); }
+  .place-in { padding: 4px 18px 40px; font-size: 13.5px; line-height: 1.45; }
+  .rt, .sv { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; }
+  .rt + .rt, .sv + .sv { border-top: 1px solid var(--hairline); }
+  .rt .av { flex: none; width: 32px; height: 32px; } .rt.off .av { opacity: 0.5; }
+  .place .tx { flex: 1; min-width: 0; } .place .tx b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+  .place .tx small { display: block; margin-top: 1px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .rt .sw { margin-top: 2px; } .sv .sdot { margin-top: 6px; }
+  .qbtn { flex: none; height: 26px; padding: 0 10px; border-radius: 8px; color: var(--muted); font-size: 12.5px; -webkit-app-region: no-drag; } .qbtn:hover { background: var(--hover); color: var(--text); }
+  .wsp-rm { margin: 0; color: var(--muted); font-size: 13px; }
+  .wsp-rm button { margin-left: 8px; color: var(--muted); -webkit-app-region: no-drag; } .wsp-rm button:hover { color: var(--text); } .wsp-rm button.go { color: var(--danger); }
+  button.wsp-rmb { color: var(--muted); font-size: 13px; -webkit-app-region: no-drag; } button.wsp-rmb:hover { color: var(--danger); }
+  /* The panel's own version: the same content, tighter, with a bar to close it. */
+  .wsp.compact { padding: 4px 18px 60px; font-size: 13.5px; line-height: 1.6; }
+  .compact .wsp-id { gap: 12px; margin-bottom: 26px; } .compact .face { width: 40px; height: 40px; border-radius: 12px; font-size: 15px; } .compact .wsp-name { font-size: 20px; }
+  .compact .wsp-blk { margin-bottom: 26px; } .compact .wsp-sent { font-size: 15px; line-height: 1.9; } .compact .achip { height: 28px; font-size: 13px; }
+  .compact .achips { row-gap: 8px; } .compact .achips .lnk { flex-basis: 100%; margin: 2px 0 0; text-align: left; } /* Manage accounts on its own line */
+  .compact .achip { flex: none; }
+  .wr .m { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; }
+
+  /* ── Layout: full-height panes that meet the window's edges ──────────────────────────────────────────
+     The main pane is the focus, one layer above the sidebar (plain glass) and the right panel (a recessed tone, no shadow of its own).
+     The header row is a compact title bar, --hh tall; the lights, the fold button, the tabs and the panel toggle are all centred on --hh / 2.
+     The sidebar's folding only moves the main pane's left edge sideways. The panel never leaves glass uncovered: it stays put at the
+     window's right edge, and the main pane's right edge (pulled in by --pv * panel width) is always inside it. */
+  :root { --wx: 0px; --wy: 0px; --wb: 0px; --hh: 44px; }
+  html:not([data-shell="electron"]) { --wx: 28px; --wy: 28px; --wb: 84px; } /* the browser's window is inset 28px (84 at the bottom) */
+  .win { grid-template-columns: var(--sw) minmax(0, 1fr); }
+  main { display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
+  .stage { position: relative; min-width: 0; min-height: 0; }
+  .stage > .sheet { /* (composer.css sets .sheet { position: relative }; this is the more specific rule) */
+    position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; right: calc(var(--pv) * var(--panel-w));
+    display: grid; grid-template-rows: var(--hh) minmax(0, 1fr) auto; min-width: 0;
+    background: var(--sheet); border-radius: var(--r-window) 0 0 var(--r-window); box-shadow: var(--shadow-pane);
+  }
+  .sheet > .head { padding-left: calc(10px + (1 - var(--open)) * 114px); } /* folded: the first tab clears the lights and the fold button (x=124) */
+  .body { min-width: 0; min-height: 0; }
+  .rpanel {
+    position: absolute; z-index: 1; right: 0; top: 0; bottom: 0; width: var(--panel-w);
+    display: grid; grid-template-rows: var(--hh) minmax(0, 1fr); overflow: hidden;
+    background: var(--sheet-recessed);
+    visibility: hidden; transition: visibility 0s 200ms;
+  }
+  html[data-panel="on"] .rpanel { visibility: visible; transition-delay: 0s; }
+  .rpanel .head { padding-left: 10px; }
+  @media (min-width: 1000px) { html[data-panel="on"] { --pv: 1; } }
+  /* One panel toggle for every state, fixed to the window's top right: it never swaps, moves or blinks while the panel slides. */
+  .ptoggle { position: fixed; z-index: 6; top: calc(var(--wy) + (var(--hh) - 28px) / 2); right: calc(var(--wx) + 8px); }
+
+  /* ── Prototype bar: not part of the design ─────────────── */
+  .bar {
+    /* Bottom left, over the sidebar's footer: the one corner no layout puts content in (the composer is centred in the main pane).
+       Folded: a small pill in the footer row's empty middle (between the account and the settings); open: a column over the sidebar's foot. */
+    position: fixed; left: calc(var(--wx) + 12px); bottom: calc(var(--wb) + 12px); width: 220px;
+    display: flex; flex-direction: column; align-items: stretch; gap: 10px;
+    max-height: calc(100vh - var(--wb) - 80px); overflow-y: auto;
+    padding: 12px; border-radius: 16px;
+    background: #111; color: #f4f4f4; font: 12px/1 var(--sans);
+    box-shadow: 0 8px 30px rgb(0 0 0 / 0.45);
+    z-index: 10; -webkit-app-region: no-drag;
+  }
+  .bar button, .bar label.file {
+    font: inherit; color: inherit; background: #2a2a2a; border: 0; border-radius: 999px;
+    padding: 6px 10px; cursor: pointer;
+  }
+  .bar button[aria-pressed="true"] { background: #f4f4f4; color: #111; }
+  .bar .grp { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+  .bar .name { min-width: 150px; text-align: center; font-weight: 600; }
+  .bar .k { opacity: 0.55; margin-right: 4px; }
+  .bar select {
+    font: inherit; color: inherit; background: #2a2a2a; border: 0; border-radius: 999px; padding: 6px 26px 6px 10px; cursor: pointer;
+    -webkit-appearance: none; appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23f4f4f4' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 10px center;
+  }
+  .bar select:focus-visible { outline: 1.5px solid #f4f4f4; outline-offset: 1px; }
+  .bar input[type="range"] { width: 90px; accent-color: #f4f4f4; }
+  .bar input[type="file"] { display: none; }
+  /* In the Electron window the bar starts folded to one pill so it never covers the sidebar's foot. */
+  html[data-bar="min"] .bar { padding: 0; background: none; box-shadow: none; width: auto; left: calc(var(--wx) + 72px); bottom: calc(var(--wb) + 16px); overflow: visible; }
+  html[data-bar="min"] .bar > :not(.bar-toggle) { display: none; }
+  html[data-bar="min"] .bar .bar-toggle { background: #111; box-shadow: 0 4px 16px rgb(0 0 0 / 0.35); }
+  html[data-bar="off"] .bar { display: none; }
+</style>
+<link rel="stylesheet" href="composer.css">
+</head>
+<body>
+<div id="desk"></div>
+<button class="collapse" id="collapse" title="Show or hide the sidebar" aria-label="Show or hide the sidebar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+
+<!-- One window: the sidebar, the main pane (one layer up) and the recessed panel. -->
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side"></aside>
+  <main>
+    <div class="stage">
+      <div class="sheet">
+        <div class="head"><div class="tabgroup" data-g="main"></div></div>
+        <div class="zone body" data-selectable></div>
+        <div data-composer-host></div>
+      </div>
+      <div class="rpanel">
+        <div class="head"><div class="tabgroup" data-g="panel"></div></div>
+        <div class="zone body" data-selectable></div>
+      </div>
+    </div>
+  </main>
+</div>
+<button class="ibtn ptoggle" id="ptoggle" title="Hide side panel (⌥⌘B)" aria-label="Hide side panel (⌥⌘B)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg></button>
+
+<!-- Prototype bar ─────────────────────────────────────────── -->
+<div class="bar">
+  <div class="grp"><span class="k">Fondo</span>
+    <select id="wall" aria-label="Wallpaper">
+      <option value="mine">Tuyo</option>
+      <option value="busy">Ruidoso</option>
+      <option value="dark">Oscuro</option>
+      <option value="none">Sin</option>
+      <option value="other">Otro…</option>
+    </select>
+    <input type="file" id="file" accept="image/*" hidden />
+  </div>
+  <div class="grp"><span class="k">Vidrio</span><input type="range" id="glass" min="0" max="90" step="5" /><span id="glassv"></span></div>
+  <div class="grp"><span class="k">Tabs</span>
+    <select id="tabs" aria-label="Tab style">
+      <option value="pills">Pills</option>
+      <option value="connected">Connected</option>
+      <option value="agents">Agents</option>
+    </select>
+  </div>
+  <div class="grp">
+    <button id="panel">Panel</button>
+    <button id="side">Sidebar</button>
+    <button id="theme"></button>
+  </div>
+  <button class="bar-toggle" id="barToggle">Controls</button>
+</div>
+
+<script>
+  const root = document.documentElement;
+  const q = new URLSearchParams(location.search);
+  const electron = root.dataset.shell === "electron";
+  const pick = (v, ok, d) => (ok.includes(v) ? v : d);
+  const state = {
+    wall: pick(q.get("wall"), ["mine", "busy", "dark", "none", "other"], "none"),
+    ws: pick(q.get("ws"), ["home", "furry", "cuddles", "nerb", "crew"], "crew"),
+    theme: q.get("theme") || "light",
+    glass: Number(q.get("glass") ?? 40),
+    panel: q.get("panel") || "on",
+    side: q.get("side") || "on",
+    tabs: pick(q.get("tabs"), ["pills", "connected", "agents"], "pills"),
+    panelw: Number(q.get("panelw")) || 0, // ?panelw=400 to try another panel width (0 = the stylesheet's)    bar: q.get("bar") || (electron ? "min" : "on"),
+  };
+  const $ = (id) => document.getElementById(id);
+
+  // ── Tabs: in-memory state, three renderings ──────────────────────────
+  const IC = {"house": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\"/><path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/></svg>", "plus": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>", "panel-left": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/></svg>", "panel-right": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M15 3v18\"/></svg>", "settings": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg>", "search": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/></svg>", "x": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg>", "file-text": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/></svg>", "chevron-down": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"/></svg>", "check": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg>", "globe": "<svg width=\"__S__\" height=\"__S__\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"/><path d=\"M2 12h20\"/></svg>"};
+  const mkIcon = (d) => IC.x.replace(/<path.*<\/svg>/, d + "</svg>");
+  IC["message-square"] = mkIcon('<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\"/>');
+  IC["list-checks"] = mkIcon('<path d=\"m3 17 2 2 4-4\"/><path d=\"m3 7 2 2 4-4\"/><path d=\"M13 6h8\"/><path d=\"M13 12h8\"/><path d=\"M13 18h8\"/>');
+  IC.folder = mkIcon('<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/>');
+  IC.clock = mkIcon('<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/>');
+  IC.activity = mkIcon('<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"/>');
+  IC.sliders = mkIcon('<path d=\"M10 5H3\"/><path d=\"M12 19H3\"/><path d=\"M14 3v4\"/><path d=\"M16 17v4\"/><path d=\"M21 12h-9\"/><path d=\"M21 19h-5\"/><path d=\"M21 5h-7\"/><path d=\"M8 10v4\"/><path d=\"M8 12H3\"/>');
+  const KIND_ICON = { chat: "message-square", file: "file-text", web: "globe", work: "list-checks", files: "folder", routines: "clock", services: "activity", wsettings: "sliders" };
+  const PLACES = { routines: "Routines", services: "Services", wsettings: "Settings" }; // short, for the narrow panel strip
+  const PLACE_FULL = { routines: "Routines", services: "Services", wsettings: "Workspace settings" }; // what the tooltip says
+  const svg = (name, size, cls) => IC[name].replaceAll("__S__", size).replace("<svg", cls ? `<svg class="${cls}"` : "<svg");
+  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+  // ── What opens as a tab: the sidebar's bots and sessions. One id each; the sidebar rows carry it as data-item, so the active tab is
+  // the single source of truth for which row is selected. Flags: w = the bot is working, n = it needs you, u = an unread reply.
+  const ITEM_DEFS = [
+    ["bot:Manager", "Manager", "Manager", "w"], ["bot:Personal", "Personal", "Personal", "n"], ["bot:Research", "Research", "Research", "u"], ["bot:Home devbox", "Home devbox", "Home devbox", ""],
+    ["s:release", "Approve the release notes", "Manager", "n"], ["s:flight", "Which flight should I book?", "Personal", "n"],
+    ["s:shell", "Redesign the app shell", "Manager", "w"], ["s:email", "Summarize this week's email", "Personal", "w"],
+    ["s:lisbon", "Plan Lisbon trip", "Personal", ""], ["s:checkout", "Fix the failing checkout test", "Home devbox", ""],
+    ["s:marta", "Draft reply to Marta", "Personal", "u"], ["s:phone", "Compare phone plans", "Research", ""],
+  ];
+  const ITEMS = Object.fromEntries(ITEM_DEFS.map(([id, title, bot, f]) => [id, { id, title, bot, work: f === "w", need: f === "n", unread: f === "u" }]));
+  const itemId = (title) => (ITEM_DEFS.find((d) => d[1] === title) || [])[0] || "";
+  let seq = 0;
+  const mkTab = (o) => ({ id: "t" + ++seq, kind: "chat", item: null, bot: null, ...o });
+  const itemTab = (id) => { const it = ITEMS[id]; return mkTab({ label: it.title, item: id, bot: it.bot, work: it.work, need: it.need, unread: it.unread }); };
+  const START = q.get("n") === "9"
+    ? [itemTab("s:lisbon"), itemTab("s:release"), itemTab("s:email"), itemTab("s:marta"), mkTab({ label: "Itinerary.pdf", kind: "file" }), mkTab({ label: "Browser", kind: "web" }), itemTab("s:flight"), itemTab("s:phone"), itemTab("s:shell")]
+    : [itemTab("s:lisbon"), itemTab("s:release"), itemTab("s:email"), itemTab("s:marta"), mkTab({ label: "Itinerary.pdf", kind: "file" })];
+  const groups = {
+    main: { active: Math.min(START.length - 1, +(q.get("tab") || 0)), tabs: START },
+    panel: { active: 0, tabs: [mkTab({ label: "Work", kind: "work" }), mkTab({ label: "Files", kind: "files" })] },
+  };
+  groups.main.tabs[groups.main.active].unread = false;
+  const closed = []; // closed tabs, most recent last, for Cmd+Shift+T
+  // ── Tab engine ───────────────────────────────────────────────────────────────────────────────────────────────────
+  // The script places every tab (x, width) itself, from the final state, so the CSS only has to animate toward it. Widths come from the
+  // label's measured text. When the tabs do not fit, ALL of them shrink evenly (label ellipsized) down to MINW (the panel's: MINW_PANEL),
+  // whichever is active, so switching tabs never changes a width; below the minimum the strip scrolls a window of whole tabs. Nothing ever
+  // becomes a bare icon. The panel's tabs (Work, Files, and the places) use the same engine; only the places close, none drag.
+  const GAP = 2, MAXW = 240, MINW = 96, MINW_PANEL = 44, EASE_MS = 300; // the panel has five short tabs in about 266px: they must all fit, so its floor is low (the tooltip has the full name)
+  const AVATAR = { Manager: "manager", Personal: "personal", Research: "research", "Home devbox": "devbox" }; // the agent's face, for the "agents" style
+  const FONT = getComputedStyle(document.body).fontFamily;
+  const g2d = document.createElement("canvas").getContext("2d");
+  const textW = (s, wt) => { g2d.font = `${wt} 13px ${FONT}`; return g2d.measureText(s).width; };
+  const stOf = (t) => (t.work ? "work" : t.need ? "need" : "");
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const styleOf = (name) => (name === "panel" ? "pills" : state.tabs); // the panel's strip is always pills, whatever the main style
+  // connected: the strip starts 14px (the inverted curve's radius 10, plus 4) inside the pane, and keeps 10px after its last tab, so EVERY
+  // tab, the first and the last included, can show both inverted curves when active.
+  // (Revised: with the sidebar open the strip has NO left inset, the first tab is the pane's own edge; collapsed, it starts 14px in, past the lights.)
+  const OFF = (name = "main") => (styleOf(name) === "connected" && state.side !== "on" ? 14 : 0), OFFR = (name = "main") => (styleOf(name) === "connected" ? 10 : 0);
+  // A tab's width never depends on whether it is active or unread: the label is always measured at the bold weight, so the box already has
+  // room for it and switching tabs moves nothing. (Only the state mark in front, which is a fact about the tab, adds width.)
+  const fullW = (t, _on, name = "main") => Math.min(MAXW, (name === "panel" ? 16 : 20) + (styleOf(name) === "agents" ? 22 : stOf(t) ? 14 : 0) + Math.ceil(textW(t.label, 500)) + 1);
+  const panelW = () => parseFloat(getComputedStyle(root).getPropertyValue("--panel-w")) || 320;
+  // The gap after tab a, before tab b. agents: tabs of one agent sit close together, a new agent starts a little further on.
+  const gapOf = (a, b, name = "main") => (styleOf(name) === "agents" ? (a.kind === "chat" && b.kind === "chat" && a.bot === b.bot ? 0 : 6) : GAP);
+  // The room the strip will have once every animation has settled (the sidebar and the panel are mid-slide while they animate).
+  function availFor(name) {
+    if (name === "panel") return panelW() - 10 - 44;
+    const side = state.side === "on" ? 260 : 0, panel = state.panel === "on" && innerWidth >= 1000 ? panelW() : 0;
+    return document.querySelector(".win").clientWidth - side - panel - (10 + (state.side === "on" ? 0 : 114)) - 44 - (OFF(name) ? OFF(name) - 10 : 0);
+  }
+  function planGroup(name) {
+    const g = groups[name];
+    const nat = g.tabs.map((t) => fullW(t, false, name)), w = nat.slice(), minw = name === "panel" ? MINW_PANEL : MINW;
+    {
+      const gaps = g.tabs.reduce((s, t, i) => s + (i ? gapOf(g.tabs[i - 1], t, name) : 0), 0), avail = availFor(name);
+      if (nat.reduce((s, v) => s + v, 0) + gaps > avail) {
+        // Even shrink, and it does not look at which tab is active (a tab's width must not depend on its state): every tab shares the room
+        // at one width, a tab already narrower keeps its own, never below the minimum. Whatever still does not fit is the scroll window's.
+        let room = avail - gaps;
+        const all = g.tabs.map((_, i) => i).sort((a, b) => nat[a] - nat[b]);
+        let s = minw;
+        for (let k = 0; k < all.length; k++) {
+          const share = room / (all.length - k);
+          if (nat[all[k]] <= share) room -= nat[all[k]]; else { s = Math.max(minw, share); break; }
+        }
+        for (let i = 0; i < nat.length; i++) w[i] = Math.min(nat[i], s);
+      }
+    }
+    if (g.drag) g.tabs.forEach((t, i) => { if (g.drag.frozen[t.id] != null) w[i] = g.drag.frozen[t.id]; }); // widths do not change mid-drag
+    return g.tabs.map((t, i) => ({ id: t.id, w: w[i] }));
+  }
+  function computeLayout(name) {
+    const g = groups[name], P = planGroup(name), w = {}, pos = {}, byId = Object.fromEntries(g.tabs.map((t) => [t.id, t]));
+    for (const p of P) w[p.id] = p.w;
+    let order = g.tabs.map((t) => t.id);
+    if (g.drag) { order = order.filter((i) => i !== g.drag.id); order.splice(g.drag.k, 0, g.drag.id); } // the others slide aside for it
+    let x = 0;
+    order.forEach((id, k) => { pos[id] = x; x += w[id] + (k < order.length - 1 ? gapOf(byId[id], byId[order[k + 1]], name) : 0); });
+    return { w, pos, order, total: x, avail: availFor(name), off: OFF(name), offR: OFFR(name) };
+  }
+  // A strip that overflows shows a window of whole tabs: it is clipped to exactly those (--mw), so no tab is ever cut in half, and the
+  // outer 14px of the end tabs fade when more tabs wait beyond. The window moves by tabs (the active one, or the wheel).
+  function edges(strip) {
+    const w = strip._win;
+    strip.style.setProperty("--ml", w && w.first > 0 ? "14px" : "0px");
+    strip.style.setProperty("--mr", w && w.more ? "14px" : "0px");
+    if (w) strip.style.setProperty("--mw", w.W + (strip._L ? strip._L.off + strip._L.offR : 0) + "px"); else strip.style.removeProperty("--mw");
+  }
+  const lastFit = (g, L, first) => { // the last tab that fits whole when the window starts at `first`
+    const x0 = L.pos[g.tabs[first].id]; let last = first;
+    for (let i = first; i < g.tabs.length; i++) { const id = g.tabs[i].id; if (L.pos[id] + L.w[id] - x0 <= L.avail + 0.5) last = i; else break; }
+    return last;
+  };
+  // connected: a thin separator between neighbours, which steps aside next to the active or the hovered tab (and while dragging).
+  function updateSeps(strip, name) {
+    if (name !== "main" || state.tabs !== "connected") return;
+    const g = groups[name], L = strip._L, inner = strip.firstElementChild, ord = L.order, act = g.tabs[g.active].id, hov = strip._hover, byId = Object.fromEntries(g.tabs.map((t) => [t.id, t]));
+    const seps = [...inner.querySelectorAll(":scope > .sep")];
+    while (seps.length < ord.length - 1) { const s = document.createElement("i"); s.className = "sep"; s._new = true; inner.appendChild(s); seps.push(s); }
+    while (seps.length > Math.max(0, ord.length - 1)) seps.pop().remove();
+    ord.forEach((id, k) => {
+      if (k === ord.length - 1) return;
+      const s = seps[k], next = ord[k + 1], x = L.off + L.pos[id] + L.w[id] + gapOf(byId[id], byId[next]) / 2;
+      if (s._new) { s.style.transition = "none"; s.style.transform = `translate3d(${x}px,0,0)`; void s.offsetWidth; s.style.transition = ""; s._new = false; }
+      else s.style.transform = `translate3d(${x}px,0,0)`;
+      const w = strip._win, hidden = w && (k < w.first || k + 1 > w.last);
+      s.classList.toggle("off", hidden || id === act || next === act || id === hov || next === hov || !!g.drag);
+    });
+  }
+  // The strip's scroll moves on the same critically damped curve as everything else (closed form, omega 30).
+  function scrollTween(strip, to) {
+    cancelAnimationFrame(strip._tw);
+    const from = strip.scrollLeft;
+    strip._to = to; strip._tweening = true;
+    if (reduced() || Math.abs(to - from) < 1) { strip.scrollLeft = to; strip._tweening = false; edges(strip); return; }
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / EASE_MS), s = t * EASE_MS / 1000, k = 1 - (1 + 30 * s) * Math.exp(-30 * s);
+      strip.scrollLeft = t >= 1 ? to : from + (to - from) * k; edges(strip);
+      if (t < 1) strip._tw = requestAnimationFrame(step); else strip._tweening = false;
+    };
+    strip._tw = requestAnimationFrame(step);
+  }
+  function applyLayout(name, strip, L, free) {
+    const g = groups[name], inner = strip.firstElementChild, act = g.tabs[g.active], off = L.off, px = (id) => off + (g.drag && g.drag.id === id ? g.drag.x : L.pos[id]);
+    for (const t of g.tabs) {
+      const el = inner.querySelector(`.tab[data-id="${t.id}"]:not(.closing)`); if (!el) continue;
+      el.style.width = L.w[t.id] + "px"; el.style.transform = `translate3d(${px(t.id)}px,0,0)`;
+    }
+    const over = L.total > L.avail;
+    inner.style.width = (over ? L.total + L.avail : L.total) + off + L.offR + "px"; // room to scroll the last window flush left
+    strip.style.width = Math.min(L.total, L.avail) + off + L.offR + "px"; // the strip is exactly what shows: its box is the header's no-drag zone
+    strip._ord = L.order; strip._L = L;
+    updateSeps(strip, name);
+    const hl = inner.querySelector(".hl");
+    hl.classList.add("on"); hl.style.width = L.w[act.id] + "px"; hl.style.transform = `translate3d(${px(act.id)}px,0,0)`;
+    strip._L = L; g.geo = L;
+    if (!g.drag) {
+      const n = g.tabs.length, A = g.active;
+      if (!over) { strip._first = 0; strip._win = null; if (strip.scrollLeft > 0 || strip._tweening) scrollTween(strip, 0); }
+      else {
+        let first = clamp(strip._first || 0, 0, n - 1);
+        const maxFirst = (() => { let f = n - 1; while (f > 0 && lastFit(g, L, f - 1) === n - 1) f--; return f; })(); // the last window ends on the last tab
+        if (!free) { // the active tab is always inside, with a neighbour on its left when it has just moved that way
+          if (A < first) first = Math.max(0, A - 1);
+          while (lastFit(g, L, first) < A && first < n - 1) first++;
+        }
+        first = Math.min(first, maxFirst);
+        let last = lastFit(g, L, first);
+        if (!free) { // the active tab never sits on the faded edge: a neighbour shows on the side where more tabs wait
+          if (A === first && first > 0) { first--; last = lastFit(g, L, first); if (last < A) { first++; last = lastFit(g, L, first); } }
+          else if (A === last && last < n - 1 && first < A) { first++; last = lastFit(g, L, first); }
+        }
+        const x0 = L.pos[g.tabs[first].id];
+        strip._first = first;
+        strip._win = { first, last, more: last < n - 1, W: L.pos[g.tabs[last].id] + L.w[g.tabs[last].id] - x0 };
+        scrollTween(strip, x0);
+      }
+    }
+    // first tab, active, on the pane's own edge: the fill starts at the corner radius, the band's left end is left unpainted (see --ew)
+    const edge = styleOf(name) === "connected" && off === 0 && g.active === 0 && !strip._first && !g.drag, R12 = 12;
+    hl.toggleAttribute("data-el", edge);
+    if (edge) { hl.style.width = L.w[act.id] - R12 + "px"; hl.style.transform = `translate3d(${px(act.id) + R12}px,0,0)`; }
+    if (name === "main") { const head = strip.closest(".head"); if (head) head.style.setProperty("--ew", edge ? R12 + "px" : "0px"); }
+    edges(strip);
+    updateSeps(strip, name); // after the window is known: a separator only shows between two tabs that both show
+  }
+  function renderStrip(name, still) {
+    const host = document.querySelector(`.tabgroup[data-g="${name}"]`); if (!host) return;
+    let strip = host.querySelector(".tabs");
+    if (!strip) { host.innerHTML = `<div class="tabs still" role="tablist"><div class="tabs-in"><i class="hl"></i></div></div>`; strip = host.firstElementChild; still = true; }
+    host.dataset.style = styleOf(name);
+    const g = groups[name], inner = strip.firstElementChild, act = g.tabs[g.active];
+    // main tabs close (unless it is the only one); the panel's Work and Files stay, its places (Routines, Services, Workspace settings) close
+    const closableOf = (t) => (name === "main" ? g.tabs.length > 1 : !!PLACES[t.kind]);
+    const L = computeLayout(name), live = new Set(g.tabs.map((t) => t.id));
+    if (still) strip.classList.add("still");
+    for (const el of inner.querySelectorAll(".tab:not(.closing)")) {
+      if (live.has(el.dataset.id)) continue;
+      el.classList.add("closing"); el.style.width = "0px"; el.blur(); // collapses where it stood, the neighbours slide in
+      setTimeout(() => el.remove(), 380);
+    }
+    let fresh = false;
+    for (const t of g.tabs) {
+      let el = inner.querySelector(`.tab[data-id="${t.id}"]:not(.closing)`);
+      if (!el) { // a new tab grows in from width 0, at the x it will keep
+        el = document.createElement("button"); el.className = "tab"; el.setAttribute("role", "tab"); el.dataset.g = name; el.dataset.id = t.id;
+        el.style.width = "0px"; el.style.transform = `translate3d(${L.off + L.pos[t.id]}px,0,0)`; inner.appendChild(el); fresh = true;
+      }
+      const closable = closableOf(t), st = stOf(t), av = t.kind === "chat" && t.item ? AVATAR[t.bot] : "", sig = [t.label, t.kind, closable, st, av].join("|");
+      if (el._sig !== sig) {
+        el._sig = sig;
+        el.innerHTML = `${av ? `<img class="ti av" src="marks/bot-${av}.svg" alt="" draggable="false">` : svg(KIND_ICON[t.kind], 16, "ti")}${st ? `<i class="si ${st === "work" ? "busy spinner" : st}"></i>` : ""}<span class="l">${esc(t.label)}</span>${closable ? `<i class="x" data-close aria-label="Close">${svg("x", 12)}</i>` : ""}`;
+      }
+      el.classList.toggle("on", t === act); el.setAttribute("aria-selected", t === act);
+      el.toggleAttribute("data-x", closable); el.toggleAttribute("data-unread", !!t.unread);
+      if (st) el.dataset.st = st; else delete el.dataset.st;
+      el.setAttribute("aria-label", (t.full || t.label) + (t.need ? ", needs you" : t.work ? ", working" : t.unread ? ", new reply" : ""));
+    }
+    if (fresh && !strip.classList.contains("still")) void inner.offsetWidth; // the 0 width is the transition's start
+    applyLayout(name, strip, L);
+    if (still) requestAnimationFrame(() => requestAnimationFrame(() => strip.classList.remove("still")));
+  }
+  function renderTabs(still) { renderStrip("main", still); renderStrip("panel", still); syncSidebar(); }
+
+  // The active tab decides which sidebar row is selected: the bot or session behind it, and nothing for a place, a file or a blank chat.
+  function syncSidebar() {
+    const t = groups.main.tabs[groups.main.active], key = t && t.item;
+    for (const el of document.querySelectorAll("[data-item]")) {
+      const on = !!key && el.dataset.item === key;
+      el.classList.toggle("sel", on);
+      if (on) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
+    }
+  }
+  // The composer (and anything else) follows the active tab through this event; window.__shellTab is the latest detail, for late listeners.
+  let announced = "";
+  function announce(force) {
+    const t = groups.main.tabs[groups.main.active];
+    const detail = { kind: t.kind, bot: t.kind === "chat" ? t.bot : null, id: t.id, item: t.item, empty: !!t.empty, blank: !!t.empty };
+    const sig = JSON.stringify(detail);
+    if (!force && sig === announced) return;
+    announced = sig; window.__shellTab = detail;
+    document.dispatchEvent(new CustomEvent("shell:tabchange", { detail }));
+  }
+  const syncTabs = () => { renderTabs(); renderContent(); announce(); };
+  const tabById = (id) => groups.main.tabs.find((t) => t.id === id);
+
+  // ── Tab actions ──
+  function activate(name, i) {
+    const g = groups[name]; if (!g.tabs[i]) return;
+    if (name === "main") g.tabs[i].unread = false;
+    g.active = i; syncTabs();
+  }
+  function openItem(id) { // a sidebar row: focus its tab if it is open, else open one right after the active tab
+    const g = groups.main; let i = g.tabs.findIndex((t) => t.item === id);
+    if (i < 0) { i = g.active + 1; g.tabs.splice(i, 0, itemTab(id)); }
+    activate("main", i);
+  }
+  function openTab(tab) { const g = groups.main, i = g.active + 1; g.tabs.splice(i, 0, tab); activate("main", i); }
+  const newChat = () => openTab(mkTab({ label: "New chat", empty: true, bot: "Manager" }));
+  function closeAt(i) {
+    const g = groups.main; if (g.tabs.length < 2 || !g.tabs[i]) return;
+    const t = g.tabs[i], was = i === g.active;
+    if (t.id === shown) snapshot(t);
+    if (!t.empty) closed.push({ tab: t, i }); if (closed.length > 20) closed.shift();
+    g.tabs.splice(i, 1);
+    if (was) g.active = Math.min(i, g.tabs.length - 1); // the right neighbour has slid into slot i; the last tab has no right, so the left
+    else if (g.active > i) g.active--;
+    if (was) g.tabs[g.active].unread = false;
+    syncTabs();
+  }
+  // The panel's places close like tabs (right neighbour takes the focus, else the left); Work and Files never do.
+  function closePanelAt(i) {
+    const g = groups.panel, t = g.tabs[i]; if (!t || !PLACES[t.kind]) return;
+    const was = i === g.active;
+    g.tabs.splice(i, 1);
+    if (was) g.active = Math.min(i, g.tabs.length - 1); else if (g.active > i) g.active--;
+    syncTabs();
+  }
+  const closeTab = (name, i) => (name === "main" ? closeAt(i) : closePanelAt(i));
+  // Routines, Services and Workspace settings always live in the right panel, after Work and Files. One open function for everything that
+  // wants to show a place (the sidebar's icons carry data-place; the click is handled below): it opens the panel if it is closed,
+  // focuses the tab if it is already open, adds it at the end otherwise.
+  function openPlace(kind) {
+    if (!PLACES[kind]) return;
+    const g = groups.panel; let i = g.tabs.findIndex((t) => t.kind === kind);
+    if (i < 0) { g.tabs.push(mkTab({ label: PLACES[kind], full: PLACE_FULL[kind], kind })); i = g.tabs.length - 1; }
+    if (state.panel !== "on") { state.panel = "on"; render(); }
+    activate("panel", i);
+  }
+  function reopen() {
+    const c = closed.pop(); if (!c) return;
+    const g = groups.main, i = Math.min(c.i, g.tabs.length);
+    g.tabs.splice(i, 0, c.tab); activate("main", i);
+  }
+  const cycle = (d) => { const g = groups.main; activate("main", (g.active + d + g.tabs.length) % g.tabs.length); };
+
+  document.addEventListener("click", (e) => {
+    const it = e.target.closest("[data-item]");
+    if (it && it.closest(".side")) { openItem(it.dataset.item); return; }
+    const tab = e.target.closest(".tab"); if (!tab || tab.classList.contains("closing")) return;
+    const name = tab.dataset.g, i = groups[name].tabs.findIndex((t) => t.id === tab.dataset.id);
+    if (i < 0) return;
+    if (e.target.closest("[data-close]")) closeTab(name, i); else if (i !== groups[name].active) activate(name, i);
+  });
+  document.addEventListener("mousedown", (e) => { if (e.button === 1 && e.target.closest(".tab")) e.preventDefault(); }); // no autoscroll
+  document.addEventListener("auxclick", (e) => { // middle click closes (any tab that has a close mark)
+    const tab = e.button === 1 && e.target.closest(".tab[data-x]"); if (!tab || tab.classList.contains("closing")) return;
+    e.preventDefault(); closeTab(tab.dataset.g, groups[tab.dataset.g].tabs.findIndex((t) => t.id === tab.dataset.id));
+  });
+  // The pointer chords a tab strip has in every browser. Cmd+Option+[ and ] are the workspaces', so Option is left alone here.
+  addEventListener("keydown", (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const bracket = e.code === "BracketRight" || e.code === "BracketLeft";
+    let run = null;
+    if (e.code === "KeyT") run = e.shiftKey ? reopen : newChat;
+    else if (e.code === "KeyW" && !e.shiftKey) run = () => closeAt(groups.main.active);
+    else if (bracket && e.shiftKey) run = () => cycle(e.code === "BracketRight" ? 1 : -1);
+    if (!run) return;
+    e.preventDefault();
+    if (e.repeat && !bracket) return;
+    run();
+  });
+  document.addEventListener("wheel", (e) => { // the wheel or a trackpad moves a crowded strip's window one tab at a time
+    const s = e.target.closest && e.target.closest(".tabgroup .tabs");
+    if (!s || !s._win) return;
+    e.preventDefault();
+    const name = s.closest(".tabgroup").dataset.g;
+    s._acc = (s._acc || 0) + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
+    if (Math.abs(s._acc) < 30) return;
+    s._first = (s._first || 0) + Math.sign(s._acc); s._acc = 0;
+    applyLayout(name, s, groups[name].geo, true);
+  }, { passive: false });
+
+  // ── Drag to reorder (main strip). Pointer events; 4px before it is a drag, so a click stays a click. A tab activates on press. ──
+  let dr = null;
+  document.addEventListener("pointerdown", (e) => {
+    const tab = e.target.closest && e.target.closest(".tab"); if (!tab || tab.classList.contains("closing")) return;
+    hideTabTip();
+    if (e.button !== 0 || e.target.closest("[data-close]")) return;
+    const name = tab.dataset.g, g = groups[name], i = g.tabs.findIndex((t) => t.id === tab.dataset.id);
+    if (i < 0) return;
+    if (i !== g.active) activate(name, i);
+    if (name !== "main" || g.tabs.length < 2) return;
+    const strip = tab.closest(".tabs");
+    dr = { name, id: tab.dataset.id, x0: e.clientX, left0: g.geo.pos[tab.dataset.id], sl0: strip.scrollLeft, on: false, strip, el: tab };
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (!dr) return;
+    const g = groups[dr.name], dx = e.clientX - dr.x0;
+    if (!dr.on) {
+      if (Math.abs(dx) < 4) return;
+      dr.on = true; hideTabTip(); cancelAnimationFrame(dr.strip._tw);
+      const frozen = {}; for (const p of planGroup(dr.name)) frozen[p.id] = p.w;
+      g.drag = { id: dr.id, frozen, w: g.geo.w[dr.id], k: g.tabs.findIndex((t) => t.id === dr.id), x: dr.left0 };
+      dr.strip.classList.add("dragging"); dr.el.classList.add("drag");
+    }
+    const d = g.drag, L = g.geo;
+    d.x = clamp(dr.left0 + dx + (dr.strip.scrollLeft - dr.sl0), 0, Math.max(0, L.total - d.w));
+    let left = 0, bd = 1e9; // the slot whose left edge is nearest the dragged tab's
+    const rest = g.tabs.filter((t) => t.id !== d.id);
+    for (let k = 0; k <= rest.length; k++) {
+      if (Math.abs(d.x - left) < bd) { bd = Math.abs(d.x - left); d.k = k; }
+      if (k < rest.length) left += L.w[rest[k].id] + GAP;
+    }
+    applyLayout(dr.name, dr.strip, computeLayout(dr.name));
+  });
+  function endDrag(cancel) {
+    if (!dr) return;
+    const d = dr; dr = null;
+    if (!d.on) return;
+    const g = groups[d.name], gd = g.drag; g.drag = null;
+    if (!cancel) {
+      const actId = g.tabs[g.active].id, [t] = g.tabs.splice(g.tabs.findIndex((x) => x.id === gd.id), 1);
+      g.tabs.splice(gd.k, 0, t); g.active = g.tabs.findIndex((x) => x.id === actId);
+    }
+    d.strip.classList.remove("dragging"); d.el.classList.remove("drag");
+    renderStrip(d.name);
+  }
+  document.addEventListener("pointerup", () => endDrag(false));
+  document.addEventListener("pointercancel", () => endDrag(true));
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && dr && dr.on) endDrag(true); });
+
+  // ── Tooltip: the full title after 600ms, only when the label is cut (an icon-only tab always is) ──
+  const tabTip = document.createElement("div"); tabTip.className = "tabtip"; document.body.appendChild(tabTip);
+  let tabTipTimer = 0, tabTipFor = null;
+  const hideTabTip = () => { clearTimeout(tabTipTimer); tabTipFor = null; tabTip.classList.remove("show"); };
+  function showTabTip(el) {
+    const t = tabById(el.dataset.id) || groups.panel.tabs.find((x) => x.id === el.dataset.id), l = el.querySelector(".l");
+    if (!t || !(t.full || l.scrollWidth > l.clientWidth + 1)) return; // the full name when the label is cut, or is a short form
+    const sub = t.need ? "Needs you" : t.work ? "Working" : t.unread ? "New reply" : "";
+    tabTip.innerHTML = esc(t.full || t.label) + (sub ? `<small>${sub}</small>` : "");
+    const r = el.getBoundingClientRect();
+    tabTip.style.top = r.bottom + 6 + "px";
+    tabTip.style.left = clamp(r.left + r.width / 2 - tabTip.offsetWidth / 2, 8, innerWidth - tabTip.offsetWidth - 8) + "px";
+    tabTip.classList.add("show");
+  }
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target.closest && e.target.closest(".tab");
+    const strip = e.target.closest && e.target.closest('.tabgroup[data-g="main"] .tabs');
+    if (strip) { const id = el ? el.dataset.id : null; if (strip._hover !== id) { strip._hover = id; updateSeps(strip, "main"); } }
+    else { const s = document.querySelector('.tabgroup[data-g="main"] .tabs'); if (s && s._hover) { s._hover = null; updateSeps(s, "main"); } }
+    if (el === tabTipFor) return;
+    hideTabTip();
+    if (!el || dr || el.classList.contains("closing")) return;
+    tabTipFor = el; tabTipTimer = setTimeout(() => showTabTip(el), 600);
+  });
+  addEventListener("keydown", hideTabTip, true); addEventListener("blur", hideTabTip);
+
+  // ── Content mock: plain English, only so the tabs can be judged with something under them ──
+  const CHAT = `<div class="chat">
+    <div class="msg-u">I'm going to Lisbon for four days in May with my partner. Can you put together a plan that isn't too rushed? We like good food, long walks, and one proper museum.</div>
+    <div class="msg-a">
+      <p>Happy to. Four days is a comfortable amount of time for Lisbon, as long as you leave room to wander. Here is how I would shape it:</p>
+      <ul>
+        <li><b>Day 1, arrive and stay close.</b> Walk through Alfama in the late afternoon, when the light is good and the tour groups have left. Dinner at a small place nearby.</li>
+        <li><b>Day 2, Belém.</b> Go in the morning to beat the queue at the monastery, then the famous custard tarts, then a slow walk along the river.</li>
+        <li><b>Day 3, Sintra.</b> A day trip by train. It is hilly, so wear good shoes and book the palace tickets ahead.</li>
+        <li><b>Day 4, one good museum.</b> The Gulbenkian is calm and beautiful, with a garden for lunch. Evening free for a last dinner.</li>
+      </ul>
+      <p>A few things worth knowing before you book. May is mild but the weather turns quickly, so pack a light jacket. Many restaurants close on Sunday evenings, and the best ones fill up on weekends, so it helps to reserve two or three dinners now and leave the rest open.</p>
+      <p>If you tell me where you are staying, I can group things by neighbourhood so you spend less time on trams.</p>
+    </div>
+    <div class="msg-u">That sounds right. Can you check which flights land before noon on the Thursday?</div>
+    <div class="msg-a">
+      <p>Yes. I looked at the three airlines that fly your route and found two good options that land before noon:</p>
+      <ul>
+        <li><b>Morning direct</b> lands at 9:40, costs about $420 each, and has a free carry-on.</li>
+        <li><b>Early with one stop</b> lands at 11:15, costs about $330 each, but the connection is only 55 minutes.</li>
+      </ul>
+      <p>I would pick the direct one. The difference is $180 for the two of you, and you get most of a day back. Do you want me to hold it while you decide?</p>
+    </div>
+  </div>`;
+  const WORK = `<div class="work">
+    <div class="wr"><span class="ic">${svg("check", 16)}</span><div class="tx"><b>Read your notes on Lisbon</b><small>3 notes</small></div><span class="m">2m</span></div>
+    <div class="wr"><span class="ic">${svg("check", 16)}</span><div class="tx"><b>Compared three neighbourhoods</b><small>Alfama, Baixa, Príncipe Real</small></div><span class="m">1m</span></div>
+    <div class="wr"><span class="ic"><i class="spin"></i></span><div class="tx"><b>Checking flights for Thursday</b><small>Three airlines</small></div><span class="m">now</span></div>
+    <div class="wr"><span class="ic"></span><div class="tx"><b>Draft the day by day plan</b><small>Waiting for the flight times</small></div></div>
+  </div>`;
+  const FILES = `<div class="work">
+    <div class="wr"><span class="ic">${svg("file-text", 16)}</span><div class="tx"><b>Itinerary.pdf</b><small>Updated 2 minutes ago</small></div><span class="m">84 KB</span></div>
+    <div class="wr"><span class="ic">${svg("file-text", 16)}</span><div class="tx"><b>Budget 2027</b><small>Yesterday</small></div><span class="m">12 KB</span></div>
+    <div class="wr"><span class="ic">${svg("file-text", 16)}</span><div class="tx"><b>Lease.pdf</b><small>Last week</small></div><span class="m">1.2 MB</span></div>
+  </div>`;
+  // Places open as tabs in the main pane. Each page is a calm placeholder, in plain English.
+  const sw = (on) => `<button class="sw" role="switch" aria-checked="${on}" aria-label="Turn on or off"></button>`;
+  // Routines, Services and Workspace settings are pages for the right panel (about 400px, fine at 320). window.renderPlace puts one into an
+  // element and is safe to call again (a workspace switch, a toggle): the state lives here, per workspace, not in the element.
+  const ROUT = {}, SVC = {};
+  const routOf = (id) => (ROUT[id] ||= [
+    { img: "personal", n: "Morning briefing", by: "Personal", when: "Every weekday at 8:00", next: "Next run: tomorrow at 8:00", on: true },
+    { img: "manager", n: "Weekly expenses summary", by: "Manager", when: "Every Monday at 9:00", next: "Next run: Monday at 9:00", on: true },
+    { img: "research", n: "Check flight prices", by: "Research", when: "Every day at 18:00", next: "Paused, will not run", on: false }]);
+  const svcOf = (id) => (SVC[id] ||= [
+    { n: "Home media server", d: "Running for 3 days", on: true }, { n: "Photo backup", d: "Backing up, 62% done", on: true }, { n: "Price tracker", d: "Stopped yesterday", on: false }]);
+  const ROUTINES = () => `<div class="place-in">` + routOf(state.ws).map((r, i) => `<div class="rt${r.on ? "" : " off"}"><img class="av" src="marks/bot-${r.img}.svg" alt="" draggable="false"><div class="tx"><b>${esc(r.n)}</b><small class="when" tabindex="0" data-tip="${r.on ? r.next : "Paused, will not run"}">${r.on ? r.when : "Paused"}</small></div><button class="sw" role="switch" aria-checked="${r.on}" aria-label="${esc(r.n)}" data-rt="${i}"></button></div>`).join("") + `</div>`;
+  const SERVICES = () => `<div class="place-in">` + svcOf(state.ws).map((v, i) => `<div class="sv"><i class="sdot${v.on ? "" : " off"}"></i><div class="tx"><b>${esc(v.n)}</b><small>${v.on ? v.d : "Stopped"}</small></div><button class="qbtn" data-svc="${i}">${v.on ? "Stop" : "Start"}</button></div>`).join("") + `</div>`;
+  // Workspace settings, rebuilt (not the real page's form): identity, house rules, one notification sentence, account chips, location, remove.
+  // What exists comes from the real app (name and icon, workspace rules, notifications, connectors, folder, remove); the form does not.
+  // Notifications per workspace and the sentence are invented: the app has one global set (Settings > Notifications).
+  const WSS = {}, R = (t) => ({ t });
+  const wsFor = (id) => (WSS[id] ||= { rules: id === "home" ? [R("Keep replies short and friendly.")] : id === "crew" ? [
+      R("No cambiar checkout o nuevo worktree solo cuando sea expliciamente indicado"),
+      R("Cuando te pida prototipos, revísalos visualmente, entrégalos solo cuando creas que cumpla el objetivo consdierando edge cases de datos, comportamiento o carga cognitiva humana."),
+      R("Durante desarrollo si se identifica que los cambios sobreescriben algo que aun no ha salido a una versión: suguiere unir los commits o si es claro lo haces directamente"),
+      R("Responde en español neutro, como en una conversación: primero la respuesta, después solo lo que cambia lo que el usuario decide o hace. No muestres el trabajo: lo que revisaste o descartaste cabe en una frase, salvo que te pidan el detalle. El nivel de detalle lo marca la pregunta, no el tema: si preguntan cómo funciona algo o qué parámetros tiene, explica completo. Más creativo y didáctico cuando corresponda."),
+      R("Banned: middle dots, em dashes."),
+      R("Commits single-line <type>: <subject>"),
+      R("Nunca proponer una solución o fix sin haber revisado el código, alcance e implicaciones. Fundamentar tus sugerencias y opiniones."),
+      R("Crew ya NO es una app destinada a developers. Es una app de AI general. La UI y tono de redaccion debe acompañarlo. Si modificamos un componente e identificamos algo cercano relacionado mencionarlo al usuario.")
+    ] : [R("Ask me before spending any money."), R("Keep replies short and friendly."), R("Never share my address or phone number.")],
+    sugg: id === "home" ? null : { by: "Manager", img: "manager", say: "Manager noticed you asked twice for shorter replies.", rule: "Keep replies under three sentences unless I ask for more." }, undo: null,
+    events: ["needs", "finishes"], sound: true, accounts: { gmail: true, cal: true, notion: false }, pop: null, editing: false, removing: false, rEdit: null, draft: "", nameDraft: null });
+  const EVENTS = [["needs", "needs me"], ["finishes", "finishes"], ["problem", "hits a problem"]];
+  const ACCTS = [["gmail", "Gmail", "G"], ["cal", "Calendar", "C"], ["notion", "Notion", "N"]];
+  const PATHS = { crew: "~/Developer/crew", furry: "~/Developer/furry", cuddles: "~/Documents/cuddles", nerb: "~/Documents/KnowHub" };
+  const orList = (a) => (a.length < 2 ? a[0] || "" : a.slice(0, -1).join(", ") + " or " + a[a.length - 1]);
+  IC.pencil = mkIcon('<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>');
+  IC.trash = mkIcon('<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>');
+  // Rules are objects (principles 4 and 6): a card with the sentence and one human line. S.rEdit is the open card (index or "new"),
+  // S.draft its text, S.undo the last removed rule (undo over confirmation), S.sugg the one thing an agent proposes (principle 5).
+  const rOpen = (v, isNew) => `<div class="ri open"><textarea rows="1" data-rinp aria-label="${isNew ? "New rule" : "Edit rule"}" placeholder="Always ask before spending money">${esc(v)}</textarea><div class="ract-w"><div class="ract"><button class="go" data-rsave${v.trim() ? "" : " disabled"}>Save</button><button data-rcancel>Cancel</button>${isNew ? "" : `<button class="rm" data-rrm>Remove</button>`}</div></div></div>`;
+  const rGone = () => `<div class="rgone" role="status"><span>Removed.</span><button data-rundo>Undo</button></div>`;
+  function rulesHtml(S) {
+    const out = [];
+    S.rules.forEach((r, i) => {
+      if (S.undo && S.undo.i === i) out.push(rGone());
+      out.push(S.rEdit === i ? rOpen(S.draft, false) : `<button class="ri" data-redit="${i}"><span class="rs">${esc(r.t)}</span></button>`);
+    });
+    if (S.undo && S.undo.i >= S.rules.length) out.push(rGone());
+    if (S.rEdit === "new") out.push(rOpen(S.draft, true)); else out.push(`<button class="rnew" data-radd>New rule</button>`);
+    return out.join("");
+  }
+  const suggHtml = (S) => S.sugg ? `<div class="sugg"><p class="sg-h"><img class="av" src="marks/bot-${S.sugg.img}.svg" alt="" draggable="false">${esc(S.sugg.say)}</p><p class="sg-q">${esc(S.sugg.rule)}</p><div class="ract"><button class="go" data-sacc>Add as rule</button><button data-snot>Not now</button></div></div>` : "";
+  function wsBody(compact) {
+    const w = WS.find((x) => x.id === state.ws), S = wsFor(w.id), name = cap(w.name), home = w.id === "home";
+    const face = home ? `<span class="face home">${svg("house", compact ? 20 : 28)}</span>` : w.img ? `<span class="face"><img src="marks/${w.img}.png" alt="" style="${w.z ? `transform:scale(${w.z})` : ""}"></span>` : `<span class="face" style="--h:${w.h}">${esc(w.init || name[0])}</span>`;
+    const nameEl = home ? `<div class="wsp-nm"><span class="wsp-name">${esc(name)}</span></div>` : S.editing ? `<div class="wsp-nm edit"><input class="wsp-name" data-nameinp type="text" value="${esc(S.nameDraft ?? name)}" aria-label="Workspace name"><span class="nm-act"><button class="mini" data-nsave aria-label="Save name" data-tip="Save">${svg("check", 15)}</button><button class="mini" data-ncancel aria-label="Cancel" data-tip="Cancel">${svg("x", 15)}</button></span></div>` : `<div class="wsp-nm"><button class="wsp-name" data-rename aria-label="Rename workspace" data-tip="Click to rename">${esc(name)}</button></div>`;
+    return `${compact ? "" : ""}<div class="wsp-id">${face}${nameEl}</div>
+      <div class="wsp-blk"><p class="wsp-lab">Rules <span class="cnt">${S.rules.length}</span></p>${suggHtml(S)}<div class="wsp-rules" data-rules>${rulesHtml(S)}</div></div>
+
+      <div class="wsp-blk"><p class="wsp-lab">Accounts available here</p><div class="achips">${ACCTS.map(([k, n, i]) => `<button class="achip${S.accounts[k] ? "" : " off"}" data-acct="${k}" aria-pressed="${S.accounts[k]}"><span class="am">${i}</span>${n}</button>`).join("")}<button class="lnk">Manage accounts</button></div></div>
+<div class="wsp-foot"><p class="wsp-lab">Location</p><div class="floc"><span class="fic">${svg("folder", 16)}</span><span class="fpath">${home ? "Your home folder" : PATHS[w.id]}</span><button class="fshow" data-finder>Show in Finder</button></div>
+      ${home ? "" : S.removing ? `<p class="frm-ask">Remove ${esc(name)}? Its folder stays where it is.</p><div class="ract frmact"><button class="danger go" data-rm-yes>Remove workspace</button><button data-rm-no>Keep it</button></div>` : `<button class="frm" data-rm>${svg("trash", 14)}Remove workspace</button>`}</div>`;
+  }
+  const SETTINGS = () => `<div class="wsp compact">${wsBody(true)}</div>`;
+  const PLACE_PAGES = { routines: ROUTINES, services: SERVICES, settings: SETTINGS };
+  const markCut = (el) => el.querySelectorAll(".ri .rs").forEach((e) => e.classList.toggle("cut", e.scrollHeight > e.clientHeight + 1));
+  addEventListener("resize", () => document.querySelectorAll("[data-place-host]").forEach(markCut));
+  function renderPlace(kind, el) {
+    if (!PLACE_PAGES[kind] || !el) return;
+    const keep = el.scrollTop;
+    el.dataset.placeHost = ""; el.dataset.kind = kind; el.classList.add("place");
+    const h = PLACE_PAGES[kind]();
+    if (el._built !== h) { el._built = h; el.innerHTML = h; el.scrollTop = keep; }
+    markCut(el);
+  }
+  const refreshPlaces = () => document.querySelectorAll("[data-place-host]").forEach((el) => renderPlace(el.dataset.kind, el));
+  window.renderPlace = renderPlace; window.refreshPlaces = refreshPlaces;
+  // File and browser tabs are not conversations: a quiet stand-in page, and no composer.
+  const FILEPAGE = (t) => `<div class="page"><h1>${esc(t.label)}</h1><p class="sub">Document, 3 pages, 84 KB. It opens here.</p></div>`;
+  const WEBPAGE = (t) => `<div class="page"><h1>${esc(t.label)}</h1><p class="sub">A web page opens here.</p></div>`;
+  const PAGES = { file: FILEPAGE, web: WEBPAGE };
+  // One conversation per chat tab, so switching tabs really changes what is under the strip. All mock, all plain English.
+  const U = (t) => `<div class="msg-u">${t}</div>`, A = (h) => `<div class="msg-a">${h}</div>`, TYPING = `<span class="typing" aria-label="Writing"><i></i><i></i><i></i></span>`;
+  const chatOf = (...m) => `<div class="chat">${m.join("")}</div>`;
+  const CONVS = {
+    "s:lisbon": CHAT,
+    "s:release": chatOf(
+      U("Can you read through the release notes for version 2.4 before they go out? Tell me if anything looks off."),
+      A(`<p>I read all fourteen items. Most are clear and ready. Three lines I would change before this goes to everyone:</p>
+        <ul><li><b>"Works offline everywhere."</b> Offline mode only covers notes and tasks. I suggest "Notes and tasks now work offline."</li>
+        <li><b>"Twice as fast."</b> The only test I can find shows 40% faster, so I would say "noticeably faster".</li>
+        <li><b>The thank-you line</b> names Dana twice and leaves out Luis, who fixed the sync bug.</li></ul>
+        <p>I made those three edits in a copy, so nothing is lost. Everything else I left alone.</p>
+        <p>Do you want me to approve the notes with these changes and send them to the team?</p>`)),
+    "s:email": chatOf(
+      U("Summarize this week's email. Only the things I need to act on, please."),
+      A(`<p>I have gone through 42 messages since Monday. Most are newsletters and receipts, so I set those aside. So far, three need you:</p>
+        <ul><li><b>Marta</b> asked if Thursday still works for lunch. She would like an answer today.</li>
+        <li><b>Your landlord</b> sent the new lease to sign. It is due Friday.</li>
+        <li><b>The dentist</b> wants to move Tuesday's appointment to 9:30.</li></ul>
+        <p>I am still reading the last twelve messages${TYPING}</p>`)),
+    "s:flight": chatOf(
+      U("Which flight should I book for Lisbon?"),
+      A(`<p>I would book the direct one. Here is how the two compare:</p>
+        <ul><li><b>Morning direct</b> lands at 9:40, about $420 each, free carry-on.</li>
+        <li><b>Early with one stop</b> lands at 11:15, about $330 each, with a tight 55 minute connection.</li></ul>
+        <p>The stop saves $180 for the two of you, but one late departure and you miss the connection. Which one should I book?</p>`)),
+    "s:shell": chatOf(
+      U("Start on the redesign of the app shell. Keep it calm: few controls, and things appear when you need them."),
+      A(`<p>Started. I split it into three parts so each one can be checked on its own:</p>
+        <ul><li><b>The sidebar.</b> Your workspaces, your bots, and the chats that need you.</li>
+        <li><b>The tabs.</b> One quiet row at the top.</li>
+        <li><b>The side panel.</b> What the bot is doing and the files it touched.</li></ul>
+        <p>I am drawing the tabs now${TYPING}</p>`)),
+    "s:checkout": chatOf(
+      U("The checkout test keeps failing. Can you look into it?"),
+      A(`<p>Found it. The test waits two seconds for the payment page, but the page now takes closer to three. I raised the wait to five seconds and ran it ten times: all ten passed.</p><p>Nothing else needed to change.</p>`)),
+    "s:marta": chatOf(
+      U("Draft a reply to Marta. Thursday works, but I would rather have lunch somewhere quiet."),
+      A(`<p>Here is a draft:</p><p><i>Hi Marta, Thursday works for me. Could we try somewhere quieter than last time? The little place by the river, maybe. Say 12:30?</i></p><p>I saved it in your drafts. It will not go anywhere until you send it.</p>`)),
+    "s:phone": chatOf(
+      U("Compare phone plans for me. I use about 8 GB a month and travel twice a year."),
+      A(`<p>Three plans fit, from cheapest:</p>
+        <ul><li><b>Basic 10 GB</b> is $18 a month, with roaming extra.</li><li><b>Plus 20 GB</b> is $24 and includes roaming in Europe.</li><li><b>Unlimited</b> is $35, more than you need.</li></ul>
+        <p>Plus is the best fit: you would pay $6 more than Basic and skip the roaming fees on both trips.</p>`)),
+    "bot:Manager": chatOf(
+      U("What is waiting on me?"),
+      A(`<p>Three things need you today:</p><ul><li>Approve the release notes</li><li>Choose a flight for Lisbon</li><li>Answer Marta about lunch</li></ul><p>I am going through the rest of your week${TYPING}</p>`)),
+    "bot:Personal": chatOf(
+      U("What do you still need from me?"),
+      A(`<p>Just one thing. Which flight should I book: the morning direct, or the cheaper one with a stop?</p>`)),
+    "bot:Research": chatOf(
+      U("Are heat pumps worth it for a small apartment?"),
+      A(`<p>Usually yes, if you heat with electricity or gas today. Here is what I found:</p><ul><li>A small unit costs $1,800 to $3,200 installed.</li><li>It uses about a third of the electricity of a plain heater.</li><li>It also cools in summer, which is the part people end up liking most.</li></ul><p>It pays itself back in four to six years. I put the sources in a note.</p>`)),
+    "bot:Home devbox": chatOf(
+      U("Did the backup run last night?"),
+      A(`<p>Yes. It finished at 3:10 and saved 62 GB. Nothing failed.</p>`)),
+  };
+  const EMPTY = `<div class="chat"></div>`;
+  let shown = null; // the id of the tab whose content is in the main pane
+  const mainZone = () => document.querySelector(".stage > .sheet > .zone.body");
+  // Leaving a tab keeps what is in the pane (a message just sent, say) and where it was scrolled to.
+  function snapshot(t) { const z = mainZone(); t.scroll = z.scrollTop; if (t.kind === "chat") t.html = z.innerHTML; }
+  // The panel's body: Work and Files are static; a place is filled by window.renderPlace(kind, el) when the page has it (kind: "routines" |
+  // "services" | "settings"), else by the older page builders. Rendered when the shown tab changes (or the workspace does, for settings).
+  const PLACE_KIND = { routines: "routines", services: "services", wsettings: "settings" };
+  function renderPanel(pz, t) {
+    const key = t.id + (t.kind === "wsettings" ? ":" + state.ws : "") + (typeof window.renderPlace === "function" ? ":rp" : "");
+    if (pz._key === key) return;
+    pz._key = key; pz.scrollTop = 0;
+    delete pz.dataset.placeHost; delete pz.dataset.kind; pz.classList.remove("place"); pz._built = null; // what renderPlace left on the host
+    if (t.kind === "work") pz.innerHTML = WORK;
+    else if (t.kind === "files") pz.innerHTML = FILES;
+    else if (typeof window.renderPlace === "function") { pz.innerHTML = ""; window.renderPlace(PLACE_KIND[t.kind], pz); }
+    else pz.innerHTML = t.kind === "routines" ? ROUTINES() : t.kind === "services" ? SERVICES() : "";
+  }
+  function renderContent() {
+    const act = groups.main.tabs[groups.main.active];
+    const sheet = document.querySelector(".stage > .sheet"), mz = mainZone();
+    if (shown !== act.id) {
+      // A switch is one frame: the header's scroll shade must not fade over 150ms on its way to the new tab's state.
+      sheet.classList.add("swap"); requestAnimationFrame(() => requestAnimationFrame(() => sheet.classList.remove("swap")));
+      const prev = tabById(shown); if (prev) snapshot(prev);
+      if (act.kind === "chat") { mz.innerHTML = act.html ?? (act.empty ? EMPTY : CONVS[act.item] || ""); mz._built = null; }
+      else { const h = PAGES[act.kind](act); mz._built = h; mz.innerHTML = h; }
+      mz.scrollTop = act.scroll ?? (act.kind === "chat" && !act.empty ? mz.scrollHeight : 0);
+      shown = act.id;
+    } else if (act.kind !== "chat") { const h = PAGES[act.kind](act); if (mz._built !== h) { mz._built = h; mz.innerHTML = h; } }
+    sheet.dataset.kind = act.kind;
+    if (act.kind === "chat") sheet.dataset.bot = act.bot; else delete sheet.dataset.bot;
+    sheet.toggleAttribute("data-empty", !!act.empty);
+    renderPanel(document.querySelector(".rpanel > .zone.body"), groups.panel.tabs[groups.panel.active]);
+    syncFades();
+  }
+  // A blank chat becomes a conversation when the first message lands in it: the tab takes its name from the message, the composer
+  // drops from the middle of the pane to the bottom, and the bot starts to answer.
+  new MutationObserver(() => {
+    const t = groups.main.tabs[groups.main.active], sheet = document.querySelector(".stage > .sheet"), z = mainZone();
+    const chat = z.querySelector(".chat"), first = chat && chat.querySelector(".msg-u");
+    if (!t || !t.empty || !sheet.hasAttribute("data-empty") || !first) return;
+    const text = first.textContent.trim().replace(/\s+/g, " ");
+    t.empty = false; t.label = text ? (text.length > 28 ? text.slice(0, 27).trimEnd() + "…" : text) : "New chat";
+    sheet.removeAttribute("data-empty");
+    renderTabs(); announce();
+  }).observe(document.querySelector(".stage > .sheet > .zone.body"), { childList: true, subtree: true });
+  // The header that sits over a scroller shows a soft shade once that scroller is scrolled.
+  const headFor = (s) => s.parentElement.querySelector(":scope > .head");
+  function syncFades() {
+    for (const s of document.querySelectorAll(".zone.body")) { const h = headFor(s); if (h) h.dataset.scrolled = s.scrollTop > 0; }
+  }
+  document.addEventListener("scroll", (e) => {
+    const t = e.target;
+    if (t.matches && t.matches(".zone")) { const h = headFor(t); if (h) h.dataset.scrolled = t.scrollTop > 0; }
+    else if (t.matches && t.matches(".tabs")) edges(t);
+  }, true);
+  // A resized window re-places the tabs at once (no spring chasing the drag), then goes back to animating.
+  let stillT = 0;
+  addEventListener("resize", () => {
+    renderTabs(true);
+    for (const s of document.querySelectorAll(".tabs")) s.classList.add("still");
+    clearTimeout(stillT); stillT = setTimeout(() => { for (const s of document.querySelectorAll(".tabs")) s.classList.remove("still"); }, 150);
+  });
+
+  // ── Sidebar: rendered once from here into the three variants ──
+  // --z: crew.png has 6px of transparent margin on every side of 64 (measured from its alpha), so it is scaled 64/52 to fill the mark.
+  const WS = [
+    { id: "home", name: "Home" },
+    { id: "furry", name: "furry", img: "furry", h: 25 },
+    { id: "cuddles", name: "cuddles", img: "cuddles", h: 150 },
+    { id: "nerb", name: "KnowHub V2", init: "N", h: 300, dot: true },
+    { id: "crew", name: "crew", img: "crew", h: 250, z: 64 / 52 },
+  ];
+  const BOTS = [
+    { n: "Manager", img: "manager", st: "busy", sel: true, p: "Three tasks are waiting on you" },
+    { n: "Personal", img: "personal", st: "need", p: "Which flight should I book?" },
+    { n: "Research", img: "research", p: "Here is what I found on heat pumps" },
+    { n: "Home devbox", img: "devbox", p: "Backup finished at 3:10" },
+  ];
+  // Same keys as the real app (src/lib/commands.ts): Cmd+1..9 the Nth workspace without Home, Cmd+Shift+H Home, Cmd+Option+] and [ next and previous (Home first, wrapping).
+  const NUMBERED = WS.filter((w) => w.id !== "home");
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1); // display only: the first letter, nothing else ("KnowHub V2" stays)
+  const wsTip = (w) => (w.id === "home" ? "Home (⇧⌘H)" : `${cap(w.name)} (⌘${NUMBERED.indexOf(w) + 1})`);
+  const markHtml = (w) =>`<button class="mark${w.id === "home" ? " home" : ""}${w.img ? " img" : ""}${w.id === state.ws ? " cur" : ""}" data-ws="${w.id}" ${w.h != null ? `style="--h:${w.h}"` : ""} title="${wsTip(w)}" aria-label="${wsTip(w)}">` +
+    (w.id === "home" ? svg("house", 16) : w.img ? `<img src="marks/${w.img}.png" alt="" draggable="false"${w.z ? ` style="--z:${w.z}"` : ""}>` : w.init) + (w.dot ? `<b class="dot"></b>` : "") + `</button>`;
+  // Selection is not decided here: the active tab sets .sel on the one row whose data-item it owns (syncSidebar).
+  const row = (st, t, m) => `<button class="row" data-item="${itemId(t)}"><i class="st ${st}"></i><span class="t">${t}</span><span class="m">${m}</span></button>`;
+  const sideHtml = () => `<div class="side-in">
+    <div class="spaces"><i class="lens" style="--i:${WS.findIndex((w) => w.id === state.ws)}"></i>${WS.map(markHtml).join("")}</div>
+    <div class="ws"><span class="wsname"><span class="wsname-t">${cap(WS.find((w) => w.id === state.ws).name)}</span></span><span class="acts"><button class="plus" title="New" aria-label="New">${svg("plus", 16)}</button></span></div>
+    <div class="places">
+      <button class="pbtn" data-place="routines" data-tip="Routines" aria-label="Routines">${svg("clock", 16)}</button>
+      <button class="pbtn" data-place="services" data-tip="Services, 2 running" aria-label="Services, 2 running">${svg("activity", 16)}<span class="cnt">2</span></button>
+      <button class="pbtn" data-place="wsettings" data-tip="Workspace settings" aria-label="Workspace settings">${svg("sliders", 16)}</button>
+    </div>
+    <div class="list">
+      <div class="grp-l">Bots</div>
+      ${BOTS.map((b) => `<button class="brow" data-item="bot:${b.n}"><span class="face"><img src="marks/bot-${b.img}.svg" alt="" draggable="false">${b.st ? `<i class="bdg ${b.st}"></i>` : ""}</span><span class="bt"><span class="bn">${b.n}</span><span class="bp">${b.p}</span></span></button>`).join("")}
+      <div class="grp-l">Needs you</div>
+      ${row("need", "Approve the release notes", "2m")}${row("need", "Which flight should I book?", "1h")}
+      <div class="grp-l">Working</div>
+      ${row("busy", "Redesign the app shell", "4m", true)}${row("busy", "Summarize this week's email", "9m")}
+      <div class="grp-l">Recent</div>
+      ${row("", "Plan Lisbon trip", "Tue")}${row("", "Fix the failing checkout test", "Mon")}${row("", "Draft reply to Marta", "Sun")}${row("", "Compare phone plans", "Fri")}
+    </div>
+    <div class="foot"><span class="me" title="Account">GR</span><button class="ibtn" title="App settings" aria-label="App settings">${svg("settings", 16)}</button></div>
+  </div>`;
+  for (const a of document.querySelectorAll(".side")) a.innerHTML = sideHtml();
+  // Clicking a mark only moves the ring and renames the sidebar; the bots, the list and the sheet stay.
+  function selectWs(id) {
+    const from = WS.findIndex((w) => w.id === state.ws), to = WS.findIndex((w) => w.id === id);
+    state.ws = id;
+    for (const el of document.querySelectorAll(".mark[data-ws]")) el.classList.toggle("cur", el.dataset.ws === state.ws);
+    for (const el of document.querySelectorAll(".wsname-t")) el.textContent = cap(WS.find((w) => w.id === state.ws).name);
+    window.refreshPlaces && window.refreshPlaces();
+    for (const lens of document.querySelectorAll(".lens")) {
+      lens.style.setProperty("--i", to);
+    }
+    render();
+  }
+  document.addEventListener("click", (e) => {
+    const m = e.target.closest(".mark[data-ws]");
+    if (m) selectWs(m.dataset.ws);
+  });
+  // Places: three icon buttons, each carrying data-place; one opens (or focuses) that tab.
+  document.addEventListener("click", (e) => {
+    const place = e.target.closest("[data-place]");
+    if (place) {
+      hideTip();
+      openPlace(place.dataset.place); return;
+    }
+    const s = e.target.closest(".sw:not([data-rt])");
+    if (s) s.setAttribute("aria-checked", s.getAttribute("aria-checked") !== "true");
+  });
+  // ── Workspace settings: all its interactions, delegated. Nothing here touches the tabs' own handlers. ──
+  const curW = () => WS.find((x) => x.id === state.ws), curS = () => wsFor(state.ws);
+  const focusField = () => { const f = document.querySelector("[data-rinp], [data-nameinp]"); if (f) { f.focus({ preventScroll: true }); f.setSelectionRange(f.value.length, f.value.length); (f.closest(".ri") ? f.closest(".ri").querySelector(".ract-w") : f).scrollIntoView({ block: "nearest", behavior: "smooth" }); } };
+  function wsRename(save) {
+    const S = curS(), w = curW(), inp = document.querySelector("[data-nameinp]");
+    if (save && inp && inp.value.trim()) {
+      w.name = inp.value.trim();
+      for (const el of document.querySelectorAll(".wsname-t")) el.textContent = cap(w.name);
+      for (const m of document.querySelectorAll(`.mark[data-ws="${w.id}"]`)) { m.title = wsTip(w); m.setAttribute("aria-label", wsTip(w)); }
+    }
+    S.editing = false; S.nameDraft = null; refreshPlaces();
+  }
+  // Rules: nothing is saved until Save (or Enter). Cancel and Escape drop the draft.
+  function ruleSave() {
+    const S = curS(), v = S.draft.trim(); if (!v) return;
+    if (S.rEdit === "new") S.rules.push(R(v, "Added by you today")); else S.rules[S.rEdit].t = v;
+    S.rEdit = null; S.draft = ""; refreshPlaces();
+  }
+  const ruleCancel = () => { const S = curS(); S.rEdit = null; S.draft = ""; refreshPlaces(); };
+  function ruleRemove() {
+    const S = curS(); if (typeof S.rEdit !== "number") return;
+    clearTimeout(S.undoT);
+    S.undo = { rule: S.rules.splice(S.rEdit, 1)[0], i: S.rEdit }; S.rEdit = null; S.draft = "";
+    const id = state.ws; S.undoT = setTimeout(() => { if (WSS[id].undo) { WSS[id].undo = null; refreshPlaces(); } }, 6000);
+    refreshPlaces();
+  }
+  document.addEventListener("click", (e) => {
+    const t = e.target, S = curS();
+    if (!t.closest(".wsp")) return;
+    if (t.closest("[data-rename]")) { S.editing = true; refreshPlaces(); const i = document.querySelector("[data-nameinp]"); i && (i.focus(), i.select()); return; }
+    if (t.closest("[data-nsave]")) { wsRename(true); return; }
+    if (t.closest("[data-ncancel]")) { wsRename(false); return; }
+    const re = t.closest("[data-redit]"); if (re) { S.rEdit = +re.dataset.redit; S.draft = S.rules[S.rEdit].t; refreshPlaces(); focusField(); return; }
+    if (t.closest("[data-radd]")) { S.rEdit = "new"; S.draft = ""; refreshPlaces(); focusField(); return; }
+    if (t.closest("[data-rrm]")) { ruleRemove(); return; }
+    if (t.closest("[data-rundo]")) { clearTimeout(S.undoT); S.rules.splice(S.undo.i, 0, S.undo.rule); S.undo = null; refreshPlaces(); return; }
+    if (t.closest("[data-sacc]")) { S.rules.push(R(S.sugg.rule, "Suggested by " + S.sugg.by + ", accepted today")); S.sugg = null; refreshPlaces(); return; }
+    if (t.closest("[data-snot]")) { S.sugg = null; refreshPlaces(); return; }
+    if (t.closest("[data-rcancel]")) { ruleCancel(); return; }
+    if (t.closest("[data-rsave]")) { ruleSave(); return; }
+    const pp = t.closest("[data-pop]"); if (pp) { S.pop = S.pop === pp.dataset.pop ? null : pp.dataset.pop; refreshPlaces(); return; }
+    const op = t.closest("[data-opt]");
+    if (op) { const [k, v] = op.dataset.opt.split(":"); if (k === "ev") S.events = S.events.includes(v) ? S.events.filter((x) => x !== v) : [...S.events, v]; else { S.sound = v === "true"; S.pop = null; } refreshPlaces(); return; }
+    const ac = t.closest("[data-acct]"); if (ac) { S.accounts[ac.dataset.acct] = !S.accounts[ac.dataset.acct]; refreshPlaces(); return; }
+    if (t.closest("[data-rm]")) { S.removing = true; refreshPlaces(); return; }
+    if (t.closest("[data-rm-no]") || t.closest("[data-rm-yes]")) { S.removing = false; refreshPlaces(); return; }
+    if (S.pop && !t.closest(".pickwrap")) { S.pop = null; refreshPlaces(); }
+  });
+  // a click anywhere else closes an open picker
+  document.addEventListener("mousedown", (e) => { const S = curS(); if (S && S.pop && !e.target.closest(".pickwrap")) { S.pop = null; refreshPlaces(); } });
+  addEventListener("keydown", (e) => { const S = curS(); if (e.key === "Escape" && S.pop) { S.pop = null; refreshPlaces(); } });
+  document.addEventListener("input", (e) => {
+    const r = e.target.closest && e.target.closest("[data-rinp]");
+    if (r) { const S = curS(); S.draft = r.value; const b = r.closest(".rl-edit").querySelector("[data-rsave]"); if (b) b.disabled = !r.value.trim(); return; }
+    const n = e.target.closest && e.target.closest("[data-nameinp]"); if (n) { const S = curS(); S.nameDraft = n.value; const b = document.querySelector("[data-nsave]"); if (b) b.disabled = !n.value.trim(); }
+  });
+  document.addEventListener("keydown", (e) => {
+    const r = e.target.closest && e.target.closest("[data-rinp]");
+    if (r) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ruleSave(); } else if (e.key === "Escape") { e.stopPropagation(); ruleCancel(); } return; }
+    const n = e.target.closest && e.target.closest("[data-nameinp]");
+    if (n) { if (e.key === "Enter") { e.preventDefault(); wsRename(true); } else if (e.key === "Escape") { e.stopPropagation(); wsRename(false); } }
+  });
+  document.addEventListener("click", (e) => {
+    const rt = e.target.closest && e.target.closest("[data-rt]"), sv = e.target.closest && e.target.closest("[data-svc]");
+    if (rt) { const r = routOf(state.ws)[+rt.dataset.rt]; r.on = !r.on; refreshPlaces(); }
+    if (sv) { const v = svcOf(state.ws)[+sv.dataset.svc]; v.on = !v.on; refreshPlaces(); }
+  });
+  // A pane's scrollbar thumb shows while it scrolls, and for a moment after.
+  document.addEventListener("scroll", (e) => {
+    const z = e.target;
+    if (!z.matches || !z.matches(".zone.body, .place")) return;
+    z.classList.add("scrolling"); clearTimeout(z._sbt); z._sbt = setTimeout(() => z.classList.remove("scrolling"), 900);
+  }, true);
+  // The tooltip: about 120ms after the pointer or the keyboard arrives, 100ms to fade in; one small dark pill below the icon.
+  const tip = Object.assign(document.createElement("div"), { className: "tip", role: "tooltip" });
+  document.body.append(tip);
+  let tipTimer = 0;
+  function hideTip() { clearTimeout(tipTimer); tip.classList.remove("on"); }
+  function showTip(el) {
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => {
+      tip.textContent = el.dataset.tip;
+      const r = el.getBoundingClientRect();
+      tip.style.left = Math.max(6, Math.min(r.left + r.width / 2 - tip.offsetWidth / 2, innerWidth - tip.offsetWidth - 6)) + "px";
+      tip.style.top = r.bottom + 6 + "px";
+      tip.classList.add("on");
+    }, 120);
+  }
+  document.addEventListener("mouseover", (e) => { const t = e.target.closest && e.target.closest("[data-tip]"); if (t) showTip(t); });
+  document.addEventListener("mouseout", (e) => { if (e.target.closest && e.target.closest("[data-tip]")) hideTip(); });
+  document.addEventListener("focusin", (e) => { const t = e.target.closest && e.target.closest("[data-tip]"); if (t && t.matches(":focus-visible")) showTip(t); });
+  document.addEventListener("focusout", (e) => { if (e.target.closest && e.target.closest("[data-tip]")) hideTip(); });
+  requestAnimationFrame(() => requestAnimationFrame(() => { for (const l of document.querySelectorAll(".lens")) l.classList.add("go"); })); // slides only after the first paint
+  addEventListener("keydown", (e) => {
+    if (!(e.metaKey || e.ctrlKey)) return;
+    let id = null;
+    const d = /^Digit([1-9])$/.exec(e.code);
+    if (d && !e.altKey && !e.shiftKey) { const w = NUMBERED[+d[1] - 1]; if (!w) return; id = w.id; }
+    else if (e.code === "KeyH" && e.shiftKey && !e.altKey) id = "home";
+    else if ((e.code === "BracketRight" || e.code === "BracketLeft") && e.altKey && !e.shiftKey) {
+      const i = WS.findIndex((w) => w.id === state.ws);
+      id = WS[(i + (e.code === "BracketRight" ? 1 : -1) + WS.length) % WS.length].id;
+    } else return;
+    e.preventDefault();
+    if (!e.repeat) selectWs(id);
+  });
+
+  let prevWall = state.wall;
+  const lists = [...document.querySelectorAll(".list")];
+  // The list's bottom edge fades while there is more to scroll.
+  function listFade() { for (const list of lists) list.dataset.fade = list.scrollHeight - list.scrollTop - list.clientHeight > 2; }
+  function render() {
+    root.dataset.wall = state.wall;
+    root.dataset.theme = state.theme;
+    root.dataset.panel = state.panel;
+    root.dataset.side = state.side;
+    root.dataset.tabs = state.tabs;
+    if (state.panelw) root.style.setProperty("--panel-w", state.panelw + "px");
+    root.dataset.bar = state.bar;
+    root.style.setProperty("--glass", state.glass / 100);
+    $("wall").value = state.wall;
+    $("tabs").value = state.tabs;
+    $("glass").value = state.glass;
+    $("glassv").textContent = state.glass + "%";
+    $("theme").textContent = state.theme === "light" ? "Claro" : "Oscuro";
+    $("panel").setAttribute("aria-pressed", state.panel === "on");
+    $("side").setAttribute("aria-pressed", state.side === "on");
+    $("barToggle").textContent = state.bar === "min" ? "Controls" : "Hide";
+    const sideT = (state.side === "on" ? "Hide sidebar" : "Show sidebar") + " (⌘B)", panelT = (state.panel === "on" ? "Hide side panel" : "Show side panel") + " (⌥⌘B)";
+    $("collapse").title = sideT; $("collapse").setAttribute("aria-label", sideT);
+    for (const b of document.querySelectorAll(".ptoggle")) { b.title = panelT; b.setAttribute("aria-label", panelT); }
+    renderTabs(); renderContent();
+    const keep = new URLSearchParams(state);
+    if (electron) keep.set("shell", "electron");
+    if (q.get("shot")) keep.set("shot", "1");
+    history.replaceState(null, "", "?" + keep);
+    window.__kickDesk && window.__kickDesk();
+    listFade();
+  }
+  const togglePanel = () => { state.panel = state.panel === "on" ? "off" : "on"; render(); };
+  const toggleSide = () => { state.side = state.side === "on" ? "off" : "on"; render(); };
+
+  $("tabs").onchange = (e) => { state.tabs = e.target.value; render(); };
+  $("wall").onchange = (e) => {
+    if (e.target.value === "other") { $("file").click(); e.target.value = prevWall; return; } // shown as selected once a file is chosen
+    state.wall = prevWall = e.target.value; render();
+  };
+  $("file").onchange = (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    root.style.setProperty("--custom-wall", `url(${URL.createObjectURL(f)})`);
+    state.wall = prevWall = "other";
+    render();
+  };
+  $("theme").onclick = () => { state.theme = state.theme === "light" ? "dark" : "light"; render(); };
+  $("panel").onclick = togglePanel;
+  $("side").onclick = toggleSide;
+  $("barToggle").onclick = () => { state.bar = state.bar === "min" ? "on" : "min"; render(); };
+  $("glass").oninput = (e) => { state.glass = Number(e.target.value); render(); };
+  $("collapse").onclick = toggleSide;
+  $("ptoggle").onclick = togglePanel;
+  // Cmd+B folds the sidebar, Cmd+Option+B the right panel. Match the physical key: Option changes e.key on macOS.
+  addEventListener("keydown", (e) => {
+    if (e.code !== "KeyB" || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
+    if (e.target.matches && e.target.matches("input[type=text], textarea, [contenteditable]")) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (e.altKey) togglePanel(); else toggleSide();
+  });
+  for (const list of lists) list.addEventListener("scroll", listFade);
+  addEventListener("resize", listFade);
+  render();
+  announce(true); window.__tabs = { groups, closed, openItem, activate, closeAt, closePanelAt, reopen, newChat, cycle, openPlace, renderTabs, planGroup, computeLayout, fullW, MINW, MAXW };
+  addEventListener("DOMContentLoaded", () => announce(true)); // composer.js loads after this script: it hears the first state here
+  if (q.get("scroll")) { for (const z of document.querySelectorAll(".zone.body")) z.scrollTop = +q.get("scroll"); syncFades(); } // for shots
+
+  // Layout check used by --shot: the first thing in each visible header row must start at x >= 124 when the sidebar
+  // is folded, and the lights (12px) and the fold button (28px) must be centred on the 44px header row.
+  window.__checkHeader = () => {
+    const vis = (el) => el.getClientRects().length > 0;
+    const heads = [...document.querySelectorAll(".win:not([style*='none']) .head")].filter(vis);
+    const rows = heads.map((h) => {
+      const first = h.firstElementChild, tg = first && first.firstElementChild;
+      const r = h.getBoundingClientRect(), f = (tg || first).getBoundingClientRect();
+      return { left: Math.round(f.left * 10) / 10, centerY: Math.round(r.top + r.height / 2) };
+    });
+    const b = $("collapse").getBoundingClientRect();
+    const l = [...document.querySelectorAll(".win")].find(vis).querySelector(".lights").getBoundingClientRect();
+    document.execCommand("selectAll");
+    const selected = JSON.stringify(getSelection().toString()); getSelection().removeAllRanges();
+    return { selectedChars: selected, side: state.side, tabs: state.tabs, heads: rows, collapseCenterY: Math.round(b.top + b.height / 2), collapseLeft: b.left, lightsCenterY: Math.round(l.top + l.height / 2), lightsRight: Math.round(l.right) };
+  };
+
+  // Electron: the wallpaper drifts behind the glass instead of being nailed to the screen. Main tells this page
+  // which display it is on ({x, y, w, h}); the page reads screenX/Y itself. The target offset blends the offset that
+  // locks the picture to the screen (`lock`) with the one that centres it under the window (`center`):
+  //   target = f * lock + (1 - f) * center,  f = PARALLAX (fixed). A critically-damped-ish spring (k 140, c 21, m 1) chases
+  // it, integrated per frame with dt. The layer is scaled up (1 + 0.08 * (1 - f)) and the target clamped so no edge
+  // can show; at f = 1 it is exactly the screen-locked picture. The loop runs only while something moves.
+  if (electron) {
+    const desk = $("desk");
+    const PARALLAX = 0.25; // how much the wallpaper follows the window: fixed
+    const K = 140, C = 21;
+    let geo = null, raf = 0, last = 0, sig = "", disp = "";
+    let x = 0, y = 0, vx = 0, vy = 0;
+    const scaleOf = (f) => 1 + 0.08 * (1 - f);
+    const target = () => {
+      const f = PARALLAX, s = scaleOf(f), ww = innerWidth, wh = innerHeight;
+      const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+      const lx = geo.x - screenX, ly = geo.y - screenY; // screen-locked
+      const cx = (ww - geo.w) / 2, cy = (wh - geo.h) / 2; // wallpaper centre under the window centre
+      let tx = f * lx + (1 - f) * cx, ty = f * ly + (1 - f) * cy;
+      tx = clamp(tx, ww - geo.w * (1 + s) / 2, geo.w * (s - 1) / 2);
+      ty = clamp(ty, wh - geo.h * (1 + s) / 2, geo.h * (s - 1) / 2);
+      return { x: tx, y: ty, s };
+    };
+    const apply = (s) => { desk.style.transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0) scale(${s})`; };
+    const frame = (t) => {
+      raf = 0;
+      const tg = target();
+      const dt = Math.min(0.032, last ? (t - last) / 1000 : 1 / 60);
+      last = t;
+      // semi-implicit Euler: velocity first, then position with the new velocity
+      vx += (K * (tg.x - x) - C * vx) * dt; x += vx * dt;
+      vy += (K * (tg.y - y) - C * vy) * dt; y += vy * dt;
+      const settled = Math.abs(vx * dt) < 0.02 && Math.abs(vy * dt) < 0.02 && Math.abs(tg.x - x) < 0.3 && Math.abs(tg.y - y) < 0.3;
+      if (settled) { x = tg.x; y = tg.y; vx = vy = 0; apply(tg.s); return; }
+      apply(tg.s);
+      raf = requestAnimationFrame(frame);
+    };
+    const kick = () => { if (geo && !raf) { last = 0; raf = requestAnimationFrame(frame); } };
+    window.__kickDesk = kick;
+    window.__geo = (g) => {
+      geo = g;
+      root.style.setProperty("--desk-w", g.w + "px");
+      root.style.setProperty("--desk-h", g.h + "px");
+      const d = g.x + "," + g.y + "," + g.w + "," + g.h;
+      if (d !== disp) { disp = d; const t = target(); x = t.x; y = t.y; vx = vy = 0; apply(t.s); } else kick();
+    };
+    setInterval(() => {
+      const s = screenX + "," + screenY + "," + innerWidth + "," + innerHeight;
+      if (geo && s !== sig) { sig = s; kick(); }
+    }, 50);
+    window.__deskState = () => ({ x, y, target: geo && target(), moving: !!raf });
+  }
+</script>
+<script src="composer.js"></script>
+</body></html>
