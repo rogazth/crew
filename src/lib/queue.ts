@@ -35,6 +35,24 @@ export function userQueue(pending: readonly ThreadLetter[], blocks: readonly Blo
   return [...own.filter((message) => message.steering), ...own.filter((message) => !message.steering)];
 }
 
+/** Whether two queues say the same thing, so a regrouped copy can give way to the one already drawn. */
+export function sameQueue(a: readonly QueuedMessage[], b: readonly QueuedMessage[]): boolean {
+  if (a === b) return true;
+  return (
+    a.length === b.length &&
+    a.every((one, index) => {
+      const other = b[index]!;
+      return (
+        one.id === other.id &&
+        one.text === other.text &&
+        one.steering === other.steering &&
+        one.files.length === other.files.length &&
+        one.files.every((file, at) => file === other.files[at])
+      );
+    })
+  );
+}
+
 /**
  * The letters the transcript draws as queued bubbles at its foot: all of them,
  * steers first, since the running turn has already taken those.
