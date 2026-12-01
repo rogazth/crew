@@ -144,6 +144,27 @@ What a session's `/` lists is one catalog per session, built by the daemon (`cra
 - **Skills** keep the place their reader gave them. Those that came with the CLI wait behind one closed row until it is opened or something is typed.
 - **Who has what:** sessions and subagents have all of it, `/reload` and `/compact` included. A bot has Crew's actions without `reload` and none of the provider's commands: it starts a new conversation by itself when its context goes cold or fills.
 
+## MCP servers added while a session is open
+
+A server the user adds, changes or removes in their CLI's config reaches the sessions already open at their next message, with no `/reload` and no line in the transcript. Before each turn the session compares a fingerprint of the files that name the servers (`crates/crew-core/src/mcp_config.rs`, kept in `Launch.mcp_config`) with the one its process last read. It fingerprints the servers, not whole files, because Claude rewrites `~/.claude.json` and Codex `config.toml` for their own reasons and a hash of them would change on every turn. A bot is in it too.
+
+| | Reads | On a change |
+|---|---|---|
+| Claude | `~/.claude.json` (`mcpServers` and the folder's `projects[cwd].mcpServers`; `<config dir>/.claude.json` under an account or `CLAUDE_CONFIG_DIR`), every `.mcp.json` from the folder up | `reload_plugins` on the kept process, before the message (`Change::McpConfig`) |
+| Codex | `$CODEX_HOME/config.toml` and `.codex/config.toml`, their `[mcp_servers.*]` tables | `config/mcpServer/reload` on the kept thread |
+| opencode | `opencode.json[c]` in `~/.config/opencode`, the folder and above, `.opencode/` | `location/reload` of the shared server; while another session has an ask open it would cancel, it waits for the next message |
+| Grok | `~/.grok/config.toml`, `.grok/config.toml` (`[mcp_servers.*]`) | no request reads them again: the session is opened again on its conversation, and only when nothing runs in its background |
+
+A reload that fails or waits leaves the old fingerprint, so the next message tries again; nothing is relaunched for it. The state of each server is in the MCP panel, which is read again after the reload. A project's `.mcp.json` servers keep the approval Claude asks for them: the reload changes no approval setting. (Measured headless, where Claude connected a new `.mcp.json` server without asking; what it asks in an interactive session was not measured here, and the panel shows it if it asks.)
+
+**What `reload_plugins` re-reads in Claude** (measured on 2.1.x, with the CLI Crew launches: stream-json, `--permission-prompt-tool stdio`, a scratch `CLAUDE_CONFIG_DIR`, a stub MCP server, `mcp_status` after each step):
+
+- A server written to `.claude.json` (user scope or local scope) or to a project `.mcp.json` after the CLI started is not in `mcp_status` until `reload_plugins`; right after it, `mcp_status` says `pending` and then `connected` a few seconds later. So Crew needs no relaunch.
+- A server changed in the file is applied by the next `reload_plugins` and one removed leaves the list: both fail only if the reload comes within about a second of the write (the CLI caches the file for that long). The user's edit comes well before their next message, so one reload is enough.
+- The CLI's `mcp_status` list is kept at the end of each reload by `ask_claude_mcp`, which asks again until no server is `pending`.
+
+**Cost.** A change of tools rewrites the session's whole prompt cache at its next message, in every open session. That is accepted: it happens once per edit of the config and only in the sessions that were open. A message with the config as it was reloads nothing.
+
 ## System lines
 
 A note in a transcript is a `system` block with a `kind` set by whoever writes it (`NoteKind` in `crates/crew-protocol/src/blocks.rs`): `error` (something failed), `note` (one quiet line worth reading) or `quiet` (kept because a position or a later reader needs the block, and said nowhere). Every reader decides from it: the window drops a `quiet` line and moves its `usage` to the block before (`tidyNotes`), `read_session`, a bot's history and search leave it out, and the reducer in `src/lib/blocks.ts` sets it as the daemon's does. A block with no `kind` was saved before there was one: the window tells it by its words (`QUIET_NOTES`), and every other reader says it. A new notice is written with a kind, in one sentence of plain words: no "turn", "session" or "Crew" as the subject.
