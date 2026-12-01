@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, TurnUsage } from "./blocks";
-import { approvalBy, foldTurns, gapBefore, groupRows, isStepRow, reportAfter, speaker, splitQueued, STEP_GAP, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
+import { approvalBy, foldTurns, gapBefore, groupRows, isStepRow, reportAfter, sameRow, speaker, splitQueued, STEP_GAP, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
 
 const COST: TurnUsage = { costUsd: 0.02 };
 
@@ -780,5 +780,41 @@ describe("tidyNotes", () => {
     const out = tidyNotes([{ id: "r", role: "assistant", text: "done" }, note("s", "Stopped", { usage })]);
     expect(out).toHaveLength(1);
     expect(out[0]!.usage).toEqual(usage);
+  });
+});
+
+describe("sameRow", () => {
+  const turn = (answer: string) => [
+    block("user", "go", { at: 1000 }),
+    block("tool", "ls", { tool: { callId: "c1", name: "Bash", title: "ls", status: "completed" }, at: 2000 }),
+    block("assistant", "Now the file.", { at: 2500 }),
+    block("tool", "cat", { tool: { callId: "c2", name: "Bash", title: "cat", status: "completed" }, at: 3000 }),
+    block("assistant", answer, { at: 4000, usage: { durationMs: 3000 } }),
+  ];
+
+  it("sees a regrouping of the same blocks as the same rows, folds included", () => {
+    const blocks = turn("done");
+    const first = foldTurns(groupRows(blocks), false);
+    const second = foldTurns(groupRows(blocks), false);
+    expect(first.some((row) => row.kind === "fold")).toBe(true);
+    expect(first).not.toBe(second);
+    expect(second).toHaveLength(first.length);
+    first.forEach((row, index) => expect(sameRow(row, second[index]!)).toBe(true));
+  });
+
+  it("sees a block that changed, inside a fold or not", () => {
+    const blocks = turn("done");
+    const before = foldTurns(groupRows(blocks), false);
+    const edited = blocks.map((b, index) => (index === 1 ? { ...b, text: "ls -la" } : b));
+    const after = foldTurns(groupRows(edited), false);
+    expect(before.some((row, index) => !sameRow(row, after[index]!))).toBe(true);
+    const replied = foldTurns(groupRows(blocks.map((b, index) => (index === 4 ? { ...b, text: "more" } : b))), false);
+    expect(before.some((row, index) => !sameRow(row, replied[index]!))).toBe(true);
+  });
+
+  it("tells rows of another kind apart", () => {
+    const [user] = groupRows([block("user", "hi")]);
+    const [note] = groupRows([block("tool", "ls")]);
+    expect(sameRow(user!, note!)).toBe(false);
   });
 });
