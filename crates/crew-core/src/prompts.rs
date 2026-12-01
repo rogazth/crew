@@ -431,6 +431,83 @@ pub fn bot(bot: &Bot) -> String {
     spell(&text, bot.harness)
 }
 
+/// What of a prompt is the user's, as digests: what a session was told of it,
+/// so the next turn can say what changed since (see [`crate::prompt_state`]).
+/// A part is empty when the prompt does not carry it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parts {
+    /// A bot's name and description. Bots only.
+    pub identity: String,
+    /// The `<workspace>` block as rendered; `""` when the user wrote nothing.
+    pub workspace: String,
+    /// Each of a bot's rules, by id, as a digest of its text. Bots only.
+    pub rules: std::collections::BTreeMap<i64, String>,
+}
+
+fn digest(text: &str) -> String {
+    crate::bot_episode::digest(text)
+}
+
+fn workspace_digest(section: Option<&Workspace>) -> String {
+    let section = workspace(section);
+    if section.is_empty() {
+        String::new()
+    } else {
+        digest(&section)
+    }
+}
+
+/// The digest of one rule's text.
+pub fn rule_digest(rule: &crate::rules::Rule) -> String {
+    digest(&crate::rules::tidy(&rule.body))
+}
+
+/// A bot's name and description as one digest: what `<description_update>` is
+/// about.
+pub fn identity_digest(name: &str, description: &str) -> String {
+    digest(&format!("{}\n{}", name.trim(), description.trim()))
+}
+
+/// The user's parts of what [`bot`] renders for `bot`.
+pub fn bot_parts(bot: &Bot) -> Parts {
+    Parts {
+        identity: identity_digest(bot.name, bot.description),
+        workspace: workspace_digest(bot.workspace),
+        rules: bot.rules.iter().map(|rule| (rule.id, rule_digest(rule))).collect(),
+    }
+}
+
+/// A subagent's: its workspace.
+pub fn session_parts(session: &Session) -> Parts {
+    user_session_parts(session.workspace)
+}
+
+/// A session of the user's: its workspace.
+pub fn user_session_parts(workspace: Option<&Workspace>) -> Parts {
+    Parts { workspace: workspace_digest(workspace), ..Parts::default() }
+}
+
+/// A digest of what [`bot`] renders with the same filler in everything that is
+/// the user's, so only Crew's own text, the harness and the tools change it. A
+/// bot's episode is cut when it differs: the prompt it froze describes things
+/// that are no longer there. `folder` says whether the bot has one.
+pub fn bot_template(harness: Harness, tools: &[&str], folder: bool) -> String {
+    let rule = |id| crate::rules::Rule { id, body: "x".into(), created_at: 0, updated_at: 0 };
+    let section = Workspace { name: "x".into(), id: "x".into(), description: "x".into(), rules: vec![rule(1)] };
+    let rules = [rule(1)];
+    digest(&self::bot(&Bot {
+        name: "x",
+        id: "x",
+        description: "x",
+        place: Place { date: "x", cwd: "x", branch: Some("x") },
+        harness,
+        tools,
+        rules: &rules,
+        workspace: Some(&section),
+        folder: folder.then_some("x"),
+    }))
+}
+
 /// Who started a session.
 pub enum Parent<'a> {
     Bot {
@@ -1071,5 +1148,55 @@ mod tests {
             folder: None,
         });
         assert!(text.contains("say {id} and {rules}"), "{text}");
+    }
+
+    fn render_with(name: &str, description: &str, rules: &[crate::rules::Rule], workspace: Option<&Workspace>) -> Bot<'static> {
+        // The inputs live for the test: leak them rather than thread lifetimes.
+        let leak = |text: &str| -> &'static str { Box::leak(text.to_string().into_boxed_str()) };
+        Bot {
+            name: leak(name),
+            id: "b0b",
+            description: leak(description),
+            place: PLACE,
+            harness: Harness::Mcp,
+            tools: &[],
+            rules: Box::leak(rules.to_vec().into_boxed_slice()),
+            workspace: workspace.map(|w| &*Box::leak(Box::new(w.clone()))),
+            folder: None,
+        }
+    }
+
+    /// What a bot's episode is cut for is Crew's own text, the harness and the
+    /// tools: nothing the user wrote.
+    #[test]
+    fn the_template_does_not_move_with_what_the_user_wrote_and_does_with_the_rest() {
+        let tools = every(CallerKind::Bot);
+        let base = bot_template(Harness::Mcp, &tools, true);
+        assert_eq!(base, bot_template(Harness::Mcp, &tools, true), "the same inputs, the same template");
+        // It takes nothing the user wrote, so nothing they write can move it.
+        assert_ne!(base, bot_template(Harness::Opencode, &tools, true), "the harness spells the tools");
+        assert_ne!(base, bot_template(Harness::Mcp, &tools[1..], true), "the tools it lists");
+        assert_ne!(base, bot_template(Harness::Mcp, &[], true), "no server, no tools block");
+        assert_ne!(base, bot_template(Harness::Mcp, &tools, false), "a bot with no folder");
+    }
+
+    #[test]
+    fn the_parts_of_a_bot_say_what_the_user_wrote_and_nothing_else() {
+        let section = Workspace { name: "App".into(), id: "w1".into(), description: "A shop.".into(), rules: vec![rule(1, "Be brief.")] };
+        let rules = [rule(1, "Run the tests."), rule(4, "Never push.")];
+        let a = bot_parts(&render_with("Lead", "You keep the roadmap.", &rules, Some(&section)));
+        assert_eq!(a.rules.keys().copied().collect::<Vec<_>>(), [1, 4]);
+        assert_eq!(a, bot_parts(&render_with("Lead", "  You keep the roadmap.\n", &rules, Some(&section))), "whitespace around is not a change");
+        assert_ne!(a.identity, bot_parts(&render_with("Lead", "You keep the notes.", &rules, Some(&section))).identity);
+        assert_ne!(a.identity, bot_parts(&render_with("Chief", "You keep the roadmap.", &rules, Some(&section))).identity);
+        let edited = [rule(1, "Run the tests."), rule(4, "Push when told.")];
+        let b = bot_parts(&render_with("Lead", "You keep the roadmap.", &edited, Some(&section)));
+        assert_eq!((a.rules[&1].as_str(), a.rules[&4].as_str() == b.rules[&4]), (b.rules[&1].as_str(), false));
+        assert_eq!(a.workspace, b.workspace);
+        let none = bot_parts(&render_with("Lead", "x", &[], None));
+        assert_eq!(none.workspace, "", "no workspace text, no part");
+        let empty = Workspace { name: "App".into(), id: "w1".into(), ..Workspace::default() };
+        assert_eq!(user_session_parts(Some(&empty)), Parts::default());
+        assert_eq!(user_session_parts(Some(&section)).workspace, a.workspace);
     }
 }
