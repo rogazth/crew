@@ -37,6 +37,7 @@ use crate::transcript::TranscriptHub;
 use crate::working_set;
 
 mod codex;
+mod dreaming;
 mod episode;
 mod grok;
 mod mcp;
@@ -898,6 +899,8 @@ pub struct TurnHost {
     settling: Arc<Mutex<HashSet<String>>>,
     /// The names asked for and looked for (see [`naming`]).
     naming: Arc<naming::Naming>,
+    /// The overnight tidy-up of the bots' memory (see [`dreaming`]).
+    dreaming: Arc<dreaming::Dreaming>,
     /// Who may use the user's browser: a subagent's request goes to its
     /// parent through here, and the parent decides it with `send_message`.
     browser_access: Arc<std::sync::OnceLock<crate::browser_access::Access>>,
@@ -966,6 +969,7 @@ impl TurnHost {
             sending_now: Arc::new(Mutex::new(HashSet::new())),
             settling: Arc::new(Mutex::new(HashSet::new())),
             naming: Arc::default(),
+            dreaming: Arc::default(),
             browser_access: Arc::default(),
             #[cfg(test)]
             before_message: Arc::new(Mutex::new(None)),
