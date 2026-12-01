@@ -35,10 +35,10 @@ These are said the same way here, in the MCP `instructions()` and in every sessi
 - **Bot**: a persistent identity with a name, a description, an autonomy, a mailbox and a history. It outlives its sessions.
 - **Autonomy**: `auto` or `full`, Crew's own, which the daemon says in each CLI's terms. Auto is the provider's auto mode, whose reviewer asks only for risky actions (opencode has none: Crew lets its edits through and has its commands ask); full runs without asking. A stored `ask` or `edits`, from before Crew had two, reads as auto.
 - **Session**: one provider CLI running a conversation, driven over the provider's protocol. It belongs to a bot, to the session that started it, or to the user.
-- **Subagent**: a session started with `delegate` to do one job for its parent. Nested, reports to its parent, and keeps its conversation, which each of its requests reads again: a message resumes it, and the guidance is one job per subagent (what follows from its job goes to it, a new job to a new one).
-- **Independent session**: a session started with `start_session`. It belongs to the user and reports to nobody. `launched_by` records who started it and grants nothing.
-- **Message**: a letter written with `send_message`. It arrives as a turn, in a `<message from="…" id="…" kind="…">` tag naming the writer (a subagent's report is a `<result>`, its question a `<question>`, its approval an `<approval>`, a routine a `<routine>`).
-- **Report**: a subagent's last message of a turn its parent started. It needs no tool.
+- **Subagent**: a session started with `delegate` to do one job for its parent. Nested, returns its result to its parent, and keeps its conversation, which each of its requests reads again: a message resumes it, and the guidance is one job per subagent (what follows from its job goes to it, a new job to a new one).
+- **Independent session**: a session started with `start_session`. It belongs to the user and returns its result to nobody. `launched_by` records who started it and grants nothing.
+- **Message**: a letter written with `send_message`. It arrives as a turn, in a `<message from="…" id="…" kind="…">` tag naming the writer (a subagent's result is a `<result>`, its question a `<question>`, its approval an `<approval>`, a routine a `<routine>`).
+- **Result**: a subagent's last message of a turn its parent started. It needs no tool.
 
 The window adds four, which the daemon does not use:
 
@@ -175,7 +175,7 @@ An agent without full autonomy that asks for a change to itself (first its own d
 
 ## Sessions a caller starts
 
-`delegate` starts a subagent. Its report wakes the parent, or answers a `wait: true`. What a subagent's own CLI asks goes to whoever can decide it, and wakes the parent only when that is the parent: a question always does (the parent wrote the task; if it does not know, it asks the user with its own question tool), an approval only when the parent runs with full autonomy, which allows or denies it. An approval the parent cannot decide, or anything a paused parent would sit on, goes to the user instead: they are notified in the chat they drive, however deep the subagent, and a `wait: true` on it returns `waiting_for_user` at once. Either way the card stays on the subagent's transcript, and the first answer counts. The event says whom it asked (`asksOf`), so the chat's agent clip counts as needing the user only what is theirs; it opens upward into a row each, with Deny and Allow for an approval or a request for the user's browser, while a question opens its agent. At start, questions and approvals still waiting in a box are disposed: their subagent asks again as it carries on.
+`delegate` starts a subagent. Its result wakes the parent, or answers a `wait: true`. What a subagent's own CLI asks goes to whoever can decide it, and wakes the parent only when that is the parent: a question always does (the parent wrote the task; if it does not know, it asks the user with its own question tool), an approval only when the parent runs with full autonomy, which allows or denies it. An approval the parent cannot decide, or anything a paused parent would sit on, goes to the user instead: they are notified in the chat they drive, however deep the subagent, and a `wait: true` on it returns `waiting_for_user` at once. Either way the card stays on the subagent's transcript, and the first answer counts. The event says whom it asked (`asksOf`), so the chat's agent clip counts as needing the user only what is theirs; it opens upward into a row each, with Deny and Allow for an approval or a request for the user's browser, while a question opens its agent. At start, questions and approvals still waiting in a box are disposed: their subagent asks again as it carries on.
 
 ```mermaid
 sequenceDiagram
@@ -188,9 +188,9 @@ sequenceDiagram
   C-->>D: stream, process stays up
   D->>D: record the end of the turn
   alt wait: true
-    D-->>P: the report
+    D-->>P: the result
   else no wait
-    D->>P: a turn holding the report
+    D->>P: a turn holding the result
   end
   P->>D: send_message
   D->>C: next turn, same process

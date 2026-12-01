@@ -366,7 +366,7 @@ function LetterInThread({ block, marked }: { block: Block; marked: string | null
       letter={block.letterId}
       peer={peer}
       at={late ? sentAt : block.at}
-      tag={block.letterKind === "started" ? "Brief" : block.letterKind === "report" ? "Report" : undefined}
+      tag={block.letterKind === "started" ? "Brief" : block.letterKind === "report" ? "Result" : undefined}
       note={late ? `reached it ${clock(block.at!)}` : undefined}
       text={exitedless(block)}
     />

@@ -3316,7 +3316,7 @@ impl TurnHost {
             let (text, from, hidden, letter) = if row.provider_session_id.is_some() {
                 (
                     "Crew restarted while you were working, which broke off your last turn. Carry on where you \
-                     left off; your final message is still your report."
+                     left off; your final message is still your result."
                         .to_string(),
                     None,
                     Some(true),
