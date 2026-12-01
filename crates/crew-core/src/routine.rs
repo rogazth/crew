@@ -270,7 +270,7 @@ pub fn runs_json(runs: &[RoutineRun]) -> String {
 /// found nothing should say nothing.
 pub fn wake_prompt(name: &str, schedule: &Schedule, trigger: RunTrigger, prompt: &str, by: Option<&str>) -> String {
     let when = match schedule {
-        Schedule::Cron { expression } => format!("on the cron schedule {expression}"),
+        Schedule::Cron { expression } => format!("on the cron schedule {}", crate::prompts::tag::body(expression)),
         Schedule::Once { at } => format!("once, at {}", crate::schedule::local_time(*at)),
         _ => {
             let described = describe_schedule(schedule);

@@ -534,10 +534,13 @@ mod tests {
             assert!(!line_has_user_prompt(&chunk(no)), "{no}");
         }
         // Nothing the CLI recorded in the fixtures as injected passes for a prompt.
+        let mut seen = 0;
         for line in include_str!("../../tests/fixtures/grok/acp.jsonl").lines() {
             let injected = line.contains("<user_info>") || line.contains("<git_status>") || line.contains("<system-reminder>");
+            seen += usize::from(injected);
             assert!(!(injected && line_has_user_prompt(line)), "{line}");
         }
+        assert!(seen >= 3, "the fixture holds the chunks grok injects: {seen}");
     }
 
     #[test]

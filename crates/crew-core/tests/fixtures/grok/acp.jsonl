@@ -15,3 +15,6 @@
 {"method":"session/load","params":{"sessionId":"sid","cwd":"/tmp/work","mcpServers":[{"type":"stdio","name":"crew","command":"crew","args":["--mcp"],"env":[]}]}}
 {"method":"session/prompt","result":{"stopReason":"end_turn"}}
 {"note":"session/set_mode returns {} for any modeId, including one that does not exist. Duplicate session updates also arrive as _x.ai/session/update and _x.ai/session_notification; only session/update is the turn."}
+{"timestamp":1792592700,"method":"session/update","params":{"sessionId":"00000000-0000-4000-8000-000000000001","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"<user_info>\nOS Version: linux 7.0\nShell: bash\nWorkspace Path: /tmp/work\n</user_info>"}}}}
+{"timestamp":1792592700,"method":"session/update","params":{"sessionId":"00000000-0000-4000-8000-000000000001","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"<git_status>\nBranch: main\nStatus: clean\n</git_status>"}}}}
+{"timestamp":1792592700,"method":"session/update","params":{"sessionId":"00000000-0000-4000-8000-000000000001","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"<system-reminder>\nToday's date is 2026-10-20.\n</system-reminder>"}}}}
