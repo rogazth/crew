@@ -2453,7 +2453,7 @@ CONTROL = os.path.join(HERE, "claude-control.log")
 LAUNCH = os.path.join(HERE, "claude-launch.log")
 INPUT = os.path.join(HERE, "claude-input.log")
 MCP = os.path.join(HERE, "claude-mcp.log")
-with open(LAUNCH, "a") as f: f.write(json.dumps({"argv": args, "pid": os.getpid(), "cwd": os.getcwd(), "env": {"CREW_TOKEN": os.environ.get("CREW_TOKEN", ""), "CLAUDE_CODE_PROMPT_CACHE_TTL": os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL", "")}}) + "\n")
+with open(LAUNCH, "a") as f: f.write(json.dumps({"argv": args, "pid": os.getpid(), "cwd": os.getcwd(), "env": {"CREW_TOKEN": os.environ.get("CREW_TOKEN", ""), "CLAUDE_CODE_PROMPT_CACHE_TTL": os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL", ""), "CLAUDE_CODE_AUTO_COMPACT_WINDOW": os.environ.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW")}}) + "\n")
 sid = args[args.index("--resume") + 1] if "--resume" in args else args[args.index("--session-id") + 1]
 replay = "--replay-user-messages" in args
 spare = [False]
@@ -3410,6 +3410,39 @@ while True:
     /// Cold and large, an episode is cut: a new process on a new
     /// conversation, and the chat says why. Cold and small, it carries on,
     /// from Claude's own file when its process is gone; with the file gone
+    /// A subagent's Claude is launched to compact at the window Settings
+    /// holds, 200k by default; "off" leaves the variable unset, and a bot
+    /// (which never compacts) never gets it.
+    #[test]
+    fn a_claude_subagent_is_launched_with_the_compact_window_of_settings_and_a_bot_without() {
+        let window = |setting: Option<&str>| -> Value {
+            let w = world();
+            w.turns.override_binary("claude", fake_claude(&w.dir));
+            w.turns.override_claude_home(w.dir.join("home"));
+            if let Some(raw) = setting {
+                crate::settings::set(w.turns.store(), crate::session::COMPACT_WINDOW_KEY, Some(raw), crate::settings::GLOBAL)
+                    .expect("set");
+            }
+            let parent = w.session("terminal", "shell", "full");
+            let started = w.call(&parent, "delegate", json!({ "provider": "claude", "prompt": "hello" })).expect("start");
+            w.wait(&parent, started["id"].as_str().unwrap(), json!({}));
+            let launches = launched(&w.dir.join("claude-launch.log"));
+            assert_eq!(launches.len(), 1, "{launches:?}");
+            launches[0]["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"].clone()
+        };
+        assert_eq!(window(None), "200000");
+        assert_eq!(window(Some("350000")), "350000");
+        assert_eq!(window(Some("off")), Value::Null);
+
+        let w = world();
+        let bot = claude_bot(&w);
+        w.type_to(&bot, "one", None, None);
+        w.settle(&bot.id);
+        let launches = launched(&w.dir.join("claude-launch.log"));
+        assert_eq!(launches.len(), 1, "{launches:?}");
+        assert_eq!(launches[0]["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], Value::Null, "{launches:?}");
+    }
+
     /// too, it is cut.
     #[test]
     fn a_claude_bot_cuts_a_cold_large_episode_and_resumes_a_cold_small_one() {

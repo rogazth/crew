@@ -7,6 +7,7 @@ import { userAccessSetting } from "../browser/access";
 import { certificateExceptionsSetting } from "../browser/certificates";
 import { sitePermissionsSetting } from "../browser/permissions";
 import { chatTextSetting } from "../chatText";
+import { compactWindow, contextCap } from "../contextLimits";
 import { keybindingsSetting } from "../keybindings";
 import { notificationPrefsSetting } from "../notificationPrefs";
 import { sessionAccess } from "../permissions";
@@ -20,6 +21,8 @@ import type { SettingDef } from "./define";
 export const ALL_SETTINGS: SettingDef<never>[] = [
   // Yours wherever you work.
   retention,
+  compactWindow,
+  contextCap,
   sessionAccess,
   defaultAgentSetting,
   lastAgentsSetting,

@@ -132,6 +132,9 @@ pub(crate) fn batch_remaining(oldest: i64, newest: i64, now: i64, wait: i64, max
 
 /// What Claude Code reads for the main conversation's cache lifetime.
 const CACHE_TTL_ENV: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+/// The context at which Claude compacts a conversation by itself. Crew's
+/// Settings are the only source: `child_env::scrub` drops one the shell had.
+const COMPACT_WINDOW_ENV: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 
 const BACKGROUND_GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 600 });
 /// How long a session's process stays up with no turn on it before it is let
@@ -3865,6 +3868,20 @@ impl TurnHost {
             };
             let id = format!("ctrl-{}", live.next_control);
             live.next_control += 1;
+                // A subagent works long on one conversation and nothing else
+                // cuts it, so Claude compacts it at the window Settings holds
+                // ("off": the variable is left unset, and the CLI's own
+                // settings rule). A bot never compacts: its episode is cut
+                // (`bot_episode::cap`). Read at launch, and deliberately not
+                // part of `Launch`: a change would relaunch every idle
+                // subagent and write its whole cache again, for a tuning that
+                // reaches each the next time it starts (idle ones go within
+                // 30 minutes).
+                if session.kind == "child" {
+                    if let Some(window) = crate::session::compact_window(&self.store) {
+                        env.insert(COMPACT_WINDOW_ENV.into(), window.to_string());
+                    }
+                }
             // Not a call waited on: its answer is what tells the CLI is up,
             // and it is also the first to list the commands.
             live.init_id = Some(id.clone());

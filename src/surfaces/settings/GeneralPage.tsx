@@ -7,8 +7,10 @@ import { Select } from "../../chrome/kit";
 import { useBrowserPrefs } from "../../hooks/useBrowserPrefs";
 import * as api from "../../lib/api";
 import { BROWSER_CLICK } from "../../lib/external";
+import { compactWindow, contextCap, contextChoices, type CompactWindow } from "../../lib/contextLimits";
 import { loginItemHost } from "../../lib/host";
 import { RETENTION_CHOICES, retention as retentionSetting, type Retention } from "../../lib/retention";
+import type { SettingDef } from "../../lib/settingsEngine/define";
 import { setSetting, useSetting, useSettingsSync } from "../../lib/settingsEngine/store";
 import { syncLine } from "../../lib/settingsEngine/syncLine";
 import { READS, keep, useRead } from "../../lib/settingsReads";
@@ -32,9 +34,19 @@ const saveRetention = async (next: Retention) => {
   }
 };
 
+const saveSetting = async <T,>(setting: SettingDef<T>, next: T) => {
+  try {
+    await setSetting(setting, next);
+  } catch (error) {
+    toast(`Could not save: ${reason(error)}`, "danger");
+  }
+};
+
 export function GeneralPage() {
   // Read ahead as Settings opened (lib/settingsReads), so the page paints with what is saved.
   const retention = useSetting(retentionSetting);
+  const compact = useSetting(compactWindow);
+  const cap = useSetting(contextCap);
   const sync = syncLine(useSettingsSync());
   const login = useRead(READS.login) ?? null;
   const { prefs, update } = useBrowserPrefs();
@@ -83,6 +95,32 @@ export function GeneralPage() {
               value={retention}
               onChange={(next) => void chooseRetention(next)}
               options={RETENTION_CHOICES}
+            />
+          </Row>
+          <Row
+            id="compact-window"
+            label="Subagent memory"
+            description="How long a subagent's conversation gets before it is summarized to keep going. Off leaves it to Claude."
+          >
+            <Select<CompactWindow>
+              label="Subagent memory"
+              className="w-40"
+              value={compact}
+              onChange={(next) => void saveSetting(compactWindow, next)}
+              options={contextChoices<CompactWindow>(compact, true)}
+            />
+          </Row>
+          <Row
+            id="context-cap"
+            label="Bot conversation limit"
+            description="A bot never summarizes: past this length it starts a new conversation with the latest messages. Smaller models stop sooner, and a higher limit makes every message cost more."
+          >
+            <Select<`${number}`>
+              label="Bot conversation limit"
+              className="w-40"
+              value={cap}
+              onChange={(next) => void saveSetting(contextCap, next)}
+              options={contextChoices<`${number}`>(cap)}
             />
           </Row>
         </Group>
