@@ -435,6 +435,11 @@ impl SessionTools {
                     let about: String = line.chars().take(100).collect();
                     out["about"] = json!(if about.len() < line.len() { format!("{about}…") } else { about });
                 }
+                if row.kind == "child" {
+                    if let Some(used) = self.turns.context(&row.id).map(|reading| reading.used) {
+                        out["context_used"] = json!(used);
+                    }
+                }
                 // A retired provider's session is read only: nobody writes to it.
                 out["write"] = json!(self.may_send(caller, row).is_ok() && session::refuse_retired(row).is_ok());
                 out
@@ -599,14 +604,20 @@ impl SessionTools {
             Caller::User { .. } => note.push_str(" Its reply will be in its chat."),
             _ => {}
         }
-        Ok(json!({
+        let mut out = json!({
             "to": target.name,
             "id": target.id,
             "letter_id": letter,
             "delivery": if resuming && started { "resumed" } else if started { "started" } else { "queued" },
             "waiting": waiting,
             "note": note
-        }))
+        });
+        if target.kind == "child" {
+            if let Some(used) = self.turns.context(&target.id).map(|reading| reading.used) {
+                out["context_used"] = json!(used);
+            }
+        }
+        Ok(out)
     }
 
     /// `send_message` to a subagent waiting on a question: the answer, through
@@ -1252,6 +1263,9 @@ impl SessionTools {
                         "cursor": event["cursor"],
                         "note": format!("send_message to {} continues the same job; read_session shows what it did.", row.id),
                     });
+                    if let Some(used) = self.turns.context(&row.id).map(|reading| reading.used) {
+                        result["context_used"] = json!(used);
+                    }
                     for key in ["outcome"] {
                         if !event[key].is_null() && !(key == "outcome" && status == "returned") {
                             result[key] = event[key].clone();
@@ -6870,7 +6884,11 @@ time.sleep(600)
         let out = w.wait(&bot, &id, json!({ "timeout_s": 1 }));
         assert_eq!(out["result"], "nothing-running", "{out}");
         let woke = prompts(&w).into_iter().find(|p| p.contains("<result from=")).expect("the bot was never woken");
-        assert!(woke.contains(&format!("<result from=\"{}\" id=\"{id}\">\nreport: x\n</result>", w.row(&id).name)), "{woke}");
+        let used = w.turns.context(&id).expect("the child's turn was read").used;
+        assert!(
+            woke.contains(&format!("<result from=\"{}\" id=\"{id}\" context_used=\"{used}\">\nreport: x\n</result>", w.row(&id).name)),
+            "{woke}"
+        );
     }
 
     /// Reports that land while the bot is busy wait, and the end of its turn
@@ -7678,7 +7696,7 @@ time.sleep(600)
         let from = crew_protocol::BotRef { id: "s1".into(), name: "Sender".into(), kind: Some("session".into()) };
         let steer = w.turns.steer_text(&id, &from, "look at the diff");
         let letter = mailbox::Letter::new(&id, &from, "look at the diff", mailbox::MESSAGE, None);
-        let turn = mailbox::render(&letter, w.row(&id).parent_id.as_deref());
+        let turn = mailbox::render(&letter, w.row(&id).parent_id.as_deref(), None);
         let untimed = match turn.split_once(" at=\"") {
             Some((head, rest)) => format!("{head}{}", rest.split_once('"').map_or("", |(_, tail)| tail)),
             None => turn.clone(),
@@ -7691,6 +7709,59 @@ time.sleep(600)
         let from_parent = crate::caller::Caller::from_session(w.row(parent.session_id().unwrap())).sender();
         let steered = w.turns.steer_text(&id, &from_parent, "more");
         assert!(steered.contains("your result at the end of this turn reaches it"), "{steered}");
+    }
+
+    /// A subagent's context is a datum in the three places the bot reads of it
+    /// (`list_peers`, the result of `send_message`, its result's envelope) and
+    /// in the JSON of `delegate` with `wait`, once it has been read: never
+    /// before, and never as a 0.
+    #[test]
+    fn a_subagents_context_shows_where_the_bot_reads_of_it_once_it_has_a_reading() {
+        let w = world();
+        let bot = w.session("bot", "Planner", "full");
+        let id = w.start(&bot, "find it");
+        w.settle(&id);
+        let peer = |w: &World| {
+            let listed = w.call(&bot, "list_peers", json!({})).expect("peers");
+            listed.as_array().unwrap().iter().find(|row| row["id"] == json!(id)).cloned().expect("the child is listed")
+        };
+        let from = crew_protocol::BotRef { id: id.clone(), name: "kid".into(), kind: Some("session".into()) };
+        let unread = |value: &Value| value.get("context_used").is_none();
+
+        // No reading: nothing is shown, in any of the places.
+        w.turns.forget_context(&id);
+        assert!(unread(&peer(&w)), "{}", peer(&w));
+        let sent = w.call(&bot, "send_message", json!({ "to": id, "text": "more" })).expect("send");
+        assert!(unread(&sent), "{sent}");
+        w.settle(&id);
+        w.turns.forget_context(&id);
+        let letter = mailbox::Letter::new("p1", &from, "done", mailbox::REPORT, None);
+        assert!(!mailbox::render(&letter, None, w.turns.context_used_by(&from)).contains("context_used"));
+
+        // A reading: the context it holds, as it is.
+        w.turns.record_context(
+            &id,
+            crew_protocol::ContextReading { used: 48_210, window: Some(200_000), auto_compact_at: None, stale: None },
+        );
+        assert_eq!(peer(&w)["context_used"], json!(48_210));
+        let sent = w.call(&bot, "send_message", json!({ "to": id, "text": "and this" })).expect("send");
+        assert_eq!(sent["context_used"], json!(48_210), "{sent}");
+        w.settle(&id);
+        w.turns.record_context(
+            &id,
+            crew_protocol::ContextReading { used: 48_210, window: Some(200_000), auto_compact_at: None, stale: None },
+        );
+        let enveloped = mailbox::render(&letter, None, w.turns.context_used_by(&from));
+        assert!(enveloped.starts_with(&format!("<result from=\"kid\" id=\"{id}\" context_used=\"48210\">")), "{enveloped}");
+
+        // The wait of delegate has no envelope: it is a field.
+        w.settle(&id);
+        w.call(&bot, "send_message", json!({ "to": id, "text": "once more" })).expect("send");
+        let row = w.row(&id);
+        let waited = w.tools.await_turn(&bot, &row, Duration::from_secs(20)).expect("wait");
+        // The turn that just ended read its own context: that is what is shown.
+        let held = w.turns.context(&id).expect("read").used;
+        assert_eq!(waited["context_used"], json!(held), "{waited}");
     }
 
     #[test]

@@ -945,7 +945,7 @@ mod tests {
         let from = BotRef { id: "c1".into(), name: "kid".into(), kind: Some("session".into()) };
         out.push(("message".into(), crate::mailbox::envelope(&from, "hola", Some(1_792_000_000_000), None)));
         out.push(("message from the user".into(), crate::mailbox::envelope(&BotRef { id: String::new(), name: "You".into(), kind: Some("user".into()) }, "hola", None, None)));
-        out.push(("result".into(), crate::mailbox::report_envelope(&from, "done")));
+        out.push(("result".into(), crate::mailbox::report_envelope(&from, "done", Some(48_210))));
         out.push(("question".into(), crate::mailbox::question_envelope(&from, "which?")));
         out.push(("approval".into(), crate::mailbox::approval_envelope(&from, "Bash")));
         let schedule = crate::schedule::Schedule::Interval { minutes: 30 };
