@@ -132,7 +132,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "save_process",
-            description: "Define a process for this workspace, or change one: a shell command Crew keeps running in a terminal of its own, with its output logged, in whichever worktree it is started. Without process, name picks it: an existing one is changed, otherwise one is created (command required). Only the fields you pass change, for every worktree; a running process picks a change up on its next restart. Saving does not start it: control_process does. Check list_processes first: the one you need may be there already. Creating one, or changing its command, cwd or env, needs full autonomy: below it what you save would run as the user's, so it is refused; renaming and auto_restart are open to every autonomy.",
+            description: "Define a process for this workspace, or change one: a shell command kept running in a terminal of its own, with its output logged, in whichever worktree it is started. Without process, name picks it: an existing one is changed, otherwise one is created (command required). Only the fields you pass change, for every worktree; a running process picks a change up on its next restart. Saving does not start it: control_process does. Check list_processes first: the one you need may be there already. Creating one, or changing its command, cwd or env, needs full autonomy: below it what you save would run as the user's, so it is refused; renaming and auto_restart are open to every autonomy.",
             schema: json!({ "type": "object", "properties": save }),
             audience: Audience::EVERYONE,
             cli: vec![
@@ -153,7 +153,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "read_logs",
-            description: "Read a process's output in your worktree (or the one you name) as plain text, colours and escapes stripped. Without since: its last tail lines (200 by default). With since: what was written from that cursor on, up to max_bytes (16 KB by default, 256 KB at most); a cursor short of log_cursor means there is more, so call again. Either way the answer's cursor is where this read ended: pass it back as since and you get only what is new. skipped above zero means log rotation dropped that many bytes after since. With pattern (a regex) it searches the whole log still on disk instead: the latest max_matches matching lines (20 by default), oldest first, each with context lines either side (up to 10); total counts every match. Crew's own [crew] lines are never matched.",
+            description: "Read a process's output in your worktree (or the one you name) as plain text, colours and escapes stripped. Without since: its last tail lines (200 by default). With since: what was written from that cursor on, up to max_bytes (16 KB by default, 256 KB at most); a cursor short of log_cursor means there is more, so call again. Either way the answer's cursor is where this read ended: pass it back as since and you get only what is new. skipped above zero means log rotation dropped that many bytes after since. With pattern (a regex) it searches the whole log still on disk instead: the latest max_matches matching lines (20 by default), oldest first, each with context lines either side (up to 10); total counts every match. The app's own [crew] lines are never matched.",
             schema: json!({
                 "type": "object",
                 "properties": {

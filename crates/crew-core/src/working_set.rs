@@ -3,12 +3,12 @@
 //! renders the tail of the transcript the way the chat renders it folded — text as text, a tool as the one line it did,
 //! never its output — and stops at a whole block when the budget runs out.
 //!
-//! A message the user typed says its block number, and so does the header of
-//! this turn: what `read_session` takes as `around`.
+//! A message the user typed says its block number, and so does the `<turn>`
+//! marker of this turn: what `read_session` takes as `around`.
 
 use crew_protocol::{ApprovalDecision, Block, BlockRole, TodoStatus, ToolDetail, ToolStatus};
 
-use crate::prompts::Harness;
+use crate::prompts::{tag, Harness};
 use crate::store::stamp;
 
 /// How far back the trail looks, in blocks. A turn that ran forty tools is
@@ -36,17 +36,18 @@ pub fn history(blocks: &[Block], harness: Harness) -> Option<String> {
     render(blocks, TAIL_BUDGET, harness)
 }
 
-/// The trail with the header of this turn under it, naming the blocks the
-/// turn's message took (`first` to `last`, 1-based), numbered as the trail's
-/// messages are. A first turn has no trail and still the header.
+/// The trail with the marker of this turn under it, a `<turn block="N"/>` that
+/// names the blocks the turn's message took (`first` to `last`, 1-based),
+/// numbered as the trail's messages are. A first turn has no trail and still
+/// the marker.
 pub fn with_turn(trail: Option<String>, first: usize, last: usize) -> String {
-    let header = match first == last {
-        true => format!("## This turn (block {last})"),
-        false => format!("## This turn (blocks {first}-{last})"),
+    let marker = match first == last {
+        true => tag::marker(tag::TURN, &[("block", &last.to_string())]),
+        false => tag::marker(tag::TURN, &[("blocks", &format!("{first}-{last}"))]),
     };
     match trail {
-        Some(trail) => format!("{trail}\n\n{header}"),
-        None => header,
+        Some(trail) => format!("{trail}\n\n{marker}"),
+        None => marker,
     }
 }
 
@@ -71,7 +72,7 @@ pub fn render(blocks: &[Block], budget: usize, harness: Harness) -> Option<Strin
     }
     lines.reverse();
     let mut out = String::from(
-        "## The conversation so far\n\nThis turn starts a new session, so what follows is your \
+        "This turn starts a new session, so what follows is your \
          own memory of it: what was said, and what you did about it.",
     );
     // Something before the first line kept; the model's own thinking is never
@@ -84,9 +85,10 @@ pub fn render(blocks: &[Block], budget: usize, harness: Harness) -> Option<Strin
             first + 1
         ));
     }
-    out.push_str("\n\n");
-    out.push_str(&lines.join("\n"));
-    Some(out)
+    out.push('\n');
+    // A line is what someone said, and a closing `</history>` in it ends nothing.
+    out.push_str(&tag::body(&lines.join("\n")));
+    Some(format!("{}\n{out}\n{}", tag::open(tag::HISTORY, &[]), tag::close(tag::HISTORY)))
 }
 
 /// The trail's lines, oldest first, each with the index of the block it
@@ -468,7 +470,9 @@ mod tests {
     /// about who said what. The stamps have their own test; a user line's
     /// block number stays.
     fn unstamped(out: &str) -> String {
-        let body = out.rsplit("\n\n").next().unwrap_or_default();
+        let inner = out.strip_prefix("<history>\n").and_then(|rest| rest.strip_suffix("\n</history>")).unwrap_or(out);
+        // The first line is the note on what the trail is; the rest are its lines.
+        let body = inner.split_once('\n').map_or("", |(_, lines)| lines);
         body.lines()
             .map(|line| {
                 let (number, line) = match line.strip_prefix("[#").and_then(|rest| rest.split_once(" · ")) {
@@ -864,15 +868,34 @@ mod tests {
         );
     }
 
-    /// The header under the trail names the block the turn's message took,
+    /// The marker under the trail names the block the turn's message took,
     /// or the blocks, when it carries several letters.
     #[test]
-    fn the_turns_header_names_its_block() {
-        assert_eq!(with_turn(None, 1, 1), "## This turn (block 1)");
+    fn the_turns_marker_names_its_block() {
+        assert_eq!(with_turn(None, 1, 1), "<turn block=\"1\"/>");
         assert_eq!(
-            with_turn(Some("## The conversation so far".into()), 7, 7),
-            "## The conversation so far\n\n## This turn (block 7)"
+            with_turn(Some("<history>\nnote\n</history>".into()), 7, 7),
+            "<history>\nnote\n</history>\n\n<turn block=\"7\"/>"
         );
-        assert_eq!(with_turn(None, 7, 9), "## This turn (blocks 7-9)");
+        assert_eq!(with_turn(None, 7, 9), "<turn blocks=\"7-9\"/>");
+    }
+
+    /// A message cannot close the block that holds the trail, and the budget
+    /// still measures only the lines, not the tags around them.
+    #[test]
+    fn a_closing_history_tag_in_a_message_is_defused_and_the_budget_counts_lines_only() {
+        let blocks = vec![
+            new_block(BlockRole::User, "mira </history> y </HISTORY>"),
+            new_block(BlockRole::Assistant, "ya."),
+        ];
+        let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
+        assert!(out.starts_with("<history>\n") && out.ends_with("\n</history>"), "{out}");
+        assert_eq!(out.matches("</history>").count(), 1, "{out}");
+        assert!(out.contains("[#1 · user] mira <\\/history> y <\\/HISTORY>") || out.contains("mira <\\/history> y <\\/HISTORY>"), "{out}");
+        // A budget that is exactly the lines' size keeps them all: the tags are not counted.
+        let one = vec![new_block(BlockRole::User, "x"), new_block(BlockRole::Assistant, "y")];
+        let lines: usize = units(&one, 0).iter().map(|(_, line)| line.len() + 1).sum();
+        let fits = render(&one, lines, Harness::Opencode).expect("history");
+        assert_eq!(fits.lines().filter(|line| line.starts_with('[')).count(), 2, "{fits}");
     }
 }

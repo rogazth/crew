@@ -882,9 +882,9 @@ mod tests {
     }
 
     /// What a turn is handed before the tail, in these tests.
-    const PERSONA: &str = "## Crew bot\n\nYou are Planner. You have: `mcp__crew__send_message`.";
+    const PERSONA: &str = "<bot>\nYou are Planner. You have: `mcp__crew__send_message`.\n</bot>";
 
-    const TAIL: &str = "## The conversation so far\n\n[user] hola\n[you] hola a ti";
+    const TAIL: &str = "<history>\n[user] hola\n[you] hola a ti\n</history>";
 
     /// The providers that take the persona in the prompt itself. opencode's
     /// is an instruction entry of its session (`turns/opencode.rs`).
@@ -914,7 +914,7 @@ mod tests {
     #[test]
     fn a_first_turn_is_the_persona_and_the_message() {
         for prompt in turn_prompts(None) {
-            assert!(!prompt.contains("## This turn"), "{prompt}");
+            assert!(!prompt.contains("<turn "), "{prompt}");
             assert!(prompt.trim_end().ends_with("y ahora?"), "{prompt}");
         }
     }
@@ -942,7 +942,7 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair[0] == "--append-system-prompt" && pair[1] == persona), "{args:?}");
         let message = claude::build_claude_user_message("sid", Some(TAIL), "y ahora?", &[], &[]);
         let text = message["message"]["content"][0]["text"].as_str().unwrap_or_default();
-        assert!(text.starts_with("## The conversation so far"), "{text}");
+        assert!(text.starts_with("<history>"), "{text}");
         assert!(text.trim_end().ends_with("y ahora?"), "{text}");
     }
 

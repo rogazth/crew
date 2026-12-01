@@ -329,12 +329,12 @@ pub fn typed_by_user(block: &Block) -> bool {
 }
 
 /// The rules as the prompt shows them, one a line: `[r1] Never push to
-/// master.`
+/// master.` A rule is the user's text, so it cannot close the block it is in.
 pub fn lines(owner: Owner, rules: &[Rule]) -> String {
     if rules.is_empty() {
         return "None yet.".into();
     }
-    rules.iter().map(|rule| format!("[{}] {}", owner.label(rule.id), tidy(&rule.body))).collect::<Vec<_>>().join("\n")
+    rules.iter().map(|rule| format!("[{}] {}", owner.label(rule.id), crate::prompts::tag::body(&tidy(&rule.body)))).collect::<Vec<_>>().join("\n")
 }
 
 pub fn thousands(n: usize) -> String {

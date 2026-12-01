@@ -1,7 +1,7 @@
 // A session in the main checkout hands its work to a branch of its own:
 // `start_session` makes the worktree and a session in it,
 // launched by the caller, whose CLI Crew drives over the protocol with the
-// prompt as its first message (in an envelope naming the caller).
+// prompt as its first message (in a `<message>` tag naming the caller).
 // The caller stays where it was, and the window shows the new worktree and its
 // session without being refocused.
 import assert from "node:assert/strict";
@@ -94,5 +94,16 @@ test("a session in the main checkout hands its task to a new session on a worktr
   await sessionTab(crew, handedTo).click();
   const reply = crew.window.getByText(/^Reply 1: .*Build the login form\./).first();
   await reply.waitFor({ timeout: 15_000 });
-  assert.match((await reply.textContent()) ?? "", new RegExp(`${shell.id}|${shell.name}`), "the envelope names who launched it");
+  // The chat renders Markdown, which drops tags and their attributes, so who
+  // launched it is read from what the fake claude kept of the message.
+  const file = path.join(crew.home, ".claude/projects", started.cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${handedTo.id}.jsonl`);
+  const heard = (await readFile(file, "utf8").catch(() => ""))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { type?: string; message?: { content?: unknown } })
+    .flatMap((record) => (record.type === "user" && typeof record.message?.content === "string" ? [record.message.content] : []));
+  const first = heard[0] ?? "";
+  assert.match(first, /^<message /, "the task arrives in an envelope");
+  assert.ok(first.includes(`id="${shell.id}"`) || first.includes(`from="${shell.name}"`), `the envelope names who launched it: ${first}`);
+  assert.ok(first.includes(task), first);
 });

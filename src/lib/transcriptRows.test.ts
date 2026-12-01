@@ -528,7 +528,7 @@ describe("letters in the transcript", () => {
   });
 
   it("draws a received letter as a checkpoint that opens its turn", () => {
-    const report = block("user", "## Report", { letterId: "L3", fromBot: { id: "auth", name: "Auth refactor", kind: "session" } });
+    const report = block("user", "the report of the session", { letterId: "L3", fromBot: { id: "auth", name: "Auth refactor", kind: "session" } });
     const rows = groupRows([report, block("assistant", "noted")]);
     expect(kinds(rows)).toEqual(["letter", "message"]);
     expect(speaker(rows[0]!)).toBe("meta");

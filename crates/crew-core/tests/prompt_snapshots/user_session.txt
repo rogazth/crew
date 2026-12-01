@@ -1,7 +1,6 @@
-### Workspace App
-
+<workspace name="App">
 A small web app.
 
 Rules for everyone who works here:
-
 [w1] Reply in plain language.
+</workspace>

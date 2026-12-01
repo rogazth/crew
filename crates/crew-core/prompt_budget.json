@@ -1,82 +1,82 @@
 {
   "bot_grok": {
-    "maxBytes": 5000,
-    "crewMentions": 11
+    "maxBytes": 4940,
+    "crewMentions": 1
   },
   "bot_mcp": {
-    "maxBytes": 5375,
-    "crewMentions": 11
+    "maxBytes": 5299,
+    "crewMentions": 1
   },
   "bot_opencode": {
-    "maxBytes": 4912,
-    "crewMentions": 11
+    "maxBytes": 4839,
+    "crewMentions": 1
   },
   "mcp_instructions_bot": {
     "maxBytes": 69,
     "crewMentions": 1
   },
   "mcp_instructions_child": {
-    "maxBytes": 242,
-    "crewMentions": 1
+    "maxBytes": 228,
+    "crewMentions": 0
   },
   "mcp_instructions_terminal": {
-    "maxBytes": 3239,
-    "crewMentions": 5
+    "maxBytes": 3101,
+    "crewMentions": 1
   },
   "mcp_instructions_user": {
-    "maxBytes": 1062,
-    "crewMentions": 2
+    "maxBytes": 1003,
+    "crewMentions": 1
   },
   "session_bot_grok": {
-    "maxBytes": 3849,
-    "crewMentions": 8
+    "maxBytes": 3720,
+    "crewMentions": 1
   },
   "session_bot_mcp": {
-    "maxBytes": 4138,
-    "crewMentions": 8
+    "maxBytes": 4014,
+    "crewMentions": 1
   },
   "session_bot_opencode": {
-    "maxBytes": 3779,
-    "crewMentions": 8
+    "maxBytes": 3632,
+    "crewMentions": 1
   },
   "session_terminal_mcp": {
-    "maxBytes": 4045,
-    "crewMentions": 7
+    "maxBytes": 3929,
+    "crewMentions": 1
   },
   "session_user_mcp": {
-    "maxBytes": 3947,
-    "crewMentions": 7
+    "maxBytes": 3924,
+    "crewMentions": 1
   },
   "terminal_grok": {
-    "maxBytes": 3186,
-    "crewMentions": 5
+    "maxBytes": 3049,
+    "crewMentions": 1
   },
   "terminal_mcp": {
-    "maxBytes": 3237,
-    "crewMentions": 5
+    "maxBytes": 3099,
+    "crewMentions": 1
   },
   "terminal_opencode": {
-    "maxBytes": 3176,
-    "crewMentions": 5
+    "maxBytes": 3039,
+    "crewMentions": 1
   },
   "tools_list_bot": {
-    "maxBytes": 39259,
-    "crewMentions": 4
+    "maxBytes": 38538,
+    "crewMentions": 0
   },
   "tools_list_child": {
-    "maxBytes": 26628,
-    "crewMentions": 2
+    "maxBytes": 26106,
+    "crewMentions": 0
   },
   "tools_list_terminal": {
-    "maxBytes": 37896,
-    "crewMentions": 4
+    "maxBytes": 37201,
+    "crewMentions": 0
   },
   "tools_list_user": {
-    "maxBytes": 34534,
-    "crewMentions": 4
+    "maxBytes": 33899,
+    "crewMentions": 0
   },
   "user_session": {
-    "maxBytes": 105,
+    "maxBytes": 120,
     "crewMentions": 0
   }
 }

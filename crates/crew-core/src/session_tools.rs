@@ -2190,7 +2190,7 @@ pub fn catalog() -> Vec<Tool> {
             name: "send_message",
             description: concat!(
                 "Write to a bot or a session in this workspace: any but yourself, and none that runs with more autonomy than you have (list_peers says write for each; the user can write to any). A letter to a session that has exited, a subagent included, resumes it on its conversation (the result says resumed); a subagent may always write to the session that started it. ",
-                "It arrives as a turn, in an envelope naming you: your name and id, and that a model wrote it. Idle, the reader starts on it now. Busy, it goes into the running turn and is read at the reader's next step, without interrupting a tool, so the turn's answer takes it into account (Claude, Codex and opencode); Cursor and Grok read it when their turn ends. ",
+                "It arrives as a turn, in an envelope naming you: your name and id, and what kind of sender you are. Idle, the reader starts on it now. Busy, it goes into the running turn and is read at the reader's next step, without interrupting a tool, so the turn's answer takes it into account (Claude, Codex and opencode); Cursor and Grok read it when their turn ends. ",
                 "steer: false holds it until the current turn ends instead, for something that must not touch the work in progress. ",
                 "To a subagent that is waiting on a question, it answers the question, from anyone who may write to it: text answers a single question (free text is fine), answers gives one answer per question, in order. ",
                 "To a subagent you started that is waiting on an approval you were told of (only full autonomy hears of them): decision allow or deny (text, if any, follows as a message). What you cannot decide goes to the user, not to you. ",
@@ -2675,7 +2675,7 @@ while True:
     out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake", "tools": [], "skills": ["prototype"], "mcp_servers": [{"name": "docs", "status": "connected", "source": "user"}, {"name": "sentry", "status": "needs-auth", "source": "project"}, {"name": "broken", "status": "failed", "source": "project"}, {"name": "late", "status": "connected", "source": "user"}]})
     if kind == "wake":
         # A turn of its own, on the notification of what it left running.
-        reply = "report: %s + the background command finished" % first.strip().splitlines()[-1]
+        reply = "report: %s + the background command finished" % ([l for l in first.strip().splitlines() if not l.startswith("</")] or [""])[-1]
         out({"type": "assistant", "message": {"id": "m" + uuid.uuid4().hex[:6], "role": "assistant", "content": [{"type": "text", "text": reply}]}, "session_id": sid})
         result(reply)
         continue
@@ -2745,7 +2745,7 @@ while True:
         if replay:
             out({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": more}]}, "session_id": sid})
         heard.append(more)
-    reply = "report: " + " + ".join(h.strip().splitlines()[-1] for h in heard)
+    reply = "report: " + " + ".join(([l for l in h.strip().splitlines() if not l.startswith("</")] or [""])[-1] for h in heard)
     # The request's usage: 100 + 1000 + 10 + 5 tokens. A subagent's frame and a
     # message said twice carry usage too, which are not new readings.
     usage = {"input_tokens": 100, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 10, "output_tokens": 5}
@@ -2979,9 +2979,9 @@ while True:
             assert!(system.contains("`crew_send_message`") && system.contains("Do the work yourself;"), "{system}");
         }
         let prompt = launches[0]["prompt"].as_str().unwrap();
-        assert!(prompt.starts_with("## Message\nFrom: shell (terminal") && !prompt.contains("Your final message"), "{prompt}");
+        assert!(prompt.starts_with("<message from=\"shell\" id=\"") && !prompt.contains("Your final message"), "{prompt}");
         let next = launches[1]["prompt"].as_str().unwrap();
-        assert!(next.starts_with("## Message\nFrom: shell (terminal"), "{next}");
+        assert!(next.starts_with("<message from=\"shell\" id=\""), "{next}");
         assert!(!next.contains("Your final message"), "{next}");
     }
 
@@ -4862,7 +4862,7 @@ time.sleep(600)
         let turn = &sent(&log, "turn/start")[0];
         let first = turn["input"][0]["text"].as_str().unwrap();
         assert!(
-            first.ends_with("remember 4817") && !first.contains("Your final message"),
+            first.ends_with("remember 4817\n</message>") && !first.contains("Your final message"),
             "the persona is in the message: {turn}"
         );
         let context = turn["additionalContext"]["crew"]["value"].as_str().unwrap_or_default();
@@ -4878,7 +4878,7 @@ time.sleep(600)
         assert_eq!(turns.len(), 2, "{turns:?}");
         assert_eq!((turns[0]["threadId"].clone(), turns[1]["threadId"].clone()), (json!(bound), json!(bound)));
         let second = &turns[1];
-        assert!(second["input"][0]["text"].as_str().unwrap().starts_with("## Message\nFrom: shell (terminal"), "{second}");
+        assert!(second["input"][0]["text"].as_str().unwrap().starts_with("<message from=\"shell\" id=\""), "{second}");
         assert!(second["additionalContext"]["crew"]["value"].as_str().unwrap().contains("Your final message"), "{second}");
         // One process served both turns, with the token it was given, and it
         // is still up between them, idle.
@@ -5101,8 +5101,8 @@ time.sleep(600)
         // The persona goes with every turn; Codex keeps one copy of what does not change.
         let carried = sent(&log, "turn/start")[1].clone();
         let text = carried["input"][0]["text"].as_str().unwrap_or_default().to_string();
-        assert!(text.starts_with("## This turn (block 3)"), "{carried}");
-        assert!(!text.contains("## The conversation so far"), "{carried}");
+        assert!(text.starts_with("<turn block=\"3\"/>"), "{carried}");
+        assert!(!text.contains("<history>"), "{carried}");
 
         age_episode(&w, &bot.id, 2 * 3_600_000, 80_000);
         w.type_to(&bot, "three", None, None);
@@ -5111,7 +5111,7 @@ time.sleep(600)
         assert_eq!(sent(&log, "thread/start").len(), 2);
         assert!(sent(&log, "thread/resume").is_empty());
         let cut = sent(&log, "turn/start").last().cloned().expect("a turn");
-        assert!(cut["input"][0]["text"].as_str().unwrap_or_default().contains("## The conversation so far"), "{cut}");
+        assert!(cut["input"][0]["text"].as_str().unwrap_or_default().contains("<history>"), "{cut}");
     }
 
     /// A stop Codex closes (`turn/completed`, interrupted) leaves the thread
@@ -6597,8 +6597,8 @@ time.sleep(600)
         assert_eq!(session_events::seen(w.turns.store(), &id).unwrap(), w.row(&id).cursor);
         let out = w.wait(&bot, &id, json!({ "timeout_s": 1 }));
         assert_eq!(out["result"], "nothing-running", "{out}");
-        let woke = prompts(&w).into_iter().find(|p| p.contains("## Report from session")).expect("the bot was never woken");
-        assert!(woke.contains(&format!("## Report from session {} ({id})\n\nreport: x", w.row(&id).name)), "{woke}");
+        let woke = prompts(&w).into_iter().find(|p| p.contains("<result from=")).expect("the bot was never woken");
+        assert!(woke.contains(&format!("<result from=\"{}\" id=\"{id}\">\nreport: x\n</result>", w.row(&id).name)), "{woke}");
     }
 
     /// Reports that land while the bot is busy wait, and the end of its turn
@@ -6653,11 +6653,11 @@ time.sleep(600)
         }
         w.heard(&me, &kids[2].id);
         w.settle(&me);
-        let woke: Vec<String> = prompts(&w).into_iter().filter(|p| p.contains("## Report from session")).collect();
+        let woke: Vec<String> = prompts(&w).into_iter().filter(|p| p.contains("<result from=")).collect();
         assert_eq!(woke.len(), 1, "{woke:?}");
-        assert_eq!(woke[0].matches("## Report from session").count(), 3, "{}", woke[0]);
+        assert_eq!(woke[0].matches("<result from=").count(), 3, "{}", woke[0]);
         for (n, kid) in kids.iter().enumerate() {
-            assert!(woke[0].contains(&format!("## Report from session kid {n} ({})\n\nkid {n} is done", kid.id)), "{}", woke[0]);
+            assert!(woke[0].contains(&format!("<result from=\"kid {n}\" id=\"{}\">\nkid {n} is done\n</result>", kid.id)), "{}", woke[0]);
             assert_eq!(session_events::seen(w.turns.store(), &kid.id).unwrap(), n as i64 + 2);
         }
         let letters: Vec<Block> = w.turns.transcripts().since(&me, 0).0.into_iter().filter(|b| b.from_bot.is_some()).collect();
@@ -6765,7 +6765,7 @@ time.sleep(600)
         w.heard(&to, shell.session_id().unwrap());
         w.settle(&to);
         let prompt = prompts(&w).into_iter().find(|p| p.contains("the branch is green")).expect("the bot never read it");
-        assert!(prompt.contains("## Message\nFrom: shell (terminal "), "{prompt}");
+        assert!(prompt.contains("<message from=\"shell\" id=\""), "{prompt}");
 
         w.busy(&bot, 1.5);
         let queued =
@@ -6790,8 +6790,8 @@ time.sleep(600)
         // The next turn is what waited, on the session that read the steer:
         // its header and the letter, with no tail.
         let next = prompts(&w).into_iter().find(|p| p.contains("when you get a minute")).expect("the queue never went over");
-        assert!(next.starts_with("## This turn (block "), "{next}");
-        assert!(!next.contains("## The conversation so far") && !next.contains("and this"), "{next}");
+        assert!(next.starts_with("<turn block=\""), "{next}");
+        assert!(!next.contains("<history>") && !next.contains("and this"), "{next}");
         w.settle(&to);
     }
 
@@ -6924,7 +6924,7 @@ time.sleep(600)
         std::thread::sleep(Duration::from_millis(300));
         w.settle(&me);
         assert!(
-            !prompts(&w).iter().any(|p| p.contains("## Report from session")),
+            !prompts(&w).iter().any(|p| p.contains("<result from=")),
             "the report woke the bot as well: {:?}",
             prompts(&w)
         );
@@ -6974,7 +6974,7 @@ time.sleep(600)
         w.settle(&me);
         let woke = prompts(&w)
             .into_iter()
-            .find(|p| p.contains("## Report from session") && p.contains("w2099"))
+            .find(|p| p.contains("<result from=") && p.contains("w2099"))
             .expect("never woken with the report");
         assert!(woke.contains(&expected), "the wake cut the report");
     }
@@ -6995,7 +6995,7 @@ time.sleep(600)
         let id = out["id"].as_str().unwrap().to_string();
         w.heard(&me, &id);
         w.settle(&me);
-        let woke = prompts(&w).into_iter().find(|p| p.contains("## Report from session")).expect("never woken");
+        let woke = prompts(&w).into_iter().find(|p| p.contains("<result from=")).expect("never woken");
         assert!(woke.contains("report: SLEEP 2"), "{woke}");
         // A separate session reports to nobody, so there is nothing to wait for.
         let shell = w.session("terminal", "shell", "full");
@@ -7057,10 +7057,10 @@ time.sleep(600)
         let id = asks["id"].as_str().unwrap().to_string();
         w.heard(&me, &id);
         w.settle(&me);
-        let woke = prompts(&w).into_iter().find(|p| p.contains("## Question from session")).expect("the bot was never asked");
+        let woke = prompts(&w).into_iter().find(|p| p.contains("<question from=")).expect("the bot was never asked");
         assert!(
             woke.contains(&format!(
-                "## Question from session {} ({id})\n\n1. Which color?\n   Options: Red (Choose red.); Blue (Choose blue.)",
+                "<question from=\"{}\" id=\"{id}\">\n1. Which color?\n   Options: Red (Choose red.); Blue (Choose blue.)",
                 w.row(&id).name
             )),
             "{woke}"
@@ -7111,9 +7111,9 @@ time.sleep(600)
         assert!(read["note"].as_str().unwrap().contains("decision"), "{read}");
         w.heard(&me, &id);
         w.settle(&me);
-        let woke = prompts(&w).into_iter().find(|p| p.contains("## Approval from session")).expect("the bot was never asked");
+        let woke = prompts(&w).into_iter().find(|p| p.contains("<approval from=")).expect("the bot was never asked");
         assert!(
-            woke.contains(&format!("## Approval from session {} ({id})\n\nIt wants to use bash: ", w.row(&id).name)),
+            woke.contains(&format!("<approval from=\"{}\" id=\"{id}\">\nIt wants to use bash: ", w.row(&id).name)),
             "{woke}"
         );
         assert!(woke.contains("Why: outside the workspace"), "{woke}");
@@ -7303,9 +7303,9 @@ time.sleep(600)
 
         // The first prompt is a message from the launcher, in the envelope that names it.
         let first = w.claude_inputs().into_iter().next().expect("the CLI was never handed a prompt");
-        assert!(first[0].1.starts_with(&format!("## Message\nFrom: Lead (bot {me}), a model")), "{first:?}");
+        assert!(first[0].1.starts_with(&format!("<message from=\"Lead\" id=\"{me}\" kind=\"bot\"")), "{first:?}");
         assert!(first[0].1.contains(&format!("Reply with `send_message` to `{me}`")), "{first:?}");
-        assert!(first[0].1.trim_end().ends_with("Carry on with the plan: step 2."), "{first:?}");
+        assert!(first[0].1.trim_end().ends_with("Carry on with the plan: step 2.\n</message>"), "{first:?}");
         let said = w.blocks(&id).into_iter().find(|block| block.role == BlockRole::User).expect("the prompt");
         assert_eq!(said.text, "Carry on with the plan: step 2.");
         assert_eq!(said.from_bot.map(|from| from.id), Some(me.clone()));
@@ -7395,7 +7395,7 @@ time.sleep(600)
     }
 
     /// Decision 13: a steer and a turn read one envelope: the sender's name and
-    /// id, that a model wrote it, how to reply and that no reply is needed.
+    /// id, what kind of sender it is, how to reply and that no reply is needed.
     /// Only the time a waiting letter was written differs.
     #[test]
     fn a_steer_and_a_turn_read_the_same_envelope() {
@@ -7407,9 +7407,12 @@ time.sleep(600)
         let steer = w.turns.steer_text(&id, &from, "look at the diff");
         let letter = mailbox::Letter::new(&id, &from, "look at the diff", mailbox::MESSAGE, None);
         let turn = mailbox::render(&letter, w.row(&id).parent_id.as_deref());
-        let untimed: Vec<&str> = turn.lines().filter(|line| !line.starts_with("At: ")).collect();
-        assert_eq!(steer, untimed.join("\n"));
-        for said in ["From: Sender (session s1), a model", "Reply with `send_message` to `s1`", "No reply is needed"] {
+        let untimed = match turn.split_once(" at=\"") {
+            Some((head, rest)) => format!("{head}{}", rest.split_once('"').map_or("", |(_, tail)| tail)),
+            None => turn.clone(),
+        };
+        assert_eq!(steer, untimed);
+        for said in ["<message from=\"Sender\" id=\"s1\" kind=\"session\">", "Reply with `send_message` to `s1`", "No reply is needed"] {
             assert!(steer.contains(said), "{said}: {steer}");
         }
         // The parent's own, which answers by its report.
@@ -7752,7 +7755,7 @@ time.sleep(600)
         w.say(&next, "hello");
         let launches = launched(&w.dir.join("claude-launch.log"));
         let told = after_flag(launches.last().unwrap(), "--append-system-prompt").expect("a system prompt");
-        assert!(told.starts_with("### Workspace") && told.ends_with("The client's shop."), "{told}");
+        assert!(told.starts_with("<workspace name=") && told.ends_with("The client's shop.\n</workspace>"), "{told}");
     }
 
     /// Claude refuses a new session under an id it holds, so a conversation
@@ -7869,15 +7872,15 @@ time.sleep(600)
         assert_eq!(launches[0]["system"], json!(""));
         // The box went over as one turn: the user's letter as typed, the bot's in its envelope.
         let batch = launches[1]["prompt"].as_str().unwrap();
-        assert!(batch.starts_with("from me\n\n## Message\nFrom: Coder (bot "), "{batch}");
-        assert!(batch.trim_end().ends_with("from coder"), "{batch}");
+        assert!(batch.starts_with("from me\n\n<message from=\"Coder\" id=\""), "{batch}");
+        assert!(batch.trim_end().ends_with("from coder\n</message>"), "{batch}");
         let mine_in_transcript = w.blocks(&mine.id).into_iter().find(|block| block.text == "from me").expect("block");
         assert_eq!((mine_in_transcript.role, mine_in_transcript.from_bot), (BlockRole::User, None));
 
         let steer = w.turns.steer_text(&mine.id, &mailbox::user(), "and this");
         assert_eq!(steer, "and this");
         let wrapped = w.turns.steer_text(&mine.id, &sender, "and that");
-        assert!(wrapped.starts_with("## Message\nFrom: Coder"), "{wrapped}");
+        assert!(wrapped.starts_with("<message from=\"Coder\""), "{wrapped}");
     }
 
     /// A subagent is not the user's: what the user writes to it is mail, from
@@ -7889,7 +7892,7 @@ time.sleep(600)
         let id = w.start(&parent, "one");
         w.wait(&parent, &id, json!({}));
         let steer = w.turns.steer_text(&id, &mailbox::user(), "x");
-        assert!(steer.starts_with("## Message\nFrom: the user (a person, from the crew command line)"), "{steer}");
+        assert!(steer.starts_with("<message from=\"the user\" kind=\"user\">\nA person wrote this from the crew command line."), "{steer}");
     }
 
     /// Nobody waits on the user's turn, so it ends as a bot's does: done until
@@ -8111,7 +8114,7 @@ time.sleep(600)
         until("the queue went as the next turn", || w.launches().len() == 2);
         w.settle(&bot.id);
         let prompt = w.launches()[1]["prompt"].as_str().unwrap_or_default().to_string();
-        assert!(prompt.trim_end().ends_with("after it") && !prompt.contains("## Message"), "{prompt}");
+        assert!(prompt.trim_end().ends_with("after it") && !prompt.contains("<message "), "{prompt}");
         let block = w.blocks(&bot.id).into_iter().find(|block| block.text == "after it").expect("the message");
         assert_eq!((block.role, block.from_bot), (BlockRole::User, None));
     }
@@ -8527,7 +8530,7 @@ time.sleep(600)
         until("the queue went over", || w.launches().len() == 2);
         w.settle(&mine.id);
         let prompt = w.launches()[1]["prompt"].as_str().unwrap().to_string();
-        assert!(prompt.starts_with("keep me\n\n## Message\nFrom: Coder") && !prompt.contains("drop me"), "{prompt}");
+        assert!(prompt.starts_with("keep me\n\n<message from=\"Coder\"") && !prompt.contains("drop me"), "{prompt}");
     }
 
     /// Send now stops the turn, puts the letter first, and the queue goes over
@@ -10051,7 +10054,7 @@ time.sleep(600)
         w.settle(&mine.id);
         // The redirect is a message from the caller, in its envelope.
         let prompt = w.launches()[1]["prompt"].as_str().unwrap().to_string();
-        assert!(prompt.contains("From: Lead (bot ") && prompt.trim_end().ends_with("stop, go left"), "{prompt}");
+        assert!(prompt.contains("<message from=\"Lead\" id=\"") && prompt.trim_end().ends_with("stop, go left\n</message>"), "{prompt}");
         assert_eq!(w.row(&mine.id).status, "done");
     }
 
@@ -10512,7 +10515,7 @@ time.sleep(600)
         w.settle(&mine.id);
         let woke = prompts(&w);
         assert_eq!(woke.len(), 1, "{woke:?}");
-        assert_eq!(woke[0].matches("## Report from session").count(), 2, "{}", woke[0]);
+        assert_eq!(woke[0].matches("<result from=").count(), 2, "{}", woke[0]);
         assert_eq!(mailbox::undelivered_count(w.turns.store(), &mine.id).unwrap(), 0);
         // The count of turns that letters started went up by one.
         assert_eq!(session::auto_turns(w.turns.store(), &mine.id), 1);

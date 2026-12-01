@@ -467,7 +467,7 @@ mod tests {
         world
             .blocks(session_id)
             .into_iter()
-            .find(|block| block.role == BlockRole::User && block.text.starts_with("[routine]"))
+            .find(|block| block.role == BlockRole::User && block.text.starts_with("<routine"))
             .map(|block| block.text)
             .unwrap_or_default()
     }
@@ -487,7 +487,7 @@ mod tests {
         );
         let woke = blocks.iter().find(|block| block.role == BlockRole::User).expect("no turn was started");
         assert_eq!(woke.hidden, Some(true), "the wake-up was not hidden");
-        assert!(woke.text.contains("[routine] \"Standup\" is due (every 30 minutes)"), "{}", woke.text);
+        assert!(woke.text.starts_with("<routine name=\"Standup\">\nIt is due (every 30 minutes)"), "{}", woke.text);
         assert!(woke.text.contains("check the board"), "{}", woke.text);
     }
 

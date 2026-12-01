@@ -265,7 +265,7 @@ pub fn runs_json(runs: &[RoutineRun]) -> String {
     serde_json::to_string(runs).unwrap_or_else(|_| "[]".into())
 }
 
-/// The hidden turn that wakes the bot. It says who is talking so the reply
+/// The hidden turn that wakes the bot, a `<routine>` tag. It says who is talking so the reply
 /// does not read the schedule back, and it allows silence: a routine that
 /// found nothing should say nothing.
 pub fn wake_prompt(name: &str, schedule: &Schedule, trigger: RunTrigger, prompt: &str, by: Option<&str>) -> String {
@@ -282,21 +282,23 @@ pub fn wake_prompt(name: &str, schedule: &Schedule, trigger: RunTrigger, prompt:
     };
     let cue = match trigger {
         RunTrigger::Manual => {
-            format!("[routine] \"{name}\" was run on demand. The user pressed Run now in the app; it normally runs {when}.")
+            format!("It was run on demand. The user pressed Run now in the app; it normally runs {when}.")
         }
         RunTrigger::Schedule => {
             let whose = match by {
-                Some(by) => format!("a standing order {by} set up for you"),
+                Some(by) => format!("a standing order {} set up for you", crate::prompts::tag::body(by)),
                 None => "your own standing order".into(),
             };
-            format!(
-                "[routine] \"{name}\" is due ({when}). This is {whose} firing on schedule, not a message the user just typed."
-            )
+            format!("It is due ({when}). This is {whose} firing on schedule, not a message the user just typed.")
         }
     };
-    format!(
-        "{cue}\nWhat you saved to do each time:\n{}\n\nCarry it out now. Report what matters in one short message. If nothing changed and the instruction does not ask for a report, end without filler.",
-        prompt.trim()
+    crate::prompts::tag::block(
+        crate::prompts::tag::ROUTINE,
+        &[("name", name)],
+        &format!(
+            "{cue}\nWhat you saved to do each time:\n{}\n\nCarry it out now. Report what matters in one short message. If nothing changed and the instruction does not ask for a report, end without filler.",
+            crate::prompts::tag::body(prompt.trim())
+        ),
     )
 }
 

@@ -567,7 +567,10 @@ function serve() {
     }
 
     const [command, seconds] = text.trim().split(/\s+/);
-    let reply = `Reply ${n}: ${text.trim().replace(/\s*\n\s*/g, " / ")}`;
+    // The reply echoes what it was told, less the tags Crew wraps a turn in: a real
+    // model answers the letter, and a tag streamed into the chat only slows its reveal.
+    const bare = text.trim().replace(/^[ \t]*<\/?[a-z_]+(?: [^>\n]*)?\/?>[ \t]*$/gm, "").trim();
+    let reply = `Reply ${n}: ${bare.replace(/\s*\n\s*/g, " / ")}`;
     // A bot's turn wraps the message in a header: it ends with the word.
     // `replyfile` (the last word): the reply is $HOME/fake-claude-reply.txt, for a test that needs its own text.
     if (/(^|\s)replyfile$/.test(text.trim())) reply = fs.readFileSync(path.join(process.env.HOME, "fake-claude-reply.txt"), "utf8");

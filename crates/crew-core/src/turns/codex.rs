@@ -1788,7 +1788,7 @@ def child_item(phase, it):
     child_out("item/" + phase, {"turnId": CHILD_TURN, "item": it})
 def run(turn, text):
     tid = turn["id"]
-    heard = [text.strip().splitlines()[-1] if text.strip() else ""]
+    heard = [([l for l in text.strip().splitlines() if not l.startswith("</")] or [""])[-1] if text.strip() else ""]
     item("started", {"type": "userMessage", "id": str(uuid.uuid4()), "clientId": None, "content": [{"type": "text", "text": text, "text_elements": []}]})
     m = re.search(r"SLEEP ([0-9.]+)", text)
     if m:
@@ -1893,7 +1893,7 @@ def run(turn, text):
     while turn["inbox"]:
         more = turn["inbox"].pop(0)
         item("started", {"type": "userMessage", "id": str(uuid.uuid4()), "clientId": None, "content": [{"type": "text", "text": more, "text_elements": []}]})
-        heard.append(more.strip().splitlines()[-1])
+        heard.append(([l for l in more.strip().splitlines() if not l.startswith("</")] or [""])[-1])
     if turn["interrupted"].is_set() and not turn["stubborn"]:
         state["turn"] = None
         out({"method": "turn/completed", "params": {"threadId": state["thread"], "turn": {"id": tid, "status": "interrupted", "error": None}}})
