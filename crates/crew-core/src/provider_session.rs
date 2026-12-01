@@ -1305,12 +1305,17 @@ fn opencode_model_from(selected: &str, listing: &OpencodeListing) -> String {
     selected.to_string()
 }
 
-fn opencode_config_file() -> Option<PathBuf> {
+/// opencode's folder in the user's config home: where its `opencode.json` is.
+pub fn opencode_config_dir() -> Option<PathBuf> {
     let config = match std::env::var("XDG_CONFIG_HOME") {
         Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => home()?.join(".config"),
     };
-    Some(config.join("opencode/opencode.json"))
+    Some(config.join("opencode"))
+}
+
+fn opencode_config_file() -> Option<PathBuf> {
+    Some(opencode_config_dir()?.join("opencode.json"))
 }
 
 fn opencode_model_state() -> Option<PathBuf> {

@@ -287,6 +287,12 @@ struct Launch {
     /// The connector servers bound to the session. Claude takes a new set
     /// while it idles; Codex has them in its thread's config.
     connectors: Vec<String>,
+    /// What the provider's own config said of MCP servers when the process
+    /// last read it ([`crate::mcp_config`]). A change is a server the user
+    /// added, changed or removed in the CLI's config: Claude and Codex read
+    /// them again in place, opencode reloads its folder, and grok is launched
+    /// again; none of it is told to the user.
+    mcp_config: String,
 }
 
 impl Launch {
@@ -343,6 +349,14 @@ enum Change {
     /// which [`TurnHost::apply_claude_changes`] builds, since it names the
     /// binary that runs them.
     Connectors(Vec<String>),
+    /// The user's own servers moved in the CLI's config (the fingerprint is
+    /// the new one). Claude reads them again with `reload_plugins`, which
+    /// re-reads `~/.claude.json` and `.mcp.json` in the running process
+    /// (measured on 2.1.x, and written up in `docs/ARCHITECTURE.md`), so the
+    /// process is never launched again for it: that would end what it runs in
+    /// the background. A reload that fails leaves the old fingerprint, and the
+    /// next message tries again.
+    McpConfig(String),
 }
 
 impl Change {
@@ -356,6 +370,7 @@ impl Change {
                 fast.map(|on| json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": on } }))
             }
             Change::Connectors(_) => None,
+            Change::McpConfig(_) => Some(reload_plugins_request()),
         }
     }
 
@@ -366,6 +381,7 @@ impl Change {
             Change::Effort(effort) => applied.effort = Some(effort),
             Change::Tier { tier, .. } => applied.service_tier = tier,
             Change::Connectors(names) => applied.connectors = names,
+            Change::McpConfig(fingerprint) => applied.mcp_config = fingerprint,
         }
     }
 }
@@ -414,6 +430,9 @@ fn claude_plan(old: &Launch, new: &Launch, fast_allowed: bool) -> Plan {
     if old.connectors != new.connectors {
         changes.push(Change::Connectors(new.connectors.clone()));
     }
+    if old.mcp_config != new.mcp_config {
+        changes.push(Change::McpConfig(new.mcp_config.clone()));
+    }
     Plan::Changes(changes)
 }
 
@@ -429,6 +448,7 @@ impl Launch {
             cwd: String::new(),
             off: Vec::new(),
             connectors: Vec::new(),
+            mcp_config: String::new(),
         }
     }
 }
@@ -763,6 +783,8 @@ pub struct TurnHost {
     mcp_exe: Arc<Mutex<Option<String>>>,
     /// Where Claude keeps its conversations, when not under `$HOME`.
     claude_home: Arc<Mutex<Option<std::path::PathBuf>>>,
+    /// Codex's config folder, when not `$CODEX_HOME` or `~/.codex`.
+    codex_home: Arc<Mutex<Option<std::path::PathBuf>>>,
     runtime: Arc<Mutex<Option<tokio::runtime::Handle>>>,
     cancelled: Arc<Mutex<HashSet<String>>>,
     /// Questions answered, by session and request: the second answer to one,
@@ -867,6 +889,7 @@ impl TurnHost {
             #[cfg(test)]
             mcp_exe: Arc::new(Mutex::new(None)),
             claude_home: Arc::new(Mutex::new(None)),
+            codex_home: Arc::new(Mutex::new(None)),
             runtime: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(Mutex::new(HashSet::new())),
             answered: Arc::new(Mutex::new(HashSet::new())),
@@ -1058,6 +1081,23 @@ impl TurnHost {
     /// Look for Claude's conversations under `home` instead of `$HOME`.
     pub fn override_claude_home(&self, home: impl Into<std::path::PathBuf>) {
         *self.claude_home.lock().unwrap_or_else(|e| e.into_inner()) = Some(home.into());
+    }
+
+    /// Whether the board shows a command of the session still running in the
+    /// background: what a process launched again would end.
+    pub(super) fn running_in_background(&self, session_id: &str) -> bool {
+        self.background.list(session_id).commands.iter().any(|command| command.state == crew_protocol::BackgroundState::Running)
+    }
+
+    /// Read Codex's config from `dir` instead of its own folder.
+    #[cfg(test)]
+    pub fn override_codex_home(&self, dir: impl Into<std::path::PathBuf>) {
+        *self.codex_home.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.into());
+    }
+
+    /// The home a test handed in for Claude's files, if one did.
+    pub(super) fn claude_home_override(&self) -> Option<std::path::PathBuf> {
+        self.claude_home.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Claude's own config folder: `.claude` under the home a test handed in,
@@ -1665,7 +1705,21 @@ impl TurnHost {
             }
             _ => {}
         }
+        // What it read now is what the next message compares with.
+        self.servers_read(&session, &cwd);
         Ok(self.menu_of(&session, &cwd))
+    }
+
+    /// Records that a live process has read the user's servers as the config
+    /// has them now, so the next message does not read them again.
+    fn servers_read(&self, session: &session::Session, cwd: &str) {
+        let fingerprint = self.mcp_config_of(session, cwd);
+        match self.lock().get_mut(&session.id) {
+            Some(Live::Claude(live)) => live.applied.mcp_config = fingerprint,
+            Some(Live::Codex(live)) => live.applied.mcp_config = fingerprint,
+            Some(Live::Opencode(live)) => live.applied.mcp_config = fingerprint,
+            _ => {}
+        }
     }
 
     fn reload_claude(&self, session: &session::Session, cwd: &str) -> Result<(), String> {
@@ -3680,6 +3734,7 @@ impl TurnHost {
             cwd: cwd.to_string(),
             off: crate::provider_servers::off_names(&self.store, &session.provider).into_iter().collect(),
             connectors: self.connector_servers(session, self.mcp().as_ref()).into_iter().map(|server| server.name).collect(),
+            mcp_config: self.mcp_config_of(session, cwd),
         }
     }
 
@@ -3767,6 +3822,27 @@ impl TurnHost {
                 }),
                 _ => change.request(),
             };
+            if let (Change::McpConfig(_), Some(request)) = (&change, &request) {
+                // The user's own servers, read again in place. A process that
+                // cannot is not launched again for it (that would end what it
+                // runs in the background): the turn goes on with the servers
+                // it has, the fingerprint stays, and the next message asks
+                // again. The panel shows how each server stands, whatever came
+                // of it, and nothing is written in the transcript.
+                match self.claude_control_on(session_id, Some(epoch), request.clone()) {
+                    Ok(_) => {
+                        self.ask_claude_mcp(session_id, true);
+                        match self.lock().get_mut(session_id) {
+                            Some(Live::Claude(live)) if live.epoch == epoch => change.record(&mut live.applied),
+                            _ => return false,
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%session_id, error = %crate::trace::error_text(&error.to_string()), "claude.mcp_reload_failed")
+                    }
+                }
+                continue;
+            }
             if let Some(request) = request {
                 let mut taken = self.claude_control_on(session_id, Some(epoch), request.clone());
                 // The CLI checks a model with the server within 5 s, and
@@ -6128,6 +6204,7 @@ mod plan_tests {
             cwd: "/w".into(),
             off: Vec::new(),
             connectors: Vec::new(),
+            mcp_config: String::new(),
         }
     }
 
@@ -6240,6 +6317,7 @@ mod plan_tests {
         Change::Model("opus".into()).record(&mut applied);
         Change::Effort("high".into()).record(&mut applied);
         Change::Tier { tier: Some("fast".into()), fast: Some(true) }.record(&mut applied);
+        Change::McpConfig("moved".into()).record(&mut applied);
         assert_eq!(
             applied,
             Launch {
@@ -6250,8 +6328,29 @@ mod plan_tests {
                 cwd: "/w".into(),
                 off: Vec::new(),
                 connectors: Vec::new(),
+                mcp_config: "moved".into(),
             }
         );
+    }
+
+    /// The user's servers moving in the CLI's config is a `reload_plugins` to a
+    /// kept Claude, never a launch: a launch ends what it runs in the
+    /// background. It rides with the other changes of the same message.
+    #[test]
+    fn a_server_moving_in_the_config_is_read_in_place_by_claude() {
+        assert_eq!(plan(|new| new.mcp_config = "moved".into(), true), Plan::Changes(vec![Change::McpConfig("moved".into())]));
+        assert_eq!(
+            plan(
+                |new| {
+                    new.mcp_config = "moved".into();
+                    new.model = Some("opus".into());
+                },
+                true
+            ),
+            Plan::Changes(vec![Change::Model("opus".into()), Change::McpConfig("moved".into())])
+        );
+        assert_eq!(Change::McpConfig("moved".into()).request(), Some(json!({ "subtype": "reload_plugins" })));
+        assert_eq!(plan(|_| {}, true), Plan::Changes(Vec::new()));
     }
 
     /// A server turned off in Crew, or back on, is a launch flag to Claude:

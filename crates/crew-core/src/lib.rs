@@ -32,6 +32,7 @@ pub mod history_import;
 pub mod http_local;
 pub mod mailbox;
 pub mod mcp;
+pub mod mcp_config;
 pub mod mcp_status;
 pub mod media;
 pub mod messages;

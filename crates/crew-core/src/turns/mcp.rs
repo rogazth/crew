@@ -150,6 +150,30 @@ impl TurnHost {
         }
     }
 
+    /// What the provider's own config says now of the user's MCP servers,
+    /// as [`crate::mcp_config`] fingerprints it: what a session compares with
+    /// what its process last read, to read it again before the message goes
+    /// in (nothing is written in the transcript). A bot gets it too.
+    pub(super) fn mcp_config_of(&self, session: &session::Session, cwd: &str) -> String {
+        let home = || std::env::var_os("HOME").filter(|home| !home.is_empty()).map(std::path::PathBuf::from);
+        match session.provider.as_str() {
+            "claude" => {
+                let account = crate::agent_accounts::workspace_claude(&self.store, &session.workspace_id).ok().flatten();
+                let env_dir = std::env::var_os(crate::agent_accounts::CLAUDE_ENV).filter(|dir| !dir.is_empty()).map(Into::into);
+                let home = self.claude_home_override().or_else(home);
+                let file = crate::mcp_config::claude_json(account, env_dir, home);
+                crate::mcp_config::claude(file.as_deref(), &Self::claude_cwds(cwd))
+            }
+            "codex" => {
+                let dir = self.codex_home.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                crate::mcp_config::codex(dir.or_else(crate::provider_session::codex_home).as_deref(), cwd)
+            }
+            "grok" => crate::mcp_config::grok(crate::provider_session::grok_home().as_deref(), cwd),
+            "opencode" => crate::mcp_config::opencode(crate::provider_session::opencode_config_dir().as_deref(), cwd),
+            _ => String::new(),
+        }
+    }
+
     /// What a turn's `system/init` names: the servers and how they stood as it
     /// began. A server still connecting is read again until it has settled.
     pub(super) fn mcp_init(&self, session_id: &str, list: &Value) {
