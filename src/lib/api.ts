@@ -11,6 +11,8 @@ import type {
   BackgroundList,
   BackgroundOutput,
   BotRules,
+  DreamPass,
+  DreamUndone,
   BotRulesSave,
   ConfirmState,
   WorkspaceProfile,
@@ -157,6 +159,8 @@ export const updateSession = (
     description: string;
     notifications: boolean;
     autonomy: Autonomy;
+    /** Whether the bot tidies its memory overnight; left out, as it is. */
+    dreaming?: boolean;
   },
 ): Promise<void> => client.request("session_update", { id, ...input });
 
@@ -173,6 +177,16 @@ export const getBotRules = (id: string): Promise<BotRules> => client.request("bo
  */
 export const saveBotRules = (id: string, changes: Omit<BotRulesSave, "id">): Promise<BotRules> =>
   client.request("bot_rules_save", { id, ...changes });
+
+/** The bot's last overnight tidy-up that changed its memory (undone or not); null before one did. */
+export const botDreamLast = (botId: string): Promise<DreamPass | null> =>
+  client.request<DreamPass | null | undefined>("bot_dream_last", { botId }).then((pass) => pass ?? null);
+
+/** Takes back the bot's last tidy-up: what it added goes, what it edited or removed comes back, unless the user changed that entry since. */
+export const botDreamUndo = (botId: string, passId: number): Promise<DreamUndone> => client.request("bot_dream_undo", { botId, passId });
+
+/** Tidies the bot's memory now, from what the user wrote since the last run. Rejects when there is nothing new. */
+export const botDreamRun = (botId: string): Promise<DreamPass> => client.request("bot_dream_run", { botId });
 
 /** What the user wrote about a workspace for every session and bot in it: its description and its rules. */
 export const getWorkspaceProfile = (id: string): Promise<WorkspaceProfile> => client.request("workspace_profile_get", { id });

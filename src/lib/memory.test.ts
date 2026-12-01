@@ -12,8 +12,9 @@ describe("memory", () => {
     const at = new Date(2026, 10, 12, 15).getTime();
     expect(entryBadge({ origin: "learned", createdAt: at }, "en-US")).toEqual({ label: "Learned · Nov 12", learned: true });
     expect(entryBadge({ origin: "learned" })).toEqual({ label: "Learned", learned: true });
-    // The dreaming is not named until it exists.
-    expect(entryBadge({ origin: "dreaming", createdAt: at }, "en-US").label).toBe("Learned · Nov 12");
+    // What the overnight tidy-up wrote says so.
+    expect(entryBadge({ origin: "dreaming", createdAt: at }, "en-US")).toEqual({ label: "Learned · Nov 12 · overnight", learned: true });
+    expect(entryBadge({ origin: "dreaming" }).label).toBe("Learned · overnight");
   });
 
   it("edits and removes any entry, and keeps as mine only a learned one", () => {

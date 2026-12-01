@@ -21,6 +21,7 @@ import { useRules } from "../hooks/useRules";
 import { useSettingsDialog } from "../hooks/useSettingsDialog";
 import { BOT_AVATARS, dealSeeds, type BotFace } from "../lib/botAvatar";
 import { capNote } from "../lib/memory";
+import { tidiesOvernight } from "../lib/dreaming";
 import { SUBMIT_KEYS } from "../lib/hotkey";
 import { DEFAULT_PROVIDER, defaultModelOf, type ProviderId } from "../lib/providers";
 import { describeSchedule, parseSchedule } from "../lib/routines";
@@ -35,6 +36,8 @@ export type BotDraft = {
   autonomy: Autonomy;
   /** The face it wears: saved against the bot once it exists. */
   face: BotFace;
+  /** Tidies its memory overnight: written only when the user changes it, on a bot that exists. */
+  dreaming?: boolean;
 };
 
 type Sheet = ReturnType<typeof useBotSheet>;
@@ -141,7 +144,10 @@ function BotSettings({
               <InstructionsField label="Description" value={bot.description} onKeep={(description) => patch({ description })} placeholder={DESCRIPTION} />
             </Section>
             <Section title="Memory" aside={rules.rows ? capNote(rules.rows.flatMap((row) => (row.id ? [{ origin: row.origin, body: row.text }] : []))) : null}>
-              <MemoryCard rules={rules} />
+              <MemoryCard
+                rules={rules}
+                tidy={tidiesOvernight(bot.provider) ? { botId: bot.id, on: bot.dreaming ?? false, onChange: (dreaming) => patch({ dreaming }) } : null}
+              />
             </Section>
             <Section title="Runs on">
               <RunsOn provider={bot.provider} model={bot.model || defaultModelOf(bot.provider)} autonomy={bot.autonomy} onChange={patch} />

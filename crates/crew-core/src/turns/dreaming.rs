@@ -32,7 +32,12 @@ impl TurnHost {
     /// another. A bot with a turn running is left for the next tick; so is the
     /// whole tick when a run is already going.
     pub fn dream_due(&self) {
-        let Ok(_one) = self.dreaming.gate.try_lock() else { return };
+        let _one = match self.dreaming.gate.try_lock() {
+            Ok(one) => one,
+            // A run that panicked poisoned it: the next tick goes on, as `dream_now` does.
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
         for bot_id in night::due(&self.store, &self.transcripts, now_millis()) {
             if self.is_running(&bot_id) {
                 continue;
@@ -271,6 +276,22 @@ mod tests {
         assert_eq!(pass.status, "empty");
         assert!(night.notes().is_empty());
         assert!(night.memory().is_empty());
+    }
+
+    /// A run that panicked while it held the gate does not stop the tidy-up for good.
+    #[test]
+    fn a_poisoned_gate_does_not_stop_the_next_tick() {
+        let night = night(ANSWER);
+        let gate = night.host.dreaming.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = gate.gate.lock().unwrap();
+            panic!("a run that died");
+        })
+        .join();
+        assert!(night.host.dreaming.gate.is_poisoned());
+        night.host.dream_due();
+        assert!(night.ran());
+        assert_eq!(night.memory().len(), 1);
     }
 
     #[test]
