@@ -278,9 +278,38 @@ letterKind?: LetterKind,
  * What a `system` line is for. Absent on any other role, and on a line
  * written before it existed.
  */
-kind?: NoteKind, };
+kind?: NoteKind, 
+/**
+ * Set on the `system` line that is a confirmation card: a change the
+ * agent asked for, waiting on the user or settled. A line that is not a
+ * card has none.
+ */
+confirm?: BlockConfirm, };
 
 export type BlockApproval = { requestId: number, name: string, input?: Record<string, unknown>, decided?: ApprovalDecision, };
+
+/**
+ * A card in the chat: a change the agent asks the user to confirm. The
+ * block's `text` is what a model that reads the session sees; the window
+ * draws its own copy from these fields.
+ */
+export type BlockConfirm = { id: string, kind: ConfirmKind, 
+/**
+ * `set`, `add`, `edit` or `remove`.
+ */
+action: string, 
+/**
+ * The entry an `edit` or `remove` is about, as the agent names it ("m3").
+ */
+target?: string, 
+/**
+ * The text the agent proposes.
+ */
+body?: string, 
+/**
+ * The text it would replace, as it was when the agent asked.
+ */
+before?: string, state: ConfirmState, };
 
 export type BlockQuestion = { requestId: number, questions: Array<Question>, answers?: { [key in string]: string }, dismissed?: boolean, };
 
@@ -568,6 +597,21 @@ export type CommandsList = { sessionId: string, };
 export type CommandsReload = { sessionId: string, };
 
 /**
+ * The user's answer to a confirmation card: `apply` makes the change, otherwise it is discarded.
+ */
+export type ConfirmAnswer = { confirmId: string, apply: boolean, };
+
+/**
+ * What a change an agent asked for, and waits on the user to confirm, is about.
+ */
+export type ConfirmKind = "description" | "memory";
+
+/**
+ * Where a confirmation stands. Only `pending` waits; the rest are how it ended.
+ */
+export type ConfirmState = "pending" | "applied" | "declined" | "stale" | "replaced";
+
+/**
  * A remote MCP server installed from Crew, from the registry or a URL.
  */
 export type Connector = { id: string, name: string, 
@@ -810,7 +854,12 @@ export type HarnessEvent = { "type": "session.started", } | { "type": "session.e
 /**
  * `error` unless said otherwise: an interruption the person asked for is `quiet`.
  */
-kind?: NoteKind, } | { "type": "session.note", message: string, kind?: NoteKind, } | { "type": "user.message", text: string, hidden?: boolean, files?: Array<AttachedFile>, fromBot?: BotRef, letterId?: string, letterKind?: LetterKind, } | { "type": "system.message", text: string, letterId?: string, kind?: NoteKind, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "reasoning.delta", text: string, } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
+kind?: NoteKind, } | { "type": "session.note", message: string, kind?: NoteKind, } | { "type": "user.message", text: string, hidden?: boolean, files?: Array<AttachedFile>, fromBot?: BotRef, letterId?: string, letterKind?: LetterKind, } | { "type": "system.message", text: string, letterId?: string, kind?: NoteKind, 
+/**
+ * The line is a confirmation card. A window that does not know the
+ * field draws it as the note its `text` is.
+ */
+confirm?: BlockConfirm, } | { "type": "confirm.resolved", confirmId: string, state: ConfirmState, text: string, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "reasoning.delta", text: string, } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
 /**
  * Its report, when it came this way rather than as the call's result.
  */
@@ -1780,7 +1829,12 @@ lastEvent?: SessionLastEvent,
  * Whether letters no longer wake it: 20 turns in a row were started by
  * letters, and the user's next message resumes it.
  */
-paused: boolean, };
+paused: boolean, 
+/**
+ * Changes it asked for that wait on the user's confirmation in its chat.
+ * While there are any, the sidebar reads it as needing the user.
+ */
+pendingConfirms: number, };
 
 export type SessionCreate = { workspaceId: string, kind: string, name: string, provider: string, model: string, 
 /**

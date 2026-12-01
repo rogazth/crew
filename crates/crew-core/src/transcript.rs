@@ -220,7 +220,7 @@ impl TranscriptHub {
     pub fn append_system_letter(&self, session_id: &str, text: &str, letter_id: &str) {
         self.apply(
             session_id,
-            HarnessEvent::SystemMessage { text: text.to_string(), letter_id: Some(letter_id.to_string()), kind: None },
+            HarnessEvent::SystemMessage { text: text.to_string(), letter_id: Some(letter_id.to_string()), kind: None, confirm: None },
         );
     }
 
@@ -252,6 +252,8 @@ impl TranscriptHub {
                 | HarnessEvent::SessionError { .. }
                 | HarnessEvent::SessionEnded { .. }
                 | HarnessEvent::SystemMessage { .. }
+                // A card the user settled: what they decided is not to be lost to a restart.
+                | HarnessEvent::ConfirmResolved { .. }
         );
         let (seq, emit_event) = {
             let mut map = self.lock();
@@ -293,7 +295,7 @@ impl TranscriptHub {
     /// A line of the session's own, with what it is for (`NoteKind`): every
     /// reader decides from it whether to say it.
     pub fn append_system(&self, session_id: &str, text: &str, kind: crew_protocol::NoteKind) {
-        self.apply(session_id, HarnessEvent::SystemMessage { text: text.to_string(), letter_id: None, kind: Some(kind) });
+        self.apply(session_id, HarnessEvent::SystemMessage { text: text.to_string(), letter_id: None, kind: Some(kind), confirm: None });
     }
 
     pub fn set_working(&self, session_id: &str, working: bool) {

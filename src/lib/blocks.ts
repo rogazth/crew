@@ -3,7 +3,9 @@ import type {
   ApprovalDecision,
   AttachedFile,
   Block,
+  BlockConfirm,
   BlockRole,
+  ConfirmState,
   HarnessEvent,
   Question,
   SubagentState,
@@ -17,7 +19,9 @@ export type {
   ApprovalDecision,
   AttachedFile,
   Block,
+  BlockConfirm,
   BlockRole,
+  ConfirmState,
   HarnessEvent,
   Question,
   SubagentState,
@@ -291,13 +295,21 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
     }
     case "system.message":
       return [
-        ...blocks,
+        // A card lands while the agent may be mid-sentence: its text is whole by now.
+        ...(event.confirm ? settleStreaming(blocks) : blocks),
         {
           ...newBlock("system", event.text),
           ...(event.letterId ? { letterId: event.letterId } : {}),
           ...(event.kind ? { kind: event.kind } : {}),
+          ...(event.confirm ? { confirm: event.confirm } : {}),
         },
       ];
+    case "confirm.resolved": {
+      const at = lastIndex(blocks, (block) => block.confirm?.id === event.confirmId);
+      if (at < 0) return blocks;
+      const block = blocks[at]!;
+      return replaceAt(blocks, at, { ...block, text: event.text, confirm: { ...block.confirm!, state: event.state } });
+    }
     default:
       return blocks;
   }

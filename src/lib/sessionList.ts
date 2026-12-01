@@ -25,6 +25,7 @@ export function applyUpdated(held: Session, row: Session): Session {
     ...(row.parentName !== undefined ? { parentName: row.parentName } : {}),
     ...(row.launchedByName !== undefined ? { launchedByName: row.launchedByName } : {}),
     ...(row.paused !== undefined ? { paused: row.paused } : {}),
+    ...(row.pendingConfirms !== undefined ? { pendingConfirms: row.pendingConfirms } : {}),
   };
 }
 

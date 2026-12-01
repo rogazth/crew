@@ -72,6 +72,9 @@ pub struct Session {
     /// its mailbox but no longer wake it, until the user writes.
     #[serde(default)]
     pub paused: bool,
+    /// How many changes it asked for wait on the user's confirmation.
+    #[serde(default)]
+    pub pending_confirms: i64,
 }
 
 /// How many turns in a row letters may start in a session before it waits for
@@ -188,8 +191,10 @@ pub const SESSION_COLUMNS: &str = "s.id, s.workspace_id, s.kind, COALESCE(b.name
                                                        'at', e.at)
                                       FROM session_events e WHERE e.session_id = s.id AND e.cursor = s.cursor),
                                    COALESCE((SELECT CAST(value AS INTEGER) FROM app_state
-                                              WHERE key = 'auto_turns:' || s.id), 0)";
-pub const SESSION_COLUMN_COUNT: usize = 25;
+                                              WHERE key = 'auto_turns:' || s.id), 0),
+                                   (SELECT COUNT(*) FROM confirmations c
+                                     WHERE c.session_id = s.id AND c.state = 'pending')";
+pub const SESSION_COLUMN_COUNT: usize = 26;
 
 /// What [`SESSION_COLUMNS`] reads from.
 pub const SESSIONS: &str = "sessions s LEFT JOIN bots b ON b.id = s.bot_id";
@@ -226,6 +231,7 @@ pub fn row_to_session(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Sessio
         last_event: LastEvent::read(row.get(at + 23)?, row.get(at + 16)?),
         auto_turns: row.get(at + 24)?,
         paused: row.get::<_, i64>(at + 24)? >= PAUSE_AFTER,
+        pending_confirms: row.get(at + 25)?,
     })
 }
 
@@ -490,6 +496,7 @@ fn insert(
         launched_by_name: None,
         auto_turns: 0,
         paused: false,
+        pending_confirms: 0,
         parent_name: None,
         user_seen: 0,
         last_event: None,

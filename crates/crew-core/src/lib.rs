@@ -19,6 +19,7 @@ pub mod claude_title;
 pub mod command_output;
 pub mod command_sources;
 pub mod commands;
+pub mod confirmations;
 pub mod connectors;
 pub mod cookie_import;
 pub mod cron;

@@ -14,6 +14,7 @@ import { isSignedInNote } from "../../lib/auth";
 import { agentDetail } from "../../lib/subagent";
 import { waitedReport } from "../../lib/orchestration";
 import { SettledCard } from "./SettledCard";
+import { ConfirmCard } from "./ConfirmCard";
 import { StartBlock, LaterLine, Letter, RefusedLetter } from "./Orchestration";
 import { eventsOf, hiddenEv, isLetterEv, settledBy, type Ev } from "../../lib/orchestrationEvents";
 import { useChatSession, useLetterScope, useOrchCtx } from "./context";
@@ -270,7 +271,7 @@ const RowView = memo(function RowView({ row, className, live, focusId, onApprove
     case "decision":
       return (
         <div className={className}>
-          <SettledCard block={row.block} marked={focusId} />
+          {row.block.confirm ? <ConfirmCard block={row.block} marked={focusId} /> : <SettledCard block={row.block} marked={focusId} />}
         </div>
       );
     case "queued":

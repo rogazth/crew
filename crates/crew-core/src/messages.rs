@@ -49,6 +49,8 @@ struct Extra {
     letter_kind: Option<crew_protocol::LetterKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kind: Option<crew_protocol::NoteKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    confirm: Option<crew_protocol::BlockConfirm>,
 }
 
 const DEFAULT_LIMIT: u32 = 50;
@@ -151,6 +153,8 @@ struct ExtraRef<'a> {
     letter_kind: Option<crew_protocol::LetterKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<crew_protocol::NoteKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confirm: Option<&'a crew_protocol::BlockConfirm>,
 }
 
 fn extra_of(block: &Block) -> ExtraRef<'_> {
@@ -166,6 +170,7 @@ fn extra_of(block: &Block) -> ExtraRef<'_> {
         letter_id: block.letter_id.as_ref(),
         letter_kind: block.letter_kind,
         kind: block.kind,
+        confirm: block.confirm.as_ref(),
     }
 }
 
@@ -213,6 +218,7 @@ fn row_to_block(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Block> {
         letter_id: extra.letter_id,
         letter_kind: extra.letter_kind,
         kind: extra.kind,
+        confirm: extra.confirm,
     })
 }
 

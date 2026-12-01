@@ -206,3 +206,34 @@ describe("turn end", () => {
     expect(blocks.at(-1)?.usage).toBeUndefined();
   });
 });
+
+describe("confirmation cards", () => {
+  const confirm = { id: "c1", kind: "description" as const, action: "set", body: "New.", before: "Old.", state: "pending" as const };
+
+  it("draws a pending card as a system line, and a window that knows nothing of the field keeps the text", () => {
+    const blocks = run([
+      { type: "message.delta", text: "Let me change it" },
+      { type: "system.message", text: "Waiting for the user to confirm: change its description", kind: "note", confirm },
+    ]);
+    expect(blocks.map((b) => [b.role, b.streaming ?? false, b.confirm?.state])).toEqual([
+      ["assistant", false, undefined],
+      ["system", false, "pending"],
+    ]);
+    // The same event without the field is the note its text is.
+    expect(run([{ type: "system.message", text: "Waiting", kind: "note" }])[0]!.confirm).toBeUndefined();
+  });
+
+  it("settles the card with the state and the line a model reads, and only that card", () => {
+    const blocks = run([
+      { type: "system.message", text: "Waiting", kind: "note", confirm },
+      { type: "system.message", text: "Waiting", kind: "note", confirm: { ...confirm, id: "c2" } },
+      { type: "confirm.resolved", confirmId: "c1", state: "applied", text: "Description changed" },
+    ]);
+    expect(blocks.map((b) => [b.confirm?.id, b.confirm?.state, b.text])).toEqual([
+      ["c1", "applied", "Description changed"],
+      ["c2", "pending", "Waiting"],
+    ]);
+    // One that is not there changes nothing.
+    expect(run([{ type: "confirm.resolved", confirmId: "nope", state: "declined", text: "x" }], blocks)).toBe(blocks);
+  });
+});

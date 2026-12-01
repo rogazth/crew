@@ -861,7 +861,23 @@ transcript(scribe.id, [
   tool("Edit", "Edit README.md", { kind: "edit", path: "README.md", added: 12, removed: 2 }),
   tool("Message", "Message Planner", { kind: "message", to: "Planner", text: "README updated with the design profile." }),
   { role: "assistant", text: "Done. `npm run app:design` is documented under **Development**, with the reseed flag.", ...usage(38, 9_100, 410, 0.05) },
+  // Changes it asked for without full access: one the user answered, one still waiting (its row is in the table, so the buttons work).
+  {
+    role: "system",
+    kind: "note",
+    text: "Description changed: \"Keeps the docs in step with the code, README first.\"",
+    confirm: { id: "seed-confirm-done", kind: "description", action: "set", body: "Keeps the docs in step with the code, README first.", before: "Keeps the docs in step with the code.", state: "applied" },
+  },
+  {
+    role: "system",
+    kind: "note",
+    text: "Waiting for the user to confirm: change its description to \"Keeps the docs and the changelog in step with the code.\"",
+    confirm: { id: "seed-confirm-wait", kind: "description", action: "set", body: "Keeps the docs and the changelog in step with the code.", before: "Keeps the docs in step with the code.", state: "pending" },
+  },
 ]);
+sql.push(
+  `INSERT INTO confirmations (id, session_id, kind, action, body, before, state, created_at) VALUES ('seed-confirm-wait', ${q(scribe.id)}, 'description', 'set', ${q("Keeps the docs and the changelog in step with the code.")}, ${q("Keeps the docs in step with the code.")}, 'pending', ${now});`,
+);
 
 transcript(tabsBot.id, [
   { role: "user", text: "Explore how tabs could say more: working, waiting, unread, failed.", ago: 6 * MIN },

@@ -438,6 +438,17 @@ pub struct Id {
     pub id: String,
 }
 
+/// The user's answer to a confirmation card: `apply` makes the change, otherwise it is discarded.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct ConfirmAnswer {
+    /// The session the card is in: how a window reaches the machine that holds it.
+    pub session_id: String,
+    pub confirm_id: String,
+    pub apply: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export, export_to = "../../../src/lib/protocol.ts")]
 pub struct OptionalId {
@@ -941,6 +952,11 @@ pub struct Session {
     /// letters, and the user's next message resumes it.
     #[serde(default)]
     pub paused: bool,
+    /// Changes it asked for that wait on the user's confirmation in its chat.
+    /// While there are any, the sidebar reads it as needing the user.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub pending_confirms: i64,
 }
 
 /// A session's last event, as a chip reads it. With the status: `working`
