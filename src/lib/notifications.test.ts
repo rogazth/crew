@@ -27,6 +27,8 @@ vi.mock("./toasts", () => ({
 
 const {
   COOLDOWN_MS,
+  SOUND_GAP_MS,
+  reserveSound,
   dispatchNotification,
   markSeen,
   reserveCooldown,
@@ -76,7 +78,29 @@ describe("reserveCooldown", () => {
   });
 });
 
+describe("reserveSound", () => {
+  it("lets one kind of news chime once per gap, each kind on its own", () => {
+    expect(reserveSound("done", 0)).toBe(true);
+    expect(reserveSound("done", SOUND_GAP_MS - 1)).toBe(false);
+    expect(reserveSound("approval", 1)).toBe(true);
+    expect(reserveSound("done", SOUND_GAP_MS)).toBe(true);
+  });
+});
+
 describe("dispatchNotification", () => {
+  it("plays the chime once when many sessions finish together", async () => {
+    for (let i = 0; i < 5; i += 1)
+      await dispatchNotification({ ...done, key: `k${i}`, session: { id: `s${i}`, workspaceId: "w1", notifications: true } });
+    expect(notify).toHaveBeenCalledTimes(5);
+    expect(playSound).toHaveBeenCalledTimes(1);
+  });
+
+  it("still chimes for a question or an approval in the middle of finished ones", async () => {
+    await dispatchNotification(done);
+    await dispatchNotification({ ...done, source: "approval", key: "ask", session: { id: "s9", workspaceId: "w1", notifications: true } });
+    expect(playSound).toHaveBeenCalledTimes(2);
+  });
+
   it("shows a silent banner that leads back to its session, and plays the kind's sound", async () => {
     expect(await dispatchNotification(done)).toEqual({ delivered: true });
     expect(notify).toHaveBeenCalledWith({
