@@ -977,7 +977,7 @@ fn rules(store: &Store, transcripts: &TranscriptHub, caller: &Session, args: &Va
         .ok_or_else(|| "id is required: the rule's id, e.g. \"r3\".".to_string())
     };
     let change = match text(args.get("action")).as_deref() {
-        Some("add") => Change::Add { body: content },
+        Some("add") => Change::Add { body: content, origin: rules::Origin::User },
         Some("edit") => Change::Edit { id: id()?, body: content },
         Some("remove") => Change::Remove(id()?),
         Some(other) => return Err(format!("Unknown action \"{other}\". One of: add, edit, remove")),
@@ -991,7 +991,7 @@ fn rules(store: &Store, transcripts: &TranscriptHub, caller: &Session, args: &Va
             transcripts.append_system(&caller.id, &format!("Rule added: \"{}\"", rule.body), NoteKind::Note);
             format!("added {}", label(rule.id))
         }
-        Some(Done::Repeated(rule)) => format!("already {}", label(rule.id)),
+        Some(Done::Repeated(rule) | Done::Owned(rule)) => format!("already {}", label(rule.id)),
         Some(Done::Edited(rule)) => {
             crate::prompt_state::absorb_rule(store, &caller.id, rule.id, Some(crate::prompts::rule_digest(rule)));
             transcripts.append_system(&caller.id, &format!("Rule edited: \"{}\"", rule.body), NoteKind::Note);
@@ -1440,24 +1440,24 @@ mod tests {
 
         let out = run(json!({ "action": "add", "content": "Never push to master" }));
         let first = crate::rules::list(&store, crate::rules::Owner::Bot(&home.id)).unwrap()[0].clone();
-        assert_eq!((is_error(&out), body(&out)), (false, format!("added r{}", first.id)));
+        assert_eq!((is_error(&out), body(&out)), (false, format!("added m{}", first.id)));
         let again = run(json!({ "action": "add", "content": "Never push to master" }));
-        assert_eq!(body(&again), format!("already r{}", first.id));
+        assert_eq!(body(&again), format!("already m{}", first.id));
         let empty = run(json!({ "action": "add" }));
         assert!(is_error(&empty) && body(&empty).starts_with("content is required"), "{}", body(&empty));
 
         let edited = run(json!({ "action": "edit", "id": format!("r{}", first.id), "content": "Never push to main" }));
-        assert_eq!(body(&edited), format!("edited r{}", first.id));
+        assert_eq!(body(&edited), format!("edited m{}", first.id));
         let unknown = run(json!({ "action": "remove", "id": first.id + 7 }));
         assert!(is_error(&unknown), "{}", body(&unknown));
         assert!(
-            body(&unknown).starts_with(&format!("No rule r{}. Your rules are r{}.", first.id + 7, first.id)),
+            body(&unknown).starts_with(&format!("No entry m{}. Your entries are m{}.", first.id + 7, first.id)),
             "{}",
             body(&unknown)
         );
         assert_eq!(crate::rules::list(&store, crate::rules::Owner::Bot(&home.id)).unwrap()[0].body, "Never push to main");
         let removed = run(json!({ "action": "remove", "id": first.id }));
-        assert_eq!(body(&removed), format!("removed r{}", first.id));
+        assert_eq!(body(&removed), format!("removed m{}", first.id));
         assert!(crate::rules::list(&store, crate::rules::Owner::Bot(&home.id)).unwrap().is_empty());
 
         let said: Vec<String> = transcripts.read(&home.id, |blocks| {

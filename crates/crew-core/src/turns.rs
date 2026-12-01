@@ -6070,7 +6070,7 @@ mod mailbox_tests {
 
         crate::workspace::set_description(store, &ws, "The client's shop.").unwrap();
         let owner = crate::rules::Owner::Workspace(&ws);
-        crate::rules::apply(store, owner, vec![crate::rules::Change::Add { body: "Never deploy on Fridays".into() }])
+        crate::rules::apply(store, owner, vec![crate::rules::Change::Add { body: "Never deploy on Fridays".into(), origin: crate::rules::Origin::User }])
             .unwrap()
             .unwrap();
         let section =

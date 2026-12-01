@@ -705,7 +705,7 @@ fn save_rules(
         .filter_map(|label| known(label))
         .map(Change::Remove)
         .chain(edit.into_iter().filter_map(|edit| Some(Change::Edit { id: known(&edit.id)?, body: edit.body })))
-        .chain(add.into_iter().filter(|body| !body.trim().is_empty()).map(|body| Change::Add { body }))
+        .chain(add.into_iter().filter(|body| !body.trim().is_empty()).map(|body| Change::Add { body, origin: rules::Origin::User }))
         .collect();
     rules::apply(store, owner, changes)?.map_err(|refused| refused.say())?;
     Ok(())

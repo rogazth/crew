@@ -819,7 +819,7 @@ mod tests {
     }
 
     fn rule(id: i64, body: &str) -> crate::rules::Rule {
-        crate::rules::Rule { id, body: body.into(), created_at: 1_792_000_000_000, updated_at: 1_792_000_000_000 }
+        crate::rules::Rule { id, body: body.into(), origin: crate::rules::Origin::User, created_at: 1_792_000_000_000, updated_at: 1_792_000_000_000 }
     }
 
     /// The rules are in every turn, with their ids; the description is offered for who the bot is, not as a notebook.
