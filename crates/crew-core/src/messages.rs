@@ -1281,6 +1281,20 @@ mod drop_column_review {
         assert_eq!(hits.len(), 2, "{roles:?}");
     }
 
+    /// A bot's `NO_REPLY` is stored hidden: a search for it finds nothing, and one for the
+    /// words around it does not land on it.
+    #[test]
+    fn search_does_not_offer_a_quiet_reply() {
+        let store = store();
+        let id = session(&store, "quiet");
+        let mut quiet = new_block(BlockRole::Assistant, "NO_REPLY".to_string());
+        quiet.hidden = Some(true);
+        let blocks = vec![new_block(BlockRole::User, "any news from the deploy?".to_string()), quiet];
+        store.with(|conn| sync(conn, &id, &blocks, &mut Vec::new())).expect("rows");
+        let hits = search(&store, SearchQuery { query: "NO_REPLY".into(), ..Default::default() }).expect("search");
+        assert!(hits.is_empty(), "{hits:?}");
+    }
+
     /// The same one-sided test in the other direction: rows that outnumber the
     /// column are never trimmed, so blocks the transcript no longer had come
     /// back from the dead once the hub hydrates from the rows.

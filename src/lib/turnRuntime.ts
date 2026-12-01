@@ -286,6 +286,8 @@ function lastReply(id: string, bot: boolean): string {
   const blocks = transcript.latestBlocks(id);
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     const block = blocks[i];
+    // A quiet reply (`NO_REPLY`) is hidden: it is no reply, and a banner never reads it.
+    if (block?.hidden) continue;
     // A bot's reply may open with a separator or hold several bubbles: the banner reads the text, not the `---`.
     if (block?.role === "assistant" && block.text.trim()) return (bot ? joinBubbles(block.text) : block.text).trim().split("\n")[0] ?? "Done";
   }

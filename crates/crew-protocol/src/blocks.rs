@@ -828,6 +828,12 @@ pub enum HarnessEvent {
     #[serde(rename = "reasoning.delta")]
     #[ts(rename = "reasoning.delta")]
     ReasoningDelta { text: String },
+    /// The bot's reply to the turn now ending is exactly the quiet marker
+    /// (`NO_REPLY`): it stays in the transcript, hidden, and is no reply to
+    /// anyone. Only the daemon emits it, when it closes a bot's turn.
+    #[serde(rename = "reply.quiet")]
+    #[ts(rename = "reply.quiet")]
+    ReplyQuiet {},
     #[serde(rename = "turn.completed")]
     #[ts(rename = "turn.completed")]
     TurnCompleted {

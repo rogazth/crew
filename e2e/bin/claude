@@ -164,6 +164,8 @@ serve();
  * - `bubbles` (the last word of a message) is a turn whose reply is three bubbles cut by `---` lines, as a bot
  *   is asked to write: `First idea.`, `Second idea, with a list:` (two items)
  *   and `Third: is it fine?`.
+ * - `quiet` (the last word of a message) is a turn that answers exactly `NO_REPLY`, as a bot with nothing to say
+ *   does: Crew hides the reply, ends the turn `idle` and rings nothing.
  * - `replyfile` (the last word of a message) answers with the text of
  *   $HOME/fake-claude-reply.txt. `slowshots` is `shots` with six seconds
  *   between the note and the second screenshot and five more before the reply,
@@ -574,6 +576,7 @@ function serve() {
     // A bot's turn wraps the message in a header: it ends with the word.
     // `replyfile` (the last word): the reply is $HOME/fake-claude-reply.txt, for a test that needs its own text.
     if (/(^|\s)replyfile$/.test(text.trim())) reply = fs.readFileSync(path.join(process.env.HOME, "fake-claude-reply.txt"), "utf8");
+    if (/(^|\s)quiet$/.test(text.trim())) reply = "NO_REPLY";
     if (/(^|\s)bubbles$/.test(text.trim())) reply = "First idea.\n---\nSecond idea, with a list:\n\n- one\n- two\n---\nThird: is it fine?";
     const id = `msg_${randomUUID().slice(0, 8)}`;
     emit({ type: "stream_event", session_id: sessionId, event: { type: "message_start", message: { id, role: "assistant" } } });

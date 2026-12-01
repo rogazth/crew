@@ -3021,7 +3021,23 @@ impl TurnHost {
         // (`done` is a finished turn they have not read yet).
         match outcome {
             TurnOutcome::Completed => {
-                self.transcripts.set_status(&session_id, "done", None);
+                // A bot with nothing to tell the user said exactly `NO_REPLY`: the reply is hidden and
+                // the turn ends `idle`, so it leaves no unread mark and no banner. Only a bot has the
+                // marker; the same words from a subagent or the user's session are their result.
+                let quiet = driven(row) == Some(Driven::Bot)
+                    && self.transcripts.read(&session_id, |blocks| {
+                        let start = blocks.iter().rposition(|block| block.role == crew_protocol::BlockRole::User).map_or(0, |at| at + 1);
+                        blocks[start..]
+                            .iter()
+                            .rev()
+                            .find(|block| block.role == crew_protocol::BlockRole::Assistant)
+                            .is_some_and(|reply| crate::blocks::is_no_reply(&reply.text))
+                    });
+                if quiet {
+                    tracing::info!(session_id = %session_id, "turn.quiet");
+                    self.transcripts.apply(&session_id, HarnessEvent::ReplyQuiet {});
+                }
+                self.transcripts.set_status(&session_id, if quiet { "idle" } else { "done" }, None);
                 self.transcripts.flush(&session_id);
             }
             TurnOutcome::Failed(message) => {
@@ -6528,6 +6544,110 @@ mod mailbox_tests {
         let interrupts: Vec<&str> = log.lines().filter(|line| line.contains("/interrupt")).collect();
         assert_eq!(interrupts.len(), 1, "only the child was interrupted: {interrupts:?}");
         assert!(interrupts[0].contains(&row.id));
+    }
+
+    /// What a session's status went through, in order.
+    #[derive(Default)]
+    struct Statuses(Mutex<Vec<String>>);
+
+    impl crate::transcript::TranscriptEvents for Statuses {
+        fn apply(&self, _session_id: &str, _seq: u64, _event: &HarnessEvent) {}
+
+        fn status(&self, _session_id: &str, status: &str, _provider_session_id: Option<&str>, _updated_at: i64) {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).push(status.to_string());
+        }
+    }
+
+    fn watch_status(world: &World) -> Arc<Statuses> {
+        let seen = Arc::new(Statuses::default());
+        world.host.transcripts().set_events(seen.clone());
+        seen
+    }
+
+    fn assistant_texts(world: &World, session_id: &str) -> Vec<(String, Option<bool>)> {
+        blocks(world, session_id)
+            .into_iter()
+            .filter(|block| block.role == crew_protocol::BlockRole::Assistant)
+            .map(|block| (block.text, block.hidden))
+            .collect()
+    }
+
+    /// A bot with nothing to tell the user answers `NO_REPLY`: the reply is hidden, the turn
+    /// ends `idle`, and `done` (what marks a row unread and raises the banner) is never said.
+    #[test]
+    fn a_bot_that_answers_no_reply_ends_idle_with_nothing_to_read() {
+        let world = world();
+        let seen = watch_status(&world);
+        let ws = workspace(&world);
+        let probe = bot(&world, &ws, "Probe");
+        turn(&world, &probe, "QUIET");
+        let replies = assistant_texts(&world, &probe.id);
+        assert_eq!(replies, [("NO_REPLY".to_string(), Some(true))]);
+        assert_eq!(session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap().status, "idle");
+        let said = seen.0.lock().unwrap().clone();
+        assert!(!said.iter().any(|status| status == "done"), "{said:?}");
+        // The next real answer ends `done` as ever.
+        turn(&world, &probe, "hola");
+        assert_eq!(session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap().status, "done");
+        assert_eq!(assistant_texts(&world, &probe.id)[1].1, None);
+    }
+
+    /// A subagent has no marker: what it answers is its result, and its parent gets it.
+    #[test]
+    fn a_subagents_no_reply_is_an_ordinary_result() {
+        let world = world();
+        let ws = workspace(&world);
+        let parent = bot(&world, &ws, "Lead");
+        let store = world.host.test_store();
+        let child = crate::session::create_child(
+            store,
+            ws,
+            "C".into(),
+            "opencode".into(),
+            "m".into(),
+            "full".into(),
+            None,
+            Some(parent.id.clone()),
+        )
+        .expect("child");
+        turn(&world, &child, "QUIET");
+        assert_eq!(assistant_texts(&world, &child.id), [("NO_REPLY".to_string(), None)]);
+        // Its parent is told it as the report of the turn: not hidden, not dropped.
+        let event = crate::session_events::latest(store, &child.id).unwrap().expect("the turn's event");
+        assert_eq!((event.kind.as_str(), event.report.as_str()), ("turn", "NO_REPLY"));
+    }
+
+    /// The marker is a bot's: the same word from a session of the user's is what it said.
+    #[test]
+    fn a_user_sessions_no_reply_is_shown() {
+        let world = world();
+        let ws = workspace(&world);
+        let mine = crate::session::create(
+            world.host.test_store(),
+            ws,
+            "terminal".into(),
+            "Mine".into(),
+            "opencode".into(),
+            "m".into(),
+            "".into(),
+            "full".into(),
+        )
+        .expect("terminal");
+        turn(&world, &mine, "QUIET");
+        assert_eq!(assistant_texts(&world, &mine.id), [("NO_REPLY".to_string(), None)]);
+        assert_eq!(session::get(world.host.test_store(), mine.id.clone()).unwrap().unwrap().status, "done");
+    }
+
+    /// A turn that fails is an error whatever it said before.
+    #[test]
+    fn a_failed_turn_is_not_quiet() {
+        let world = world();
+        let ws = workspace(&world);
+        let probe = bot(&world, &ws, "Probe");
+        turn(&world, &probe, "QUIET FAIL");
+        let row = session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap();
+        assert_eq!(row.status, "error");
+        assert!(assistant_texts(&world, &probe.id).iter().all(|(_, hidden)| hidden.is_none()));
     }
 
     // ---- What the user changes after a session began reaches it as a note ----

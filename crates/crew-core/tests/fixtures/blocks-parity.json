@@ -277,6 +277,52 @@
     {
       "type": "session.ended",
       "code": 0
+    },
+    {
+      "type": "user.message",
+      "text": "any news?",
+      "hidden": true
+    },
+    {
+      "type": "tool.started",
+      "callId": "q1",
+      "name": "Bash",
+      "title": "git status"
+    },
+    {
+      "type": "tool.updated",
+      "callId": "q1",
+      "status": "completed"
+    },
+    {
+      "type": "message.delta",
+      "text": "**NO_REPLY**"
+    },
+    {
+      "type": "turn.completed",
+      "usage": {
+        "costUsd": 0.02
+      }
+    },
+    {
+      "type": "reply.quiet"
+    },
+    {
+      "type": "user.message",
+      "text": "and now?"
+    },
+    {
+      "type": "message.delta",
+      "text": "Nothing new. NO_REPLY"
+    },
+    {
+      "type": "turn.completed",
+      "usage": {
+        "costUsd": 0.01
+      }
+    },
+    {
+      "type": "reply.quiet"
     }
   ]
 }

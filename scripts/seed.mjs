@@ -848,6 +848,14 @@ transcript(showcase.id, [
     ],
   }),
   { role: "assistant", text: SHOWCASE_REPLY, ...usage(252, 48_200, 3_900, 0.61) },
+  // A routine that found no news: the bot answered NO_REPLY, so its reply is hidden and the chat shows
+  // only the step it took, with the turn's cost under it. Search finds nothing for NO_REPLY.
+  { role: "user", text: "Check the deploy and report only if something changed.", hidden: true },
+  { ...tool("Bash", "git status", { kind: "command", command: "git status --short", exitCode: 0, output: "" }), ...usage(6, 2_100, 40, 0.01) },
+  { role: "assistant", text: "NO_REPLY", hidden: true },
+  // A bot's reply in short bubbles, one idea each, cut by `---` lines.
+  { role: "user", text: "And the short version?" },
+  { role: "assistant", text: "Every tool has its own row.\n---\nThe finished turns fold, and the last one stays open.\n---\nWant me to open the tour?", ...usage(4, 3_000, 60, 0.02) },
 ]);
 
 transcript(scribe.id, [

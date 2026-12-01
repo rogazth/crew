@@ -325,6 +325,11 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             next
         }
         HarnessEvent::SessionEnded { .. } => settle_turn(blocks, ToolStatus::Interrupted),
+        HarnessEvent::ReplyQuiet {} => {
+            let mut next = blocks;
+            hide_quiet_reply(&mut next);
+            next
+        }
         HarnessEvent::SessionNote { message, kind } => {
             let mut next = settle_streaming(blocks);
             let mut block = new_block(BlockRole::System, message);
@@ -522,6 +527,49 @@ fn hide_duplicate_reply(blocks: &mut [Block], message: &str) -> Option<crew_prot
     usage
 }
 
+/// What a bot answers when it has nothing to tell the user.
+pub const NO_REPLY: &str = "NO_REPLY";
+
+/// Whether `text` is the quiet marker and nothing else: after the spaces, the
+/// `*`, `_`, backticks and quotes a model wraps it in, and a closing full stop,
+/// exactly `NO_REPLY`, in any case. The marker next to other words is a reply.
+/// Mirrors `isNoReply` in `src/lib/noReply.ts`; both are tested on one table.
+pub fn is_no_reply(text: &str) -> bool {
+    const WRAP: &[char] = &['*', '_', '`', '"', '\'', '\u{201c}', '\u{201d}', '\u{2018}', '\u{2019}'];
+    let mut rest = text.trim();
+    loop {
+        let next = rest.trim_start_matches(WRAP).trim_end_matches(WRAP).trim_end_matches('.').trim();
+        if next.len() == rest.len() {
+            break;
+        }
+        rest = next;
+    }
+    rest.eq_ignore_ascii_case(NO_REPLY)
+}
+
+/// The reply of the turn now ending, when it is only the quiet marker: hidden,
+/// so no row, no search hit and no line of anyone's reading shows it. Its cost
+/// moves onto the step before when that step is this turn's and carries none;
+/// otherwise it stays on the hidden block, and the turn's cost is not lost.
+fn hide_quiet_reply(blocks: &mut [Block]) {
+    let start = blocks.iter().rposition(|block| block.role == BlockRole::User).map_or(0, |index| index + 1);
+    let Some(at) = (start..blocks.len()).rev().find(|index| blocks[*index].role == BlockRole::Assistant) else {
+        return;
+    };
+    if !is_no_reply(&blocks[at].text) {
+        return;
+    }
+    blocks[at].hidden = Some(true);
+    if at > start && blocks[at].usage.is_some() {
+        let before = &blocks[at - 1];
+        if before.hidden != Some(true) && before.usage.is_none() {
+            // The turn closed with the marker: its footer carries the closing time with it.
+            blocks[at - 1].usage = blocks[at].usage.take();
+            blocks[at - 1].at = blocks[at].at;
+        }
+    }
+}
+
 fn append_streaming(blocks: Vec<Block>, role: BlockRole, text: String) -> Vec<Block> {
     if let Some(last) = blocks.last() {
         if last.role == role && last.streaming == Some(true) {
@@ -587,6 +635,96 @@ mod tests {
         assert_eq!(join_bubbles("One\n-----  \nTwo"), "One\n\nTwo");
         // A fence closes only with its own character, at least as long.
         assert_eq!(join_bubbles("~~~\n---\n```\n---\n~~~\n---\nafter"), "~~~\n---\n```\n---\n~~~\n\nafter");
+    }
+
+    /// The table `isNoReply` is tested with, in `noReply.test.ts`.
+    #[test]
+    fn no_reply_is_told_in_every_way_a_model_writes_it() {
+        for yes in [
+            "NO_REPLY",
+            " NO_REPLY\n",
+            "**NO_REPLY**",
+            "`NO_REPLY`",
+            "NO_REPLY.",
+            "no_reply",
+            "\"NO_REPLY\"",
+            "**NO_REPLY.**",
+            "_NO_REPLY_",
+            "\u{201c}NO_REPLY\u{201d}",
+        ] {
+            assert!(is_no_reply(yes), "{yes:?}");
+        }
+        for no in [
+            "NO_REPLY, nothing changed",
+            "Nothing new. NO_REPLY",
+            "Done.\n---\nNO_REPLY",
+            "NO REPLY",
+            "NO_REPLY NO_REPLY",
+            "",
+            "   ",
+            "NO",
+            "NO_REPL",
+            "**",
+        ] {
+            assert!(!is_no_reply(no), "{no:?}");
+        }
+    }
+
+    fn turn(first: Vec<HarnessEvent>, reply: &str) -> Vec<HarnessEvent> {
+        let mut events = first;
+        events.extend([
+            HarnessEvent::MessageDelta { text: reply.into() },
+            HarnessEvent::TurnCompleted { usage: Some(TurnUsage { cost_usd: Some(0.03), ..TurnUsage::default() }) },
+            HarnessEvent::ReplyQuiet {},
+        ]);
+        events
+    }
+
+    fn a_tool() -> Vec<HarnessEvent> {
+        vec![
+            HarnessEvent::ToolStarted { call_id: "c1".into(), name: "bash".into(), title: "git status".into(), detail: None },
+            HarnessEvent::ToolUpdated { call_id: "c1".into(), title: None, status: Some(ToolStatus::Completed), detail: None },
+        ]
+    }
+
+    #[test]
+    fn a_quiet_reply_is_hidden_and_its_cost_moves_to_the_step_before() {
+        let blocks = run(turn(a_tool(), "NO_REPLY"), vec![new_block(BlockRole::User, "check the deploy")]);
+        let (tool, reply) = (&blocks[1], &blocks[2]);
+        assert_eq!((tool.role.clone(), reply.role.clone()), (BlockRole::Tool, BlockRole::Assistant));
+        assert_eq!(reply.hidden, Some(true));
+        assert_eq!(reply.usage, None);
+        assert_eq!(tool.usage.as_ref().and_then(|u| u.cost_usd), Some(0.03));
+        assert_eq!(tool.at, reply.at, "the footer's time moves with its cost");
+    }
+
+    /// A routine that only said it: nothing before it in the turn to hold the cost.
+    #[test]
+    fn a_turn_that_is_only_no_reply_keeps_its_cost_on_the_hidden_block() {
+        let mut routine = new_block(BlockRole::User, "any news?");
+        routine.hidden = Some(true);
+        let blocks = run(turn(Vec::new(), "**NO_REPLY**"), vec![new_block(BlockRole::Assistant, "earlier"), routine]);
+        let reply = blocks.last().unwrap();
+        assert_eq!(reply.hidden, Some(true));
+        assert_eq!(reply.usage.as_ref().and_then(|u| u.cost_usd), Some(0.03));
+        // The earlier turn's reply is not the step before: it is not this turn's, and stays as it was.
+        assert_eq!(blocks[0].usage, None);
+        assert_eq!(blocks[0].hidden, None);
+    }
+
+    #[test]
+    fn reply_quiet_leaves_a_real_reply_alone() {
+        for said in ["Nothing new. NO_REPLY", "Done.", ""] {
+            let blocks = run(turn(a_tool(), said), vec![new_block(BlockRole::User, "check the deploy")]);
+            let reply = blocks.iter().find(|block| block.role == BlockRole::Assistant);
+            assert!(reply.is_none_or(|reply| reply.hidden.is_none()), "{said:?}: {blocks:?}");
+            assert_eq!(blocks[1].usage, None, "{said:?}");
+        }
+        // Without a reply to this turn, an earlier turn's marker is not touched.
+        let mut old = new_block(BlockRole::Assistant, "NO_REPLY");
+        old.hidden = None;
+        let blocks = run(vec![HarnessEvent::ReplyQuiet {}], vec![old, new_block(BlockRole::User, "hi")]);
+        assert_eq!(blocks[0].hidden, None);
     }
 
     /// What a system line is for: an error unless the writer said otherwise.
@@ -950,6 +1088,7 @@ mod tests {
             HarnessEvent::ApprovalResolved { request_id: 7, decision: ApprovalResolution::Allow },
             HarnessEvent::QuestionRequested { request_id: 8, questions: Vec::new() },
             HarnessEvent::QuestionResolved { request_id: 8, answers: None },
+            HarnessEvent::ReplyQuiet {},
             HarnessEvent::TurnCompleted { usage: None },
             HarnessEvent::SessionError { message: "boom".into(), kind: None },
             HarnessEvent::SessionEnded { code: Some(1) },
