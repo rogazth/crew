@@ -9,7 +9,7 @@
 //! ends with a final message, its report, which wakes a bot parent or a session parent;
 //! a session may also read it, or wait for it with `wait: true`.
 //! An independent session is one `start_session` starts: a top-level chat
-//! session that is the user's, reports to nobody and records who launched it.
+//! session that is the user's, returns its result to nobody and records who launched it.
 //!
 //! `send_message` writes to any bot or session in the workspace but the
 //! caller itself, as long as the target's autonomy is not above the caller's
@@ -74,7 +74,7 @@ const TOP_WINDOW: usize = 3;
 enum Start {
     /// A subagent: the caller's child, which reports to it.
     Delegate,
-    /// A separate session of the user's, which reports to nobody.
+    /// A separate session of the user's, which returns its result to nobody.
     Launch,
 }
 
@@ -112,7 +112,7 @@ const ASK_USER_GONE: &str = "decision is allow or deny. There is no ask_user: wh
 
 /// What a subagent waits on that is the user's to decide.
 const WAITS_ON_USER: &str =
-    "It waits on the user, who decides it in Crew; nothing you send decides it. Its report wakes you when its turn ends.";
+    "It waits on the user, who decides it in Crew; nothing you send decides it. Its result wakes you when its turn ends.";
 
 /// What a caller may ask a session to run with, least first. `ask` and
 /// `edits`, which Crew no longer has, are auto.
@@ -664,7 +664,7 @@ impl SessionTools {
         self.saw(caller, target, target.cursor);
         let letter = mailbox::record_delivered(&self.store, &target.id, &caller.sender(), &said)?;
         let note = match caller {
-            c if Self::woken_by_reports(c) => "It carries on with your answer. Its report wakes you when its turn ends.",
+            c if Self::woken_by_reports(c) => "It carries on with your answer. Its result wakes you when its turn ends.",
             Caller::Terminal(_) => {
                 "It carries on with your answer. Nothing wakes you when it reports: check it with read_session."
             }
@@ -728,7 +728,7 @@ impl SessionTools {
             text.push_str(" Your text follows as a message, read when its current turn ends.");
         }
         if Self::woken_by_reports(caller) {
-            text.push_str(" Its report wakes you when its turn ends.");
+            text.push_str(" Its result wakes you when its turn ends.");
         }
         out["note"] = json!(text);
         Ok(out)
@@ -814,7 +814,7 @@ impl SessionTools {
             text.push_str(" Your text follows as a message, read when its current turn ends.");
         }
         if Self::woken_by_reports(caller) {
-            text.push_str(" Its report wakes you when its turn ends.");
+            text.push_str(" Its result wakes you when its turn ends.");
         }
         out["note"] = json!(text);
         Ok(out)
@@ -826,8 +826,8 @@ impl SessionTools {
     fn start(&self, caller: &Caller, args: &Value, how: Start) -> Result<Value, String> {
         caller.workspace_id()?;
         if args.get("owner").is_some_and(|owner| !owner.is_null()) {
-            return Err("owner is gone. delegate hands a job to a subagent that reports to you; start_session starts a \
-                 separate session the user can see and talk to, and reports to nobody."
+            return Err("owner is gone. delegate hands a job to a subagent that returns its result to you; start_session starts a \
+                 separate session the user can see and talk to, and returns its result to nobody."
                 .into());
         }
         if how == Start::Launch {
@@ -835,7 +835,7 @@ impl SessionTools {
         }
         let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(false);
         if how == Start::Launch && (wait || args.get("timeout_s").is_some_and(|raw| !raw.is_null())) {
-            return Err("start_session does not wait: a separate session reports to nobody, so there is nothing to wait \
+            return Err("start_session does not wait: a separate session returns its result to nobody, so there is nothing to wait \
                  for. To get a job's answer back, use delegate with wait."
                 .into());
         }
@@ -860,7 +860,7 @@ impl SessionTools {
                 "status": "starting",
                 "note": format!(
                     "{name} is a separate session, the user's: it opens in its own tab in Crew and works on the prompt \
-                     now. It reports to nobody, so its work does not come back to you{}",
+                     now. It returns its result to nobody, so its work does not come back to you{}",
                     if hears {
                         format!(
                             "; it can reach you with send_message to {} if the prompt says to. read_session and \
@@ -878,13 +878,13 @@ impl SessionTools {
             json!({
                 "status": "starting",
                 "note": match caller {
-                    Caller::Child(_) => "It is working on the prompt now. Its report wakes you when its turn ends: end your turn \
-                                         rather than wait. Your own report goes to whoever started you when you end a turn \
+                    Caller::Child(_) => "It is working on the prompt now. Its result wakes you when its turn ends: end your turn \
+                                         rather than wait. Your own result goes to whoever started you when you end a turn \
                                          with nothing you started still running: that message is your result, so make it \
                                          complete. read_session shows what it did.",
-                    c if Self::woken_by_reports(c) => "It is working on the prompt now. Its report wakes you when its turn ends: end your \
+                    c if Self::woken_by_reports(c) => "It is working on the prompt now. Its result wakes you when its turn ends: end your \
                                        turn rather than wait. read_session shows what it did; send_message continues the same job.",
-                    Caller::Terminal(_) => "It is working on the prompt now. Nothing wakes you when it reports, so check it \
+                    Caller::Terminal(_) => "It is working on the prompt now. Nothing wakes you when it returns its result, so check it \
                                             with read_session (or pass wait: true next time); send_message continues the same job.",
                     _ => "It is working on the prompt now; its chat is in Crew. read_session shows what it did.",
                 }
@@ -1145,7 +1145,7 @@ impl SessionTools {
                 "failed": results.len() - started,
                 "sessions": results,
                 "note": "Each is a separate session of the user's, in its own tab in Crew, working on its prompt now. \
-                         They report to nobody, so their work does not come back to you."
+                         They return their result to nobody, so their work does not come back to you."
             }))
         })?;
         let mut out = made;
@@ -1240,20 +1240,20 @@ impl SessionTools {
                         }));
                     }
                     let status = match (event["event"].as_str(), event["outcome"].as_str()) {
-                        (Some("turn"), Some("completed")) => "reported",
+                        (Some("turn"), Some("completed")) => "returned",
                         (Some("turn"), _) => "stopped",
                         (Some("error"), _) => "failed",
                         (Some("exited"), _) => "exited",
-                        _ => "reported",
+                        _ => "returned",
                     };
                     let mut result = json!({
                         "status": status,
-                        "report": event["report"],
+                        "result": event["result"],
                         "cursor": event["cursor"],
                         "note": format!("send_message to {} continues the same job; read_session shows what it did.", row.id),
                     });
                     for key in ["outcome"] {
-                        if !event[key].is_null() && !(key == "outcome" && status == "reported") {
+                        if !event[key].is_null() && !(key == "outcome" && status == "returned") {
                             result[key] = event[key].clone();
                         }
                     }
@@ -1270,7 +1270,7 @@ impl SessionTools {
                 Some("nothing-running") => {
                     return Ok(json!({
                         "status": self.peer_status(caller, &now),
-                        "note": "It is not working, and has nothing new to report. read_session shows what it did."
+                        "note": "It is not working, and has no new result. read_session shows what it did."
                     }))
                 }
                 _ => return Ok(self.still_running(caller, &now, timeout)),
@@ -1284,7 +1284,7 @@ impl SessionTools {
             note.push_str(" It is waiting for the user to approve something in Crew.");
         }
         note.push_str(match caller {
-            c if Self::woken_by_reports(c) => " Its report will wake you: end your turn.",
+            c if Self::woken_by_reports(c) => " Its result will wake you: end your turn.",
             Caller::Terminal(_) => " Check it with read_session.",
             _ => " Check it with read_session, or in Crew.",
         });
@@ -1940,7 +1940,7 @@ fn describe_event(row: &Session, event: &Event, earlier: usize) -> Value {
         out["outcome"] = json!(event.outcome);
     }
     if event.kind != "needs-input" {
-        out["report"] = json!(event.report);
+        out["result"] = json!(event.report);
     }
     if let Some(request) = &event.request {
         out["request"] = request.clone();
@@ -2168,7 +2168,7 @@ fn start_schema(wait: bool) -> Value {
     });
     properties["request_id"] = request_id_property();
     if wait {
-        properties["wait"] = json!({ "type": "boolean", "description": "Block until its turn ends and return its report." });
+        properties["wait"] = json!({ "type": "boolean", "description": "Block until its turn ends and return its result." });
         properties["timeout_s"] = json!({ "type": "integer", "minimum": 1, "maximum": WAIT_MAX_S, "description": "With wait: seconds to wait, 600 by default, 3600 at most." });
     }
     properties["effort"] = crate::tools::effort_property();
@@ -2214,8 +2214,8 @@ pub fn catalog() -> Vec<Tool> {
             name: "delegate",
             description: concat!(
                 "Hand one job to a subagent: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, nested under you. It sees nothing of your conversation: put everything it needs in the prompt. Your CLI's own subagent tool (Agent, spawn_agent) is for a helper of the same provider and model; delegate is for another provider or model, set autonomy or effort, or a worktree of its own. ",
-                "Each time it ends a turn you started, its final message, its report, comes back to you; a bot or a session is woken by it as a turn of its own (reports that come close together are one turn), so end your turn rather than wait or poll. A turn the user starts in its tab reports only to the user. read_session reads what it did, send_message gives it more or answers its question, stop_session ends it. ",
-                "wait: true blocks until its turn ends and returns the report, or earlier with its questions if it asks one or waits on the user; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
+                "Each time it ends a turn you started, its final message, its result, comes back to you; a bot or a session is woken by it as a turn of its own (results that come close together are one turn), so end your turn rather than wait or poll. A turn the user starts in its tab returns its result only to the user. read_session reads what it did, send_message gives it more or answers its question, stop_session ends it. ",
+                "wait: true blocks until its turn ends and returns the result, or earlier with its questions if it asks one or waits on the user; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
                 "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. A subagent keeps its conversation, and every request it makes reads all of it again: send it what follows from its job (a fix, an answer) and delegate a new job to a new subagent. If it finished or was stopped, your next send_message resumes it. ",
                 "request_id makes a retry safe: the same id returns the subagent the first call made. Use start_session instead when the user wants a separate session they can see and talk to. To hand work to a bot, use send_message."
             ),
@@ -2226,7 +2226,7 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "start_session",
             description: concat!(
-                "Start a separate session: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, that shows in the sidebar like one the user opened. It is the user's: it works for the user, reports to nobody, is not capped and is not ended when idle. ",
+                "Start a separate session: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, that shows in the sidebar like one the user opened. It is the user's: it works for the user, returns its result to nobody, is not capped and is not ended when idle. ",
                 "Use it when the user wants a session they can see and talk to. Do not use it just because the user said \"subagent\": that is delegate. ",
                 "It sees nothing of your conversation: put everything it needs in the prompt. Its first prompt arrives in a message naming you, so it can answer with send_message to your id (unless your CLI takes no letters); to coordinate, say so in the prompt (\"product decisions: ask me with send_message to <your id>, not the user\"). read_session and stop_session are for subagents. ",
                 "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. request_id makes the call safe to retry: the same id from you returns the session the first call made. For several at once, start_sessions."
@@ -2238,7 +2238,7 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "start_sessions",
             description: concat!(
-                "Start several separate sessions in one call: sessions is a list of 1 to 20 entries, each what start_session takes (prompt, model and effort, which are required; provider, worktree, name, autonomy), each with its own prompt. Each is the user's, like one start_session makes: it shows in the sidebar, reports to nobody and is not capped. ",
+                "Start several separate sessions in one call: sessions is a list of 1 to 20 entries, each what start_session takes (prompt, model and effort, which are required; provider, worktree, name, autonomy), each with its own prompt. Each is the user's, like one start_session makes: it shows in the sidebar, returns its result to nobody and is not capped. ",
                 "Each entry succeeds or fails on its own, and the result lists both: sessions has one result per entry, in order, with ok, and on a failure the error. A worktree made for an entry that then failed is kept and named in its result. More than 20 entries is refused whole, before anything starts. ",
                 "request_id makes the whole call safe to retry. Use it for independent jobs that each need a session of their own; for one, use start_session."
             ),
@@ -2273,7 +2273,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "read_session",
-            description: "Read a conversation in this workspace as numbered lines (#12 is block 12): what was said, and each tool that ran as one line (include_tools adds their output). Without session: your own conversation; with an id, any session or bot here. What it reads: query searches it (words, not meaning) and answers hits, each with at, when, role and the words around the match (a short message whole), the best hit with its neighbours; around reads the blocks either side of a block number, to scroll from a hit or a line; since reads on from a cursor; days alone reads that many days back, oldest first; nothing reads the tail. Up to max_bytes (16 KB by default, 256 KB at most). cursor is where a read stopped: pass it back as since to read only what is new; more says there is more. Only the session a subagent reports to advances what it has seen, with since or the tail and no roles, so another session reading it never swallows a report. status says whether it is waiting on a question (answer it with send_message), on an approval you can decide (send_message with decision), or on the user.",
+            description: "Read a conversation in this workspace as numbered lines (#12 is block 12): what was said, and each tool that ran as one line (include_tools adds their output). Without session: your own conversation; with an id, any session or bot here. What it reads: query searches it (words, not meaning) and answers hits, each with at, when, role and the words around the match (a short message whole), the best hit with its neighbours; around reads the blocks either side of a block number, to scroll from a hit or a line; since reads on from a cursor; days alone reads that many days back, oldest first; nothing reads the tail. Up to max_bytes (16 KB by default, 256 KB at most). cursor is where a read stopped: pass it back as since to read only what is new; more says there is more. Only the session a subagent returns its result to advances what it has seen, with since or the tail and no roles, so another session reading it never swallows a result. status says whether it is waiting on a question (answer it with send_message), on an approval you can decide (send_message with decision), or on the user.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -2365,9 +2365,9 @@ impl ToolFamily for SessionTools {
             String::new()
         } else {
             "delegate hands a job to a subagent (another provider CLI, in this checkout or a worktree of \
-             its own): its report wakes a bot when its turn ends, or wait: true waits for it; read_session reads \
+             its own): its result wakes a bot when its turn ends, or wait: true waits for it; read_session reads \
              what it did, send_message continues the same job, stop_session ends it. start_session starts a separate session \
-             the user can see and talk to, which reports to nobody (start_sessions, up to 20 at once); do not use it \
+             the user can see and talk to, which returns its result to nobody (start_sessions, up to 20 at once); do not use it \
              just because the user said \"subagent\". send_message writes to any bot or session that does not have more autonomy than you do. \
              list_peers lists who you can write to."
                 .to_string()
@@ -2944,7 +2944,7 @@ while True:
         let event = &out["sessions"][0];
         assert_eq!(event["event"], "turn");
         assert_eq!(event["outcome"], "completed");
-        assert_eq!(event["report"], "report: find the bug");
+        assert_eq!(event["result"], "report: find the bug");
         let row = w.settle(&id);
         assert_eq!(row.status, "idle");
         // The cursor is a position in the transcript, and the event's block is the last one.
@@ -2964,7 +2964,7 @@ while True:
         let sent = w.call(&parent, "send_message", json!({ "to": id, "text": "what number?" })).expect("send");
         assert_eq!(sent["delivery"], "started", "{sent}");
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: what number?");
+        assert_eq!(out["sessions"][0]["result"], "report: what number?");
 
         let launches = w.launches();
         assert_eq!(launches.len(), 2);
@@ -3000,13 +3000,13 @@ while True:
 
         let out = w.wait(&parent, &id, json!({ "cursors": { id.clone(): cursor } }));
         assert_eq!(out["result"], "event", "{out}");
-        assert_eq!(out["sessions"][0]["report"], "report: two");
+        assert_eq!(out["sessions"][0]["result"], "report: two");
         // Without a cursor the wait starts from what the parent last saw: it just saw that.
         let again = w.wait(&parent, &id, json!({}));
         assert_eq!(again["result"], "nothing-running", "{again}");
         // An old cursor reads it again; the parent asked for that.
         let old = w.wait(&parent, &id, json!({ "since": cursor }));
-        assert_eq!(old["sessions"][0]["report"], "report: two");
+        assert_eq!(old["sessions"][0]["result"], "report: two");
     }
 
     #[test]
@@ -3019,7 +3019,7 @@ while True:
         let cursors = out["cursors"].clone();
         let done = w.wait(&parent, &id, json!({ "cursors": cursors }));
         assert_eq!(done["result"], "event", "{done}");
-        assert_eq!(done["sessions"][0]["report"], "report: SLEEP 2");
+        assert_eq!(done["sessions"][0]["result"], "report: SLEEP 2");
     }
 
     #[test]
@@ -3049,14 +3049,14 @@ while True:
         assert_eq!((sent["delivery"].clone(), sent["waiting"].clone()), (json!("queued"), json!(1)), "{sent}");
         assert!(!sent["note"].as_str().unwrap().contains("Not steered"), "asking it to wait is no failure: {sent}");
         let first = w.wait(&parent, &id, json!({}));
-        assert_eq!(first["sessions"][0]["report"], "report: SLEEP 2");
+        assert_eq!(first["sessions"][0]["result"], "report: SLEEP 2");
         let second = w.wait(&parent, &id, json!({}));
-        assert_eq!(second["sessions"][0]["report"], "report: then this", "{second}");
+        assert_eq!(second["sessions"][0]["result"], "report: then this", "{second}");
         // Nothing runs: a steer asked for by name goes in as a message, and says so.
         let steer = w.call(&parent, "send_message", json!({ "to": id, "text": "x", "steer": true })).expect("send");
         assert_eq!(steer["delivery"], "started", "{steer}");
         assert!(steer["note"].as_str().unwrap().contains("Not steered"), "{steer}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: x");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: x");
     }
 
     #[test]
@@ -3077,7 +3077,7 @@ while True:
         let steered = w.call(&parent, "send_message", json!({ "to": id, "text": "and this", "steer": true })).expect("steer");
         assert_eq!(steered["delivery"], "steered", "{steered}");
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: SLEEP 2 + and this", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: SLEEP 2 + and this", "{out}");
         // One turn took both, and the steer shows where it was read.
         let read = w.call(&parent, "read_session", json!({ "session": id })).expect("read");
         let text = read["text"].as_str().unwrap();
@@ -3090,7 +3090,7 @@ while True:
         let idle = w.call(&parent, "send_message", json!({ "to": id, "text": "next", "steer": true })).expect("send");
         assert_eq!(idle["delivery"], "started", "{idle}");
         assert!(idle["note"].as_str().unwrap().contains("no turn was running"), "{idle}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: next");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: next");
     }
 
     /// With no `steer`, a message to a running Claude turn goes into it; with
@@ -3107,9 +3107,9 @@ while True:
         assert_eq!((held["delivery"].clone(), held["waiting"].clone()), (json!("queued"), json!(1)), "{held}");
         assert!(!held["note"].as_str().unwrap().contains("Not steered"), "{held}");
         let first = w.wait(&parent, &id, json!({}));
-        assert_eq!(first["sessions"][0]["report"], "report: SLEEP 3 + and this", "{first}");
+        assert_eq!(first["sessions"][0]["result"], "report: SLEEP 3 + and this", "{first}");
         let second = w.wait(&parent, &id, json!({}));
-        assert_eq!(second["sessions"][0]["report"], "report: then that", "{second}");
+        assert_eq!(second["sessions"][0]["result"], "report: then that", "{second}");
         // Idle, a default send starts a turn and has nothing to say about steering.
         w.settle(&id);
         let idle = w.call(&parent, "send_message", json!({ "to": id, "text": "next" })).expect("send");
@@ -3128,8 +3128,8 @@ while True:
         let sent = w.call(&parent, "send_message", json!({ "to": id, "text": "and this" })).expect("send");
         assert_eq!(sent["delivery"], "queued", "{sent}");
         assert!(sent["note"].as_str().unwrap().contains("grok cannot take a message"), "{sent}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: SLEEP 2");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: and this");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: SLEEP 2");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: and this");
         w.settle(&id);
         let idle = w.call(&parent, "send_message", json!({ "to": id, "text": "next" })).expect("send");
         assert_eq!(idle["delivery"], "started", "{idle}");
@@ -3242,14 +3242,14 @@ while True:
         let parent = w.session("terminal", "shell", "full");
         let (id, log) = w.claude(&parent, "remember 4817");
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: remember 4817", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: remember 4817", "{out}");
         w.settle(&id);
         assert_eq!(w.turns.test_agents().running(), vec![id.clone()]);
         assert!(w.turns.idle_since(&id).is_some());
 
         let more = w.call(&parent, "send_message", json!({ "to": id, "text": "what number?" })).expect("send");
         assert_eq!(more["delivery"], "started", "{more}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: what number?");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: what number?");
         w.settle(&id);
         let launches = launched(&log);
         assert_eq!(launches.len(), 1, "{launches:?}");
@@ -3298,7 +3298,7 @@ while True:
 
         let more = w.call(&parent, "send_message", json!({ "to": id, "text": "what number?" })).expect("send");
         assert_eq!(more["delivery"], "started", "{more}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: what number?");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: what number?");
         let launches = launched(&log);
         assert_eq!(launches.len(), 2, "{launches:?}");
         assert_eq!(after_flag(&launches[1], "--resume"), Some(bound));
@@ -3381,7 +3381,7 @@ while True:
         assert_eq!(w.row(&id).status, "idle");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
         let launches = launched(&log);
         assert_eq!(launches.len(), 2);
         assert!(after_flag(&launches[1], "--resume").is_some(), "{}", launches[1]);
@@ -3587,7 +3587,7 @@ while True:
         w.turns.on_agent_lines("agent-stdout", &id, vec![late.to_string()]);
         assert_eq!(w.turns.transcripts().len(&id), before);
         w.call(&parent, "send_message", json!({ "to": id, "text": "SLEEP 1" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: SLEEP 1");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: SLEEP 1");
     }
 
     /// A stop interrupts the turn and keeps the process: the CLI closes the
@@ -3643,7 +3643,7 @@ while True:
 
         let more = w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
         assert_eq!(more["delivery"], "started", "{more}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
         assert_eq!(launched(&log).len(), 1, "a process was launched for the next turn");
     }
 
@@ -3663,7 +3663,7 @@ while True:
         let out = w.wait(&parent, &id, json!({}));
         assert_eq!(out["sessions"][0]["outcome"], "stopped", "{out}");
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: SLEEP 1", "the late result ended the next turn: {out}");
+        assert_eq!(out["sessions"][0]["result"], "report: SLEEP 1", "the late result ended the next turn: {out}");
         assert_eq!(launched(&log).len(), 1);
     }
 
@@ -3687,7 +3687,7 @@ while True:
         if out["sessions"][0]["outcome"] == "stopped" {
             out = w.wait(&parent, &id, json!({}));
         }
-        assert_eq!(out["sessions"][0]["report"], "report: again", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: again", "{out}");
         let launches = launched(&log);
         assert_eq!(launches.len(), 2, "{launches:?}");
         assert_eq!(after_flag(&launches[1], "--resume"), Some(bound));
@@ -3707,7 +3707,7 @@ while True:
         w.call(&parent, "send_message", json!({ "to": id, "text": "SLEEP 3" })).expect("send");
         // Past the stopped turn's grace, which is over while this one still runs.
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: SLEEP 3", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: SLEEP 3", "{out}");
     }
 
     /// A failed turn does not keep its process either.
@@ -3721,7 +3721,7 @@ while True:
         assert!(w.turns.test_agents().running().is_empty());
         assert!(w.turns.idle_since(&id).is_none());
         w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
         assert_eq!(launched(&log).len(), 2);
     }
 
@@ -4628,7 +4628,7 @@ time.sleep(600)
         let parent = w.session("terminal", "shell", "full");
         let (id, log) = w.claude(&parent, "BACKGROUND 60");
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "started it in the background", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "started it in the background", "{out}");
         w.settle(&id);
         assert_eq!(w.turns.test_agents().running(), vec![id.clone()], "the process went with the work");
         let list = w.turns.background_list(&id);
@@ -4641,7 +4641,7 @@ time.sleep(600)
         );
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
         assert_eq!(launched(&log).len(), 1, "a process was launched for the next turn");
         assert_eq!(w.turns.background_list(&id).commands[0].state, BackgroundState::Running);
         w.turns.release(&id);
@@ -4661,12 +4661,12 @@ time.sleep(600)
             .expect("options");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         let row = w.settle(&id);
         session::set_options(w.turns.store(), id.clone(), row.model, "xhigh".into(), row.service_tier, "auto".into())
             .expect("options");
         w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: three");
 
         assert_eq!(launched(&log).len(), 1, "{:?}", launched(&log));
         assert_eq!(
@@ -4680,7 +4680,7 @@ time.sleep(600)
         // Nothing changed: nothing is said.
         w.settle(&id);
         w.call(&parent, "send_message", json!({ "to": id, "text": "four" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: four");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: four");
         assert_eq!(w.claude_control().len(), 3);
         assert_eq!(launched(&log).len(), 1);
     }
@@ -4700,7 +4700,7 @@ time.sleep(600)
             .expect("options");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         w.settle(&id);
         let launches = launched(&log);
         assert_eq!(launches.len(), 2, "{launches:?}");
@@ -4709,7 +4709,7 @@ time.sleep(600)
         assert!(w.claude_control().is_empty(), "{:?}", w.claude_control());
         // The new process is the one kept now.
         w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: three");
         assert_eq!(launched(&log).len(), 2);
     }
 
@@ -4730,7 +4730,7 @@ time.sleep(600)
             .expect("options");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         w.settle(&id);
         assert_eq!(w.claude_control(), ["set_model opus"]);
         assert_eq!(launched(&log).len(), 1, "the slow answer launched another process: {:?}", launched(&log));
@@ -4757,7 +4757,7 @@ time.sleep(600)
         )
         .expect("config");
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         w.settle(&id);
         assert_eq!(w.reloads(), ["reload_plugins"]);
         assert_eq!(launched(&log).len(), 1, "a reload is not a launch: {:?}", launched(&log));
@@ -4776,7 +4776,7 @@ time.sleep(600)
         )
         .expect("config");
         w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: three");
         w.settle(&id);
         assert_eq!(w.reloads(), ["reload_plugins"]);
 
@@ -4837,11 +4837,11 @@ time.sleep(600)
         std::fs::write(w.dir.join("home/.claude.json"), r#"{"mcpServers": {"a": {"command": "x"}}}"#).expect("config");
         std::fs::write(w.dir.join("refuse-reload_plugins"), "").expect("refuse");
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         w.settle(&id);
         assert_eq!(launched(&log).len(), 1, "{:?}", launched(&log));
         w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: three");
         w.settle(&id);
         assert_eq!(w.reloads(), ["reload_plugins", "reload_plugins"]);
         assert_eq!(launched(&log).len(), 1);
@@ -4893,7 +4893,7 @@ time.sleep(600)
             .expect("options");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         w.settle(&id);
         assert_eq!(w.claude_control(), ["set_model opus", "set_model opus"]);
         let launches = launched(&log);
@@ -4901,7 +4901,7 @@ time.sleep(600)
         assert_eq!(after_flag(&launches[1], "--model"), Some("opus".to_string()));
         assert_eq!(after_flag(&launches[1], "--resume"), Some(bound));
         w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: three");
         assert_eq!(launched(&log).len(), 2);
     }
 
@@ -4921,7 +4921,7 @@ time.sleep(600)
             .expect("options");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         w.settle(&id);
         assert_eq!(w.claude_control(), ["set_model opus", "set_model opus"]);
         assert_eq!(launched(&log).len(), 1, "{:?}", launched(&log));
@@ -5001,7 +5001,7 @@ time.sleep(600)
         std::fs::write(home.join("config.toml"), "[mcp_servers.probe]\ncommand = \"python3\"\nargs = [\"probe.py\"]\n")
             .expect("config");
         w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: three");
         w.settle(&id);
         assert_eq!(sent(&log, "config/mcpServer/reload").len(), 1);
         assert_eq!(launched(&log).len(), 1, "a reload is not a launch");
@@ -5033,7 +5033,7 @@ time.sleep(600)
         let parent = w.session("terminal", "shell", "full");
         let (id, log) = w.codex(&parent, "remember 4817", None);
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: remember 4817", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: remember 4817", "{out}");
         w.settle(&id);
         let bound = w.row(&id).provider_session_id.expect("bound");
 
@@ -5065,7 +5065,7 @@ time.sleep(600)
 
         let more = w.call(&parent, "send_message", json!({ "to": id, "text": "what number?" })).expect("send");
         assert_eq!(more["delivery"], "started", "{more}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: what number?");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: what number?");
         assert!(sent(&log, "thread/resume").is_empty(), "the live thread was opened again");
         assert_eq!(sent(&log, "thread/start").len(), 1);
         let turns = sent(&log, "turn/start");
@@ -5150,7 +5150,7 @@ time.sleep(600)
 
         let more = w.call(&parent, "send_message", json!({ "to": id, "text": "what number?" })).expect("send");
         assert_eq!(more["delivery"], "started", "{more}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: what number?");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: what number?");
         assert_eq!(launched(&log).len(), 2);
         let resumed = sent(&log, "thread/resume");
         assert_eq!(resumed.len(), 1, "{resumed:?}");
@@ -5201,7 +5201,7 @@ time.sleep(600)
             .expect("options");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         assert_eq!(launched(&log).len(), 1);
         assert!(sent(&log, "thread/resume").is_empty());
         let turns = sent(&log, "turn/start");
@@ -5245,7 +5245,7 @@ time.sleep(600)
         assert_eq!(w.row(&id).status, "idle");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
         assert_eq!(launched(&log).len(), 2);
         assert_eq!(sent(&log, "thread/resume").len(), 1);
     }
@@ -5333,7 +5333,7 @@ time.sleep(600)
 
         let more = w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
         assert_eq!(more["delivery"], "started", "{more}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
         assert_eq!(launched(&log).len(), 1);
         assert!(sent(&log, "thread/resume").is_empty());
         w.turns.release(&id);
@@ -5353,7 +5353,7 @@ time.sleep(600)
         w.call(&parent, "send_message", json!({ "to": id, "text": "SLEEP 3" })).expect("send");
         // Past the stopped turn's grace, which is over while this one still runs.
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: SLEEP 3", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: SLEEP 3", "{out}");
     }
 
     /// What Codex says late of the turn before names that turn, and is not the
@@ -5368,7 +5368,7 @@ time.sleep(600)
         w.call(&parent, "send_message", json!({ "to": id, "text": "STALE" })).expect("send");
         let out = w.wait(&parent, &id, json!({}));
         let event = &out["sessions"][0];
-        assert_eq!((event["event"].clone(), event["report"].clone()), (json!("turn"), json!("report: STALE")), "{out}");
+        assert_eq!((event["event"].clone(), event["result"].clone()), (json!("turn"), json!("report: STALE")), "{out}");
     }
 
     /// A failed turn does not keep its process either.
@@ -5381,7 +5381,7 @@ time.sleep(600)
         w.settle(&id);
         assert!(w.turns.test_agents().running().is_empty());
         w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
         assert_eq!(launched(&log).len(), 2);
     }
 
@@ -5421,7 +5421,7 @@ time.sleep(600)
         assert_eq!(w.turns.transcripts().len(&id), before);
         // The next message still starts a turn on the same process.
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
     }
 
     #[test]
@@ -5433,7 +5433,7 @@ time.sleep(600)
         let steered = w.call(&parent, "send_message", json!({ "to": id, "text": "and this", "steer": true })).expect("steer");
         assert_eq!(steered["delivery"], "steered", "{steered}");
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: SLEEP 2 + and this", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: SLEEP 2 + and this", "{out}");
         let steer = &sent(&log, "turn/steer")[0];
         assert!(steer["expectedTurnId"].as_str().is_some_and(|turn| !turn.is_empty()), "{steer}");
         // One turn took both, and the steer shows where it was read.
@@ -5448,7 +5448,7 @@ time.sleep(600)
         let idle = w.call(&parent, "send_message", json!({ "to": id, "text": "next", "steer": true })).expect("send");
         assert_eq!(idle["delivery"], "started", "{idle}");
         assert!(idle["note"].as_str().unwrap().contains("no turn was running"), "{idle}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: next");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: next");
     }
 
     /// An ask child's command waits on the card; the answer goes back on the
@@ -5466,7 +5466,7 @@ time.sleep(600)
         assert_eq!(w.row(&id).status, "needs-input");
         w.turns.respond(&id, request["request_id"].as_u64().unwrap(), ApprovalDecision::Always).expect("respond");
         let done = w.wait(&parent, &id, json!({}));
-        assert_eq!(done["sessions"][0]["report"], "report: ASK + decision: acceptForSession", "{done}");
+        assert_eq!(done["sessions"][0]["result"], "report: ASK + decision: acceptForSession", "{done}");
         // The request is raised and settled in the trace by ids and kind, never what it asked for.
         let raised = crate::trace::capture::expect("request.raised", "session_id", &id);
         assert_eq!(raised.get("kind"), Some("approval"));
@@ -5494,7 +5494,7 @@ time.sleep(600)
         let answered = w.call(&parent, "send_message", json!({ "to": id, "text": "Blue" })).expect("answer");
         assert_eq!(answered["delivery"], "answered", "{answered}");
         let done = w.wait(&parent, &id, json!({}));
-        assert_eq!(done["sessions"][0]["report"], r#"report: QUESTION + answers: {"color": {"answers": ["Blue"]}}"#, "{done}");
+        assert_eq!(done["sessions"][0]["result"], r#"report: QUESTION + answers: {"color": {"answers": ["Blue"]}}"#, "{done}");
         let settled = crate::trace::capture::expect("question.answered", "session_id", &id);
         assert_eq!(settled.get("dismissed"), Some("false"));
         let raised = crate::trace::capture::expect("request.raised", "session_id", &id);
@@ -5585,9 +5585,9 @@ time.sleep(600)
         let steer = w.call(&parent, "send_message", json!({ "to": id, "text": "and this", "steer": true })).expect("steer");
         assert_eq!(steer["delivery"], "queued", "{steer}");
         assert!(steer["note"].as_str().unwrap().contains("grok cannot take a message"), "{steer}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: SLEEP 2");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: SLEEP 2");
         let next = w.wait(&parent, &id, json!({}));
-        assert_eq!(next["sessions"][0]["report"], "report: and this", "{next}");
+        assert_eq!(next["sessions"][0]["result"], "report: and this", "{next}");
         assert_eq!(sent(&log, "session/prompt").len(), 2);
         assert_eq!(launches_of(&log).len(), 1, "both prompts ran on the one process");
     }
@@ -5652,13 +5652,13 @@ time.sleep(600)
         std::fs::create_dir_all(&config).expect("folder");
         std::fs::write(config.join("config.toml"), "model = \"grok-4.5\"\n").expect("config");
         w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: two");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: two");
         w.settle(&id);
         assert_eq!(launches_of(&log).len(), 1, "no server in it: the process is kept");
 
         std::fs::write(config.join("config.toml"), "[mcp_servers.probe]\ncommand = \"python3\"\n").expect("config");
         w.call(&parent, "send_message", json!({ "to": id, "text": "three" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: three");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: three");
         w.settle(&id);
         assert_eq!(launches_of(&log).len(), 2, "the session is opened again to read it");
         assert_eq!(sent(&log, "session/load").len(), 1, "on the same conversation");
@@ -5680,7 +5680,7 @@ time.sleep(600)
         let started = w.call(&parent, "delegate", json!({ "provider": "claude", "prompt": "BACKGROUND 0.5" })).expect("start");
         let id = started["id"].as_str().unwrap().to_string();
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: BACKGROUND 0.5 + the background command finished", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: BACKGROUND 0.5 + the background command finished", "{out}");
         let read = w.call(&parent, "read_session", json!({ "session": id })).expect("read");
         assert_eq!(w.blocks(&id).iter().filter(|block| block.text == "Turn ended").count(), 1, "{read}");
     }
@@ -5764,7 +5764,7 @@ time.sleep(600)
         assert!(!list.waiting, "the turn is not held on it: it is running");
         w.turns.background_stop(&id, "ag1").expect("stop");
         let out = wait_ended(&w, &parent, &id);
-        assert_eq!(out["sessions"][0]["report"], "report: AGENTFG 30", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: AGENTFG 30", "{out}");
         let row = &w.turns.background_list(&id).commands[0];
         assert_eq!((row.state, row.stop_note.as_deref()), (BackgroundState::Stopped, None));
         let control = std::fs::read_to_string(w.dir.join("claude-control.log")).unwrap();
@@ -5802,7 +5802,7 @@ time.sleep(600)
         // A task stopped wakes nobody: the turn held on it ends on the result
         // it had, as the stop is answered.
         let out = wait_ended(&w, &parent, &id);
-        assert_eq!(out["sessions"][0]["report"], "started it in the background", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "started it in the background", "{out}");
         // Nothing is left running, so the CLI is kept for the next turn: the
         // row stays, ended, and its output is the last read.
         w.settle(&id);
@@ -5834,7 +5834,7 @@ time.sleep(600)
         let id = started["id"].as_str().unwrap().to_string();
         let log = w.dir.join("claude-launch.log");
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: BACKGROUND 0.5 + the background command finished", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: BACKGROUND 0.5 + the background command finished", "{out}");
         w.settle(&id);
         let one = until_background(&w, &id, |list| {
             !list.waiting && list.commands.iter().all(|row| row.state != BackgroundState::Running)
@@ -5843,7 +5843,7 @@ time.sleep(600)
         assert!(w.turns.idle_since(&id).is_some(), "the process was not kept");
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
         let two = w.turns.background_list(&id);
         assert!(two.live);
         assert_eq!(two.commands, one.commands, "turn two changed what turn one left");
@@ -5921,7 +5921,7 @@ time.sleep(600)
         assert_eq!(w.turns.test_agents().running(), vec![id.clone()]);
 
         w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
         assert_eq!(launched(&log).len(), 1);
         w.turns.release(&id);
     }
@@ -6028,7 +6028,7 @@ time.sleep(600)
         assert_eq!(w.turns.background_output(&id, "exec-bg").expect("output").output, "tick\n");
         w.turns.background_stop(&id, "exec-bg").expect("stop");
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: BGTERM 30 + terminal terminated", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: BGTERM 30 + terminal terminated", "{out}");
         let after = until_background(&w, &id, |list| list.commands[0].state == BackgroundState::Stopped);
         assert_eq!((after.commands[0].state, after.commands[0].exit_code), (BackgroundState::Stopped, Some(143)));
         // The child's process is kept for its next turn, and the tray with it;
@@ -6062,7 +6062,7 @@ time.sleep(600)
 
         let more = w.call(&parent, "send_message", json!({ "to": id, "text": "what number?" })).expect("send");
         assert_eq!(more["delivery"], "started", "{more}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: what number?");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: what number?");
         let launches = launched(&log);
         assert_eq!(launches.len(), 2, "{launches:?}");
         assert_eq!(after_flag(&launches[1], "--resume"), Some(bound));
@@ -6084,7 +6084,7 @@ time.sleep(600)
 
         let more = w.call(&parent, "send_message", json!({ "to": id, "text": "what number?" })).expect("send");
         assert_eq!(more["delivery"], "started", "{more}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: what number?");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: what number?");
         assert_eq!(launched(&log).len(), 2);
         let resumed = sent(&log, "thread/resume");
         assert_eq!(resumed.len(), 1, "{resumed:?}");
@@ -6175,7 +6175,7 @@ time.sleep(600)
         // The conversation is still there: the next message tries again in it.
         let sent = w.call(&parent, "send_message", json!({ "to": id, "text": "again" })).expect("send");
         assert_eq!(sent["delivery"], "started");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: again");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: again");
     }
 
     #[test]
@@ -6193,7 +6193,7 @@ time.sleep(600)
         assert!(text.contains("SLEEP 30") && text.contains("Stopped by shell"), "{text}");
         let resumed = w.call(&parent, "send_message", json!({ "to": id, "text": "more" })).expect("send");
         assert_eq!(resumed["delivery"], "resumed", "{resumed}");
-        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["report"], "report: more");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: more");
         assert_eq!(w.settle(&id).status, "idle");
     }
 
@@ -6571,7 +6571,7 @@ time.sleep(600)
         let decided = w.call(&mid_caller, "send_message", json!({ "to": leaf, "decision": "allow" })).expect("allow");
         assert_eq!(decided["delivery"], "answered", "{decided}");
         let done = w.wait(&mid_caller, &leaf, json!({}));
-        assert_eq!(done["sessions"][0]["report"], "report: ASK + decision: accept", "{done}");
+        assert_eq!(done["sessions"][0]["result"], "report: ASK + decision: accept", "{done}");
         w.settle(&mid);
 
         // Not full: it goes to the user, and the subagent cannot allow it.
@@ -6669,7 +6669,7 @@ time.sleep(600)
             "A subagent is",
             "independent one",
             "A message is",
-            "A report is",
+            "A result is",
             "A subagent works for the session that started it",
         ] {
             assert!(GLOSSARY.contains(word), "{word}: {GLOSSARY}");
@@ -6781,7 +6781,7 @@ time.sleep(600)
         let out = w.call(&parent, "send_message", json!({ "to": id, "text": "and this" })).expect("send");
         assert_eq!(out["delivery"], "resumed", "{out}");
         let out = w.wait(&parent, &id, json!({}));
-        assert_eq!(out["sessions"][0]["report"], "report: and this", "{out}");
+        assert_eq!(out["sessions"][0]["result"], "report: and this", "{out}");
         w.settle(&id);
         assert_eq!(w.row(&id).status, "idle");
         // Nothing to interrupt in one that exited, but a message still reaches it.
@@ -6977,7 +6977,7 @@ time.sleep(600)
         w.turns.resume_interrupted();
         let out = w.wait(&parent, &id, json!({}));
         assert_eq!(out["result"], "event", "{out}");
-        assert!(out["sessions"][0]["report"].as_str().unwrap().contains("Crew restarted"), "{out}");
+        assert!(out["sessions"][0]["result"].as_str().unwrap().contains("Crew restarted"), "{out}");
         let launches = w.launches();
         let last = launches.last().unwrap();
         assert_eq!(last["resumed"], json!(true), "the turn started over instead of carrying on: {last}");
@@ -7176,7 +7176,7 @@ time.sleep(600)
         let answered = w.call(&stranger, "send_message", json!({ "to": id, "text": "Blue" })).expect("a stranger answers");
         assert_eq!(answered["delivery"], "answered", "{answered}");
         let done = w.wait(&shell, &id, json!({ "since": asked_at }));
-        assert_eq!(done["sessions"][0]["report"], r#"report: QUESTION + answers: {"color": {"answers": ["Blue"]}}"#, "{done}");
+        assert_eq!(done["sessions"][0]["result"], r#"report: QUESTION + answers: {"color": {"answers": ["Blue"]}}"#, "{done}");
     }
 
     /// A bot that waits gets the report back from the call, and only there:
@@ -7190,7 +7190,7 @@ time.sleep(600)
         let out = w
             .call(&bot, "delegate", json!({ "provider": "opencode", "prompt": "find it", "wait": true, "timeout_s": 20 }))
             .expect("start");
-        assert_eq!((out["status"].clone(), out["report"].clone()), (json!("reported"), json!("report: find it")), "{out}");
+        assert_eq!((out["status"].clone(), out["result"].clone()), (json!("returned"), json!("report: find it")), "{out}");
         let id = out["id"].as_str().unwrap().to_string();
         w.settle(&me);
         std::thread::sleep(Duration::from_millis(300));
@@ -7227,7 +7227,7 @@ time.sleep(600)
                 json!({ "provider": "opencode", "prompt": format!("go\n{long}"), "wait": true, "timeout_s": 20 }),
             )
             .expect("start");
-        assert_eq!(out["report"], json!(expected), "the wait cut the report");
+        assert_eq!(out["result"], json!(expected), "the wait cut the report");
         assert!(out.get("report_truncated").is_none(), "{out}");
 
         let woken = w.session("bot", "Planner 2", "full");
@@ -7251,7 +7251,7 @@ time.sleep(600)
         assert!(woke.contains(&expected), "the wake cut the report");
     }
 
-    /// A wait that runs out leaves the child working; its report wakes the
+    /// A wait that runs out leaves the child working; its result wakes the
     /// bot when it comes.
     #[test]
     fn a_wait_that_runs_out_leaves_the_child_running_and_the_report_wakes_the_bot() {
@@ -7263,13 +7263,13 @@ time.sleep(600)
             .call(&bot, "delegate", json!({ "provider": "opencode", "prompt": "SLEEP 2", "wait": true, "timeout_s": 1 }))
             .expect("start");
         assert_eq!(out["status"], "running", "{out}");
-        assert!(out["note"].as_str().unwrap().contains("Its report will wake you"), "{out}");
+        assert!(out["note"].as_str().unwrap().contains("Its result will wake you"), "{out}");
         let id = out["id"].as_str().unwrap().to_string();
         w.heard(&me, &id);
         w.settle(&me);
         let woke = prompts(&w).into_iter().find(|p| p.contains("<result from=")).expect("never woken");
         assert!(woke.contains("report: SLEEP 2"), "{woke}");
-        // A separate session reports to nobody, so there is nothing to wait for.
+        // A separate session returns its result to nobody, so there is nothing to wait for.
         let shell = w.session("terminal", "shell", "full");
         let refused = w.call(&shell, "start_session", json!({ "provider": "opencode", "prompt": "x", "wait": true }));
         assert!(refused.is_err_and(|e| e.contains("nothing to wait for")));
@@ -7311,7 +7311,7 @@ time.sleep(600)
         );
         assert!(late.is_err_and(|e| e.contains("already answered")));
         let done = w.wait(&shell, &id, json!({}));
-        assert_eq!(done["sessions"][0]["report"], r#"report: QUESTION + answers: {"color": {"answers": ["Blue"]}}"#, "{done}");
+        assert_eq!(done["sessions"][0]["result"], r#"report: QUESTION + answers: {"color": {"answers": ["Blue"]}}"#, "{done}");
     }
 
     /// A child's question wakes its bot parent, with the question and its
@@ -7402,7 +7402,7 @@ time.sleep(600)
         let again = w.call(&bot, "send_message", json!({ "to": id, "decision": "deny" }));
         assert!(again.is_err_and(|e| e.contains("not waiting on an approval")));
         let done = w.wait(&bot, &id, json!({}));
-        assert_eq!(done["sessions"][0]["report"], "report: ASK + decision: accept", "{done}");
+        assert_eq!(done["sessions"][0]["result"], "report: ASK + decision: accept", "{done}");
         let (blocks, _) = w.turns.transcripts().since(&id, 0);
         assert!(blocks.iter().any(|block| block.text.contains("Lead allowed: ")), "no note of who decided");
         w.settle(&me);
@@ -7544,7 +7544,7 @@ time.sleep(600)
         let id = out["id"].as_str().unwrap().to_string();
         assert_eq!(w.call(&bot, "send_message", json!({ "to": id, "decision": "deny" })).expect("deny")["delivery"], "answered");
         let done = w.wait(&bot, &id, json!({}));
-        assert_eq!(done["sessions"][0]["report"], "report: ASK + decision: decline", "{done}");
+        assert_eq!(done["sessions"][0]["result"], "report: ASK + decision: decline", "{done}");
         w.settle(bot.session_id().unwrap());
     }
 
@@ -7563,7 +7563,7 @@ time.sleep(600)
             .call(&bot, "start_session", json!({ "provider": "claude", "prompt": "Carry on with the plan: step 2.", "worktree": "new", "name": "Auth refactor" }))
             .expect("start");
         assert_eq!((out["kind"].clone(), out["status"].clone()), (json!("session"), json!("starting")), "{out}");
-        assert!(out["note"].as_str().unwrap().contains("reports to nobody"), "{out}");
+        assert!(out["note"].as_str().unwrap().contains("returns its result to nobody"), "{out}");
         let id = out["id"].as_str().unwrap().to_string();
         let row = w.row(&id);
         assert_eq!((row.kind.as_str(), row.parent_id.as_deref()), ("terminal", None));
@@ -7595,7 +7595,7 @@ time.sleep(600)
         let blocks = w.turns.transcripts().since(&me, 0).0;
         assert!(blocks.iter().any(|b| b.text.contains(&format!("Started session Auth refactor ({id})"))), "{blocks:?}");
 
-        // It reports to nobody, and launching grants nothing: no report, no
+        // It returns its result to nobody, and launching grants nothing: no report, no
         // event, no stopping it (reading is open to anyone in the workspace).
         assert_eq!(letters_from(&w, &id, "report"), 0);
         assert_eq!(mailbox::waiting_count(w.turns.store(), &me).unwrap(), 0);
@@ -7638,7 +7638,7 @@ time.sleep(600)
 
     /// Decision 3: a report goes to whoever started the turn. The parent's
     /// prompt and messages report to it; a turn the user starts by writing in
-    /// the subagent's tab reports only to the user.
+    /// the subagent's tab returns its result only to the user.
     #[test]
     fn a_report_goes_to_whoever_started_the_turn() {
         let w = world();
@@ -7690,7 +7690,7 @@ time.sleep(600)
         // The parent's own, which answers by its report.
         let from_parent = crate::caller::Caller::from_session(w.row(parent.session_id().unwrap())).sender();
         let steered = w.turns.steer_text(&id, &from_parent, "more");
-        assert!(steered.contains("your report at the end of this turn reaches it"), "{steered}");
+        assert!(steered.contains("your result at the end of this turn reaches it"), "{steered}");
     }
 
     #[test]
@@ -9033,7 +9033,7 @@ time.sleep(600)
             assert_eq!(out["result"], "event", "{out}");
             let event = &out["sessions"][0];
             assert_eq!(event["outcome"], "completed", "{out}");
-            event["report"].as_str().unwrap_or_default().to_string()
+            event["result"].as_str().unwrap_or_default().to_string()
         }
 
         fn live_pid(&self, id: &str) -> u32 {
@@ -9136,7 +9136,7 @@ time.sleep(600)
         assert_eq!(out["result"], "event", "{out}");
         let event = &out["sessions"][0];
         assert_eq!(event["outcome"], "completed", "{out}");
-        event["report"].as_str().unwrap_or_default().to_string()
+        event["result"].as_str().unwrap_or_default().to_string()
     }
 
     fn live_idle(w: &World, id: &str, spend: &mut GrokSpend) {
@@ -10196,7 +10196,7 @@ time.sleep(600)
             )
             .expect("wait");
         assert_eq!(waited["id"], first["id"]);
-        assert_eq!(waited["status"], "reported", "{waited}");
+        assert_eq!(waited["status"], "returned", "{waited}");
         // An id names one tool.
         let mixed = w.call(&shell, "start_session", args.clone());
         assert!(mixed.is_err_and(|e| e.contains("already used by delegate")));

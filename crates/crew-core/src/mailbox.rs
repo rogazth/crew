@@ -243,7 +243,7 @@ pub fn envelope(from: &BotRef, body: &str, at: Option<i64>, parent: Option<&str>
     } else if parent == Some(from.id.as_str()) {
         attrs.push(("from", &from.name));
         attrs.push(("id", &from.id));
-        reply = "It started you: your report at the end of this turn reaches it, so there is no need for `send_message`. \
+        reply = "It started you: your result at the end of this turn reaches it, so there is no need for `send_message`. \
                  No reply is needed beyond it."
             .to_string();
     } else {
@@ -1442,10 +1442,10 @@ mod tests {
         );
         assert!(from_session.contains("No reply is needed"), "{from_session}");
         let parent = envelope(&sender("p1"), "more", None, Some("p1"));
-        assert!(parent.contains("your report at the end of this turn reaches it") && !parent.contains("Reply with"), "{parent}");
+        assert!(parent.contains("your result at the end of this turn reaches it") && !parent.contains("Reply with"), "{parent}");
         assert!(parent.contains("<message from=\"Coder\" id=\"p1\" kind=\"bot\">"), "{parent}");
         let shell = envelope(&terminal, "the job", None, Some("t1"));
-        assert!(shell.contains("your report at the end of this turn reaches it"), "{shell}");
+        assert!(shell.contains("your result at the end of this turn reaches it"), "{shell}");
     }
 
     /// A question lists each question with its options, and says how to answer.

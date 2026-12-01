@@ -416,7 +416,10 @@ pub fn crew_result_detail(
     let to_name = if what.is_some() { field("name") } else { field("to") };
     // A `delegate` that waited answers with the report itself: no report letter follows it.
     let report = match field("status").as_deref() {
-        Some("reported" | "stopped" | "failed" | "exited") => field("report").filter(|text| !text.trim().is_empty()),
+        // `reported` and `report` are what a block saved before the rename holds.
+        Some("returned" | "reported" | "stopped" | "failed" | "exited") => {
+            field("result").or_else(|| field("report")).filter(|text| !text.trim().is_empty())
+        }
         _ => None,
     };
     Some(row(Some(letter_id), field("id"), to_name, field("delivery"), None, report))
@@ -1112,10 +1115,18 @@ mod tests {
         let waited = crew_result_detail(
             "mcp__crew__delegate",
             start,
-            r#"{ "id": "s9", "letter_id": "L3", "name": "scout", "status": "reported", "report": "3 gaps" }"#,
+            r#"{ "id": "s9", "letter_id": "L3", "name": "scout", "status": "returned", "result": "3 gaps" }"#,
             false,
         );
         assert!(matches!(waited, Some(ToolDetail::Message { report: Some(ref r), .. }) if r == "3 gaps"));
+        // A block saved before the rename keeps its words.
+        let old = crew_result_detail(
+            "mcp__crew__delegate",
+            start,
+            r#"{ "id": "s9", "letter_id": "L3", "name": "scout", "status": "reported", "report": "3 gaps" }"#,
+            false,
+        );
+        assert!(matches!(old, Some(ToolDetail::Message { report: Some(ref r), .. }) if r == "3 gaps"));
         let running = crew_result_detail(
             "mcp__crew__delegate",
             start,
