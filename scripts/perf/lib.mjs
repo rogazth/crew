@@ -11,6 +11,8 @@ import { probe } from "./probe.mjs";
 const run = promisify(execFile);
 export const ROOT = new URL("../../", import.meta.url).pathname;
 const ELECTRON = createRequire(import.meta.url)("electron");
+/** The app's command modifier, as Playwright spells it. */
+export const MOD = process.platform === "darwin" ? "Meta" : "Control";
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ---------- statistics ----------
@@ -81,7 +83,7 @@ export async function launch({ profile, mode = "prod", devPort, visible = true, 
   const app = await _electron.launch({
     executablePath: ELECTRON,
     // `throttle` leaves Chromium to throttle a hidden or occluded window as it does for a user.
-    args: [ROOT, ...(throttle ? [] : ["--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion"])],
+    args: [ROOT, ...(process.platform === "linux" ? ["--no-sandbox", "--disable-gpu-sandbox"] : []), ...(throttle ? [] : ["--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion"])],
     env,
   });
   const page = await app.firstWindow();
@@ -151,6 +153,17 @@ export async function crewdPid(profile) {
 /** CPU seconds and RSS of a pid, from ps. */
 export async function psOf(pid) {
   if (!pid) return null;
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      const ticks = Number(rest[11]) + Number(rest[12]);
+      const rssPages = Number(readFileSync(`/proc/${pid}/statm`, "utf8").split(" ")[1]);
+      return { cpuSeconds: ticks / 100, rssMb: Math.round((rssPages * 4096) / 1048576) };
+    } catch {
+      return null;
+    }
+  }
   const { stdout } = await run("ps", ["-o", "cputime=,rss=", "-p", String(pid)]).catch(() => ({ stdout: "" }));
   const [time, rss] = stdout.trim().split(/\s+/);
   if (!time) return null;
