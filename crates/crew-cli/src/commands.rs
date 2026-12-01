@@ -37,6 +37,11 @@ pub const GROUPS: &[Group] = &[
         about: "Provider CLIs you start on a job, or hand to the user: start one, read it, stop it",
         aliases: &["session"],
     },
+    Group {
+        name: "workspace",
+        about: "What holds for everyone who works in this workspace: its description and its rules",
+        aliases: &["ws"],
+    },
     Group { name: "messages", about: "A conversation in Crew: search what was said", aliases: &["message"] },
     Group { name: "routines", about: "Standing orders that wake a bot on a schedule, or once", aliases: &["routine"] },
     Group {

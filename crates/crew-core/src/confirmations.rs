@@ -23,6 +23,7 @@ use crate::prompts::tag;
 use crate::memory;
 use crate::rules;
 use crate::session;
+use crate::workspace_edit;
 use crate::store::{now_millis, Store};
 use crate::transcript::TranscriptHub;
 
@@ -63,6 +64,14 @@ pub enum Proposal {
     MemoryEdit { id: i64, body: String },
     /// Entry `id` of the user's, forgotten.
     MemoryRemove { id: i64 },
+    /// The workspace's description, replaced.
+    WorkspaceDescription { body: String },
+    /// A new rule of the workspace's.
+    WorkspaceRuleAdd { body: String },
+    /// Rule `id` of the workspace's, reworded.
+    WorkspaceRuleEdit { id: i64, body: String },
+    /// Rule `id` of the workspace's, dropped.
+    WorkspaceRuleRemove { id: i64 },
 }
 
 /// The request as it is stored and shown, whatever it is about.
@@ -101,9 +110,9 @@ pub enum Asked {
 /// sees in the turn that asked.
 pub fn pending_answer(kind: ConfirmKind) -> serde_json::Value {
     let note = match kind {
-        ConfirmKind::Description => "Not applied yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose.",
+        ConfirmKind::Description | ConfirmKind::WorkspaceDescription => "Not applied yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose.",
         // What a bot says next is "done, saved" unless it is told plainly that it is not.
-        ConfirmKind::Memory => "Not saved yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose.",
+        ConfirmKind::Memory | ConfirmKind::WorkspaceRules => "Not saved yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose.",
     };
     serde_json::json!({ "pending": true, "note": note })
 }
@@ -132,12 +141,16 @@ fn kind_str(kind: ConfirmKind) -> &'static str {
     match kind {
         ConfirmKind::Description => "description",
         ConfirmKind::Memory => "memory",
+        ConfirmKind::WorkspaceDescription => "workspace_description",
+        ConfirmKind::WorkspaceRules => "workspace_rules",
     }
 }
 
 fn kind_from(raw: &str) -> ConfirmKind {
     match raw {
         "memory" => ConfirmKind::Memory,
+        "workspace_description" => ConfirmKind::WorkspaceDescription,
+        "workspace_rules" => ConfirmKind::WorkspaceRules,
         _ => ConfirmKind::Description,
     }
 }
@@ -211,6 +224,13 @@ impl Proposal {
             body: body.cloned(),
             before: before.clone(),
         };
+        let workspace = |action: &str, id: Option<i64>, body: Option<&String>| Request {
+            kind: ConfirmKind::WorkspaceRules,
+            action: action.into(),
+            target: id.map(|id| rules::Owner::Workspace("").label(id)),
+            body: body.cloned(),
+            before: before.clone(),
+        };
         match self {
             Proposal::Description { body } => Request {
                 kind: ConfirmKind::Description,
@@ -222,11 +242,22 @@ impl Proposal {
             Proposal::MemoryAdd { body } => memory("add", None, Some(body)),
             Proposal::MemoryEdit { id, body } => memory("edit", Some(*id), Some(body)),
             Proposal::MemoryRemove { id } => memory("remove", Some(*id), None),
+            Proposal::WorkspaceDescription { body } => Request {
+                kind: ConfirmKind::WorkspaceDescription,
+                action: "set".into(),
+                target: None,
+                body: Some(body.clone()),
+                before,
+            },
+            Proposal::WorkspaceRuleAdd { body } => workspace("add", None, Some(body)),
+            Proposal::WorkspaceRuleEdit { id, body } => workspace("edit", Some(*id), Some(body)),
+            Proposal::WorkspaceRuleRemove { id } => workspace("remove", Some(*id), None),
         }
     }
 
     /// What it replaces, as it is now. A new entry replaces nothing.
     fn current(&self, store: &Store, session_id: &str) -> Result<Option<String>, String> {
+        let workspace = || workspace_of(store, session_id);
         match self {
             Proposal::Description { .. } => Ok(Some(
                 session::get(store, session_id.to_string())?
@@ -237,8 +268,18 @@ impl Proposal {
             Proposal::MemoryEdit { id, .. } | Proposal::MemoryRemove { id } => {
                 Ok(Some(entry(store, session_id, *id).map_err(|refused| refused.say())?.body))
             }
+            Proposal::WorkspaceDescription { .. } => Ok(Some(crate::workspace::description(store, &workspace()?)?)),
+            Proposal::WorkspaceRuleAdd { .. } => Ok(None),
+            Proposal::WorkspaceRuleEdit { id, .. } | Proposal::WorkspaceRuleRemove { id } => Ok(Some(
+                crate::workspace_edit::rule(store, &workspace()?, *id).map_err(|refused| crate::workspace_edit::say(&refused))?.body,
+            )),
         }
     }
+}
+
+/// The workspace `session_id` works in.
+fn workspace_of(store: &Store, session_id: &str) -> Result<String, String> {
+    Ok(session::get(store, session_id.to_string())?.ok_or_else(|| "This session no longer exists in Crew".to_string())?.workspace_id)
 }
 
 /// An entry of `session_id`'s memory, or why there is none.
@@ -287,7 +328,25 @@ fn apply_now(store: &Store, transcripts: &TranscriptHub, session_id: &str, propo
         Proposal::MemoryRemove { id } => {
             memory::write(store, transcripts, session_id, rules::Change::Remove(*id)).map(|done| done.answer)
         }
+        Proposal::WorkspaceDescription { body } => {
+            workspace_edit::write_description(store, transcripts, session_id, &workspace_of(store, session_id)?, body)
+                .map(|done| done.answer)
+        }
+        Proposal::WorkspaceRuleAdd { body } => workspace_rule(
+            store,
+            transcripts,
+            session_id,
+            rules::Change::Add { body: body.clone(), origin: rules::Origin::User },
+        ),
+        Proposal::WorkspaceRuleEdit { id, body } => {
+            workspace_rule(store, transcripts, session_id, rules::Change::Edit { id: *id, body: body.clone() })
+        }
+        Proposal::WorkspaceRuleRemove { id } => workspace_rule(store, transcripts, session_id, rules::Change::Remove(*id)),
     }
+}
+
+fn workspace_rule(store: &Store, transcripts: &TranscriptHub, session_id: &str, change: rules::Change) -> Result<String, String> {
+    workspace_edit::write_rule(store, transcripts, session_id, &workspace_of(store, session_id)?, change).map(|done| done.answer)
 }
 
 /// The part of `ask` that does not depend on what is asked: the row, the
@@ -453,6 +512,33 @@ fn revalidate_and_apply(store: &Store, row: &Row) -> Result<(ConfirmState, Optio
             memory::apply(store, &row.session_id, change)?;
             Ok((ConfirmState::Applied, None))
         }
+        (ConfirmKind::WorkspaceDescription, "set") => {
+            let workspace = workspace_of(store, &row.session_id)?;
+            if Some(&crate::workspace::description(store, &workspace)?) != row.request.before.as_ref() {
+                return Ok((ConfirmState::Stale, None));
+            }
+            workspace_edit::apply_description(store, &row.session_id, &workspace, &body)?;
+            Ok((ConfirmState::Applied, None))
+        }
+        (ConfirmKind::WorkspaceRules, "add") => {
+            let workspace = workspace_of(store, &row.session_id)?;
+            let done = workspace_edit::apply_rule(store, &row.session_id, &workspace, rules::Change::Add { body, origin: rules::Origin::User })?;
+            Ok((ConfirmState::Applied, Some(done.label)))
+        }
+        (ConfirmKind::WorkspaceRules, action @ ("edit" | "remove")) => {
+            let Some(id) = row.request.target.as_deref().and_then(|label| rules::Owner::Workspace("").parse(label)) else {
+                return Ok((ConfirmState::Stale, None));
+            };
+            let workspace = workspace_of(store, &row.session_id)?;
+            // Still the rule the agent saw, word for word.
+            match workspace_edit::rule(store, &workspace, id) {
+                Ok(now) if Some(&now.body) == row.request.before.as_ref() => {}
+                _ => return Ok((ConfirmState::Stale, None)),
+            }
+            let change = if action == "edit" { rules::Change::Edit { id, body } } else { rules::Change::Remove(id) };
+            workspace_edit::apply_rule(store, &row.session_id, &workspace, change)?;
+            Ok((ConfirmState::Applied, None))
+        }
         (kind, action) => Err(format!("Confirming {action} on {} is not available", kind_str(kind))),
     }
 }
@@ -525,6 +611,17 @@ pub fn render(outcomes: &[Outcome]) -> String {
                     };
                     ("applied", format!("The user confirmed {}. {done}", asked(&outcome.request)))
                 }
+                (ConfirmState::Applied, ConfirmKind::WorkspaceDescription) => (
+                    "applied",
+                    "The user confirmed the new workspace description. It is in place for everyone who works here.".to_string(),
+                ),
+                (ConfirmState::Applied, ConfirmKind::WorkspaceRules) => {
+                    let done = match (outcome.request.action.as_str(), outcome.request.target.as_deref()) {
+                        ("add", Some(id)) => format!("It is saved as {id} in the workspace's rules."),
+                        _ => "It is done.".to_string(),
+                    };
+                    ("applied", format!("The user confirmed {}. {done}", asked(&outcome.request)))
+                }
                 (ConfirmState::Stale, _) => (
                     "stale",
                     format!(
@@ -552,6 +649,16 @@ fn asked(request: &Request) -> String {
         (ConfirmKind::Memory, _) => {
             format!("removing {} from your memory", request.target.as_deref().unwrap_or("a memory entry"))
         }
+        (ConfirmKind::WorkspaceDescription, _) => {
+            format!("the new workspace description: {}", quoted(request.body.as_deref()))
+        }
+        (ConfirmKind::WorkspaceRules, "add") => format!("saving to the workspace's rules: {}", quoted(request.body.as_deref())),
+        (ConfirmKind::WorkspaceRules, "edit") => {
+            format!("changing {}", request.target.as_deref().unwrap_or("a workspace rule"))
+        }
+        (ConfirmKind::WorkspaceRules, _) => {
+            format!("removing {} from the workspace's rules", request.target.as_deref().unwrap_or("a workspace rule"))
+        }
     }
 }
 
@@ -560,6 +667,8 @@ fn changed(request: &Request) -> String {
     match request.kind {
         ConfirmKind::Description => "your description".into(),
         ConfirmKind::Memory => request.target.clone().unwrap_or_else(|| "your memory".into()),
+        ConfirmKind::WorkspaceDescription => "the workspace's description".into(),
+        ConfirmKind::WorkspaceRules => request.target.clone().unwrap_or_else(|| "the workspace's rules".into()),
     }
 }
 
@@ -584,6 +693,16 @@ fn requested_text(request: &Request) -> String {
         (ConfirmKind::Memory, _) => {
             format!("remove {} from memory", request.target.as_deref().unwrap_or("a memory entry"))
         }
+        (ConfirmKind::WorkspaceDescription, _) => {
+            format!("change the workspace's description to {}", quoted(request.body.as_deref()))
+        }
+        (ConfirmKind::WorkspaceRules, "add") => format!("save for the whole workspace: {}", quoted(request.body.as_deref())),
+        (ConfirmKind::WorkspaceRules, "edit") => format!(
+            "change workspace rule {} to {}",
+            request.target.as_deref().unwrap_or("?"),
+            quoted(request.body.as_deref())
+        ),
+        (ConfirmKind::WorkspaceRules, _) => format!("remove workspace rule {}", request.target.as_deref().unwrap_or("?")),
     };
     format!("Waiting for the user to confirm: {what}")
 }
@@ -598,6 +717,10 @@ fn resolved_text(request: &Request, state: ConfirmState) -> String {
             (ConfirmKind::Memory, "add") => format!("Saved to memory: {body}"),
             (ConfirmKind::Memory, "edit") => format!("Memory changed: {body}"),
             (ConfirmKind::Memory, _) => format!("Removed from memory: {}", quoted(request.before.as_deref())),
+            (ConfirmKind::WorkspaceDescription, _) => format!("Workspace description changed: {body}"),
+            (ConfirmKind::WorkspaceRules, "add") => format!("Saved for the whole workspace: {body}"),
+            (ConfirmKind::WorkspaceRules, "edit") => format!("Workspace rule changed: {body}"),
+            (ConfirmKind::WorkspaceRules, _) => format!("Removed from the workspace rules: {}", quoted(request.before.as_deref())),
         },
         ConfirmState::Declined => {
             let what = requested_text(request);
@@ -615,6 +738,10 @@ fn banner(request: &Request) -> String {
         (ConfirmKind::Memory, "add") => "Wants to remember something".into(),
         (ConfirmKind::Memory, "edit") => "Wants to change a memory".into(),
         (ConfirmKind::Memory, _) => "Wants to forget something".into(),
+        (ConfirmKind::WorkspaceDescription, _) => "Wants to change the workspace's description".into(),
+        (ConfirmKind::WorkspaceRules, "add") => "Wants to save a rule for the whole workspace".into(),
+        (ConfirmKind::WorkspaceRules, "edit") => "Wants to change a workspace rule".into(),
+        (ConfirmKind::WorkspaceRules, _) => "Wants to remove a workspace rule".into(),
     }
 }
 

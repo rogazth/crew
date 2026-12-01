@@ -570,7 +570,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "memory",
-            description: "Your memory: what you keep between conversations, shown in <memory> with each entry's id and origin. user: what the user told you to remember or decided about how you work; save it in the turn they say it, and it may wait for their confirmation. learned: what you noticed yourself, a preference or how this project does something. Edit or remove a user entry only when the user asks in this turn. Not for progress, pending work, ids or anything that expires in days. Learned entries hold 200 entries or 8,000 characters.",
+            description: "Your memory: what you keep between conversations, yours alone, shown in <memory> with each entry's id and origin. An order that holds for everyone who works here (git, commits, language, how to reply) goes to `workspace_rules`, not here. user: what the user told you to remember or decided about how you work; save it in the turn they say it, and it may wait for their confirmation. learned: what you noticed yourself, a preference or how this project does something. Edit or remove a user entry only when the user asks in this turn. Not for progress, pending work, ids or anything that expires in days. Learned entries hold 200 entries or 8,000 characters.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -583,6 +583,34 @@ pub(crate) fn catalog() -> Vec<Tool> {
             }),
             audience: Audience::BOTS,
             cli: vec![cli("bots", "memory").alias(&["rules"]).rest(&["action", "content"]).eg("crew bots memory add --origin user Never push to master\n  crew bots memory edit --id m3 Run the tests before pushing\n  crew bots memory remove --id m3")],
+        },
+        Tool {
+            name: "update_workspace_description",
+            description: "Rewrite the workspace's description: what this project is, in a few lines (at most 600 characters), shown to everyone who works here. Orders go to `workspace_rules`, not here. Only when the user asks in this turn, never on your own initiative. It replaces the whole text. Without full access, a change waits for the user's confirmation in the chat.",
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "The new description. At most 600 characters." }
+                },
+                "required": ["text"]
+            }),
+            audience: Audience::SESSIONS,
+            cli: vec![cli("workspace", "set-description").rest(&["text"]).eg("crew workspace set-description \"A Rust daemon and its React window.\"")],
+        },
+        Tool {
+            name: "workspace_rules",
+            description: "The workspace's rules: orders for everyone who works here (you, the other bots, subagents and the user's sessions), shown in <workspace> with ids like w1. Use it when the user asks for, or says yes to your offer of, an order about how anyone works in this workspace: git, commits, language, how to reply. An order about one bot's own work or way of being goes to that bot's `memory` instead. If unsure, pick one and say which: the card or the chat line shows where it went. Never on your own initiative, and not for what the user said only for the current work. Without full access, a change waits for the user's confirmation in the chat.",
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["add", "edit", "remove"] },
+                    "content": { "type": "string", "description": "add, edit: the rule." },
+                    "id": { "type": ["string", "integer"], "description": "edit, remove: the rule's id, e.g. \"w3\"." }
+                },
+                "required": ["action"]
+            }),
+            audience: Audience::SESSIONS,
+            cli: vec![cli("workspace", "rules").rest(&["action", "content"]).eg("crew workspace rules add Never push to the remote without asking\n  crew workspace rules edit --id w3 Run the tests before pushing\n  crew workspace rules remove --id w3")],
         },
         Tool {
             name: "list_routines",
@@ -671,6 +699,8 @@ pub fn on_demand(name: &str) -> bool {
         "stop_session",
         "update_description",
         "memory",
+        "update_workspace_description",
+        "workspace_rules",
     ];
     !LOADED.contains(&name)
 }
@@ -925,6 +955,8 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
         "create_bot" => create_bot(store, host.transcripts, host.on_created, caller, args),
         "update_description" => update_description(store, host.transcripts, caller, bot(caller, name)?, args),
         "memory" => memory(host, caller, bot(caller, name)?, args),
+        "update_workspace_description" => update_workspace_description(host, caller, args),
+        "workspace_rules" => workspace_rules(host, caller, args),
         "list_routines" => list_routines(store, caller, args),
         "save_routine" => save_routine(store, host.transcripts, host.on_routines, caller, args),
         "delete_routine" => delete_routine(store, host.transcripts, host.on_routines, caller, args),
@@ -1060,6 +1092,94 @@ fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> 
         Some(other) => Err(format!("Unknown action \"{other}\". One of: add, edit, remove")),
         None => Err("action is required: add, edit or remove.".into()),
     }
+}
+
+/// What a session is told when it writes to the workspace without the user having asked in this turn.
+const NOT_ASKED: &str = "What the workspace says is the user's. Write to it only when they ask in this turn, or say yes to your offer: ask them first.";
+
+/// `update_workspace_description`: the workspace's description, whole, for everyone who works in it.
+/// Only in a turn the user wrote in (code, not a line in the prompt), and without full autonomy even
+/// then it waits for the card.
+fn update_workspace_description(host: &Host<'_>, caller: &Caller, args: &Value) -> Result<Value, String> {
+    use crate::confirmations::{self, Asked, Proposal};
+    let session = caller.session().ok_or_else(|| "update_workspace_description needs a session.".to_string())?;
+    let body = text(args.get("text")).ok_or_else(|| "text is required".to_string())?;
+    let length = body.chars().count();
+    if length > DESCRIPTION_MAX_CHARS {
+        return Err(format!(
+            "That description is {length} characters; the most is {DESCRIPTION_MAX_CHARS}. What this project is, in a few lines: orders go to `workspace_rules`."
+        ));
+    }
+    if !(host.user_turn)(&session.id) {
+        return Err(NOT_ASKED.into());
+    }
+    if crate::workspace::description(host.store, &session.workspace_id)? == body.trim() {
+        return Ok(Value::String("Workspace description unchanged".into()));
+    }
+    Ok(match confirmations::ask(host.store, host.transcripts, caller, Proposal::WorkspaceDescription { body })? {
+        Asked::Pending(_) => confirmations::pending_answer(crew_protocol::ConfirmKind::WorkspaceDescription),
+        Asked::Applied(answer) => Value::String(answer),
+    })
+}
+
+/// `workspace_rules`: the workspace's rules, one at a time by id, the same shape as `memory`. Every
+/// one is the user's word, so a session writes only in a turn the user wrote in, and without full
+/// autonomy even then it waits for the card.
+fn workspace_rules(host: &Host<'_>, caller: &Caller, args: &Value) -> Result<Value, String> {
+    use crate::confirmations::{self, Asked, Proposal};
+    use crate::rules::{self, Owner};
+    let session = caller.session().ok_or_else(|| "workspace_rules needs a session.".to_string())?;
+    let owner = Owner::Workspace(&session.workspace_id);
+    let action = text(args.get("action"));
+    let content = args.get("content").and_then(Value::as_str).unwrap_or("");
+    let id = || {
+        match args.get("id") {
+            Some(Value::Number(n)) => n.as_i64().filter(|id| *id > 0),
+            Some(Value::String(text)) => owner.parse(text),
+            _ => None,
+        }
+        .ok_or_else(|| "id is required: the rule's id, e.g. \"w3\".".to_string())
+    };
+    let say = || {
+        if rules::tidy(content).is_empty() {
+            Err("content is required: the rule.".to_string())
+        } else {
+            Ok(content.to_string())
+        }
+    };
+    let proposal = match action.as_deref() {
+        Some("add") => Proposal::WorkspaceRuleAdd { body: say()? },
+        Some(verb @ ("edit" | "remove")) => {
+            let id = id()?;
+            if verb == "edit" {
+                Proposal::WorkspaceRuleEdit { id, body: say()? }
+            } else {
+                Proposal::WorkspaceRuleRemove { id }
+            }
+        }
+        Some(other) => return Err(format!("Unknown action \"{other}\". One of: add, edit, remove")),
+        None => return Err("action is required: add, edit or remove.".into()),
+    };
+    if !(host.user_turn)(&session.id) {
+        return Err(NOT_ASKED.into());
+    }
+    match &proposal {
+        Proposal::WorkspaceRuleAdd { body } => {
+            let same = rules::tidy(body);
+            if let Some(there) = rules::list(host.store, owner)?.into_iter().find(|rule| rule.body == same) {
+                return Ok(Value::String(format!("already {}", owner.label(there.id))));
+            }
+        }
+        Proposal::WorkspaceRuleEdit { id, .. } | Proposal::WorkspaceRuleRemove { id } => {
+            crate::workspace_edit::rule(host.store, &session.workspace_id, *id)
+                .map_err(|refused| crate::workspace_edit::say(&refused))?;
+        }
+        _ => {}
+    }
+    Ok(match confirmations::ask(host.store, host.transcripts, caller, proposal)? {
+        Asked::Pending(_) => confirmations::pending_answer(crew_protocol::ConfirmKind::WorkspaceRules),
+        Asked::Applied(answer) => Value::String(answer),
+    })
 }
 
 /// What a bot is told when it saves as the user's what the user did not say in this turn.
@@ -2424,6 +2544,251 @@ mod tests {
                 assert!(!text.contains(gone), "{gone}: {text}");
             }
         }
+    }
+
+    // ---------------------------------------------------------------
+    // The workspace's description and rules, from a session.
+    // ---------------------------------------------------------------
+
+    /// A workspace with one session of each kind, `autonomy` the bot's and the terminal's.
+    struct Place {
+        store: Store,
+        transcripts: TranscriptHub,
+        workspace: String,
+        bot: Session,
+        shell: Session,
+    }
+
+    impl Place {
+        fn new(autonomy: &str) -> Self {
+            let store = store();
+            let transcripts = TranscriptHub::new(store.clone());
+            let workspace = workspace(&store);
+            let make = |kind: &str, name: &str| {
+                session::create(
+                    &store,
+                    workspace.clone(),
+                    kind.into(),
+                    name.into(),
+                    "claude".into(),
+                    "claude-opus-5".into(),
+                    "You keep the notes.".into(),
+                    autonomy.into(),
+                )
+                .expect("session")
+            };
+            let (bot, shell) = (make("bot", "Home"), make("terminal", "Shell"));
+            Place { store, transcripts, workspace, bot, shell }
+        }
+
+        fn run(&self, who: &Session, user_wrote: bool, tool: &str, args: Value) -> Result<String, String> {
+            let caller = Caller::from_session(session::get(&self.store, who.id.clone()).unwrap().unwrap());
+            let out = call_in_turn(&self.store, &self.transcripts, &caller, tool, args, user_wrote).expect("call");
+            if is_error(&out) {
+                Err(body(&out))
+            } else {
+                Ok(body(&out))
+            }
+        }
+
+        fn rules(&self) -> Vec<(i64, String)> {
+            crate::rules::list(&self.store, crate::rules::Owner::Workspace(&self.workspace))
+                .unwrap()
+                .into_iter()
+                .map(|rule| (rule.id, rule.body))
+                .collect()
+        }
+
+        fn description(&self) -> String {
+            crate::workspace::description(&self.store, &self.workspace).unwrap()
+        }
+
+        fn said(&self, who: &Session) -> Vec<String> {
+            self.transcripts.read(&who.id, |blocks| {
+                blocks.iter().filter(|b| b.role == crew_protocol::BlockRole::System).map(|b| b.text.clone()).collect()
+            })
+        }
+
+        fn waiting(&self, who: &Session) -> Vec<crate::confirmations::Row> {
+            crate::confirmations::pending(&self.store, &who.id).unwrap()
+        }
+    }
+
+    const PUSH: &str = "Never push to the remote without asking me first.";
+
+    /// Bots and the user's sessions have them; a subagent and the user at the command line do not.
+    #[test]
+    fn the_workspace_tools_are_for_bots_and_the_users_sessions() {
+        let w = Place::new("auto");
+        let kid = child(&w.store, &w.workspace);
+        for tool in ["workspace_rules", "update_workspace_description"] {
+            assert!(visible_names(CallerKind::Bot).contains(&tool) && visible_names(CallerKind::Terminal).contains(&tool), "{tool}");
+            assert!(!visible_names(CallerKind::Child).contains(&tool) && !visible_names(CallerKind::User).contains(&tool), "{tool}");
+            assert!(listed(&w.store, &w.transcripts, &w.bot).iter().any(|name| name == tool));
+            assert!(listed(&w.store, &w.transcripts, &w.shell).iter().any(|name| name == tool));
+            assert!(!listed(&w.store, &w.transcripts, &kid).iter().any(|name| name == tool));
+            let refused = w.run(&kid, true, tool, json!({ "action": "add", "content": "x", "text": "x" })).unwrap_err();
+            assert!(refused.starts_with(&format!("Unknown tool \"{tool}\"")), "{refused}");
+        }
+        let out = call_as(&w.store, &w.transcripts, &user(Some(&w.workspace)), "workspace_rules", json!({ "action": "add", "content": "x" }))
+            .expect("call");
+        assert!(is_error(&out) && body(&out).starts_with("Unknown tool"), "{}", body(&out));
+        assert!(w.rules().is_empty());
+    }
+
+    /// What the workspace says is the user's word: a session writes it only in a turn the user
+    /// wrote in, however it is run.
+    #[test]
+    fn a_session_writes_to_the_workspace_only_when_the_user_asked_in_this_turn() {
+        let w = Place::new("full");
+        for who in [&w.bot, &w.shell] {
+            let add = json!({ "action": "add", "content": PUSH });
+            let refused = w.run(who, false, "workspace_rules", add).unwrap_err();
+            assert!(refused.starts_with("What the workspace says is the user's."), "{refused}");
+            let refused = w.run(who, false, "update_workspace_description", json!({ "text": "A shop." })).unwrap_err();
+            assert!(refused.starts_with("What the workspace says is the user's."), "{refused}");
+        }
+        assert!(w.rules().is_empty() && w.description().is_empty());
+        assert!(w.waiting(&w.bot).is_empty(), "a refusal leaves no card");
+        // Wrong arguments are said before anything else.
+        assert!(w.run(&w.bot, true, "workspace_rules", json!({})).unwrap_err().starts_with("action is required"));
+        assert!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "add" })).unwrap_err().starts_with("content is required"));
+        assert!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "remove" })).unwrap_err().starts_with("id is required"));
+        assert!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "remove", "id": "w9" })).unwrap_err().starts_with("No rule w9"));
+        let long = "x".repeat(DESCRIPTION_MAX_CHARS + 1);
+        assert!(w.run(&w.bot, true, "update_workspace_description", json!({ "text": long })).unwrap_err().contains("the most is 600"));
+    }
+
+    /// Without full the call waits on a card, and the card says where it goes; confirming adds,
+    /// edits or removes against what is there then, and declining changes nothing.
+    #[test]
+    fn without_full_a_workspace_rule_waits_for_a_card_that_confirms_or_declines() {
+        use crate::confirmations::{answer, render, untold};
+        use crew_protocol::{ConfirmKind, ConfirmState};
+        let w = Place::new("auto");
+        for who in [&w.bot, &w.shell] {
+            let pending = w.run(who, true, "workspace_rules", json!({ "action": "add", "content": PUSH })).unwrap();
+            assert!(pending.contains("\"pending\": true") && pending.contains("Not saved yet"), "{pending}");
+            assert!(w.rules().is_empty(), "nothing moved before the answer");
+            let card = w.waiting(who).remove(0);
+            assert_eq!((card.request.kind, card.request.action.as_str()), (ConfirmKind::WorkspaceRules, "add"));
+            // The block in the chat names the destination.
+            let line = format!("Waiting for the user to confirm: save for the whole workspace: \"{PUSH}\"");
+            assert!(w.said(who).contains(&line), "{:?}", w.said(who));
+            // Asking again for the same words is the card that is there.
+            w.run(who, true, "workspace_rules", json!({ "action": "add", "content": PUSH })).unwrap();
+            assert_eq!(w.waiting(who).len(), 1);
+            assert_eq!(answer(&w.store, &w.transcripts, &card.id, false).unwrap(), ConfirmState::Declined);
+            assert!(w.rules().is_empty(), "declining changes nothing");
+        }
+        w.run(&w.bot, true, "workspace_rules", json!({ "action": "add", "content": PUSH })).unwrap();
+        let card = w.waiting(&w.bot).remove(0);
+        assert_eq!(answer(&w.store, &w.transcripts, &card.id, true).unwrap(), ConfirmState::Applied);
+        assert_eq!(w.rules(), [(1, PUSH.to_string())]);
+        // The bot hears what became of it, with the id.
+        let heard = render(&untold(&w.store, &w.bot.id));
+        assert!(heard.contains("kind=\"workspace_rules\"") && heard.contains("It is saved as w1 in the workspace's rules."), "{heard}");
+        // Saying it again is the rule that is there.
+        assert_eq!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "add", "content": PUSH })).unwrap(), "already w1");
+
+        // Editing, and removing, through the card; both revalidate.
+        w.run(&w.bot, true, "workspace_rules", json!({ "action": "edit", "id": "w1", "content": "Never push without asking." })).unwrap();
+        let edit = w.waiting(&w.bot).remove(0);
+        assert_eq!(edit.request.before.as_deref(), Some(PUSH));
+        assert_eq!(answer(&w.store, &w.transcripts, &edit.id, true).unwrap(), ConfirmState::Applied);
+        assert_eq!(w.rules(), [(1, "Never push without asking.".to_string())]);
+        w.run(&w.bot, true, "workspace_rules", json!({ "action": "remove", "id": 1 })).unwrap();
+        let remove = w.waiting(&w.bot).remove(0);
+        // The user rewrites the rule in the window between the ask and the answer.
+        crate::rules::apply(
+            &w.store,
+            crate::rules::Owner::Workspace(&w.workspace),
+            vec![crate::rules::Change::Edit { id: 1, body: "Mine now.".into() }],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(answer(&w.store, &w.transcripts, &remove.id, true).unwrap(), ConfirmState::Stale);
+        assert_eq!(w.rules(), [(1, "Mine now.".to_string())], "a stale one touches nothing");
+        w.run(&w.bot, true, "workspace_rules", json!({ "action": "remove", "id": "w1" })).unwrap();
+        let remove = w.waiting(&w.bot).remove(0);
+        assert_eq!(answer(&w.store, &w.transcripts, &remove.id, true).unwrap(), ConfirmState::Applied);
+        assert!(w.rules().is_empty());
+    }
+
+    /// With full there is no card: it is made at once and the chat says where it went.
+    #[test]
+    fn with_full_a_workspace_rule_is_made_at_once_and_the_chat_says_where() {
+        let w = Place::new("full");
+        let done = w.run(&w.bot, true, "workspace_rules", json!({ "action": "add", "content": PUSH })).unwrap();
+        assert_eq!(done, "added w1 to the workspace's rules");
+        assert_eq!(w.rules(), [(1, PUSH.to_string())]);
+        assert!(w.waiting(&w.bot).is_empty());
+        assert_eq!(w.said(&w.bot), [format!("Saved for the whole workspace: \"{PUSH}\"")]);
+
+        assert_eq!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "edit", "id": "w1", "content": "Never push." })).unwrap(), "edited w1");
+        assert_eq!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "remove", "id": "w1" })).unwrap(), "removed w1");
+        assert!(w.rules().is_empty());
+        assert_eq!(
+            w.said(&w.bot)[1..],
+            ["Workspace rule changed: \"Never push.\"", "Removed from the workspace rules: \"Never push.\""]
+        );
+
+        // The user's own session gets the same, in its own chat.
+        let done = w.run(&w.shell, true, "update_workspace_description", json!({ "text": "A Rust daemon and its window." })).unwrap();
+        assert_eq!(done, "Workspace description changed");
+        assert_eq!(w.description(), "A Rust daemon and its window.");
+        assert_eq!(w.said(&w.shell), ["Workspace description changed: \"A Rust daemon and its window.\""]);
+        assert_eq!(
+            w.run(&w.shell, true, "update_workspace_description", json!({ "text": "A Rust daemon and its window." })).unwrap(),
+            "Workspace description unchanged"
+        );
+    }
+
+    /// The description goes through the card too, and confirming applies it only if it is still the one
+    /// the agent saw.
+    #[test]
+    fn the_workspace_description_waits_for_a_card_and_confirms_against_what_is_there() {
+        use crate::confirmations::answer;
+        use crew_protocol::ConfirmState;
+        let w = Place::new("auto");
+        crate::workspace::set_description(&w.store, &w.workspace, "A shop.").unwrap();
+        let pending = w.run(&w.bot, true, "update_workspace_description", json!({ "text": "A shop and its admin." })).unwrap();
+        assert!(pending.contains("Not applied yet"), "{pending}");
+        assert_eq!(w.description(), "A shop.");
+        let card = w.waiting(&w.bot).remove(0);
+        assert_eq!(card.request.before.as_deref(), Some("A shop."));
+        assert_eq!(answer(&w.store, &w.transcripts, &card.id, true).unwrap(), ConfirmState::Applied);
+        assert_eq!(w.description(), "A shop and its admin.");
+
+        w.run(&w.bot, true, "update_workspace_description", json!({ "text": "Something else." })).unwrap();
+        let card = w.waiting(&w.bot).remove(0);
+        crate::workspace::set_description(&w.store, &w.workspace, "Mine now.").unwrap();
+        assert_eq!(answer(&w.store, &w.transcripts, &card.id, true).unwrap(), ConfirmState::Stale);
+        assert_eq!(w.description(), "Mine now.");
+    }
+
+    /// What the agent changed itself it knows: the next turn does not tell it back as a note, but a
+    /// session that did not know the workspace as it was keeps what it had, and is told it whole.
+    #[test]
+    fn what_a_session_wrote_to_the_workspace_is_not_told_back_to_it() {
+        let w = Place::new("full");
+        let seen = |who: &Session| crate::prompt_state::get(&w.store, &who.id).unwrap().seen.workspace;
+        let digest = || crate::prompts::workspace_digest(crate::prompts::Workspace::read(&w.store, &w.workspace).as_ref());
+        let put = |who: &Session, workspace: String| {
+            let seen = crate::prompts::Parts { workspace, ..Default::default() };
+            crate::prompt_state::put(
+                &w.store,
+                &who.id,
+                &crate::prompt_state::Frozen { conversation: Some("c".into()), text: "t".into(), seen: seen.clone(), base: seen },
+            );
+        };
+        put(&w.bot, digest());
+        put(&w.shell, "something older".into());
+        w.run(&w.bot, true, "workspace_rules", json!({ "action": "add", "content": PUSH })).unwrap();
+        assert_eq!(seen(&w.bot), digest(), "it was up to date and wrote: it knows");
+        w.run(&w.shell, true, "update_workspace_description", json!({ "text": "A shop." })).unwrap();
+        assert_eq!(seen(&w.shell), "something older", "it did not know the workspace as it was: still told");
+        assert_ne!(seen(&w.bot), digest(), "the bot did not write the description: it is told it");
     }
 }
 

@@ -74,5 +74,6 @@ pub mod turns;
 pub mod usage;
 pub mod working_set;
 pub mod workspace;
+pub mod workspace_edit;
 pub mod workspace_icon;
 pub mod worktree;

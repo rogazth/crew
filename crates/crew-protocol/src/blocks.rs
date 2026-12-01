@@ -609,6 +609,10 @@ pub enum ConfirmKind {
     Description,
     /// An entry of the agent's memory.
     Memory,
+    /// The workspace's description, for everyone who works in it.
+    WorkspaceDescription,
+    /// A rule of the workspace's, for everyone who works in it.
+    WorkspaceRules,
 }
 
 /// Where a confirmation stands. Only `pending` waits; the rest are how it ended.

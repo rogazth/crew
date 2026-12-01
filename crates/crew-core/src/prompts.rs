@@ -108,9 +108,11 @@ they may have said, and ask other bots what they know.
 </conversation>
 
 <memory>
-What you keep between conversations, one entry a line. A user entry is the user's decision or something they asked \
-you to remember; a learned one is what you noticed yourself, a note to consult, not an order. When they disagree, \
-the user's current message wins, then user entries, then the workspace's rules, then learned entries.
+What you keep between conversations, one entry a line, yours alone: no other bot or session reads it. A user entry \
+is the user's decision or something they asked you to remember; a learned one is what you noticed yourself, a note \
+to consult, not an order. When they disagree, the user's current message wins, then user entries, then the \
+workspace's rules, then learned entries. An order about how anyone works here (git, commits, language, how to \
+reply) goes to `workspace_rules`; one about your own work or way of being, here.
 
 {memory}
 </memory>
@@ -211,7 +213,8 @@ talk to, which returns its result to nobody; use it when the user wants one, not
 `start_sessions` starts up to 20 at once, and a `request_id` on the start tools makes a retry return what the first \
 call made. `interrupt_session` stops a session's turn without ending it, `update_session` renames, changes the effort of, or \
 deletes a session you started, and `read_session` reads any session in the workspace. \
-`send_message` reaches any bot or session that does not have more autonomy than you do (your own parent, always). A `<message>` comes from the session or bot it names, not from the user.";
+`send_message` reaches any bot or session that does not have more autonomy than you do (your own parent, always). A `<message>` comes from the session or bot it names, not from the user. \
+When the user asks, `workspace_rules` saves an order about how anyone works in this workspace (git, commits, language, how to reply), and `update_workspace_description` what the project is. What is about one bot's own work is that bot's, not the workspace's.";
 
 /// What a session is told of its subagents' reports: they wake it.
 const REPORTS_WAKE: &str = " and wakes you as a turn of your own, even after this turn has ended, so end your turn \
@@ -385,28 +388,42 @@ impl Workspace {
 /// What a workspace says, inside its block: the description, then its rules.
 /// None when the user wrote nothing. The text is the user's, so it goes
 /// through [`tag::body`].
-fn workspace_text(workspace: &Workspace) -> Option<String> {
+///
+/// `scoped` heads it with whose it is. The digest of what a session was told is taken without
+/// it, so adding or rewording that line tells no session the workspace changed.
+fn workspace_text(workspace: &Workspace, scoped: bool) -> Option<String> {
     let description = workspace.description.trim();
     if description.is_empty() && workspace.rules.is_empty() {
         return None;
     }
     let mut parts = Vec::new();
+    if scoped {
+        parts.push(WORKSPACE_SCOPE.to_string());
+    }
     if !description.is_empty() {
         parts.push(tag::body(description));
     }
     if !workspace.rules.is_empty() {
         let lines = crate::rules::lines(crate::rules::Owner::Workspace(&workspace.id), &workspace.rules);
-        parts.push(format!("Rules for everyone who works here:\n{lines}"));
+        let header = if scoped { "Rules:" } else { "Rules for everyone who works here:" };
+        parts.push(format!("{header}\n{lines}"));
     }
     Some(parts.join("\n\n"))
 }
+
+/// Whose the `<workspace>` block is: what it says holds for every reader, not only the one reading.
+const WORKSPACE_SCOPE: &str = "For everyone who works here: you, the other bots, subagents and the user's sessions.";
 
 /// The workspace's `<workspace>` block, with a line break either side; empty
 /// when the user wrote nothing about it. Its name is the user's, so it goes
 /// through [`tag::attr`].
 pub fn workspace(workspace: Option<&Workspace>) -> String {
+    workspace_block(workspace, true)
+}
+
+fn workspace_block(workspace: Option<&Workspace>, scoped: bool) -> String {
     let Some(workspace) = workspace else { return String::new() };
-    match workspace_text(workspace) {
+    match workspace_text(workspace, scoped) {
         Some(text) => format!("\n{}\n", tag::block(tag::WORKSPACE, &[("name", workspace.name.trim())], &text)),
         None => String::new(),
     }
@@ -435,7 +452,7 @@ pub fn description_update(name: Option<&str>, description: Option<&str>) -> Opti
 /// A change to the workspace's description or rules, whole, since it replaces
 /// what the instructions say. `None` or an empty workspace says it is cleared.
 pub fn workspace_update(workspace: Option<&Workspace>) -> String {
-    let said = workspace.and_then(|workspace| workspace_text(workspace).map(|text| (workspace, text)));
+    let said = workspace.and_then(|workspace| workspace_text(workspace, true).map(|text| (workspace, text)));
     let body = match said {
         Some((workspace, text)) => format!(
             "The workspace \"{}\" changed. This replaces the `<workspace>` in your instructions:\n{text}",
@@ -556,8 +573,9 @@ fn digest(text: &str) -> String {
     crate::bot_episode::digest(text)
 }
 
-fn workspace_digest(section: Option<&Workspace>) -> String {
-    let section = workspace(section);
+/// The digest of the `<workspace>` block as it renders; `""` when the user wrote nothing.
+pub fn workspace_digest(section: Option<&Workspace>) -> String {
+    let section = workspace_block(section, false);
     if section.is_empty() {
         String::new()
     } else {
@@ -872,10 +890,12 @@ mod tests {
         let day = crate::store::stamp(1_792_000_000_000).split(' ').next().unwrap().to_string();
         assert!(
             text.contains(&format!(
-                "<memory>\nWhat you keep between conversations, one entry a line. A user entry is the user's decision or \
-                 something they asked you to remember; a learned one is what you noticed yourself, a note to consult, \
-                 not an order. When they disagree, the user's current message wins, then user entries, then the \
-                 workspace's rules, then learned entries.\n\nm1 (user) Never push to master.\n\
+                "<memory>\nWhat you keep between conversations, one entry a line, yours alone: no other bot or session reads it. \
+                 A user entry is the user's decision or something they asked you to remember; a learned one is what you \
+                 noticed yourself, a note to consult, not an order. When they disagree, the user's current message wins, \
+                 then user entries, then the workspace's rules, then learned entries. An order about how anyone works \
+                 here (git, commits, language, how to reply) goes to `mcp__crew__workspace_rules`; one about your own work \
+                 or way of being, here.\n\nm1 (user) Never push to master.\n\
                  m4 (learned, {day}) The staging deploy needs the VPN.\n</memory>\n\n<turns>"
             )),
             "{text}"
@@ -899,6 +919,36 @@ mod tests {
         assert_eq!(held.matches("</memory>").count(), 1, "{held}");
         let empty = render_bot(Harness::Mcp, &tools);
         assert!(empty.contains("\n\nNone yet.\n</memory>"), "{empty}");
+    }
+
+    /// Where an order goes is said in three places and no more: the two tools' descriptions, one line
+    /// in the bot's prompt and one in a session of the user's. Each block says whose it is.
+    #[test]
+    fn the_criterion_for_where_an_order_goes_is_said_in_one_place_per_reader() {
+        let tools = every(CallerKind::Bot);
+        let bot_text = render_bot(Harness::Mcp, &tools);
+        assert!(bot_text.contains("yours alone: no other bot or session reads it"), "{bot_text}");
+        assert!(bot_text.contains("An order about how anyone works here (git, commits, language, how to reply) goes to `mcp__crew__workspace_rules`; one about your own work or way of being, here."), "{bot_text}");
+        let shell = terminal("Shell", Harness::Mcp);
+        assert!(shell.contains("`mcp__crew__workspace_rules` saves an order about how anyone works in this workspace"), "{shell}");
+        assert!(shell.contains("What is about one bot's own work is that bot's, not the workspace's."), "{shell}");
+        // A subagent has neither tool, so its prompt does not name them.
+        let child = session(&Session {
+            parent: Parent::User,
+            place: PLACE,
+            harness: Harness::Mcp,
+            tools: &every(CallerKind::Child),
+            question_tool: false,
+            workspace: None,
+        });
+        assert!(!child.contains("workspace_rules"), "{child}");
+        // The two tools say what goes in each and what goes in the other.
+        let catalog = crate::tools::catalog();
+        let describe = |name: &str| catalog.iter().find(|tool| tool.name == name).expect(name).description;
+        assert!(describe("workspace_rules").contains("goes to that bot's `memory` instead"));
+        assert!(describe("workspace_rules").contains("Never on your own initiative"));
+        assert!(describe("update_workspace_description").contains("Orders go to `workspace_rules`"));
+        assert!(describe("memory").contains("goes to `workspace_rules`, not here"));
     }
 
     /// The workspace's description and rules sit under the bot's own
@@ -925,8 +975,8 @@ mod tests {
         });
         assert!(
             text.contains(
-                "You run the house.\n</description>\n\n<workspace name=\"crew\">\nA desktop app.\n\nRules for everyone who works here:\n\
-                 [w1] Commits in English.\n[w3] Never push.\n</workspace>\n\n<conversation>"
+                "You run the house.\n</description>\n\n<workspace name=\"crew\">\nFor everyone who works here: you, the other bots, subagents and the user's sessions.\n\n\
+                 A desktop app.\n\nRules:\n[w1] Commits in English.\n[w3] Never push.\n</workspace>\n\n<conversation>"
             ),
             "{text}"
         );
@@ -938,14 +988,14 @@ mod tests {
             question_tool: false,
             workspace: Some(&place),
         });
-        assert!(child.contains("on branch main.\n\n<workspace name=\"crew\">\nA desktop app.\n"), "{child}");
+        assert!(child.contains("on branch main.\n\n<workspace name=\"crew\">\nFor everyone who works here: you, the other bots, subagents and the user's sessions.\n\nA desktop app.\n"), "{child}");
         assert!(child.contains("[w3] Never push.\n</workspace>\n\nYour final message"), "{child}");
         let blank = Workspace { name: "crew".into(), ..Workspace::default() };
         assert_eq!(workspace(Some(&blank)), "");
         let rules_only = Workspace { rules: vec![rule(1, "Never push.")], ..blank };
         assert_eq!(
             workspace(Some(&rules_only)),
-            "\n<workspace name=\"crew\">\nRules for everyone who works here:\n[w1] Never push.\n</workspace>\n"
+            "\n<workspace name=\"crew\">\nFor everyone who works here: you, the other bots, subagents and the user's sessions.\n\nRules:\n[w1] Never push.\n</workspace>\n"
         );
     }
 
@@ -1394,7 +1444,8 @@ mod tests {
         assert_eq!(
             workspace_update(Some(&section)),
             "<workspace_update>\nThe workspace \"App\" changed. This replaces the `<workspace>` in your instructions:\n\
-             A small web app for the shop.\n\nRules for everyone who works here:\n[w1] Reply in plain language.\n[w2] Never push.\n</workspace_update>"
+             For everyone who works here: you, the other bots, subagents and the user's sessions.\n\nA small web app for the shop.\n\n\
+             Rules:\n[w1] Reply in plain language.\n[w2] Never push.\n</workspace_update>"
         );
         let said = "<workspace_update>\nWhat the workspace said was cleared; nothing replaces it.\n</workspace_update>";
         assert_eq!(workspace_update(None), said);
