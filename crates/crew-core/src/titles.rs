@@ -21,7 +21,7 @@ use crate::shell_path;
 pub const CODEX_MODEL: &str = "gpt-6-luna";
 /// The model a Claude CLI asked for a name runs on. The name itself comes
 /// from the CLI's own small model; this keeps the process from loading more.
-const CLAUDE_MODEL: &str = "haiku";
+pub(crate) const CLAUDE_MODEL: &str = "haiku";
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a CLI that answered gets to write what it holds and exit.
 const EXIT_GRACE: Duration = Duration::from_secs(10);
@@ -113,19 +113,9 @@ fn ask_claude(child: &mut Child, description: &str) -> Result<String, String> {
 /// either still names.
 pub fn codex_name(binary: &Path, description: &str) -> Result<String, String> {
     let dir = crate::paths::tmp("titles");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("codex title: {e}"))?;
-    let instructions = dir.join("instructions.md");
-    std::fs::write(&instructions, "You write short titles for chats.\n").map_err(|e| format!("codex title: {e}"))?;
-    let instructions = serde_json::to_string(&instructions.to_string_lossy()).unwrap_or_default();
-    let mut child = Command::new(binary)
-        .args(["exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"])
-        .args(["-s", "read-only", "-m", CODEX_MODEL, "--json"])
-        .args(["-c", "model_reasoning_effort=\"low\"", "-c", "tools.web_search=false", "-c", "project_doc_max_bytes=0"])
-        .args(["-c", "features.apps=false", "-c", "features.plugins=false"])
-        .args(["-c", &format!("model_instructions_file={instructions}")])
+    let mut command = codex_isolated(binary, &dir, "You write short titles for chats.\n")?;
+    let mut child = command
         .arg(title_prompt(description))
-        .env("PATH", shell_path::joined())
-        .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -137,7 +127,29 @@ pub fn codex_name(binary: &Path, description: &str) -> Result<String, String> {
         return Err("codex title: no answer".into());
     }
     let lines = reader.join().unwrap_or_default();
-    codex_reply(&lines).ok_or_else(|| "codex title: no name".into())
+    codex_reply(&lines).and_then(|text| clean(&text)).ok_or_else(|| "codex title: no name".into())
+}
+
+/// A `codex exec` for a job of its own, in `dir` (made, empty of anything the
+/// user keeps): Codex's cheapest model at low effort, in a read-only sandbox, that
+/// leaves no thread behind and reads none of the user's config, rules or
+/// project docs, with `instructions` as its system prompt. The caller adds
+/// the prompt (an argument, or stdin) and the pipes.
+pub(crate) fn codex_isolated(binary: &Path, dir: &Path, instructions: &str) -> Result<Command, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("codex: {e}"))?;
+    let file = dir.join("instructions.md");
+    std::fs::write(&file, instructions).map_err(|e| format!("codex: {e}"))?;
+    let file = serde_json::to_string(&file.to_string_lossy()).unwrap_or_default();
+    let mut command = Command::new(binary);
+    command
+        .args(["exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"])
+        .args(["-s", "read-only", "-m", CODEX_MODEL, "--json"])
+        .args(["-c", "model_reasoning_effort=\"low\"", "-c", "tools.web_search=false", "-c", "project_doc_max_bytes=0"])
+        .args(["-c", "features.apps=false", "-c", "features.plugins=false"])
+        .args(["-c", &format!("model_instructions_file={file}")])
+        .env("PATH", shell_path::joined())
+        .current_dir(dir);
+    Ok(command)
 }
 
 /// Names what the chat is about, the way the user would look for it among
@@ -152,7 +164,7 @@ fn title_prompt(description: &str) -> String {
 }
 
 /// The last thing the model said in a `codex exec --json` run.
-fn codex_reply(lines: &[String]) -> Option<String> {
+pub(crate) fn codex_reply(lines: &[String]) -> Option<String> {
     lines
         .iter()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -162,7 +174,6 @@ fn codex_reply(lines: &[String]) -> Option<String> {
             (item.get("type")?.as_str()? == "agent_message").then(|| item.get("text")?.as_str().map(str::to_string))?
         })
         .last()
-        .and_then(|text| clean(&text))
 }
 
 /// Names Codex thread `id` the way its own `thread/name/set` does: a line in
@@ -182,7 +193,7 @@ fn clean(name: &str) -> Option<String> {
 }
 
 /// Whether the child exited within `limit`; one that did not is killed.
-fn settle(child: &mut Child, limit: Duration) -> bool {
+pub(crate) fn settle(child: &mut Child, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         if let Ok(Some(_)) = child.try_wait() {
@@ -224,7 +235,8 @@ mod tests {
             json!({ "type": "turn.completed" }),
         ]
         .map(|line| line.to_string());
-        assert_eq!(codex_reply(&lines).as_deref(), Some("Arreglar títulos del sidebar"));
+        assert_eq!(codex_reply(&lines).as_deref(), Some("\"Arreglar títulos del sidebar\""));
+        assert_eq!(codex_reply(&lines).and_then(|text| clean(&text)).as_deref(), Some("Arreglar títulos del sidebar"));
         assert_eq!(codex_reply(&[]), None);
     }
 

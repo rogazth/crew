@@ -11,6 +11,10 @@
     "maxBytes": 6152,
     "crewMentions": 1
   },
+  "dream_system": {
+    "maxBytes": 1779,
+    "crewMentions": 1
+  },
   "mcp_instructions_bot": {
     "maxBytes": 69,
     "crewMentions": 1
