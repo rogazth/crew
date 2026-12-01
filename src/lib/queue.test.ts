@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Block } from "./blocks";
 import type { ThreadLetter } from "./protocol";
-import { transcriptPending, userQueue, whileWorkingOf } from "./queue";
+import { sameQueue, transcriptPending, userQueue, whileWorkingOf } from "./queue";
 
 const YOU = { id: "", name: "You", kind: "user" };
 const LEAD = { id: "lead", name: "Lead", kind: "bot" };
@@ -41,5 +41,13 @@ describe("the user's queue", () => {
       { id: "later", text: "later", files: ["/a.png"], steering: false },
     ]);
     expect(transcriptPending(pending).map((l) => l.id)).toEqual(["turn", "now", "later", "report"]);
+  });
+
+  it("reads a queue rebuilt from the same letters as the one it was", () => {
+    const pending = [letter("later", YOU, "waiting", ["/a.png"]), letter("now", YOU, "steering")];
+    const blocks: Block[] = [{ id: "b", role: "assistant", text: "streaming" }];
+    expect(sameQueue(userQueue(pending, blocks), userQueue(pending, [...blocks]))).toBe(true);
+    expect(sameQueue(userQueue(pending, blocks), userQueue(pending.slice(1), blocks))).toBe(false);
+    expect(sameQueue(userQueue(pending, blocks), userQueue([letter("later", YOU, "waiting", ["/b.png"]), pending[1]!], blocks))).toBe(false);
   });
 });

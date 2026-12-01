@@ -25,7 +25,7 @@ import { clearFirstPrompt, forgetUnsent, noteUnsent, peekFirstFiles, peekFirstPr
 import { agentNote, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
 import { mentionedFiles, mentionTokens, wasPicked } from "../lib/mentions";
 import { dispatchOf } from "../lib/slashCommands";
-import { transcriptPending, userQueue, whileWorkingOf } from "../lib/queue";
+import { sameQueue, transcriptPending, userQueue, whileWorkingOf } from "../lib/queue";
 import type { AgentChoice } from "../lib/providers";
 import { BackgroundContext, WorkContext, ChatContext, LetterContext, useChatActions, type BackgroundScope, type LetterScope } from "./chat/context";
 import { useFileDrop } from "../hooks/useFileDrop";
@@ -99,7 +99,11 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
   // A session with history draws nothing until it is read: drawn early, its empty chat (the intro, the
   // composer centred) would show for a beat and then jump away as the transcript lands.
   const settling = !ready && held.length === 0 && (!!session.providerSessionId || (session.cursor ?? 0) > 0);
-  const waiting = useMemo(() => userQueue(pending, held), [held, pending]);
+  // Read again with every block that streams in, and the same list nearly always: a new one would redraw the whole thread's consumers of the queue.
+  const queued = useMemo(() => userQueue(pending, held), [held, pending]);
+  const [kept, keep] = useState(queued);
+  if (!sameQueue(kept, queued)) keep(queued);
+  const waiting = sameQueue(kept, queued) ? kept : queued;
   const whileWorking = whileWorkingOf(session.provider);
   const panel = useBackgroundPanel(session, sessions, processes);
   const menu = useCommands(session.id);
