@@ -22,7 +22,7 @@ import {
   SearchIcon,
   type LucideIcon as Icon,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { ActionMenu } from "./ActionMenu";
 import { applyHeld, holdOrder, type HeldOrder } from "../lib/heldOrder";
 import { WorkspaceTile } from "./WorkspaceTile";
@@ -229,6 +229,8 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   }, [props.sessions]);
 
   const now = useNow(60_000, prefs !== null && prefs.recency !== "any");
+  // The rows say how long ago they moved: "3m" is redrawn when the minute turns, not by every render of the panel.
+  const minute = Math.floor(useNow(60_000, prefs !== null && shows(prefs, "updated")) / 60_000);
   const mode: Grouping = props.home ? "none" : grouping;
   // By status, only Idle grows without end: what needs you, runs or waits unread is never folded.
   const trim = useCallback(
@@ -324,17 +326,39 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     setSearching(true);
   }
 
+  // The rows read what the panel holds now through this, so one that did not change is not drawn again.
+  const doing = useRef<RowActions | null>(null);
+  useLayoutEffect(() => {
+    doing.current = {
+      select: (session, event) => pick(session, modifiersOf(event)),
+      menu: openMenu,
+      clear: () => setHeld(null),
+      remove: removeFrom,
+      rename: (id) => setRenaming(id),
+      edit: props.onEdit,
+    };
+  });
+  const actions = useMemo<RowActions>(
+    () => ({
+      select: (session, event) => doing.current?.select(session, event),
+      menu: (point, session) => doing.current?.menu(point, session),
+      clear: () => doing.current?.clear(),
+      remove: (session) => doing.current?.remove(session),
+      rename: (id) => doing.current?.rename(id),
+      edit: (session) => doing.current?.edit(session),
+    }),
+    [],
+  );
+
   const card = (session: Session): CardProps => ({
     session,
     prefs: prefs!,
     active: session.id === activeId,
     selected: selected.has(session.id),
     dot: dotOf(session, activeId),
-    onSelect: (event) => pick(session, modifiersOf(event)),
-    onMenu: (point) => openMenu(point, session),
     menuOpen: menu?.kind === "session" && menu.session.id === session.id,
-    onClearSelection: () => setHeld(null),
-    onRemove: () => removeFrom(session),
+    minute,
+    actions,
   });
 
   const rename = (session: Session) => ({
@@ -354,16 +378,10 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
       return editing ? (
         <RenameRow key={session.id} className="h-8 px-1" {...editing} />
       ) : (
-        <Line key={session.id} {...card(session)} onRename={() => setRenaming(session.id)} />
+        <Line key={session.id} {...card(session)} />
       );
     return (
-      <TwoLines
-        key={session.id}
-        {...card(session)}
-        place={{ label: worktreeLabel(tree), tree }}
-        editing={editing}
-        onRename={() => setRenaming(session.id)}
-      />
+      <TwoLines key={session.id} {...card(session)} tree={tree} editing={editing} />
     );
   };
 
@@ -403,7 +421,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                 <SortableList ids={bots.map((s) => s.id)} disabled={!botsDraggable} onReorder={props.onReorder}>
                   {bots.map((session, at) => (
                     <SortableItem key={session.id} id={session.id} index={at} group="bots" disabled={!botsDraggable}>
-                      <Tile {...card(session)} failed={failing.has(session.id)} onEdit={() => props.onEdit(session)} />
+                      <Tile {...card(session)} failed={failing.has(session.id)} />
                     </SortableItem>
                   ))}
                 </SortableList>
@@ -812,6 +830,16 @@ function SidebarFind({
 
 // ── Bots and sessions ───────────────────────────────────────────────────────
 
+/** What a row does, for every row alike: one stable object, so a row that did not change is not drawn again. */
+type RowActions = {
+  select: (session: Session, event: MouseEvent<HTMLButtonElement>) => void;
+  menu: (point: MenuPoint, session: Session) => void;
+  clear: () => void;
+  remove: (session: Session) => void;
+  rename: (id: string) => void;
+  edit: (session: Session) => void;
+};
+
 type CardProps = {
   session: Session;
   prefs: SidebarPrefs;
@@ -819,12 +847,11 @@ type CardProps = {
   selected: boolean;
   /** Its status with pauses, failures and unread news folded in. */
   dot: SessionStatus;
-  onSelect: (event: MouseEvent<HTMLButtonElement>) => void;
-  onMenu: (point: MenuPoint) => void;
   /** Its menu is up: the ellipsis that opens it stays shown. */
   menuOpen: boolean;
-  onClearSelection: () => void;
-  onRemove: () => void;
+  /** The minute it is drawn in: "3m" under its name moves on without the row changing. */
+  minute: number;
+  actions: RowActions;
 };
 
 /**
@@ -886,16 +913,16 @@ function cardKeys(on: { rename?: (() => void) | undefined; menu: (point: MenuPoi
 }
 
 /** A bot, as today: its face and its name, its status on the face's corner. */
-function Tile({ session, active, selected, failed, onSelect, onMenu, onClearSelection, onRemove, onEdit }: CardProps & { failed: boolean; onEdit: () => void }) {
+const Tile = memo(function Tile({ session, active, selected, failed, actions }: CardProps & { failed: boolean }) {
   return (
     <button
       type="button"
       data-nav
       data-session={session.id}
       data-selected={selected || undefined}
-      onClick={onSelect}
-      onContextMenu={(event) => onMenu(menuFromEvent(event))}
-      onKeyDown={cardKeys({ rename: onEdit, menu: onMenu, clear: onClearSelection, remove: onRemove })}
+      onClick={(event) => actions.select(session, event)}
+      onContextMenu={(event) => actions.menu(menuFromEvent(event), session)}
+      onKeyDown={cardKeys({ rename: () => actions.edit(session), menu: (point) => actions.menu(point, session), clear: actions.clear, remove: () => actions.remove(session) })}
       title={session.description || session.name}
       aria-current={active ? "page" : undefined}
       aria-label={session.name}
@@ -911,7 +938,7 @@ function Tile({ session, active, selected, failed, onSelect, onMenu, onClearSele
       <span className={`w-full truncate text-center text-[12px] ${active ? "font-medium" : ""}`}>{session.name}</span>
     </button>
   );
-}
+});
 
 const BADGE: Partial<Record<SessionStatus, string>> = {
   "needs-input": "bg-warning",
@@ -940,19 +967,8 @@ const titleOf = (session: Session) =>
   `${session.name} — ${providerLine(session.provider, session.model)}${session.launchedBy ? `\nStarted by ${session.launchedByName ?? "a session"}` : ""}`;
 
 /** A session on one line, under its worktree's heading: what runs it, its name, when, its dot. */
-function Line({
-  session,
-  prefs,
-  active,
-  selected,
-  dot,
-  onSelect,
-  onMenu,
-  menuOpen,
-  onClearSelection,
-  onRemove,
-  onRename,
-}: CardProps & { onRename: () => void }) {
+const Line = memo(function Line({ session, prefs, active, selected, dot, menuOpen, actions }: CardProps) {
+  const onMenu = (point: MenuPoint) => actions.menu(point, session);
   return (
     <div className="group/row relative">
       <button
@@ -960,9 +976,9 @@ function Line({
         data-nav
         data-session={session.id}
         data-selected={selected || undefined}
-        onClick={onSelect}
+        onClick={(event) => actions.select(session, event)}
         onContextMenu={(event) => onMenu(menuFromEvent(event))}
-        onKeyDown={cardKeys({ rename: onRename, menu: onMenu, clear: onClearSelection, remove: onRemove })}
+        onKeyDown={cardKeys({ rename: () => actions.rename(session.id), menu: onMenu, clear: actions.clear, remove: () => actions.remove(session) })}
         title={titleOf(session)}
         aria-current={active ? "page" : undefined}
         className={`flex h-8 w-full items-center gap-2.5 rounded-chrome px-2 text-left transition-colors duration-150 ease-out ${SURFACE(active, selected)} ${FOCUS}`}
@@ -977,39 +993,35 @@ function Line({
       <RowMenuButton label={session.name} open={menuOpen} onMenu={onMenu} />
     </div>
   );
-}
+});
 
 /**
  * A session on two lines: what runs it, its name and its dot; under the name,
  * the worktree it belongs to and when it last moved. Renaming swaps the name
  * for the field and keeps the second line where it was.
  */
-function TwoLines({
+const TwoLines = memo(function TwoLines({
   session,
   prefs,
   active,
   selected,
   dot,
-  place,
+  tree,
   editing,
-  onSelect,
-  onMenu,
   menuOpen,
-  onClearSelection,
-  onRemove,
-  onRename,
+  actions,
 }: CardProps & {
-  place: { label: string; tree: Worktree };
+  tree: Worktree;
   editing: { initial: string; onCommit: (name: string) => void; onCancel: () => void } | null;
-  onRename: () => void;
 }) {
+  const onMenu = (point: MenuPoint) => actions.menu(point, session);
   // The second line keeps the first's columns: the worktree's glyph sits under the provider's mark.
   const second = (
     <span className="flex h-4 min-w-0 items-center gap-2.5 text-[11.5px] text-text-muted">
       <span className="grid w-4 shrink-0 place-items-center">
-        <TreeGlyph tree={place.tree} className="size-3 shrink-0" />
+        <TreeGlyph tree={tree} className="size-3 shrink-0" />
       </span>
-      <span className="min-w-0 flex-1 truncate">{place.label}</span>
+      <span className="min-w-0 flex-1 truncate">{worktreeLabel(tree)}</span>
       {shows(prefs, "updated") && <span className="shrink-0 text-placeholder tabular-nums">{elapsed(session.updatedAt)}</span>}
     </span>
   );
@@ -1036,9 +1048,9 @@ function TwoLines({
         data-nav
         data-session={session.id}
         data-selected={selected || undefined}
-        onClick={onSelect}
+        onClick={(event) => actions.select(session, event)}
         onContextMenu={(event) => onMenu(menuFromEvent(event))}
-        onKeyDown={cardKeys({ rename: onRename, menu: onMenu, clear: onClearSelection, remove: onRemove })}
+        onKeyDown={cardKeys({ rename: () => actions.rename(session.id), menu: onMenu, clear: actions.clear, remove: () => actions.remove(session) })}
         title={titleOf(session)}
         aria-current={active ? "page" : undefined}
         className={`flex w-full flex-col gap-0.5 rounded-chrome px-2 py-1 text-left transition-colors duration-150 ease-out ${SURFACE(active, selected)} ${FOCUS}`}
@@ -1057,5 +1069,5 @@ function TwoLines({
       <RowMenuButton label={session.name} open={menuOpen} onMenu={onMenu} />
     </div>
   );
-}
+});
 
