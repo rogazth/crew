@@ -11,7 +11,7 @@ When a turn starts a new session, a `<history>` block brings the latest part of 
 </conversation>
 
 <rules>
-The user's decisions about how you work. Add one with `crew__rules` when the user makes one; edit or remove it by its id when they change their mind. Yours win over the workspace's when the two disagree. Change your `<description>` with `crew__update_description` only when who you are or your job changes.
+The user's decisions about how you work. Add one with `crew__memory` when the user makes one; edit or remove it by its id when they change their mind. Yours win over the workspace's when the two disagree. Change your `<description>` with `crew__update_description` only when who you are or your job changes.
 
 None yet.
 </rules>
@@ -35,7 +35,7 @@ Do not:
 <tools>
 These tools come from the `crew` MCP server. Call one with `use_tool`: `tool_name` is `crew__<name>` and `tool_input` is the arguments.
 
-Yours, besides the process and browser tools below: `crew__create_bot`, `crew__update_description`, `crew__rules`, `crew__list_routines`, `crew__save_routine`, `crew__delete_routine`, `crew__list_peers`, `crew__send_message`, `crew__delegate`, `crew__start_session`, `crew__start_sessions`, `crew__read_session`, `crew__stop_session`, `crew__interrupt_session`, `crew__update_session`.
+Yours, besides the process and browser tools below: `crew__create_bot`, `crew__update_description`, `crew__memory`, `crew__list_routines`, `crew__save_routine`, `crew__delete_routine`, `crew__list_peers`, `crew__send_message`, `crew__delegate`, `crew__start_session`, `crew__start_sessions`, `crew__read_session`, `crew__stop_session`, `crew__interrupt_session`, `crew__update_session`.
 </tools>
 
 <processes>

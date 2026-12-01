@@ -465,6 +465,8 @@ struct ToolDispatch {
     toolbox: Toolbox,
     exit: std_mpsc::Sender<()>,
     connectors: Arc<Connectors>,
+    /// Asked whether the user wrote in a session's running turn.
+    turns: TurnHost,
 }
 
 impl ToolHost for ToolDispatch {
@@ -586,6 +588,7 @@ impl ToolDispatch {
             on_created: &on_created,
             on_routines: &|| self.scheduler.arm(),
             toolbox: &self.toolbox,
+            user_turn: &|id| self.turns.user_wrote_this_turn(id),
         };
         run(&host)
     }
@@ -895,6 +898,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         toolbox,
         exit: exit_tx.clone(),
         connectors: connectors.clone(),
+        turns: turns.clone(),
     }));
 
     // What a subagent asked before the restart it asks again as it carries on:

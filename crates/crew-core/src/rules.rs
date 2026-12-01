@@ -455,17 +455,11 @@ pub fn typed_by_user(block: &Block) -> bool {
 
 /// The rules as the prompt shows them, one a line: `[r1] Never push to
 /// master.` A rule is the user's text, so it cannot close the block it is in.
-/// The prompt is not told about the memory's labels until it shows the memory
-/// as one block (`memory_lines`).
 pub fn lines(owner: Owner, rules: &[Rule]) -> String {
     if rules.is_empty() {
         return "None yet.".into();
     }
-    let shown = |id: i64| match owner {
-        Owner::Bot(_) => format!("r{id}"),
-        Owner::Workspace(_) => owner.label(id),
-    };
-    rules.iter().map(|rule| format!("[{}] {}", shown(rule.id), crate::prompts::tag::body(&tidy(&rule.body)))).collect::<Vec<_>>().join("\n")
+    rules.iter().map(|rule| format!("[{}] {}", owner.label(rule.id), crate::prompts::tag::body(&tidy(&rule.body)))).collect::<Vec<_>>().join("\n")
 }
 
 /// A bot's memory as it is shown, one entry a line, each with who wrote it:
@@ -664,7 +658,7 @@ mod tests {
     fn each_rule_is_one_line() {
         let (store, bot, _) = store();
         apply(&store, Owner::Bot(&bot), vec![add("Never push to master."), add("Run the tests.")]).unwrap().unwrap();
-        assert_eq!(lines(Owner::Bot(&bot), &list(&store, Owner::Bot(&bot)).unwrap()), "[r1] Never push to master.\n[r2] Run the tests.");
+        assert_eq!(lines(Owner::Bot(&bot), &list(&store, Owner::Bot(&bot)).unwrap()), "[m1] Never push to master.\n[m2] Run the tests.");
         assert_eq!(lines(Owner::Bot(&bot), &[]), "None yet.");
     }
 

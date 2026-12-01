@@ -2818,6 +2818,7 @@ while True:
                 on_created: &|_| {},
                 on_routines: &|| {},
                 toolbox: &self.turns.toolbox(),
+                user_turn: &|id| self.turns.user_wrote_this_turn(id),
             };
             crate::tools::handle(&host, caller, method, params)
         }
@@ -2829,6 +2830,7 @@ while True:
                 on_created: &|_| {},
                 on_routines: &|| {},
                 toolbox: &self.turns.toolbox(),
+                user_turn: &|id| self.turns.user_wrote_this_turn(id),
             };
             crate::tools::handle_opencode(&host, caller, method, params)
         }
@@ -3550,7 +3552,7 @@ while True:
     }
 
     fn add_bot_rule(w: &World, bot: &Session, body: &str) {
-        let change = crate::rules::Change::Add { body: body.into() };
+        let change = crate::rules::Change::Add { body: body.into(), origin: crate::rules::Origin::User };
         crate::rules::apply(w.turns.store(), crate::rules::Owner::Bot(&bot.id), vec![change]).expect("apply").expect("done");
     }
 
@@ -3590,7 +3592,7 @@ while True:
         assert_eq!(first, second, "the same prompt");
         let said = claude_said(&w);
         assert!(!said[0].contains("_update"), "{said:?}");
-        assert!(said[1].contains("<rules_update>\n") && said[1].contains("Added [r1] Spike is yours"), "{said:?}");
+        assert!(said[1].contains("<rules_update>\n") && said[1].contains("Added [m1] Spike is yours"), "{said:?}");
         assert!(said[1].ends_with("\n\ntwo"), "{said:?}");
         let episode = crate::bot_episode::get(w.turns.store(), &bot.id).expect("read").expect("an episode");
         assert_eq!(episode.turns, 2, "the same episode");
@@ -3621,7 +3623,7 @@ while True:
         let launches = launched(&w.dir.join("claude-launch.log"));
         assert_eq!(launches.len(), 2, "{launches:?}");
         assert!(
-            after_flag(&launches[1], "--append-system-prompt").is_some_and(|told| told.contains("[r1] Never push.")),
+            after_flag(&launches[1], "--append-system-prompt").is_some_and(|told| told.contains("[m1] Never push.")),
             "{launches:?}"
         );
         assert!(!claude_said(&w)[1].contains("_update"), "{:?}", claude_said(&w));
@@ -5475,7 +5477,7 @@ time.sleep(600)
         let text = turns[1]["input"][0]["text"].as_str().unwrap_or_default();
         assert!(text.starts_with("<turn block=\"3\" date=\""), "{text}");
         assert!(text.contains("<workspace_update>") && text.contains("The client's shop."), "{text}");
-        assert!(text.contains("<rules_update>") && text.contains("Added [r1] Never push."), "{text}");
+        assert!(text.contains("<rules_update>") && text.contains("Added [m1] Never push."), "{text}");
         assert!(text.ends_with("\n\ntwo"), "{text}");
         assert_eq!(sent(&log, "thread/start").len(), 1, "the same thread");
     }
@@ -8129,6 +8131,7 @@ time.sleep(600)
             on_created: &|_| {},
             on_routines: &|| {},
             toolbox: &toolbox,
+            user_turn: &|_| false,
         };
         let listed = crate::tools::handle(&host, &shell, "tools/list", json!({})).expect("list");
         let send = listed["tools"].as_array().unwrap().iter().find(|t| t["name"] == "send_message").expect("send_message");

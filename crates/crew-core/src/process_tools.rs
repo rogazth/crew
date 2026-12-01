@@ -663,6 +663,7 @@ mod tests {
                 on_created: &|_| {},
                 on_routines: &|| {},
                 toolbox: &self.toolbox,
+                user_turn: &|_| false,
             };
             let out = handle(&host, caller, "tools/call", json!({ "name": name, "arguments": args })).unwrap();
             let text = out["content"][0]["text"].as_str().unwrap_or_default().to_string();
