@@ -316,12 +316,13 @@ fn parts(block: &Block, latest: bool, number: usize) -> Option<(String, String)>
                 None => ("user".to_string(), text),
             })
         }
+        // A bot's bubbles are cut by a `---` line the history has no use for: they read as paragraphs.
         BlockRole::Assistant if latest => {
-            let text = clip(&block.text, LATEST_LIMIT);
+            let text = clip(&crate::blocks::join_bubbles(&block.text), LATEST_LIMIT);
             (!text.is_empty()).then(|| ("you".to_string(), text))
         }
         BlockRole::Assistant => {
-            let text = first_paragraph(&block.text, number);
+            let text = first_paragraph(&crate::blocks::join_bubbles(&block.text), number);
             (!text.is_empty()).then(|| ("you".to_string(), text))
         }
         // A quiet line is kept for its place, not for anyone to read.
@@ -821,6 +822,25 @@ mod tests {
              [you] Corto.\n\
              [#4 · user] otra\n\
              [you] Último. Entero."
+        );
+    }
+
+    /// A reply in bubbles has no `---` in the history: its first bubble is its first paragraph.
+    #[test]
+    fn a_reply_in_bubbles_reads_as_paragraphs() {
+        let blocks = vec![
+            new_block(BlockRole::User, "hola"),
+            new_block(BlockRole::Assistant, "Listo el arreglo.\n---\nCorrí los tests y pasan.\n---\n¿Lo subo?"),
+            new_block(BlockRole::User, "sí"),
+            new_block(BlockRole::Assistant, "Subido.\n---\n```\n---\n```"),
+        ];
+        let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
+        assert_eq!(
+            unstamped(&out),
+            "[#1 · user] hola\n\
+             [you] Listo el arreglo. (+35 chars, block 2)\n\
+             [#3 · user] sí\n\
+             [you] Subido. ``` --- ```"
         );
     }
 
