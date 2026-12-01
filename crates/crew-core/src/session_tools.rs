@@ -435,8 +435,8 @@ impl SessionTools {
                     let about: String = line.chars().take(100).collect();
                     out["about"] = json!(if about.len() < line.len() { format!("{about}…") } else { about });
                 }
-                if row.kind == "child" {
-                    if let Some(used) = self.turns.context(&row.id).map(|reading| reading.used) {
+                if row.kind == "child" && row.parent_id.as_deref() == me {
+                    if let Some(used) = self.turns.context_used(&row.id) {
                         out["context_used"] = json!(used);
                     }
                 }
@@ -612,8 +612,8 @@ impl SessionTools {
             "waiting": waiting,
             "note": note
         });
-        if target.kind == "child" {
-            if let Some(used) = self.turns.context(&target.id).map(|reading| reading.used) {
+        if target.kind == "child" && target.parent_id.as_deref() == caller.session_id() {
+            if let Some(used) = self.turns.context_used(&target.id) {
                 out["context_used"] = json!(used);
             }
         }
@@ -677,7 +677,7 @@ impl SessionTools {
         let note = match caller {
             c if Self::woken_by_reports(c) => "It carries on with your answer. Its result wakes you when its turn ends.",
             Caller::Terminal(_) => {
-                "It carries on with your answer. Nothing wakes you when it reports: check it with read_session."
+                "It carries on with your answer. Nothing wakes you when it returns its result: check it with read_session."
             }
             _ => "It carries on with your answer.",
         };
@@ -1267,7 +1267,7 @@ impl SessionTools {
                         "cursor": event["cursor"],
                         "note": format!("send_message to {} continues the same job; read_session shows what it did.", row.id),
                     });
-                    if let Some(used) = self.turns.context(&row.id).map(|reading| reading.used) {
+                    if let Some(used) = self.turns.context_used(&row.id) {
                         result["context_used"] = json!(used);
                     }
                     for key in ["outcome"] {
@@ -8008,6 +8008,37 @@ time.sleep(600)
         let from_parent = crate::caller::Caller::from_session(w.row(parent.session_id().unwrap())).sender();
         let steered = w.turns.steer_text(&id, &from_parent, "more");
         assert!(steered.contains("your result at the end of this turn reaches it"), "{steered}");
+    }
+
+    /// The bot reads a context that is its own subagent's, that is not stale
+    /// and that is not 0.
+    #[test]
+    fn a_subagents_context_is_not_shown_stale_or_zero_or_to_anyone_but_its_parent() {
+        let w = world();
+        let bot = w.session("bot", "Planner", "full");
+        let other = w.session("bot", "Other", "full");
+        let id = w.start(&bot, "find it");
+        w.settle(&id);
+        let shown = |w: &World, who: &Caller| {
+            let listed = w.call(who, "list_peers", json!({})).expect("peers");
+            listed.as_array().unwrap().iter().find(|row| row["id"] == json!(id)).cloned().expect("listed")
+        };
+        let set = |used: u64, stale: Option<bool>| {
+            w.turns.record_context(
+                &id,
+                crew_protocol::ContextReading { used, window: Some(200_000), auto_compact_at: None, stale },
+            );
+        };
+        set(48_210, None);
+        assert_eq!(shown(&w, &bot)["context_used"], json!(48_210));
+        // Somebody else's subagent: nothing.
+        assert!(shown(&w, &other).get("context_used").is_none(), "{}", shown(&w, &other));
+        // Stale, after a compaction: nothing, not the old number.
+        set(48_210, Some(true));
+        assert!(shown(&w, &bot).get("context_used").is_none(), "{}", shown(&w, &bot));
+        // A 0 is not a reading.
+        set(0, None);
+        assert!(shown(&w, &bot).get("context_used").is_none(), "{}", shown(&w, &bot));
     }
 
     /// A subagent's context is a datum in the three places the bot reads of it

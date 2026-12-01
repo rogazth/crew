@@ -1188,6 +1188,26 @@ mod tests {
             texts.push((format!("tool {}", tool.name), format!("{} {}", tool.description, tool.schema)));
         }
         texts.push(("glossary".into(), crate::tools::GLOSSARY.to_string()));
+        // What the session tools answer with: the string literals of their code.
+        let source = include_str!("session_tools.rs");
+        let code = source.split("#[cfg(test)]\nmod tests").next().unwrap_or(source);
+        for (n, line) in code.lines().enumerate() {
+            let line = line.trim_start();
+            if line.starts_with("//") {
+                continue;
+            }
+            let mut inside = false;
+            let mut literal = String::new();
+            for ch in line.chars() {
+                if ch == '"' {
+                    inside = !inside;
+                    literal.push(' ');
+                } else if inside {
+                    literal.push(ch);
+                }
+            }
+            texts.push((format!("session_tools.rs:{}", n + 1), literal));
+        }
         for (name, text) in texts.into_iter().filter(|(name, _)| name != "routine") {
             assert!(!text.to_lowercase().contains("report"), "{name} says report: {text}");
         }
