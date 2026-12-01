@@ -31,7 +31,16 @@ pub fn info(agents_running: u32) -> MachineInfo {
         installed: AgentHost::installed(AGENT_CLIS.iter().map(|name| name.to_string()).collect()),
         opencode: Some(crew_core::shell_path::opencode_report()),
         socks_port: None,
+        started_at: STARTED.get().copied(),
     }
+}
+
+static STARTED: OnceLock<u64> = OnceLock::new();
+
+/// Called once, as the daemon starts: `info` reports it as `started_at`.
+pub fn mark_started() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let _ = STARTED.set(now);
 }
 
 /// Home's folder, as the environment's layout says (`~/Crew` for the installed app).

@@ -1014,7 +1014,12 @@ opencode?: string,
  * The SOCKS port beside `crewd serve`, for a remote workspace's browser.
  * Absent on the window's own daemon.
  */
-socksPort?: number, };
+socksPort?: number, 
+/**
+ * When the daemon started, in milliseconds since the epoch. Absent from a
+ * daemon older than the field.
+ */
+startedAt?: number, };
 
 /**
  * `machine_metrics`: the samples the daemon has kept, oldest first.

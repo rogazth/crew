@@ -141,6 +141,11 @@ pub struct MachineInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub socks_port: Option<u16>,
+    /// When the daemon started, in milliseconds since the epoch. Absent from a
+    /// daemon older than the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub started_at: Option<u64>,
 }
 
 /// One reading of the machine's load, kept by the daemon so a chart opens with history.

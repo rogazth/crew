@@ -29,6 +29,7 @@ import { useMachineMetrics } from "../../hooks/useMachineMetrics";
 import * as api from "../../lib/api";
 import { LOCAL, envOf, reconnect, refreshRemotes, type EnvLink } from "../../lib/client/registry";
 import { whereOf } from "../../lib/envText";
+import { elapsed } from "../../lib/time";
 import { openUrl, remotesHost } from "../../lib/host";
 import type { MachineSample } from "../../lib/protocol";
 import { compareVersions, errorText as message, type RemoteUpdateState, type Tailnet } from "../../lib/remotes";
@@ -346,7 +347,7 @@ function MachineCard({
         </span>
       </header>
       <dl className="mx-4 grid grid-cols-1 gap-x-8 gap-y-3 border-t border-hairline py-3 @[560px]:grid-cols-[1.2fr_1fr_1fr]">
-        <Stat label="Version">
+        <Stat label="Version" sub={live ? uptime(info?.startedAt) : null}>
           <Version link={link} newer={newer} />
         </Stat>
         <Stat label="CPU" sub={live && info ? `${info.load.toFixed(2)} on ${plural(info.cpus, "core")}` : null} chart>
@@ -374,6 +375,13 @@ function MachineCard({
       </dl>
     </article>
   );
+}
+
+/** How long the daemon has been up: "Up 2h 19m"; null from a daemon too old to say. */
+function uptime(startedAt: number | undefined): string | null {
+  if (startedAt === undefined) return null;
+  const since = elapsed(startedAt);
+  return since === "now" ? "Just started" : `Up ${since}`;
 }
 
 /** A label over its value, with at most one muted line under it. A `chart` keeps the sparkline's height before its first sample. */

@@ -286,6 +286,7 @@ fn run(dir: &Path, supervisor: Supervisor, listen: Listen, owner: Option<i32>) -
         }
     };
     let _ = std::fs::remove_file(dir.join(FAILED_STARTS));
+    crewd::machine::mark_started();
 
     let info = DaemonInfo { url: handle.url().to_string(), token: handle.token().to_string() };
     // Asked to stop while it was starting: nobody is told it is up.
