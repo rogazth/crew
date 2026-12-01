@@ -3,7 +3,7 @@ import { rememberBots } from '../lib/botNames';
 import { dispose, onSessionPatch, reconcile, rememberSessions } from '../lib/turnRuntime';
 import { client } from '../lib/client';
 import * as api from '../lib/api';
-import { applyUpdated } from '../lib/sessionList';
+import { applyUpdated, editQueue, editRegistry, type SessionChange } from '../lib/sessionList';
 import { reloadBotFaces } from './useBotFaces';
 import { useWorkspaceLink } from './useEnvLinks';
 import type { SessionCreated, SessionsDeleted, SessionUpdated } from '../lib/protocol';
@@ -82,21 +82,19 @@ export function useSessions(workspaceId: string | null) {
   useEffect(() => rememberBots(all), [all]);
   useEffect(() => rememberSessions(all), [all]);
 
-  /** A session is edited by id, whichever workspace holds it. */
-  const patchSession = useCallback((id: string, change: (session: Session) => Session) => {
-    setRegistry((prev) => {
-      const entry = Object.entries(prev).find(([, list]) => list.some((s) => s.id === id));
-      if (!entry) return prev;
-      const [workspace, list] = entry;
-      return { ...prev, [workspace]: list.map((s) => (s.id === id ? change(s) : s)) };
-    });
-  }, []);
+  // What the daemon's events change lands once per window: a burst of sessions
+  // finishing together is one render of the list, not one for each.
+  const edits = useMemo(() => editQueue((batch) => setRegistry((prev) => editRegistry(prev, batch))), []);
+  useEffect(() => () => edits.cancel(), [edits]);
+
+  /** A session is edited by id, whichever workspace holds it; what is waiting goes first, so the order holds. */
+  const patchSession = useCallback((id: string, change: SessionChange) => edits.push(id, change, true), [edits]);
 
   // The turn runtime keeps going while a tab is closed; its status and resume
   // id land here, whichever workspace is showing.
   useEffect(
-    () => onSessionPatch((id, patch) => patchSession(id, (session) => ({ ...session, ...patch }))),
-    [patchSession],
+    () => onSessionPatch((id, patch) => edits.push(id, (session) => ({ ...session, ...patch }))),
+    [edits],
   );
 
   /** The daemon already deleted these, with their worktree or for their age; the list lets them go. */
@@ -137,13 +135,13 @@ export function useSessions(workspaceId: string | null) {
     // description comes back with it.
     const unsubscribeUpdated = client.on('session-updated', (payload) => {
       const row = (payload as SessionUpdated).session as unknown as Session;
-      patchSession(row.id, (session) => applyUpdated(session, row));
+      edits.push(row.id, (session) => applyUpdated(session, row));
     });
     return () => {
       unsubscribe();
       unsubscribeUpdated();
     };
-  }, [patchSession]);
+  }, [edits]);
 
   // `settle` lets a caller hold the list back so the row and its sheet land together.
   const create = useCallback(
