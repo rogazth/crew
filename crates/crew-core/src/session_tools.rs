@@ -261,11 +261,10 @@ impl SessionTools {
     fn may_decide(&self, caller: &Caller, row: &Session, request: &Value) -> bool {
         match caller {
             Caller::User { .. } => true,
-            Caller::Bot(me) | Caller::Terminal(me) => {
+            Caller::Bot(me) | Caller::Terminal(me) | Caller::Child(me) => {
                 row.parent_id.as_deref() == Some(me.id.as_str())
                     && crate::turns::may_decide(&self.turns.effective_autonomy(me), request)
             }
-            _ => false,
         }
     }
 
@@ -365,9 +364,10 @@ impl SessionTools {
         Ok(())
     }
 
-    /// Whether a subagent's report starts a turn of `caller`'s: a bot's or a session's.
+    /// Whether a subagent's report starts a turn of `caller`'s: a bot's, a
+    /// session's or another subagent's.
     fn woken_by_reports(caller: &Caller) -> bool {
-        matches!(caller, Caller::Bot(_) | Caller::Terminal(_))
+        matches!(caller, Caller::Bot(_) | Caller::Terminal(_) | Caller::Child(_))
     }
 
     /// Who `to` is: a bot or a session in this workspace, by id. A name is
@@ -817,7 +817,9 @@ impl SessionTools {
                  separate session the user can see and talk to, and reports to nobody."
                 .into());
         }
-        self.depth_one(caller)?;
+        if how == Start::Launch {
+            self.no_tab_for_a_subagent(caller)?;
+        }
         let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(false);
         if how == Start::Launch && (wait || args.get("timeout_s").is_some_and(|raw| !raw.is_null())) {
             return Err("start_session does not wait: a separate session reports to nobody, so there is nothing to wait \
@@ -863,6 +865,10 @@ impl SessionTools {
             json!({
                 "status": "starting",
                 "note": match caller {
+                    Caller::Child(_) => "It is working on the prompt now. Its report wakes you when its turn ends: end your turn \
+                                         rather than wait. Your own report goes to whoever started you when you end a turn \
+                                         with nothing you started still running: that message is your result, so make it \
+                                         complete. read_session shows what it did.",
                     c if Self::woken_by_reports(c) => "It is working on the prompt now. Its report wakes you when its turn ends: end your \
                                        turn rather than wait. read_session shows what it did; send_message gives it more.",
                     Caller::Terminal(_) => "It is working on the prompt now. Nothing wakes you when it reports, so check it \
@@ -1057,26 +1063,26 @@ impl SessionTools {
         Ok((made, false))
     }
 
+    /// A subagent may delegate, to any depth, but not start a session: that
+    /// one opens a tab the user sees, and a subagent's work is its parent's.
+    /// It is not listed the start tools; a call that reaches them anyway
+    /// (opencode's one server lists every session the same tools) is told
+    /// what to do instead.
+    fn no_tab_for_a_subagent(&self, caller: &Caller) -> Result<(), String> {
+        if !matches!(caller, Caller::Child(_)) {
+            return Ok(());
+        }
+        Err("A subagent cannot start a session the user sees. Do this yourself or delegate it; if it has to be a session \
+             of its own, ask whoever started you with send_message."
+            .to_string())
+    }
+
     /// `start_sessions`: up to [`BATCH_MAX`] separate sessions in one call,
     /// each made on its own. An entry that fails does not stop the others, and
     /// a worktree made for one that then failed stays, named in its result.
-    /// Decision 28: a subagent works at depth one. It is not listed the start
-    /// tools; a call that reaches them anyway (opencode's one server lists
-    /// every session the same tools) is told what to do instead.
-    fn depth_one(&self, caller: &Caller) -> Result<(), String> {
-        let Caller::Child(me) = caller else { return Ok(()) };
-        Err(format!(
-            "A subagent cannot delegate or start sessions: do this yourself, or ask {} with send_message.",
-            match me.parent_id.as_deref() {
-                Some(parent) => format!("your parent ({})", self.who(Some(parent))),
-                None => "whoever started you".to_string(),
-            }
-        ))
-    }
-
     fn start_many(&self, caller: &Caller, args: &Value) -> Result<Value, String> {
         caller.workspace_id()?;
-        self.depth_one(caller)?;
+        self.no_tab_for_a_subagent(caller)?;
         let list = args
             .get("sessions")
             .and_then(Value::as_array)
@@ -2194,22 +2200,22 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "delegate",
             description: concat!(
-                "Hand one job to a subagent: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, for you, as a harness's own subagent would. It is nested under you. It sees nothing of your conversation: put everything it needs in the prompt. ",
+                "Hand one job to a subagent: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, nested under you. It sees nothing of your conversation: put everything it needs in the prompt. Your CLI's own subagent tool (Agent, spawn_agent) is for a helper of the same provider and model; delegate is for another provider or model, set autonomy or effort, or a worktree of its own. ",
                 "Each time it ends a turn you started, its final message, its report, comes back to you; a bot or a session is woken by it as a turn of its own (reports that come close together are one turn), so end your turn rather than wait or poll. A turn the user starts in its tab reports only to the user. read_session reads what it did, send_message gives it more or answers its question, stop_session ends it. ",
                 "wait: true blocks here until its turn ends and returns the report, or returns early with its questions if it asks one, or when it waits on the user; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
                 "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. A subagent keeps its conversation: one that finished, sat idle or was stopped picks up where it left off on your next send_message, so give it follow-up work rather than start another. ",
                 "request_id makes the call safe to retry: the same id from you returns the subagent the first call made. Use start_session instead when the user wants a separate session they can see and talk to. A bot outlives its sessions: to hand work to a bot, use send_message."
             ),
             schema: start_schema(true),
-            audience: Audience::PARENTS,
+            audience: Audience::EVERYONE,
             cli: vec![cli("sessions", "delegate").rest(&["prompt"]).eg("crew sessions delegate --provider codex --model gpt-5.6-luna --effort medium fix the failing login test\n  crew sessions delegate --model claude-sonnet-5-5 --effort low --wait --timeout-s 300 -- what does the billing webhook do?")],
         },
         Tool {
             name: "start_session",
             description: concat!(
-                "Start a separate session: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, that shows in the sidebar like one the user opened. It is the user's: it works for the user, reports to nobody, is not capped and is not ended when idle. It opens as a chat. ",
+                "Start a separate session: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, that shows in the sidebar like one the user opened. It is the user's: it works for the user, reports to nobody, is not capped and is not ended when idle. ",
                 "Use it when the user wants a session they can see and talk to. Do not use it just because the user said \"subagent\": that is delegate. ",
-                "It sees nothing of your conversation: put everything it needs in the prompt. Its first prompt arrives in a message naming you, so it can answer with send_message to your id (unless your CLI takes no letters); to coordinate, say so in the prompt (\"product decisions: ask me with send_message to <your id>, not the user\"). Crew does nothing more for you than record that you launched it. read_session and stop_session are for subagents. ",
+                "It sees nothing of your conversation: put everything it needs in the prompt. Its first prompt arrives in a message naming you, so it can answer with send_message to your id (unless your CLI takes no letters); to coordinate, say so in the prompt (\"product decisions: ask me with send_message to <your id>, not the user\"). read_session and stop_session are for subagents. ",
                 "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. request_id makes the call safe to retry: the same id from you returns the session the first call made. For several at once, start_sessions."
             ),
             schema: start_schema(false),
@@ -2270,7 +2276,7 @@ pub fn catalog() -> Vec<Tool> {
                     "include_tools": { "type": "boolean", "description": "Add each tool's output under its line; a search also looks in tool rows." }
                 }
             }),
-            audience: Audience::PARENTS,
+            audience: Audience::EVERYONE,
             cli: vec![
                 cli("sessions", "read").pos(&["session"]).eg("crew sessions read 3f2a…\n  crew sessions read 3f2a… --since 12 --include-tools\n  crew sessions read 3f2a… --around 412"),
                 cli("messages", "search").rest(&["query"]).eg("crew messages search deploy key --days 7\n  crew messages search --session 3f2a… staging password"),
@@ -2278,9 +2284,9 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "stop_session",
-            description: "End a subagent you started: its CLI is killed mid-turn if it is working, and it exits for good. Its own subagents end first, deepest first; sessions it launched for the user are not touched. Its transcript stays in Crew, and read_session still reads it.",
+            description: "End a subagent you started: its CLI is killed mid-turn if it is working, and it exits for good. Its own subagents end first, deepest first; sessions it launched for the user are not touched. Its transcript stays, and read_session still reads it.",
             schema: json!({ "type": "object", "properties": { "session": session_arg() }, "required": ["session"] }),
-            audience: Audience::PARENTS,
+            audience: Audience::EVERYONE,
             cli: vec![cli("sessions", "stop").pos(&["session"]).eg("crew sessions stop 3f2a…")],
         },
         Tool {
@@ -2957,10 +2963,7 @@ while True:
         for launch in &launches {
             let system = launch["system"].as_str().unwrap();
             assert!(system.contains("is delivered to"), "{system}");
-            assert!(
-                system.contains("`crew_send_message`") && system.contains("you cannot delegate or start sessions"),
-                "{system}"
-            );
+            assert!(system.contains("`crew_send_message`") && system.contains("Do the work yourself;"), "{system}");
         }
         let prompt = launches[0]["prompt"].as_str().unwrap();
         assert!(prompt.starts_with("## Message\nFrom: shell (terminal") && !prompt.contains("Your final message"), "{prompt}");
@@ -3407,9 +3410,6 @@ while True:
         assert_eq!(episode.turns, 2);
     }
 
-    /// Cold and large, an episode is cut: a new process on a new
-    /// conversation, and the chat says why. Cold and small, it carries on,
-    /// from Claude's own file when its process is gone; with the file gone
     /// A subagent's Claude is launched to compact at the window Settings
     /// holds, 200k by default; "off" leaves the variable unset, and a bot
     /// (which never compacts) never gets it.
@@ -3443,6 +3443,9 @@ while True:
         assert_eq!(launches[0]["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], Value::Null, "{launches:?}");
     }
 
+    /// Cold and large, an episode is cut: a new process on a new
+    /// conversation, and the chat says why. Cold and small, it carries on,
+    /// from Claude's own file when its process is gone; with the file gone
     /// too, it is cut.
     #[test]
     fn a_claude_bot_cuts_a_cold_large_episode_and_resumes_a_cold_small_one() {
@@ -6105,8 +6108,10 @@ time.sleep(600)
         w.settle(&id);
     }
 
+    /// A subagent is offered `delegate`, `read_session` and `stop_session`, and
+    /// not what opens a tab the user sees or what is the parent's to manage.
     #[test]
-    fn a_subagent_is_offered_neither_the_start_tools_nor_the_driving_ones() {
+    fn a_subagent_is_offered_delegate_and_reading_but_not_the_start_tools() {
         let w = world();
         let parent = w.session("terminal", "shell", "full");
         let id = w.start(&parent, "x");
@@ -6115,12 +6120,11 @@ time.sleep(600)
         let toolbox = crate::tools::Toolbox::default();
         toolbox.register(Arc::new(catalog_only()));
         let listed = toolbox.visible_names(CallerKind::Child);
-        let gone =
-            ["read_session", "stop_session", "create_bot", "delegate", "start_session", "start_sessions", "update_session"];
+        let gone = ["create_bot", "start_session", "start_sessions", "update_session"];
         for name in gone.iter().chain(crate::tools::REMOVED_TOOLS) {
             assert!(!listed.contains(name), "a child is listed {name}");
         }
-        for name in ["send_message", "list_peers", "interrupt_session"] {
+        for name in ["send_message", "list_peers", "interrupt_session", "delegate", "read_session", "stop_session"] {
             assert!(listed.contains(&name), "a child is not listed {name}");
         }
         for parent in [CallerKind::Bot, CallerKind::Terminal, CallerKind::User] {
@@ -6130,33 +6134,221 @@ time.sleep(600)
         w.settle(&id);
     }
 
-    /// Decision 28: a subagent works at depth one. A start call that reaches
-    /// it anyway answers what to do instead, and makes nothing.
+    /// A subagent delegates at any depth: what it starts is its own child, with
+    /// at most its autonomy. It cannot start a session the user sees.
     #[test]
-    fn a_subagent_cannot_delegate_or_start_a_session() {
+    fn a_subagent_delegates_but_cannot_start_a_session_and_gives_no_more_autonomy_than_it_has() {
         let w = world();
-        w.turns.override_binary("claude", fake_claude(&w.dir));
-        w.turns.override_claude_home(w.dir.join("home"));
-        let parent = w.session("terminal", "shell", "full");
+        let parent = w.session("terminal", "shell", "auto");
         let id = w.start(&parent, "x");
         w.settle(&id);
+        assert_eq!(w.row(&id).autonomy, "auto");
         let kid = Caller::from_session(w.row(&id));
+        let grandchild = w.start(&kid, "y");
+        let row = w.row(&grandchild);
+        assert_eq!((row.kind.as_str(), row.parent_id.as_deref()), ("child", Some(id.as_str())));
+        assert_eq!(row.autonomy, "auto");
+        // A third level, with no cap on depth.
+        let deeper = w.start(&Caller::from_session(row.clone()), "z");
+        assert_eq!(w.row(&deeper).parent_id.as_deref(), Some(grandchild.as_str()));
+        // Never more than its own.
+        let more = w.call(&kid, "delegate", json!({ "provider": "opencode", "prompt": "q", "autonomy": "full" }));
+        assert!(more.is_err_and(|e| e.contains("would be allowed more than you")));
         for (tool, args) in [
-            ("delegate", json!({ "provider": "claude", "prompt": "y" })),
-            ("start_session", json!({ "provider": "claude", "prompt": "y" })),
+            ("start_session", json!({ "provider": "opencode", "prompt": "y" })),
             ("start_sessions", json!({ "sessions": [{ "prompt": "y" }] })),
         ] {
-            let why = w.call(&kid, tool, args).expect_err("a subagent started one");
-            assert!(why.contains("do this yourself, or ask your parent") && why.contains("shell"), "{tool}: {why}");
+            let why = w.call(&kid, tool, args).expect_err("a subagent started a session");
+            assert!(why.contains("cannot start a session the user sees"), "{tool}: {why}");
         }
-        assert!(w.live_of(&id).is_empty(), "something was made");
+        assert_eq!(w.live_of(&id).len(), 1, "something else was made");
+        for one in [&deeper, &grandchild, &id] {
+            w.settle(one);
+        }
+    }
 
-        // One the user started has no parent to ask.
-        let top = w.start(&w.user(), "y");
-        w.settle(&top);
-        let orphan = Caller::from_session(w.row(&top));
-        let why = w.call(&orphan, "delegate", json!({ "prompt": "z" })).expect_err("a subagent delegated");
-        assert!(why.contains("do this yourself, or ask whoever started you"), "{why}");
+    /// A subagent reads any session of its workspace and none of another; only
+    /// its own subagent's read moves what it has seen.
+    #[test]
+    fn a_subagent_reads_the_workspace_and_only_its_own_childs_read_advances_seen() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let stranger = w.session("terminal", "stranger", "full");
+        let id = w.start(&parent, "first job");
+        let other = w.start(&stranger, "someone elses job");
+        w.settle(&id);
+        w.settle(&other);
+        let kid = Caller::from_session(w.row(&id));
+        let store = w.turns.store();
+        // Another's subagent, the user's session and its own parent's: all readable, none moved.
+        let read = w.call(&kid, "read_session", json!({ "session": other })).expect("another's subagent");
+        assert!(read["text"].as_str().unwrap().contains("someone elses job"), "{read}");
+        assert_eq!(session_events::seen(store, &other).unwrap(), 0, "a read of a session it did not start moved seen");
+        w.call(&kid, "read_session", json!({ "session": stranger.session_id().unwrap() })).expect("a session of the user's");
+        w.call(&kid, "read_session", json!({ "session": parent.session_id().unwrap() })).expect("its parent");
+        assert_eq!(session_events::seen(store, &id).unwrap(), 0, "a subagent moved what its parent has seen of it");
+        // Its own subagent: its read is the one that counts.
+        // Paused, so the child's report waits and does not mark itself seen by waking it.
+        session::set_auto_turns(store, &id, session::PAUSE_AFTER);
+        let mine = w.start(&kid, "my own job");
+        w.settle(&mine);
+        assert_eq!(session_events::seen(store, &mine).unwrap(), 0);
+        let read = w.call(&kid, "read_session", json!({ "session": mine })).expect("its child");
+        assert!(read["text"].as_str().unwrap().contains("my own job"), "{read}");
+        assert_eq!(session_events::seen(store, &mine).unwrap(), read["cursor"].as_i64().unwrap());
+        assert!(read["cursor"].as_i64().unwrap() > 0, "{read}");
+        // A session of another workspace is not there to read.
+        let elsewhere = w.dir.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).expect("dir");
+        let ws2 = crate::workspace::create(store, "other".into(), elsewhere.to_string_lossy().into()).expect("workspace").id;
+        let foreign = session::create(
+            store,
+            ws2,
+            "terminal".into(),
+            "foreign".into(),
+            "opencode".into(),
+            "m".into(),
+            String::new(),
+            "full".into(),
+        )
+        .expect("session");
+        let why = w.call(&kid, "read_session", json!({ "session": foreign.id })).expect_err("read another workspace");
+        assert!(why.contains("No session") && why.contains("in this workspace"), "{why}");
+    }
+
+    /// What a grandchild reports goes to the subagent that started it, not to
+    /// the bot above; and that subagent's own result goes up only once it ends
+    /// a turn with nothing it started still running.
+    #[test]
+    fn a_grandchilds_report_goes_to_its_parent_and_the_result_goes_up_when_nothing_runs() {
+        let w = world();
+        w.turns.set_batch_window(Duration::from_millis(50), Duration::from_millis(500));
+        let bot = w.session("bot", "Lead", "full");
+        let lead = bot.session_id().unwrap().to_string();
+        let mid = w.start(&bot, "plan");
+        w.settle(&mid);
+        w.settle(&lead);
+        assert_eq!(letters_from(&w, &mid, "report"), 1, "the first turn had nothing running");
+        let mid_caller = Caller::from_session(w.row(&mid));
+        // It delegates, and carries on with a turn of its own while that runs.
+        let leaf = w.start(&mid_caller, "SLEEP 2");
+        w.call(&bot, "send_message", json!({ "to": mid, "text": "carry on" })).expect("a turn for the subagent");
+        w.settle(&mid);
+        assert_eq!(letters_from(&w, &mid, "report"), 1, "its result went up while its own subagent ran");
+        // The leaf ends: its report is a letter to the subagent, none to the bot.
+        w.settle(&leaf);
+        until("the leaf's report", || letters_from(&w, &leaf, "report") == 1);
+        let to: String = w
+            .turns
+            .store()
+            .with(|conn| conn.query_row("SELECT to_session FROM mailbox WHERE from_session = ?1", [&leaf], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(to, mid, "the report did not reach its parent");
+        // It wakes the subagent; that turn ends with nothing running, so the result goes up.
+        until("the result goes up", || letters_from(&w, &mid, "report") == 2);
+        w.settle(&mid);
+        w.settle(&lead);
+        let blocks = w.turns.transcripts().since(&mid, 0).0;
+        assert!(blocks.iter().any(|b| b.from_bot.as_ref().is_some_and(|f| f.id == leaf)), "the subagent never heard the leaf");
+        assert_eq!(letters_from(&w, &leaf, "report"), 1);
+        let lead_heard = w.turns.transcripts().since(&lead, 0).0;
+        assert!(!lead_heard.iter().any(|b| b.from_bot.as_ref().is_some_and(|f| f.id == leaf)), "the bot heard the leaf");
+    }
+
+    /// An approval of a grandchild goes to a parent that is a subagent on full
+    /// autonomy, which decides it; one that is not full leaves it to the user.
+    #[test]
+    fn a_subagent_parent_decides_its_childs_approval_only_when_it_is_full() {
+        // Full: the approval is the subagent's, and it may allow it.
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let mid = w.start(&shell, "plan");
+        w.settle(&mid);
+        let mid_caller = Caller::from_session(w.row(&mid));
+        let (leaf, _) = w.codex(&mid_caller, "ASK", Some("ask"));
+        until_asking(&w, &leaf);
+        assert_eq!(letters_from(&w, &leaf, "approval"), 1, "the subagent was not asked");
+        assert_eq!(w.row(&leaf).last_event.and_then(|event| event.asks_of).as_deref(), Some("parent"));
+        assert_eq!(w.peer(&mid_caller, &leaf)["status"], "approval");
+        let decided = w.call(&mid_caller, "send_message", json!({ "to": leaf, "decision": "allow" })).expect("allow");
+        assert_eq!(decided["delivery"], "answered", "{decided}");
+        let done = w.wait(&mid_caller, &leaf, json!({}));
+        assert_eq!(done["sessions"][0]["report"], "report: ASK + decision: accept", "{done}");
+        w.settle(&mid);
+
+        // Not full: it goes to the user, and the subagent cannot allow it.
+        let w = world();
+        let shell = w.session("terminal", "shell", "auto");
+        let mid = w.start(&shell, "plan");
+        w.settle(&mid);
+        let mid_caller = Caller::from_session(w.row(&mid));
+        let (leaf, _) = w.codex(&mid_caller, "ASK", Some("auto"));
+        until_asking(&w, &leaf);
+        assert_eq!(letters_from(&w, &leaf, "approval"), 0, "a subagent was woken for what it cannot decide");
+        assert_eq!(w.row(&leaf).last_event.and_then(|event| event.asks_of).as_deref(), Some("user"));
+        assert_eq!(w.peer(&mid_caller, &leaf)["status"], "waiting_for_user");
+        let refused = w.call(&mid_caller, "send_message", json!({ "to": leaf, "decision": "allow" }));
+        assert!(refused.is_err_and(|e| e.contains("Your autonomy is auto")));
+        let request = session_events::latest(w.turns.store(), &leaf).unwrap().unwrap().request.unwrap();
+        w.turns.respond(&leaf, request["request_id"].as_u64().unwrap(), ApprovalDecision::Allow).expect("the user allows");
+        w.settle(&leaf);
+        w.settle(&mid);
+    }
+
+    /// A question of a grandchild goes to its subagent parent, and to the user
+    /// when that parent is paused.
+    #[test]
+    fn a_paused_subagent_parent_leaves_its_childs_question_to_the_user() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let mid = w.start(&shell, "plan");
+        w.settle(&mid);
+        let mid_caller = Caller::from_session(w.row(&mid));
+        session::set_auto_turns(w.turns.store(), &mid, session::PAUSE_AFTER);
+        let (leaf, _) = w.codex(&mid_caller, "QUESTION", Some("auto"));
+        until_asking(&w, &leaf);
+        assert_eq!(letters_from(&w, &leaf, "question"), 0, "a paused subagent was asked");
+        assert_eq!(w.row(&leaf).last_event.and_then(|event| event.asks_of).as_deref(), Some("user"));
+    }
+
+    /// Stopping a subagent stops what it started first, at any depth; a
+    /// subagent stops its own and nobody else's.
+    #[test]
+    fn stopping_a_subagent_stops_its_children_and_a_subagent_stops_only_its_own() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let other = w.start(&shell, "someone else");
+        let mid = w.start(&shell, "plan");
+        w.settle(&mid);
+        w.settle(&other);
+        let mid_caller = Caller::from_session(w.row(&mid));
+        let leaf = w.start(&mid_caller, "SLEEP 30");
+        let leaf_caller = Caller::from_session(w.row(&leaf));
+        let deep = w.start(&leaf_caller, "SLEEP 30");
+        until("the leaf runs", || w.turns.is_running(&leaf) && w.turns.is_running(&deep));
+        // Not its own, not its to stop.
+        let why = w.call(&mid_caller, "stop_session", json!({ "session": other })).expect_err("stopped another's");
+        assert!(why.contains("not by you"), "{why}");
+        let why = w.call(&leaf_caller, "stop_session", json!({ "session": mid })).expect_err("stopped its parent");
+        assert!(why.contains("not by you"), "{why}");
+        let out = w.call(&shell, "stop_session", json!({ "session": mid })).expect("stop");
+        let order: Vec<&str> = out["also_stopped"].as_array().unwrap().iter().map(|one| one["id"].as_str().unwrap()).collect();
+        assert_eq!(order, [deep.as_str(), leaf.as_str()], "{out}");
+        for id in [&mid, &leaf, &deep] {
+            assert_eq!(w.row(id).status, "exited", "{id}");
+        }
+        assert_ne!(w.row(&other).status, "exited");
+
+        // A subagent stops its own subagent, and that one's own first.
+        let a = w.start(&shell, "a");
+        w.settle(&a);
+        let a_caller = Caller::from_session(w.row(&a));
+        let b = w.start(&a_caller, "SLEEP 30");
+        let c = w.start(&Caller::from_session(w.row(&b)), "SLEEP 30");
+        until("both run", || w.turns.is_running(&b) && w.turns.is_running(&c));
+        let out = w.call(&a_caller, "stop_session", json!({ "session": b })).expect("a stops b");
+        assert_eq!(out["also_stopped"][0]["id"], json!(c), "{out}");
+        assert_eq!((w.row(&b).status.as_str(), w.row(&c).status.as_str()), ("exited", "exited"));
     }
 
     /// Models have confused the words before, so each place a model reads
