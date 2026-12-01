@@ -101,6 +101,21 @@ describe("groupRows", () => {
     expect(kinds(alone)).toEqual([]);
   });
 
+  // A quiet reply gave its cost to the step before: when that step is a subagent's call or a background
+  // one, the footer is still drawn.
+  it("keeps the cost a quiet reply passed to a subagent call or a background one", () => {
+    const agent: Block = {
+      ...block("tool", "Find it", { usage: COST }),
+      tool: { callId: "a1", name: "Agent", title: "Find it", status: "completed", detail: { kind: "agent", description: "Find it", agentType: "Explore", prompt: "p" } },
+    };
+    expect(kinds(groupRows([block("user", "go"), agent, block("assistant", "NO_REPLY", { hidden: true })]))).toEqual(["message", "subagent", "footer"]);
+    const sh: Block = {
+      ...block("tool", "npm run dev", { usage: COST }),
+      tool: { callId: "b1", name: "Bash", title: "npm run dev", status: "completed", detail: { kind: "command", command: "npm run dev" } },
+    };
+    expect(kinds(groupRows([block("user", "go"), sh, block("assistant", "NO_REPLY", { hidden: true })], new Set(["b1"])))).toEqual(["message", "background", "footer"]);
+  });
+
   it("breaks the day only when the day changes", () => {
     const at = new Date(2026, 8, 17, 9, 0).getTime();
     const rows = groupRows([

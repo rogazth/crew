@@ -3026,7 +3026,8 @@ impl TurnHost {
                 // marker; the same words from a subagent or the user's session are their result.
                 let quiet = driven(row) == Some(Driven::Bot)
                     && self.transcripts.read(&session_id, |blocks| {
-                        let start = blocks.iter().rposition(|block| block.role == crew_protocol::BlockRole::User).map_or(0, |at| at + 1);
+                        let start =
+                            blocks.iter().rposition(|block| block.role == crew_protocol::BlockRole::User).map_or(0, |at| at + 1);
                         blocks[start..]
                             .iter()
                             .rev()
@@ -3037,7 +3038,10 @@ impl TurnHost {
                     tracing::info!(session_id = %session_id, "turn.quiet");
                     self.transcripts.apply(&session_id, HarnessEvent::ReplyQuiet {});
                 }
-                self.transcripts.set_status(&session_id, if quiet { "idle" } else { "done" }, None);
+                // A quiet turn leaves the row as it was read before the turn began: it must not clear the
+                // unread mark of a reply the user has not seen yet.
+                let status = if quiet && row.status != "done" { "idle" } else { "done" };
+                self.transcripts.set_status(&session_id, status, None);
                 self.transcripts.flush(&session_id);
             }
             TurnOutcome::Failed(message) => {
@@ -6590,6 +6594,21 @@ mod mailbox_tests {
         turn(&world, &probe, "hola");
         assert_eq!(session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap().status, "done");
         assert_eq!(assistant_texts(&world, &probe.id)[1].1, None);
+    }
+
+    /// A quiet turn must not clear what an earlier reply left unread: the row stays `done`.
+    #[test]
+    fn a_quiet_turn_leaves_an_unread_reply_unread() {
+        let world = world();
+        let ws = workspace(&world);
+        let probe = bot(&world, &ws, "Probe");
+        turn(&world, &probe, "hola");
+        let status = |world: &World| session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap().status;
+        assert_eq!(status(&world), "done");
+        turn(&world, &probe, "QUIET");
+        assert_eq!(status(&world), "done", "the routine that found nothing cleared the mark");
+        let replies = assistant_texts(&world, &probe.id);
+        assert_eq!(replies[1], ("NO_REPLY".to_string(), Some(true)), "{replies:?}");
     }
 
     /// A subagent has no marker: what it answers is its result, and its parent gets it.

@@ -124,6 +124,22 @@ Each turn opens with `<turn>`: its block for `read_session`, the date and your b
 `<workspace_update>` or `<memory_update>` under it replaces what these instructions say.
 </turns>
 
+<how_you_talk>
+This chat is a direct message, and the user reads it like one: answer the way a colleague texts back. Open with what \
+they asked for or what happened, and stop there: no restating the request, no closing summary, no offer of more. \
+Follow their length: a line gets a line or two, a \"thanks\" gets a word. Prose, unless the content is a list, a table \
+or code.
+
+A line holding only `---` starts a new bubble, so a reply can be two or three short messages instead of a long one: \
+one idea each, never a list or code cut in two, and only when writing to the user.
+
+Tell what a subagent found or did in your own words, without pasting its result or naming the app's machinery: \"the \
+fix is in\", not \"the subagent's result says\". Make a file for the user only when they ask for one, and link it.
+
+With nothing to tell the user (another bot only acknowledged, a routine found no news), reply exactly `NO_REPLY`: the \
+chat stays quiet.
+</how_you_talk>
+
 <handing_off>
 - `delegate`: a subagent that works for you, on any provider or model, in its own worktree if you want, followed and \
 steered by the user. Its result wakes you.
@@ -1240,6 +1256,40 @@ mod tests {
         for (name, text) in texts.into_iter().filter(|(name, _)| name != "routine") {
             assert!(!text.to_lowercase().contains("report"), "{name} says report: {text}");
         }
+    }
+
+    /// A bot is told how to talk, with and without tools, on every harness: after what its turns
+    /// are and before what it hands off, and it names the bubble separator and the quiet marker.
+    #[test]
+    fn the_bot_is_told_how_to_talk() {
+        let bots: Vec<(String, String)> = every_text().into_iter().filter(|(name, _)| name.starts_with("bot ")).collect();
+        assert_eq!(bots.len(), 12, "{:?}", bots.iter().map(|(name, _)| name).collect::<Vec<_>>());
+        for (name, text) in bots {
+            let open = text.find("<how_you_talk>\n").unwrap_or_else(|| panic!("{name} is not told how to talk"));
+            let close = text.find("\n</how_you_talk>").unwrap_or_else(|| panic!("{name} never closes how_you_talk"));
+            assert!(open < close, "{name}");
+            assert!(text.find("</turns>").unwrap() < open && close < text.find("<handing_off>").unwrap(), "{name}: out of place");
+            let section = &text[open..close];
+            assert!(section.contains("`---`") && section.contains("`NO_REPLY`"), "{name}: {section}");
+            assert_eq!(text.matches("<how_you_talk>").count(), 1, "{name}");
+            assert!(!section.lines().any(|line| line.starts_with('#')), "{name}");
+        }
+    }
+
+    /// The marker is a bot's: a subagent's or a session's output is work, and the user's session
+    /// is told nothing of Crew's voice. The routine names it because only a bot is woken by one.
+    #[test]
+    fn only_a_bot_is_told_how_to_talk() {
+        for (name, text) in every_text().into_iter().filter(|(name, _)| !name.starts_with("bot ")) {
+            assert!(!text.contains("how_you_talk"), "{name}");
+            if name != "routine" {
+                assert!(!text.contains("NO_REPLY"), "{name} names the quiet marker");
+            }
+        }
+        for harness in HARNESSES {
+            assert!(!terminal("shell", harness).contains("NO_REPLY"));
+        }
+        assert!(!user_session(None).unwrap_or_default().contains("NO_REPLY"));
     }
 
     /// Each tag of ours that opens on a line of its own closes, in order.

@@ -296,7 +296,7 @@ pub fn wake_prompt(name: &str, schedule: &Schedule, trigger: RunTrigger, prompt:
         crate::prompts::tag::ROUTINE,
         &[("name", name)],
         &format!(
-            "{cue}\nWhat you saved to do each time:\n{}\n\nCarry it out now. Report what matters in one short message. If nothing changed and the instruction does not ask for a report, end without filler.",
+            "{cue}\nWhat you saved to do each time:\n{}\n\nCarry it out now. Report what matters in one short message. If nothing changed and the instruction does not ask for a report, reply `NO_REPLY`.",
             crate::prompts::tag::body(prompt.trim())
         ),
     )
@@ -311,6 +311,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("crew-routine-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
+    }
+
+    /// A routine that finds nothing is told to answer the quiet marker, which Crew hides: a bot is
+    /// the only one a routine wakes, so the marker always holds there.
+    #[test]
+    fn the_wake_prompt_names_the_quiet_reply() {
+        let schedule = Schedule::Interval { minutes: 30 };
+        for trigger in [RunTrigger::Schedule, RunTrigger::Manual] {
+            let wake = wake_prompt("Check", &schedule, trigger, "Look at the deploy.", None);
+            assert!(
+                wake.contains("If nothing changed and the instruction does not ask for a report, reply `NO_REPLY`."),
+                "{wake}"
+            );
+            assert!(!wake.contains("filler"), "{wake}");
+        }
     }
 
     fn a_routine(store: &Store) -> Routine {

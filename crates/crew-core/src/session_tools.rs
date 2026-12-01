@@ -1637,6 +1637,13 @@ impl SessionTools {
                 .clone()
                 .unwrap_or_else(|| hit.snippet.replace([crate::messages::MARK_OPEN, crate::messages::MARK_CLOSE], ""));
             let words = words.trim().to_string();
+            // A bot's bubbles are paragraphs here, as in a read of it.
+            let bot = hit.role == BlockRole::Assistant
+                && match row {
+                    Some(_) => read.bot,
+                    None => session::get(&self.store, hit.session_id.clone()).ok().flatten().is_some_and(|row| row.kind == "bot"),
+                };
+            let words = if bot { crate::blocks::join_bubbles(&words) } else { words };
             if spent + words.len() > read.budget && !hits.is_empty() {
                 break;
             }
@@ -2000,8 +2007,10 @@ impl Read<'_> {
         if block.kind == Some(crew_protocol::NoteKind::Quiet) {
             return None;
         }
-        // A bot's `NO_REPLY` is no reply: the gap in the numbering says it was there.
-        if block.role == BlockRole::Assistant && block.hidden == Some(true) {
+        // A bot's `NO_REPLY` is no reply: the gap in the numbering says it was there. One that never
+        // got marked hidden (a turn that failed or was stopped, a steer that left a message behind it)
+        // is told by its words.
+        if block.role == BlockRole::Assistant && (block.hidden == Some(true) || (self.bot && crate::blocks::is_no_reply(&block.text))) {
             return None;
         }
         if let Some(roles) = self.roles {
@@ -6658,6 +6667,24 @@ time.sleep(600)
         assert_eq!(numbers, [1, 2, 3, 4, 6], "the hidden reply (#5) kept its number: {text}");
         let found = w.call(&reader, "read_session", json!({ "query": "NO_REPLY", "session": id })).expect("search");
         assert!(found["hits"].as_array().unwrap().is_empty(), "{found}");
+    }
+
+    /// A `NO_REPLY` nobody marked hidden is skipped by its words, in a bot; and a search shows a
+    /// bot's hit with its bubbles read as paragraphs.
+    #[test]
+    fn read_session_skips_an_unmarked_quiet_reply_and_joins_a_hit_in_bubbles() {
+        let w = world();
+        let reader = w.session("bot", "Reader", "full");
+        let bot = w.session("bot", "Home", "full");
+        let id = conversation(&w, &bot, &["hola", "Listo.\n---\nCorrí los tests y pasan.", "algo nuevo?", "NO_REPLY"]);
+        let read = w.call(&reader, "read_session", json!({ "session": id })).expect("read");
+        let text = read["text"].as_str().unwrap();
+        assert!(!text.contains("NO_REPLY"), "{text}");
+        let found = w.call(&reader, "read_session", json!({ "query": "tests", "session": id })).expect("search");
+        let hit = found["hits"][0]["text"].as_str().unwrap();
+        assert!(hit.contains("Listo.\n\nCorrí") && !hit.contains("---"), "{found}");
+        let all = w.call(&w.user(), "read_session", json!({ "query": "tests" })).expect("search everywhere");
+        assert!(all["hits"][0]["text"].as_str().is_some_and(|text| text.contains("Listo.\n\nCorrí")), "{all}");
     }
 
     /// A bot's bubbles read as paragraphs in `read_session`; a session's own `---` is its text.
