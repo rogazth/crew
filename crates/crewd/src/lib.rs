@@ -3853,6 +3853,13 @@ mod tests {
         assert_eq!(owned.rules[1].body, "Tests live in spec/");
         assert_eq!(owned.rules[0].origin, Some(proto::RuleOrigin::Learned));
 
+        // The user's own edit of a learned entry is held to no cap, however long it becomes.
+        let long_edit = serde_json::json!({ "id": session_id, "edit": [{ "id": "m1", "body": "y".repeat(9_000) }] });
+        let edited: BotRules =
+            serde_json::from_value(rpc(&mut ws, 56, "bot_rules_save", long_edit).await.result.expect("edited")).unwrap();
+        assert_eq!(edited.rules[0].body.len(), 9_000);
+        assert_eq!(edited.rules[0].origin, Some(proto::RuleOrigin::Learned));
+
         let removed = serde_json::json!({ "id": session_id, "remove": ["r1", "r100", "nope"] });
         let left: BotRules =
             serde_json::from_value(rpc(&mut ws, 54, "bot_rules_save", removed).await.result.expect("removed")).unwrap();

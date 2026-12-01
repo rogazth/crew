@@ -56,8 +56,9 @@ pub(crate) fn is_auth_failure(text: &str) -> bool {
 /// What a turn that stopped on a login leaves to do once signed in.
 #[derive(Debug, PartialEq)]
 pub(super) enum Pending {
-    /// Nothing ran: the user's own messages go again, as they were sent.
-    Again { text: String, files: Vec<AttachedFile> },
+    /// Nothing ran: the user's own messages go again, as they were sent. `typed` is whether
+    /// the user wrote any of them: a routine's prompt is hidden and goes again too, and is not theirs.
+    Again { text: String, files: Vec<AttachedFile>, typed: bool },
     /// Only letters of other sessions: they went back to the box, and waking
     /// the session hands them over again.
     Letters,
@@ -98,6 +99,7 @@ pub(super) fn pending(blocks: &[Block]) -> Option<Pending> {
     }
     said.reverse();
     Some(Pending::Again {
+        typed: said.iter().any(|block| crate::rules::typed_by_user(block)),
         text: said.iter().map(|block| block.text.as_str()).collect::<Vec<_>>().join("\n\n"),
         files: said.iter().flat_map(|block| block.files.clone().unwrap_or_default()).collect(),
     })
@@ -168,7 +170,7 @@ impl TurnHost {
                 self.wake(session_id);
                 return Ok(());
             }
-            Pending::Again { text, files } => (text, files, true),
+            Pending::Again { text, files, typed } => (text, files, typed),
             Pending::CarryOn => (CARRY_ON.to_string(), Vec::new(), false),
         };
         let cwd = session::cwd(&self.store, &session).unwrap_or_default();
@@ -268,7 +270,7 @@ mod tests {
             hidden(block(BlockRole::Assistant, EXPIRED)),
             block(BlockRole::System, EXPIRED),
         ];
-        let Some(Pending::Again { text, files }) = pending(&blocks) else { panic!("{:?}", pending(&blocks)) };
+        let Some(Pending::Again { text, files, .. }) = pending(&blocks) else { panic!("{:?}", pending(&blocks)) };
         assert_eq!(text, "fix the build\n\nand the tests");
         assert_eq!(files.len(), 1);
     }
@@ -282,7 +284,23 @@ mod tests {
             hidden(block(BlockRole::User, "fix the build")),
             block(BlockRole::System, EXPIRED),
         ];
-        assert_eq!(pending(&blocks), Some(Pending::Again { text: "fix the build".into(), files: Vec::new() }));
+        // What the resume sent is hidden, so it is not known to be the user's: the safe side.
+        assert_eq!(pending(&blocks), Some(Pending::Again { text: "fix the build".into(), files: Vec::new(), typed: false }));
+    }
+
+    /// A routine's prompt is hidden, and goes again after a login; it is not the user's.
+    #[test]
+    fn a_routine_that_never_ran_goes_again_and_is_not_the_users() {
+        let blocks = vec![
+            block(BlockRole::System, "Routine · Morning digest"),
+            hidden(block(BlockRole::User, "summarise the inbox")),
+            block(BlockRole::System, EXPIRED),
+        ];
+        let Some(Pending::Again { typed, .. }) = pending(&blocks) else { panic!("{:?}", pending(&blocks)) };
+        assert!(!typed);
+        let typed_blocks = vec![block(BlockRole::User, "fix the build"), block(BlockRole::System, EXPIRED)];
+        let Some(Pending::Again { typed, .. }) = pending(&typed_blocks) else { panic!() };
+        assert!(typed);
     }
 
     #[test]
