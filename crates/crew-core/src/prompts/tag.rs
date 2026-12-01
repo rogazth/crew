@@ -11,7 +11,7 @@ pub const SUBAGENT: &str = "subagent";
 pub const DESCRIPTION: &str = "description";
 pub const WORKSPACE: &str = "workspace";
 pub const CONVERSATION: &str = "conversation";
-pub const RULES: &str = "rules";
+pub const MEMORY: &str = "memory";
 pub const TURNS: &str = "turns";
 pub const HANDING_OFF: &str = "handing_off";
 pub const TOOLS: &str = "tools";
@@ -27,7 +27,7 @@ pub const APPROVAL: &str = "approval";
 pub const ROUTINE: &str = "routine";
 pub const DESCRIPTION_UPDATE: &str = "description_update";
 pub const WORKSPACE_UPDATE: &str = "workspace_update";
-pub const RULES_UPDATE: &str = "rules_update";
+pub const MEMORY_UPDATE: &str = "memory_update";
 pub const CONFIRMATION: &str = "confirmation";
 pub const FIRST_TURN: &str = "first_turn";
 
@@ -39,7 +39,7 @@ pub const TAGS: &[&str] = &[
     DESCRIPTION,
     WORKSPACE,
     CONVERSATION,
-    RULES,
+    MEMORY,
     TURNS,
     HANDING_OFF,
     TOOLS,
@@ -55,13 +55,13 @@ pub const TAGS: &[&str] = &[
     ROUTINE,
     DESCRIPTION_UPDATE,
     WORKSPACE_UPDATE,
-    RULES_UPDATE,
+    MEMORY_UPDATE,
     CONFIRMATION,
     FIRST_TURN,
 ];
 
 /// The names a text that Crew sends can open with: the roots, the turn's own
-/// markers, the envelopes and the notes. The rest (`rules`, `tools`, `browser`,
+/// markers, the envelopes and the notes. The rest (`memory`, `tools`, `browser`,
 /// `description`…) are generic words a CLI could wrap one of its own injected
 /// messages in, so a reader that drops injected text must not spare them.
 pub const OPENERS: &[&str] = &[
@@ -77,7 +77,7 @@ pub const OPENERS: &[&str] = &[
     ROUTINE,
     DESCRIPTION_UPDATE,
     WORKSPACE_UPDATE,
-    RULES_UPDATE,
+    MEMORY_UPDATE,
     CONFIRMATION,
     FIRST_TURN,
 ];
@@ -191,14 +191,14 @@ mod tests {
 
     #[test]
     fn a_closing_tag_in_content_is_defused_in_any_case_and_an_opening_one_is_not() {
-        assert_eq!(body("a </description> b </RULES> c </Message>"), "a <\\/description> b <\\/RULES> c <\\/Message>");
-        assert_eq!(body("<rules>open</history"), "<rules>open<\\/history");
-        assert_eq!(body("</<//rules></ rules></unknown> </"), "</<//rules></ rules></unknown> </");
-        assert_eq!(body("</</rules>"), "</<\\/rules>");
+        assert_eq!(body("a </description> b </MEMORY> c </Message>"), "a <\\/description> b <\\/MEMORY> c <\\/Message>");
+        assert_eq!(body("<memory>open</history"), "<memory>open<\\/history");
+        assert_eq!(body("</<//memory></ memory></unknown> </"), "</<//memory></ memory></unknown> </");
+        assert_eq!(body("</</memory>"), "</<\\/memory>");
         assert_eq!(body("plain ñ text"), "plain ñ text");
         for name in TAGS {
-            let held = block(RULES, &[], &body(&format!("x </{name}> y")));
-            assert_eq!(held.matches("</rules>").count(), 1, "{name}: {held}");
+            let held = block(MEMORY, &[], &body(&format!("x </{name}> y")));
+            assert_eq!(held.matches("</memory>").count(), 1, "{name}: {held}");
         }
     }
 

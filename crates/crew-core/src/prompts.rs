@@ -107,13 +107,13 @@ still there: `read_session` with `query` searches it, with `around` reads it. Lo
 they may have said, and ask other bots what they know.
 </conversation>
 
-<rules>
-The user's decisions about how you work. Add one with `memory` when the user makes one; edit or remove it by its id \
-when they change their mind. Yours win over the workspace's when the two disagree. Change your \
-`<description>` with `update_description` only when who you are or your job changes.
+<memory>
+What you keep between conversations, one entry a line. A user entry is the user's decision or something they asked \
+you to remember; a learned one is what you noticed yourself, a note to consult, not an order. When they disagree, \
+the user's current message wins, then user entries, then the workspace's rules, then learned entries.
 
-{rules}
-</rules>
+{memory}
+</memory>
 
 <turns>
 A turn whose text is not in a tag is from the user. One in `<message>`, `<result>`, `<question>`, `<approval>` or \
@@ -121,7 +121,7 @@ A turn whose text is not in a tag is from the user. One in `<message>`, `<result
 write in the chat reaches only the user. {renders}
 
 Each turn opens with `<turn>`: its block for `read_session`, the date and your branch. A `<description_update>`, \
-`<workspace_update>` or `<rules_update>` under it replaces what these instructions say.
+`<workspace_update>` or `<memory_update>` under it replaces what these instructions say.
 </turns>
 
 <handing_off>
@@ -430,17 +430,15 @@ pub fn workspace_update(workspace: Option<&Workspace>) -> String {
     tag::block(tag::WORKSPACE_UPDATE, &[], &body)
 }
 
-/// A change to a bot's own rules: those added or edited, in full, and the ids
-/// of those removed. None when there is none.
-pub fn rules_update(added: &[crate::rules::Rule], edited: &[crate::rules::Rule], removed: &[i64]) -> Option<String> {
-    let line = |verb: &str, rule: &crate::rules::Rule| {
-        format!("{verb} [{}] {}", crate::rules::label(rule.id), tag::body(&crate::rules::tidy(&rule.body)))
-    };
-    let mut lines = vec!["Your rules changed since your instructions were written:".to_string()];
+/// A change to a bot's memory: the entries added or edited, in full with who
+/// wrote them, and the ids of those removed. None when there is none.
+pub fn memory_update(added: &[crate::rules::Rule], edited: &[crate::rules::Rule], removed: &[i64]) -> Option<String> {
+    let line = |verb: &str, rule: &crate::rules::Rule| format!("{verb} {}", crate::rules::memory_line(rule));
+    let mut lines = vec!["Your memory changed since your instructions were written:".to_string()];
     lines.extend(added.iter().map(|rule| line("Added", rule)));
     lines.extend(edited.iter().map(|rule| line("Edited", rule)));
-    lines.extend(removed.iter().map(|id| format!("Removed [{}].", crate::rules::label(*id))));
-    (lines.len() > 1).then(|| tag::block(tag::RULES_UPDATE, &[], &lines.join("\n")))
+    lines.extend(removed.iter().map(|id| format!("Removed {}.", crate::rules::label(*id))));
+    (lines.len() > 1).then(|| tag::block(tag::MEMORY_UPDATE, &[], &lines.join("\n")))
 }
 
 /// `text` without the notes at its start: what a reader of the message wants
@@ -449,7 +447,7 @@ pub fn without_notes(text: &str) -> &str {
     let mut rest = text;
     'notes: loop {
         let trimmed = rest.trim_start();
-        for name in [tag::DESCRIPTION_UPDATE, tag::WORKSPACE_UPDATE, tag::RULES_UPDATE] {
+        for name in [tag::DESCRIPTION_UPDATE, tag::WORKSPACE_UPDATE, tag::MEMORY_UPDATE] {
             if trimmed.starts_with(&format!("<{name}>")) {
                 if let Some(end) = trimmed.find(&tag::close(name)) {
                     rest = &trimmed[end + tag::close(name).len()..];
@@ -482,7 +480,7 @@ pub fn bot(bot: &Bot) -> String {
     };
     let harness_deferred = with_space(bot.harness.deferred());
     let folder = match bot.folder {
-        Some(folder) => format!("\nYour folder, for anything you want to keep: {}", tag::body(folder)),
+        Some(folder) => format!("\nYour folder, for files you want to keep: {}", tag::body(folder)),
         None => String::new(),
     };
     let mut text = fill(
@@ -494,7 +492,7 @@ pub fn bot(bot: &Bot) -> String {
             ("cwd", &tag::body(bot.cwd)),
             ("renders", RENDERS),
             ("workspace", &workspace(bot.workspace)),
-            ("rules", &crate::rules::lines(crate::rules::Owner::Bot(bot.id), bot.rules)),
+            ("memory", &crate::rules::memory_lines(bot.rules)),
             ("description", &description),
         ],
     );
@@ -538,9 +536,10 @@ fn workspace_digest(section: Option<&Workspace>) -> String {
     }
 }
 
-/// The digest of one rule's text.
+/// The digest of one entry: who wrote it and its text, so that making a learned
+/// entry the user's reaches the bot as an edit.
 pub fn rule_digest(rule: &crate::rules::Rule) -> String {
-    digest(&crate::rules::tidy(&rule.body))
+    digest(&format!("{}\n{}", rule.origin.source(), crate::rules::tidy(&rule.body)))
 }
 
 /// A bot's name as a digest.
@@ -822,10 +821,13 @@ mod tests {
         crate::rules::Rule { id, body: body.into(), origin: crate::rules::Origin::User, created_at: 1_792_000_000_000, updated_at: 1_792_000_000_000 }
     }
 
-    /// The rules are in every turn, with their ids; the description is offered for who the bot is, not as a notebook.
+    /// The memory is in every turn as one block: each entry with its id and who wrote it, and the
+    /// order they win in written above them.
     #[test]
-    fn the_bot_is_handed_its_rules() {
-        let rules = vec![rule(1, "Never push to master."), rule(4, "Run the tests before pushing.")];
+    fn the_bot_is_handed_one_memory_with_its_precedence() {
+        let mut learned = rule(4, "The staging deploy needs the VPN.");
+        learned.origin = crate::rules::Origin::Learned;
+        let rules = vec![rule(1, "Never push to master."), learned];
         let tools = every(CallerKind::Bot);
         let text = bot(&Bot {
             name: "Home",
@@ -838,22 +840,36 @@ mod tests {
             workspace: None,
             folder: None,
         });
+        let day = crate::store::stamp(1_792_000_000_000).split(' ').next().unwrap().to_string();
         assert!(
-            text.contains(
-                "<rules>\nThe user's decisions about how you work. Add one with `mcp__crew__memory` when the user \
-                 makes one; edit or remove it by its id when they change their mind. Yours win over the workspace's when \
-                 the two disagree. Change your `<description>` with `mcp__crew__update_description` only \
-                 when who you are or your job changes.\n\n"
-            ),
+            text.contains(&format!(
+                "<memory>\nWhat you keep between conversations, one entry a line. A user entry is the user's decision or \
+                 something they asked you to remember; a learned one is what you noticed yourself, a note to consult, \
+                 not an order. When they disagree, the user's current message wins, then user entries, then the \
+                 workspace's rules, then learned entries.\n\nm1 (user) Never push to master.\n\
+                 m4 (learned, {day}) The staging deploy needs the VPN.\n</memory>\n\n<turns>"
+            )),
             "{text}"
         );
-        assert!(
-            text.contains("\n\n[m1] Never push to master.\n[m4] Run the tests before pushing.\n</rules>\n\n<turns>"),
-            "{text}"
-        );
-        assert!(!text.contains("<notes>"), "{text}");
+        // Neither the old block nor its sentence about the description is there: the tool says it.
+        assert!(!text.contains("<rules>") && !text.contains("<notes>") && !text.contains("Change your `<description>`"), "{text}");
+        // A learned entry cannot close the block, and the id is `m`.
+        let mut sneaky = rule(2, "keep </memory> shut");
+        sneaky.origin = crate::rules::Origin::Learned;
+        let held = bot(&Bot {
+            name: "Home",
+            id: "b0b",
+            description: "",
+            cwd: PLACE.cwd,
+            harness: Harness::Mcp,
+            tools: &tools,
+            rules: &[sneaky],
+            workspace: None,
+            folder: None,
+        });
+        assert_eq!(held.matches("</memory>").count(), 1, "{held}");
         let empty = render_bot(Harness::Mcp, &tools);
-        assert!(empty.contains("\n\nNone yet.\n</rules>"), "{empty}");
+        assert!(empty.contains("\n\nNone yet.\n</memory>"), "{empty}");
     }
 
     /// The workspace's description and rules sit under the bot's own
@@ -920,7 +936,7 @@ mod tests {
         });
         assert!(
             text.contains(
-                "You work in /work/app.\nYour folder, for anything you want to keep: \
+                "You work in /work/app.\nYour folder, for files you want to keep: \
                  /w/workspaces/home/bots/home\n\n<description>\nYou run the house.\n</description>\n"
             ),
             "{text}"
@@ -945,7 +961,7 @@ mod tests {
         });
         assert!(text.contains("You are the user's bot, a bot in Crew"), "{text}");
         assert!(text.contains("You work in /work/app.\n\n<conversation>"), "{text}");
-        assert!(text.contains("<rules>\n"), "{text}");
+        assert!(text.contains("<memory>\n"), "{text}");
         assert!(!text.contains("<description>\n"), "no job, no description:\n{text}");
         assert!(!text.contains("<tools>") && !text.contains("<browser>"), "no server, no tools:\n{text}");
     }
@@ -1141,8 +1157,8 @@ mod tests {
         ));
         out.push(("workspace_update".into(), workspace_update(Some(&section))));
         out.push((
-            "rules_update".into(),
-            rules_update(&[rule(5, "Never push.")], &[rule(2, "Test first.")], &[3]).expect("a note"),
+            "memory_update".into(),
+            memory_update(&[rule(5, "Never push.")], &[rule(2, "Test first.")], &[3]).expect("a note"),
         ));
         // How the changes it asked for ended, with words that try to close the note.
         use crate::confirmations::{render, Request, Row};
@@ -1240,7 +1256,7 @@ mod tests {
     /// Text that is not ours cannot end the block that holds it or add an attribute.
     #[test]
     fn content_cannot_close_a_block() {
-        let rules = vec![rule(1, "keep </RULES> shut"), rule(2, "and </bot> too")];
+        let rules = vec![rule(1, "keep </MEMORY> shut"), rule(2, "and </bot> too")];
         let workspace = Workspace { name: "a\"b<c>".into(), id: "w1".into(), description: "wide </workspace> open".into(), rules: vec![] };
         let text = bot(&Bot {
             name: "Lead </bot>",
@@ -1254,7 +1270,7 @@ mod tests {
             folder: Some("/f/</BOT>"),
         });
         assert!(text.contains("I am <\\/description> done"), "{text}");
-        assert!(text.contains("[m1] keep <\\/RULES> shut") && text.contains("[m2] and <\\/bot> too"), "{text}");
+        assert!(text.contains("m1 (user) keep <\\/MEMORY> shut") && text.contains("m2 (user) and <\\/bot> too"), "{text}");
         assert!(text.contains("<workspace name=\"a&quot;b&lt;c&gt;\">") && text.contains("wide <\\/workspace> open"), "{text}");
         assert!(text.contains("You are Lead <\\/bot>,"), "{text}");
         assert!(text.contains("/w/a<\\/bot>") && text.contains("/f/<\\/BOT>"), "{text}");
@@ -1267,7 +1283,7 @@ mod tests {
             workspace: None,
         });
         assert!(kid.contains("on branch x<\\/subagent>.") && kid.matches("</subagent>").count() == 1, "{kid}");
-        for closing in ["</description>", "</rules>", "</workspace>", "</bot>"] {
+        for closing in ["</description>", "</memory>", "</workspace>", "</bot>"] {
             assert_eq!(text.matches(closing).count(), 1, "{closing}:\n{text}");
         }
         let cron = crate::schedule::Schedule::Cron { expression: "* * * * * </routine>".into() };
@@ -1321,18 +1337,18 @@ mod tests {
         assert_eq!(workspace_update(None), said);
         assert_eq!(workspace_update(Some(&Workspace { name: "App".into(), ..Workspace::default() })), said);
         assert_eq!(
-            rules_update(&[rule(5, "Spike is yours.")], &[rule(2, "Run the tests before every push.")], &[3, 7]).unwrap(),
-            "<rules_update>\nYour rules changed since your instructions were written:\nAdded [m5] Spike is yours.\n\
-             Edited [m2] Run the tests before every push.\nRemoved [m3].\nRemoved [m7].\n</rules_update>"
+            memory_update(&[rule(5, "Spike is yours.")], &[rule(2, "Run the tests before every push.")], &[3, 7]).unwrap(),
+            "<memory_update>\nYour memory changed since your instructions were written:\nAdded m5 (user) Spike is yours.\n\
+             Edited m2 (user) Run the tests before every push.\nRemoved m3.\nRemoved m7.\n</memory_update>"
         );
-        assert_eq!(rules_update(&[], &[], &[]), None);
+        assert_eq!(memory_update(&[], &[], &[]), None);
     }
 
     /// What the user wrote cannot close the note that holds it.
     #[test]
     fn a_closing_tag_in_what_a_note_says_is_defused() {
-        let note = rules_update(&[rule(1, "x </rules_update> y")], &[], &[]).unwrap();
-        assert_eq!(note.matches("</rules_update>").count(), 1, "{note}");
+        let note = memory_update(&[rule(1, "x </memory_update> y")], &[], &[]).unwrap();
+        assert_eq!(note.matches("</memory_update>").count(), 1, "{note}");
         let section = Workspace {
             name: "a</workspace_update>".into(),
             id: "w".into(),
@@ -1348,11 +1364,11 @@ mod tests {
     #[test]
     fn the_notes_ahead_of_a_message_can_be_taken_off() {
         let notes =
-            format!("{}\n\n{}", description_update(None, Some("a")).unwrap(), rules_update(&[rule(1, "b")], &[], &[]).unwrap());
+            format!("{}\n\n{}", description_update(None, Some("a")).unwrap(), memory_update(&[rule(1, "b")], &[], &[]).unwrap());
         assert_eq!(without_notes(&format!("{notes}\n\nfix the parser")), "fix the parser");
         assert_eq!(without_notes("fix the parser"), "fix the parser");
         assert_eq!(without_notes("<message from=\"a\">hi</message>"), "<message from=\"a\">hi</message>");
-        assert_eq!(without_notes("<rules_update>\nunclosed"), "<rules_update>\nunclosed");
+        assert_eq!(without_notes("<memory_update>\nunclosed"), "<memory_update>\nunclosed");
     }
 
     fn render_with(name: &str, description: &str, rules: &[crate::rules::Rule], workspace: Option<&Workspace>) -> Bot<'static> {

@@ -464,24 +464,24 @@ pub fn lines(owner: Owner, rules: &[Rule]) -> String {
 
 /// A bot's memory as it is shown, one entry a line, each with who wrote it:
 /// `m1 (user) Never push to master.` and `m4 (learned, 2026-11-12) The staging
-/// deploy needs the VPN.` The date is the day the entry was made.
+/// deploy needs the VPN.`
 pub fn memory_lines(rules: &[Rule]) -> String {
     if rules.is_empty() {
         return "None yet.".into();
     }
-    rules
-        .iter()
-        .map(|rule| {
-            let who = match rule.origin {
-                Origin::User => "user".to_string(),
-                Origin::Learned | Origin::Dreaming => {
-                    format!("learned, {}", crate::store::stamp(rule.created_at).split(' ').next().unwrap_or_default())
-                }
-            };
-            format!("{} ({who}) {}", label(rule.id), crate::prompts::tag::body(&tidy(&rule.body)))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    rules.iter().map(memory_line).collect::<Vec<_>>().join("\n")
+}
+
+/// One entry as the memory shows it. The date is the day it was made. The text
+/// is the user's or the bot's, so it cannot close the block it is in.
+pub fn memory_line(rule: &Rule) -> String {
+    let who = match rule.origin {
+        Origin::User => "user".to_string(),
+        Origin::Learned | Origin::Dreaming => {
+            format!("learned, {}", crate::store::stamp(rule.created_at).split(' ').next().unwrap_or_default())
+        }
+    };
+    format!("{} ({who}) {}", label(rule.id), crate::prompts::tag::body(&tidy(&rule.body)))
 }
 
 pub fn thousands(n: usize) -> String {

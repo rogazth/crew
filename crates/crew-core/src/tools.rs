@@ -969,7 +969,7 @@ fn update_description(
     } else if let Asked::Pending(_) =
         confirmations::ask(store, transcripts, caller, Proposal::Description { body: body.clone() })?
     {
-        return Ok(confirmations::pending_answer());
+        return Ok(confirmations::pending_answer(crew_protocol::ConfirmKind::Description));
     }
     Ok(json!({
         "description": body,
@@ -1000,7 +1000,7 @@ fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> 
     };
     let user_wrote = (host.user_turn)(&session.id);
     let waits = |asked: Asked| match asked {
-        Asked::Pending(_) => confirmations::pending_answer(),
+        Asked::Pending(_) => confirmations::pending_answer(crew_protocol::ConfirmKind::Memory),
         Asked::Applied(answer) => Value::String(answer),
     };
     let write = |change: Change| crate::memory::write(store, transcripts, &session.id, change).map(|done| Value::String(done.answer));
@@ -1577,6 +1577,7 @@ mod tests {
         // The user wrote: it waits for their card, and the bot is told to say so.
         let pending = w.run(true, add.clone()).unwrap();
         assert!(pending.as_str().unwrap().contains("\"pending\": true"), "{pending}");
+        assert!(pending.as_str().unwrap().contains("Not saved yet: the user has a card in the chat"), "{pending}");
         assert!(w.entries().is_empty());
         let waiting = crate::confirmations::pending(&w.store, &w.bot.id).unwrap();
         assert_eq!(waiting.len(), 1);
