@@ -3,7 +3,7 @@
 // the app runs it in dev, a child on loopback, and the page reaches it
 // through the dev server's own host: `/__crew/daemon` hands out the token and
 // `/__crew/ws` carries the socket. That one port is all a browser needs,
-// here or over the tailnet.
+// here or through a proxy or tunnel to this machine's localhost.
 //
 // Rebuilding crewd restarts it and reloads the page, as the dev app does.
 import { spawn, type ChildProcess } from "node:child_process";
@@ -145,8 +145,8 @@ export function devDaemon(dataDir: string): Plugin {
 }
 
 /**
- * A page of another site, which a browser lets reach loopback and the
- * tailnet, must not read the token. Its requests name their origin; the
+ * A page of another site, which a browser lets reach loopback, must
+ * not read the token. Its requests name their origin; the
  * page's own same-origin ones match the host they went to, or send none.
  */
 function sameOrigin(req: IncomingMessage): boolean {

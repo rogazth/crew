@@ -19,7 +19,7 @@ mkdirSync(OUT, { recursive: true });
 
 // A profile and ports of its own, so a shot runs beside a web:design or app:design of this checkout.
 const data = mkdtempSync(join(tmpdir(), "crew-shot-"));
-const web = spawn(process.execPath, [new URL("./web-design.mjs", import.meta.url).pathname, "--no-tailnet"], {
+const web = spawn(process.execPath, [new URL("./web-design.mjs", import.meta.url).pathname], {
   env: { ...process.env, CREW_USER_DATA: data, CREW_PORT: String(await freePort()), CREW_DEVBOX_PORT: String(await freePort()) },
   stdio: ["ignore", "ignore", "pipe"],
 });
@@ -41,7 +41,7 @@ for (let waited = 0; !existsSync(webFile); waited += 300) {
   }
   await new Promise((resolve) => setTimeout(resolve, 300));
 }
-const { local } = JSON.parse(readFileSync(webFile, "utf8"));
+const { url } = JSON.parse(readFileSync(webFile, "utf8"));
 
 let browser;
 try {
@@ -50,7 +50,7 @@ try {
   const height = process.env.SHOT === "routines" ? 1250 : 900;
   const page = await browser.newPage({ viewport: { width: 1280, height }, deviceScaleFactor: 2 });
   page.on("console", (message) => message.type() === "error" && console.log(`[page] ${message.text()}`));
-  await page.goto(local, { waitUntil: "networkidle" });
+  await page.goto(url, { waitUntil: "networkidle" });
 
   const shot = process.env.SHOT ?? "chat";
   // The first key after load lands before the shell is listening; give it focus.
