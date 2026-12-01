@@ -292,11 +292,14 @@ export function groupRows(blocks: Block[], background?: ReadonlySet<string>): Ro
     if (agentDetail(block)) {
       flush();
       rows.push({ kind: "subagent", block });
+      // A turn that ended on this call, or whose quiet reply passed its cost back to it.
+      if (block.usage) rows.push(footerFor(block, block.usage));
       continue;
     }
     if (block.role === "tool" && block.tool && background?.has(block.tool.callId)) {
       flush();
       rows.push({ kind: "background", block });
+      if (block.usage) rows.push(footerFor(block, block.usage));
       continue;
     }
     // A card the user settled stays where it was asked, as the card it was: never in a group's summary or a fold.

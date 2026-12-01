@@ -1,3 +1,4 @@
+import { isNoReply } from "./noReply";
 import * as api from "./api";
 import { access } from "./browser/access";
 import { client } from "./client";
@@ -281,6 +282,17 @@ function failed(id: string, error: unknown): false {
   return false;
 }
 
+/** The turn that just ended was a quiet one: its last reply is the marker, hidden or not yet marked. */
+function endedQuiet(id: string): boolean {
+  const blocks = transcript.latestBlocks(id);
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i];
+    if (block?.role === "user") return false;
+    if (block?.role === "assistant") return block.hidden === true || isNoReply(block.text);
+  }
+  return false;
+}
+
 function lastReply(id: string, bot: boolean): string {
   // Not the painted snapshot: with the window behind, it still holds the turn before.
   const blocks = transcript.latestBlocks(id);
@@ -288,6 +300,8 @@ function lastReply(id: string, bot: boolean): string {
     const block = blocks[i];
     // A quiet reply (`NO_REPLY`) is hidden: it is no reply, and a banner never reads it.
     if (block?.hidden) continue;
+    // A bot's `NO_REPLY` that was never marked hidden (the turn failed or was stopped) is no reply either.
+    if (bot && block?.role === "assistant" && isNoReply(block.text)) continue;
     // A bot's reply may open with a separator or hold several bubbles: the banner reads the text, not the `---`.
     if (block?.role === "assistant" && block.text.trim()) return (bot ? joinBubbles(block.text) : block.text).trim().split("\n")[0] ?? "Done";
   }
@@ -377,7 +391,8 @@ function onStatus(event: SessionStatusEvent) {
   if (status === "done" || status === "idle" || status === "error" || status === "exited") {
     finishWaiters(id, status !== "error");
     if (status === "error") announce(id, "error", "Ran into an error");
-    if (status === "done") announce(id, "done", lastReply(id, known.get(id)?.kind === "bot"));
+    // A quiet turn (`NO_REPLY`) leaves a `done` of an earlier reply as it was, and says nothing of its own.
+    if (status === "done" && !(known.get(id)?.kind === "bot" && endedQuiet(id))) announce(id, "done", lastReply(id, known.get(id)?.kind === "bot"));
     userTurns.delete(id);
   }
 }

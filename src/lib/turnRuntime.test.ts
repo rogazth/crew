@@ -226,7 +226,34 @@ describe("news of a session asking", () => {
     emit("transcript-apply", { sessionId: bot.id, seq: 2, event: { type: "message.completed" } });
     emit("transcript-apply", { sessionId: bot.id, seq: 3, event: { type: "reply.quiet" } });
     status("done");
-    await vi.waitFor(() => expect(bodies()).toEqual(["Done"]), { timeout: 3000 });
+    await past(500);
+    expect(bodies()).toEqual([]);
+  });
+
+  // A quiet turn that ends where an earlier reply was `done` says nothing: that reply was announced already.
+  it("announces nothing for a quiet turn, hidden or not yet marked, and reads neither for a banner", async () => {
+    await transcript.load(bot.id);
+    emit("transcript-apply", { sessionId: bot.id, seq: 1, event: { type: "message.delta", text: "Real reply" } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 2, event: { type: "message.completed" } });
+    status("done");
+    await vi.waitFor(() => expect(bodies()).toEqual(["Real reply"]), { timeout: 3000 });
+    status("working");
+    emit("transcript-apply", { sessionId: bot.id, seq: 3, event: { type: "user.message", text: "check", hidden: true } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 4, event: { type: "message.delta", text: "NO_REPLY" } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 5, event: { type: "message.completed" } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 6, event: { type: "reply.quiet" } });
+    status("done");
+    await past(500);
+    expect(bodies()).toEqual(["Real reply"]);
+    // The marker the daemon never got to hide (a stopped or failed turn) is no reply either.
+    notifications.resetNotifications();
+    status("working");
+    emit("transcript-apply", { sessionId: bot.id, seq: 7, event: { type: "user.message", text: "again", hidden: true } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 8, event: { type: "message.delta", text: "**NO_REPLY**" } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 9, event: { type: "message.completed" } });
+    status("done");
+    await past(500);
+    expect(bodies()).toEqual(["Real reply"]);
   });
 
   it("falls back to the vague line when nothing explains it", async () => {

@@ -114,13 +114,36 @@ pub fn render(blocks: &[Block], budget: usize, harness: Harness) -> Option<Strin
     Some(format!("{}\n{out}\n{}", tag::open(tag::HISTORY, &[]), tag::close(tag::HISTORY)))
 }
 
+/// Where the latest reply starts: after the last `User` block whose turn was not a quiet one.
+fn latest_from(blocks: &[Block]) -> usize {
+    let mut end = blocks.len();
+    for at in (0..blocks.len()).rev() {
+        if blocks[at].role != BlockRole::User {
+            continue;
+        }
+        let replies: Vec<&Block> = blocks[at + 1..end].iter().filter(|block| block.role == BlockRole::Assistant).collect();
+        let quiet = !replies.is_empty() && replies.iter().all(|reply| is_quiet(reply));
+        if !quiet {
+            return at + 1;
+        }
+        end = at;
+    }
+    0
+}
+
+/// A reply that told nobody anything: hidden, or the marker not yet marked.
+fn is_quiet(block: &Block) -> bool {
+    block.hidden == Some(true) || crate::blocks::is_no_reply(&block.text)
+}
+
 /// The trail's lines, oldest first, each with the index of the block it
 /// starts at. A run of tools is folded into one line unless it is short.
 /// `offset` is how many blocks of the transcript come before `blocks`, so a
 /// line can say its block's number.
 fn units(blocks: &[Block], offset: usize) -> Vec<(usize, String)> {
-    // Everything the bot said since the user last wrote is the latest reply.
-    let latest = blocks.iter().rposition(|block| block.role == BlockRole::User).map_or(0, |at| at + 1);
+    // Everything the bot said since the user last wrote is the latest reply. A turn that only ended
+    // in `NO_REPLY` (a routine's, a letter's) said nothing: the reply before it is still the latest.
+    let latest = latest_from(blocks);
     let mut out: Vec<(usize, String)> = Vec::new();
     let mut run: Vec<(usize, &Block)> = Vec::new();
     for (index, block) in blocks.iter().enumerate() {
@@ -317,7 +340,7 @@ fn parts(block: &Block, latest: bool, number: usize) -> Option<(String, String)>
             })
         }
         // A reply that was only the quiet marker told nobody anything: it is not in the history.
-        BlockRole::Assistant if block.hidden == Some(true) => None,
+        BlockRole::Assistant if is_quiet(block) => None,
         // A bot's bubbles are cut by a `---` line the history has no use for: they read as paragraphs.
         BlockRole::Assistant if latest => {
             let text = clip(&crate::blocks::join_bubbles(&block.text), LATEST_LIMIT);
@@ -849,6 +872,27 @@ mod tests {
              [you] Hola.\n\
              [user] resume el día\n\
              [#5 · user] y ahora?"
+        );
+    }
+
+    /// A `NO_REPLY` that never got marked hidden is still no reply, and a turn that ended in one
+    /// does not make the reply before it an "older" one.
+    #[test]
+    fn an_unmarked_quiet_reply_is_not_in_the_history_and_does_not_clip_the_reply_before_it() {
+        let mut routine = new_block(BlockRole::User, "resume el día");
+        routine.hidden = Some(true);
+        let blocks = vec![
+            new_block(BlockRole::User, "hola"),
+            new_block(BlockRole::Assistant, "Primero.\n\nSegundo."),
+            routine,
+            new_block(BlockRole::Assistant, "**NO_REPLY**"),
+        ];
+        let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
+        assert_eq!(
+            unstamped(&out),
+            "[#1 · user] hola\n\
+             [you] Primero. Segundo.\n\
+             [user] resume el día"
         );
     }
 
