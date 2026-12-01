@@ -91,13 +91,16 @@ SCENARIO=code node scripts/drive.mjs
 SCENARIO=loop node scripts/drive.mjs
 SCENARIO=routine node scripts/drive.mjs
 node scripts/drive-sessions.mjs     # the session tools on every CLI installed, scenario × provider
-node scripts/shot.mjs               # a screenshot of the chat against the mock
 npm run app:design                  # the app on a seeded profile of its own (port 1421)
 npm run app:design -- --reseed      # wipe that profile and seed it again
 npm run app:design -- --missing=grok,opencode     # those CLIs read as not installed
+npm run web:design                  # the same profile in a browser, no Electron (takes the same flags)
+node scripts/shot.mjs               # a screenshot of the chat; SHOT=routines|history for the others
 ```
 
 `npm run app:design` runs next to a regular `npm run app`: it keeps its data in `~/Library/Application Support/Crew Design` and seeds it on first run with five workspaces (git repos, worktrees with diffs, a non-git folder, an empty one), bots and sessions on every provider and in every status, transcripts, routines with run history and open tabs. Statuses stay as seeded (`CREW_KEEP_STATUS`, honoured by debug builds only), so a working or waiting bot can be looked at without a live turn. `--missing=` takes a comma-separated list of providers (`claude`, `codex`, `grok`, `opencode`) that the daemon reports as not installed, to look at the first-run and empty states of Settings and the pickers; it is also debug-only.
+
+`npm run web:design` serves the window to a plain browser against this checkout's own crewd, on the same seeded profile: for a machine with no screen, and for agents, who open the same URL in their own browser. The dev server runs crewd as the app does in dev and carries its socket, so one port is all a browser needs (`dev/daemon.ts`); rebuilding crewd restarts it and reloads the page. With Tailscale up the port also listens on the machine's tailnet address, so another machine opens it directly (`--no-tailnet` keeps it on loopback). A linked worktree gets a profile of its own inside it and free ports, so several checkouts run side by side, each on its own code; where one serves is printed and kept in `<profile>/web.json` while it runs. What only Electron main does is absent there (the user's browser tabs, files as pages, native notifications, updates, remote machines): `npm run e2e` covers those, running the real app under Xvfb on Linux. `scripts/shot.mjs` screenshots through `web:design` on a throwaway profile.
 
 `scripts/drive.mjs` defaults to opencode's free models, which need no credentials, so it runs on a machine with nothing logged in.
 

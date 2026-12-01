@@ -134,20 +134,6 @@ export function reconnect(envId: string) {
 }
 
 /**
- * A machine listed beside this Mac, online, with no socket of its own: the
- * mock transport's stand-in remote, whose calls the mock answers itself.
- */
-export function showStandIn(row: RemoteEnv) {
-  rows.set(row.id, row);
-  if (!connections.has(row.id)) {
-    const conn = new Connection(row.id, () => new Promise<never>(() => {}), true);
-    conn.status = "online";
-    connections.set(row.id, conn);
-  }
-  publish();
-}
-
-/**
  * Settles once the address book was read, so every machine in it is in
  * `getLinks()`, online or not. Before that the links hold this Mac alone.
  */
