@@ -36,14 +36,20 @@ type Options = {
   onNewDaemon: () => void;
   // Another version took over while the app was open; said once per version.
   onMismatch: (message: string) => void;
+  // The packaged app: crewd opens it again with `relaunch` if `pid` goes
+  // without a quit, a kill or a crash. Said to every daemon it connects to.
+  app?: WatchedApp | undefined;
 };
+
+export type WatchedApp = { pid: number; relaunch: string[] };
 
 export type AgentLink = {
   // Read on every connect by the window and the browser host: a restarted
   // daemon has a new port and token.
   info(): DaemonInfo | null;
-  // Stop watching; crewd keeps running. For a plain quit.
-  release(): void;
+  // Stop watching; crewd keeps running. For a plain quit: crewd hears the
+  // app is going on purpose and leaves it closed.
+  release(): Promise<void>;
   // Settings' "Restart": launchd kills and starts crewd again, and the watchdog
   // sees the new one and tells the window (onNewDaemon). Resolves once it answers.
   restart(): Promise<void>;
@@ -58,7 +64,7 @@ export type AgentLink = {
 // launchctl and crewd.
 export type System = {
   run(file: string, args: string[], timeout?: number): Promise<string>;
-  bridgeCall(file: DaemonFile, method: string): Promise<boolean>;
+  bridgeCall(file: DaemonFile, method: string, params?: unknown): Promise<boolean>;
   alive(pid: number | undefined): boolean | null;
   realpath(p: string): string;
   ms: {
@@ -115,7 +121,7 @@ export async function tailLog(file: string, lines = LOG_TAIL_LINES): Promise<str
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // One line out, one line back, as `crew` speaks to the bridge.
-export function bridgeCall(file: DaemonFile, method: string): Promise<boolean> {
+export function bridgeCall(file: DaemonFile, method: string, params: unknown = null): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = createConnection(file.socket);
     let reply = "";
@@ -126,7 +132,7 @@ export function bridgeCall(file: DaemonFile, method: string): Promise<boolean> {
     };
     const timer = setTimeout(() => done(false), PROBE_TIMEOUT_MS);
     socket.setEncoding("utf8");
-    socket.on("connect", () => socket.write(`${JSON.stringify({ token: file.userToken, method, params: null })}\n`));
+    socket.on("connect", () => socket.write(`${JSON.stringify({ token: file.userToken, method, params })}\n`));
     socket.on("data", (chunk: string) => {
       reply += chunk;
       const end = reply.indexOf("\n");
@@ -170,7 +176,7 @@ export const system: System = {
 };
 
 export async function connectAgent(options: Options, sys: System = system): Promise<AgentLink> {
-  const { crewd, crew, dataDir, version, uid, onNewDaemon, onMismatch } = options;
+  const { crewd, crew, dataDir, version, uid, onNewDaemon, onMismatch, app } = options;
   const { ms } = sys;
   const target = launchctlTarget(uid, dataDir);
   const plist = plistPath(dataDir);
@@ -187,6 +193,14 @@ export async function connectAgent(options: Options, sys: System = system): Prom
   let strikes = 0;
   let lastStart = 0;
   let warned: string | null = null;
+
+  // A daemon that cannot hear it only means the app is not opened again.
+  const watchApp = (file: DaemonFile) => {
+    if (!app) return;
+    void sys.bridgeCall(file, "app/watch", app).then((ok) => {
+      if (!ok) trace.warn("app.watch_unheard", { daemon: file.pid });
+    });
+  };
 
   const readDaemonFile = async () => parseDaemonFile(await readFile(daemonJson, "utf8").catch(() => ""));
 
@@ -301,6 +315,7 @@ export async function connectAgent(options: Options, sys: System = system): Prom
         return;
       case "switch":
         current = step.file;
+        watchApp(step.file);
         onNewDaemon();
         return;
       case "warn":
@@ -324,11 +339,18 @@ export async function connectAgent(options: Options, sys: System = system): Prom
   };
 
   current = await launch();
+  watchApp(current);
   watching = setTimeout(() => void watch(), ms.watch);
 
+  let released: Promise<void> | null = null;
   const release = () => {
     stopping = true;
     if (watching) clearTimeout(watching);
+    released ??= (async () => {
+      const file = current;
+      if (app && file) await sys.bridgeCall(file, "app/unwatch", { pid: app.pid });
+    })();
+    return released;
   };
 
   return {
@@ -343,7 +365,7 @@ export async function connectAgent(options: Options, sys: System = system): Prom
     },
     logs: (lines) => tailLog(log, lines),
     shutdown: async () => {
-      release();
+      await release();
       // A tick past its last check may still be in launchctl; stopping
       // before it returns would race whatever it started.
       await tick;

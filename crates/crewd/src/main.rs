@@ -199,7 +199,7 @@ fn start_daemon(args: &[String], served: Option<Supervisor>) -> ExitCode {
     };
     let failed_starts = dir.join(FAILED_STARTS);
     let failure = match run(&dir, supervisor, listen, owner) {
-        Ok(()) => return ExitCode::SUCCESS,
+        Ok(stop) => return stop_code(supervisor, stop),
         Err(failure) => failure,
     };
     if supervisor != Supervisor::Launchd {
@@ -231,11 +231,11 @@ fn keychain_vault(served: bool) -> bool {
     cfg!(target_os = "macos") && !cfg!(debug_assertions) && !served && std::env::var_os("CREW_SANDBOX").is_none()
 }
 
-fn run(dir: &Path, supervisor: Supervisor, listen: Listen, owner: Option<i32>) -> Result<(), Failure> {
+fn run(dir: &Path, supervisor: Supervisor, listen: Listen, owner: Option<i32>) -> Result<Stop, Failure> {
     // First, before anything there is to clean up: a SIGTERM during startup
     // (launchd's bootout, the app quitting) is heard, and ends in the same
     // cleanup as any stop, instead of killing crewd half started.
-    let (stop, stopped) = mpsc::channel::<&'static str>();
+    let (stop, stopped) = mpsc::channel::<Stop>();
     watch_signals(stop.clone(), supervisor != Supervisor::Served).map_err(Failure::Transient)?;
     if let Some(pid) = owner {
         watch_owner(pid, stop.clone());
@@ -328,7 +328,7 @@ fn run(dir: &Path, supervisor: Supervisor, listen: Listen, owner: Option<i32>) -
         Some(reason) => reason,
         None => wait_for_exit(stop, stopped, supervisor == Supervisor::Parent, handle.exit_requests()),
     };
-    tracing::info!(target: "daemon", reason, "daemon.shutdown");
+    tracing::info!(target: "daemon", reason = reason.name(), signal = reason.signal(), "daemon.shutdown");
 
     // Before anything is stopped: a CLI that got the same signal (systemd
     // signals the whole unit) may be gone before `kill_all` reaches it.
@@ -341,7 +341,55 @@ fn run(dir: &Path, supervisor: Supervisor, listen: Listen, owner: Option<i32>) -
     agents.kill_all();
     bridge.shutdown();
     handle.shutdown();
-    Ok(())
+    Ok(reason)
+}
+
+/// Why crewd stopped, as `run` hands it back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// SIGTERM, SIGINT or SIGHUP, by number.
+    Signal(i32),
+    OwnerGone,
+    StdinClosed,
+    /// `daemon/shutdown`: `crew daemon stop`, "Quit Crew and Stop Everything".
+    Asked,
+    ChannelClosed,
+}
+
+impl Stop {
+    fn name(self) -> &'static str {
+        match self {
+            Stop::Signal(_) => "signal",
+            Stop::OwnerGone => "owner_gone",
+            Stop::StdinClosed => "stdin_closed",
+            Stop::Asked => "daemon_shutdown",
+            Stop::ChannelClosed => "channel_closed",
+        }
+    }
+
+    fn signal(self) -> Option<i32> {
+        match self {
+            Stop::Signal(number) => Some(number),
+            _ => None,
+        }
+    }
+}
+
+/// A signal is how anything stops a process, and most of what sends one to
+/// crewd did not mean to: an agent's `pkill -f` whose pattern happens to
+/// match it. What Crew itself does to stop it says so another way: the
+/// `daemon/shutdown` call, or a `bootout`, which unloads the job before its
+/// SIGTERM so launchd starts nothing whatever the exit says. So under launchd
+/// a signal exits as a signal death does, 128 plus its number, which
+/// `KeepAlive { SuccessfulExit: false }` takes as a reason to start crewd
+/// again. `crewd serve` exits 0: systemd's own stop is a SIGTERM, and a
+/// non-zero exit after it would leave the unit marked failed. The app's own
+/// child exits 0 too: the app is what stopped it.
+fn stop_code(supervisor: Supervisor, stop: Stop) -> ExitCode {
+    match (supervisor, stop) {
+        (Supervisor::Launchd, Stop::Signal(number)) => ExitCode::from((128 + number).clamp(1, 255) as u8),
+        _ => ExitCode::SUCCESS,
+    }
 }
 
 /// Everything after the bridge: the hosts, the database, the WebSocket.
@@ -481,7 +529,7 @@ fn tidy_log(path: &Path, cap: u64, keep: u64) {
 /// SIGTERM, SIGINT and, when `hangup` holds, SIGHUP, each a request to stop. The handlers are
 /// registered here, on the caller's thread, so they are in place when this
 /// returns; the thread it leaves behind only waits for one to arrive.
-fn watch_signals(stop: mpsc::Sender<&'static str>, hangup: bool) -> Result<(), String> {
+fn watch_signals(stop: mpsc::Sender<Stop>, hangup: bool) -> Result<(), String> {
     use tokio::signal::unix::{signal, SignalKind};
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| format!("signals: {e}"))?;
     let (mut term, mut int, mut hup) = {
@@ -492,16 +540,16 @@ fn watch_signals(stop: mpsc::Sender<&'static str>, hangup: bool) -> Result<(), S
     thread::Builder::new()
         .name("crewd-signal".into())
         .spawn(move || {
-            runtime.block_on(async {
+            let number = runtime.block_on(async {
                 loop {
                     tokio::select! {
-                        _ = term.recv() => break,
-                        _ = int.recv() => break,
-                        _ = hup.recv() => if hangup { break },
+                        _ = term.recv() => break libc::SIGTERM,
+                        _ = int.recv() => break libc::SIGINT,
+                        _ = hup.recv() => if hangup { break libc::SIGHUP },
                     }
                 }
             });
-            let _ = stop.send("signal");
+            let _ = stop.send(Stop::Signal(number));
         })
         .map(|_| ())
         .map_err(|e| format!("signals: {e}"))
@@ -511,12 +559,12 @@ fn watch_signals(stop: mpsc::Sender<&'static str>, hangup: bool) -> Result<(), S
 /// `daemon_shutdown`, or, for the app's child, the end of stdin.
 /// Stops crewd, the way a signal does, once `pid` is gone: whatever started
 /// it ended without saying so, a test runner killed on a timeout among them.
-fn watch_owner(pid: i32, stop: mpsc::Sender<&'static str>) {
+fn watch_owner(pid: i32, stop: mpsc::Sender<Stop>) {
     let _ = thread::Builder::new().name("crewd-owner".into()).spawn(move || {
         while owner_alive(pid) {
             thread::sleep(Duration::from_millis(500));
         }
-        let _ = stop.send("owner_gone");
+        let _ = stop.send(Stop::OwnerGone);
         // Through tracing, whose stderr writer ignores a closed pipe: the process
         // that is gone is often the one stderr went to, and `eprintln!` would panic.
         tracing::info!(target: "daemon", owner_pid = pid, "daemon.owner_gone");
@@ -529,13 +577,13 @@ fn owner_alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
 }
 
-/// Why it stopped: `signal`, `owner_gone`, `stdin_closed` or `daemon_shutdown`.
+/// Why it stopped: a signal, the owner gone, stdin closed or `daemon_shutdown`.
 fn wait_for_exit(
-    stop: mpsc::Sender<&'static str>,
-    stopped: mpsc::Receiver<&'static str>,
+    stop: mpsc::Sender<Stop>,
+    stopped: mpsc::Receiver<Stop>,
     watch_stdin: bool,
     requests: Option<mpsc::Receiver<()>>,
-) -> &'static str {
+) -> Stop {
     if watch_stdin {
         thread::Builder::new()
             .name("crewd-stdin".into())
@@ -547,7 +595,7 @@ fn wait_for_exit(
                     loop {
                         match stdin.read(&mut buf) {
                             Ok(0) | Err(_) => {
-                                let _ = stop.send("stdin_closed");
+                                let _ = stop.send(Stop::StdinClosed);
                                 return;
                             }
                             Ok(_) => {}
@@ -563,13 +611,13 @@ fn wait_for_exit(
             .name("crewd-exit".into())
             .spawn(move || {
                 if requests.recv().is_ok() {
-                    let _ = stop.send("daemon_shutdown");
+                    let _ = stop.send(Stop::Asked);
                 }
             })
             .expect("exit watcher");
     }
 
-    stopped.recv().unwrap_or("channel_closed")
+    stopped.recv().unwrap_or(Stop::ChannelClosed)
 }
 
 #[cfg(test)]

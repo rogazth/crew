@@ -23,11 +23,15 @@ fn data_dir(name: &str) -> std::path::PathBuf {
 }
 
 fn wait_exit(child: &mut std::process::Child, timeout: Duration) {
+    let status = wait_status(child, timeout);
+    assert!(status.success(), "{status}");
+}
+
+fn wait_status(child: &mut std::process::Child, timeout: Duration) -> std::process::ExitStatus {
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().expect("wait") {
-            assert!(status.success(), "{status}");
-            return;
+            return status;
         }
         if start.elapsed() > timeout {
             let _ = child.kill();
@@ -281,6 +285,59 @@ fn under_launchd_it_outlives_stdin_prints_no_token_and_stops_when_asked() {
     assert!(!out.contains(token), "the handshake went to the log: {out}");
 }
 
+/// One `pkill` can take the app and crewd at once, as on 1 December. launchd
+/// starts crewd again (it exits as signalled), and the new one finds in the
+/// data dir that it was watching an app, which is gone, and opens it.
+#[test]
+fn an_app_killed_together_with_crewd_is_opened_by_the_next_crewd() {
+    use std::io::Write;
+    let dir = std::env::temp_dir().join(format!("caw-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("daemon.json");
+    let marks = dir.join("opened");
+    let launchd = || {
+        crewd()
+            .arg("--data-dir")
+            .arg(&dir)
+            .args(["--supervised-by", "launchd"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn")
+    };
+    let mut first = launchd();
+    assert!(wait_until(Duration::from_secs(10), || path.exists()), "no daemon.json");
+    let mut app = Command::new("sleep").arg("60").spawn().expect("app");
+
+    let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+    let mut stream = std::os::unix::net::UnixStream::connect(file["socket"].as_str().expect("socket")).expect("unix");
+    let call = serde_json::json!({
+        "token": file["userToken"],
+        "method": "app/watch",
+        "params": { "pid": app.id(), "relaunch": ["/bin/sh", "-c", format!("echo opened >> '{}'", marks.display())] },
+    });
+    writeln!(stream, "{call}").expect("write");
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).expect("reply");
+    assert!(reply.contains("result"), "{reply}");
+
+    for pid in [first.id(), app.id()] {
+        assert!(Command::new("kill").args(["-TERM", &pid.to_string()]).status().expect("kill").success());
+    }
+    let _ = app.wait();
+    let status = wait_status(&mut first, Duration::from_secs(10));
+    assert_eq!(status.code(), Some(143), "launchd has to see a death it restarts: {status}");
+    assert!(!marks.exists(), "opened by the crewd that was going down");
+
+    let mut second = launchd();
+    let opened = wait_until(Duration::from_secs(10), || marks.exists());
+    let _ = Command::new("kill").args(["-TERM", &second.id().to_string()]).status();
+    let _ = second.wait();
+    assert!(opened, "the next crewd did not open the app");
+}
+
 /// A second crewd on a data dir used to unlink the live one's socket and
 /// bind its own, cutting every session off the daemon that holds them. It
 /// leaves now: with 0 under launchd, so KeepAlive does not bring it back
@@ -356,11 +413,13 @@ fn a_start_that_cannot_succeed_is_not_retried_by_launchd() {
     assert!(!child.status.success(), "the app has to hear it failed: {child:?}");
 }
 
-/// The handlers used to go in after startup, so a SIGTERM during it (a
-/// bootout, the app quitting) killed crewd half started: no cleanup, and a
-/// signal death, which launchd restarts.
+/// The handlers used to go in after startup, so a SIGTERM during it killed
+/// crewd half started, with no cleanup. It cleans up now, and still exits as
+/// signalled (128 + 15): under launchd a signal is not a stop Crew asked for
+/// (that is `daemon/shutdown`, or a bootout, which unloads the job first), so
+/// launchd starts it again.
 #[test]
-fn a_sigterm_during_startup_is_a_clean_stop() {
+fn a_sigterm_during_startup_cleans_up_and_exits_as_signalled() {
     use std::io::Read;
     let dir = std::env::temp_dir().join(format!("cst-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
@@ -379,7 +438,8 @@ fn a_sigterm_during_startup_is_a_clean_stop() {
     assert!(line.contains("daemon.start"), "{line}");
     let status = Command::new("kill").args(["-TERM", &child.id().to_string()]).status().expect("kill");
     assert!(status.success());
-    wait_exit(&mut child, Duration::from_secs(10));
+    let status = wait_status(&mut child, Duration::from_secs(10));
+    assert_eq!(status.code(), Some(143), "{status}");
     let mut rest = String::new();
     let _ = stderr.read_to_string(&mut rest);
     assert!(rest.contains("daemon.shutdown"), "{rest}");

@@ -321,14 +321,16 @@ fn restart(dir: &Path, supervisor: &Supervisor) -> Result<ExitCode, CliError> {
     }
 }
 
-/// Asked, then waited for. The daemon's own `daemon/shutdown` first; one
-/// too old to know it gets SIGTERM through launchd. Either way it exits 0,
-/// which launchd takes as "leave it down".
+/// Asked, then waited for. The daemon's own `daemon/shutdown` first, which
+/// exits 0, so launchd leaves it down. One too old to know it, or that does
+/// not answer, is booted out: a plain SIGTERM now reads as a kill, which
+/// launchd starts again, and a bootout unloads the job before it signals.
+/// `crew daemon start` loads it again.
 fn stop_agent(dir: &Path) -> Result<DaemonFile, CliError> {
     let file = live_daemon(dir)?;
     let asked = Link::new(file.socket.clone(), file.user_token.clone(), None).call("daemon/shutdown", Value::Null);
     if asked.is_err() {
-        launch_agent::terminate(&launch_agent::label(dir)).map_err(CliError::Failed)?;
+        launch_agent::bootout(&launch_agent::label(dir)).map_err(CliError::Failed)?;
     }
     let deadline = Instant::now() + STOP_WAIT;
     loop {

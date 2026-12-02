@@ -72,9 +72,12 @@ impl Agent {
     }
 
     /// `KeepAlive { SuccessfulExit: false }` is the whole stop story: a crash
-    /// or a kill is not a successful exit, so launchd starts crewd again; a
-    /// clean stop (a signal, `daemon_shutdown`, "Quit Crew and Stop
-    /// Everything") exits 0 and stays down until Crew starts it.
+    /// or a kill is not a successful exit, so launchd starts crewd again,
+    /// and neither is a signal, which crewd answers with 128 plus its number
+    /// (an agent's `pkill` is the usual sender). A stop Crew asks for
+    /// (`daemon_shutdown`, "Quit Crew and Stop Everything") exits 0 and
+    /// stays down until Crew starts it; a `bootout` unloads the job first,
+    /// so whatever it exits with, nothing starts it.
     ///
     /// No `RunAtLoad`. launchd.plist(5) says `SuccessfulExit` implies it
     /// anyway, which is why the plist is kept out of `~/Library/LaunchAgents`
@@ -257,11 +260,6 @@ pub fn start(label: &str, plist: &Path, kill: bool) -> Result<(), String> {
         return kickstart(label, false);
     }
     kickstart(label, kill)
-}
-
-/// SIGTERM through launchd: a clean exit, so it stays down.
-pub fn terminate(label: &str) -> Result<(), String> {
-    launchctl(&["kill", "SIGTERM", &service(label)]).map(|_| ())
 }
 
 #[cfg(test)]

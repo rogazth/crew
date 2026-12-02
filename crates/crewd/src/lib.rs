@@ -48,6 +48,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tracing::Instrument;
 
+mod app_watch;
 mod http;
 pub mod lock;
 pub mod machine;
@@ -467,6 +468,8 @@ struct ToolDispatch {
     connectors: Arc<Connectors>,
     /// Asked whether the user wrote in a session's running turn.
     turns: TurnHost,
+    /// The packaged app, opened again if it goes without quitting.
+    app: app_watch::AppWatch,
 }
 
 impl ToolHost for ToolDispatch {
@@ -485,6 +488,15 @@ impl ToolHost for ToolDispatch {
             tracing::info!(target: "daemon", via = "cli", "daemon.shutdown_requested");
             let _ = self.exit.send(());
             return Ok(Value::Null);
+        }
+        // The app's main process, which asks to be opened again if it is
+        // killed. The user's token only, as above: what it runs is the
+        // command it is handed.
+        if method == "app/watch" || method == "app/unwatch" {
+            if caller.kind() != crew_core::caller::CallerKind::User {
+                return Err("Only the Crew app can ask for that.".into());
+            }
+            return if method == "app/watch" { self.app.watch(&params) } else { self.app.unwatch(&params) };
         }
         if let Some(name) = params.get(crew_core::mcp::CONNECTOR_PARAM).and_then(Value::as_str).map(str::to_string) {
             return self.connector(Some(caller), &name, method, params);
@@ -607,11 +619,15 @@ fn dream_pass(pass: &crew_core::dreaming::Pass) -> proto::DreamPass {
             .changes
             .iter()
             .map(|change| match change {
-                Applied::Add { id, body, .. } => proto::DreamChange { op: "add".into(), id: label(*id), body: body.clone(), before: None },
+                Applied::Add { id, body, .. } => {
+                    proto::DreamChange { op: "add".into(), id: label(*id), body: body.clone(), before: None }
+                }
                 Applied::Edit { id, before, after } => {
                     proto::DreamChange { op: "edit".into(), id: label(*id), body: after.clone(), before: Some(before.clone()) }
                 }
-                Applied::Remove { id, body, .. } => proto::DreamChange { op: "remove".into(), id: label(*id), body: body.clone(), before: None },
+                Applied::Remove { id, body, .. } => {
+                    proto::DreamChange { op: "remove".into(), id: label(*id), body: body.clone(), before: None }
+                }
             })
             .collect(),
     }
@@ -735,7 +751,9 @@ fn save_rules(
         .map(Change::Remove)
         .chain(edit.into_iter().filter_map(|edit| Some(Change::Edit { id: known(&edit.id)?, body: edit.body })))
         .chain(own.iter().filter_map(|label| known(label)).map(Change::Own))
-        .chain(add.into_iter().filter(|body| !body.trim().is_empty()).map(|body| Change::Add { body, origin: rules::Origin::User }))
+        .chain(
+            add.into_iter().filter(|body| !body.trim().is_empty()).map(|body| Change::Add { body, origin: rules::Origin::User }),
+        )
         .collect();
     rules::apply(store, owner, changes)?.map_err(|refused| refused.say())?;
     Ok(())
@@ -746,7 +764,9 @@ fn listed_rules(store: &Store, owner: crew_core::rules::Owner) -> Result<Vec<pro
         .into_iter()
         .map(|rule| match owner {
             // A workspace's rules are the user's and carry no origin or date.
-            crew_core::rules::Owner::Workspace(_) => proto::Rule { id: owner.label(rule.id), body: rule.body, origin: None, created_at: None },
+            crew_core::rules::Owner::Workspace(_) => {
+                proto::Rule { id: owner.label(rule.id), body: rule.body, origin: None, created_at: None }
+            }
             crew_core::rules::Owner::Bot(_) => proto::Rule {
                 id: owner.label(rule.id),
                 body: rule.body,
@@ -910,6 +930,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     // `gws`, for Google's apps, and the link to a vault elsewhere are kept in the data dir.
     let data_dir = config.vault.as_ref().and_then(|at| at.file.parent()).map(|dir| dir.to_path_buf());
     let tools_dir = data_dir.as_ref().map(|dir| dir.join("bin"));
+    let app = app_watch::AppWatch::new(data_dir.as_deref());
     let vault: Arc<dyn connectors::vault::VaultStore> = match config.vault.take() {
         Some(at) => connectors::vault::open(at),
         None => Arc::new(connectors::vault::MemoryVault::default()),
@@ -934,6 +955,8 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     }
     // A release may ask an app for more than its grant holds.
     connectors.check_google_scopes();
+    // What the crewd before this one watched: an app killed with it opens again.
+    app.resume();
     config.bridge.set_handler(Arc::new(ToolDispatch {
         store: config.store.clone(),
         transcripts,
@@ -943,6 +966,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         exit: exit_tx.clone(),
         connectors: connectors.clone(),
         turns: turns.clone(),
+        app,
     }));
 
     // What a subagent asked before the restart it asks again as it carries on:
@@ -2793,7 +2817,8 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                     let mut page = turns.transcripts().window(&session_id, limit, before_pos);
                     // The newest page also names the cards waiting on the user that it does not reach back to.
                     if before_pos.is_none() {
-                        let held: Vec<&str> = page.blocks.iter().filter_map(|block| block.confirm.as_ref().map(|card| card.id.as_str())).collect();
+                        let held: Vec<&str> =
+                            page.blocks.iter().filter_map(|block| block.confirm.as_ref().map(|card| card.id.as_str())).collect();
                         let outside: Vec<_> = crew_core::confirmations::pending_cards(&store, &session_id)?
                             .into_iter()
                             .filter(|card| card.confirm.as_ref().is_some_and(|card| !held.contains(&card.id.as_str())))
@@ -3895,10 +3920,18 @@ mod tests {
             .unwrap();
         let memory = rules::list(&store, owner).unwrap();
         let edit = Op { kind: Kind::Edit, id: 1, content: "The staging deploy needs the VPN.".into(), quote: String::new() };
-        let pass = dreaming::apply(&store, &bot, vec![edit], &memory, NewPass { started_at: 1_790_000_000_000, to_block: 3, usage: None }).unwrap();
+        let pass = dreaming::apply(
+            &store,
+            &bot,
+            vec![edit],
+            &memory,
+            NewPass { started_at: 1_790_000_000_000, to_block: 3, usage: None },
+        )
+        .unwrap();
 
         let last: Option<proto::DreamPass> =
-            serde_json::from_value(rpc(&mut ws, 63, "bot_dream_last", serde_json::json!({ "botId": bot })).await.result.unwrap()).unwrap();
+            serde_json::from_value(rpc(&mut ws, 63, "bot_dream_last", serde_json::json!({ "botId": bot })).await.result.unwrap())
+                .unwrap();
         let last = last.expect("a run");
         assert_eq!((last.id, last.status.as_str(), last.at), (pass.id, "ok", 1_790_000_000_000));
         assert_eq!(
@@ -4060,7 +4093,13 @@ mod tests {
         let read = rpc(&mut ws, 2, "session_get", serde_json::json!({ "id": session_id })).await;
         assert_eq!(read.result.expect("session")["description"], "You keep the release notes.");
         // A second click, or a second window: nothing moves, the state comes back.
-        let again = rpc(&mut ws, 3, "confirm_answer", serde_json::json!({ "sessionId": session_id, "confirmId": confirm_id, "apply": false })).await;
+        let again = rpc(
+            &mut ws,
+            3,
+            "confirm_answer",
+            serde_json::json!({ "sessionId": session_id, "confirmId": confirm_id, "apply": false }),
+        )
+        .await;
         assert_eq!(again.result, Some(serde_json::json!("applied")));
         handle.shutdown();
     }
@@ -4095,7 +4134,10 @@ mod tests {
         let edited: WorkspaceProfile =
             serde_json::from_value(rpc(&mut ws, 4, "workspace_profile_save", edit).await.result.expect("edited")).unwrap();
         assert_eq!(edited.description, "The client's site.", "a save without a description keeps it");
-        assert_eq!(edited.rules, [proto::Rule { id: "w2".into(), body: "Never push to main".into(), origin: None, created_at: None }]);
+        assert_eq!(
+            edited.rules,
+            [proto::Rule { id: "w2".into(), body: "Never push to main".into(), origin: None, created_at: None }]
+        );
         handle.shutdown();
     }
 

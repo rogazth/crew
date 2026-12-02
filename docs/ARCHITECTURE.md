@@ -51,6 +51,8 @@ The window adds four, which the daemon does not use:
 
 Packaged, `crewd` is the LaunchAgent `rogazth.crew.crewd`: closing the window leaves it running, a crash restarts it, and **Crew › Quit Crew and Stop Everything** stops it. It does not start at login, only when Crew or `crew daemon` starts it.
 
+Nothing that ends a part of Crew without asking keeps it down, since an agent's `pkill` can match any of them. A signal to `crewd` exits as a kill (128 plus its number), so launchd starts it again; only `daemon/shutdown` or a `bootout` stops it for good. The packaged app asks `crewd` to watch it (`app/watch`) and says when the user quits (`app/unwatch`): an app that goes otherwise, by a signal, a SIGKILL or a crash, is opened again, also by a `crewd` that went down with it, through `app-watch.json`. A window whose page died reloads. Each comes back a few times at most.
+
 In dev, it is the window's child and stops with it. Linux machines run it as a systemd user service (see [Remote machines](#remote-machines)).
 
 On launch, the packaged app decides from `daemon.json` and a `whoami` on the bridge:
