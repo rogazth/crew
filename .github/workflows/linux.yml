@@ -1,0 +1,32 @@
+# The crewd Crew installs on remote machines runs on Linux, and the release only builds it
+# for Linux when a tag is pushed. This checks every push to master compiles there, so a
+# break in Linux-only code shows up before a release does.
+name: Linux
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: check
+
+      # --all-targets compiles the tests too, which carry Linux-only cases (pty, agent_browser).
+      - run: cargo check --workspace --all-targets --locked
