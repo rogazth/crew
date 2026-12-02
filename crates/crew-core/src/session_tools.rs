@@ -2010,7 +2010,9 @@ impl Read<'_> {
         // A bot's `NO_REPLY` is no reply: the gap in the numbering says it was there. One that never
         // got marked hidden (a turn that failed or was stopped, a steer that left a message behind it)
         // is told by its words.
-        if block.role == BlockRole::Assistant && (block.hidden == Some(true) || (self.bot && crate::blocks::is_no_reply(&block.text))) {
+        if block.role == BlockRole::Assistant
+            && (block.hidden == Some(true) || (self.bot && crate::blocks::is_no_reply(&block.text)))
+        {
             return None;
         }
         if let Some(roles) = self.roles {
@@ -2493,7 +2495,9 @@ mod tests {
     /// running turn with an error result (a file `late-interrupt` holding
     /// seconds makes that result come so late); it spares the background work
     /// only if `initialize` declared `perTaskStopAffordance`, and
-    /// `cancel_queued` drops what waits unread.
+    /// `cancel_queued` drops what waits unread. `DIE` ends the CLI halfway
+    /// through the turn with 143, as a kill from outside does; a file
+    /// `die-always` makes every turn end so.
     fn fake_claude(dir: &Path) -> String {
         let path = crate::fakes::install(
             dir,
@@ -2738,6 +2742,11 @@ while True:
         out({"type": "system", "subtype": "commands_changed", "session_id": sid, "commands": [{"name": "prototype", "description": "Build a prototype", "argumentHint": ""}, {"name": "deploy", "description": "Ship it", "argumentHint": "<env>"}]})
     if replay:
         out({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": heard[0]}]}, "session_id": sid})
+    # DIE ends the CLI halfway through the turn, as a kill nobody in Crew asked
+    # for does (143: SIGTERM); a file `die-always` makes every turn end so.
+    if "DIE" in heard[0] or os.path.exists(os.path.join(HERE, "die-always")):
+        out({"type": "assistant", "message": {"id": "md" + uuid.uuid4().hex[:6], "role": "assistant", "content": [{"type": "text", "text": "halfway"}]}, "session_id": sid})
+        os._exit(143)
     b = re.search(r"BACKGROUND (\d+(?:\.\d+)?)", heard[0])
     if b:
         background(b.group(1), heard[0])
@@ -7396,6 +7405,66 @@ time.sleep(600)
         assert!(!read["text"].as_str().unwrap().contains("Crew restarted mid-turn"), "{read}");
     }
 
+    /// A Claude subagent whose process is killed from outside halfway through
+    /// its turn carries on in the same conversation, on a new process, told
+    /// why in a hidden message: its parent gets the report, not an error, and
+    /// the transcript shows no error.
+    #[test]
+    fn a_turn_whose_process_dies_carries_on_in_its_conversation() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.claude(&parent, "DIE once");
+        let out = wait_ended(&w, &parent, &id);
+        let event = &out["sessions"][0];
+        assert_ne!(event["event"], "error", "{out}");
+        assert!(event["result"].as_str().unwrap().contains("Your process stopped"), "{out}");
+        let row = w.settle(&id);
+        assert_eq!(row.status, "idle");
+        let launches = launched(&log);
+        assert_eq!(launches.len(), 2, "{launches:?}");
+        assert_eq!(after_flag(&launches[1], "--resume"), row.provider_session_id, "{}", launches[1]);
+        let blocks = w.turns.transcripts().since(&id, 0).0;
+        let told = blocks.iter().find(|b| b.text.starts_with("Your process stopped")).expect("told why");
+        assert_eq!(told.hidden, Some(true), "{told:?}");
+        assert!(told.text.contains("check that it did not take effect"), "{}", told.text);
+        assert!(!blocks.iter().any(|b| b.text.contains("exited with code")), "{blocks:?}");
+    }
+
+    /// A process that dies every time is carried on three times within the
+    /// window, then the turn fails as it always did: no loop.
+    #[test]
+    fn a_turn_whose_process_keeps_dying_fails_after_three_carry_ons() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        std::fs::write(w.dir.join("die-always"), "").expect("die-always");
+        let (id, log) = w.claude(&parent, "one");
+        let out = wait_ended(&w, &parent, &id);
+        let event = &out["sessions"][0];
+        assert_eq!(event["event"], "error", "{out}");
+        assert!(event["outcome"].as_str().unwrap().contains("143"), "{out}");
+        assert_eq!(w.settle(&id).status, "error");
+        assert_eq!(launched(&log).len(), 1 + crate::turns::CARRY_ON_MAX, "{:?}", launched(&log));
+    }
+
+    /// Stopping a turn is not a loss: a process ended by Crew is never carried on.
+    #[test]
+    fn a_stopped_turn_is_not_carried_on() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.claude(&parent, "SLEEP 30");
+        for _ in 0..400 {
+            if w.turns.test_agents().running().contains(&id) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        w.call(&parent, "stop_session", json!({ "session": id })).expect("stop");
+        w.settle(&id);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(launched(&log).len(), 1, "{:?}", launched(&log));
+    }
+
     // ---------------------------------------------------------------
     // send_message, list_peers, start_session's owner and wait.
     // ---------------------------------------------------------------
@@ -8112,10 +8181,8 @@ time.sleep(600)
             listed.as_array().unwrap().iter().find(|row| row["id"] == json!(id)).cloned().expect("listed")
         };
         let set = |used: u64, stale: Option<bool>| {
-            w.turns.record_context(
-                &id,
-                crew_protocol::ContextReading { used, window: Some(200_000), auto_compact_at: None, stale },
-            );
+            w.turns
+                .record_context(&id, crew_protocol::ContextReading { used, window: Some(200_000), auto_compact_at: None, stale });
         };
         set(48_210, None);
         assert_eq!(shown(&w, &bot)["context_used"], json!(48_210));
@@ -8484,6 +8551,54 @@ time.sleep(600)
         assert!(text.contains(&"report: remember 4817".to_string()), "{text:?}");
         assert!(text.contains(&"report: what number?".to_string()), "{text:?}");
         assert_eq!(w.row(&mine.id).last_event, None, "nobody waits on a user's turn");
+    }
+
+    /// The user's own session carries on the same way when its process is
+    /// killed mid-turn: the turn ends done, on the conversation it had, with
+    /// no error for the user to read.
+    #[test]
+    fn a_users_turn_whose_process_dies_carries_on() {
+        let w = world();
+        w.turns.override_binary("claude", fake_claude(&w.dir));
+        w.turns.override_claude_home(w.dir.join("home"));
+        let mine = w.user_session("claude", "", "full");
+        w.claude_wrote(&mine.id);
+        let row = w.say(&mine, "DIE once");
+        assert_eq!(row.status, "done");
+        let launches = launched(&w.dir.join("claude-launch.log"));
+        assert_eq!(launches.len(), 2, "{launches:?}");
+        assert_eq!(after_flag(&launches[1], "--resume"), Some(mine.id.clone()), "{}", launches[1]);
+        let blocks = w.blocks(&mine.id);
+        assert!(blocks.iter().any(|b| b.hidden == Some(true) && b.text.starts_with("Your process stopped")), "{blocks:?}");
+        assert!(!blocks.iter().any(|b| b.text.contains("exited with code")), "{blocks:?}");
+        assert!(
+            !blocks.iter().any(|b| b.text.contains("Your final message is still your result")),
+            "only a subagent has a result"
+        );
+    }
+
+    /// A restart of the daemon caught the user's own session mid-turn: it
+    /// carries on as a subagent does, in its conversation, told why in a
+    /// hidden message.
+    #[test]
+    fn a_users_turn_a_restart_cut_short_carries_on() {
+        let w = world();
+        w.turns.override_binary("claude", fake_claude(&w.dir));
+        w.turns.override_claude_home(w.dir.join("home"));
+        let mine = w.user_session("claude", "", "full");
+        w.claude_wrote(&mine.id);
+        w.say(&mine, "first");
+        w.turns.release(&mine.id);
+        // As the store leaves it when the daemon stopped mid-turn.
+        session::set_status(w.turns.store(), mine.id.clone(), "starting".into()).unwrap();
+        w.turns.resume_interrupted();
+        assert_eq!(w.settle(&mine.id).status, "done");
+        let launches = launched(&w.dir.join("claude-launch.log"));
+        assert_eq!(launches.len(), 2, "{launches:?}");
+        assert_eq!(after_flag(&launches[1], "--resume"), Some(mine.id.clone()), "{}", launches[1]);
+        let blocks = w.blocks(&mine.id);
+        let told = blocks.iter().find(|b| b.text.starts_with("Crew restarted")).expect("told why");
+        assert_eq!(told.hidden, Some(true));
     }
 
     /// The user's own CLI is told only its workspace: no persona, their

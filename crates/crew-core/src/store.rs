@@ -904,13 +904,15 @@ pub fn set_order(conn: &Connection, table: &str, ids: &[String]) -> rusqlite::Re
 
 /// A turn that was running when the daemon stopped left tool rows spinning.
 ///
-/// A bot's turn is over: it goes back to idle. A child's is not given up:
-/// it goes back to `starting`, and the daemon resumes it once it is up
-/// (`TurnHost::resume_interrupted`), so whoever waits on it still gets a report.
+/// The turn of a session Crew drives (a child, a bot, the user's own) is not
+/// given up: it goes back to `starting`, and the daemon resumes it once it is
+/// up (`TurnHost::resume_interrupted`), so whoever waits on it still gets a
+/// report. Any other session goes back to idle.
 fn settle_open_turns(conn: &Connection) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
         "SELECT id, kind FROM sessions
-         WHERE status IN ('working', 'background', 'needs-input') OR (kind = 'child' AND status = 'starting')",
+         WHERE status IN ('working', 'background', 'needs-input')
+            OR (kind IN ('child', 'bot', 'terminal') AND status = 'starting')",
     )?;
     let rows = stmt
         .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
@@ -920,7 +922,7 @@ fn settle_open_turns(conn: &Connection) -> rusqlite::Result<()> {
         let settled = crate::blocks::settle_turn(crate::messages::all(conn, &id)?, crew_protocol::ToolStatus::Interrupted);
         let mut prior = crate::messages::fingerprints(conn, &id)?;
         crate::messages::sync(conn, &id, &settled, &mut prior)?;
-        let status = if kind == "child" { "starting" } else { "idle" };
+        let status = if matches!(kind.as_str(), "child" | "bot" | "terminal") { "starting" } else { "idle" };
         conn.execute("UPDATE sessions SET status = ?3, updated_at = ?2 WHERE id = ?1", params![id, now_millis(), status])?;
         tracing::info!(session_id = %id, kind = %kind, "store.settled_open_turn");
     }
@@ -2055,9 +2057,10 @@ mod trace_tests {
         assert_eq!((bot.level, bot.get("kind")), (tracing::Level::INFO, Some("bot")));
         assert_eq!(capture::expect("store.settled_open_turn", "session_id", &child).get("kind"), Some("child"));
         assert!(capture::find("store.settled_open_turn", "session_id", &resting).is_empty());
-        // The turn is over: a bot is idle again and a child is waiting to be resumed.
+        // Neither turn is given up: the bot and the child wait to be resumed.
         let status = |id: &str| crate::session::get(&store, id.to_string()).unwrap().expect("session").status;
-        assert_eq!((status(&working).as_str(), status(&child).as_str()), ("idle", "starting"));
+        assert_eq!((status(&working).as_str(), status(&child).as_str()), ("starting", "starting"));
+        assert_eq!(status(&resting), "idle");
     }
 
     /// A database made now was migrated from nothing; one opened again, from where it was left;
