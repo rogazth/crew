@@ -379,7 +379,7 @@ export function PausedRow({ sessionId }: { sessionId: string }) {
   return (
     <div data-paused-row role="status" title="Messages still arrive but won't start a turn." className={`flex h-10 min-w-0 items-center gap-2.5 rounded-xl pr-1.5 pl-2.5 text-[12.5px] whitespace-nowrap ${RAISED}`}>
       <Disc tone="warning" icon={PauseIcon} size={20} />
-      <span className="min-w-0 truncate font-medium text-text">Paused after 20 turns</span>
+      <span className="min-w-0 truncate font-medium text-text">Paused: agents kept messaging each other</span>
       <span className="flex-1" />
       <ActionWord onClick={() => void sessionResume(sessionId).catch(() => {})}>Resume</ActionWord>
     </div>

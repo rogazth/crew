@@ -530,7 +530,7 @@ test("a session paused after 20 automatic turns says so at the transcript's foot
   await crew.reload();
   const row = crew.window.locator("[data-paused-row]:visible");
   await row.waitFor();
-  assert.match(await row.innerText(), /Paused after 20 turns/);
+  assert.match(await row.innerText(), /Paused: agents kept messaging each other/);
   assert.equal(await crew.window.locator("[data-status-line]:visible").getByText(/Paused/).count(), 0, "the line under the prompt does not repeat it");
   await row.getByRole("button", { name: "Resume" }).click();
   await row.waitFor({ state: "detached" });
