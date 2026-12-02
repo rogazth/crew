@@ -218,12 +218,12 @@ deletes a session you started, and `read_session` reads any session in the works
 When the user asks, `workspace_rules` saves an order about how anyone works in this workspace (git, commits, language, how to reply), and `update_workspace_description` what the project is. What is about one bot's own work is that bot's, not the workspace's.";
 
 /// What a session is told of its subagents' reports: they wake it.
-const REPORTS_WAKE: &str = " and wakes you as a turn of your own, even after this turn has ended, so end your turn \
+const REPORTS_WAKE: &str = " and wakes you as a turn of your own, even after this turn ends, so end your turn \
 instead of polling with `read_session`; results that arrive close together come as one turn. Use \"wait\": true only \
-when you need the answer to carry on in this turn. A question of a subagent wakes you too: answer it with \
+when you need the answer in this turn. A question of a subagent wakes you too: answer it with \
 `send_message`, and if you do not know, ask the user with your own question tool first. An approval of a subagent wakes \
-you only when your autonomy is full, to allow or deny; otherwise it goes to the user. A session \
-pauses after 20 turns in a row that messages started, until the user writes to it.";
+you only when your autonomy is full, to allow or deny; otherwise it goes to the user. You \
+pause after 20 turns in a row that messages start, your subagents' results aside, until the user writes.";
 
 const TERMINAL_CHAT: &str = ", which is driven in the chat, a turn at a time. A message sent to you arrives \
 as a turn, so bots and sessions you write to can write back with `send_message`. {renders}";
@@ -1160,7 +1160,7 @@ mod tests {
             "wakes you as a turn of your own",
             "end your turn instead of polling",
             "one turn",
-            "pauses after 20",
+            "pause after 20 turns in a row that messages start, your subagents' results aside",
         ] {
             assert!(chat.contains(said), "{said}:\n{chat}");
         }
