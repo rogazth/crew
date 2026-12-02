@@ -18,12 +18,7 @@ const SIGN_IN_HOSTS = new Set(["accounts.google.com"]);
  * anywhere, and it has no client hints to contradict it.
  */
 export function firefoxUserAgent(platform: string = process.platform): string {
-  const os =
-    platform === "darwin"
-      ? "Macintosh; Intel Mac OS X 10.15"
-      : platform === "win32"
-        ? "Windows NT 10.0; Win64; x64"
-        : "X11; Linux x86_64";
+  const os = platform === "darwin" ? "Macintosh; Intel Mac OS X 10.15" : "X11; Linux x86_64";
   return `Mozilla/5.0 (${os}; rv:140.0) Gecko/20100101 Firefox/140.0`;
 }
 

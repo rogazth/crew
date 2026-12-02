@@ -4,7 +4,6 @@ import { chromiumUserAgent, firefoxUserAgent, isGoogleSignIn, outgoingHeaders } 
 describe("firefoxUserAgent", () => {
   it("names the platform Firefox would", () => {
     expect(firefoxUserAgent("darwin")).toMatch(/^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X 10\.15; rv:\d+\.0\) Gecko\/20100101 Firefox\/\d+\.0$/);
-    expect(firefoxUserAgent("win32")).toContain("Windows NT 10.0");
     expect(firefoxUserAgent("linux")).toContain("X11; Linux x86_64");
     expect(firefoxUserAgent("darwin")).not.toMatch(/Chrome|Electron|crew/i);
   });

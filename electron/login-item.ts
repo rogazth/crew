@@ -8,7 +8,7 @@ import { LOGIN_ITEM_CHANNELS, type LoginItemState } from "../src/lib/loginItem";
 
 function loginItemState(): LoginItemState {
   // An unpackaged build would register Electron's own binary; Linux has no login items API.
-  const supported = app.isPackaged && (process.platform === "darwin" || process.platform === "win32");
+  const supported = app.isPackaged && process.platform === "darwin";
   return { supported, enabled: supported && app.getLoginItemSettings().openAtLogin };
 }
 

@@ -14,9 +14,8 @@ async function crewdVersion(): Promise<string | null> {
 
 function osLabel(): string {
   const version = process.getSystemVersion();
-  if (process.platform === "darwin") return `macOS ${version}`;
-  if (process.platform === "win32") return `Windows ${version}`;
-  return `Linux ${version}`;
+  // The app ships for macOS; Linux is where it runs for development and tests.
+  return process.platform === "darwin" ? `macOS ${version}` : `Linux ${version}`;
 }
 
 async function appInfo(): Promise<AppInfo> {
