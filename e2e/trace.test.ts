@@ -193,9 +193,14 @@ test("an error thrown in the window and a promise nobody caught are lines with o
   assert.ok(!(await read(crew)).lines.some((one) => one.file.startsWith("crewd") && one.fields.message === "window.error"));
 });
 
-test("a renderer that crashes is renderer.gone, written by main before anything else can go wrong", async (t) => {
+test("a renderer that crashes is renderer.gone, written by main before anything else can go wrong, and the window comes back", async (t) => {
   const crew = await launchCrew();
   t.after(() => crew.close());
+  await line(crew, "app.ndjson", "socket.open");
+  // Playwright lets go of what the launch held without waiting for the answer. One still owed when the page
+  // dies is answered "Target crashed" by the reload, and Playwright throws on it. Answers come in order.
+  await crew.window.evaluate(() => {});
+  const crashed = new Date().toISOString();
 
   await crew.app.evaluate(({ webContents }) => {
     webContents.getAllWebContents().find((contents) => contents.getType() === "window")?.forcefullyCrashRenderer();
@@ -205,6 +210,11 @@ test("a renderer that crashes is renderer.gone, written by main before anything 
   assert.equal(gone.target, "app.main");
   // Electron calls a renderer taken down on purpose "killed", and one that fell over "crashed".
   assert.ok(["killed", "crashed"].includes(String(gone.fields.reason)), String(gone.fields.reason));
+
+  // Loaded again, once, and connected: a blank window would never open its socket.
+  await line(crew, "app.ndjson", "socket.open", (one) => one.timestamp >= crashed);
+  const reloads = (await read(crew)).lines.filter((one) => one.fields.message === "window.reload");
+  assert.deepEqual(reloads.map((one) => one.fields.reason), [gone.fields.reason]);
 });
 
 test("a crewd that goes is socket.closed and a new one is daemon.start, and a socket that is dropped comes back as socket.reconnected", async (t) => {
