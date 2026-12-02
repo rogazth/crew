@@ -536,10 +536,13 @@ impl SessionTools {
                     // A steer starts no turn, so it is counted as the turn it
                     // spares would have been (plan decision 27), or two
                     // sessions steering each other would never pause. The user
-                    // writing starts the count over.
+                    // writing starts the count over; its own subagent's
+                    // letter leaves it as it is.
                     let before = crate::session::auto_turns(&self.store, &target.id);
                     if !from_user {
-                        crate::session::set_auto_turns(&self.store, &target.id, before + 1);
+                        if crate::session::counts_toward_pause(&self.store, &target.id, &caller.sender()) {
+                            crate::session::set_auto_turns(&self.store, &target.id, before + 1);
+                        }
                     } else if before > 0 {
                         crate::session::set_auto_turns(&self.store, &target.id, 0);
                     }
@@ -11400,8 +11403,9 @@ time.sleep(600)
         assert_eq!(woke.len(), 1, "{woke:?}");
         assert_eq!(woke[0].matches("<result from=").count(), 2, "{}", woke[0]);
         assert_eq!(mailbox::undelivered_count(w.turns.store(), &mine.id).unwrap(), 0);
-        // The count of turns that letters started went up by one.
-        assert_eq!(session::auto_turns(w.turns.store(), &mine.id), 1);
+        // Its own subagents' reports leave the count of turns that letters
+        // started as it was (decision 27).
+        assert_eq!(session::auto_turns(w.turns.store(), &mine.id), 0);
     }
 
     #[test]
@@ -11582,9 +11586,11 @@ time.sleep(600)
         let w = world();
         let mine = w.user_session("opencode", "opencode/nemotron-3.5-lightning-free", "full");
         let kid = w.kid_of(&mine.id, "kid");
+        let peer = crate::caller::Caller::from_session(w.user_session("opencode", "m", "full")).sender();
         session::set_auto_turns(w.turns.store(), &mine.id, session::PAUSE_AFTER - 1);
         assert!(!w.row(&mine.id).paused);
-        w.report_to(&mine.id, &kid, "nineteen and one", 2);
+        mailbox::enqueue(w.turns.store(), &mine.id, &peer, "nineteen and one").unwrap();
+        assert!(w.turns.wake(&mine.id), "the letter started a turn");
         w.settle(&mine.id);
         assert_eq!(session::auto_turns(w.turns.store(), &mine.id), session::PAUSE_AFTER);
         assert!(w.row(&mine.id).paused, "the row says it is paused");
@@ -11637,5 +11643,53 @@ time.sleep(600)
         w.settle(&id);
         assert!(!w.row(&id).paused);
         assert!(session::auto_turns(w.turns.store(), &id) <= 1);
+    }
+
+    /// Decision 27, revised: what a session's own subagents send it is the
+    /// work it handed out coming back, so a turn only they started leaves the
+    /// count as it is. One that another session's letter shares counts.
+    #[test]
+    fn a_subagents_letters_do_not_count_toward_the_pause() {
+        let w = world();
+        let mine = w.user_session("opencode", "opencode/nemotron-3.5-lightning-free", "full");
+        let kid = w.kid_of(&mine.id, "kid");
+        let store = w.turns.store();
+        session::set_auto_turns(store, &mine.id, session::PAUSE_AFTER - 1);
+        w.report_to(&mine.id, &kid, "done", 2);
+        w.settle(&mine.id);
+        let kid_from = crate::caller::Caller::from_session(kid.clone()).sender();
+        mailbox::enqueue(store, &mine.id, &kid_from, "progress").unwrap();
+        assert!(w.turns.wake(&mine.id), "its subagent's letter started a turn");
+        w.settle(&mine.id);
+        assert!(prompts(&w).last().unwrap().contains("progress"));
+        assert_eq!(session::auto_turns(store, &mine.id), session::PAUSE_AFTER - 1, "its subagent's letters are not counted");
+        assert!(!w.row(&mine.id).paused);
+        // A turn its subagent and another session's letter start together counts.
+        let peer = crate::caller::Caller::from_session(w.user_session("opencode", "m", "full")).sender();
+        mailbox::enqueue(store, &mine.id, &kid_from, "more progress").unwrap();
+        mailbox::enqueue(store, &mine.id, &peer, "from a peer").unwrap();
+        assert!(w.turns.wake(&mine.id));
+        w.settle(&mine.id);
+        assert_eq!(session::auto_turns(store, &mine.id), session::PAUSE_AFTER);
+        assert!(w.row(&mine.id).paused);
+    }
+
+    /// The same for a steer: its own subagent's message steered into its turn
+    /// leaves the count as it is, another session's counts.
+    #[test]
+    fn a_subagents_steered_message_does_not_count_toward_the_pause() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let (id, _) = w.claude(&shell, "SLEEP 4");
+        until_claude_turn(&w, &id);
+        let store = w.turns.store();
+        session::set_auto_turns(store, &id, session::PAUSE_AFTER - 1);
+        let kid = Caller::from_session(w.kid_of(&id, "kid"));
+        let sent = w.call(&kid, "send_message", json!({ "to": id, "text": "progress" })).expect("send");
+        assert_eq!(sent["delivery"], "steered", "{sent}");
+        assert_eq!(session::auto_turns(store, &id), session::PAUSE_AFTER - 1);
+        let other = w.call(&shell, "send_message", json!({ "to": id, "text": "from its parent" })).expect("send");
+        assert_eq!(other["delivery"], "steered", "{other}");
+        assert_eq!(session::auto_turns(store, &id), session::PAUSE_AFTER);
     }
 }

@@ -109,6 +109,16 @@ pub fn paused(store: &Store, session_id: &str) -> bool {
     auto_turns(store, session_id) >= PAUSE_AFTER
 }
 
+/// Whether a turn a letter from `from` starts in `session_id` counts toward
+/// its pause. One from its own subagent does not: that is the work it handed
+/// out coming back, not two sessions answering each other. A subagent and its
+/// parent that keep answering each other still stop, as the parent's letters
+/// count on the subagent's side.
+pub fn counts_toward_pause(store: &Store, session_id: &str, from: &crew_protocol::BotRef) -> bool {
+    from.id.is_empty()
+        || !get(store, from.id.clone()).ok().flatten().is_some_and(|sender| sender.parent_id.as_deref() == Some(session_id))
+}
+
 /// A session's last event as a chip reads it (see [`LastEvent::kind`]).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]

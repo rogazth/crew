@@ -3274,9 +3274,13 @@ impl TurnHost {
         }
         // A turn the user's letter started is the user writing: the count
         // starts over. One that only sessions' letters started is one more in
-        // a row (plan decision 27).
-        let count = if user_wrote(&letters) { 0 } else { session::auto_turns(&self.store, session_id) + 1 };
-        session::set_auto_turns(&self.store, session_id, count);
+        // a row (plan decision 27), unless all of them come from its own
+        // subagents.
+        if user_wrote(&letters) {
+            session::set_auto_turns(&self.store, session_id, 0);
+        } else if letters.iter().any(|letter| session::counts_toward_pause(&self.store, session_id, &letter.from)) {
+            session::set_auto_turns(&self.store, session_id, session::auto_turns(&self.store, session_id) + 1);
+        }
         true
     }
 
