@@ -30,6 +30,7 @@ import { chromiumUserAgent } from "./browser/identity";
 import { openExternal } from "./external";
 import { release, sha } from "./build-info";
 import { connectAgent, launchdStandIn, tailLog, unloadAgent, type AgentLink } from "./daemon-agent";
+import { RELOAD_WINDOW_MS, RELOADS, tries, watchedApp } from "./recovery";
 import { decideLaunch, translocated, TRANSLOCATED_NOTICE, type Outcome } from "./daemon-agent-plan";
 import { LAYOUT_FILE, layoutFor, refusal } from "./layout-plan";
 import { watchOwner } from "./owner";
@@ -128,6 +129,7 @@ async function connectDaemon(): Promise<string | null> {
           onMismatch: (message) => {
             if (Notification.isSupported()) new Notification({ title: "Crew", body: message }).show();
           },
+          app: watchedApp(process.pid, process.execPath),
         });
       });
   let launch = decideLaunch(viaAgent);
@@ -485,10 +487,62 @@ function createWindow(): void {
   } else {
     void win.loadURL(DEV_ORIGIN);
   }
+  watchRenderer(win.webContents);
   win.on("unresponsive", () => trace.warn("window.unresponsive"));
   win.on("responsive", () => trace.info("window.responsive"));
   win.on("closed", () => {
     win = null;
+  });
+}
+
+// Shared by every window this run makes, so closing one and opening another
+// does not reset a renderer that keeps dying.
+const reloads = tries(RELOADS, RELOAD_WINDOW_MS);
+
+/**
+ * A window whose page went without closing (an agent's `pkill` matched it,
+ * it crashed, it ran out of memory) is blank until something loads it again:
+ * that is done here. A page that keeps dying asks the user instead.
+ */
+function watchRenderer(contents: Electron.WebContents): void {
+  contents.on("render-process-gone", (_event, details) => {
+    if (details.reason === "clean-exit" || contents.isDestroyed()) return;
+    if (reloads.take(Date.now())) {
+      trace.warn("window.reload", { reason: details.reason, exit_code: details.exitCode });
+      contents.reload();
+      return;
+    }
+    trace.error("window.reload_gave_up", { reason: details.reason, exit_code: details.exitCode, reloads: RELOADS });
+    const owner = BrowserWindow.fromWebContents(contents);
+    const ask = {
+      type: "warning" as const,
+      message: "Crew's window keeps closing unexpectedly.",
+      detail: "Your sessions and bots keep working in the background.",
+      buttons: ["Try Again", "Quit Crew"],
+      defaultId: 0,
+      cancelId: 0,
+    };
+    void (owner ? dialog.showMessageBox(owner, ask) : dialog.showMessageBox(ask)).then(({ response }) => {
+      if (response === 1) return app.quit();
+      reloads.reset();
+      if (!contents.isDestroyed()) contents.reload();
+    });
+  });
+}
+
+/**
+ * A SIGTERM is how a script stops a process, and the ones that reach Crew are
+ * rarely meant for it: an agent's `pkill -f` whose pattern matched it. Left to
+ * Electron it quits as if the user had, and crewd would leave it closed. Taken
+ * here it exits as a kill, still watched, and crewd opens it again. Only once
+ * ready: until then Electron's own handler runs after this one and wins.
+ * Ctrl-C and a closed terminal (SIGINT, SIGHUP) are still a person quitting.
+ */
+function exitWatchedOnSigterm(): void {
+  process.on("SIGTERM", () => {
+    trace.warn("app.signal", { signal: "SIGTERM" });
+    trace.flush();
+    app.exit(128 + 15);
   });
 }
 
@@ -686,6 +740,8 @@ app.whenReady().then(async () => {
     return;
   }
   if (!app.isPackaged && !e2e && process.env.CREW_RUST_WATCH !== "0") restartOnRebuild();
+  // Only an app crewd watches: anything else would just die.
+  if (agent && app.isPackaged && !e2e) exitWatchedOnSigterm();
   createWindow();
   setTimeout(launch.settle, SETTLED_MS).unref();
   if (launch.safeStart && Notification.isSupported()) {
@@ -726,11 +782,17 @@ app.on("will-quit", () => {
   trace.flush();
 });
 
+let released = false;
 app.on("before-quit", (event) => {
   trace.info("app.quit", { daemon: agent ? "agent" : child ? "child" : "none" });
   // Packaged: crewd and everything it runs stay up; the app only lets go.
+  // crewd hears it first, so it leaves the app closed rather than opening it
+  // again as it would after a kill.
   if (agent) {
-    agent.release();
+    if (released) return;
+    released = true;
+    event.preventDefault();
+    void agent.release().finally(() => app.quit());
     return;
   }
   if (stopping || (!child && !starting)) return;

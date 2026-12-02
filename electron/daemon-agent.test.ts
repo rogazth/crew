@@ -17,6 +17,7 @@ function fakeLaunchd(dataDir: string) {
   const daemonJson = path.join(dataDir, "daemon.json");
   const calls: string[][] = [];
   const asked: string[] = [];
+  const said: { method: string; params: unknown; daemon: number | undefined }[] = [];
   let live: DaemonFile | null = null;
   let loaded = false;
   // What the crewd the plist names is.
@@ -59,9 +60,10 @@ function fakeLaunchd(dataDir: string) {
       }
       return "";
     },
-    async bridgeCall(file, method) {
+    async bridgeCall(file, method, params) {
       if (!live || !sameDaemon(file, live)) return false;
       asked.push(method);
+      if (params !== undefined) said.push({ method, params, daemon: live.pid });
       if (method === "daemon/shutdown") stop();
       return true;
     },
@@ -74,6 +76,7 @@ function fakeLaunchd(dataDir: string) {
     sys,
     calls,
     asked,
+    said,
     live: () => live,
     // KeepAlive bringing back whatever the plist names, as after a crash.
     crash(next = version) {
@@ -177,6 +180,28 @@ describe("connectAgent", () => {
       expect(launchd.live()).toBeNull();
     });
   }
+
+  // An agent's `pkill` ended the window on 1 December, and nothing opened it
+  // again. crewd does now, for an app that did not say it was quitting.
+  it("asks each daemon it connects to to watch the app, and lets go on a quit", async () => {
+    const launchd = fresh();
+    const app = { pid: 4242, relaunch: ["/usr/bin/open", "/Applications/Crew.app"] };
+    const current = await connectAgent(
+      { crewd: CREWD, crew: "/crew", dataDir, version: "0.1.7", uid: 501, onNewDaemon: () => {}, onMismatch: () => {}, app },
+      launchd.sys,
+    );
+    link = current;
+    const first = launchd.live()?.pid;
+    await vi.waitFor(() => expect(launchd.said).toEqual([{ method: "app/watch", params: app, daemon: first }]), { timeout: 1000 });
+
+    launchd.crash();
+    const second = launchd.live()?.pid;
+    await vi.waitFor(() => expect(launchd.said.at(-1)).toEqual({ method: "app/watch", params: app, daemon: second }), { timeout: 1000 });
+
+    await current.release();
+    expect(launchd.said.at(-1)).toEqual({ method: "app/unwatch", params: { pid: 4242 }, daemon: second });
+    expect(launchd.live()?.pid).toBe(second);
+  });
 
   it("reinstalls only when the plist really names another crewd", async () => {
     const launchd = fresh();
