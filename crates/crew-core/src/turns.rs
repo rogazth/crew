@@ -281,6 +281,26 @@ fn carries_conversation(session: &crate::session::Session) -> bool {
     }
 }
 
+/// How many times a turn carries on after its provider died under it, within
+/// [`CARRY_ON_WINDOW`], before it fails as it would have.
+pub(crate) const CARRY_ON_MAX: usize = 3;
+const CARRY_ON_WINDOW: Duration = Duration::from_secs(5 * 60);
+
+/// Why a turn was cut short, the first line of the hidden message it carries on with.
+const CUT_BY_RESTART: &str = "Crew restarted while you were working, which cut your last turn short.";
+const CUT_BY_LOSS: &str = "Your process stopped while you were working, which cut your last turn short.";
+
+/// The hidden message a turn cut short carries on with: why, then what to
+/// check before repeating anything, since a command it started may have run.
+fn carry_on_text(session: &crate::session::Session, why: &str) -> String {
+    let result = if driven(session) == Some(Driven::Child) { " Your final message is still your result." } else { "" };
+    format!(
+        "{why} Carry on where you left off. A command or other action it started may have finished or may still be \
+         running: before you repeat one that changes something, check that it did not take effect and is not still \
+         running, and if you cannot tell, say so instead of repeating it.{result}"
+    )
+}
+
 /// The provider conversation a session carries on, once its first turn bound one.
 fn conversation_to_resume(session: &crate::session::Session) -> Option<String> {
     carries_conversation(session).then(|| session.provider_session_id.clone()).flatten().filter(|id| !id.is_empty())
@@ -832,6 +852,12 @@ pub struct TurnHost {
     /// Child sessions being stopped for good, and who stopped them: the end of
     /// their turn is an exit, not a pause.
     exiting: Arc<Mutex<HashMap<String, String>>>,
+    /// Sessions whose provider died mid-turn with nobody asking it to: the
+    /// turn carries on in the same conversation instead of failing (`carry_on`).
+    lost: Arc<Mutex<HashSet<String>>>,
+    /// When each session's turns were last carried on after a loss, for the
+    /// cap ([`CARRY_ON_MAX`] within [`CARRY_ON_WINDOW`]).
+    carried_on: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
     /// Subagents whose latest turn only the user started, by writing in their
     /// tab: its report is the user's alone, and does not go to the parent.
     user_started: Arc<Mutex<HashSet<String>>>,
@@ -947,6 +973,8 @@ impl TurnHost {
             toolbox: crate::tools::Toolbox::default(),
             signal: crate::session_events::Signal::default(),
             exiting: Arc::new(Mutex::new(HashMap::new())),
+            lost: Arc::default(),
+            carried_on: Arc::default(),
             user_started: Arc::new(Mutex::new(HashSet::new())),
             carrying: Arc::new(Mutex::new(HashMap::new())),
             confirming: Arc::new(Mutex::new(HashMap::new())),
@@ -1198,7 +1226,13 @@ impl TurnHost {
     /// agent asked for came to, told once (`confirmations`; sealed when the provider reads
     /// the turn, see [`TurnHost::confirm_carried`]), and what the user
     /// changed since its instructions were written (`instruction_notes`).
-    pub(crate) fn prompt_turn(&self, session: &crate::session::Session, cwd: &str, carries: bool, command: Option<&str>) -> Opening {
+    pub(crate) fn prompt_turn(
+        &self,
+        session: &crate::session::Session,
+        cwd: &str,
+        carries: bool,
+        command: Option<&str>,
+    ) -> Opening {
         // Facts, not state, so they go even when the episode was cut. Not into a command, whose
         // message is the command alone: a session of the user's asks for confirmations too, and
         // the outcome waits, untold, for the next turn.
@@ -2153,7 +2187,10 @@ impl TurnHost {
 
     /// [`Self::context_used_by`] for a session's id.
     pub fn context_used(&self, session_id: &str) -> Option<u64> {
-        self.context(session_id).filter(|reading| reading.stale != Some(true)).map(|reading| reading.used).filter(|used| *used > 0)
+        self.context(session_id)
+            .filter(|reading| reading.stale != Some(true))
+            .map(|reading| reading.used)
+            .filter(|used| *used > 0)
     }
 
     /// The session's newest context reading, if one came, in this run or a
@@ -2581,6 +2618,7 @@ impl TurnHost {
                 if mid && !cancelled {
                     drop(map);
                     self.transcripts.apply(session_id, HarnessEvent::SessionEnded { code });
+                    self.mark_lost(session_id);
                     self.signal(session_id, TurnOutcome::Failed(exit_message(provider, code, &stderr)));
                 } else if !mid && row.initialized {
                     // No turn is running: a kept process died while idle (or
@@ -2612,6 +2650,7 @@ impl TurnHost {
                 let stderr = row.stderr.clone();
                 drop(map);
                 self.transcripts.apply(session_id, HarnessEvent::SessionEnded { code });
+                self.mark_lost(session_id);
                 self.signal(session_id, TurnOutcome::Failed(exit_message(provider, code, &stderr)));
             }
             Live::Grok(row) => {
@@ -2627,6 +2666,7 @@ impl TurnHost {
                 let stderr = row.stderr.clone();
                 drop(map);
                 self.transcripts.apply(session_id, HarnessEvent::SessionEnded { code });
+                self.mark_lost(session_id);
                 self.signal(session_id, TurnOutcome::Failed(exit_message(provider, code, &stderr)));
             }
             // Its server's exit is the server's (`on_opencode_server_exit`).
@@ -2941,12 +2981,20 @@ impl TurnHost {
         let _in_turn = span.enter();
         let started = Instant::now();
         tracing::info!(kind = %row.kind, letters = carried.len(), "turn.start");
-        let outcome = match session.provider.as_str() {
-            "claude" => self.run_claude(session, params, history),
-            "codex" => self.run_codex(session, params, history),
-            "grok" => self.run_grok(session, params, history),
-            "opencode" => self.run_opencode(session, params, history),
-            other => TurnOutcome::Failed(unavailable_provider(other)),
+        let original = (params.clone(), history.clone());
+        let (mut session, mut params, mut history) = (session, params, history);
+        let outcome = loop {
+            let outcome = match session.provider.as_str() {
+                "claude" => self.run_claude(session.clone(), params, history),
+                "codex" => self.run_codex(session.clone(), params, history),
+                "grok" => self.run_grok(session.clone(), params, history),
+                "opencode" => self.run_opencode(session.clone(), params, history),
+                other => TurnOutcome::Failed(unavailable_provider(other)),
+            };
+            match self.carry_on(&session.id, &outcome, &original) {
+                Some(next) => (session, params, history) = next,
+                None => break outcome,
+            }
         };
         trace_turn_end(&outcome, started);
         self.finish_turn(row, outcome, carried);
@@ -2958,6 +3006,9 @@ impl TurnHost {
     /// of the one ending, starts its own watch here.
     fn finish_turn(&self, row: crate::session::Session, outcome: TurnOutcome, carried: Vec<String>) {
         let session_id = row.id.clone();
+        // A loss this turn did not carry on from (a turn the CLI started by
+        // itself) is not the next turn's.
+        self.lost.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
         // Written before the turn leaves `running`: the next one decides on it.
         if driven(&row) == Some(Driven::Bot) {
             self.bot_episode_end(&row, &outcome);
@@ -3013,6 +3064,74 @@ impl TurnHost {
             self.watch_adopted(&row, rx);
         }
         self.watch_title(&row);
+    }
+
+    /// A provider that died mid-turn with nobody asking (`on_agent_exit`).
+    fn mark_lost(&self, session_id: &str) {
+        self.lost.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.to_string());
+    }
+
+    /// A turn whose provider died under it with nobody asking is not over: it
+    /// carries on, on a new process, in the same conversation, told why in a
+    /// hidden message. Nobody else sees the cut: not the user, not whoever
+    /// waits on the turn, whose letters and report stay this turn's. What the
+    /// provider never confirmed it read goes again as it was, and so does a
+    /// first turn that never bound a conversation.
+    ///
+    /// Up to [`CARRY_ON_MAX`] times within [`CARRY_ON_WINDOW`], so a provider
+    /// that keeps dying fails the turn as it would have. A turn being stopped,
+    /// or a session exiting, is not carried on.
+    fn carry_on(
+        &self,
+        session_id: &str,
+        outcome: &TurnOutcome,
+        original: &(TurnStart, Option<Memory>),
+    ) -> Option<(crate::session::Session, TurnStart, Option<Memory>)> {
+        let lost = self.lost.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
+        if !lost || !matches!(outcome, TurnOutcome::Failed(_)) {
+            return None;
+        }
+        if self.stop_requested(session_id) || self.exiting.lock().unwrap_or_else(|e| e.into_inner()).contains_key(session_id) {
+            return None;
+        }
+        let attempt = {
+            let mut carried = self.carried_on.lock().unwrap_or_else(|e| e.into_inner());
+            let times = carried.entry(session_id.to_string()).or_default();
+            let now = Instant::now();
+            times.retain(|at| now.duration_since(*at) < CARRY_ON_WINDOW);
+            if times.len() >= CARRY_ON_MAX {
+                tracing::warn!(session_id, carried_on = times.len(), "turn.carry_on_exhausted");
+                return None;
+            }
+            times.push(now);
+            times.len()
+        };
+        let row = session::get(&self.store, session_id.to_string()).ok().flatten()?;
+        let unread = self.carrying.lock().unwrap_or_else(|e| e.into_inner()).get(session_id).is_some_and(|ids| !ids.is_empty());
+        let resumed = !unread && conversation_to_resume(&row).is_some();
+        tracing::info!(session_id, attempt, resumed, "turn.carry_on");
+        if !resumed {
+            let (params, history) = original.clone();
+            return Some((row, params, history));
+        }
+        let text = carry_on_text(&row, CUT_BY_LOSS);
+        self.transcripts.append_user(session_id, &text, true, None, None);
+        let params = TurnStart {
+            session_id: session_id.to_string(),
+            cwd: original.0.cwd.clone(),
+            text,
+            files: None,
+            mentions: None,
+            hidden: Some(true),
+            from_bot: None,
+            sent_at: None,
+            nonce: None,
+            letter_id: None,
+            mode: None,
+            command: None,
+            skills: None,
+        };
+        Some((row, params, None))
     }
 
     /// How a turn's end shows, and whether the queue goes over now.
@@ -3619,15 +3738,19 @@ impl TurnHost {
         self.record_child_event(session, "exited", why, None, false);
     }
 
-    /// Children a restart of the daemon caught mid-turn: `settle_open_turns`
+    /// Sessions a restart of the daemon caught mid-turn: `settle_open_turns`
     /// left them `starting`. Each carries on in its own conversation, told
-    /// why its turn broke off, so whoever waits on it still gets a report. One
-    /// whose first turn never bound a conversation starts that turn again.
+    /// why its turn broke off in a hidden message, so whoever waits on it
+    /// still gets a report and the user finds it finished. One a letter it
+    /// carried has started again (`deliver_waiting`) is left to that turn. A
+    /// child or the user's session whose first turn never bound a
+    /// conversation starts that turn again; a bot with none waits for its next
+    /// letter, which is where its turns come from.
     pub fn resume_interrupted(&self) {
         let Ok(rows) = session::list_all(&self.store) else {
             return;
         };
-        for row in rows.into_iter().filter(|row| row.kind == "child" && row.status == "starting") {
+        for row in rows.into_iter().filter(|row| driven(row).is_some() && row.status == "starting") {
             if self.is_running(&row.id) {
                 continue;
             }
@@ -3638,22 +3761,23 @@ impl TurnHost {
                 continue;
             }
             let cwd = session::cwd(&self.store, &row).unwrap_or_default();
-            let (text, from, hidden, letter) = if row.provider_session_id.is_some() {
-                (
-                    "Crew restarted while you were working, which broke off your last turn. Carry on where you \
-                     left off; your final message is still your result."
-                        .to_string(),
-                    None,
-                    Some(true),
-                    None,
-                )
+            let child = driven(&row) == Some(Driven::Child);
+            let (text, from, hidden, letter) = if conversation_to_resume(&row).is_some() {
+                (carry_on_text(&row, CUT_BY_RESTART), None, Some(true), None)
+            } else if driven(&row) == Some(Driven::Bot) {
+                self.transcripts.set_status(&row.id, "idle", None);
+                continue;
             } else {
                 let (blocks, _) = self.transcripts.since(&row.id, 0);
                 match blocks.into_iter().find(|block| block.role == crew_protocol::BlockRole::User) {
                     Some(first) => (first.text, first.from_bot, None, first.letter_id),
-                    None => {
+                    None if child => {
                         self.transcripts.set_status(&row.id, "error", None);
                         self.child_event(&row, "error", "Crew restarted before its first turn began", None);
+                        continue;
+                    }
+                    None => {
+                        self.transcripts.set_status(&row.id, "idle", None);
                         continue;
                     }
                 }
@@ -3676,7 +3800,9 @@ impl TurnHost {
             if let Err(error) = started {
                 self.transcripts.apply(&row.id, HarnessEvent::SessionError { message: error.clone(), kind: None });
                 self.transcripts.set_status(&row.id, "error", None);
-                self.child_event(&row, "error", &error, None);
+                if child {
+                    self.child_event(&row, "error", &error, None);
+                }
             }
         }
     }
@@ -4968,9 +5094,7 @@ impl TurnHost {
             // After a compaction the count held is from before it: stale until
             // the CLI's own answer comes in.
             if compacted {
-                self.publish_context(session_id, |last| {
-                    last.map(|last| ContextReading { stale: Some(true), ..last.clone() })
-                });
+                self.publish_context(session_id, |last| last.map(|last| ContextReading { stale: Some(true), ..last.clone() }));
             }
             self.ask_claude_context(session_id, compacted, fallback);
         }
@@ -5998,7 +6122,13 @@ mod mailbox_tests {
 
     /// A turn that does not end at once, started the way `how` says, for the
     /// tests that look at a turn while it runs.
-    fn slow_turn(world: &World, session: &crate::session::Session, from_bot: Option<crew_protocol::BotRef>, hidden: Option<bool>, by_user: bool) {
+    fn slow_turn(
+        world: &World,
+        session: &crate::session::Session,
+        from_bot: Option<crew_protocol::BotRef>,
+        hidden: Option<bool>,
+        by_user: bool,
+    ) {
         let params = TurnStart {
             session_id: session.id.clone(),
             cwd: world.dir.to_string_lossy().into_owned(),
@@ -6109,7 +6239,10 @@ mod mailbox_tests {
         let world = world();
         let ws = workspace(&world);
         let again = bot(&world, &ws, "Again");
-        world.host.pick_up(&again.id, Pending::Again { text: "SLEEP 1.5".into(), files: Vec::new(), typed: true }).expect("pick up");
+        world
+            .host
+            .pick_up(&again.id, Pending::Again { text: "SLEEP 1.5".into(), files: Vec::new(), typed: true })
+            .expect("pick up");
         for _ in 0..200 {
             if world.host.is_running(&again.id) && !launches(&world).is_empty() {
                 break;
@@ -6133,7 +6266,10 @@ mod mailbox_tests {
                 prompt.hidden = Some(true);
                 prompt
             },
-            crate::blocks::new_block(BlockRole::System, "Failed to authenticate: OAuth session expired and could not be refreshed"),
+            crate::blocks::new_block(
+                BlockRole::System,
+                "Failed to authenticate: OAuth session expired and could not be refreshed",
+            ),
         ];
         let pending = crate::turns::sign_in::pending(&blocks).expect("goes again");
         world.host.pick_up(&routine.id, pending).expect("pick up");
@@ -6372,9 +6508,13 @@ mod mailbox_tests {
 
         crate::workspace::set_description(store, &ws, "The client's shop.").unwrap();
         let owner = crate::rules::Owner::Workspace(&ws);
-        crate::rules::apply(store, owner, vec![crate::rules::Change::Add { body: "Never deploy on Fridays".into(), origin: crate::rules::Origin::User }])
-            .unwrap()
-            .unwrap();
+        crate::rules::apply(
+            store,
+            owner,
+            vec![crate::rules::Change::Add { body: "Never deploy on Fridays".into(), origin: crate::rules::Origin::User }],
+        )
+        .unwrap()
+        .unwrap();
         let section =
             "<workspace name=\"shop\">\nFor everyone who works here: you, the other bots, subagents and the user's sessions.\n\nThe client's shop.\n\nRules:\n[w1] Never deploy on Fridays\n</workspace>\n";
         let told = host.persona(&bot, Harness::Mcp, true, &cwd).unwrap();
@@ -6814,10 +6954,7 @@ mod mailbox_tests {
         crate::workspace::set_description(store, &ws, "").unwrap();
         crate::rules::apply(store, crate::rules::Owner::Workspace(&ws), vec![crate::rules::Change::Remove(1)]).unwrap().unwrap();
         let told = notes(&world, &sessions[2]);
-        assert_eq!(
-            told,
-            "<workspace_update>\nWhat the workspace said was cleared; nothing replaces it.\n</workspace_update>"
-        );
+        assert_eq!(told, "<workspace_update>\nWhat the workspace said was cleared; nothing replaces it.\n</workspace_update>");
     }
 
     /// Only a bot has a description and rules of its own to be told of.
@@ -6902,7 +7039,11 @@ mod mailbox_tests {
         assert_eq!(notes(&world, &writer), "", "it wrote it, it knows");
         for session in [&other, &mine, &kid] {
             let told = notes(&world, session);
-            assert!(told.starts_with("<workspace_update>\n") && told.contains(&format!("[w1] {order}")), "{}: {told}", session.name);
+            assert!(
+                told.starts_with("<workspace_update>\n") && told.contains(&format!("[w1] {order}")),
+                "{}: {told}",
+                session.name
+            );
             assert!(told.contains("For everyone who works here"), "{told}");
             assert_eq!(notes(&world, session), "", "told once");
         }
@@ -6918,7 +7059,8 @@ mod mailbox_tests {
         let mine = begun(&world, &ws, "terminal", "Mine");
         // One that asks before it acts: with full autonomy nothing waits.
         let me = crate::session::get(store, mine.id.clone()).unwrap().unwrap();
-        crate::session::update(store, me.id, me.name, me.provider, me.model, me.description, me.notifications, "auto".into()).unwrap();
+        crate::session::update(store, me.id, me.name, me.provider, me.model, me.description, me.notifications, "auto".into())
+            .unwrap();
         let mine = crate::session::get(store, mine.id.clone()).unwrap().unwrap();
         let caller = crate::caller::Caller::from_session(mine.clone());
         let proposal = crate::confirmations::Proposal::WorkspaceRuleAdd { body: "Commits in English.".into() };
@@ -7110,7 +7252,10 @@ mod mailbox_tests {
         // The next turn is built before the CLI says its new id, which comes with its init, before
         // the CLI echoes the message.
         assert_eq!(world.host.instruction_notes(&session(), &cwd, true, None), told, "the turn after /clear");
-        world.host.transcripts().apply(&mine.id, HarnessEvent::SessionProviderBound { provider_session_id: "after-clear".into() });
+        world
+            .host
+            .transcripts()
+            .apply(&mine.id, HarnessEvent::SessionProviderBound { provider_session_id: "after-clear".into() });
         world.host.confirm_carried(&mine.id);
         assert_eq!(notes(&world, &mine), "", "and the id that follows does not say it twice");
     }
@@ -7121,8 +7266,9 @@ mod mailbox_tests {
         let world = world();
         let ws = workspace(&world);
         let store = world.host.test_store();
-        let kid = crate::session::create_child(store, ws.clone(), "Kid".into(), "claude".into(), "m".into(), "full".into(), None, None)
-            .expect("child");
+        let kid =
+            crate::session::create_child(store, ws.clone(), "Kid".into(), "claude".into(), "m".into(), "full".into(), None, None)
+                .expect("child");
         let cwd = world.dir.to_string_lossy().into_owned();
         assert_eq!(world.host.instruction_notes(&kid, &cwd, true, None), "");
         let before = crate::prompt_state::get(store, &kid.id).expect("row");
@@ -7334,7 +7480,10 @@ mod mailbox_tests {
         assert_eq!(prompt.matches("<first_turn>").count(), 1, "{prompt}");
         assert!(prompt.contains("This is your first conversation with the user."), "{prompt}");
         assert!(prompt.contains("`update_description`"), "{prompt}");
-        assert!(prompt.find("<first_turn>").unwrap() > prompt.find("<turn block=").unwrap(), "under the turn's heading: {prompt}");
+        assert!(
+            prompt.find("<first_turn>").unwrap() > prompt.find("<turn block=").unwrap(),
+            "under the turn's heading: {prompt}"
+        );
 
         // The next turn does not bring it again, and nothing about it is owed as a change.
         typed_turn(&world, &fresh, "gracias");
