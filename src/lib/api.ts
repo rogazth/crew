@@ -159,8 +159,6 @@ export const updateSession = (
     description: string;
     notifications: boolean;
     autonomy: Autonomy;
-    /** Whether the bot tidies its memory overnight; left out, as it is. */
-    dreaming?: boolean;
   },
 ): Promise<void> => client.request("session_update", { id, ...input });
 

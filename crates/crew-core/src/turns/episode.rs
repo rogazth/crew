@@ -200,6 +200,11 @@ impl TurnHost {
             last_request_at: turn.last_request_at.unwrap_or(now),
             context_used: used.or_else(|| previous.and_then(|episode| episode.context_used)),
             context_window: window.or_else(|| previous.and_then(|episode| episode.context_window)),
+            // What the cut left: the first turn of an episode says it, and the rest keep it.
+            after_cut: match previous {
+                Some(episode) => episode.after_cut,
+                None => used,
+            },
             base_read: match previous {
                 Some(episode) => episode.base_read,
                 None => Some(turn.first.filter(|read| read.calls <= 1).map_or(0, |read| read.read)),

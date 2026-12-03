@@ -1906,11 +1906,7 @@ paused: boolean,
  * Changes it asked for that wait on the user's confirmation in its chat.
  * While there are any, the sidebar reads it as needing the user.
  */
-pendingConfirms: number, 
-/**
- * Whether the bot tidies its memory overnight; absent for what is not a bot.
- */
-dreaming?: boolean, };
+pendingConfirms: number, };
 
 export type SessionCreate = { workspaceId: string, kind: string, name: string, provider: string, model: string, 
 /**
@@ -2005,11 +2001,7 @@ export type SessionSwitchProvider = { id: string, provider: string, model: strin
  */
 serviceTier: string, autonomy: string, };
 
-export type SessionUpdate = { id: string, name: string, provider: string, model: string, description: string, notifications: boolean, autonomy: string, 
-/**
- * Whether the bot tidies its memory overnight. Absent leaves it as it is.
- */
-dreaming?: boolean, };
+export type SessionUpdate = { id: string, name: string, provider: string, model: string, description: string, notifications: boolean, autonomy: string, };
 
 /**
  * A session's row changed outside the window's hands: a terminal Claude

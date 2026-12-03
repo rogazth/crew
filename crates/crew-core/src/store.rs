@@ -685,6 +685,14 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (60, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 61 {
+        let tx = conn.unchecked_transaction()?;
+        // The size a bot's conversation had right after the cut that began its episode, so a cut waits
+        // for it to outgrow that by a quarter.
+        crate::bot_episode::migrate_v61(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (61, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

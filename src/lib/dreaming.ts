@@ -16,25 +16,25 @@ export function tidySummary(changes: readonly DreamChange[]): string {
     .join(", ");
 }
 
-/** When a run was, as the card puts it: the night before today's morning, else the day. */
+/** When a run was, as the card puts it: "today", "last night", else the day. */
 export function tidyWhen(at: number, now: number = Date.now(), locale?: string): string {
   const day = (ms: number) => {
     const date = new Date(ms);
     return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   };
   const days = Math.round((day(now) - day(at)) / 86_400_000);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Last night";
+  if (days <= 0) return "today";
+  if (days === 1) return "last night";
   return new Date(at).toLocaleDateString(locale, { day: "numeric", month: "short" });
 }
 
-/** The card's line for a run: "Last night: 2 learned, 1 removed", or what the undo did. */
+/** The card's line for a run: "Tidied last night: 2 learned, 1 removed", or what the undo did. */
 export function tidyLine(pass: DreamPass, undone: DreamUndone | null, now?: number, locale?: string): string {
   if (pass.status === "undone") {
     const kept = undone?.kept ?? 0;
-    return kept > 0 ? `Undone, except ${kept} ${kept === 1 ? "entry" : "entries"} you changed since.` : "Undone";
+    return kept > 0 ? `Undone, except ${kept} ${kept === 1 ? "entry" : "entries"} you changed since` : "Undone";
   }
-  return `${tidyWhen(pass.at, now, locale)}: ${tidySummary(pass.changes)}`;
+  return `Tidied ${tidyWhen(pass.at, now, locale)}: ${tidySummary(pass.changes)}`;
 }
 
 /** One change as the expanded list shows it: its words, and for an edit what they replaced (struck through above). */

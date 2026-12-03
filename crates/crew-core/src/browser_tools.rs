@@ -1174,7 +1174,6 @@ mod tests {
             auto_turns: 0,
             paused: false,
             pending_confirms: 0,
-            dreaming: None,
             parent_name: None,
             user_seen: 0,
             last_event: None,

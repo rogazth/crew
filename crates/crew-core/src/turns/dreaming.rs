@@ -1,5 +1,5 @@
 //! The overnight tidy-up of a bot's memory, as a turn (see `crate::dreaming`
-//! for what it may change and `crate::oneshot` for the run). It is not a turn of
+//! for what it may change, when it is due and `crate::oneshot` for the run). It is not a turn of
 //! the bot: it has no process of the bot's, no token and no message in its
 //! conversation. The bot hears of what changed the way it hears of any change to
 //! its memory the user made, as a `<memory_update>` at its next turn, and the chat
@@ -28,17 +28,21 @@ pub(crate) struct Dreaming {
 }
 
 impl TurnHost {
-    /// The daemon's tick: tidies the memory of each bot that is due, one after
-    /// another. A bot with a turn running is left for the next tick; so is the
-    /// whole tick when a run is already going.
+    /// The daemon's tick: tidies the memory of each bot that is due (`night::due`: in the
+    /// window, after 30 quiet minutes), one after another. A bot with a turn running is left for
+    /// the next tick; so is the whole tick when a run is already going.
     pub fn dream_due(&self) {
+        self.dream_these(night::due(&self.store, &self.transcripts, now_millis()));
+    }
+
+    fn dream_these(&self, bots: Vec<String>) {
         let _one = match self.dreaming.gate.try_lock() {
             Ok(one) => one,
             // A run that panicked poisoned it: the next tick goes on, as `dream_now` does.
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
-        for bot_id in night::due(&self.store, &self.transcripts, now_millis()) {
+        for bot_id in bots {
             if self.is_running(&bot_id) {
                 continue;
             }
@@ -46,7 +50,7 @@ impl TurnHost {
         }
     }
 
-    /// Tidies `bot_id`'s memory now, whatever the hour and the setting say: the
+    /// Tidies `bot_id`'s memory now, whatever the hour and the user's silence: the
     /// button, and a real test. Refused when the bot has a turn running or its
     /// user wrote nothing since the last run.
     pub fn dream_now(&self, bot_id: &str) -> Result<Pass, String> {
@@ -62,7 +66,10 @@ impl TurnHost {
     }
 
     /// One run for `bot_id`: reads, asks, checks and applies. Whatever goes wrong
-    /// is a failed run, written down and counted, and changes nothing.
+    /// is a failed run, written down, and changes nothing; the next tick tries again
+    /// after a pause. If a turn of the bot is running or its user wrote while the model
+    /// worked, the pass is dropped before it applies, with nothing written (not even a
+    /// failure), and the next tick tries again once the user is quiet.
     fn dream(&self, bot_id: &str) -> Result<Pass, String> {
         let row = session::get(&self.store, bot_id.to_string())?.filter(|row| row.kind == "bot").ok_or("No such bot.")?;
         if !matches!(row.provider.as_str(), "claude" | "codex") {
@@ -80,7 +87,8 @@ impl TurnHost {
         }
 
         let pass = NewPass { started_at, to_block: read.to_block, usage: None };
-        let asked = self.dream_ask(&row, &crate::prompts::dream_message(&crate::rules::memory_lines(&memory), &read.conversation));
+        let asked =
+            self.dream_ask(&row, &crate::prompts::dream_message(&crate::rules::memory_lines(&memory), &read.conversation));
         let outcome = asked.and_then(|reply| {
             let ops = night::parse(&reply.value)?;
             Ok((ops, reply.usage))
@@ -89,11 +97,18 @@ impl TurnHost {
             Ok(done) => done,
             Err(error) => return Err(self.dream_failed(bot_id, &error, pass, begun)),
         };
+        // The model took a while: look again before changing anything under a bot that is in use.
+        if self.is_running(bot_id) || night::has_news(&self.transcripts, bot_id, read.to_block) {
+            tracing::info!(bot_id, duration_ms = begun.elapsed().as_millis() as u64, "dream.discarded");
+            return Err("The bot was in use while it tidied, so nothing changed. It will try again later.".into());
+        }
         let (ops, dropped) = night::validate(ops, &memory, &read.quotes);
         let pass = NewPass { usage: usage.clone(), ..pass };
         let done = match night::apply(&self.store, bot_id, ops, &memory, pass) {
             Ok(done) => done,
-            Err(error) => return Err(self.dream_failed(bot_id, &error, NewPass { started_at, to_block: read.to_block, usage }, begun)),
+            Err(error) => {
+                return Err(self.dream_failed(bot_id, &error, NewPass { started_at, to_block: read.to_block, usage }, begun))
+            }
         };
         let (added, edited, removed) = done.counts();
         // The use is not any bot's (there is no use per bot): it is here and in the history.
@@ -131,8 +146,7 @@ impl TurnHost {
         }
     }
 
-    /// Writes down a failed run, and says so in the chat when it was the one that
-    /// turned the tidy-up off. Returns the error.
+    /// Writes down a failed run. Returns the error.
     fn dream_failed(&self, bot_id: &str, error: &str, pass: NewPass, begun: Instant) -> String {
         tracing::warn!(
             bot_id,
@@ -140,21 +154,8 @@ impl TurnHost {
             duration_ms = begun.elapsed().as_millis() as u64,
             "dream.failed"
         );
-        match night::failed(&self.store, bot_id, error, pass) {
-            Ok(true) => {
-                self.transcripts.append_system(
-                    bot_id,
-                    &format!(
-                        "Overnight memory tidy-up is off after {} failed runs. Turn it back on in this bot's settings.",
-                        night::MAX_FAILURES
-                    ),
-                    NoteKind::Note,
-                );
-                self.store.session_changed(bot_id);
-                tracing::warn!(bot_id, failures = night::MAX_FAILURES, "dream.off");
-            }
-            Ok(false) => {}
-            Err(store_error) => tracing::warn!(bot_id, error = %crate::trace::error_text(&store_error), "dream.unrecorded"),
+        if let Err(store_error) = night::failed(&self.store, bot_id, error, pass) {
+            tracing::warn!(bot_id, error = %crate::trace::error_text(&store_error), "dream.unrecorded");
         }
         error.to_string()
     }
@@ -258,7 +259,10 @@ mod tests {
         assert_eq!(night.notes(), ["Memory tidied overnight: 1 learned."]);
         assert!(*changed.lock().unwrap() >= 1, "a dialog is told");
         let stdin = std::fs::read_to_string(night.dir.join("seen.stdin")).unwrap();
-        assert!(stdin.starts_with("<memory>\nNone yet.\n</memory>\n\n<conversation>\n[#1 user] deja de mandarme tablas"), "{stdin}");
+        assert!(
+            stdin.starts_with("<memory>\nNone yet.\n</memory>\n\n<conversation>\n[#1 user] deja de mandarme tablas"),
+            "{stdin}"
+        );
         assert!(stdin.contains("[you] Hecho: dos líneas."), "{stdin}");
 
         // Nothing new from the user: the tick and the button both leave it be, and the chat gets no second line.
@@ -289,7 +293,7 @@ mod tests {
         })
         .join();
         assert!(night.host.dreaming.gate.is_poisoned());
-        night.host.dream_due();
+        night.host.dream_these(vec![night.bot.id.clone()]);
         assert!(night.ran());
         assert_eq!(night.memory().len(), 1);
     }
@@ -298,11 +302,11 @@ mod tests {
     fn a_running_bot_is_left_for_the_next_tick() {
         let night = night(ANSWER);
         night.host.running.lock().unwrap().insert(night.bot.id.clone());
-        night.host.dream_due();
+        night.host.dream_these(vec![night.bot.id.clone()]);
         assert!(!night.ran(), "its turn is running");
         assert!(night.host.dream_now(&night.bot.id).unwrap_err().contains("middle of a turn"));
         night.host.running.lock().unwrap().remove(&night.bot.id);
-        night.host.dream_due();
+        night.host.dream_these(vec![night.bot.id.clone()]);
         assert!(night.ran());
         assert_eq!(night.memory().len(), 1);
     }
@@ -325,8 +329,7 @@ mod tests {
         let host = &night.host;
         // A first turn made the prompt and the provider bound its conversation.
         assert_eq!(host.instruction_notes(&night.bot, &cwd, false, None), "");
-        host.transcripts()
-            .apply(&night.bot.id, HarnessEvent::SessionProviderBound { provider_session_id: "conv-1".into() });
+        host.transcripts().apply(&night.bot.id, HarnessEvent::SessionProviderBound { provider_session_id: "conv-1".into() });
         host.dream_now(&night.bot.id).unwrap();
         let bot = session::get(host.test_store(), night.bot.id.clone()).unwrap().unwrap();
         let told = host.instruction_notes(&bot, &cwd, true, None);
@@ -345,8 +348,17 @@ mod tests {
         assert!(!night.ran());
     }
 
+    /// The tick is the schedule's: a bot whose user wrote a moment ago is not tidied, at any hour.
     #[test]
-    fn a_failed_pass_changes_nothing_and_ten_turn_it_off_with_one_line() {
+    fn the_tick_leaves_a_bot_its_user_just_wrote_to() {
+        let night = night(ANSWER);
+        night.host.dream_due();
+        assert!(!night.ran(), "the user was quiet for less than 30 minutes");
+        assert!(night.memory().is_empty());
+    }
+
+    #[test]
+    fn a_failed_pass_changes_nothing_and_is_tried_again_however_many_fail() {
         let night = night(r#"echo 'Credit balance is too low' >&2; exit 1"#);
         crate::rules::apply(
             night.host.test_store(),
@@ -355,15 +367,47 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        for failure in 1..=night::MAX_FAILURES {
+        for _ in 0..(2 * 10 + 1) {
             let error = night.host.dream_now(&night.bot.id).unwrap_err();
             assert!(error.contains("Credit balance"), "{error}");
-            let on = session::get(night.host.test_store(), night.bot.id.clone()).unwrap().unwrap().dreaming;
-            assert_eq!(on, Some(failure < night::MAX_FAILURES), "after {failure}");
         }
         assert_eq!(night.memory().len(), 1);
-        assert_eq!(night.notes(), ["Overnight memory tidy-up is off after 10 failed runs. Turn it back on in this bot's settings."]);
+        // No line in the chat and no switch that went off: it is the same bot, due the same way.
+        assert!(night.notes().is_empty(), "{:?}", night.notes());
         // The cursor did not move: what was said is still to be read.
         assert_eq!(night::cursor(night.host.test_store(), &night.bot.id).unwrap(), 0);
+        assert!(night.host.dream_now(&night.bot.id).is_err());
+    }
+
+    /// The model takes up to two minutes: if the user wrote in the meantime, or a turn started,
+    /// nothing is applied, and nothing is written of the pass, so it is tried again later.
+    #[test]
+    fn a_pass_is_dropped_if_the_user_wrote_or_a_turn_started_while_the_model_worked() {
+        let slow = format!("sleep 1\n{ANSWER}");
+        for turn_started in [false, true] {
+            let night = night(&slow);
+            let error = std::thread::scope(|scope| {
+                let run = scope.spawn(|| night.host.dream_now(&night.bot.id).unwrap_err());
+                while !night.ran() {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                if turn_started {
+                    night.host.running.lock().unwrap().insert(night.bot.id.clone());
+                } else {
+                    night.said("espera, una cosa mas");
+                }
+                run.join().unwrap()
+            });
+            assert!(error.contains("in use while it tidied"), "{error}");
+            assert!(night.memory().is_empty(), "nothing was applied");
+            assert!(night.notes().is_empty());
+            let passes: i64 = night
+                .host
+                .test_store()
+                .with(|conn| conn.query_row("SELECT COUNT(*) FROM dream_passes", [], |row| row.get(0)))
+                .unwrap();
+            assert_eq!(passes, 0, "not even a failed run is written");
+            assert_eq!(night::cursor(night.host.test_store(), &night.bot.id).unwrap(), 0);
+        }
     }
 }

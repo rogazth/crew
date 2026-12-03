@@ -36,8 +36,6 @@ export type BotDraft = {
   autonomy: Autonomy;
   /** The face it wears: saved against the bot once it exists. */
   face: BotFace;
-  /** Tidies its memory overnight: written only when the user changes it, on a bot that exists. */
-  dreaming?: boolean;
 };
 
 type Sheet = ReturnType<typeof useBotSheet>;
@@ -144,10 +142,7 @@ function BotSettings({
               <InstructionsField label="Description" value={bot.description} onKeep={(description) => patch({ description })} placeholder={DESCRIPTION} />
             </Section>
             <Section title="Memory" aside={rules.rows ? capNote(rules.rows.flatMap((row) => (row.id ? [{ origin: row.origin, body: row.text }] : []))) : null}>
-              <MemoryCard
-                rules={rules}
-                tidy={tidiesOvernight(bot.provider) ? { botId: bot.id, on: bot.dreaming ?? false, onChange: (dreaming) => patch({ dreaming }) } : null}
-              />
+              <MemoryCard rules={rules} tidy={tidiesOvernight(bot.provider) ? { botId: bot.id } : null} />
             </Section>
             <Section title="Runs on">
               <RunsOn provider={bot.provider} model={bot.model || defaultModelOf(bot.provider)} autonomy={bot.autonomy} onChange={patch} />
