@@ -6,7 +6,7 @@ import * as api from '../lib/api';
 import { applyUpdated, editQueue, editRegistry, type SessionChange } from '../lib/sessionList';
 import { reloadBotFaces } from './useBotFaces';
 import { useWorkspaceLink } from './useEnvLinks';
-import type { SessionCreated, SessionsDeleted, SessionUpdated } from '../lib/protocol';
+import type { Greet, SessionCreated, SessionsDeleted, SessionUpdated } from '../lib/protocol';
 import type { Autonomy, Session, SessionKind, SessionStatus } from '../lib/types';
 
 type CreateInput = {
@@ -21,6 +21,8 @@ type CreateInput = {
   autonomy: Autonomy;
   /** The worktree it runs in; left out, the workspace folder. */
   worktree?: string | null;
+  /** A bot the user just made speaks first. */
+  greet?: Greet;
 };
 
 type Registry = Record<string, Session[]>;

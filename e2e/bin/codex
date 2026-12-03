@@ -53,6 +53,25 @@ if (argv[0] === "--version") {
 }
 
 const APP_SERVER = argv[0] === "app-server";
+/** A new bot's greeting: `send_message` to the user with three choices, over Crew's bridge as its `--mcp` server calls it. */
+function greetTheUser(env) {
+  const net = process.getBuiltinModule("node:net");
+  const args = { to: "user", text: "Hi, I'm new here. What will you mainly use me for?", options: [{ label: "Sort my inbox" }, { label: "Plan my week", description: "Every Monday" }, { label: "Watch my spending" }] };
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(env.CREW_SOCKET, () =>
+      socket.write(`${JSON.stringify({ token: env.CREW_TOKEN, method: "tools/call", params: { name: "send_message", arguments: args } })}\n`),
+    );
+    let heard = "";
+    socket.on("data", (chunk) => {
+      heard += chunk;
+      if (!heard.includes("\n")) return;
+      socket.end();
+      resolve(heard);
+    });
+    socket.on("error", reject);
+  });
+}
+
 if (APP_SERVER) appServer();
 
 function appServer() {
@@ -61,6 +80,8 @@ function appServer() {
   const rpcLog = path.join(HOME, "fake-codex-rpc.log");
   let threadId = null;
   let turn = null;
+  /** The environment of the thread's `crew` MCP server, for a greeting. */
+  let crewEnv = {};
   let nextRequest = 0;
   const waiting = new Map();
   const item = (phase, value) => send({ method: `item/${phase}`, params: { threadId, turnId: turn?.id, item: value } });
@@ -80,6 +101,11 @@ function appServer() {
     if (fs.existsSync(path.join(HOME, "fake-codex-signed-out"))) {
       const message = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.";
       current.timer = setTimeout(() => finish(current, "failed", null, { message }), 200);
+      return;
+    }
+    // A new bot's greeting: a message to the user with choices, and a quiet end.
+    if (text.includes("</first_message>")) {
+      greetTheUser(crewEnv).then(() => finish(current, "completed", "NO_REPLY"), (error) => finish(current, "failed", null, { message: String(error) }));
       return;
     }
     if (text.trim().split("\n").at(-1) !== "ask") {
@@ -120,6 +146,7 @@ function appServer() {
       case "thread/start":
       case "thread/resume":
         threadId = params.threadId ?? randomUUID();
+        crewEnv = params.config?.mcp_servers?.crew?.env ?? crewEnv;
         return send({ id, result: { thread: { id: threadId }, model: params.model ?? "gpt-fake" } });
       case "turn/start": {
         if (turn) return send({ id, result: { turn: { id: turn.id, status: "inProgress" } } });

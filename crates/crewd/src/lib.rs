@@ -2003,6 +2003,13 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             .await?;
             // Every window lists it, whoever made it; the one that asked already has it.
             hosts.hub.emit("session-created", SessionCreated { session: proto_session(&row), open: false });
+            if let Some(greet) = p.greet.filter(|_| std::env::var_os("CREW_NO_GREETING").is_none_or(|value| value != "1")) {
+                let (turns, bot) = (hosts.turns.clone(), row.clone());
+                // A greeting that cannot start does not undo the bot.
+                if let Err(error) = block(move || turns.greet(&bot, greet.locale.as_deref())).await {
+                    tracing::warn!(session_id = %row.id, %error, "bot.greeting_not_started");
+                }
+            }
             json(row)
         }
         "session_set_options" => {
@@ -3925,6 +3932,53 @@ mod tests {
         });
         let reply = unix_call(&info.socket_path, &stranger);
         assert_eq!(reply["error"].as_str(), Some("Bad token"), "reply: {reply}");
+        handle.shutdown();
+    }
+
+    /// The window asks a bot it made to speak first. Nothing else does: a create without `greet`, a session that is
+    /// not a bot, or a daemon told not to greet.
+    #[tokio::test]
+    async fn session_create_with_greet_starts_a_new_bots_first_turn() {
+        let dir = test_dir("greet");
+        let handle = test_serve(&dir);
+        handle.override_agent_binary("claude", write_fake_claude(&dir).to_string_lossy().into_owned());
+        let mut ws = connect_authed(&handle).await;
+        let cwd = dir.to_string_lossy().into_owned();
+        let workspace: proto::Workspace = serde_json::from_value(
+            rpc(&mut ws, 1, "workspace_create", serde_json::json!({ "name": "w", "path": cwd })).await.result.expect("ws"),
+        )
+        .expect("workspace");
+        let mut id = 1;
+        let mut make = |kind: &str, greet: bool| {
+            id += 10;
+            let mut params = serde_json::json!({
+                "workspaceId": workspace.id, "kind": kind, "name": format!("{kind}{id}"), "provider": "claude",
+                "model": "", "description": "", "autonomy": "full"
+            });
+            if greet {
+                params["greet"] = serde_json::json!({ "locale": "es-CL" });
+            }
+            (id, params)
+        };
+        let cases = [
+            ("bot", true, false, true),
+            ("bot", false, false, false),
+            ("terminal", true, false, false),
+            ("bot", true, true, false),
+        ];
+        for (kind, greet, silenced, greeted) in cases {
+            let (id, params) = make(kind, greet);
+            if silenced {
+                std::env::set_var("CREW_NO_GREETING", "1");
+            }
+            let made: proto::Session =
+                serde_json::from_value(rpc(&mut ws, id, "session_create", params).await.result.expect("session"))
+                    .expect("session");
+            std::env::remove_var("CREW_NO_GREETING");
+            let tail =
+                rpc(&mut ws, id + 1, "transcript_tail", serde_json::json!({ "sessionId": made.id })).await.result.expect("tail");
+            assert_eq!(tail.to_string().contains("<first_message>"), greeted, "{kind} greet={greet} silenced={silenced}: {tail}");
+        }
         handle.shutdown();
     }
 

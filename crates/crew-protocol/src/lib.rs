@@ -524,6 +524,21 @@ pub struct SessionCreate {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub worktree: Option<String>,
+    /// Sent by the window for a bot the user just made: it speaks first. Absent, the chat waits for the user.
+    #[serde(default)]
+    #[ts(optional)]
+    pub greet: Option<Greet>,
+}
+
+/// What a new bot's first message is written with, beyond what its prompt says.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct Greet {
+    /// The window's system locale: the last resort for the language.
+    #[serde(default)]
+    #[ts(optional)]
+    pub locale: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]

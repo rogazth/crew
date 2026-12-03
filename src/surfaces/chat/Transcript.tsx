@@ -70,6 +70,22 @@ function waiting(blocks: Block[]): boolean {
   return blocks.some(awaitsUser);
 }
 
+/** Room left above a message the view stops at: clear of the scroller's top fade. */
+const OFFER_HEAD_PX = 44;
+
+/**
+ * The last message, when it offers choices (`data-offer`) and the foot would take its start out of sight: it is the
+ * question they answer, so the view can stop at its top instead.
+ */
+function tallOffer(el: HTMLElement): { row: Element; id: string; top: number } | null {
+  const rows = el.querySelectorAll("[data-message]");
+  const row = rows[rows.length - 1];
+  const id = row?.querySelector("[data-offer]") ? row.getAttribute("data-block") : null;
+  if (!row || !id) return null;
+  const top = row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - OFFER_HEAD_PX;
+  return top < el.scrollHeight - el.clientHeight - NEAR_BOTTOM_PX ? { row, id, top: Math.max(0, top) } : null;
+}
+
 /** Where the reader is: the first row on screen, and how far below the top edge it sits. */
 type Reading = { row: Element; id: string; offset: number };
 
@@ -111,6 +127,8 @@ export function Transcript({
   /** Where the reader is, measured from the bottom: what holds them when the
    *  row they were on is gone. */
   const fromBottom = useRef(0);
+  /** The offer the view already stopped at: once, so a reader who goes down to the choices stays there. */
+  const stoppedAt = useRef<string | null>(null);
   /** A row the reader just opened or closed: it stays where it was on screen while the panel moves. */
   const anchor = useRef<{ el: Element; until: number } | null>(null);
   // The queue at the foot waits under the working line, outside any turn.
@@ -175,7 +193,14 @@ export function Transcript({
       onScroll();
     }
     if (pinned.current) {
-      el.scrollTop = el.scrollHeight;
+      const offer = tallOffer(el);
+      if (offer && offer.id !== stoppedAt.current) {
+        stoppedAt.current = offer.id;
+        el.scrollTop = offer.top;
+        pinned.current = false;
+        reading.current = { row: offer.row, id: offer.id, offset: offer.row.getBoundingClientRect().top - el.getBoundingClientRect().top };
+        fromBottom.current = el.scrollHeight - el.scrollTop;
+      } else el.scrollTop = el.scrollHeight;
       scrollShadow(el);
       return;
     }

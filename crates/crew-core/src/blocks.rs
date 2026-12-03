@@ -5,6 +5,14 @@ use crew_protocol::{
     HarnessEvent, NoteKind, SubagentState, ToolDetail, ToolStatus, STEP_TEXT_LIMIT,
 };
 
+/// Whether a block is the note a new bot's first turn was handed (`prompts::first_message`): the app's, hidden,
+/// and nothing anyone said.
+pub fn is_first_message(block: &Block) -> bool {
+    block.role == BlockRole::User
+        && block.hidden == Some(true)
+        && block.text.starts_with(&crate::prompts::tag::open(crate::prompts::tag::FIRST_MESSAGE, &[]))
+}
+
 pub fn new_block(role: BlockRole, text: impl Into<String>) -> Block {
     Block {
         id: uuid::Uuid::new_v4().to_string(),
@@ -24,6 +32,7 @@ pub fn new_block(role: BlockRole, text: impl Into<String>) -> Block {
         kind: None,
         confirm: None,
         sent: None,
+        choices: None,
     }
 }
 
@@ -114,11 +123,12 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
         HarnessEvent::MessageDelta { text } => append_streaming(blocks, BlockRole::Assistant, text),
         HarnessEvent::ReasoningDelta { text } => append_streaming(blocks, BlockRole::Reasoning, text),
         HarnessEvent::MessageCompleted {} => settle_streaming(blocks),
-        HarnessEvent::MessageSent { text } => {
+        HarnessEvent::MessageSent { text, choices } => {
             // Whole at once, after whatever the model had half-said before the call.
             let mut next = settle_streaming(blocks);
             let mut block = new_block(BlockRole::Assistant, text);
             block.sent = Some(true);
+            block.choices = choices;
             next.push(block);
             next
         }
@@ -768,7 +778,7 @@ mod tests {
         let blocks = run(
             vec![
                 HarnessEvent::MessageDelta { text: "Let me".into() },
-                HarnessEvent::MessageSent { text: "Counting.\n---\nBack soon.".into() },
+                HarnessEvent::MessageSent { text: "Counting.\n---\nBack soon.".into(), choices: None },
                 HarnessEvent::MessageDelta { text: "NO_REPLY".into() },
                 HarnessEvent::TurnCompleted { usage: None },
                 HarnessEvent::ReplyQuiet {},
@@ -788,10 +798,22 @@ mod tests {
         assert_eq!(blocks[2].text, "Counting.\n---\nBack soon.");
         // With nothing after it, even a message that reads as the marker is not hidden by a quiet turn.
         let only = run(
-            vec![HarnessEvent::MessageSent { text: "NO_REPLY".into() }, HarnessEvent::ReplyQuiet {}],
+            vec![HarnessEvent::MessageSent { text: "NO_REPLY".into(), choices: None }, HarnessEvent::ReplyQuiet {}],
             vec![new_block(BlockRole::User, "go")],
         );
         assert_eq!(only.last().unwrap().hidden, None);
+    }
+
+    #[test]
+    fn a_message_with_choices_keeps_them_on_its_block() {
+        let choices = vec![
+            crew_protocol::QuestionOption { label: "Mail".into(), description: None },
+            crew_protocol::QuestionOption { label: "Budget".into(), description: Some("The week".into()) },
+        ];
+        let blocks =
+            run(vec![HarnessEvent::MessageSent { text: "Where to?".into(), choices: Some(choices.clone()) }], Vec::new());
+        assert_eq!(blocks[0].choices.as_ref(), Some(&choices));
+        assert_eq!(blocks[0].sent, Some(true));
     }
 
     #[test]

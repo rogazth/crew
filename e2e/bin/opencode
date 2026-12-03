@@ -24,7 +24,7 @@
 # SUBAGENT RESUME makes a second call that names the same child session.
 #
 # Every request is appended to $HOME/fake-opencode.log as {method, path, body}.
-import base64, json, os, queue, sys, threading, time, uuid
+import base64, json, os, queue, socket, sys, threading, time, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import unquote, urlparse
 
@@ -139,6 +139,15 @@ def run_subagent(sid, msg, slow, interrupted, resume=False):
         emit("session.tool.success", {"sessionID": sid, "assistantMessageID": msg, "id": call, "content": [{"type": "text", "text": body}], "metadata": {"sessionID": csid, "status": outcome, "truncated": False}, "executed": False})
 
 
+def greet_the_user(env):
+    """A new bot's greeting: `send_message` to the user with three choices, over Crew's bridge as its MCP server calls it."""
+    args = {"to": "user", "text": "Hi, I'm new here. What will you mainly use me for?", "options": [{"label": "Sort my inbox"}, {"label": "Plan my week", "description": "Every Monday"}, {"label": "Watch my spending"}]}
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.connect(env["CREW_SOCKET"])
+        conn.sendall((json.dumps({"token": env["CREW_TOKEN"], "method": "tools/call", "params": {"name": "send_message", "arguments": args}}) + "\n").encode())
+        conn.makefile().readline()
+
+
 def run_turn(s, item):
     sid = s["id"]
     emit("session.execution.started", {"sessionID": sid})
@@ -169,6 +178,9 @@ def run_turn(s, item):
             return "ran"
         tool(sid, msg, "shell", {"command": "touch asked.txt"}, ask)
     reply = "Done: " + last + "".join(heard)
+    if "</first_message>" in text:
+        greet_the_user(s["env"])
+        reply = "NO_REPLY"
     half = len(reply) // 2
     emit("session.text.started", {"sessionID": sid, "assistantMessageID": msg, "ordinal": 0})
     for piece in (reply[:half], reply[half:]):
@@ -267,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
             if rest == ["interrupt"] and s.get("interrupt"):
                 s["interrupt"].set()
                 return self.reply(200, {"interrupted": True})
+            if rest == ["environment"]:
+                s["env"] = body.get("variables", {})
             if rest in (["environment"], ["interrupt"]):
                 return self.reply(204 if rest == ["environment"] else 200, None if rest == ["environment"] else {"interrupted": False})
             if rest == ["prompt"]:

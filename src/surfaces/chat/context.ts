@@ -128,6 +128,14 @@ export function useOrchCtx(): OrchCtx {
   return { sessions, ownerId: owner?.id, ownerName: owner?.name ?? "", entries, openAgent, openThread, owner };
 }
 
+/**
+ * The choices a bot's chat still offers (`openChoices`): which messages draw theirs, which one the keyboard answers,
+ * and how a pick is sent. Null: none are drawn.
+ */
+export type ChoiceScope = { open: ReadonlySet<string>; hot: string | null; pick: (label: string) => Promise<boolean> };
+
+export const ChoiceContext = createContext<ChoiceScope | null>(null);
+
 /** The user's queue, for what the transcript's foot offers on each waiting message. Null: it offers nothing. */
 export const QueueContext = createContext<QueueScope | null>(null);
 

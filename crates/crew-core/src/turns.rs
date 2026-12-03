@@ -249,6 +249,17 @@ fn has_answered_the_user(blocks: &[crew_protocol::Block]) -> bool {
     blocks[first..].iter().any(|block| block.role == crew_protocol::BlockRole::Assistant && block.hidden != Some(true))
 }
 
+/// Whether the turn the transcript ends on is a new bot's greeting: nobody has typed in it, and the last message
+/// it was handed is the app's own note.
+fn is_greeting(blocks: &[crew_protocol::Block]) -> bool {
+    !blocks.iter().any(crate::rules::typed_by_user)
+        && blocks
+            .iter()
+            .rev()
+            .find(|block| block.role == crew_protocol::BlockRole::User)
+            .is_some_and(crate::blocks::is_first_message)
+}
+
 /// What a turn opens with, beyond its message.
 #[derive(Default)]
 pub(crate) struct Opening {
@@ -862,6 +873,9 @@ pub struct TurnHost {
     /// Subagents whose latest turn only the user started, by writing in their
     /// tab: its report is the user's alone, and does not go to the parent.
     user_started: Arc<Mutex<HashSet<String>>>,
+    /// Bots whose running turn is their greeting. What the user writes meanwhile waits for it to end, so it
+    /// opens a turn of its own, the first conversation, rather than join the app's.
+    greeting: Arc<Mutex<HashSet<String>>>,
     /// The letters each session's running turn was handed, until the provider
     /// confirms it read them (plan decision 18): a daemon that stops before
     /// that hands them over again.
@@ -977,6 +991,7 @@ impl TurnHost {
             lost: Arc::default(),
             carried_on: Arc::default(),
             user_started: Arc::new(Mutex::new(HashSet::new())),
+            greeting: Arc::default(),
             carrying: Arc::new(Mutex::new(HashMap::new())),
             confirming: Arc::new(Mutex::new(HashMap::new())),
             noting: Arc::new(Mutex::new(HashMap::new())),
@@ -1516,6 +1531,47 @@ impl TurnHost {
         self.begin(params, Vec::new(), false)
     }
 
+    /// The turn a bot the user just made opens its chat with: hidden, in its own conversation, on its own model.
+    /// Nothing happens, and it is not an error, unless it is a bot nobody has talked to or written to yet.
+    pub fn greet(&self, session: &crate::session::Session, locale: Option<&str>) -> Result<(), String> {
+        if session.kind != "bot"
+            || self.is_running(&session.id)
+            || self.transcripts.len(&session.id) > 0
+            || mailbox::waiting_count(&self.store, &session.id)? > 0
+        {
+            return Ok(());
+        }
+        let others: Vec<String> = session::list(&self.store, session.workspace_id.clone())?
+            .iter()
+            .filter(|other| other.kind == "bot" && other.id != session.id)
+            .map(|other| crate::prompts::other_bot_line(&other.name, &other.description))
+            .collect();
+        let apps: Vec<String> =
+            self.connector_servers(session, self.mcp().as_ref()).into_iter().map(|server| server.name).collect();
+        let described = !session.description.trim().is_empty();
+        let text = crate::prompts::first_message(&session.name, described, &others, &apps, locale);
+        let started = self.start(TurnStart {
+            session_id: session.id.clone(),
+            cwd: session::cwd(&self.store, session)?,
+            text,
+            files: None,
+            mentions: None,
+            hidden: Some(true),
+            from_bot: None,
+            sent_at: None,
+            nonce: None,
+            letter_id: None,
+            mode: None,
+            command: None,
+            skills: None,
+        });
+        match started {
+            // Someone wrote to it between the look and the start: that turn is its first.
+            Err(error) if error == ALREADY_RUNNING => Ok(()),
+            started => started.map(|_| ()),
+        }
+    }
+
     /// A turn the user's message starts: [`TurnHost::start`], marked as one the
     /// user wrote in.
     fn start_user_turn(&self, params: TurnStart) -> Result<TurnStarted, String> {
@@ -1753,6 +1809,17 @@ impl TurnHost {
             }
         }
         self.clear_stop(&params.session_id);
+        {
+            let greets = session.kind == "bot"
+                && params.hidden == Some(true)
+                && params.text.starts_with(&crate::prompts::tag::open(crate::prompts::tag::FIRST_MESSAGE, &[]));
+            let mut greeting = self.greeting.lock().unwrap_or_else(|e| e.into_inner());
+            if greets {
+                greeting.insert(params.session_id.clone());
+            } else {
+                greeting.remove(&params.session_id);
+            }
+        }
         {
             // Set or cleared here, once the turn is ours, so a mark a turn that
             // failed to start left cannot reach the next.
@@ -3253,6 +3320,23 @@ impl TurnHost {
         // A bot and the user's own session settle alike: nobody waits on their
         // turn, so it leaves no event or report, only the status the user sees
         // (`done` is a finished turn they have not read yet).
+        // A greeting nobody asked for fails without a word: the chat stays as empty as it was. A lapsed sign-in is
+        // told, since the user can act on it and the login sends the greeting again.
+        let outcome = match outcome {
+            TurnOutcome::Failed(message)
+                if row.kind == "bot"
+                    && !sign_in::is_auth_failure(&message)
+                    && self.transcripts.read(&session_id, is_greeting) =>
+            {
+                tracing::warn!(session_id = %session_id, error = %message, "bot.greeting_failed");
+                self.transcripts.apply(&session_id, HarnessEvent::SessionEnded { code: None });
+                self.transcripts.set_status(&session_id, "idle", None);
+                self.transcripts.flush(&session_id);
+                self.drain_mailbox(&session_id);
+                return;
+            }
+            outcome => outcome,
+        };
         match outcome {
             TurnOutcome::Completed => {
                 // A bot with nothing to tell the user said exactly `NO_REPLY`: the reply is hidden and
@@ -3946,6 +4030,8 @@ impl TurnHost {
                     }
                 }
             };
+            // A greeting the restart cut is still the greeting as it carries on.
+            let greeting = row.kind == "bot" && self.transcripts.read(&row.id, is_greeting);
             let started = self.start(TurnStart {
                 session_id: row.id.clone(),
                 cwd,
@@ -3961,6 +4047,9 @@ impl TurnHost {
                 command: None,
                 skills: None,
             });
+            if greeting && started.is_ok() {
+                self.greeting.lock().unwrap_or_else(|e| e.into_inner()).insert(row.id.clone());
+            }
             if let Err(error) = started {
                 self.transcripts.apply(&row.id, HarnessEvent::SessionError { message: error.clone(), kind: None });
                 self.transcripts.set_status(&row.id, "error", None);
@@ -4229,6 +4318,10 @@ impl TurnHost {
         files: Vec<AttachedFile>,
         rest: Vec<Extra>,
     ) -> Result<(), String> {
+        let users = typed_by_user(&from) || rest.iter().any(|extra| typed_by_user(&extra.from));
+        if users && self.greeting.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id) {
+            return Err("It is writing its first message: this waits for the turn to end".into());
+        }
         // The user writing into a turn makes it theirs from now: marked before
         // the write, so a tool call the message provokes finds it.
         // A message from a subagent or another bot takes the mark away: what it provokes is not
@@ -6129,7 +6222,10 @@ mod mailbox_tests {
         settle(&world, &coder.id);
 
         // The routine publishes: in the chat (as the scheduler does) and kept as told to nobody yet.
-        world.host.transcripts().apply(&coder.id, HarnessEvent::MessageSent { text: "Two new mails from Ana.".into() });
+        world
+            .host
+            .transcripts()
+            .apply(&coder.id, HarnessEvent::MessageSent { text: "Two new mails from Ana.".into(), choices: None });
         crate::routine::add_report(store, &routine, "run-1", "Two new mails from Ana.", crate::store::now_millis())
             .expect("report");
 
@@ -6147,7 +6243,7 @@ mod mailbox_tests {
         assert!(!launches(&world)[2]["prompt"].as_str().unwrap().contains("<routine_report"));
 
         // One said while the conversation is cold and cut: it is in the tail, and no note repeats it.
-        world.host.transcripts().apply(&coder.id, HarnessEvent::MessageSent { text: "A third mail.".into() });
+        world.host.transcripts().apply(&coder.id, HarnessEvent::MessageSent { text: "A third mail.".into(), choices: None });
         crate::routine::add_report(store, &routine, "run-2", "A third mail.", crate::store::now_millis()).expect("report");
         age_episode(&world, &coder.id, 2 * 3_600_000, 80_000);
         turn(&world, &coder, "algo nuevo?");
@@ -7081,7 +7177,7 @@ mod mailbox_tests {
         let probe = bot(&world, &ws, "Probe");
         let transcripts = world.host.transcripts();
         transcripts.append_user(&probe.id, "count the files", false, None, None);
-        transcripts.apply(&probe.id, HarnessEvent::MessageSent { text: "Counting.".into() });
+        transcripts.apply(&probe.id, HarnessEvent::MessageSent { text: "Counting.".into(), choices: None });
         transcripts.apply(&probe.id, HarnessEvent::MessageDelta { text: "NO_REPLY".into() });
         transcripts.apply(&probe.id, HarnessEvent::MessageCompleted {});
         let row = session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap();
@@ -7757,6 +7853,164 @@ mod mailbox_tests {
             })
             .expect("start");
         settle(world, &session.id);
+    }
+
+    /// A bot the user just made opens its chat: a hidden turn with the app's note, in the variant its description
+    /// calls for, and only for a bot nobody has talked to or written to. The greeting does not use up the note that
+    /// asks for a description: the user's first message still carries it, once.
+    #[test]
+    fn a_new_bot_greets_in_a_hidden_turn_and_still_asks_for_its_description_when_answered() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+
+        let fresh = bot(&world, &ws, "Fresh");
+        world.host.greet(&fresh, Some("es-CL")).expect("greet");
+        settle(&world, &fresh.id);
+        let prompt = launches(&world)[0]["prompt"].as_str().unwrap().to_string();
+        assert!(prompt.contains("<first_message>") && prompt.contains("Nobody has said what you are for yet."), "{prompt}");
+        assert!(prompt.contains("Greet them in one line as Fresh") && prompt.contains("`es-CL`"), "{prompt}");
+        assert!(!prompt.contains("<first_turn>"), "{prompt}");
+        let first = world.host.transcripts().read(&fresh.id, |blocks| blocks[0].clone());
+        assert_eq!((first.role, first.hidden), (crew_protocol::BlockRole::User, Some(true)));
+        assert!(first.text.starts_with("<first_message>"), "{}", first.text);
+
+        // A bot with a history is not greeted again.
+        world.host.greet(&fresh, None).expect("nothing to do");
+        assert!(!world.host.is_running(&fresh.id));
+        assert_eq!(launches(&world).len(), 1);
+
+        typed_turn(&world, &fresh, "para el correo");
+        let answered = launches(&world)[1]["prompt"].as_str().unwrap().to_string();
+        assert_eq!(answered.matches("<first_turn>").count(), 1, "{answered}");
+        typed_turn(&world, &fresh, "gracias");
+        assert!(!launches(&world)[2]["prompt"].as_str().unwrap().contains("<first_turn>"));
+
+        // One with a description is not asked what it is for, and hears of the others.
+        let described = crate::session::create(
+            store,
+            ws.clone(),
+            "bot".into(),
+            "Keeper".into(),
+            "opencode".into(),
+            "m".into(),
+            "You keep the changelog.".into(),
+            "full".into(),
+        )
+        .expect("bot");
+        world.host.greet(&described, None).expect("greet");
+        settle(&world, &described.id);
+        let prompt = launches(&world).pop().unwrap()["prompt"].as_str().unwrap().to_string();
+        assert!(prompt.contains("Your description already says what you are for"), "{prompt}");
+        assert!(prompt.contains("<other_bots>\nFresh\n</other_bots>"), "{prompt}");
+        assert!(!prompt.contains("<connected_apps>"), "{prompt}");
+
+        // Not a bot, a letter waiting, or a turn already running: no greeting, and no error.
+        let before = launches(&world).len();
+        let terminal = crate::session::create(
+            store,
+            ws.clone(),
+            "terminal".into(),
+            "Shell".into(),
+            "opencode".into(),
+            "m".into(),
+            "".into(),
+            "full".into(),
+        )
+        .expect("session");
+        world.host.greet(&terminal, None).expect("ignored");
+        let written = bot(&world, &ws, "Written");
+        mailbox::enqueue(store, &written.id, &mailbox::user(), "hola").expect("letter");
+        world.host.greet(&written, None).expect("ignored");
+        assert!(!world.host.is_running(&terminal.id) && !world.host.is_running(&written.id));
+        assert_eq!(world.host.transcripts().len(&written.id), 0);
+        assert_eq!(launches(&world).len(), before);
+        let busy = bot(&world, &ws, "Busy");
+        world.host.running.lock().unwrap().insert(busy.id.clone());
+        world.host.greet(&busy, None).expect("ignored");
+        assert_eq!(world.host.transcripts().len(&busy.id), 0);
+        world.host.running.lock().unwrap().remove(&busy.id);
+    }
+
+    /// What the user writes while a bot greets is not steered into the app's turn: it waits, and opens the
+    /// first conversation, with the note that asks for a description.
+    #[test]
+    fn a_message_written_during_the_greeting_waits_and_opens_the_first_conversation() {
+        let world = world();
+        let ws = workspace(&world);
+        // The name is in the note, and the fake takes `SLEEP n` from the message.
+        let slow = bot(&world, &ws, "SLEEP 1.5");
+        world.host.greet(&slow, None).expect("greet");
+        for _ in 0..200 {
+            if !launches(&world).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(world.host.is_running(&slow.id));
+        let said = world
+            .host
+            .start_by_user(TurnStart {
+                session_id: slow.id.clone(),
+                cwd: world.dir.to_string_lossy().into_owned(),
+                text: "para el correo".into(),
+                files: None,
+                mentions: None,
+                hidden: None,
+                from_bot: None,
+                sent_at: None,
+                nonce: None,
+                letter_id: None,
+                mode: Some("steer".into()),
+                command: None,
+                skills: None,
+            })
+            .expect("sent");
+        assert_eq!(said.delivery.as_deref(), Some("queued"), "{said:?}");
+        for _ in 0..200 {
+            if launches(&world).len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        settle(&world, &slow.id);
+        let prompt = launches(&world)[1]["prompt"].as_str().unwrap().to_string();
+        assert!(prompt.contains("para el correo"), "{prompt}");
+        assert_eq!(prompt.matches("<first_turn>").count(), 1, "{prompt}");
+    }
+
+    /// A greeting that fails leaves the chat as empty as it was, except for a lapsed sign-in, which the user can act
+    /// on and whose login sends the greeting again.
+    #[test]
+    fn a_failed_greeting_says_nothing_unless_it_is_a_lapsed_sign_in() {
+        let world = world();
+        let ws = workspace(&world);
+        let note = crate::prompts::first_message("Quiet", false, &[], &[], None);
+        let failed = |name: &str, message: &str| {
+            let row = bot(&world, &ws, name);
+            world.host.transcripts().append_user(&row.id, &note, true, None, None);
+            world.host.settle_turn(&row, TurnOutcome::Failed(message.into()), false);
+            let status = crate::session::get(world.host.test_store(), row.id.clone()).unwrap().unwrap().status;
+            (world.host.transcripts().read(&row.id, |blocks| blocks.to_vec()), status)
+        };
+
+        let (blocks, status) = failed("Quiet", "the model is overloaded");
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        assert_eq!(status, "idle");
+
+        let (blocks, status) = failed("Out", "Failed to authenticate: OAuth session expired and could not be refreshed");
+        assert_eq!(status, "error");
+        assert_eq!(blocks.last().unwrap().role, crew_protocol::BlockRole::System, "{blocks:?}");
+        let pending = crate::turns::sign_in::pending(&blocks).expect("goes again");
+        assert_eq!(pending, crate::turns::sign_in::Pending::Again { text: note.clone(), files: Vec::new(), typed: false });
+
+        // Once the user has written, a failure is theirs to see.
+        let row = bot(&world, &ws, "Written");
+        world.host.transcripts().append_user(&row.id, &note, true, None, None);
+        world.host.transcripts().append_user(&row.id, "hola", false, None, None);
+        world.host.settle_turn(&row, TurnOutcome::Failed("boom".into()), false);
+        assert_eq!(world.host.transcripts().read(&row.id, |blocks| blocks.last().unwrap().text.clone()), "boom");
     }
 
     /// A bot with no description, in its first conversation with the user, is asked to write

@@ -290,7 +290,12 @@ confirm?: BlockConfirm,
  * `send_message` to `user`: a message of its own, not the turn's answer. The
  * chat draws it where it came, and the quiet marker never hides it.
  */
-sent?: boolean, };
+sent?: boolean, 
+/**
+ * The choices drawn under a message the bot sent the user (`send_message` with `options`): one click answers
+ * with a label. They are open while no message of the user's comes after the block.
+ */
+choices?: Array<QuestionOption>, };
 
 export type BlockApproval = { requestId: number, name: string, input?: Record<string, unknown>, decided?: ApprovalDecision, };
 
@@ -909,6 +914,15 @@ export type FolderEntry = { name: string, path: string, dir: boolean,
  */
 ignored: boolean, };
 
+/**
+ * What a new bot's first message is written with, beyond what its prompt says.
+ */
+export type Greet = { 
+/**
+ * The window's system locale: the last resort for the language.
+ */
+locale?: string, };
+
 export type HarnessEvent = { "type": "session.started", } | { "type": "session.ended", code?: number | null, } | { "type": "session.error", message: string, 
 /**
  * `error` unless said otherwise: an interruption the person asked for is `quiet`.
@@ -918,7 +932,7 @@ kind?: NoteKind, } | { "type": "session.note", message: string, kind?: NoteKind,
  * The line is a confirmation card. A window that does not know the
  * field draws it as the note its `text` is.
  */
-confirm?: BlockConfirm, } | { "type": "confirm.resolved", confirmId: string, state: ConfirmState, text: string, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "message.sent", text: string, } | { "type": "reasoning.delta", text: string, } | { "type": "reply.quiet", } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
+confirm?: BlockConfirm, } | { "type": "confirm.resolved", confirmId: string, state: ConfirmState, text: string, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "message.sent", text: string, choices?: Array<QuestionOption>, } | { "type": "reasoning.delta", text: string, } | { "type": "reply.quiet", } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
 /**
  * Its report, when it came this way rather than as the call's result.
  */
@@ -1926,7 +1940,11 @@ serviceTier?: string, description: string, autonomy: string,
 /**
  * The git worktree the session runs in; absent means the workspace folder.
  */
-worktree?: string | null, };
+worktree?: string | null, 
+/**
+ * Sent by the window for a bot the user just made: it speaks first. Absent, the chat waits for the user.
+ */
+greet?: Greet, };
 
 export type SessionCreated = { session: Session, 
 /**

@@ -268,6 +268,7 @@ mod tests {
             kind: None,
             confirm: None,
             sent: None,
+            choices: None,
         }
     }
 

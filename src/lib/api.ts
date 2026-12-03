@@ -68,6 +68,7 @@ import type {
   ToolSet,
   TurnStarted,
   UsageSnapshot,
+  Greet,
 } from "./protocol";
 import type { Autonomy, ProjectFile, Session, SessionKind, SessionStatus, Workspace, Worktree } from "./types";
 
@@ -135,6 +136,8 @@ export const createSession = (
     description: string;
     autonomy: Autonomy;
     worktree?: string | null;
+    /** A bot the user just made speaks first. */
+    greet?: Greet;
   },
 ): Promise<Session> => client.request("session_create", { workspaceId, kind, ...input });
 

@@ -721,6 +721,11 @@ pub struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sent: Option<bool>,
+    /// The choices drawn under a message the bot sent the user (`send_message` with `options`): one click answers
+    /// with a label. They are open while no message of the user's comes after the block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub choices: Option<Vec<QuestionOption>>,
 }
 
 /// How full a session's context window is, as its CLI last reported it.
@@ -840,7 +845,12 @@ pub enum HarnessEvent {
     /// Only the daemon emits it.
     #[serde(rename = "message.sent")]
     #[ts(rename = "message.sent")]
-    MessageSent { text: String },
+    MessageSent {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        choices: Option<Vec<QuestionOption>>,
+    },
     #[serde(rename = "reasoning.delta")]
     #[ts(rename = "reasoning.delta")]
     ReasoningDelta { text: String },

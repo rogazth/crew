@@ -63,6 +63,48 @@ const AROUND_MAX: u64 = 50;
 /// Hits a search answers, by default and at most.
 const HITS_DEFAULT: u64 = 8;
 /// `list_peers`: rows to a page, by default and at most; what `filter` takes.
+/// The bounds of the choices a bot draws under a message to the user.
+const CHOICES: std::ops::RangeInclusive<usize> = 2..=5;
+const CHOICE_LABEL_CHARS: usize = 60;
+const CHOICE_DESCRIPTION_CHARS: usize = 120;
+
+/// `send_message`'s `options`, as the block keeps them. A bare string is a label. None when it was not given.
+fn choices_of(value: Option<&Value>) -> Result<Option<Vec<crew_protocol::QuestionOption>>, String> {
+    let items = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err("options is a list: each choice {label, description?}.".into()),
+    };
+    let count = || format!("options takes {} to {} choices with different labels.", CHOICES.start(), CHOICES.end());
+    if !CHOICES.contains(&items.len()) {
+        return Err(count());
+    }
+    let mut out: Vec<crew_protocol::QuestionOption> = Vec::with_capacity(items.len());
+    for item in items {
+        let (label, description) = match item {
+            Value::String(label) => (Some(label.as_str()), None),
+            other => (other.get("label").and_then(Value::as_str), other.get("description").and_then(Value::as_str)),
+        };
+        // One line each: the row draws it as a name, and the label comes back as the user's message.
+        let label = crate::rules::tidy(label.unwrap_or_default());
+        if label.is_empty() || label.chars().count() > CHOICE_LABEL_CHARS {
+            return Err(format!("Each choice needs a label of 1 to {CHOICE_LABEL_CHARS} characters."));
+        }
+        if crate::blocks::is_no_reply(&label) {
+            return Err(format!("{} is how a turn ends, not a choice.", crate::blocks::NO_REPLY));
+        }
+        let description = description.map(crate::rules::tidy).filter(|text| !text.is_empty());
+        if description.as_ref().is_some_and(|text| text.chars().count() > CHOICE_DESCRIPTION_CHARS) {
+            return Err(format!("A choice's description is at most {CHOICE_DESCRIPTION_CHARS} characters."));
+        }
+        if out.iter().any(|seen| seen.label.to_lowercase() == label.to_lowercase()) {
+            return Err(count());
+        }
+        out.push(crew_protocol::QuestionOption { label, description });
+    }
+    Ok(Some(out))
+}
+
 /// What a bot's `send_message` takes as `to` for the user.
 const TO_USER: &str = "user";
 const PEERS_DEFAULT: u64 = 30;
@@ -530,6 +572,9 @@ impl SessionTools {
         if to.trim().eq_ignore_ascii_case(TO_USER) {
             return self.say_to_user(caller, args);
         }
+        if args.get("options").is_some_and(|value| !value.is_null()) {
+            return Err("options are for the user: they are drawn under a message in your chat.".into());
+        }
         // A message goes into the running turn unless `steer: false` asks it to wait.
         let asked = args.get("steer").and_then(Value::as_bool);
         let steer = asked.unwrap_or(true);
@@ -730,11 +775,18 @@ impl SessionTools {
                 crate::blocks::NO_REPLY
             ));
         }
-        let note = format!(
-            "The user has it in their chat now. Your reply at the end of this turn comes after it; if this said everything, end with {}.",
-            crate::blocks::NO_REPLY
-        );
-        self.turns.transcripts().apply(&bot.id, crew_protocol::HarnessEvent::MessageSent { text: body });
+        let choices = choices_of(args.get("options"))?;
+        let note = match &choices {
+            Some(_) => format!(
+                "The user has it in their chat with the choices under it. What they pick or type comes as their next message; end this turn with {}.",
+                crate::blocks::NO_REPLY
+            ),
+            None => format!(
+                "The user has it in their chat now. Your reply at the end of this turn comes after it; if this said everything, end with {}.",
+                crate::blocks::NO_REPLY
+            ),
+        };
+        self.turns.transcripts().apply(&bot.id, crew_protocol::HarnessEvent::MessageSent { text: body, choices });
         Ok(json!({ "to": TO_USER, "delivery": "sent", "note": note }))
     }
 
@@ -2372,6 +2424,11 @@ pub fn catalog() -> Vec<Tool> {
                     "steer": { "type": "boolean", "description": "True by default: a busy reader takes it into its running turn at its next step, without interrupting a tool (Grok and Cursor read it when their turn ends). false holds it until the turn ends, for something that must not touch the work in progress." },
                     "answers": { "type": "array", "items": { "type": "string" }, "description": "To a subagent waiting on several questions: one answer per question, in the order asked. With one question, text is enough." },
                     "decision": { "type": "string", "enum": ["allow", "deny"], "description": "To a subagent you started that waits on an approval you were told of (a command, an edit, the user's browser; only full autonomy hears of them): allow or deny it. text, if any, follows as a message." },
+                    "options": {
+                        "type": "array",
+                        "items": { "type": "object", "properties": { "label": { "type": "string" }, "description": { "type": "string" } }, "required": ["label"] },
+                        "description": "To `user` only: 2 to 5 choices drawn under your message, each {label, description?}. The one they click comes back as their next message."
+                    }
                 },
                 "required": ["to"]
             }),
@@ -6989,6 +7046,46 @@ time.sleep(600)
         let text = read["text"].as_str().unwrap();
         assert!(text.contains("[assistant] Contando los archivos.\n\nTe aviso."), "in its history: {text}");
         assert!(!text.contains("NO_REPLY"), "{text}");
+    }
+
+    /// Choices travel on the message to the user, trimmed, and the answer tells the bot to end its turn. They are
+    /// for the user only, two to five of them, each with a label of its own.
+    #[test]
+    fn a_bot_offers_the_user_choices_under_a_message() {
+        let w = world();
+        let bot = w.session("bot", "Home", "full");
+        let id = bot.session_id().expect("id").to_string();
+        let say = |options: Value| w.call(&bot, "send_message", json!({ "to": "user", "text": "Where to?", "options": options }));
+
+        let sent = say(json!([" Mail ", { "label": "Budget", "description": " The week's spending " }])).expect("send");
+        assert!(sent["note"].as_str().unwrap().contains("with the choices under it"), "{sent}");
+        let block = w.turns.transcripts().read(&id, |blocks| blocks.last().expect("a block").clone());
+        assert_eq!(block.sent, Some(true));
+        let choices = block.choices.expect("choices");
+        assert_eq!(choices[0].label, "Mail");
+        assert_eq!(choices[1].description.as_deref(), Some("The week's spending"));
+
+        for (bad, says) in [
+            (json!(["one"]), "options takes 2 to 5"),
+            (json!(["a", "b", "c", "d", "e", "f"]), "options takes 2 to 5"),
+            (json!(["Same", "same"]), "different labels"),
+            (json!(["a", "   "]), "label of 1 to 60"),
+            (json!(["a", "x".repeat(61)]), "label of 1 to 60"),
+            (json!(["a", { "label": "b", "description": "x".repeat(121) }]), "at most 120"),
+            (json!("a, b"), "options is a list"),
+        ] {
+            let refused = say(bad.clone()).expect_err("refused");
+            assert!(refused.contains(says), "{bad}: {refused}");
+        }
+        assert_eq!(w.turns.transcripts().len(&id), 1, "nothing refused was written");
+
+        let other = w.session("bot", "Reader", "full");
+        let to = other.session_id().expect("id").to_string();
+        let refused = w.call(&bot, "send_message", json!({ "to": to, "text": "hi", "options": ["a", "b"] })).expect_err("a bot");
+        assert!(refused.contains("options are for the user"), "{refused}");
+        let terminal = w.session("terminal", "Shell", "full");
+        let refused = w.call(&terminal, "send_message", json!({ "to": "user", "text": "hi", "options": ["a", "b"] }));
+        assert!(refused.expect_err("not a bot").contains("Only a bot writes to the user"));
     }
 
     /// Only a bot writes to the user this way; and the marker is not a message.

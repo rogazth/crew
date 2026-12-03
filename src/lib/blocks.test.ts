@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, isOpen, newBlock, settleTurn, type Block, type Question } from "./blocks";
+import { applyEvent, isOpen, newBlock, openChoices, settleTurn, showsNothing, type Block, type Question } from "./blocks";
 
 const QUESTIONS: Question[] = [
   { question: "Pick a color", header: "Color", multiSelect: false, options: [{ label: "Red" }, { label: "Blue" }] },
@@ -310,5 +310,32 @@ describe("confirmation cards", () => {
     ]);
     // One that is not there changes nothing.
     expect(run([{ type: "confirm.resolved", confirmId: "nope", state: "declined", text: "x" }], blocks)).toBe(blocks);
+  });
+});
+
+describe("a bot's offer", () => {
+  const offer = (id: string): Block => ({ id, role: "assistant", text: "Where to?", sent: true, choices: [{ label: "Mail" }, { label: "Budget" }] });
+  const note: Block = { id: "n", role: "user", text: "<first_message>", hidden: true };
+
+  it("is open until the user says something, newest first", () => {
+    expect(openChoices([note, offer("a")])).toEqual(["a"]);
+    // The bot going on, or a routine's hidden prompt, leaves it.
+    expect(openChoices([offer("a"), note, { id: "b", role: "assistant", text: "Still here." }, offer("c")])).toEqual(["c", "a"]);
+    expect(openChoices([offer("a"), { id: "u", role: "user", text: "Mail" }])).toEqual([]);
+    expect(openChoices([offer("a"), { id: "queued-1", role: "user", text: "something else", streaming: true }])).toEqual([]);
+  });
+
+  it("leaves a bot's chat on its first screen while there is nothing to draw", () => {
+    const unseen: Block[] = [note, { id: "r", role: "reasoning", text: "hm" }, { id: "s", role: "system", text: "Stopped", kind: "quiet" }];
+    expect(showsNothing([], true)).toBe(true);
+    expect(showsNothing(unseen, true)).toBe(true);
+    expect(showsNothing(unseen, false)).toBe(false);
+    expect(showsNothing([...unseen, offer("a")], true)).toBe(false);
+    expect(showsNothing([note, { id: "e", role: "system", text: "Failed to authenticate", kind: "error" }], true)).toBe(false);
+  });
+
+  it("arrives on the message the bot sends", () => {
+    const [block] = applyEvent([], { type: "message.sent", text: "Where to?", choices: [{ label: "Mail" }] });
+    expect(block!.choices).toEqual([{ label: "Mail" }]);
   });
 });

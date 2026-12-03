@@ -8,6 +8,8 @@
 //                               waits until $HOME/fake-grok-approve exists
 //                               (signs in, exits 0) or $HOME/fake-grok-deny
 //                               does (says why on stderr, exits 1)
+//   grok … agent … stdio        ACP, enough for a bot: a turn answers "Done." and a new
+//                               bot's greeting sends the user a message with choices
 //   anything else               exits 0 with nothing to say
 //
 // While $HOME/fake-grok-signed-out exists, it is signed out. Every launch
@@ -22,7 +24,64 @@ const argv = process.argv.slice(2);
 fs.appendFileSync(path.join(HOME, "fake-grok.log"), `${JSON.stringify({ argv, at: Date.now() })}\n`);
 const signedOut = path.join(HOME, "fake-grok-signed-out");
 
-if (argv[0] === "--version") {
+/** A new bot's greeting: `send_message` to the user with three choices, over Crew's bridge as its `--mcp` server calls it. */
+function greetTheUser(env) {
+  const net = process.getBuiltinModule("node:net");
+  const args = { to: "user", text: "Hi, I'm new here. What will you mainly use me for?", options: [{ label: "Sort my inbox" }, { label: "Plan my week", description: "Every Monday" }, { label: "Watch my spending" }] };
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(env.CREW_SOCKET, () =>
+      socket.write(`${JSON.stringify({ token: env.CREW_TOKEN, method: "tools/call", params: { name: "send_message", arguments: args } })}\n`),
+    );
+    let heard = "";
+    socket.on("data", (chunk) => {
+      heard += chunk;
+      if (!heard.includes("\n")) return;
+      socket.end();
+      resolve(heard);
+    });
+    socket.on("error", reject);
+  });
+}
+
+/** `grok agent stdio`: the handshake Crew makes, and a prompt that runs to its end. */
+function acp() {
+  const readline = process.getBuiltinModule("node:readline");
+  const { randomUUID } = process.getBuiltinModule("node:crypto");
+  const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  const environments = new Map();
+  const update = (sessionId, value) => send({ method: "session/update", params: { sessionId, update: value } });
+  readline.createInterface({ input: process.stdin }).on("line", async (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    const { id, method, params = {} } = message;
+    if (method === undefined || id === undefined) return;
+    if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: false } } } });
+    if (method === "session/new" || method === "session/load") {
+      const sessionId = params.sessionId ?? randomUUID();
+      const crew = (params.mcpServers ?? []).find((server) => server.name === "crew");
+      environments.set(sessionId, Object.fromEntries((crew?.env ?? []).map((one) => [one.name, one.value])));
+      send({ method: "_x.ai/mcp_initialized", params: { sessionId, mcpToolCount: 1 } });
+      return send({ id, result: method === "session/new" ? { sessionId } : {} });
+    }
+    if (method === "session/set_config_option") return send({ id, result: { configOptions: [{ id: params.configId, currentValue: params.value }] } });
+    if (method === "session/prompt") {
+      const text = (params.prompt ?? []).map((part) => part.text ?? "").join("\n");
+      const greeting = text.includes("</first_message>");
+      if (greeting) await greetTheUser(environments.get(params.sessionId) ?? {});
+      update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: greeting ? "NO_REPLY" : "Done." } });
+      return send({ id, result: { stopReason: "end_turn" } });
+    }
+    return send({ id, error: { code: -32601, message: `Method not found: ${method}` } });
+  });
+}
+
+if (argv.includes("agent") && argv.at(-1) === "stdio") {
+  acp();
+} else if (argv[0] === "--version") {
   process.stdout.write("grok 1.0.92 (fake) [stable]\n");
 } else if (argv[0] === "update") {
   process.stdout.write(`${JSON.stringify({ latestVersion: "1.0.92" })}\n`);

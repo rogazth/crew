@@ -187,6 +187,11 @@ fn texts() -> BTreeMap<String, String> {
             &memory,
         ),
     );
+    // A new bot's first turn: with nothing said of what it is for, and with a description.
+    let others = [prompts::other_bot_line("Mail", "Reads the inbox and drafts replies.")];
+    let apps = ["Spendo".to_string(), "Figma".to_string()];
+    out.insert("first_message".into(), prompts::first_message("Lead", false, &others, &apps, Some("es-CL")));
+    out.insert("first_message_described".into(), prompts::first_message("Lead", true, &[], &[], Some("es-CL")));
     out.insert("dream_system".into(), prompts::dream_system("Lead"));
     out.insert("user_session".into(), prompts::user_session(Some(&workspace())).expect("a workspace with text"));
 
