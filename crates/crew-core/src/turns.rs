@@ -177,7 +177,8 @@ enum Driven {
 /// "carries the provider's conversation" or "is the user's own" ask it.
 fn driven(session: &crate::session::Session) -> Option<Driven> {
     match session.kind.as_str() {
-        "bot" => Some(Driven::Bot),
+        // A routine's run is the bot, in a conversation of its own: it takes a bot's turns and not its episode.
+        "bot" | "routine" => Some(Driven::Bot),
         "child" => Some(Driven::Child),
         "terminal" => Some(Driven::User),
         _ => None,
@@ -1109,11 +1110,14 @@ impl TurnHost {
         let tools = self.prompt_tools(session, mcp);
         let workspace = crate::prompts::Workspace::read(&self.store, &session.workspace_id);
         if session.kind != "child" {
-            let rules = crate::rules::list(&self.store, crate::rules::Owner::Bot(&session.id)).unwrap_or_default();
+            // A run is the bot it runs for: its memory, its folder and its id are the bot's.
+            let bot_id = crate::session::bot_of(session);
+            let rules = crate::rules::list(&self.store, crate::rules::Owner::Bot(bot_id)).unwrap_or_default();
             let folder = self.bot_folder(session);
-            return Some(crate::prompts::bot(&crate::prompts::Bot {
+            let prompt = if session.kind == "routine" { crate::prompts::routine_run } else { crate::prompts::bot };
+            return Some(prompt(&crate::prompts::Bot {
                 name: &session.name,
-                id: &session.id,
+                id: bot_id,
                 description: &session.description,
                 cwd,
                 harness,
@@ -1152,7 +1156,11 @@ impl TurnHost {
         if !mcp {
             return Vec::new();
         }
-        self.toolbox.visible_names(crate::caller::Caller::from_session(session.clone()).kind())
+        let kind = match session.kind.as_str() {
+            "routine" => crate::caller::CallerKind::Routine,
+            _ => crate::caller::Caller::from_session(session.clone()).kind(),
+        };
+        self.toolbox.visible_names(kind)
     }
 
     /// What the user wrote that a session's prompt carries, as it is now: for
@@ -1162,7 +1170,8 @@ impl TurnHost {
         let workspace = crate::prompts::Workspace::read(&self.store, &session.workspace_id);
         match driven(session) {
             Some(Driven::Bot) => {
-                let rules = crate::rules::list(&self.store, crate::rules::Owner::Bot(&session.id)).unwrap_or_default();
+                let rules = crate::rules::list(&self.store, crate::rules::Owner::Bot(crate::session::bot_of(session)))
+                    .unwrap_or_default();
                 crate::prompts::parts_of_bot(&session.name, &session.description, &rules, workspace.as_ref())
             }
             _ => crate::prompts::user_session_parts(workspace.as_ref()),
@@ -1239,7 +1248,43 @@ impl TurnHost {
         let outcomes = if command.is_some() { Vec::new() } else { crate::confirmations::untold(&self.store, &session.id) };
         let rendered = (!outcomes.is_empty()).then(|| crate::confirmations::render(&outcomes));
         let outcome_ids = outcomes.iter().map(|outcome| outcome.id.clone()).collect();
-        Opening { outcomes: rendered, outcome_ids, notes: self.instruction_notes(session, cwd, carries, command) }
+        let mut notes = self.instruction_notes(session, cwd, carries, command);
+        if command.is_none() {
+            if let Some(said) = self.routines_said(session, carries) {
+                notes = if notes.is_empty() { said } else { format!("{notes}\n\n{said}") };
+            }
+        }
+        Opening { outcomes: rendered, outcome_ids, notes }
+    }
+
+    /// What the bot's routines said in its chat that its conversation has not been told. A bot that starts
+    /// a clean session reads it in the tail it is handed, and a bot that carries its session on reads it
+    /// here, once: a note under the turn's heading. Told when the turn starts, as the instruction notes are
+    /// not: the message is in its history either way.
+    fn routines_said(&self, session: &crate::session::Session, carries: bool) -> Option<String> {
+        if session.kind != "bot" {
+            return None;
+        }
+        let reports = crate::routine::untold_for_bot(&self.store, &session.id).ok().filter(|reports| !reports.is_empty())?;
+        let ids: Vec<String> = reports.iter().map(|report| report.id.clone()).collect();
+        let _ = crate::routine::mark_told(&self.store, &ids);
+        if !carries {
+            return None;
+        }
+        let said: Vec<(String, String, String)> = reports
+            .iter()
+            .rev()
+            .take(3)
+            .rev()
+            .map(|report| {
+                (
+                    report.routine_name.clone(),
+                    crate::schedule::local_time(report.at),
+                    crate::routine::clip(&report.text, crate::routine::SAID_CHARS),
+                )
+            })
+            .collect();
+        crate::prompts::routine_reports(&said)
     }
 
     /// The notes of what the user changed since a session's
@@ -1723,14 +1768,20 @@ impl TurnHost {
             self.note_starter(&params, &letters);
         }
         let mut cut = None;
+        let run = session.kind == "routine";
         let session = if drive == Driven::Bot {
             // A bot's persona must not see the user's commands or skills.
             params.command = None;
             params.skills = None;
-            // Carried on or cut here, before anything asks whether it carries.
-            let (session, cutting) = self.bot_episode_start(session, &params.cwd);
-            cut = cutting;
-            session
+            // Carried on or cut here, before anything asks whether it carries. A routine's run has no
+            // episode: its conversation is made for the run and goes with it.
+            if run {
+                session
+            } else {
+                let (session, cutting) = self.bot_episode_start(session, &params.cwd);
+                cut = cutting;
+                session
+            }
         } else {
             session
         };
@@ -1739,7 +1790,8 @@ impl TurnHost {
         // is reminded of, and this turn is not history yet. A bot's is read
         // even when it carries on, for a provider that turns out not to hold
         // the conversation any more. Any other session is handed none.
-        let trail = (drive == Driven::Bot).then(|| {
+        // A run is handed no tail and no header: it has nothing before its job.
+        let trail = (drive == Driven::Bot && !run).then(|| {
             self.transcripts.read(&params.session_id, |blocks| {
                 working_set::history(blocks, crate::prompts::Harness::for_provider(&session.provider))
             })
@@ -2976,7 +3028,12 @@ impl TurnHost {
             Err(_) => HashMap::new(),
         };
         // A bot's own folder, for its shell as for its prompt.
-        if let Some(folder) = crate::bot_folder::ensure(&self.store, session_id) {
+        let bot_id = session::get(&self.store, session_id.to_string())
+            .ok()
+            .flatten()
+            .map(|row| crate::session::bot_of(&row).to_string())
+            .unwrap_or_else(|| session_id.to_string());
+        if let Some(folder) = crate::bot_folder::ensure(&self.store, &bot_id) {
             env.insert(crate::bot_folder::ENV.into(), folder.to_string_lossy().into_owned());
         }
         env
@@ -2984,8 +3041,8 @@ impl TurnHost {
 
     /// A bot's folder, made on its first turn; none for any other session.
     pub(crate) fn bot_folder(&self, session: &crate::session::Session) -> Option<String> {
-        (session.kind == "bot")
-            .then(|| crate::bot_folder::ensure(&self.store, &session.id))
+        (session.kind == "bot" || session.kind == "routine")
+            .then(|| crate::bot_folder::ensure(&self.store, crate::session::bot_of(session)))
             .flatten()
             .map(|folder| folder.to_string_lossy().into_owned())
     }
@@ -3058,7 +3115,7 @@ impl TurnHost {
         // itself) is not the next turn's.
         self.lost.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
         // Written before the turn leaves `running`: the next one decides on it.
-        if driven(&row) == Some(Driven::Bot) {
+        if driven(&row) == Some(Driven::Bot) && row.kind != "routine" {
             self.bot_episode_end(&row, &outcome);
         }
         // The CLI is gone, unless the session kept it for its next turn: then
@@ -3185,6 +3242,10 @@ impl TurnHost {
     /// How a turn's end shows, and whether the queue goes over now.
     fn settle_turn(&self, row: &crate::session::Session, outcome: TurnOutcome, sent_now: bool) {
         let session_id = row.id.clone();
+        if row.kind == "routine" {
+            self.settle_run(row, outcome);
+            return;
+        }
         if driven(row) == Some(Driven::Child) {
             self.settle_child(row, outcome, sent_now);
             return;
@@ -3244,6 +3305,46 @@ impl TurnHost {
             }
         }
         self.drain_mailbox(&session_id);
+    }
+
+    /// The end of a routine's run turn. Nobody reads this conversation and nothing waits on it: it is
+    /// never unread, never a banner, and it holds no queue. What the run said is published by whoever
+    /// started it, once the turn is over ([`crate::scheduler`]); a failure stays in the run's blocks for
+    /// that to read.
+    fn settle_run(&self, row: &crate::session::Session, outcome: TurnOutcome) {
+        let session_id = row.id.clone();
+        let status = match outcome {
+            TurnOutcome::Completed => "idle",
+            TurnOutcome::Failed(message) => {
+                self.transcripts.apply(&session_id, HarnessEvent::SessionError { message, kind: None });
+                "error"
+            }
+            TurnOutcome::Stopped => {
+                self.transcripts.apply(&session_id, HarnessEvent::SessionEnded { code: None });
+                "idle"
+            }
+        };
+        self.transcripts.set_status(&session_id, status, None);
+        self.transcripts.flush(&session_id);
+    }
+
+    /// A routine's run is over and has been read: its process, its blocks and its row go. Its provider
+    /// conversation is the CLI's own and stays where the CLI keeps it, as a bot's does after a cut.
+    pub fn end_run(&self, run_id: &str) {
+        if !session::is_run_id(run_id) {
+            return;
+        }
+        if let Ok(Some(row)) = session::get(&self.store, run_id.to_string()) {
+            if let (Some(oc), "opencode") = (row.provider_session_id.as_deref(), row.provider.as_str()) {
+                self.opencode_drop(run_id, oc);
+            }
+        }
+        self.release(run_id);
+        self.forget_context(run_id);
+        self.episode_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(run_id);
+        self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(run_id);
+        self.transcripts.forget(run_id);
+        let _ = session::delete_run(&self.store, run_id);
     }
 
     /// Hand over what is waiting for a session that has just gone quiet: every
@@ -3807,6 +3908,9 @@ impl TurnHost {
     /// conversation starts that turn again; a bot with none waits for its next
     /// letter, which is where its turns come from.
     pub fn resume_interrupted(&self) {
+        // A routine's run the daemon's stop cut short has nobody to publish it: its conversation is gone and
+        // the run is told as failed (`scheduler`).
+        let _ = session::sweep_runs(&self.store);
         let Ok(rows) = session::list_all(&self.store) else {
             return;
         };
@@ -4489,7 +4593,7 @@ impl TurnHost {
             system_prompt: persona,
             autonomy,
             mcp_config: mcp.map(|(command, args)| crate::providers::claude::claude_mcp_config(&command, &args, &connectors)),
-            user_settings: session.kind != "bot",
+            user_settings: !crate::session::runs_as_bot(session),
             // A tier carried over from another provider must not ask an
             // account that cannot use fast mode for it.
             fast: session.service_tier == "fast"
@@ -6007,6 +6111,116 @@ mod mailbox_tests {
         assert_eq!(episode.turns, 2);
         assert_eq!(episode.after_cut, began);
         assert!(!blocks(&world, &coder.id).iter().any(|block| block.text.starts_with("New session")));
+    }
+
+    /// What a routine said in the chat while the conversation was away: the message is in the chat, but
+    /// a session that carries on its own conversation never read it. It is told once, under the turn's
+    /// heading; a session that starts clean finds it in the tail it is handed and is not told twice.
+    #[test]
+    fn a_warm_bot_is_told_what_its_routines_said_and_a_clean_one_reads_it_in_its_tail() {
+        let world = world();
+        let ws = workspace(&world);
+        let coder = bot(&world, &ws, "Coder");
+        let store = world.host.test_store();
+        let routine =
+            crate::routine::upsert(store, None, coder.id.clone(), "Mail".into(), true, "x".into(), "{}".into(), None, None)
+                .expect("routine");
+        turn(&world, &coder, "hola");
+        settle(&world, &coder.id);
+
+        // The routine publishes: in the chat (as the scheduler does) and kept as told to nobody yet.
+        world.host.transcripts().apply(&coder.id, HarnessEvent::MessageSent { text: "Two new mails from Ana.".into() });
+        crate::routine::add_report(store, &routine, "run-1", "Two new mails from Ana.", crate::store::now_millis())
+            .expect("report");
+
+        turn(&world, &coder, "y ahora?");
+        settle(&world, &coder.id);
+        let warm = launches(&world)[1].clone();
+        assert_eq!(warm["resumed"], json!(true), "{warm}");
+        let prompt = warm["prompt"].as_str().unwrap();
+        assert!(prompt.contains("<routine_report name=\"Mail\" at=\""), "{prompt}");
+        assert!(prompt.contains("Two new mails from Ana.") && prompt.ends_with("y ahora?"), "{prompt}");
+
+        // Told once.
+        turn(&world, &coder, "gracias");
+        settle(&world, &coder.id);
+        assert!(!launches(&world)[2]["prompt"].as_str().unwrap().contains("<routine_report"));
+
+        // One said while the conversation is cold and cut: it is in the tail, and no note repeats it.
+        world.host.transcripts().apply(&coder.id, HarnessEvent::MessageSent { text: "A third mail.".into() });
+        crate::routine::add_report(store, &routine, "run-2", "A third mail.", crate::store::now_millis()).expect("report");
+        age_episode(&world, &coder.id, 2 * 3_600_000, 80_000);
+        turn(&world, &coder, "algo nuevo?");
+        settle(&world, &coder.id);
+        let cold = launches(&world)[3].clone();
+        assert_eq!(cold["resumed"], json!(false), "{cold}");
+        let prompt = cold["prompt"].as_str().unwrap();
+        assert!(prompt.contains("<history>") && prompt.contains("A third mail."), "{prompt}");
+        assert!(!prompt.contains("<routine_report"), "{prompt}");
+        assert!(crate::routine::untold_for_bot(store, &coder.id).unwrap().is_empty());
+    }
+
+    /// A routine's run takes none of the bot's chat with it: its conversation, its episode and its cut
+    /// are untouched by a run that begins and ends.
+    #[test]
+    fn a_run_leaves_the_chats_conversation_and_episode_as_they_were() {
+        let world = world();
+        let ws = workspace(&world);
+        let coder = bot(&world, &ws, "Coder");
+        let store = world.host.test_store();
+        turn(&world, &coder, "hola");
+        settle(&world, &coder.id);
+        let before = crate::bot_episode::get(store, &coder.id).unwrap().unwrap();
+        let conversation = session::get(store, coder.id.clone()).unwrap().unwrap().provider_session_id;
+        let routine =
+            crate::routine::upsert(store, None, coder.id.clone(), "Mail".into(), true, "x".into(), "{}".into(), None, None)
+                .expect("routine");
+
+        let owner = session::get(store, coder.id.clone()).unwrap().unwrap();
+        let run = session::create_run(store, &owner, "r1", &routine.id).expect("run");
+        world
+            .host
+            .start(TurnStart {
+                session_id: run.id.clone(),
+                cwd: session::cwd(store, &owner).unwrap(),
+                text: "<routine name=\"Mail\">\ncheck\n</routine>".into(),
+                files: None,
+                mentions: None,
+                hidden: Some(true),
+                from_bot: None,
+                sent_at: None,
+                nonce: None,
+                letter_id: None,
+                mode: None,
+                command: None,
+                skills: None,
+            })
+            .expect("the run starts");
+        settle(&world, &run.id);
+        world.host.end_run(&run.id);
+
+        let after = crate::bot_episode::get(store, &coder.id).unwrap().unwrap();
+        assert_eq!(
+            (after.turns, after.last_request_at),
+            (before.turns, before.last_request_at),
+            "the run counted as a turn of the chat"
+        );
+        assert_eq!(session::get(store, coder.id.clone()).unwrap().unwrap().provider_session_id, conversation);
+        assert!(!blocks(&world, &coder.id)
+            .iter()
+            .any(|block| block.text.starts_with("New session") || block.text.contains("fresh")));
+        assert!(session::get(store, run.id.clone()).unwrap().is_none(), "the run's conversation outlived it");
+        // The run's provider conversation is its own: the launches show two sessions.
+        let launched = launches(&world);
+        assert_eq!(launched.len(), 2, "{launched:?}");
+        assert_ne!(launched[0]["session"], launched[1]["session"]);
+        assert!(launched[1]["system"].as_str().unwrap().contains("<routine_run>"));
+        // The next turn of the chat carries on as if nothing ran.
+        turn(&world, &coder, "y ahora?");
+        settle(&world, &coder.id);
+        let next = launches(&world)[2].clone();
+        assert_eq!(next["resumed"], json!(true), "{next}");
+        assert_eq!(next["session"], launched[0]["session"]);
     }
 
     /// The turn is the whole prompt when an episode is cut: a new provider

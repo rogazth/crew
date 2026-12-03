@@ -121,6 +121,22 @@ fn texts() -> BTreeMap<String, String> {
                 folder: Some("/work/bots/lead"),
             }),
         );
+        // The same bot in a run of one of its routines: its own conversation, with the one tool only a run has.
+        let run_tools = every(CallerKind::Routine);
+        out.insert(
+            format!("routine_run_{label}"),
+            prompts::routine_run(&Bot {
+                name: "Lead",
+                id: "b0b",
+                description: "You keep the roadmap.",
+                cwd: PLACE.cwd,
+                harness,
+                tools: &run_tools,
+                rules: &[],
+                workspace: None,
+                folder: Some("/work/bots/lead"),
+            }),
+        );
         let child_tools = every(CallerKind::Child);
         out.insert(
             format!("session_bot_{label}"),
@@ -149,6 +165,28 @@ fn texts() -> BTreeMap<String, String> {
             }),
         );
     }
+    // What a run is handed as its turn: the job, its last reports and its notes.
+    let memory = crate::routine::Memory {
+        reports: vec![crate::routine::Report {
+            id: "p1".into(),
+            routine_id: "r1".into(),
+            routine_name: "Mail".into(),
+            at: 1_791_000_000_000,
+            text: "Two new mails: Ana asks for the invoice, Bruno confirms Friday.".into(),
+        }],
+        notes: "Read up to the mail from Bruno.".into(),
+    };
+    out.insert(
+        "routine_wake".into(),
+        crate::routine::wake_prompt(
+            "Mail",
+            &crate::schedule::Schedule::Interval { minutes: 240 },
+            crate::routine::RunTrigger::Schedule,
+            "Read the new mail and tell me what needs an answer.",
+            None,
+            &memory,
+        ),
+    );
     out.insert("dream_system".into(), prompts::dream_system("Lead"));
     out.insert("user_session".into(), prompts::user_session(Some(&workspace())).expect("a workspace with text"));
 

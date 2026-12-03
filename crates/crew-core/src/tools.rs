@@ -295,19 +295,31 @@ pub struct Audience {
     /// delegated.
     pub child: bool,
     pub user: bool,
+    /// What only a routine's run has, besides every tool a bot has: a bot is admitted to a run by `bot`
+    /// already, so this is for the tools no one else is shown.
+    pub routine: bool,
+    /// A tool a bot has and a run does not: the run ends before what it started comes back.
+    pub not_in_run: bool,
 }
 
 impl Audience {
-    pub const EVERYONE: Self = Self { bot: true, terminal: true, child: true, user: true };
+    /// Everyone but a routine's run.
+    pub const EVERYONE_BUT_RUNS: Self =
+        Self { bot: true, terminal: true, child: true, user: true, routine: false, not_in_run: true };
+    pub const EVERYONE: Self = Self { bot: true, terminal: true, child: true, user: true, routine: false, not_in_run: false };
     /// Bots and terminal sessions: it needs a session behind the call, and
     /// one that may start work of its own.
-    pub const SESSIONS: Self = Self { bot: true, terminal: true, child: false, user: false };
+    pub const SESSIONS: Self = Self { bot: true, terminal: true, child: false, user: false, routine: false, not_in_run: false };
     /// Bots alone: it needs turns.
-    pub const BOTS: Self = Self { bot: true, terminal: false, child: false, user: false };
+    pub const BOTS: Self = Self { bot: true, terminal: false, child: false, user: false, routine: false, not_in_run: false };
     /// Bots and the user, who both have a conversation to look through.
-    pub const BOTS_AND_USER: Self = Self { bot: true, terminal: false, child: false, user: true };
+    pub const BOTS_AND_USER: Self =
+        Self { bot: true, terminal: false, child: false, user: true, routine: false, not_in_run: false };
+    /// A routine's run alone: the notes it keeps for its next run.
+    pub const ROUTINE_RUN: Self =
+        Self { bot: false, terminal: false, child: false, user: false, routine: true, not_in_run: false };
     /// Whoever may start sessions the user sees: everyone but a child.
-    pub const PARENTS: Self = Self { bot: true, terminal: true, child: false, user: true };
+    pub const PARENTS: Self = Self { bot: true, terminal: true, child: false, user: true, routine: false, not_in_run: false };
 
     pub fn admits(self, kind: CallerKind) -> bool {
         match kind {
@@ -315,6 +327,8 @@ impl Audience {
             CallerKind::Terminal => self.terminal,
             CallerKind::Child => self.child,
             CallerKind::User => self.user,
+            // A run is a bot with one more tool.
+            CallerKind::Routine => (self.bot && !self.not_in_run) || self.routine,
         }
     }
 }
@@ -405,6 +419,7 @@ impl Toolbox {
     /// lists to all of its sessions at once.
     fn visible_to_any(&self) -> Vec<(Entry, CallerKind)> {
         const KINDS: [CallerKind; 4] = [CallerKind::Bot, CallerKind::Terminal, CallerKind::Child, CallerKind::User];
+        // Not in the list on purpose: what only a run has is not shown to the sessions that cannot call it.
         self.entries()
             .into_iter()
             .filter_map(|entry| {
@@ -672,6 +687,17 @@ pub(crate) fn catalog() -> Vec<Tool> {
             cli: vec![cli("routines", "set").alias(&["save"]).eg("crew routines set --bot-id 3f2a… --name standup --prompt \"Sum up yesterday\" \\\n      --schedule '{\"kind\": \"daily\", \"hour\": 9, \"minute\": 0}'\n  crew routines set --bot-id 3f2a… --name \"check back\" --prompt \"Did CI pass?\" --schedule '{\"kind\": \"once\", \"at\": \"2026-10-05T15:30\"}'")],
         },
         Tool {
+            name: "routine_notes",
+            description: "Keep notes for the next run of this routine: where you stopped, what you already covered, what to look at next. They replace the old notes whole (at most 4000 characters; an empty text clears them), and the next run reads them. Not for what the user should read: that is your message.",
+            schema: json!({
+                "type": "object",
+                "properties": { "text": { "type": "string", "description": "The whole notes, as the next run should read them." } },
+                "required": ["text"]
+            }),
+            audience: Audience::ROUTINE_RUN,
+            cli: vec![cli("routines", "notes").rest(&["text"]).eg("crew routines notes \"Read up to the mail from Bruno.\"")],
+        },
+        Tool {
             name: "delete_routine",
             description: "Delete a routine by id. Works on any bot in this workspace.",
             schema: json!({
@@ -733,6 +759,8 @@ pub fn on_demand(name: &str) -> bool {
         "memory",
         "update_workspace_description",
         "workspace_rules",
+        // Only a routine's run is listed it, and it has nothing to search for.
+        "routine_notes",
     ];
     !LOADED.contains(&name)
 }
@@ -871,7 +899,7 @@ pub fn instructions(toolbox: &Toolbox, caller: &Caller) -> String {
     // A bot's and a subagent's prompt is Crew's, and says the words and the
     // tools already: this only adds who is calling and what is live.
     match caller {
-        Caller::Bot(_) => format!("Your instructions describe these tools.{notes}"),
+        Caller::Bot(_) | Caller::Routine { .. } => format!("Your instructions describe these tools.{notes}"),
         Caller::Terminal(_) => unreachable!("answered above"),
         Caller::Child(session) => format!(
             "You are the subagent \"{}\", started by {}: your final message of each turn it starts is the result you return to it. A `<message>` comes from the session or bot it names, not the user. read_session reads any session here.{notes}",
@@ -1021,6 +1049,7 @@ fn kind_name(kind: CallerKind) -> &'static str {
         CallerKind::Terminal => "terminal",
         CallerKind::Child => "child",
         CallerKind::User => "user",
+        CallerKind::Routine => "routine run",
     }
 }
 
@@ -1068,6 +1097,15 @@ fn with_arguments(toolbox: &Toolbox, name: &str, error: &str) -> String {
 fn run(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<ToolOutput, String> {
     let kind = caller.kind();
     let entry = host.toolbox.entries().into_iter().find(|entry| entry.tool.name == name);
+    if kind == CallerKind::Routine {
+        if let Some(entry) = entry.as_ref().filter(|entry| entry.tool.audience.not_in_run) {
+            return Err(format!(
+                "{} is not available in a routine run: the run ends before a subagent's result comes back, and it \
+                 would land in the chat with no context. Do the work yourself.",
+                entry.tool.name
+            ));
+        }
+    }
     let Some(entry) = entry.filter(|entry| entry.tool.audience.admits(kind)) else {
         return Err(format!(
             "Unknown tool \"{name}\". One of: {}",
@@ -1093,6 +1131,7 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
         "update_workspace_description" => update_workspace_description(host, caller, args),
         "workspace_rules" => workspace_rules(host, caller, args),
         "list_routines" => list_routines(store, caller, args),
+        "routine_notes" => routine_notes(store, caller, args),
         "save_routine" => save_routine(store, host.transcripts, host.on_routines, caller, args),
         "delete_routine" => delete_routine(store, host.transcripts, host.on_routines, caller, args),
         _ => Err(format!("Unknown tool \"{name}\"")),
@@ -1101,10 +1140,7 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
 
 /// The bot behind a call, for a tool that acts on its own turns or persona.
 fn bot<'a>(caller: &'a Caller, tool: &str) -> Result<&'a Session, String> {
-    match caller {
-        Caller::Bot(session) => Ok(session),
-        _ => Err(format!("{tool} is for bots: it acts on the caller's own turns.")),
-    }
+    caller.bot().ok_or_else(|| format!("{tool} is for bots: it acts on the caller's own turns."))
 }
 
 /// The longest description a bot may write for itself. One that is already
@@ -1361,6 +1397,22 @@ fn create_bot(
     }))
 }
 
+/// `routine_notes`: the notes of the routine this run is for, replaced whole. Never another routine's: the
+/// run's own is the only one the caller can name.
+fn routine_notes(store: &Store, caller: &Caller, args: &Value) -> Result<Value, String> {
+    let Caller::Routine { routine_id, .. } = caller else {
+        return Err("routine_notes is for a routine's run: it keeps notes for that routine's next run.".into());
+    };
+    let notes =
+        args.get("text").and_then(Value::as_str).ok_or("text is required: the whole notes, or an empty one to clear them.")?;
+    crate::routine::set_notes(store, routine_id, notes)?;
+    Ok(Value::String(if notes.trim().is_empty() {
+        "Cleared the notes: the next run starts without any.".to_string()
+    } else {
+        format!("Saved {} characters of notes: the next run reads them.", notes.trim().chars().count())
+    }))
+}
+
 fn list_routines(store: &Store, caller: &Caller, args: &Value) -> Result<Value, String> {
     let target = resolve_bot(store, caller, args.get("bot_id"))?;
     let rows = routine::list_for_session(store, target.id.clone())?;
@@ -1464,10 +1516,7 @@ fn delete_routine(
 /// a bot is a "yourself" here; a routine wakes a bot with a turn, and a
 /// terminal session or the user has none.
 fn resolve_bot(store: &Store, caller: &Caller, bot_id: Option<&Value>) -> Result<Session, String> {
-    let me = match caller {
-        Caller::Bot(session) => Some(session),
-        _ => None,
-    };
+    let me = caller.bot();
     let Some(id) = text(bot_id) else {
         return me.cloned().ok_or_else(|| "bot_id is required: routines belong to a bot. Use list_peers for ids.".to_string());
     };
@@ -2300,6 +2349,117 @@ mod tests {
 
     fn user(workspace_id: Option<&str>) -> Caller {
         Caller::User { workspace_id: workspace_id.map(str::to_string) }
+    }
+
+    /// The notes of a routine are for its run and for nobody else: no other caller is listed the tool, and a
+    /// run is listed every tool its bot has besides.
+    #[test]
+    fn routine_notes_are_listed_to_a_run_alone_and_replace_the_notes_whole() {
+        let store = store();
+        let transcripts = TranscriptHub::new(store.clone());
+        let ws = workspace(&store);
+        let bot = bot(&store, &ws, "Home");
+        let routine = crate::routine::upsert(
+            &store,
+            None,
+            bot.id.clone(),
+            "Mail".into(),
+            true,
+            "check the mail".into(),
+            "{}".into(),
+            None,
+            None,
+        )
+        .expect("routine");
+        let run = session::create_run(&store, &bot, "r1", &routine.id).expect("run");
+        let caller = Caller::resolve(&store, &crate::bridge::Bearer::Session(run.id.clone()), None).expect("resolve");
+        assert!(matches!(&caller, Caller::Routine { bot: acts_as, .. } if acts_as.id == bot.id), "{caller:?}");
+
+        let toolbox = Toolbox::default();
+        let mut mine = listed_as(&store, &transcripts, &toolbox, &caller);
+        assert!(mine.contains(&"routine_notes".to_string()), "{mine:?}");
+        mine.retain(|name| name != "routine_notes");
+        let mut bots = listed(&store, &transcripts, &bot);
+        bots.retain(|name| name != "delegate");
+        assert_eq!(mine, bots, "a run has what its bot has, but delegate");
+        for other in [CallerKind::Bot, CallerKind::Terminal, CallerKind::Child, CallerKind::User] {
+            assert!(!visible_names(other).contains(&"routine_notes"), "{other:?} is listed the notes of a routine");
+        }
+
+        let saved =
+            call_as(&store, &transcripts, &caller, "routine_notes", json!({ "text": "  seen up to 42  " })).expect("save");
+        assert!(body(&saved).contains("Saved 13 characters"), "{saved}");
+        assert_eq!(crate::routine::notes(&store, &routine.id).unwrap(), "seen up to 42");
+        call_as(&store, &transcripts, &caller, "routine_notes", json!({ "text": "only this" })).expect("replace");
+        assert_eq!(crate::routine::notes(&store, &routine.id).unwrap(), "only this", "the notes were added to, not replaced");
+
+        // Past the cap it is refused whole, and what was kept stays.
+        let long = "x".repeat(crate::routine::NOTES_MAX + 1);
+        let refused = call_as(&store, &transcripts, &caller, "routine_notes", json!({ "text": long })).expect("answered");
+        assert!(is_error(&refused) && body(&refused).contains("4000"), "{refused}");
+        assert_eq!(crate::routine::notes(&store, &routine.id).unwrap(), "only this");
+        let exact = "y".repeat(crate::routine::NOTES_MAX);
+        call_as(&store, &transcripts, &caller, "routine_notes", json!({ "text": exact })).expect("the cap itself fits");
+
+        let cleared = call_as(&store, &transcripts, &caller, "routine_notes", json!({ "text": "" })).expect("clear");
+        assert!(body(&cleared).starts_with("Cleared"), "{cleared}");
+        assert_eq!(crate::routine::notes(&store, &routine.id).unwrap(), "");
+
+        // A run does not delegate: what a subagent returns would land in the chat, after the run is over.
+        let with_family = Toolbox::default();
+        with_family.register(Arc::new(CatalogOnly(crate::session_tools::catalog)));
+        let in_chat = listed_as(&store, &transcripts, &with_family, &Caller::from_session(bot.clone()));
+        let in_run = listed_as(&store, &transcripts, &with_family, &caller);
+        assert!(in_chat.contains(&"delegate".to_string()), "the bot lost its delegate: {in_chat:?}");
+        assert!(!in_run.contains(&"delegate".to_string()), "a run is listed delegate: {in_run:?}");
+        assert!(in_run.contains(&"start_session".to_string()), "a run lost more than delegate");
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &with_family,
+            user_turn: &|_| false,
+        };
+        let refused = handle(&host, &caller, "tools/call", json!({ "name": "delegate", "arguments": { "prompt": "x" } }))
+            .expect("answered");
+        assert!(is_error(&refused) && body(&refused).contains("not available in a routine run"), "{refused}");
+
+        // The bot itself, in its own chat, has no such tool.
+        let refused = call(&store, &transcripts, &bot, "routine_notes", json!({ "text": "x" })).expect("answered");
+        assert!(is_error(&refused) && body(&refused).contains("Unknown tool"), "{refused}");
+    }
+
+    /// What a run does on the bot's behalf is the bot's: its memory, its chat, its workspace.
+    #[test]
+    fn a_run_acts_as_its_bot() {
+        let store = store();
+        let transcripts = TranscriptHub::new(store.clone());
+        let ws = workspace(&store);
+        let bot = bot(&store, &ws, "Home");
+        let routine =
+            crate::routine::upsert(&store, None, bot.id.clone(), "Mail".into(), true, "x".into(), "{}".into(), None, None)
+                .expect("routine");
+        let run = session::create_run(&store, &bot, "r1", &routine.id).expect("run");
+        let caller = Caller::resolve(&store, &crate::bridge::Bearer::Session(run.id.clone()), None).expect("resolve");
+
+        assert_eq!(caller.session_id(), Some(bot.id.as_str()));
+        assert_eq!(caller.workspace_id().unwrap(), ws);
+        assert_eq!(caller.sender().id, bot.id);
+        call_as(
+            &store,
+            &transcripts,
+            &caller,
+            "memory",
+            json!({ "action": "add", "origin": "learned", "content": "Prefers short mails" }),
+        )
+        .expect("memory");
+        let rules = crate::rules::list(&store, crate::rules::Owner::Bot(&bot.id)).unwrap();
+        assert!(rules.iter().any(|rule| rule.body.contains("short mails")), "{rules:?}");
+        // The run is over: the hidden session is gone, and the tool says so.
+        session::delete_run(&store, &run.id).expect("delete");
+        let gone = Caller::resolve(&store, &crate::bridge::Bearer::Session(run.id), None);
+        assert!(gone.is_err());
     }
 
     /// A terminal session has no turns: nothing that leaves a note for the

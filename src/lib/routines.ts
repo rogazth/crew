@@ -9,7 +9,7 @@ export type Schedule =
   /** One time, epoch ms. It fires once and the daemon then switches it off. */
   | { kind: "once"; at: number };
 
-/** `skipped`: it came due while the bot was still working on something else. */
+/** `skipped`: it came due while its own last run was still going. */
 export type RunStatus = "running" | "ok" | "error" | "skipped";
 
 export type RoutineRun = {
@@ -18,6 +18,8 @@ export type RoutineRun = {
   finishedAt: number | null;
   status: RunStatus;
   trigger: "schedule" | "manual";
+  /** Why a run that failed did. Runs written before it was kept have none. */
+  error?: string;
 };
 
 /** The row as Rust hands it over; `runsJson` is parsed on the way in. */

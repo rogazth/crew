@@ -258,7 +258,10 @@ impl TurnHost {
     /// the Claude path keeps its menu. A bot's process keeps nothing: its
     /// persona must not see the user's skills.
     fn codex_catalog(&self, session_id: &str, cwd: &str, entries: Vec<CommandEntry>) {
-        let bot = session::get(&self.store, session_id.to_string()).ok().flatten().is_some_and(|session| session.kind == "bot");
+        let bot = session::get(&self.store, session_id.to_string())
+            .ok()
+            .flatten()
+            .is_some_and(|session| crate::session::runs_as_bot(&session));
         if bot {
             return;
         }

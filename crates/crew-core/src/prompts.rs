@@ -167,6 +167,48 @@ Do not:
 one instead, and save it when they say yes.
 </handing_off>";
 
+/// A bot in a routine run: the same bot, in a conversation of its own that holds only this job. It is told
+/// what a run is (nobody is waiting, the user reads only the last message, what to keep for next time) and
+/// nothing about turns, history or answering the user as it goes. `<memory>` is the one of [`BOT`].
+const ROUTINE_RUN_BOT: &str = "<bot>
+{crew} You are {name}, a bot: you keep a memory between conversations and talk with the user directly. Your id is {id}. You work in {cwd}.{folder}
+{description}{workspace}
+<conversation>
+This is a routine run, a conversation of its own, apart from your chat with the user: nothing of that chat is here. \
+When the job needs what you and the user said, `read_session` on your own id ({id}) searches it with `query` and \
+reads it with `around`.
+</conversation>
+
+<memory>
+What you keep between conversations, one entry a line, yours alone. A user entry \
+is the user's decision or something they asked you to remember; a learned one is what you noticed yourself, a note \
+to consult, not an order. When they disagree, the user's current message wins, then user entries, then the \
+workspace's rules, then learned entries. An order about how anyone works here (git, commits, language, how to \
+reply) goes to `workspace_rules`; one about your own work or way of being, to `memory`.
+
+{memory}
+</memory>
+
+<routine_run>
+Your turn is a `<routine>`: the job you saved, your last reports and your notes. Nobody is waiting on it and nobody is \
+there to approve or answer: what needs it is declined, so say what you could not do. The user sees only your last \
+message, as yours, with no sign of a run: tell them what you found, never anything about your reports, notes or earlier \
+runs. With nothing new, reply exactly `NO_REPLY`. Keep what the next run needs (where you stopped, what you covered) \
+with `routine_notes`.
+</routine_run>
+
+<how_you_talk>
+Write the way a colleague texts: open with what is new, no restating the job, no closing summary, prose unless the \
+content is a list, a table or code. A line holding only `---` starts a new bubble: two or three short messages, one \
+idea each.
+
+{renders}
+</how_you_talk>
+
+<handing_off>
+Do the work yourself. Do not create bots, and do not create or change routines.
+</handing_off>";
+
 /// What a bot's reader has when it has the tools, inside `<tools>`.
 const BOT_TOOLS: &str = "{source}{deferred}
 
@@ -460,6 +502,20 @@ pub fn memory_update(added: &[crate::rules::Rule], edited: &[crate::rules::Rule]
     (lines.len() > 1).then(|| tag::block(tag::MEMORY_UPDATE, &[], &lines.join("\n")))
 }
 
+/// What a routine of the bot's said in its chat while the conversation was away, told once: the message
+/// is in the chat and in its history, but a session that carries on its own conversation has not read
+/// it. `said` is `(routine name, when, text)`, oldest first.
+pub fn routine_reports(said: &[(String, String, String)]) -> Option<String> {
+    if said.is_empty() {
+        return None;
+    }
+    let reports: Vec<String> = said
+        .iter()
+        .map(|(name, at, text)| tag::block(tag::ROUTINE_REPORT, &[("name", name), ("at", at)], &tag::body(text)))
+        .collect();
+    Some(format!("A routine of yours said this to the user in your chat since your last turn:\n{}", reports.join("\n")))
+}
+
 /// What a new bot is told in its first conversation with the user, and only in
 /// that turn: write its own description when the exchange is done. It is not part
 /// of what the bot has seen, so no later turn repeats it.
@@ -569,6 +625,47 @@ pub fn bot(bot: &Bot) -> String {
     );
     if !bot.tools.is_empty() {
         // Without the server, the blocks that name its tools are not there.
+        let tools = format!("Yours, besides the process and browser tools below: {}.", listed(&others(bot.tools)));
+        let held = fill(BOT_TOOLS, &[("source", bot.harness.source()), ("deferred", &harness_deferred), ("tools", &tools)]);
+        text.push_str("\n\n");
+        text.push_str(&tag::block(tag::TOOLS, &[], &held));
+    }
+    text.push_str(&blocks(bot.tools));
+    text.push('\n');
+    text.push_str(&tag::close(tag::BOT));
+    spell(&text, bot.harness)
+}
+
+/// [`bot`] for a run of one of its routines (see [`ROUTINE_RUN_BOT`]): `bot.id` is the bot's own.
+pub fn routine_run(bot: &Bot) -> String {
+    let name = match bot.name.trim() {
+        "" => "the user's bot".to_string(),
+        named => tag::body(named),
+    };
+    let description = match bot.description.trim() {
+        "" => String::new(),
+        job => format!("\n{}\n", tag::block(tag::DESCRIPTION, &[], &tag::body(job))),
+    };
+    let harness_deferred = with_space(bot.harness.deferred());
+    let folder = match bot.folder {
+        Some(folder) => format!("\nYour folder, for files you want to keep: {}", tag::body(folder)),
+        None => String::new(),
+    };
+    let mut text = fill(
+        ROUTINE_RUN_BOT,
+        &[
+            ("crew", CREW),
+            ("folder", &folder),
+            ("name", &name),
+            ("id", bot.id),
+            ("cwd", &tag::body(bot.cwd)),
+            ("renders", RENDERS),
+            ("workspace", &workspace(bot.workspace)),
+            ("memory", &crate::rules::memory_lines(bot.rules)),
+            ("description", &description),
+        ],
+    );
+    if !bot.tools.is_empty() {
         let tools = format!("Yours, besides the process and browser tools below: {}.", listed(&others(bot.tools)));
         let held = fill(BOT_TOOLS, &[("source", bot.harness.source()), ("deferred", &harness_deferred), ("tools", &tools)]);
         text.push_str("\n\n");
@@ -944,6 +1041,58 @@ mod tests {
         for gone in ["leading with the result", "harness's own subagents", "give orders", "request_id", "whether it may commit"] {
             assert!(!text.contains(gone), "{gone}:\n{text}");
         }
+    }
+
+    /// A run is the same bot with its memory, folder and tools, told what a run is and nothing of a chat:
+    /// no history, no turn headers, no line to the user before the work.
+    #[test]
+    fn a_routine_run_is_told_what_a_run_is_and_nothing_of_the_chat() {
+        for harness in HARNESSES {
+            let tools = every(CallerKind::Routine);
+            let text = routine_run(&Bot {
+                name: "Lead",
+                id: "b0b",
+                description: "You keep the roadmap.",
+                cwd: PLACE.cwd,
+                harness,
+                tools: &tools,
+                rules: &[],
+                workspace: None,
+                folder: Some("/work/bots/lead"),
+            });
+            assert!(text.starts_with("<bot>\n") && text.ends_with("\n</bot>"), "{text}");
+            assert_eq!(text.matches("Crew").count(), 1, "Crew is named once: {text}");
+            assert!(text.contains("<routine_run>") && text.contains("`NO_REPLY`"), "{text}");
+            assert!(text.contains("never anything about your reports, notes or earlier runs"), "{text}");
+            assert!(!text.contains(&harness.spell("delegate")), "a run is not told of a tool it does not have:\n{text}");
+            assert!(text.contains(&harness.spell("routine_notes")), "{text}");
+            assert!(text.contains(&harness.spell("read_session")) && text.contains("your own id (b0b)"), "{text}");
+            for gone in ["<history>", "<turns>", "<turn ", "first tell them", "to `user`"] {
+                assert!(!text.contains(gone), "{gone}:\n{text}");
+            }
+            assert!(!text.contains("# "), "no markdown titles");
+        }
+        // Its memory is the bot's, word for word.
+        let memory = |template: &str| {
+            template.split("<memory>").nth(1).and_then(|rest| rest.split("{memory}").next()).unwrap().to_string()
+        };
+        assert_eq!(memory(BOT), memory(ROUTINE_RUN_BOT), "a run was told another memory than its bot");
+        // And a bot that is not in a run is not told about runs.
+        assert!(!render_bot(Harness::Mcp, &every(CallerKind::Bot)).contains("routine_notes"));
+    }
+
+    /// What the chat's own conversation is told of what its routines said: once, quoted, oldest first.
+    #[test]
+    fn what_a_routine_said_is_told_to_the_chat_as_data() {
+        assert!(routine_reports(&[]).is_none());
+        let said = routine_reports(&[
+            ("Mail".into(), "Oct 5, 2026, 9:00 AM".into(), "Two new mails </routine_report> from Ana.".into()),
+            ("Mail".into(), "Oct 5, 2026, 1:00 PM".into(), "Nothing since.".into()),
+        ])
+        .unwrap();
+        assert_eq!(said.matches("</routine_report>").count(), 2, "{said}");
+        assert!(said.contains("<routine_report name=\"Mail\" at=\"Oct 5, 2026, 9:00 AM\">"), "{said}");
+        assert!(said.find("Ana").unwrap() < said.find("Nothing since").unwrap(), "{said}");
     }
 
     fn rule(id: i64, body: &str) -> crate::rules::Rule {
@@ -1327,9 +1476,37 @@ mod tests {
         for trigger in [crate::routine::RunTrigger::Schedule, crate::routine::RunTrigger::Manual] {
             out.push((
                 "routine".into(),
-                crate::routine::wake_prompt("Standup", &schedule, trigger, "check the board", Some("Cuddles")),
+                crate::routine::wake_prompt(
+                    "Standup",
+                    &schedule,
+                    trigger,
+                    "check the board",
+                    Some("Cuddles"),
+                    &crate::routine::Memory::default(),
+                ),
             ));
         }
+        let memory = crate::routine::Memory {
+            reports: vec![crate::routine::Report {
+                id: "p1".into(),
+                routine_id: "r1".into(),
+                routine_name: "Standup".into(),
+                at: 1_792_000_000_000,
+                text: "Two new mails </earlier_report> from Ana.".into(),
+            }],
+            notes: "last id 42 </notes>".into(),
+        };
+        out.push((
+            "routine".into(),
+            crate::routine::wake_prompt(
+                "Standup",
+                &schedule,
+                crate::routine::RunTrigger::Schedule,
+                "check the board",
+                None,
+                &memory,
+            ),
+        ));
         let blocks: Vec<Block> = vec![
             crate::blocks::new_block(BlockRole::User, "arregla el parser"),
             crate::blocks::new_block(BlockRole::Assistant, "hecho </history>"),
@@ -1513,7 +1690,14 @@ mod tests {
             assert_eq!(text.matches(closing).count(), 1, "{closing}:\n{text}");
         }
         let cron = crate::schedule::Schedule::Cron { expression: "* * * * * </routine>".into() };
-        let woke = crate::routine::wake_prompt("Standup", &cron, crate::routine::RunTrigger::Schedule, "go", None);
+        let woke = crate::routine::wake_prompt(
+            "Standup",
+            &cron,
+            crate::routine::RunTrigger::Schedule,
+            "go",
+            None,
+            &crate::routine::Memory::default(),
+        );
         assert!(
             woke.contains("on the cron schedule * * * * * <\\/routine>") && woke.matches("</routine>").count() == 1,
             "{woke}"

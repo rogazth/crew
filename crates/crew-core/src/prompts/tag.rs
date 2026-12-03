@@ -25,6 +25,10 @@ pub const RESULT: &str = "result";
 pub const QUESTION: &str = "question";
 pub const APPROVAL: &str = "approval";
 pub const ROUTINE: &str = "routine";
+pub const ROUTINE_RUN: &str = "routine_run";
+pub const EARLIER_REPORT: &str = "earlier_report";
+pub const NOTES: &str = "notes";
+pub const ROUTINE_REPORT: &str = "routine_report";
 pub const DESCRIPTION_UPDATE: &str = "description_update";
 pub const WORKSPACE_UPDATE: &str = "workspace_update";
 pub const MEMORY_UPDATE: &str = "memory_update";
@@ -53,6 +57,10 @@ pub const TAGS: &[&str] = &[
     QUESTION,
     APPROVAL,
     ROUTINE,
+    ROUTINE_RUN,
+    EARLIER_REPORT,
+    NOTES,
+    ROUTINE_REPORT,
     DESCRIPTION_UPDATE,
     WORKSPACE_UPDATE,
     MEMORY_UPDATE,
@@ -75,6 +83,7 @@ pub const OPENERS: &[&str] = &[
     QUESTION,
     APPROVAL,
     ROUTINE,
+    ROUTINE_REPORT,
     DESCRIPTION_UPDATE,
     WORKSPACE_UPDATE,
     MEMORY_UPDATE,

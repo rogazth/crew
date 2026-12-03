@@ -267,7 +267,7 @@ impl SessionTools {
     fn may_decide(&self, caller: &Caller, row: &Session, request: &Value) -> bool {
         match caller {
             Caller::User { .. } => true,
-            Caller::Bot(me) | Caller::Terminal(me) | Caller::Child(me) => {
+            Caller::Bot(me) | Caller::Terminal(me) | Caller::Child(me) | Caller::Routine { bot: me, .. } => {
                 row.parent_id.as_deref() == Some(me.id.as_str())
                     && crate::turns::may_decide(&self.turns.effective_autonomy(me), request)
             }
@@ -373,7 +373,7 @@ impl SessionTools {
     /// Whether a subagent's report starts a turn of `caller`'s: a bot's, a
     /// session's or another subagent's.
     fn woken_by_reports(caller: &Caller) -> bool {
-        matches!(caller, Caller::Bot(_) | Caller::Terminal(_) | Caller::Child(_))
+        matches!(caller, Caller::Bot(_) | Caller::Terminal(_) | Caller::Child(_) | Caller::Routine { .. })
     }
 
     /// Who `to` is: a bot or a session in this workspace, by id. A name is
@@ -709,6 +709,11 @@ impl SessionTools {
     /// is its report to whoever started it, and a session's words are its own chat's: neither writes
     /// to the user this way.
     fn say_to_user(&self, caller: &Caller, args: &Value) -> Result<Value, String> {
+        if matches!(caller, Caller::Routine { .. }) {
+            return Err("A routine run says one thing, in its last message: the user reads it in the chat as yours, and the \
+                 chat stays quiet when it is NO_REPLY. Nothing is sent to them before then."
+                .into());
+        }
         let Caller::Bot(bot) = caller else {
             return Err("Only a bot writes to the user with send_message. Your last message goes to whoever started you; \
                  anything the user must decide goes to them through that."
@@ -1107,7 +1112,7 @@ impl SessionTools {
         // The prompt is the first letter between the two: the pair's thread
         // starts with it.
         let letter = mailbox::record_claimed(&self.store, &row.id, &caller.sender(), &prompt)?;
-        if let Caller::Bot(me) = caller {
+        if let Some(me) = caller.bot() {
             self.turns.transcripts().append_system_letter(
                 &me.id,
                 &match how {
@@ -2381,7 +2386,7 @@ pub fn catalog() -> Vec<Tool> {
                 "A session the user wants to see and talk to is start_session; work for a bot goes by send_message."
             ),
             schema: start_schema(true),
-            audience: Audience::EVERYONE,
+            audience: Audience::EVERYONE_BUT_RUNS,
             cli: vec![cli("sessions", "delegate").rest(&["prompt"]).eg("crew sessions delegate --provider codex --model gpt-5.6-luna --effort medium fix the failing login test\n  crew sessions delegate --model claude-sonnet-5-5 --effort low --wait --timeout-s 300 -- what does the billing webhook do?")],
         },
         Tool {
@@ -6893,6 +6898,32 @@ time.sleep(600)
         assert_eq!(after["text"], "#3 [assistant] La encontré.", "{after}");
         let gone = w.call(&bot, "read_session", json!({ "around": 999 }));
         assert!(gone.is_err_and(|e| e.contains("no block #999")));
+    }
+
+    /// A routine's run has no chat of its own but can read the bot's: `read_session` with no session is the
+    /// bot's own, searched or read around, as from the chat. And it says nothing to the user before its
+    /// last message: that is how a run that finds nothing leaves the chat quiet.
+    #[test]
+    fn a_routine_run_reads_its_bots_chat_and_does_not_write_to_the_user_early() {
+        let w = world();
+        let bot = w.session("bot", "Home", "full");
+        let id = conversation(&w, &bot, &["busca la silla", "La encontré.", "el id del item es 7731942", "Guardado."]);
+        let Caller::Bot(session) = &bot else { panic!("a bot") };
+        let run = Caller::Routine { bot: session.clone(), routine_id: "r1".into() };
+
+        let found = w.call(&run, "read_session", json!({ "query": "7731942" })).expect("search");
+        assert_eq!(found["hits"].as_array().unwrap().len(), 1, "{found}");
+        let tail = w.call(&run, "read_session", json!({ "session": id })).expect("tail");
+        assert!(tail["text"].as_str().unwrap().contains("[user] el id del item es 7731942"), "{tail}");
+        let around = w.call(&run, "read_session", json!({ "around": 3, "window": 1 })).expect("around");
+        assert!(around["text"].as_str().unwrap().contains("7731942"), "{around}");
+
+        let said = w.call(&run, "send_message", json!({ "to": "user", "text": "On it" })).unwrap_err();
+        assert!(said.contains("last message"), "{said}");
+        assert!(
+            w.turns.transcripts().read(&id, |blocks| blocks.iter().all(|block| block.sent != Some(true))),
+            "a run wrote to the chat before it ended"
+        );
     }
 
     /// A bot's `NO_REPLY` is stored hidden and is not read: the line is skipped and the numbering

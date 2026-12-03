@@ -416,10 +416,17 @@ impl ProcessEvents for Hub {
 
 impl TranscriptEvents for Hub {
     fn apply(&self, session_id: &str, seq: u64, event: &crew_protocol::HarnessEvent) {
+        // A routine's run is nobody's tab: no window has its conversation open.
+        if crew_core::session::is_run_id(session_id) {
+            return;
+        }
         self.emit("transcript-apply", TranscriptApply { session_id: session_id.to_string(), seq, event: event.clone() });
     }
 
     fn status(&self, session_id: &str, status: &str, provider_session_id: Option<&str>, updated_at: i64) {
+        if crew_core::session::is_run_id(session_id) {
+            return;
+        }
         // A turn ended (done, stopped or failed): the user's tabs go back to them.
         // Only sessions whose turns Crew runs get here; one whose CLI runs on its
         // own (a terminal the user drives) has no turns, and its lease running
@@ -531,13 +538,15 @@ impl ToolDispatch {
             map.remove(crew_core::mcp::CONNECTOR_WORKSPACE_PARAM);
         }
         let session = match caller {
-            Some(Caller::Bot(session) | Caller::Terminal(session) | Caller::Child(session)) => Some(session),
+            Some(
+                Caller::Bot(session) | Caller::Terminal(session) | Caller::Child(session) | Caller::Routine { bot: session, .. },
+            ) => Some(session),
             _ => None,
         };
         let server = match caller {
-            Some(Caller::Bot(session) | Caller::Terminal(session) | Caller::Child(session)) => {
-                connectors::resolve(&self.store, session, name)?
-            }
+            Some(
+                Caller::Bot(session) | Caller::Terminal(session) | Caller::Child(session) | Caller::Routine { bot: session, .. },
+            ) => connectors::resolve(&self.store, session, name)?,
             Some(Caller::User { .. }) => return Err("Connectors answer sessions, not the user's own calls.".into()),
             None if method == "tools/list" => match workspace {
                 Some(workspace) => {
