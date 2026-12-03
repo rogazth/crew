@@ -91,16 +91,18 @@ impl Store {
         if from != to {
             tracing::info!(from, to, took_ms = crate::trace::ms(began.elapsed()), "store.migrated");
         }
+        // The seeded design profile keeps its working and waiting rows as seeded,
+        // so every status can be looked at without a live turn behind it.
+        // Before the letters go back in the box: which turns were carrying one
+        // decides how they start again.
+        if !keep_status() {
+            settle_open_turns(&conn).map_err(|e| e.to_string())?;
+        }
         // Letters a turn was carrying when the daemon stopped: that turn is
         // gone, so they are handed over again (`TurnHost::deliver_waiting`).
         let handed_back = crate::mailbox::release_unfinished(&conn).map_err(|e| e.to_string())?;
         if handed_back > 0 {
             tracing::info!(letters = handed_back, "store.recovered_letters");
-        }
-        // The seeded design profile keeps its working and waiting rows as seeded,
-        // so every status can be looked at without a live turn behind it.
-        if !keep_status() {
-            settle_open_turns(&conn).map_err(|e| e.to_string())?;
         }
         Ok(Self { conn: Arc::new(Mutex::new(conn)), listener: Arc::new(Mutex::new(None)), dir })
     }
@@ -922,22 +924,29 @@ pub fn set_order(conn: &Connection, table: &str, ids: &[String]) -> rusqlite::Re
 /// The turn of a session Crew drives (a child, a bot, the user's own) is not
 /// given up: it goes back to `starting`, and the daemon resumes it once it is
 /// up (`TurnHost::resume_interrupted`), so whoever waits on it still gets a
-/// report. Any other session goes back to idle.
+/// report. A bot's or the user's whose letter was still being carried goes back
+/// to idle instead: that letter is handed over again, and is the turn. So does
+/// any other session.
 fn settle_open_turns(conn: &Connection) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
-        "SELECT id, kind FROM sessions
+        "SELECT id, kind,
+                EXISTS (SELECT 1 FROM mailbox
+                         WHERE to_session = sessions.id AND claimed_at IS NOT NULL
+                           AND delivered_at IS NULL AND disposed_at IS NULL)
+           FROM sessions
          WHERE status IN ('working', 'background', 'needs-input')
             OR (kind IN ('child', 'bot', 'terminal') AND status = 'starting')",
     )?;
     let rows = stmt
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(stmt);
-    for (id, kind) in rows {
+    for (id, kind, carrying) in rows {
         let settled = crate::blocks::settle_turn(crate::messages::all(conn, &id)?, crew_protocol::ToolStatus::Interrupted);
         let mut prior = crate::messages::fingerprints(conn, &id)?;
         crate::messages::sync(conn, &id, &settled, &mut prior)?;
-        let status = if matches!(kind.as_str(), "child" | "bot" | "terminal") { "starting" } else { "idle" };
+        let resumes = kind == "child" || (matches!(kind.as_str(), "bot" | "terminal") && !carrying);
+        let status = if resumes { "starting" } else { "idle" };
         conn.execute("UPDATE sessions SET status = ?3, updated_at = ?2 WHERE id = ?1", params![id, now_millis(), status])?;
         tracing::info!(session_id = %id, kind = %kind, "store.settled_open_turn");
     }
@@ -2033,7 +2042,7 @@ mod trace_tests {
         let dir = std::env::temp_dir().join(format!("crew-store-settle-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
-        let (working, child, resting) = {
+        let (working, child, resting, carrying) = {
             let store = Store::open(path.clone()).expect("open");
             let workspace = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace");
             let bot = |name: &str| {
@@ -2065,7 +2074,10 @@ mod trace_tests {
             .expect("child")
             .id;
             crate::session::set_status(&store, child.clone(), "working".into()).expect("status");
-            (working, child, resting)
+            let carrying = bot("Carrying");
+            crate::session::set_status(&store, carrying.clone(), "working".into()).expect("status");
+            crate::mailbox::record_claimed(&store, &carrying, &crate::mailbox::user(), "do it").expect("letter");
+            (working, child, resting, carrying)
         };
         let store = Store::open(path).expect("reopen");
         let bot = capture::expect("store.settled_open_turn", "session_id", &working);
@@ -2076,6 +2088,9 @@ mod trace_tests {
         let status = |id: &str| crate::session::get(&store, id.to_string()).unwrap().expect("session").status;
         assert_eq!((status(&working).as_str(), status(&child).as_str()), ("starting", "starting"));
         assert_eq!(status(&resting), "idle");
+        // The letter it carried is its turn, handed over again: nothing to resume beside it.
+        assert_eq!(status(&carrying), "idle");
+        assert_eq!(crate::mailbox::waiting_count(&store, &carrying), Ok(1));
     }
 
     /// A database made now was migrated from nothing; one opened again, from where it was left;
