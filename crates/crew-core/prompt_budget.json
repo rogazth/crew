@@ -1,22 +1,22 @@
 {
   "bot_grok": {
-    "maxBytes": 6244,
+    "maxBytes": 6009,
     "crewMentions": 1
   },
   "bot_mcp": {
-    "maxBytes": 6618,
+    "maxBytes": 6383,
     "crewMentions": 1
   },
   "bot_opencode": {
-    "maxBytes": 6140,
+    "maxBytes": 5905,
     "crewMentions": 1
   },
   "dream_system": {
-    "maxBytes": 1779,
+    "maxBytes": 1827,
     "crewMentions": 1
   },
   "mcp_instructions_bot": {
-    "maxBytes": 69,
+    "maxBytes": 44,
     "crewMentions": 1
   },
   "mcp_instructions_child": {
@@ -24,59 +24,59 @@
     "crewMentions": 0
   },
   "mcp_instructions_terminal": {
-    "maxBytes": 3260,
+    "maxBytes": 3262,
     "crewMentions": 1
   },
   "mcp_instructions_user": {
-    "maxBytes": 991,
+    "maxBytes": 1040,
     "crewMentions": 1
   },
   "session_bot_grok": {
-    "maxBytes": 3720,
+    "maxBytes": 3164,
     "crewMentions": 1
   },
   "session_bot_mcp": {
-    "maxBytes": 4014,
+    "maxBytes": 3453,
     "crewMentions": 1
   },
   "session_bot_opencode": {
-    "maxBytes": 3632,
+    "maxBytes": 3077,
     "crewMentions": 1
   },
   "session_terminal_mcp": {
-    "maxBytes": 3929,
+    "maxBytes": 3368,
     "crewMentions": 1
   },
   "session_user_mcp": {
-    "maxBytes": 3841,
+    "maxBytes": 3280,
     "crewMentions": 1
   },
   "terminal_grok": {
-    "maxBytes": 3198,
+    "maxBytes": 3200,
     "crewMentions": 1
   },
   "terminal_mcp": {
-    "maxBytes": 3258,
+    "maxBytes": 3260,
     "crewMentions": 1
   },
   "terminal_opencode": {
-    "maxBytes": 3186,
+    "maxBytes": 3188,
     "crewMentions": 1
   },
   "tools_list_bot": {
-    "maxBytes": 40203,
+    "maxBytes": 40201,
     "crewMentions": 0
   },
   "tools_list_child": {
-    "maxBytes": 26096,
+    "maxBytes": 26094,
     "crewMentions": 0
   },
   "tools_list_terminal": {
-    "maxBytes": 38672,
+    "maxBytes": 38670,
     "crewMentions": 0
   },
   "tools_list_user": {
-    "maxBytes": 33905,
+    "maxBytes": 33903,
     "crewMentions": 0
   },
   "user_session": {

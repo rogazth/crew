@@ -142,7 +142,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "show_tab",
-            description: "Move a page from your own browser to the user's, signed in as you were on that site: use it when the user asks to see a page you have, or when a human check needs them. Your tab closes, and you hold the new one.",
+            description: "Move a page from your own browser to the user's, signed in as you were: use it when the user asks to see a page you have, or when you need them to do something on it. Your tab closes, and you hold the new one.",
             schema: with_tab(json!({}), &[]),
             audience: Audience::EVERYONE,
             cli: vec![cli("tabs", "show").eg("crew tabs show --tab agent:5f0c…")],
