@@ -56,14 +56,14 @@ export function useDream(botId: string) {
     setMessage(null);
     try {
       const made = await api.botDreamRun(botId);
-      if (made.changes.length === 0) setMessage("Nothing to change.");
+      if (made.changes.length === 0) setMessage(pass ? "Already tidy." : "Nothing to change.");
       else setPass(made);
     } catch (failure) {
       setMessage(tidyError(failure));
     } finally {
       setBusy(null);
     }
-  }, [botId, busy]);
+  }, [botId, busy, pass]);
 
-  return { pass: pass ?? null, undone: pass && undone?.passId === pass.id ? undone.result : null, busy, message, undo, run };
+  return { pass: pass ?? null, loaded: pass !== undefined, undone: pass && undone?.passId === pass.id ? undone.result : null, busy, message, undo, run };
 }

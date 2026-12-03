@@ -1,5 +1,7 @@
-//! A bot's memory, tidied overnight. Once a night, for each bot on Claude or
-//! Codex that its user wrote to since the last run, a model of its own reads
+//! A bot's memory, tidied overnight. Once a night, between 3 and 8 AM local time
+//! and after 30 minutes without a message from its user (a machine that was off
+//! through the window runs it when it wakes), for each bot on Claude or Codex
+//! that its user wrote to since the last run, a model of its own reads
 //! what was said and the memory and answers with operations (add, edit,
 //! remove, each by id). Crew checks each one and applies the valid ones in
 //! one transaction, with a row of history the user can undo.
@@ -19,8 +21,6 @@ use serde_json::{json, Value};
 use crate::rules::{self, Change, Done, Origin, Owner, Rule};
 use crate::store::{now_millis, Store};
 
-/// Failures in a row after which the bot stops dreaming until the user turns it back on.
-pub const MAX_FAILURES: i64 = 10;
 /// The most entries a night adds.
 pub const MAX_ADDS: usize = 6;
 /// The most entries a night rewrites.
@@ -33,21 +33,20 @@ const MIN_QUOTE: usize = 12;
 pub const INPUT_CHARS: usize = 40_000;
 const USER_CHARS: usize = 4_000;
 const BOT_CHARS: usize = 600;
-/// The hour the night's pass is due from, local time.
+/// The hours the night's pass runs between, local time: from the first, up to the second.
 const BOUNDARY_HOUR: u32 = 3;
+const WINDOW_END_HOUR: u32 = 8;
+/// How long the user has to have been quiet in a bot's chat before it is tidied.
+pub const QUIET_MS: i64 = 30 * 60_000;
+/// How long after a failed run the next try waits (the tick is more often than this).
+pub const RETRY_AFTER_MS: i64 = 30 * 60_000;
+/// Where the daemon notes the last tick it heard inside a window (see [`due`]).
+const AWAKE_KEY: &str = "dreaming:awake_at";
 /// The runs kept per bot.
 const KEEP_PASSES: i64 = 30;
 
-/// v60: whether each bot dreams (off for the bots that were there, on for the
-/// ones made after: the user turns it on for those), its failures in a row,
-/// and the history of the runs.
+/// v60: the history of the runs of each bot's overnight tidy-up.
 pub(crate) fn migrate_v60(conn: &Connection) -> rusqlite::Result<()> {
-    if !crate::store::has_column(conn, "bots", "dreaming")? {
-        conn.execute_batch("ALTER TABLE bots ADD COLUMN dreaming INTEGER NOT NULL DEFAULT 0;")?;
-    }
-    if !crate::store::has_column(conn, "bots", "dream_failures")? {
-        conn.execute_batch("ALTER TABLE bots ADD COLUMN dream_failures INTEGER NOT NULL DEFAULT 0;")?;
-    }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS dream_passes (
            id          INTEGER PRIMARY KEY,
@@ -68,31 +67,82 @@ pub(crate) fn migrate_v60(conn: &Connection) -> rusqlite::Result<()> {
 // ---- Schedule -------------------------------------------------------------
 
 /// The last 3:00 on the local clock at or before `now`: a bot whose last
-/// attempt is older than this is due. A machine that slept through the hour
-/// finds it past when it wakes.
+/// attempt is older than this has not had this night's pass.
 pub fn boundary(now: i64) -> i64 {
     crate::schedule::last_clock(now, BOUNDARY_HOUR, 0)
 }
 
-/// The bots to run now: dreaming on, on Claude or Codex, not tried since the
-/// last boundary, and written to by their user since the cursor.
+/// The 8:00 that closes the window opened at `edge` (a [`boundary`]).
+fn window_end(edge: i64) -> i64 {
+    crate::schedule::clock_on(edge, WINDOW_END_HOUR, 0)
+}
+
+/// What a bot's chat says of the user: whether they wrote after block `cursor`, and when they
+/// last wrote at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Activity {
+    pub news: bool,
+    pub last_user_at: Option<i64>,
+}
+
+pub fn activity(blocks: &[Block], cursor: i64) -> Activity {
+    Activity {
+        news: blocks.iter().skip(cursor.max(0) as usize).any(rules::typed_by_user),
+        last_user_at: blocks.iter().rev().find(|block| rules::typed_by_user(block)).map(|block| block.at.unwrap_or(0)),
+    }
+}
+
+/// The bots to run now. A bot is due when it is on Claude or Codex, the user wrote to it since
+/// its cursor, it has not been tidied since the last 3:00 (nor tried and failed in the last
+/// [`RETRY_AFTER_MS`]), the user has been quiet in its chat for [`QUIET_MS`], and it is the
+/// window's time: between 3:00 and 8:00, or after it if no tick of this daemon fell inside this
+/// night's window (the machine was off or asleep), which is the catch-up on wake. A bot that was
+/// busy through the window waits for the next night.
 pub fn due(store: &Store, transcripts: &crate::transcript::TranscriptHub, now: i64) -> Vec<String> {
+    due_with(store, now, |bot_id, cursor| transcripts.read(bot_id, |blocks| activity(blocks, cursor)))
+}
+
+fn due_with(store: &Store, now: i64, activity_of: impl Fn(&str, i64) -> Activity) -> Vec<String> {
     let edge = boundary(now);
+    let in_window = now < window_end(edge);
+    if in_window {
+        let _ = store.with(|conn| crate::store::write_state(conn, AWAKE_KEY, Some(&now.to_string())));
+    } else {
+        let awake: i64 = store
+            .with(|conn| crate::store::read_state(conn, AWAKE_KEY))
+            .ok()
+            .flatten()
+            .and_then(|raw| raw.parse().ok())
+            .unwrap_or(0);
+        if awake >= edge {
+            return Vec::new();
+        }
+    }
     let candidates: Vec<(String, i64)> = store
         .with(|conn| {
             let ids = conn
                 .prepare(
                     "SELECT b.id FROM bots b JOIN sessions s ON s.id = b.id
-                      WHERE b.dreaming = 1 AND s.provider IN ('claude', 'codex')
-                        AND COALESCE((SELECT MAX(started_at) FROM dream_passes p WHERE p.bot_id = b.id), 0) < ?1
+                      WHERE s.provider IN ('claude', 'codex')
+                        AND COALESCE((SELECT MAX(started_at) FROM dream_passes p
+                                       WHERE p.bot_id = b.id AND p.status <> 'failed'), 0) < ?1
+                        AND COALESCE((SELECT MAX(started_at) FROM dream_passes p
+                                       WHERE p.bot_id = b.id AND p.status = 'failed'), 0) < ?2
                       ORDER BY b.created_at",
                 )?
-                .query_map(params![edge], |row| row.get::<_, String>(0))?
+                .query_map(params![edge, now - RETRY_AFTER_MS], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             ids.into_iter().map(|id| Ok((cursor_in(conn, &id)?, id))).map(|pair| pair.map(|(cursor, id)| (id, cursor))).collect()
         })
         .unwrap_or_default();
-    candidates.into_iter().filter(|(id, cursor)| has_news(transcripts, id, *cursor)).map(|(id, _)| id).collect()
+    candidates
+        .into_iter()
+        .filter(|(id, cursor)| {
+            let seen = activity_of(id, *cursor);
+            seen.news && seen.last_user_at.is_none_or(|at| now - at >= QUIET_MS)
+        })
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// Whether the user wrote in `bot_id`'s conversation after block `cursor`.
@@ -504,7 +554,6 @@ pub fn apply(store: &Store, bot_id: &str, ops: Vec<Op>, snapshot: &[Rule], pass:
         let status = if applied.is_empty() { "empty" } else { "ok" };
         let json_changes = Value::Array(applied.iter().map(Applied::to_json).collect()).to_string();
         let id = insert_pass(&tx, bot_id, &pass, status, None, &json_changes, dropped)?;
-        tx.execute("UPDATE bots SET dream_failures = 0 WHERE id = ?1", params![bot_id])?;
         tx.commit()?;
         Ok(Pass { id, started_at: pass.started_at, status: status.into(), changes: applied, dropped, to_block: pass.to_block })
     })
@@ -543,27 +592,19 @@ fn insert_pass(
     Ok(id)
 }
 
-/// A run that failed: it changes nothing and does not move the cursor, but it
-/// counts, and counts as the night's attempt. Returns true when it was the
-/// [`MAX_FAILURES`]th in a row: the bot stops dreaming, and the caller says so.
-pub fn failed(store: &Store, bot_id: &str, error: &str, pass: NewPass) -> Result<bool, String> {
+/// A run that failed: it changes nothing and does not move the cursor, and counts as an attempt
+/// (the next waits [`RETRY_AFTER_MS`]). There is no count of failures and no limit: it is tried
+/// again however many times it failed. Only the latest failure is kept, so a night of them does
+/// not push the runs the user can undo out of the history.
+pub fn failed(store: &Store, bot_id: &str, error: &str, pass: NewPass) -> Result<(), String> {
     let line: String = error.lines().next().unwrap_or_default().chars().take(300).collect();
     store.with(|conn| {
         let tx = conn.unchecked_transaction()?;
         // A failed run repeats the cursor it started from.
         let pass = NewPass { to_block: cursor_in(&tx, bot_id)?, ..pass };
+        tx.execute("DELETE FROM dream_passes WHERE bot_id = ?1 AND status = 'failed'", params![bot_id])?;
         insert_pass(&tx, bot_id, &pass, "failed", Some(&line), "[]", 0)?;
-        let failures: i64 = tx.query_row(
-            "UPDATE bots SET dream_failures = dream_failures + 1 WHERE id = ?1 RETURNING dream_failures",
-            params![bot_id],
-            |row| row.get(0),
-        )?;
-        let off = failures >= MAX_FAILURES;
-        if off {
-            tx.execute("UPDATE bots SET dreaming = 0 WHERE id = ?1", params![bot_id])?;
-        }
-        tx.commit()?;
-        Ok(off)
+        tx.commit()
     })
 }
 
@@ -759,57 +800,39 @@ mod tests {
         vec![SAID.to_string()]
     }
 
-    #[test]
-    fn a_new_bot_dreams_and_one_from_before_does_not() {
-        let (store, bot) = store();
-        assert_eq!(crate::session::get(&store, bot.clone()).unwrap().unwrap().dreaming, Some(true));
-        // What a database from before the setting holds: the column's default.
-        store.with(|conn| conn.execute("UPDATE bots SET dreaming = 0 WHERE id = ?1", params![bot])).unwrap();
-        assert_eq!(crate::session::get(&store, bot.clone()).unwrap().unwrap().dreaming, Some(false));
-        crate::session::set_dreaming(&store, &bot, true).unwrap();
-        assert_eq!(crate::session::get(&store, bot).unwrap().unwrap().dreaming, Some(true));
+    /// `due` as the tests see it: the blocks `append_user` wrote carry the real clock, which the
+    /// scripted `now` has nothing to do with, so the user is taken to have been quiet for long.
+    fn due(store: &Store, hub: &TranscriptHub, now: i64) -> Vec<String> {
+        super::due_with(store, now, |id, cursor| {
+            let mut seen = hub.read(id, |blocks| activity(blocks, cursor));
+            seen.last_user_at = seen.last_user_at.map(|_| 0);
+            seen
+        })
     }
 
-    /// A bot that was there before the setting stays off until the user turns it on.
+    /// Every bot on Claude or Codex is tidied: there is nothing to switch, and the bots that had
+    /// it off before it was mandatory are due like the rest.
     #[test]
-    fn a_v59_database_comes_out_with_its_bots_off() {
-        let dir = std::env::temp_dir().join(format!("crew-dreaming-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("crew.sqlite3");
-        let store = Store::open(path.clone()).unwrap();
-        let workspace = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).unwrap().id;
-        let bot = crate::session::create(
-            &store,
-            workspace,
-            "bot".into(),
-            "Home".into(),
-            "claude".into(),
-            String::new(),
-            String::new(),
-            "ask".into(),
-        )
-        .unwrap()
-        .id;
-        store
+    fn every_bot_on_claude_or_codex_is_due_and_there_is_no_switch() {
+        let (store, bot) = store();
+        let hub = TranscriptHub::new(store.clone());
+        say(&hub, &bot, "hola");
+        assert_eq!(due(&store, &hub, at(2026, 12, 1, 4, 0)), [bot]);
+        let columns: Vec<String> = store
             .with(|conn| {
-                conn.execute_batch(
-                    "DROP TABLE dream_passes;
-                     ALTER TABLE bots DROP COLUMN dreaming;
-                     ALTER TABLE bots DROP COLUMN dream_failures;
-                     DELETE FROM schema_migrations WHERE version >= 60;",
-                )
+                conn.prepare("SELECT name FROM pragma_table_info('bots')")?
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
             })
             .unwrap();
-        drop(store);
-        let store = Store::open(path).unwrap();
-        assert_eq!(crate::session::get(&store, bot).unwrap().unwrap().dreaming, Some(false));
+        assert!(!columns.iter().any(|name| name.starts_with("dream")), "{columns:?}");
     }
 
     #[test]
     fn a_bot_with_nothing_new_from_its_user_is_not_due() {
         let (store, bot) = store();
         let hub = TranscriptHub::new(store.clone());
-        let now = at(2026, 12, 1, 9, 0);
+        let now = at(2026, 12, 1, 4, 0);
         assert!(due(&store, &hub, now).is_empty(), "no blocks");
 
         // Another bot's letter, a routine's prompt and a line of Crew's are not the user writing.
@@ -825,58 +848,121 @@ mod tests {
         // Once read, the same blocks are not news.
         let read = input(&hub.read(&bot, |blocks| blocks.to_vec()), 0);
         apply(&store, &bot, vec![], &[], new_pass(now, read.to_block)).unwrap();
-        assert!(due(&store, &hub, at(2026, 12, 2, 9, 0)).is_empty());
+        assert!(due(&store, &hub, at(2026, 12, 2, 4, 0)).is_empty());
         say(&hub, &bot, "otra cosa");
-        assert_eq!(due(&store, &hub, at(2026, 12, 2, 9, 0)), [bot]);
+        assert_eq!(due(&store, &hub, at(2026, 12, 2, 4, 0)), [bot]);
     }
 
     #[test]
-    fn a_bot_that_is_off_or_on_another_provider_is_not_due() {
-        let (store, bot) = store();
-        let hub = TranscriptHub::new(store.clone());
-        say(&hub, &bot, "hola");
-        let now = at(2026, 12, 1, 9, 0);
-        crate::session::set_dreaming(&store, &bot, false).unwrap();
-        assert!(due(&store, &hub, now).is_empty());
-
+    fn a_bot_on_another_provider_is_not_due() {
         let (store, grok) = store_with("grok");
         let hub = TranscriptHub::new(store.clone());
         say(&hub, &grok, "hola");
-        assert!(due(&store, &hub, now).is_empty());
+        assert!(due(&store, &hub, at(2026, 12, 1, 4, 0)).is_empty());
     }
 
     #[test]
-    fn a_pass_runs_once_per_night_and_on_wake() {
+    fn a_pass_runs_once_per_night_between_three_and_eight() {
         assert_eq!(boundary(at(2026, 12, 1, 2, 59)), at(2026, 11, 30, 3, 0));
         assert_eq!(boundary(at(2026, 12, 1, 3, 1)), at(2026, 12, 1, 3, 0));
+        assert_eq!(window_end(at(2026, 12, 1, 3, 0)), at(2026, 12, 1, 8, 0));
 
         let (store, bot) = store();
         let hub = TranscriptHub::new(store.clone());
         say(&hub, &bot, "hola");
-        apply(&store, &bot, vec![], &[], new_pass(at(2026, 11, 30, 23, 0), 0)).unwrap();
-        say(&hub, &bot, "otra");
-        // Asleep through 3:00, awake at 9:00: the first tick runs it.
-        assert_eq!(due(&store, &hub, at(2026, 12, 1, 9, 0)), vec![bot.clone()]);
-        // It ran at 3:05; the rest of the day it does not run again.
-        apply(&store, &bot, vec![], &[], new_pass(at(2026, 12, 1, 3, 5), 2)).unwrap();
-        say(&hub, &bot, "y otra");
-        assert!(due(&store, &hub, at(2026, 12, 1, 9, 0)).is_empty());
+        // The daemon is up through the window: due at 3:01 and until 7:59, not from 8:00.
+        assert_eq!(due(&store, &hub, at(2026, 12, 1, 3, 1)), [bot.clone()]);
+        assert_eq!(due(&store, &hub, at(2026, 12, 1, 7, 59)), [bot.clone()]);
+        assert!(due(&store, &hub, at(2026, 12, 1, 8, 0)).is_empty(), "the window closed");
+        assert!(due(&store, &hub, at(2026, 12, 1, 15, 0)).is_empty(), "a bot busy all morning waits for the next night");
         assert!(due(&store, &hub, at(2026, 12, 2, 2, 59)).is_empty());
-        assert_eq!(due(&store, &hub, at(2026, 12, 2, 3, 1)), [bot]);
+        assert_eq!(due(&store, &hub, at(2026, 12, 2, 3, 1)), [bot.clone()]);
+
+        // It ran at 3:05; the rest of the day, and the window itself, it does not run again.
+        apply(&store, &bot, vec![], &[], new_pass(at(2026, 12, 2, 3, 5), 1)).unwrap();
+        say(&hub, &bot, "y otra");
+        assert!(due(&store, &hub, at(2026, 12, 2, 3, 15)).is_empty());
+        assert!(due(&store, &hub, at(2026, 12, 2, 9, 0)).is_empty());
+        assert_eq!(due(&store, &hub, at(2026, 12, 3, 3, 1)), [bot]);
     }
 
+    /// A machine that slept through the window runs it when it wakes, once.
     #[test]
-    fn a_failed_pass_waits_for_the_next_night() {
+    fn a_machine_that_slept_through_the_window_runs_it_on_wake() {
+        let (store, bot) = store();
+        let hub = TranscriptHub::new(store.clone());
+        say(&hub, &bot, "hola");
+        // Last heard at 1:00; asleep through 3:00 to 8:00; awake at 9:00.
+        assert_eq!(due(&store, &hub, at(2026, 12, 1, 4, 0)), [bot.clone()]);
+        apply(&store, &bot, vec![], &[], new_pass(at(2026, 12, 1, 4, 5), 1)).unwrap();
+        say(&hub, &bot, "otra");
+        assert!(due(&store, &hub, at(2026, 12, 2, 1, 0)).is_empty(), "yesterday's window was heard");
+        assert_eq!(due(&store, &hub, at(2026, 12, 3, 9, 0)), [bot.clone()], "the 3rd's window was slept through");
+        // It keeps being due for the rest of the day until it runs: the user was not quiet at first.
+        assert_eq!(due(&store, &hub, at(2026, 12, 3, 17, 0)), [bot.clone()]);
+        apply(&store, &bot, vec![], &[], new_pass(at(2026, 12, 3, 17, 5), 2)).unwrap();
+        say(&hub, &bot, "mas");
+        assert!(due(&store, &hub, at(2026, 12, 3, 20, 0)).is_empty());
+    }
+
+    /// The user has to have been quiet 30 minutes, whatever the hour.
+    #[test]
+    fn the_user_has_to_have_been_quiet_for_thirty_minutes() {
+        let (store, bot) = store();
+        let hub = TranscriptHub::new(store.clone());
+        say(&hub, &bot, "hola");
+        let now = at(2026, 12, 1, 4, 0);
+        let wrote = |minutes_ago: i64| {
+            super::due_with(&store, now, |_, _| Activity { news: true, last_user_at: Some(now - minutes_ago * 60_000) })
+        };
+        assert!(wrote(29).is_empty());
+        assert!(wrote(1).is_empty());
+        assert_eq!(wrote(30), [bot.clone()]);
+        assert_eq!(wrote(600), [bot]);
+
+        // What counts is what the user typed: not a letter, a routine's prompt or a line of Crew's.
+        let mut typed = new_block(BlockRole::User, "hola");
+        typed.at = Some(5_000);
+        let mut letter = new_block(BlockRole::User, "push it");
+        letter.from_bot = Some(BotRef::bot("x", "Otro"));
+        letter.at = Some(9_000);
+        let mut system = new_block(BlockRole::System, "Saved");
+        system.at = Some(9_500);
+        assert_eq!(activity(&[typed.clone(), letter, system], 0), Activity { news: true, last_user_at: Some(5_000) });
+        assert_eq!(activity(&[typed], 1), Activity { news: false, last_user_at: Some(5_000) });
+        assert_eq!(activity(&[], 0), Activity { news: false, last_user_at: None });
+    }
+
+    /// A failed run is retried, however many failed before: after a pause, the cursor stays where it
+    /// was, and nothing turns the tidy-up off.
+    #[test]
+    fn a_failed_pass_is_retried_after_a_pause_and_never_gives_up() {
         let (store, bot) = store();
         let hub = TranscriptHub::new(store.clone());
         say(&hub, &bot, "hola");
         assert_eq!(due(&store, &hub, at(2026, 12, 1, 3, 1)), vec![bot.clone()]);
         failed(&store, &bot, "claude: no answer", new_pass(at(2026, 12, 1, 3, 5), 9)).unwrap();
-        // Not retried on the next tick, nor the rest of the day; and the cursor did not move.
-        assert!(due(&store, &hub, at(2026, 12, 1, 3, 15)).is_empty());
-        assert!(due(&store, &hub, at(2026, 12, 1, 23, 0)).is_empty());
-        assert_eq!(cursor(&store, &bot).unwrap(), 0);
-        assert_eq!(due(&store, &hub, at(2026, 12, 2, 3, 1)), [bot]);
+        assert!(due(&store, &hub, at(2026, 12, 1, 3, 15)).is_empty(), "not on the next tick");
+        assert_eq!(due(&store, &hub, at(2026, 12, 1, 3, 36)), [bot.clone()], "after the pause, in the same window");
+        assert_eq!(cursor(&store, &bot).unwrap(), 0, "the cursor did not move");
+
+        // A real run in the history, then a night of failures: the run stays, undoable, and the
+        // failures do not pile up.
+        let done = apply(&store, &bot, vec![add("Dos líneas.", SAID)], &[], new_pass(at(2026, 12, 2, 3, 5), 1)).unwrap();
+        say(&hub, &bot, "otra");
+        for n in 0..40 {
+            failed(&store, &bot, "claude: no answer\nmore", new_pass(at(2026, 12, 3, 3, 5) + n, 2)).unwrap();
+        }
+        assert_eq!(last(&store, &bot).unwrap().map(|pass| pass.id), Some(done.id));
+        let failures: i64 = store
+            .with(|conn| conn.query_row("SELECT COUNT(*) FROM dream_passes WHERE status = 'failed'", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(failures, 1);
+        let error: String = store
+            .with(|conn| conn.query_row("SELECT error FROM dream_passes ORDER BY id DESC LIMIT 1", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(error, "claude: no answer", "one line");
+        assert_eq!(due(&store, &hub, at(2026, 12, 3, 4, 0)), [bot], "still tried");
     }
 
     #[test]
@@ -1119,7 +1205,7 @@ mod tests {
         let (store, bot) = store();
         put(&store, &bot, "Never push to master.", Origin::User);
         let before = memory(&store, &bot);
-        assert!(!failed(&store, &bot, "claude: the answer is not the schema", new_pass(now_millis(), 1)).unwrap());
+        failed(&store, &bot, "claude: the answer is not the schema", new_pass(now_millis(), 1)).unwrap();
         assert_eq!(memory(&store, &bot), before);
         let (status, error, count): (String, String, i64) = store
             .with(|conn| {
@@ -1282,28 +1368,6 @@ mod tests {
         assert_eq!(undo(&store, &bot, second.id).unwrap().restored, 1);
         // With the later one undone, the earlier is the last that is not.
         assert_eq!(undo(&store, &bot, first.id).unwrap().restored, 3);
-    }
-
-    #[test]
-    fn ten_failures_in_a_row_turn_it_off_and_one_good_pass_resets_the_count() {
-        let (store, bot) = store();
-        for n in 1..MAX_FAILURES {
-            assert!(!failed(&store, &bot, "claude: no answer", new_pass(now_millis(), 0)).unwrap(), "failure {n}");
-        }
-        apply(&store, &bot, vec![], &[], new_pass(now_millis(), 0)).unwrap();
-        for _ in 1..MAX_FAILURES {
-            assert!(!failed(&store, &bot, "claude: no answer", new_pass(now_millis(), 0)).unwrap());
-        }
-        assert_eq!(crate::session::get(&store, bot.clone()).unwrap().unwrap().dreaming, Some(true));
-        assert!(failed(&store, &bot, "claude: no answer\nmore", new_pass(now_millis(), 0)).unwrap());
-        assert_eq!(crate::session::get(&store, bot.clone()).unwrap().unwrap().dreaming, Some(false));
-        let error: String = store
-            .with(|conn| conn.query_row("SELECT error FROM dream_passes ORDER BY id DESC LIMIT 1", [], |row| row.get(0)))
-            .unwrap();
-        assert_eq!(error, "claude: no answer", "one line");
-        // Turning it back on forgets the count.
-        crate::session::set_dreaming(&store, &bot, true).unwrap();
-        assert!(!failed(&store, &bot, "claude: no answer", new_pass(now_millis(), 0)).unwrap());
     }
 
     #[test]

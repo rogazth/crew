@@ -65,8 +65,6 @@ export type Session = {
   paused?: boolean;
   /** Changes it asked for that wait on the user's confirmation in its chat. */
   pendingConfirms?: number;
-  /** A bot tidies its memory overnight: on or off; absent for what is not a bot. */
-  dreaming?: boolean;
 };
 
 /** A git worktree of a workspace's repo. The main checkout comes first; outside git there is only it, branchless. */

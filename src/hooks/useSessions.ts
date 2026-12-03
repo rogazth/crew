@@ -210,7 +210,7 @@ export function useSessions(workspaceId: string | null) {
   );
 
   const update = useCallback(
-    async (id: string, input: CreateInput & { notifications: boolean; dreaming?: boolean }, settle?: Promise<unknown>) => {
+    async (id: string, input: CreateInput & { notifications: boolean }, settle?: Promise<unknown>) => {
       await api.updateSession(id, input);
       await settle;
       patchSession(id, (session) => ({ ...session, ...input }));

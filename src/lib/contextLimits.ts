@@ -51,5 +51,5 @@ export function contextChoices<T extends string>(current: T, off = false): Optio
   const tokens = current === "off" ? [] : [Number(current)].filter((n) => !PRESETS.includes(n));
   const numbers = [...PRESETS, ...tokens].sort((a, b) => a - b);
   const choices = numbers.map((n) => ({ value: String(n) as T, label: `${tokensLabel(n)} tokens` }));
-  return off ? [{ value: "off" as T, label: "Off" }, ...choices] : choices;
+  return off ? [{ value: "off" as T, label: "Off (Claude decides)" }, ...choices] : choices;
 }

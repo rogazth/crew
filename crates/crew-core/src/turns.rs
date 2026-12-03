@@ -5984,6 +5984,9 @@ mod mailbox_tests {
         );
         let episode = crate::bot_episode::get(world.host.test_store(), &coder.id).expect("read").expect("an episode");
         assert_eq!((episode.turns, episode.failed, episode.provider.as_str()), (1, false, "opencode"));
+        // What the cut left is the size after the episode's first turn, and it stays while the episode carries on.
+        assert_eq!(episode.after_cut, episode.context_used);
+        let began = episode.after_cut;
 
         turn(&world, &coder, "y ahora?");
         settle(&world, &coder.id);
@@ -5994,6 +5997,7 @@ mod mailbox_tests {
         assert!(prompt.starts_with("<turn block=\"3\" date=\"") && prompt.ends_with("\"/>\n\ny ahora?"), "{second}");
         let episode = crate::bot_episode::get(world.host.test_store(), &coder.id).expect("read").expect("an episode");
         assert_eq!(episode.turns, 2);
+        assert_eq!(episode.after_cut, began);
         assert!(!blocks(&world, &coder.id).iter().any(|block| block.text.starts_with("New session")));
     }
 
@@ -6122,7 +6126,7 @@ mod mailbox_tests {
             world.host.test_store(),
             world.host.transcripts(),
             &caller,
-            crate::confirmations::Proposal::Description { body: "You keep the notes.".into() },
+            crate::confirmations::Proposal::WorkspaceDescription { body: "You keep the notes.".into() },
         )
         .expect("ask");
         let crate::confirmations::Asked::Pending(id) = asked else { panic!("it applied") };
@@ -6135,7 +6139,7 @@ mod mailbox_tests {
         turn(&world, &probe, "y ahora?");
         settle(&world, &probe.id);
         let heard = launches(&world)[2]["prompt"].as_str().unwrap().to_string();
-        assert_eq!(heard.matches("<confirmation kind=\"description\" outcome=\"applied\">").count(), 1, "{heard}");
+        assert_eq!(heard.matches("<confirmation kind=\"workspace_description\" outcome=\"applied\">").count(), 1, "{heard}");
         assert!(heard.find("</confirmation>").unwrap() < heard.find("<turn block=").unwrap(), "{heard}");
 
         turn(&world, &probe, "listo");
@@ -6164,7 +6168,7 @@ mod mailbox_tests {
         .expect("bot");
         world.host.override_binary("claude", "/nonexistent/claude");
         let caller = crate::caller::Caller::from_session(probe.clone());
-        let proposal = crate::confirmations::Proposal::Description { body: "You keep the notes.".into() };
+        let proposal = crate::confirmations::Proposal::WorkspaceDescription { body: "You keep the notes.".into() };
         let crate::confirmations::Asked::Pending(id) =
             crate::confirmations::ask(store, world.host.transcripts(), &caller, proposal).expect("ask")
         else {
@@ -7358,6 +7362,7 @@ mod mailbox_tests {
             last_request_at: crate::store::now_millis(),
             context_used: Some(1000),
             context_window: Some(200_000),
+            after_cut: None,
             base_read: None,
             cache_ttl_ms: None,
             turns: 1,

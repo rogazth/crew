@@ -287,6 +287,11 @@ fn set_clock(ms: i64, hour: u32, minute: u32) -> i64 {
     from_tm(tm)
 }
 
+/// The moment on the same local day as `ms` when the clock reads `hour:minute`.
+pub(crate) fn clock_on(ms: i64, hour: u32, minute: u32) -> i64 {
+    set_clock(ms, hour, minute)
+}
+
 fn add_days(ms: i64, days: i32) -> i64 {
     let mut tm = local_tm(ms);
     tm.tm_mday += days;

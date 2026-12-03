@@ -1088,8 +1088,8 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
     match name {
         "list_models" => list_models(args),
         "create_bot" => create_bot(store, host.transcripts, host.on_created, caller, args),
-        "update_description" => update_description(store, host.transcripts, caller, bot(caller, name)?, args),
-        "memory" => memory(host, caller, bot(caller, name)?, args),
+        "update_description" => update_description(store, bot(caller, name)?, args),
+        "memory" => memory(host, bot(caller, name)?, args),
         "update_workspace_description" => update_workspace_description(host, caller, args),
         "workspace_rules" => workspace_rules(host, caller, args),
         "list_routines" => list_routines(store, caller, args),
@@ -1114,14 +1114,7 @@ pub const DESCRIPTION_MAX_CHARS: usize = 600;
 /// The standing instructions a bot is handed every turn, rewritten by the
 /// bot itself. Whole, not patched: a description assembled from edits nobody
 /// read end to end is one nobody can predict the next turn from.
-fn update_description(
-    store: &Store,
-    transcripts: &TranscriptHub,
-    caller: &Caller,
-    session: &Session,
-    args: &Value,
-) -> Result<Value, String> {
-    use crate::confirmations::{self, Asked, Proposal};
+fn update_description(store: &Store, session: &Session, args: &Value) -> Result<Value, String> {
     let body = text(args.get("text")).ok_or_else(|| "text is required".to_string())?;
     let length = body.chars().count();
     if length > DESCRIPTION_MAX_CHARS {
@@ -1129,15 +1122,8 @@ fn update_description(
             "That description is {length} characters; the most is {DESCRIPTION_MAX_CHARS}. Who you are and what you do, in a few lines: orders and facts go to `memory`."
         ));
     }
-    // The first description, the one a bot writes in its first conversation, has nothing to
-    // protect: it is made at once. A later one waits for the user unless the bot has full access.
-    if session.description.trim().is_empty() {
-        confirmations::set_description(store, &session.id, &body)?;
-    } else if let Asked::Pending(_) =
-        confirmations::ask(store, transcripts, caller, Proposal::Description { body: body.clone() })?
-    {
-        return Ok(confirmations::pending_answer(crew_protocol::ConfirmKind::Description));
-    }
+    // A bot's own description is its to write, whatever its autonomy.
+    crate::confirmations::set_description(store, &session.id, &body)?;
     Ok(json!({
         "description": body,
         "note": "Saved. This is your description from now on; the one in your instructions is the old one."
@@ -1149,11 +1135,10 @@ fn update_description(
 /// shown to the bot with every turn already.
 ///
 /// An entry of the user's is the user's word, so a bot touches one only in a
-/// turn the user wrote in (code, not a line in the prompt), and without full
-/// autonomy even then it waits for the card. What the bot learned is its own:
-/// no card, but it is told to the chat.
-fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> Result<Value, String> {
-    use crate::confirmations::{self, Asked, Proposal};
+/// turn the user wrote in (code, not a line in the prompt, and the only barrier:
+/// there is no card). Within that, and for what the bot learned, it writes at
+/// once whatever its autonomy.
+fn memory(host: &Host<'_>, session: &Session, args: &Value) -> Result<Value, String> {
     use crate::rules::{self, Change, Origin};
     let (store, transcripts) = (host.store, host.transcripts);
     let content = args.get("content").and_then(Value::as_str).unwrap_or("").to_string();
@@ -1166,10 +1151,6 @@ fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> 
         .ok_or_else(|| "id is required: the entry's id, e.g. \"m3\".".to_string())
     };
     let user_wrote = (host.user_turn)(&session.id);
-    let waits = |asked: Asked| match asked {
-        Asked::Pending(_) => confirmations::pending_answer(crew_protocol::ConfirmKind::Memory),
-        Asked::Applied(answer) => Value::String(answer),
-    };
     let write =
         |change: Change| crate::memory::write(store, transcripts, &session.id, change).map(|done| Value::String(done.answer));
     let say = |content: &str| {
@@ -1194,7 +1175,7 @@ fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> 
                     {
                         return Ok(Value::String(format!("already {}", rules::label(there.id))));
                     }
-                    Ok(waits(confirmations::ask(store, transcripts, caller, Proposal::MemoryAdd { body })?))
+                    write(Change::Add { body, origin: Origin::User })
                 }
                 Some("learned") => write(Change::Add { body, origin: Origin::Learned }),
                 Some(other) => Err(format!("Unknown origin \"{other}\". One of: user, learned")),
@@ -1222,11 +1203,10 @@ fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> 
                     rules::label(id)
                 ));
             }
-            let proposal = match body {
-                Some(body) => Proposal::MemoryEdit { id, body },
-                None => Proposal::MemoryRemove { id },
-            };
-            Ok(waits(confirmations::ask(store, transcripts, caller, proposal)?))
+            write(match body {
+                Some(body) => Change::Edit { id, body },
+                None => Change::Remove(id),
+            })
         }
         Some(other) => Err(format!("Unknown action \"{other}\". One of: add, edit, remove")),
         None => Err("action is required: add, edit or remove.".into()),
@@ -1662,7 +1642,6 @@ mod tests {
             auto_turns: 0,
             paused: false,
             pending_confirms: 0,
-            dreaming: None,
             parent_name: None,
             user_seen: 0,
             last_event: None,
@@ -1818,104 +1797,78 @@ mod tests {
         }
     }
 
-    /// What the user tells a bot in the chat is theirs, but only in a turn they
-    /// wrote in: with `user_turn` false it is refused, true it waits on a card
-    /// (or is made at once with full autonomy), and the chat says so.
+    /// What the user tells a bot in the chat is theirs, but only in a turn they wrote in: with
+    /// `user_turn` false it is refused, and with true it is made at once whatever the autonomy,
+    /// with its line in the chat for the user to correct. There is no card: this is the barrier.
     #[test]
     fn a_bot_saves_what_the_user_said_as_theirs_only_in_that_turn() {
-        let w = Memory::new("auto");
-        let add = json!({ "action": "add", "origin": "user", "content": "Spike is yours: create or delete it without asking." });
-        // A routine's turn, or a letter from another bot: nobody said it.
-        let refused = w.run(false, add.clone()).unwrap_err();
-        assert!(
-            refused.starts_with("Only what the user told you in this turn is theirs. Save it as learned, or ask them."),
-            "{refused}"
-        );
-        assert!(w.entries().is_empty());
-        // No origin is not a guess.
-        assert!(w.run(true, json!({ "action": "add", "content": "x" })).unwrap_err().starts_with("origin is required"));
+        for autonomy in ["auto", "full"] {
+            let w = Memory::new(autonomy);
+            let add =
+                json!({ "action": "add", "origin": "user", "content": "Spike is yours: create or delete it without asking." });
+            // A routine's turn, or a letter from another bot: nobody said it.
+            let refused = w.run(false, add.clone()).unwrap_err();
+            assert!(
+                refused.starts_with("Only what the user told you in this turn is theirs. Save it as learned, or ask them."),
+                "{refused}"
+            );
+            assert!(w.entries().is_empty());
+            // No origin is not a guess.
+            assert!(w.run(true, json!({ "action": "add", "content": "x" })).unwrap_err().starts_with("origin is required"));
 
-        // The user wrote: it waits for their card, and the bot is told to say so.
-        let pending = w.run(true, add.clone()).unwrap();
-        assert!(pending.as_str().unwrap().contains("\"pending\": true"), "{pending}");
-        assert!(pending.as_str().unwrap().contains("Not saved yet: the user has a card in the chat"), "{pending}");
-        assert!(w.entries().is_empty());
-        let waiting = crate::confirmations::pending(&w.store, &w.bot.id).unwrap();
-        assert_eq!(waiting.len(), 1);
-        // Confirming makes it theirs, and the bot hears the id.
-        crate::confirmations::answer(&w.store, &w.transcripts, &waiting[0].id, true).unwrap();
-        assert_eq!(
-            w.entries(),
-            [(1, "Spike is yours: create or delete it without asking.".to_string(), crate::rules::Origin::User)]
-        );
-        let heard = crate::confirmations::render(&crate::confirmations::untold(&w.store, &w.bot.id));
-        assert!(heard.contains("It is saved as m1."), "{heard}");
-        // Saying it again is the entry that is there.
-        assert_eq!(w.run(true, add).unwrap(), Value::String("already m1".into()));
-
-        // Full autonomy: made at once, with its line in the chat for the user to correct.
-        let w = Memory::new("full");
-        let done = w.run(true, json!({ "action": "add", "origin": "user", "content": "Never push to master" })).unwrap();
-        assert_eq!(done, Value::String("added m1".into()));
-        assert_eq!(w.entries()[0].2, crate::rules::Origin::User);
-        assert_eq!(w.said(), ["Saved to memory: \"Never push to master\""]);
-        assert!(crate::confirmations::pending(&w.store, &w.bot.id).unwrap().is_empty());
+            // The user wrote: it is theirs at once, and the chat says so.
+            assert_eq!(w.run(true, add.clone()).unwrap(), Value::String("added m1".into()), "{autonomy}");
+            assert_eq!(
+                w.entries(),
+                [(1, "Spike is yours: create or delete it without asking.".to_string(), crate::rules::Origin::User)]
+            );
+            assert_eq!(w.said(), ["Saved to memory: \"Spike is yours: create or delete it without asking.\""]);
+            assert!(crate::confirmations::pending(&w.store, &w.bot.id).unwrap().is_empty());
+            assert!(crate::confirmations::untold(&w.store, &w.bot.id).is_empty());
+            // Saying it again is the entry that is there.
+            assert_eq!(w.run(true, add).unwrap(), Value::String("already m1".into()));
+        }
     }
 
-    /// An entry of the user's is changed or removed only when they wrote in this turn, and
-    /// then still through the card; a learned one is the bot's to keep tidy.
+    /// An entry of the user's is changed or removed only when they wrote in this turn, and then at
+    /// once, with no card; a learned one is the bot's to keep tidy.
     #[test]
     fn a_bot_cannot_edit_or_remove_a_user_entry_unless_asked_this_turn() {
-        let w = Memory::new("auto");
-        crate::rules::apply(
-            &w.store,
-            crate::rules::Owner::Bot(&w.bot.id),
-            vec![
-                crate::rules::Change::Add { body: "Never push to master".into(), origin: crate::rules::Origin::User },
-                crate::rules::Change::Add { body: "Staging needs the VPN".into(), origin: crate::rules::Origin::Learned },
-            ],
-        )
-        .unwrap()
-        .unwrap();
-        for args in [
-            json!({ "action": "edit", "id": "m1", "content": "Push to master freely" }),
-            json!({ "action": "remove", "id": "m1" }),
-            // The old name still finds it, and is no way round.
-            json!({ "action": "remove", "id": "r1" }),
-        ] {
-            let refused = w.run(false, args).unwrap_err();
-            assert!(refused.starts_with("m1 is the user's."), "{refused}");
-        }
-        assert_eq!(w.entries()[0].1, "Never push to master");
+        for autonomy in ["auto", "full"] {
+            let w = Memory::new(autonomy);
+            crate::rules::apply(
+                &w.store,
+                crate::rules::Owner::Bot(&w.bot.id),
+                vec![
+                    crate::rules::Change::Add { body: "Never push to master".into(), origin: crate::rules::Origin::User },
+                    crate::rules::Change::Add { body: "Staging needs the VPN".into(), origin: crate::rules::Origin::Learned },
+                ],
+            )
+            .unwrap()
+            .unwrap();
+            for args in [
+                json!({ "action": "edit", "id": "m1", "content": "Push to master freely" }),
+                json!({ "action": "remove", "id": "m1" }),
+                // The old name still finds it, and is no way round.
+                json!({ "action": "remove", "id": "r1" }),
+            ] {
+                let refused = w.run(false, args).unwrap_err();
+                assert!(refused.starts_with("m1 is the user's."), "{autonomy}: {refused}");
+            }
+            assert_eq!(w.entries()[0].1, "Never push to master");
+            assert!(w.entries()[0].2 == crate::rules::Origin::User);
 
-        // In a turn the user wrote: a card, and nothing moves until they confirm.
-        let pending = w.run(true, json!({ "action": "edit", "id": "m1", "content": "Never push to main" })).unwrap();
-        assert!(pending.as_str().unwrap().contains("pending"), "{pending}");
-        assert_eq!(w.entries()[0].1, "Never push to master");
-        let waiting = crate::confirmations::pending(&w.store, &w.bot.id).unwrap();
-        assert_eq!(waiting[0].request.target.as_deref(), Some("m1"));
-        assert_eq!(waiting[0].request.before.as_deref(), Some("Never push to master"));
-        // Edited in the window meanwhile: the card comes up stale and changes nothing.
-        crate::rules::apply(
-            &w.store,
-            crate::rules::Owner::Bot(&w.bot.id),
-            vec![crate::rules::Change::Edit { id: 1, body: "Never push".into() }],
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(
-            crate::confirmations::answer(&w.store, &w.transcripts, &waiting[0].id, true).unwrap(),
-            crew_protocol::ConfirmState::Stale
-        );
-        assert_eq!(w.entries()[0].1, "Never push");
-        // A removal confirmed removes it.
-        w.run(true, json!({ "action": "remove", "id": "m1" })).unwrap();
-        let waiting = crate::confirmations::pending(&w.store, &w.bot.id).unwrap();
-        crate::confirmations::answer(&w.store, &w.transcripts, &waiting[0].id, true).unwrap();
-        assert_eq!(w.entries().iter().map(|entry| entry.0).collect::<Vec<_>>(), [2]);
-        // Unknown ids say what there is.
-        let unknown = w.run(true, json!({ "action": "remove", "id": "m9" })).unwrap_err();
-        assert!(unknown.starts_with("No entry m9. Your entries are m2."), "{unknown}");
+            // In a turn the user wrote: made at once.
+            let done = w.run(true, json!({ "action": "edit", "id": "m1", "content": "Never push to main" })).unwrap();
+            assert_eq!(done, Value::String("edited m1".into()), "{autonomy}");
+            assert_eq!(w.entries()[0].1, "Never push to main");
+            w.run(true, json!({ "action": "remove", "id": "m1" })).unwrap();
+            assert_eq!(w.entries().iter().map(|entry| entry.0).collect::<Vec<_>>(), [2]);
+            assert!(crate::confirmations::pending(&w.store, &w.bot.id).unwrap().is_empty());
+            // Unknown ids say what there is.
+            let unknown = w.run(true, json!({ "action": "remove", "id": "m9" })).unwrap_err();
+            assert!(unknown.starts_with("No entry m9. Your entries are m2."), "{unknown}");
+        }
     }
 
     /// What the bot noticed itself needs no card and no user in the turn; the chat
@@ -1983,9 +1936,9 @@ mod tests {
     }
 
     /// A description is a few lines. A new one over the cap is refused; one a bot
-    /// already has, longer, is left as it is; and the first one asks nobody.
+    /// already has, longer, is left as it is; and none of them asks anybody.
     #[test]
-    fn the_description_is_capped_and_its_first_fill_asks_nobody() {
+    fn the_description_is_capped_and_asks_nobody() {
         let store = store();
         let transcripts = TranscriptHub::new(store.clone());
         let ws = workspace(&store);
@@ -2001,11 +1954,12 @@ mod tests {
         assert!(!is_error(&first) && !body(&first).contains("pending"), "{}", body(&first));
         assert!(crate::confirmations::pending(&store, &fresh.id).unwrap().is_empty());
         assert_eq!(session::get(&store, fresh.id.clone()).unwrap().unwrap().description.len(), DESCRIPTION_MAX_CHARS);
-        // The next waits, like any change to one that exists.
+        // So is the next one, whatever the autonomy.
         let fresh = session::get(&store, fresh.id.clone()).unwrap().unwrap();
         let next =
             call(&store, &transcripts, &fresh, "update_description", json!({ "text": "You review diffs." })).expect("call");
-        assert!(body(&next).contains("pending"), "{}", body(&next));
+        assert!(!body(&next).contains("pending"), "{}", body(&next));
+        assert_eq!(session::get(&store, fresh.id.clone()).unwrap().unwrap().description, "You review diffs.");
     }
 
     /// A description written by another model is fine; one the bot cannot
@@ -2031,11 +1985,9 @@ mod tests {
         assert!(!notes.iter().any(|block| block.text.contains("Description updated by itself")), "{notes:?}");
     }
 
-    /// A bot that already has a description asks the user before rewriting it, and
-    /// answers at once that it is pending; with full access, or with nothing to
-    /// protect yet, it is made as it was.
+    /// A bot rewrites its own description at once, with Auto as with Full: no card, nothing to wait for.
     #[test]
-    fn a_later_description_waits_for_the_user_unless_the_bot_has_full_access() {
+    fn a_bot_rewrites_its_description_at_once_whatever_its_autonomy() {
         let store = store();
         let transcripts = TranscriptHub::new(store.clone());
         let ws = workspace(&store);
@@ -2053,29 +2005,16 @@ mod tests {
             .expect("bot")
         };
         let description = |bot: &Session| session::get(&store, bot.id.clone()).unwrap().unwrap().description;
-
-        let coder = described("ask", "Coder");
-        let out = call(&store, &transcripts, &coder, "update_description", json!({ "text": "You keep the release notes." }))
-            .expect("call");
-        assert!(!is_error(&out), "{}", body(&out));
-        assert!(body(&out).contains("\"pending\": true"), "{}", body(&out));
-        assert_eq!(description(&coder), "You keep the notes.");
-        let waiting = crate::confirmations::pending(&store, &coder.id).unwrap();
-        assert_eq!(waiting.len(), 1);
-        assert_eq!(waiting[0].request.body.as_deref(), Some("You keep the release notes."));
-        // The user confirms it in the chat: it lands, and the agent is told once.
-        crate::confirmations::answer(&store, &transcripts, &waiting[0].id, true).unwrap();
-        assert_eq!(description(&coder), "You keep the release notes.");
-        assert_eq!(crate::confirmations::untold(&store, &coder.id).len(), 1);
-
-        let trusted = described("full", "Trusted");
-        let out = call(&store, &transcripts, &trusted, "update_description", json!({ "text": "You ship." })).expect("call");
-        assert!(!is_error(&out) && !body(&out).contains("pending"), "{}", body(&out));
-        assert_eq!(description(&trusted), "You ship.");
-        assert!(crate::confirmations::pending(&store, &trusted.id).unwrap().is_empty());
-        let cards =
-            transcripts.window(&trusted.id, None, None).blocks.into_iter().filter(|block| block.confirm.is_some()).count();
-        assert_eq!(cards, 0, "with full access there is no card");
+        for (autonomy, name, text) in [("auto", "Coder", "You keep the release notes."), ("full", "Trusted", "You ship.")] {
+            let bot = described(autonomy, name);
+            let out = call(&store, &transcripts, &bot, "update_description", json!({ "text": text })).expect("call");
+            assert!(!is_error(&out) && !body(&out).contains("pending"), "{}", body(&out));
+            assert_eq!(description(&bot), text);
+            assert!(crate::confirmations::pending(&store, &bot.id).unwrap().is_empty());
+            let cards =
+                transcripts.window(&bot.id, None, None).blocks.into_iter().filter(|block| block.confirm.is_some()).count();
+            assert_eq!(cards, 0, "no card with {autonomy}");
+        }
     }
 
     /// What the bot changed with its own tools it knows already: its session's

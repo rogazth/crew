@@ -798,7 +798,6 @@ fn proto_session(row: &crew_core::session::Session) -> proto::Session {
         provider_session_id: row.provider_session_id.clone(),
         description: row.description.clone(),
         notifications: row.notifications,
-        dreaming: row.dreaming,
         autonomy: row.autonomy.clone(),
         status: row.status.clone(),
         worktree: row.worktree.clone(),
@@ -874,6 +873,8 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     }));
     let transcripts = crew_core::transcript::TranscriptHub::new(config.store.clone());
     transcripts.set_events(hub.clone());
+    // Cards an earlier build left for an agent's own memory or description are made now.
+    crew_core::confirmations::settle_own(&config.store, &transcripts);
     let turns = TurnHost::new(config.agents.clone(), config.store.clone(), transcripts.clone(), config.bridge.clone());
     // What a turn left running in the background reaches every window.
     let tray = hub.clone();
@@ -2039,9 +2040,6 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let store = hosts.store.clone();
             let row = block(move || {
                 session::update(&store, p.id.clone(), p.name, p.provider, p.model, p.description, p.notifications, p.autonomy)?;
-                if let Some(on) = p.dreaming {
-                    session::set_dreaming(&store, &p.id, on)?;
-                }
                 session::get(&store, p.id)
             })
             .await?;
@@ -3967,32 +3965,16 @@ mod tests {
         handle.shutdown();
     }
 
-    /// The sheet turns a bot's overnight tidy-up off and on through `session_update`, reads its
-    /// last run, and takes it back: the entry is as it was, and the run says so.
+    /// The sheet reads a bot's last overnight tidy-up and takes it back: the entry is as it was,
+    /// and the run says so.
     #[tokio::test]
-    async fn the_bot_sheet_turns_the_tidy_up_off_and_undoes_the_last_run() {
+    async fn the_bot_sheet_undoes_the_last_tidy_up_run() {
         use crew_core::dreaming::{self, Kind, NewPass, Op};
         use crew_core::rules::{self, Change, Origin, Owner};
         let dir = test_dir("bot-dream");
         let handle = test_serve(&dir);
         let mut ws = connect_authed(&handle).await;
         let bot = seed_bot(&mut ws, dir.to_str().unwrap()).await;
-        let update = |dreaming: bool| {
-            serde_json::json!({
-                "id": bot, "name": "bot", "provider": "claude", "model": "m", "description": "",
-                "notifications": true, "autonomy": "full", "dreaming": dreaming
-            })
-        };
-        async fn dreams(ws: &mut Ws, id: u32, bot: &str) -> Option<bool> {
-            let got = rpc(ws, id, "session_get", serde_json::json!({ "id": bot })).await;
-            serde_json::from_value::<proto::Session>(got.result.expect("session")).expect("session").dreaming
-        }
-        assert_eq!(dreams(&mut ws, 59, &bot).await, Some(true), "a new bot dreams");
-        rpc(&mut ws, 60, "session_update", update(false)).await;
-        assert_eq!(dreams(&mut ws, 58, &bot).await, Some(false));
-        rpc(&mut ws, 61, "session_update", update(true)).await;
-        assert_eq!(dreams(&mut ws, 57, &bot).await, Some(true));
-
         let last = rpc(&mut ws, 62, "bot_dream_last", serde_json::json!({ "botId": bot })).await;
         assert!(last.ok && last.result.map_or(true, |result| result.is_null()), "nothing has run");
 
@@ -4126,6 +4108,7 @@ mod tests {
         let (session_id, confirm_id) = {
             let store = Store::open(dir.join("crew.sqlite3")).expect("store");
             let made = workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace");
+            workspace::set_description(&store, &made.id, "You keep the notes.").expect("description");
             let bot = session::create(
                 &store,
                 made.id,
@@ -4133,13 +4116,14 @@ mod tests {
                 "Home".into(),
                 "claude".into(),
                 "m".into(),
-                "You keep the notes.".into(),
+                "".into(),
                 "auto".into(),
             )
             .expect("bot");
             let transcripts = crew_core::transcript::TranscriptHub::new(store.clone());
+            // A card for the workspace: what an agent changes of its own is made at once and asks nobody.
             let request = crew_core::confirmations::Request {
-                kind: proto::ConfirmKind::Description,
+                kind: proto::ConfirmKind::WorkspaceDescription,
                 action: "set".into(),
                 target: None,
                 body: Some("You keep the release notes.".into()),
@@ -4174,8 +4158,9 @@ mod tests {
         let event = wait_event(&mut watcher, "transcript-apply").await;
         assert_eq!(event.payload["event"]["type"], "confirm.resolved", "{event:?}");
         assert_eq!(event.payload["event"]["state"], "applied");
-        let read = rpc(&mut ws, 2, "session_get", serde_json::json!({ "id": session_id })).await;
-        assert_eq!(read.result.expect("session")["description"], "You keep the release notes.");
+        let store = Store::open(dir.join("crew.sqlite3")).expect("store");
+        let bot = session::get(&store, session_id.clone()).expect("read").expect("bot");
+        assert_eq!(workspace::description(&store, &bot.workspace_id).unwrap(), "You keep the release notes.");
         // A second click, or a second window: nothing moves, the state comes back.
         let again = rpc(
             &mut ws,

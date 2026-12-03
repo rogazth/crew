@@ -595,7 +595,7 @@ transcript(
 );
 
 // What the overnight tidy-up left in Gardener's memory: one entry added, one edited, one removed, and a row to undo them
-// (the dialog's "Tidy memory overnight" row). The entries it holds now are m1, m2 and m5; m4 is the one it removed.
+// (the dialog's tidy-up row). The entries it holds now are m1, m2 and m5; m4 is the one it removed.
 const tidied = [
   ["user", "Never water on Sundays.", 8 * 24 * HOUR, 8 * 24 * HOUR],
   ["learned", "The staging deploy needs the VPN.", 5 * 24 * HOUR, 9 * HOUR],
@@ -903,25 +903,19 @@ transcript(scribe.id, [
   tool("Edit", "Edit README.md", { kind: "edit", path: "README.md", added: 12, removed: 2 }),
   tool("Message", "Message Planner", { kind: "message", to: "Planner", text: "README updated with the design profile." }),
   { role: "assistant", text: "Done. `npm run app:design` is documented under **Development**, with the reseed flag.", ...usage(38, 9_100, 410, 0.05) },
-  // Changes it asked for without full access: one the user answered, one still waiting (its row is in the table, so the buttons work).
+  // Changes to the workspace it asked for without full access: one the user answered, one still waiting (its row is in the table, so the buttons work).
+  // What it changes of its own (its description, its memory) is made at once and asks nobody.
   {
     role: "system",
     kind: "note",
-    text: "Description changed: \"Keeps the docs in step with the code, README first.\"",
-    confirm: { id: "seed-confirm-done", kind: "description", action: "set", body: "Keeps the docs in step with the code, README first.", before: "Keeps the docs in step with the code.", state: "applied" },
+    text: "Workspace description changed: \"The docs of the app and its design system.\"",
+    confirm: { id: "seed-confirm-done", kind: "workspaceDescription", action: "set", body: "The docs of the app and its design system.", before: "The docs of the app.", state: "applied" },
   },
   {
     role: "system",
     kind: "note",
-    text: "Waiting for the user to confirm: change its description to \"Keeps the docs and the changelog in step with the code.\"",
-    confirm: { id: "seed-confirm-wait", kind: "description", action: "set", body: "Keeps the docs and the changelog in step with the code.", before: "Keeps the docs in step with the code.", state: "pending" },
-  },
-  // A memory entry it asked to save as the user's, waiting too.
-  {
-    role: "system",
-    kind: "note",
-    text: "Waiting for the user to confirm: save to memory: \"Changelog entries are one line each, newest first.\"",
-    confirm: { id: "seed-confirm-memory", kind: "memory", action: "add", body: "Changelog entries are one line each, newest first.", state: "pending" },
+    text: "Waiting for the user to confirm: change the workspace's description to \"The docs, the changelog and the design system.\"",
+    confirm: { id: "seed-confirm-wait", kind: "workspaceDescription", action: "set", body: "The docs, the changelog and the design system.", before: "The docs of the app and its design system.", state: "pending" },
   },
   // An order for everyone who works here: the card says so, and it waits like the others.
   {
@@ -932,10 +926,7 @@ transcript(scribe.id, [
   },
 ]);
 sql.push(
-  `INSERT INTO confirmations (id, session_id, kind, action, body, before, state, created_at) VALUES ('seed-confirm-wait', ${q(scribe.id)}, 'description', 'set', ${q("Keeps the docs and the changelog in step with the code.")}, ${q("Keeps the docs in step with the code.")}, 'pending', ${now});`,
-);
-sql.push(
-  `INSERT INTO confirmations (id, session_id, kind, action, body, state, created_at) VALUES ('seed-confirm-memory', ${q(scribe.id)}, 'memory', 'add', ${q("Changelog entries are one line each, newest first.")}, 'pending', ${now});`,
+  `INSERT INTO confirmations (id, session_id, kind, action, body, before, state, created_at) VALUES ('seed-confirm-wait', ${q(scribe.id)}, 'workspace_description', 'set', ${q("The docs, the changelog and the design system.")}, ${q("The docs of the app and its design system.")}, 'pending', ${now});`,
 );
 sql.push(
   `INSERT INTO confirmations (id, session_id, kind, action, body, state, created_at) VALUES ('seed-confirm-workspace', ${q(scribe.id)}, 'workspace_rules', 'add', ${q("Never push to the remote without asking first.")}, 'pending', ${now});`,

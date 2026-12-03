@@ -91,7 +91,7 @@ export function GeneralPage() {
           <Row id="retention" label="Delete inactive sessions">
             <Select<Retention>
               label="Delete inactive sessions"
-              className="w-40"
+              className="w-48"
               value={retention}
               onChange={(next) => void chooseRetention(next)}
               options={RETENTION_CHOICES}
@@ -99,12 +99,12 @@ export function GeneralPage() {
           </Row>
           <Row
             id="compact-window"
-            label="Subagent memory"
-            description="How long a subagent's conversation gets before it is summarized to keep going. Off leaves it to Claude."
+            label="Subagent conversation limit"
+            description="Past this size, a subagent summarizes its conversation."
           >
             <Select<CompactWindow>
-              label="Subagent memory"
-              className="w-40"
+              label="Subagent conversation limit"
+              className="w-48"
               value={compact}
               onChange={(next) => void saveSetting(compactWindow, next)}
               options={contextChoices<CompactWindow>(compact, true)}
@@ -113,11 +113,11 @@ export function GeneralPage() {
           <Row
             id="context-cap"
             label="Bot conversation limit"
-            description="A bot never summarizes: past this length it starts a new conversation with the latest messages. Smaller models stop sooner, and a higher limit makes every message cost more."
+            description="Past this size, a bot starts fresh with the latest messages."
           >
             <Select<`${number}`>
               label="Bot conversation limit"
-              className="w-40"
+              className="w-48"
               value={cap}
               onChange={(next) => void saveSetting(contextCap, next)}
               options={contextChoices<`${number}`>(cap)}

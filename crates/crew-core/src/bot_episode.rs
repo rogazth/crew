@@ -12,7 +12,11 @@
 //! costs about what a new session's prefix costs, and nothing is lost.
 //!
 //! Crew never lets the provider compact a bot's conversation: past
-//! [`cap`] the episode is cut instead.
+//! [`cap`] the episode is cut instead. A cut is not repeated every turn when
+//! what a new session starts with (the prompt and the tail) is already near
+//! the cap: the next one waits until the conversation has outgrown by
+//! [`REGROWTH`] what it was right after the last cut (see [`Episode::after_cut`]),
+//! or reaches the model's own limit.
 //!
 //! How long a cache stays warm is the provider's to say. Claude says it with
 //! every request it writes (`ephemeral_5m`, `ephemeral_1h`). OpenAI documents
@@ -88,6 +92,17 @@ pub const WARM_PART: f64 = 0.7;
 /// Below this much context of its own, a conversation says nothing of its
 /// cache: the prefix every session shares is most of what it reads.
 pub const MIN_SIGNAL: u64 = 2_000;
+/// After a cut, the conversation has to outgrow by this share (1/4) what it was
+/// right after it before it is cut for being full again.
+pub const REGROWTH: (u64, u64) = (1, 4);
+
+/// v61: the size a conversation had right after the cut that began its episode.
+pub(crate) fn migrate_v61(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    if !crate::store::has_column(conn, "bot_episodes", "after_cut")? {
+        conn.execute_batch("ALTER TABLE bot_episodes ADD COLUMN after_cut INTEGER;")?;
+    }
+    Ok(())
+}
 
 /// A bot's episode as its last turn left it.
 #[derive(Clone, Debug, PartialEq)]
@@ -108,6 +123,10 @@ pub struct Episode {
     pub last_request_at: i64,
     pub context_used: Option<u64>,
     pub context_window: Option<u64>,
+    /// The context the conversation had after the first turn of the episode, which is
+    /// what the cut before it left (the prompt, the tail and that turn). `None` for an
+    /// episode from before it was kept: no margin then.
+    pub after_cut: Option<u64>,
     /// What the episode's first request read from the cache: the prefix every
     /// session of the provider shares, which says nothing of this one's.
     pub base_read: Option<u64>,
@@ -238,7 +257,7 @@ pub fn decide(episode: Option<&Episode>, next: &Next, window_ms: i64, limits: Li
     if episode.persona != next.persona {
         return Decision::Cut(Cut::Template);
     }
-    if let Some(used) = episode.context_used.filter(|used| *used >= cap(limits, episode.context_window)) {
+    if let Some(used) = episode.context_used.filter(|used| full(episode, *used, limits)) {
         return Decision::Cut(Cut::Full { used });
     }
     let idle_ms = (next.at - episode.last_request_at).max(0);
@@ -248,6 +267,24 @@ pub fn decide(episode: Option<&Episode>, next: &Next, window_ms: i64, limits: Li
         return Decision::Carry { idle_ms, window_ms };
     }
     Decision::Cut(Cut::Cold { idle_ms, window_ms, used: episode.context_used.unwrap_or(0) })
+}
+
+/// Whether an episode holding `used` is to be cut for being full: it has reached [`cap`], unless
+/// the cut it began with left it near that (the prompt and the tail alone are most of the cap)
+/// and it has not outgrown that by [`REGROWTH`] yet. The model's own limit, where its provider
+/// would compact it, cuts whatever the margin says.
+fn full(episode: &Episode, used: u64, limits: Limits) -> bool {
+    if used < cap(limits, episode.context_window) {
+        return false;
+    }
+    let ceiling = [episode.context_window, limits.auto_compact_at].into_iter().flatten().filter(|limit| *limit > 0).min();
+    if ceiling.is_some_and(|ceiling| used >= ceiling) {
+        return true;
+    }
+    match episode.after_cut {
+        Some(after) => used > after + after * REGROWTH.0 / REGROWTH.1,
+        None => true,
+    }
 }
 
 /// The context cap Settings holds: a number in [`CONTEXT_RANGE`], else the
@@ -383,7 +420,7 @@ pub fn get(store: &Store, session_id: &str) -> Result<Option<Episode>, String> {
     store.with(|conn| {
         conn.query_row(
             "SELECT session_id, provider, model, effort, cwd, persona, started_at, last_request_at, context_used,
-                    context_window, base_read, cache_ttl_ms, turns, failed
+                    context_window, base_read, cache_ttl_ms, turns, failed, after_cut
              FROM bot_episodes WHERE session_id = ?1",
             params![session_id],
             |row| {
@@ -402,6 +439,7 @@ pub fn get(store: &Store, session_id: &str) -> Result<Option<Episode>, String> {
                     cache_ttl_ms: row.get(11)?,
                     turns: row.get(12)?,
                     failed: row.get::<_, i64>(13)? != 0,
+                    after_cut: row.get::<_, Option<i64>>(14)?.map(|n| n.max(0) as u64),
                 })
             },
         )
@@ -413,11 +451,12 @@ pub fn put(store: &Store, episode: &Episode) -> Result<(), String> {
     store.with(|conn| {
         conn.execute(
             "INSERT INTO bot_episodes (session_id, provider, model, effort, cwd, persona, started_at, last_request_at,
-                                       context_used, context_window, base_read, cache_ttl_ms, turns, failed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                                       context_used, context_window, base_read, cache_ttl_ms, turns, failed, after_cut)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT (session_id) DO UPDATE SET
                provider = ?2, model = ?3, effort = ?4, cwd = ?5, persona = ?6, started_at = ?7, last_request_at = ?8,
-               context_used = ?9, context_window = ?10, base_read = ?11, cache_ttl_ms = ?12, turns = ?13, failed = ?14",
+               context_used = ?9, context_window = ?10, base_read = ?11, cache_ttl_ms = ?12, turns = ?13, failed = ?14,
+               after_cut = ?15",
             params![
                 episode.session_id,
                 episode.provider,
@@ -433,6 +472,7 @@ pub fn put(store: &Store, episode: &Episode) -> Result<(), String> {
                 episode.cache_ttl_ms,
                 episode.turns,
                 episode.failed as i64,
+                episode.after_cut.map(|n| n as i64),
             ],
         )
         .map(|_| ())
@@ -484,6 +524,7 @@ mod tests {
             last_request_at: 1_000_000,
             context_used: Some(80_000),
             context_window: Some(1_000_000),
+            after_cut: Some(30_000),
             base_read: Some(0),
             cache_ttl_ms: Some(3_600_000),
             turns: 3,
@@ -541,6 +582,48 @@ mod tests {
         assert_eq!(decide(Some(&small), &next(1_000_001), HOUR, LIMITS), Decision::Cut(Cut::Full { used: 115_200 }));
         let fits = Episode { context_used: Some(115_199), ..small };
         assert!(decide(Some(&fits), &next(1_000_001), HOUR, LIMITS).warm());
+    }
+
+    /// A cut that leaves the conversation near the cap (a long prompt and tail) is not repeated every
+    /// turn: the next waits for it to outgrow what it was after the cut by a quarter.
+    #[test]
+    fn after_a_cut_the_next_waits_for_a_quarter_more() {
+        let at = next(1_000_001);
+        // The new session began at 160k, over the 150k cap of a 200k Claude window.
+        let claude = Limits { setting: CONTEXT_CAP_DEFAULT, auto_compact_at: Some(167_000) };
+        let began = |used: u64| Episode {
+            context_used: Some(used),
+            context_window: Some(200_000),
+            after_cut: Some(160_000),
+            ..episode()
+        };
+        assert!(decide(Some(&began(160_000)), &at, HOUR, claude).warm(), "not cut at once for being over the cap");
+        assert!(decide(Some(&began(165_000)), &at, HOUR, claude).warm());
+        // Short of the model's own limit it carries on up to the quarter; past 160k * 5/4 = 200k it is cut.
+        let big = |used: u64| Episode {
+            context_window: Some(1_000_000),
+            after_cut: Some(160_000),
+            context_used: Some(used),
+            ..episode()
+        };
+        assert!(decide(Some(&big(200_000)), &at, HOUR, Limits::of(150_000)).warm(), "exactly a quarter more is not over it");
+        assert_eq!(decide(Some(&big(200_001)), &at, HOUR, Limits::of(150_000)), Decision::Cut(Cut::Full { used: 200_001 }));
+        assert!(decide(Some(&big(190_000)), &at, HOUR, Limits::of(150_000)).warm());
+        // The model's own limit cuts whatever the margin: 200k window, compacting near 167k.
+        assert_eq!(
+            decide(Some(&Episode { after_cut: Some(165_000), ..began(167_000) }), &at, HOUR, claude),
+            Decision::Cut(Cut::Full { used: 167_000 })
+        );
+        assert_eq!(
+            decide(Some(&Episode { after_cut: Some(190_000), ..began(200_000) }), &at, HOUR, LIMITS),
+            Decision::Cut(Cut::Full { used: 200_000 })
+        );
+        // An episode that began small is cut at the cap as before, and so is one from before the size was kept.
+        let small_start =
+            Episode { after_cut: Some(30_000), context_used: Some(CONTEXT_CAP_DEFAULT), context_window: None, ..episode() };
+        assert_eq!(decide(Some(&small_start), &at, HOUR, LIMITS), Decision::Cut(Cut::Full { used: CONTEXT_CAP_DEFAULT }));
+        let old = Episode { after_cut: None, ..small_start };
+        assert_eq!(decide(Some(&old), &at, HOUR, LIMITS), Decision::Cut(Cut::Full { used: CONTEXT_CAP_DEFAULT }));
     }
 
     #[test]

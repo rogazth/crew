@@ -3,7 +3,7 @@
 // read and written by useRules, as the workspace's rules are (RulesCard), but this card is the bot's alone.
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
-import { IconButton, Switch } from "./kit";
+import { IconButton } from "./kit";
 import { Kept } from "./SettingsSection";
 import { useDream } from "../hooks/useDream";
 import type { useRules } from "../hooks/useRules";
@@ -11,8 +11,8 @@ import { changeLine, tidyLine } from "../lib/dreaming";
 import { entryActions, entryBadge } from "../lib/memory";
 import { newRuleRow } from "../lib/rules";
 
-/** The overnight tidy-up's setting for a bot: absent for a bot on a provider that does not do it. */
-export type Tidy = { botId: string; on: boolean; onChange: (on: boolean) => void };
+/** The overnight tidy-up of a bot's memory: absent for a bot on a provider that does not do it. */
+export type Tidy = { botId: string };
 
 export function MemoryCard({ rules: { rows, error, commit, own }, tidy = null }: { rules: ReturnType<typeof useRules>; tidy?: Tidy | null }) {
   const [adding, setAdding] = useState(false);
@@ -20,7 +20,6 @@ export function MemoryCard({ rules: { rows, error, commit, own }, tidy = null }:
     <>
       <div className="rounded-xl bg-card px-4 [&>*+*]:border-t [&>*+*]:border-hairline">
         {rows === null && !error && <p className="py-3 text-[13px] text-text-muted">Reading…</p>}
-        {rows?.length === 0 && !adding && <p className="py-3 text-[13px] text-text-muted">Nothing yet. What you tell it to remember, and what it learns, will be here.</p>}
         {rows?.map((row) => {
           const badge = entryBadge(row);
           const actions = entryActions(row);
@@ -92,23 +91,18 @@ export function MemoryCard({ rules: { rows, error, commit, own }, tidy = null }:
 }
 
 /**
- * The card's last row: the switch for the overnight tidy-up, what its last run did with "Undo" and
- * the list of changes it opens, and "Tidy now". It never changes the user's entries, which it says.
+ * The card's last row: what the overnight tidy-up's last run did ("Tidied today: 1 learned, 1 removed") with
+ * "Undo" and the list of changes it opens, and "Tidy now". It always runs, so there is nothing to switch;
+ * before a first run it says "Tidies itself overnight" beside "Tidy now".
  */
-function TidyRow({ botId, on, onChange }: Tidy) {
-  const { pass, undone, busy, message, undo, run } = useDream(botId);
+function TidyRow({ botId }: Tidy) {
+  const { pass, loaded, undone, busy, message, undo, run } = useDream(botId);
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <div className="py-2.5">
-      <label className="flex cursor-pointer select-none items-center gap-3">
-        <span className="min-w-0 flex-1">
-          <span className="block text-[13px]">Tidy memory overnight</span>
-          <span className="block text-[12px] text-text-muted">Each night it reads the day's conversation and updates what it learned. It never changes your entries.</span>
-        </span>
-        <Switch label="Tidy memory overnight" checked={on} onChange={onChange} />
-      </label>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1.5 text-[12px] text-text-muted">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-text-muted">
+        {loaded && !pass && <span>Tidies itself overnight</span>}
         {pass && (
           <>
             <button

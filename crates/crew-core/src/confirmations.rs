@@ -1,4 +1,12 @@
-//! A change an agent asks for, kept until the user confirms it in the chat.
+//! A change to the workspace an agent asks for, kept until the user confirms it
+//! in the chat.
+//!
+//! What an agent changes of its own (its description, its memory) is not asked:
+//! it is made at once whatever its autonomy, and the only barrier is in code
+//! (`rules::typed_by_user`: an entry of the user's is touched only in a turn the
+//! user wrote in). The card is for what the workspace says, which every agent
+//! that works in it reads. Kinds `Description` and `Memory` stay in the table
+//! only for rows an earlier build left pending: [`settle_own`] answers them.
 //!
 //! Not blocking: the tool that asks answers at once that the change is
 //! pending, and the change is made when the user presses the button, against
@@ -19,13 +27,13 @@ use crew_protocol::{BlockConfirm, ConfirmKind, ConfirmState, HarnessEvent, NoteK
 use rusqlite::{params, OptionalExtension};
 
 use crate::caller::Caller;
-use crate::prompts::tag;
 use crate::memory;
+use crate::prompts::tag;
 use crate::rules;
 use crate::session;
-use crate::workspace_edit;
 use crate::store::{now_millis, Store};
 use crate::transcript::TranscriptHub;
+use crate::workspace_edit;
 
 pub const MIGRATION_V58: &str = "
 CREATE TABLE IF NOT EXISTS confirmations (
@@ -56,14 +64,6 @@ fn locked() -> std::sync::MutexGuard<'static, ()> {
 /// What an agent asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proposal {
-    /// Its whole description, replaced.
-    Description { body: String },
-    /// A new entry of the user's in its memory.
-    MemoryAdd { body: String },
-    /// Entry `id` of the user's, reworded.
-    MemoryEdit { id: i64, body: String },
-    /// Entry `id` of the user's, forgotten.
-    MemoryRemove { id: i64 },
     /// The workspace's description, replaced.
     WorkspaceDescription { body: String },
     /// A new rule of the workspace's.
@@ -100,7 +100,7 @@ pub type Outcome = Row;
 /// What `ask` did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
-    /// The agent runs unattended: it was done now. The text says what.
+    /// The agent has full autonomy: it was done now. The text says what.
     Applied(String),
     /// It waits on the user. The id is the card's.
     Pending(String),
@@ -217,13 +217,6 @@ pub fn pending_cards(store: &Store, session_id: &str) -> Result<Vec<crew_protoco
 
 impl Proposal {
     fn request(&self, before: Option<String>) -> Request {
-        let memory = |action: &str, id: Option<i64>, body: Option<&String>| Request {
-            kind: ConfirmKind::Memory,
-            action: action.into(),
-            target: id.map(rules::label),
-            body: body.cloned(),
-            before: before.clone(),
-        };
         let workspace = |action: &str, id: Option<i64>, body: Option<&String>| Request {
             kind: ConfirmKind::WorkspaceRules,
             action: action.into(),
@@ -232,16 +225,6 @@ impl Proposal {
             before: before.clone(),
         };
         match self {
-            Proposal::Description { body } => Request {
-                kind: ConfirmKind::Description,
-                action: "set".into(),
-                target: None,
-                body: Some(body.clone()),
-                before,
-            },
-            Proposal::MemoryAdd { body } => memory("add", None, Some(body)),
-            Proposal::MemoryEdit { id, body } => memory("edit", Some(*id), Some(body)),
-            Proposal::MemoryRemove { id } => memory("remove", Some(*id), None),
             Proposal::WorkspaceDescription { body } => Request {
                 kind: ConfirmKind::WorkspaceDescription,
                 action: "set".into(),
@@ -255,23 +238,16 @@ impl Proposal {
         }
     }
 
-    /// What it replaces, as it is now. A new entry replaces nothing.
+    /// What it replaces, as it is now. A new rule replaces nothing.
     fn current(&self, store: &Store, session_id: &str) -> Result<Option<String>, String> {
         let workspace = || workspace_of(store, session_id);
         match self {
-            Proposal::Description { .. } => Ok(Some(
-                session::get(store, session_id.to_string())?
-                    .ok_or_else(|| "This session no longer exists in Crew".to_string())?
-                    .description,
-            )),
-            Proposal::MemoryAdd { .. } => Ok(None),
-            Proposal::MemoryEdit { id, .. } | Proposal::MemoryRemove { id } => {
-                Ok(Some(entry(store, session_id, *id).map_err(|refused| refused.say())?.body))
-            }
             Proposal::WorkspaceDescription { .. } => Ok(Some(crate::workspace::description(store, &workspace()?)?)),
             Proposal::WorkspaceRuleAdd { .. } => Ok(None),
             Proposal::WorkspaceRuleEdit { id, .. } | Proposal::WorkspaceRuleRemove { id } => Ok(Some(
-                crate::workspace_edit::rule(store, &workspace()?, *id).map_err(|refused| crate::workspace_edit::say(&refused))?.body,
+                crate::workspace_edit::rule(store, &workspace()?, *id)
+                    .map_err(|refused| crate::workspace_edit::say(&refused))?
+                    .body,
             )),
         }
     }
@@ -279,7 +255,9 @@ impl Proposal {
 
 /// The workspace `session_id` works in.
 fn workspace_of(store: &Store, session_id: &str) -> Result<String, String> {
-    Ok(session::get(store, session_id.to_string())?.ok_or_else(|| "This session no longer exists in Crew".to_string())?.workspace_id)
+    Ok(session::get(store, session_id.to_string())?
+        .ok_or_else(|| "This session no longer exists in Crew".to_string())?
+        .workspace_id)
 }
 
 /// An entry of `session_id`'s memory, or why there is none.
@@ -291,7 +269,7 @@ fn entry(store: &Store, session_id: &str, id: i64) -> Result<rules::Rule, rules:
         .ok_or_else(|| rules::Refused::Unknown { id, ids: all.iter().map(|rule| rule.id).collect() })
 }
 
-/// An agent asks for a change.
+/// An agent asks for a change to the workspace.
 ///
 /// With full autonomy it is made at once; without, a row waits, a card goes in
 /// its chat, and the window is told (a banner, and the sidebar's mark). A
@@ -306,42 +284,38 @@ pub fn ask(store: &Store, transcripts: &TranscriptHub, caller: &Caller, proposal
     request(store, transcripts, &session.id, proposal.request(before)).map(Asked::Pending)
 }
 
-/// A change made unattended. What it answers is what the tool says to the
-/// agent; a memory change also leaves its line in the chat, so the user can
-/// say "no, not that" (the description has none: the call's own row is enough).
+/// A change made unattended. What it answers is what the tool says to the agent.
 fn apply_now(store: &Store, transcripts: &TranscriptHub, session_id: &str, proposal: &Proposal) -> Result<String, String> {
     match proposal {
-        Proposal::Description { body } => {
-            set_description(store, session_id, body)?;
-            Ok("Description changed".into())
-        }
-        Proposal::MemoryAdd { body } => memory::write(
-            store,
-            transcripts,
-            session_id,
-            rules::Change::Add { body: body.clone(), origin: rules::Origin::User },
-        )
-        .map(|done| done.answer),
-        Proposal::MemoryEdit { id, body } => {
-            memory::write(store, transcripts, session_id, rules::Change::Edit { id: *id, body: body.clone() }).map(|done| done.answer)
-        }
-        Proposal::MemoryRemove { id } => {
-            memory::write(store, transcripts, session_id, rules::Change::Remove(*id)).map(|done| done.answer)
-        }
         Proposal::WorkspaceDescription { body } => {
             workspace_edit::write_description(store, transcripts, session_id, &workspace_of(store, session_id)?, body)
                 .map(|done| done.answer)
         }
-        Proposal::WorkspaceRuleAdd { body } => workspace_rule(
-            store,
-            transcripts,
-            session_id,
-            rules::Change::Add { body: body.clone(), origin: rules::Origin::User },
-        ),
+        Proposal::WorkspaceRuleAdd { body } => {
+            workspace_rule(store, transcripts, session_id, rules::Change::Add { body: body.clone(), origin: rules::Origin::User })
+        }
         Proposal::WorkspaceRuleEdit { id, body } => {
             workspace_rule(store, transcripts, session_id, rules::Change::Edit { id: *id, body: body.clone() })
         }
         Proposal::WorkspaceRuleRemove { id } => workspace_rule(store, transcripts, session_id, rules::Change::Remove(*id)),
+    }
+}
+
+/// What an earlier build left waiting on the user for an agent's own description or memory: those
+/// are made at once now, so each is answered as applied (or stale, if what it was about changed
+/// since). Run once at startup; a no-op when none is there.
+pub fn settle_own(store: &Store, transcripts: &TranscriptHub) {
+    let ids: Vec<String> = store
+        .with(|conn| {
+            conn.prepare("SELECT id FROM confirmations WHERE state = 'pending' AND kind IN ('description', 'memory') ORDER BY created_at, rowid")?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap_or_default();
+    for id in ids {
+        if let Err(error) = answer(store, transcripts, &id, true) {
+            tracing::warn!(confirm_id = %id, error = %crate::trace::error_text(&error), "confirmations.settle_failed");
+        }
     }
 }
 
@@ -700,11 +674,9 @@ fn requested_text(request: &Request) -> String {
             format!("change the workspace's description to {}", quoted(request.body.as_deref()))
         }
         (ConfirmKind::WorkspaceRules, "add") => format!("save for the whole workspace: {}", quoted(request.body.as_deref())),
-        (ConfirmKind::WorkspaceRules, "edit") => format!(
-            "change workspace rule {} to {}",
-            request.target.as_deref().unwrap_or("?"),
-            quoted(request.body.as_deref())
-        ),
+        (ConfirmKind::WorkspaceRules, "edit") => {
+            format!("change workspace rule {} to {}", request.target.as_deref().unwrap_or("?"), quoted(request.body.as_deref()))
+        }
         (ConfirmKind::WorkspaceRules, _) => format!("remove workspace rule {}", request.target.as_deref().unwrap_or("?")),
     };
     format!("Waiting for the user to confirm: {what}")
@@ -723,7 +695,9 @@ fn resolved_text(request: &Request, state: ConfirmState) -> String {
             (ConfirmKind::WorkspaceDescription, _) => format!("Workspace description changed: {body}"),
             (ConfirmKind::WorkspaceRules, "add") => format!("Saved for the whole workspace: {body}"),
             (ConfirmKind::WorkspaceRules, "edit") => format!("Workspace rule changed: {body}"),
-            (ConfirmKind::WorkspaceRules, _) => format!("Removed from the workspace rules: {}", quoted(request.before.as_deref())),
+            (ConfirmKind::WorkspaceRules, _) => {
+                format!("Removed from the workspace rules: {}", quoted(request.before.as_deref()))
+            }
         },
         ConfirmState::Declined => {
             let what = requested_text(request);
@@ -764,6 +738,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         let workspace = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace").id;
+        crate::workspace::set_description(&store, &workspace, "You keep the notes.").expect("description");
         let bot = session::create(
             &store,
             workspace,
@@ -785,11 +760,12 @@ mod tests {
         }
 
         fn ask(&self, body: &str) -> Asked {
-            ask(&self.store, &self.transcripts, &self.caller(), Proposal::Description { body: body.into() }).expect("ask")
+            ask(&self.store, &self.transcripts, &self.caller(), Proposal::WorkspaceDescription { body: body.into() })
+                .expect("ask")
         }
 
         fn description(&self) -> String {
-            session::get(&self.store, self.bot.id.clone()).unwrap().unwrap().description
+            crate::workspace::description(&self.store, &self.bot.workspace_id).unwrap()
         }
 
         fn cards(&self) -> Vec<Block> {
@@ -822,7 +798,10 @@ mod tests {
         let cards = w.cards();
         assert_eq!(cards.len(), 1);
         let card = cards[0].confirm.as_ref().unwrap();
-        assert_eq!((card.id.as_str(), card.state, card.kind), (id.as_str(), ConfirmState::Pending, ConfirmKind::Description));
+        assert_eq!(
+            (card.id.as_str(), card.state, card.kind),
+            (id.as_str(), ConfirmState::Pending, ConfirmKind::WorkspaceDescription)
+        );
         assert_eq!(cards[0].kind, Some(NoteKind::Note));
         assert!(cards[0].text.starts_with("Waiting for the user to confirm: "), "{}", cards[0].text);
         // The sidebar's mark.
@@ -836,13 +815,11 @@ mod tests {
         assert_eq!(answer(&w.store, &w.transcripts, &id, true).unwrap(), ConfirmState::Applied);
         assert_eq!(w.description(), "You keep the release notes.");
         assert_eq!(w.cards()[0].confirm.as_ref().unwrap().state, ConfirmState::Applied);
-        assert!(w.cards()[0].text.starts_with("Description changed"), "{}", w.cards()[0].text);
+        assert!(w.cards()[0].text.starts_with("Workspace description changed"), "{}", w.cards()[0].text);
 
         // The user edits it in the window between the ask and the answer.
         let Asked::Pending(id) = w.ask("You keep the changelog.") else { panic!() };
-        let me = session::get(&w.store, w.bot.id.clone()).unwrap().unwrap();
-        session::update(&w.store, me.id, me.name, me.provider, me.model, "Mine now.".into(), me.notifications, me.autonomy)
-            .unwrap();
+        crate::workspace::set_description(&w.store, &w.bot.workspace_id, "Mine now.").unwrap();
         assert_eq!(answer(&w.store, &w.transcripts, &id, true).unwrap(), ConfirmState::Stale);
         assert_eq!(w.description(), "Mine now.", "a stale one touches nothing");
         assert!(w.cards().last().unwrap().text.starts_with("Not applied"), "{}", w.cards().last().unwrap().text);
@@ -864,7 +841,7 @@ mod tests {
     fn full_autonomy_applies_at_once_and_shows_no_card() {
         let w = world("full");
         let Asked::Applied(text) = w.ask("You keep the release notes.") else { panic!("it waited") };
-        assert_eq!(text, "Description changed");
+        assert_eq!(text, "Workspace description changed");
         assert_eq!(w.description(), "You keep the release notes.");
         assert!(pending(&w.store, &w.bot.id).unwrap().is_empty());
         assert!(w.cards().is_empty());
@@ -923,18 +900,19 @@ mod tests {
         let applied = w.pending_id();
         answer(&w.store, &w.transcripts, &applied, true).unwrap();
         let Asked::Pending(declined) =
-            ask(&w.store, &w.transcripts, &w.caller(), Proposal::Description { body: "x </confirmation> y".into() }).unwrap()
+            ask(&w.store, &w.transcripts, &w.caller(), Proposal::WorkspaceDescription { body: "x </confirmation> y".into() })
+                .unwrap()
         else {
             panic!()
         };
         answer(&w.store, &w.transcripts, &declined, false).unwrap();
         let text = render(&untold(&w.store, &w.bot.id));
         assert!(
-            text.starts_with("<confirmation kind=\"description\" outcome=\"applied\">\nThe user confirmed your new description."),
+            text.starts_with("<confirmation kind=\"workspace_description\" outcome=\"applied\">\nThe user confirmed the new workspace description."),
             "{text}"
         );
         assert!(
-            text.contains("outcome=\"declined\">\nThe user declined your new description: \"x <\\/confirmation> y\"."),
+            text.contains("outcome=\"declined\">\nThe user declined the new workspace description: \"x <\\/confirmation> y\"."),
             "{text}"
         );
         assert_eq!(text.matches("</confirmation>").count(), 2, "{text}");
@@ -1068,5 +1046,39 @@ mod tests {
             again.window(&w.bot.id, None, None).blocks.last().unwrap().confirm.as_ref().unwrap().state,
             ConfirmState::Applied
         );
+    }
+
+    /// A card an earlier build left for the bot's own description or memory is made when the
+    /// daemon starts; one for the workspace stays where it waits.
+    #[test]
+    fn settling_applies_the_cards_for_a_bots_own_description_and_memory_and_leaves_the_workspace_ones() {
+        let w = world("auto");
+        let own = |kind, action: &str, body: &str, before: Option<&str>| Request {
+            kind,
+            action: action.into(),
+            target: None,
+            body: Some(body.into()),
+            before: before.map(str::to_string),
+        };
+        let description = request(
+            &w.store,
+            &w.transcripts,
+            &w.bot.id,
+            own(ConfirmKind::Description, "set", "You keep the release notes.", Some("You keep the notes.")),
+        )
+        .unwrap();
+        let memory =
+            request(&w.store, &w.transcripts, &w.bot.id, own(ConfirmKind::Memory, "add", "Spike is yours.", None)).unwrap();
+        let workspace = w.pending_id();
+        settle_own(&w.store, &w.transcripts);
+        assert_eq!(get(&w.store, &description).unwrap().unwrap().state, ConfirmState::Applied);
+        assert_eq!(get(&w.store, &memory).unwrap().unwrap().state, ConfirmState::Applied);
+        assert_eq!(get(&w.store, &workspace).unwrap().unwrap().state, ConfirmState::Pending);
+        assert_eq!(session::get(&w.store, w.bot.id.clone()).unwrap().unwrap().description, "You keep the release notes.");
+        let entries = rules::list(&w.store, rules::Owner::Bot(&w.bot.id)).unwrap();
+        assert_eq!(entries.iter().map(|rule| rule.body.as_str()).collect::<Vec<_>>(), ["Spike is yours."]);
+        // Nothing of the bot's own is left waiting, and the cards say how they ended.
+        assert_eq!(pending(&w.store, &w.bot.id).unwrap().len(), 1);
+        assert!(w.cards().iter().filter(|card| card.confirm.as_ref().unwrap().state == ConfirmState::Applied).count() == 2);
     }
 }

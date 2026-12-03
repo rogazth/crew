@@ -24,7 +24,7 @@ describe("the context settings", () => {
       ["100k", "150k", "200k", "300k", "400k", "600k", "800k", "1M"].map((label) => `${label} tokens`),
     );
     expect(contextChoices("250000").map((option) => option.value)).toContain("250000");
-    expect(contextChoices("off", true)[0]).toEqual({ value: "off", label: "Off" });
+    expect(contextChoices("off", true)[0]).toEqual({ value: "off", label: "Off (Claude decides)" });
     expect(contextChoices<string>("200000").some((option) => option.value === "off")).toBe(false);
   });
 });

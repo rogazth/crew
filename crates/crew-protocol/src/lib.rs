@@ -536,10 +536,6 @@ pub struct SessionUpdate {
     pub description: String,
     pub notifications: bool,
     pub autonomy: String,
-    /// Whether the bot tidies its memory overnight. Absent leaves it as it is.
-    #[serde(default)]
-    #[ts(optional)]
-    pub dreaming: Option<bool>,
 }
 
 /// A bot's rules, as the bot sheet shows them: each by its id, oldest
@@ -1047,10 +1043,6 @@ pub struct Session {
     #[serde(default)]
     #[ts(type = "number")]
     pub pending_confirms: i64,
-    /// Whether the bot tidies its memory overnight; absent for what is not a bot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub dreaming: Option<bool>,
 }
 
 /// A session's last event, as a chip reads it. With the status: `working`

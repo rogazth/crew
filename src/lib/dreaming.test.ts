@@ -18,19 +18,19 @@ describe("the overnight tidy-up", () => {
 
   it("says when: today, last night, or the day", () => {
     const at = new Date(2026, 10, 30, 3, 5).getTime();
-    expect(tidyWhen(at, new Date(2026, 10, 30, 9).getTime())).toBe("Today");
-    expect(tidyWhen(at, new Date(2026, 11, 1, 9).getTime())).toBe("Last night");
+    expect(tidyWhen(at, new Date(2026, 10, 30, 9).getTime())).toBe("today");
+    expect(tidyWhen(at, new Date(2026, 11, 1, 9).getTime())).toBe("last night");
     expect(tidyWhen(at, new Date(2026, 11, 4, 9).getTime(), "en-US")).toBe("Nov 30");
   });
 
   it("heads the card with the last run, and with what the undo did", () => {
     const now = new Date(2026, 11, 1, 9).getTime();
     const ok = pass([add("m7", "a"), { op: "remove", id: "m3", body: "z" }]);
-    expect(tidyLine(ok, null, now)).toBe("Last night: 1 learned, 1 removed");
+    expect(tidyLine(ok, null, now)).toBe("Tidied last night: 1 learned, 1 removed");
     expect(tidyLine({ ...ok, status: "undone" }, null, now)).toBe("Undone");
     expect(tidyLine({ ...ok, status: "undone" }, { restored: 1, kept: 0 }, now)).toBe("Undone");
-    expect(tidyLine({ ...ok, status: "undone" }, { restored: 0, kept: 1 }, now)).toBe("Undone, except 1 entry you changed since.");
-    expect(tidyLine({ ...ok, status: "undone" }, { restored: 0, kept: 3 }, now)).toBe("Undone, except 3 entries you changed since.");
+    expect(tidyLine({ ...ok, status: "undone" }, { restored: 0, kept: 1 }, now)).toBe("Undone, except 1 entry you changed since");
+    expect(tidyLine({ ...ok, status: "undone" }, { restored: 0, kept: 3 }, now)).toBe("Undone, except 3 entries you changed since");
   });
 
   it("lists an edit with what it replaced", () => {
