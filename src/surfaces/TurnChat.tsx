@@ -338,6 +338,24 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
     [actions, agents, cwd, draft, files, hold, holding, menu, projectFiles, ready, session, uploading, waiting.length, whileWorking, working, worktrees],
   );
 
+  // A choice a bot offered, picked: its words go as a message of the user's, steered or queued like one they typed.
+  // The composer keeps its draft and its files.
+  const pickChoice = useCallback(
+    async (label: string) => {
+      if (!ready || (working && !whileWorking)) return false;
+      setSent((count) => count + 1);
+      const asked = { mentions: [], skills: [] };
+      const mode = working || waiting.length > 0 ? (working ? whileWorking : "queue") : undefined;
+      // Behind a message still waiting for its uploads, which it does not take with it.
+      if (holding) {
+        hold(label, [], { text: label, mode, asked }, { alone: true });
+        return true;
+      }
+      return mode ? pass(session, cwd, label, [], mode, asked) : send(session, cwd, label, [], asked);
+    },
+    [cwd, hold, holding, ready, session, waiting.length, whileWorking, working],
+  );
+
   const conversations = useMemo(() => conversationsOf(letters.pairs, letters.owner), [letters.pairs, letters.owner]);
   // Agents are the clip's and the right panel's; the sheet keeps what they left running.
   const work = useMemo<PanelScope>(
@@ -598,6 +616,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
               onDismissUpload={dismissUpload}
               onApprove={approve}
               onAnswer={reply}
+              onPick={pickChoice}
               onOptions={changeOptions}
               switchProvider={fresh || botSwitch}
               {...(embedded ? { inThread: true, agents: { ...agentsLine, any: false } } : { agents: agentsLine })}

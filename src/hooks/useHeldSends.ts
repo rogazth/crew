@@ -86,12 +86,13 @@ export function useHeldSends<T>({ addPaths, restore, deliver, ready }: Options<T
 
   const { uploads: all, start, dismiss, active } = useUploads({ onDone, onFail });
 
-  /** Sends `draft` once its uploads have landed: every upload still running in the composer becomes its own. */
+  /** Sends `draft` once its uploads have landed: every upload still running in the composer becomes its own,
+   *  unless it goes `alone`, which only takes its place in the line. */
   const hold = useCallback(
-    (draft: string, files: AttachedFile[], payload: T) => {
+    (draft: string, files: AttachedFile[], payload: T, options: { alone?: boolean } = {}) => {
       const id = crypto.randomUUID();
       // The ones still running at this moment: one that landed a moment ago is already in `files`.
-      const taken = active().filter((upload) => !owners.current.has(upload));
+      const taken = options.alone ? [] : active().filter((upload) => !owners.current.has(upload));
       for (const upload of taken) owners.current.set(upload, id);
       setHeld((prev) => [...prev, { id, draft, files, uploads: taken, at: Date.now(), payload }]);
     },

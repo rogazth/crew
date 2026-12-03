@@ -614,7 +614,7 @@ html[data-sidebar-resize="active"] * {
 .crew-options {
   gap: 4px;
 }
-.crew-options > label {
+.crew-options > :is(label, button) {
   padding: 7px 10px;
   font-size: 13.5px;
   line-height: 19px;
@@ -1957,7 +1957,7 @@ button:not(:disabled):active {
 .crew-options {
   gap: 6px;
 }
-.crew-options label {
+.crew-options :is(label, button) {
   --tw-ring-shadow: 0 0 #0000;
   box-shadow: none;
   border-radius: calc(var(--card-r) - var(--card-p));
@@ -1965,11 +1965,20 @@ button:not(:disabled):active {
   background: var(--color-card);
   transition: background-color 120ms var(--ease-out), transform 160ms var(--ease-spring);
 }
-.crew-options label:hover {
+.crew-options :is(label, button):hover {
   background: var(--color-hover);
 }
-.crew-options label:active {
+.crew-options :is(label, button):active {
   transform: scale(0.99);
+}
+.crew-options button:disabled {
+  cursor: default;
+  opacity: 0.45;
+  pointer-events: none;
+}
+.crew-options button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
 }
 /* What a card holds never outgrows it: a long command or diff scrolls inside its box. */
 :is(.crew-card, .crew-settled) .crew-code-body {
@@ -2001,11 +2010,11 @@ button:not(:disabled):active {
   mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent);
 }
 /* A card's choices: fills on its fill, the picked one outlined in ink, its letter a round mark. */
-.crew-card .crew-options label {
+.crew-card .crew-options :is(label, button) {
   border-radius: 10px;
   background: var(--color-canvas);
 }
-.crew-card .crew-options label:hover {
+.crew-card .crew-options :is(label, button):hover {
   background: color-mix(in srgb, var(--color-canvas) 70%, var(--color-hover));
 }
 .crew-card .crew-options label:has([data-checked]) {

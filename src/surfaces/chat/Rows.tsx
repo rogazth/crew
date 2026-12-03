@@ -1,6 +1,6 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ChevronRightIcon } from "lucide-react";
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, use, useMemo, useState, type ReactNode } from "react";
 import type { Answers, ApprovalDecision, Block } from "../../lib/blocks";
 import { duration, dayName } from "../../lib/time";
 import { gapBefore, isStepRow, reportAfter, rowBlocks, sameRow, STEP_GAP, type Row } from "../../lib/transcriptRows";
@@ -19,7 +19,8 @@ import { StartBlock, LaterLine, Letter, LetterGroup, RefusedLetter } from "./Orc
 import { letterRuns, type Slot } from "../../lib/letterGroups";
 import { eventsOf, hiddenEv, isLetterEv, settledBy, type Ev } from "../../lib/orchestrationEvents";
 import { couldBecomeNoReply, isNoReply } from "../../lib/noReply";
-import { useChatSession, useLetterScope, useOrchCtx } from "./context";
+import { ChoiceContext, useChatSession, useLetterScope, useOrchCtx } from "./context";
+import { ChoiceList } from "./QuestionCard";
 
 type Props = {
   rows: Row[];
@@ -199,6 +200,13 @@ function isQuietReply(row: Row): boolean {
 
 const rowKey = (row: Row): string => ("block" in row ? row.block.id : row.id);
 
+/** A bot's offer, under its message while it is open. */
+function Choices({ block }: { block: Block }) {
+  const scope = use(ChoiceContext);
+  if (!scope || !block.choices || !scope.open.has(block.id)) return null;
+  return <ChoiceList options={block.choices} onPick={scope.pick} hot={scope.hot === block.id} />;
+}
+
 const RowView = memo(function RowView({ row, className, live, focusId, onApprove, onAnswer, since, inFold, done, absorbed, signedIn, bot }: RowProps) {
   switch (row.kind) {
     case "activity":
@@ -322,7 +330,10 @@ const RowView = memo(function RowView({ row, className, live, focusId, onApprove
           ) : block.role === "system" ? (
             <SystemLine block={block} signedIn={signedIn} />
           ) : (
-            <AssistantMessage block={block} bot={bot} />
+            <>
+              <AssistantMessage block={block} bot={bot} />
+              {bot && block.choices ? <Choices block={block} /> : null}
+            </>
           )}
         </div>
       );

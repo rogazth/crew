@@ -40,6 +40,8 @@ export type ChatSurfaceProps = {
   onDismissUpload: (id: number) => void;
   onApprove: (requestId: number, decision: ApprovalDecision) => void;
   onAnswer: (requestId: number, answers: Answers | null) => void;
+  /** Sends one of the choices a bot offered, as the user's message. Resolves false when it did not go. */
+  onPick?: (label: string) => Promise<boolean>;
   /** What Enter does with a message while a turn runs; absent, it waits for the turn to end. */
   whileWorking?: "steer" | "queue";
   /** The user's messages still in the box: what their bubbles at the transcript's foot offer. */

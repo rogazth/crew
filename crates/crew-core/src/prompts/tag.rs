@@ -34,6 +34,9 @@ pub const WORKSPACE_UPDATE: &str = "workspace_update";
 pub const MEMORY_UPDATE: &str = "memory_update";
 pub const CONFIRMATION: &str = "confirmation";
 pub const FIRST_TURN: &str = "first_turn";
+pub const FIRST_MESSAGE: &str = "first_message";
+pub const OTHER_BOTS: &str = "other_bots";
+pub const CONNECTED_APPS: &str = "connected_apps";
 
 /// Every name, the only list of them. Some are reserved for later jobs
 /// (`how_you_talk`, the notes): a name here that no text uses yet costs nothing.
@@ -66,6 +69,9 @@ pub const TAGS: &[&str] = &[
     MEMORY_UPDATE,
     CONFIRMATION,
     FIRST_TURN,
+    FIRST_MESSAGE,
+    OTHER_BOTS,
+    CONNECTED_APPS,
 ];
 
 /// The names a text that Crew sends can open with: the roots, the turn's own
@@ -89,6 +95,7 @@ pub const OPENERS: &[&str] = &[
     MEMORY_UPDATE,
     CONFIRMATION,
     FIRST_TURN,
+    FIRST_MESSAGE,
 ];
 
 /// An opening tag, `<name a="b">`; the values go through [`attr`].

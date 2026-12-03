@@ -37,7 +37,8 @@ export function useBotSheet({ create, update, openSession }: Deps) {
         setBotFace(editing.id, face);
         return;
       }
-      const session = await create("bot", { ...fields, worktree: sheet?.worktree ?? null }, settle);
+      // Made by hand, with its chat about to open: it speaks first, in the window's language if nothing says another.
+      const session = await create("bot", { ...fields, worktree: sheet?.worktree ?? null, greet: { locale: navigator.language } }, settle);
       if (!session) return;
       setBotFace(session.id, face);
       openSession(session);

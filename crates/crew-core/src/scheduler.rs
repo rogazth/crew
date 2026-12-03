@@ -320,7 +320,7 @@ impl Scheduler {
     fn publish(&self, row: &ScheduledRoutine, run: &RoutineRun, reply: &str) {
         let bot = &row.session.id;
         let transcripts = self.turns.transcripts();
-        transcripts.apply(bot, HarnessEvent::MessageSent { text: reply.to_string() });
+        transcripts.apply(bot, HarnessEvent::MessageSent { text: reply.to_string(), choices: None });
         // A chat that is busy sets its own mark when its turn ends; one that is quiet has no turn to.
         if matches!(session::get(&self.store, bot.clone()), Ok(Some(live)) if live.status == "idle") {
             transcripts.set_status(bot, "done", None);

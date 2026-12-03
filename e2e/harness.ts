@@ -70,6 +70,11 @@ export type LaunchOptions = {
    * The harness stops an agent's crewd on close.
    */
   daemon?: "child" | "agent";
+  /**
+   * A bot made from the window speaks first, as the app ships. Off by default (`CREW_NO_GREETING=1`), so a spec
+   * that makes a bot through the dialog finds its chat empty.
+   */
+  greeting?: boolean;
 };
 
 export type Crew = {
@@ -171,6 +176,7 @@ async function launch(opts: LaunchOptions, owns: boolean): Promise<Crew> {
   const repos = path.join(root, "repos");
   const userData = path.join(config, "Crew Dev");
   const env = sandboxEnv(home, config);
+  if (opts.greeting) delete env.CREW_NO_GREETING;
   const agent = opts.daemon === "agent";
 
   let handedOff = false;
@@ -256,7 +262,7 @@ async function launch(opts: LaunchOptions, owns: boolean): Promise<Crew> {
     await shutdown();
     await between?.();
     handedOff = true;
-    return launch({ dir: root, ...(opts.daemon ? { daemon: opts.daemon } : {}) }, owns);
+    return launch({ dir: root, ...(opts.daemon ? { daemon: opts.daemon } : {}), ...(opts.greeting ? { greeting: true } : {}) }, owns);
   };
 
   try {
@@ -373,6 +379,8 @@ function sandboxEnv(home: string, config: string): NodeJS.ProcessEnv {
     // crewd looks for CLIs only on this PATH: the machine's Homebrew and login
     // shell hold the real codex and opencode.
     CREW_SANDBOX: "1",
+    // A bot made through the dialog does not speak first unless the spec asks (`greeting`).
+    CREW_NO_GREETING: "1",
   };
 }
 
@@ -422,7 +430,7 @@ export async function installFakeCodex(crew: Crew): Promise<void> {
   await chmod(codex, 0o755);
 }
 
-/** Puts the fake Grok (e2e/bin/grok), which only signs in, first on the sandbox's PATH. */
+/** Puts the fake Grok (e2e/bin/grok), which signs in and runs a bot's turns, first on the sandbox's PATH. */
 export async function installFakeGrok(crew: Crew): Promise<void> {
   const grok = path.join(crew.home, ".local/bin/grok");
   const source = await readFile(FAKE_GROK, "utf8");

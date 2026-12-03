@@ -28,7 +28,7 @@ test("a bot the chat wrote to is a conversation in the status line, and opens as
   const [main] = crew.workspaces;
   assert.ok(main);
   await newSession(crew, main.id);
-  await sendInChat(crew, `!'${CREW}' bots create Reviewer --effort low --description "Review the diffs you are sent"`);
+  await sendInChat(crew, `!'${CREW}' bots create Reviewer --model claude-sonnet-5-5 --effort low --description "Review the diffs you are sent"`);
   await waitFor(
     async () => (await crew.request<Session[]>("session_list", { workspaceId: main.id })).some((row) => row.kind === "bot" && row.name === "Reviewer"),
     { timeout: 20_000, message: "the bot exists" },

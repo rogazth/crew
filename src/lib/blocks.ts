@@ -135,7 +135,7 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
       return settleStreaming(blocks);
     case "message.sent":
       // Whole at once, after whatever the model had half-said before the call.
-      return [...settleStreaming(blocks), { ...newBlock("assistant", event.text), sent: true }];
+      return [...settleStreaming(blocks), { ...newBlock("assistant", event.text), sent: true, ...(event.choices ? { choices: event.choices } : {}) }];
     case "turn.completed": {
       const settled = settleTurn(blocks, "completed");
       const usage = event.usage;
@@ -441,4 +441,31 @@ export function answerSummary(block: Block): string {
   if (ask.dismissed) return "Dismissed";
   if (!ask.answers) return "";
   return ask.questions.flatMap((q) => ask.answers?.[q.question] || []).join(" · ");
+}
+
+/**
+ * The messages whose choices are still open: those a bot offered after the last thing the user can see
+ * having been said to it. A later message of the bot's, or a routine's, leaves them. Newest first.
+ */
+export function openChoices(blocks: readonly Block[]): string[] {
+  const open: string[] = [];
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const block = blocks[index]!;
+    if (block.role === "user" && !block.hidden) break;
+    if (block.role === "assistant" && !block.hidden && block.choices?.length) open.push(block.id);
+  }
+  return open;
+}
+
+/**
+ * Whether the chat has nothing to draw, so it shows its first screen. A bot's chat is a DM: its thinking, its
+ * calls and the quiet lines are not drawn, and a turn it was never asked for (a greeting that failed) leaves
+ * only those and the app's hidden note.
+ */
+export function showsNothing(blocks: readonly Block[], bot: boolean): boolean {
+  return blocks.every(
+    (block) =>
+      block.hidden === true ||
+      (bot && (block.role === "reasoning" || (block.role === "tool" && !block.files?.length) || (block.role === "system" && block.kind === "quiet"))),
+  );
 }

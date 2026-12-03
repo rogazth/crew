@@ -53,6 +53,8 @@ struct Extra {
     confirm: Option<crew_protocol::BlockConfirm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sent: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choices: Option<Vec<crew_protocol::QuestionOption>>,
 }
 
 const DEFAULT_LIMIT: u32 = 50;
@@ -159,6 +161,8 @@ struct ExtraRef<'a> {
     confirm: Option<&'a crew_protocol::BlockConfirm>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    choices: Option<&'a Vec<crew_protocol::QuestionOption>>,
 }
 
 fn extra_of(block: &Block) -> ExtraRef<'_> {
@@ -176,6 +180,7 @@ fn extra_of(block: &Block) -> ExtraRef<'_> {
         kind: block.kind,
         confirm: block.confirm.as_ref(),
         sent: block.sent,
+        choices: block.choices.as_ref(),
     }
 }
 
@@ -225,6 +230,7 @@ fn row_to_block(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Block> {
         kind: extra.kind,
         confirm: extra.confirm,
         sent: extra.sent,
+        choices: extra.choices,
     })
 }
 
@@ -573,6 +579,19 @@ mod tests {
         assert_eq!(stored[0].text, "hola");
         let detail = stored[1].tool.as_ref().unwrap().detail.as_ref().unwrap();
         assert_eq!(detail.summary(), "ls -la");
+    }
+
+    #[test]
+    fn the_choices_of_a_message_come_back_from_the_store() {
+        let store = store();
+        let id = session(&store, "a");
+        let mut sent = say(BlockRole::Assistant, "Where to?");
+        sent.sent = Some(true);
+        sent.choices = Some(vec![crew_protocol::QuestionOption { label: "Mail".into(), description: Some("The inbox".into()) }]);
+        write(&store, &id, std::slice::from_ref(&sent));
+        let stored = store.with(|conn| all(conn, &id)).expect("read back");
+        assert_eq!(stored[0].choices, sent.choices);
+        assert_eq!(fingerprint(&stored[0]), fingerprint(&sent));
     }
 
     #[test]

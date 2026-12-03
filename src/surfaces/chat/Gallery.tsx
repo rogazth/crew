@@ -1,12 +1,12 @@
 // DEV ONLY — every widget the transcript draws, on one page, with made-up blocks: `?widgets` in a dev build.
 import { preloadHighlighter } from "@pierre/diffs";
 import { useEffect, useMemo, useState } from "react";
-import type { Answers, ApprovalDecision, Block } from "../../lib/blocks";
+import { openChoices, type Answers, type ApprovalDecision, type Block } from "../../lib/blocks";
 import { RESUMED_NOTE } from "../../lib/auth";
 import { THEME } from "../../lib/highlighting";
 import { groupRows } from "../../lib/transcriptRows";
 import { access } from "../../lib/browser/access";
-import { AlwaysAllow, ChatSessionContext } from "./context";
+import { AlwaysAllow, ChatSessionContext, ChoiceContext, type ChoiceScope } from "./context";
 import { Rows } from "./Rows";
 
 const now = Date.now();
@@ -19,6 +19,8 @@ type Example = {
   title: string;
   note?: string;
   provider?: string;
+  /** Drawn as a bot's chat. */
+  bot?: boolean;
   /** The CLI offers no "don't ask again". */
   noAlways?: boolean;
   blocks: Block[];
@@ -191,6 +193,28 @@ const EXAMPLES: Example[] = [
             },
           ],
         },
+      },
+    ],
+  },
+  {
+    group: "Questions",
+    title: "A bot's first message with choices",
+    note: "Click one, or press its letter.",
+    bot: true,
+    blocks: [
+      {
+        id: "fm-1",
+        role: "assistant",
+        text: "Hi, I'm Atlas. What will you mainly use me for?",
+        sent: true,
+        at: at(2),
+        choices: [
+          { label: "Sort my inbox and draft replies" },
+          { label: "Review this week's spending", description: "From the accounts connected here." },
+          { label: "Prepare my meetings the evening before", description: "An agenda, who is coming, what was agreed last time and what is still waiting on you." },
+          { label: "Watch the pages of three competitors and tell me what changed", description: "Prices, new features and announcements, once a week, with a link to each page and a short note on why it matters." },
+          { label: "Plan trips" },
+        ],
       },
     ],
   },
@@ -563,6 +587,17 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
         b.question?.requestId === requestId ? { ...b, question: { ...b.question, ...(answers ? { answers } : { dismissed: true }) } } : b,
       ),
     );
+  const choices = useMemo<ChoiceScope>(() => {
+    const open = openChoices(blocks);
+    return {
+      open: new Set(open),
+      hot: open[0] ?? null,
+      pick: (label) => {
+        setBlocks((all) => [...all, { id: `picked-${all.length}`, role: "user", text: label, at: Date.now() }]);
+        return Promise.resolve(true);
+      },
+    };
+  }, [blocks]);
   const touched = blocks !== initial;
   return (
     <section className="flex flex-col gap-3 border-t border-hairline pt-6">
@@ -576,12 +611,14 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
           </button>
         )}
       </header>
-      <ChatSessionContext value={{ id: `gallery-${example.title}`, provider: example.provider ?? "claude" }}>
+      <ChatSessionContext value={{ id: `gallery-${example.title}`, provider: example.provider ?? "claude", ...(example.bot ? { bot: true } : {}) }}>
+        <ChoiceContext value={choices}>
         <AlwaysAllow value={!example.noAlways}>
           <div>
             <Rows rows={rows} working={example.browser !== undefined && !settled} focusId={null} onApprove={onApprove} onAnswer={onAnswer} />
           </div>
         </AlwaysAllow>
+        </ChoiceContext>
       </ChatSessionContext>
     </section>
   );

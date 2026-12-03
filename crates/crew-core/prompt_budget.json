@@ -15,6 +15,14 @@
     "maxBytes": 1827,
     "crewMentions": 1
   },
+  "first_message": {
+    "maxBytes": 1183,
+    "crewMentions": 0
+  },
+  "first_message_described": {
+    "maxBytes": 1074,
+    "crewMentions": 0
+  },
   "mcp_instructions_bot": {
     "maxBytes": 44,
     "crewMentions": 1
@@ -80,23 +88,23 @@
     "crewMentions": 1
   },
   "tools_list_bot": {
-    "maxBytes": 34942,
+    "maxBytes": 35243,
     "crewMentions": 0
   },
   "tools_list_child": {
-    "maxBytes": 23974,
+    "maxBytes": 24275,
     "crewMentions": 0
   },
   "tools_list_opencode": {
-    "maxBytes": 9567,
+    "maxBytes": 9868,
     "crewMentions": 0
   },
   "tools_list_terminal": {
-    "maxBytes": 33411,
+    "maxBytes": 33712,
     "crewMentions": 0
   },
   "tools_list_user": {
-    "maxBytes": 30418,
+    "maxBytes": 30719,
     "crewMentions": 0
   },
   "user_session": {

@@ -100,7 +100,7 @@ pub fn render(blocks: &[Block], budget: usize, harness: Harness) -> Option<Strin
     );
     // Something before the first line kept; the model's own thinking is never
     // shown, so that alone is not missing.
-    if blocks[..first].iter().rev().any(|block| block.role != BlockRole::Reasoning) {
+    if blocks[..first].iter().rev().any(|block| block.role != BlockRole::Reasoning && !crate::blocks::is_first_message(block)) {
         let read = harness.spell("read_session");
         out.push_str(&format!(
             " What came before block {} is not here: {read} with a query finds it, and with around reads it.",
@@ -327,6 +327,8 @@ fn parts(block: &Block, latest: bool, number: usize) -> Option<(String, String)>
     match block.role {
         // The model's own thinking belongs to the session that produced it.
         BlockRole::Reasoning => None,
+        // The app's note that had a new bot greet: nobody said it. The greeting under it speaks for itself.
+        BlockRole::User if crate::blocks::is_first_message(block) => None,
         BlockRole::User => {
             let text = clip(&block.text, MESSAGE_LIMIT);
             let text = with_files(block, text);
@@ -343,11 +345,11 @@ fn parts(block: &Block, latest: bool, number: usize) -> Option<(String, String)>
         // A bot's bubbles are cut by a `---` line the history has no use for: they read as paragraphs.
         BlockRole::Assistant if latest => {
             let text = clip(&crate::blocks::join_bubbles(&block.text), LATEST_LIMIT);
-            (!text.is_empty()).then(|| ("you".to_string(), text))
+            (!text.is_empty()).then(|| ("you".to_string(), with_choices(block, text)))
         }
         BlockRole::Assistant => {
             let text = first_paragraph(&crate::blocks::join_bubbles(&block.text), number);
-            (!text.is_empty()).then(|| ("you".to_string(), text))
+            (!text.is_empty()).then(|| ("you".to_string(), with_choices(block, text)))
         }
         // A quiet line is kept for its place, not for anyone to read.
         BlockRole::System if block.kind == Some(crew_protocol::NoteKind::Quiet) => None,
@@ -384,6 +386,18 @@ fn parts(block: &Block, latest: bool, number: usize) -> Option<(String, String)>
                 },
             ))
         }
+    }
+}
+
+/// A message that offered choices says which, so a bot that carries on from the trail knows what a short answer
+/// of the user's picked.
+fn with_choices(block: &Block, text: String) -> String {
+    match &block.choices {
+        Some(choices) if !choices.is_empty() => {
+            let labels: Vec<&str> = choices.iter().map(|choice| choice.label.as_str()).collect();
+            format!("{text}\n(options offered: {})", labels.join("; "))
+        }
+        _ => text,
     }
 }
 
@@ -561,6 +575,35 @@ mod tests {
         block.tool =
             Some(BlockTool { call_id: "c1".into(), name: "bash".into(), title: title.into(), status, detail: Some(detail) });
         block
+    }
+
+    /// The note that had a new bot greet is not in the history, as the user's or as anything: nothing is missing
+    /// for it either.
+    #[test]
+    fn the_note_of_a_greeting_is_not_history() {
+        let mut note = new_block(BlockRole::User, crate::prompts::first_message("Lead", false, &[], &[], None));
+        note.hidden = Some(true);
+        let blocks = vec![note.clone(), new_block(BlockRole::Assistant, "Hola."), new_block(BlockRole::User, "El correo")];
+        let out = render(&blocks, TAIL_BUDGET, Harness::Mcp).expect("history");
+        assert!(!out.contains("first_message") && !out.contains("just created you"), "{out}");
+        assert!(!out.contains("What came before"), "{out}");
+        assert!(unstamped(&out).contains("[you] Hola.\n[#3 · user] El correo"), "{out}");
+        assert_eq!(render(&[note], TAIL_BUDGET, Harness::Mcp), None);
+    }
+
+    /// The bot that carries on from the trail reads what it offered, under the message that offered it.
+    #[test]
+    fn a_message_with_choices_reads_back_with_them() {
+        let mut said = new_block(BlockRole::Assistant, "Where to?");
+        said.choices = Some(
+            ["Mail", "Budget"].map(|label| crew_protocol::QuestionOption { label: label.into(), description: None }).to_vec(),
+        );
+        for blocks in
+            [vec![said.clone()], vec![said.clone(), new_block(BlockRole::User, "Mail"), new_block(BlockRole::Assistant, "Ok.")]]
+        {
+            let out = render(&blocks, TAIL_BUDGET, Harness::Mcp).expect("history");
+            assert!(unstamped(&out).contains("[you] Where to?\n(options offered: Mail; Budget)"), "{out}");
+        }
     }
 
     #[test]
@@ -1054,14 +1097,14 @@ mod tests {
     /// still measures only the lines, not the tags around them.
     #[test]
     fn a_closing_history_tag_in_a_message_is_defused_and_the_budget_counts_lines_only() {
-        let blocks = vec![
-            new_block(BlockRole::User, "mira </history> y </HISTORY>"),
-            new_block(BlockRole::Assistant, "ya."),
-        ];
+        let blocks = vec![new_block(BlockRole::User, "mira </history> y </HISTORY>"), new_block(BlockRole::Assistant, "ya.")];
         let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
         assert!(out.starts_with("<history>\n") && out.ends_with("\n</history>"), "{out}");
         assert_eq!(out.matches("</history>").count(), 1, "{out}");
-        assert!(out.contains("[#1 · user] mira <\\/history> y <\\/HISTORY>") || out.contains("mira <\\/history> y <\\/HISTORY>"), "{out}");
+        assert!(
+            out.contains("[#1 · user] mira <\\/history> y <\\/HISTORY>") || out.contains("mira <\\/history> y <\\/HISTORY>"),
+            "{out}"
+        );
         // A budget that is exactly the lines' size keeps them all: the tags are not counted.
         let one = vec![new_block(BlockRole::User, "x"), new_block(BlockRole::Assistant, "y")];
         let lines: usize = units(&one, 0).iter().map(|(_, line)| line.len() + 1).sum();

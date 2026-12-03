@@ -224,13 +224,78 @@ function Options({
   );
 }
 
+/**
+ * The choices under a message a bot sent: no question of their own (the message is it) and nothing to submit.
+ * A click sends the label as the user's message; whatever they type instead goes by the composer. The rows hold
+ * from the click until that message is in the chat, which takes the list away. `hot` also answers A, B, C…,
+ * never while the user is typing, and never takes the focus.
+ */
+export function ChoiceList({
+  options,
+  onPick,
+  hot = false,
+}: {
+  options: Question["options"];
+  /** Resolves false when the message did not go: the rows can be pressed again. */
+  onPick: (label: string) => Promise<boolean>;
+  hot?: boolean;
+}) {
+  const [held, setHeld] = useState(false);
+  // Read by a second press before the render that disables the rows.
+  const sending = useRef(false);
+  const list = useRef<HTMLDivElement>(null);
+
+  const choose = (label: string) => {
+    if (sending.current) return;
+    sending.current = true;
+    setHeld(true);
+    const release = () => {
+      sending.current = false;
+      setHeld(false);
+    };
+    void onPick(label).then((sent) => (sent ? undefined : release()), release);
+  };
+
+  useEffect(() => {
+    if (!hot) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.key.length !== 1) return;
+      const target = event.target as HTMLElement | null;
+      const typing = target?.matches("input, textarea, [contenteditable]") ?? false;
+      // A list under an open thread is not on screen, and a dialog or a menu over it has the keys.
+      if (typing || list.current?.closest("[inert]") || target?.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      const option = options[LETTERS.indexOf(event.key.toUpperCase())];
+      if (!option) return;
+      event.preventDefault();
+      choose(option.label);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  });
+
+  return (
+    <div className="crew-card mt-2" data-offer>
+      <div ref={list} role="group" aria-label="Suggested replies" className="crew-options flex flex-col">
+        {options.map((option, index) => (
+          <button key={option.label} type="button" disabled={held} onClick={() => choose(option.label)} className={`${CHOICE} text-left`}>
+            <span className="crew-keycap" aria-hidden>
+              {LETTERS[index] ?? "·"}
+            </span>
+            <OptionLabel option={option} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** One choice: a row that lights when hovered, its letter on the left. */
 const CHOICE =
   "flex cursor-pointer items-start gap-2.5 rounded-lg ring-1 ring-hairline transition-colors hover:bg-hover has-data-checked:bg-card has-data-checked:ring-border-strong";
 
 function OptionLabel({ option }: { option: Question["options"][number] }) {
   return (
-    <span className="flex min-w-0 flex-col">
+    <span className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
       <span>{option.label}</span>
       {option.description && <span className="text-[12px] leading-4 text-text-muted">{option.description}</span>}
     </span>

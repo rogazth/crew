@@ -36,7 +36,7 @@ test("a session a session started is in the status line and the list of sub-agen
   await installFakeOpencode(crew);
 
   const shell = await newSession(crew, main.id);
-  await sendInChat(crew, `!'${CREW}' sessions delegate --provider opencode --effort none --name "Lint pass" -- tidy the imports`);
+  await sendInChat(crew, `!'${CREW}' sessions delegate --provider opencode --model opencode/nemotron-3.5-lightning-free --effort none --name "Lint pass" -- tidy the imports`);
 
   const child = await waitFor(
     async () => (await sessions(crew, main.id)).find((row) => row.kind === "child"),
@@ -62,6 +62,8 @@ test("a session a session started is in the status line and the list of sub-agen
   // The list has it; opening it stays in the tab, its chat with its report beside the parent's.
   const tabs = crew.window.locator('[data-tab-strip] [role="tab"]');
   const before = await tabs.count();
+  // While the window still counts it as working, the one agent at work opens straight from here, with no list.
+  await waitFor(async () => (await crew.window.locator("[data-agents-working]").count()) === 0, { message: "the clip drops it" });
   await work.click();
   const row = crew.window.locator("[data-agent-list] [data-entry]").filter({ hasText: "Lint pass" });
   await row.waitFor();

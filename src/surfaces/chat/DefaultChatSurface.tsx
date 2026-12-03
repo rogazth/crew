@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState } from "react";
-import { awaitsUser } from "../../lib/blocks";
+import { awaitsUser, openChoices, showsNothing } from "../../lib/blocks";
 import { isRetiredProvider } from "../../lib/providers";
 import { ChatFind } from "./ChatFind";
-import { ChatSessionContext, QueueContext } from "./context";
+import { ChatSessionContext, ChoiceContext, QueueContext, type ChoiceScope } from "./context";
 import { Composer } from "./Composer";
 import { PausedRow } from "./ComposerParts";
 import { RetiredRow } from "./RetiredRow";
@@ -38,6 +38,7 @@ export function DefaultChatSurface({
   onDismissUpload,
   onApprove,
   onAnswer,
+  onPick,
   loading = false,
   onOptions,
   switchProvider = false,
@@ -60,7 +61,8 @@ export function DefaultChatSurface({
   }
   // A retired provider's session reads in full and takes nothing new.
   const retired = isRetiredProvider(session.provider);
-  const empty = blocks.length === 0;
+  // Nothing drawn and nothing on its way: the first screen. A new bot greeting is at work with its chat still bare.
+  const empty = !working && showsNothing(blocks, session.kind === "bot");
   const quiet = finding !== null || (focusId !== null && focusId === left);
   const pickStarter = (text: string) => {
     onDraft(text);
@@ -70,8 +72,16 @@ export function DefaultChatSurface({
     () => ({ id: session.id, provider: session.provider, ...(session.kind === "bot" ? { bot: true } : {}) }),
     [session.id, session.provider, session.kind],
   );
+  const offers = session.kind === "bot" && !inThread && !readOnly && !retired ? onPick : undefined;
+  const choices = useMemo<ChoiceScope | null>(() => {
+    if (!offers) return null;
+    const open = openChoices(blocks);
+    // Only the tab on screen answers the keyboard.
+    return { open: new Set(open), hot: active ? (open[0] ?? null) : null, pick: offers };
+  }, [active, blocks, offers]);
   return (
     <ChatSessionContext value={chatSession}>
+      <ChoiceContext value={choices}>
       <QueueContext value={queue ?? null}>
       <div ref={surface} data-quiet-found={quiet || undefined} className="relative flex min-h-0 flex-1 flex-col">
         {over && (
@@ -148,6 +158,7 @@ export function DefaultChatSurface({
         {overlay}
       </div>
       </QueueContext>
+      </ChoiceContext>
     </ChatSessionContext>
   );
 }
