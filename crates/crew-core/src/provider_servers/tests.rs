@@ -327,7 +327,7 @@ fn a_server_off_in_crew_is_a_disabled_stub_in_opencodes_config() {
     let crew = ("/bin/crewd".to_string(), vec!["--mcp".to_string()]);
     let config: Value = serde_json::from_str(&server_config(Some(&crew), &[], &[], &["jira".into()])).unwrap();
     assert_eq!(config["mcp"]["servers"]["jira"], json!({ "type": "local", "command": ["true"], "disabled": true }));
-    assert_eq!(config["mcp"]["servers"]["crew"]["command"], json!(["/bin/crewd", "--mcp"]));
+    assert_eq!(config["mcp"]["servers"]["crew"]["command"], json!(["/bin/crewd", "--mcp", "--defer-tools"]));
     let bare: Value = serde_json::from_str(&server_config(None, &[], &[], &["jira".into()])).unwrap();
     assert_eq!(bare["mcp"]["servers"].as_object().map(Map::len), Some(1), "{bare}");
 }

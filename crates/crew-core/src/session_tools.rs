@@ -62,6 +62,10 @@ const AROUND_DEFAULT: u64 = 5;
 const AROUND_MAX: u64 = 50;
 /// Hits a search answers, by default and at most.
 const HITS_DEFAULT: u64 = 8;
+/// `list_peers`: rows to a page, by default and at most; what `filter` takes.
+const PEERS_DEFAULT: u64 = 30;
+const PEERS_MAX: u64 = 100;
+const PEER_FILTERS: [&str; 4] = ["bots", "subagents", "sessions", "all"];
 const HITS_MAX: u64 = 50;
 /// A hit's snippet, in tokens, and the length under which a hit is its whole message.
 const SNIPPET_TOKENS: u32 = 40;
@@ -393,22 +397,78 @@ impl SessionTools {
         ))
     }
 
-    fn peers(&self, caller: &Caller) -> Result<Value, String> {
+    /// `list_peers`: who the caller may need, one row to a line. Without a filter that is
+    /// the bots, the caller's own subagents that have not exited, and the sessions that are
+    /// working or waiting; `hidden` says how many the rest are. A row leaves out what holds
+    /// for most (`worktree` of the main checkout, `write: true`), so what is there is what
+    /// differs. The answer is JSON, one row per line, for a reader and for `crew peers` alike.
+    fn peers(&self, caller: &Caller, args: &Value) -> Result<Value, String> {
+        let filter = text(args.get("filter"));
+        if let Some(filter) = filter.as_deref() {
+            if !PEER_FILTERS.contains(&filter) {
+                return Err(format!("filter is one of {}, not \"{filter}\".", PEER_FILTERS.join(", ")));
+            }
+        }
+        let query = text(args.get("q")).map(|q| q.to_lowercase());
+        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(PEERS_DEFAULT).clamp(1, PEERS_MAX) as usize;
+        let from = match text(args.get("cursor")) {
+            None => 0,
+            Some(cursor) => cursor.parse::<usize>().map_err(|_| "cursor is the next value of an earlier answer.".to_string())?,
+        };
+
         let workspace = caller.workspace_id()?.to_string();
         let rows = session::list(&self.store, workspace.clone())?;
         let me = caller.session_id();
+        let group = |row: &Session| match row.kind.as_str() {
+            "bot" => 0,
+            "child" => 1,
+            _ => 2,
+        };
+        // A search looks everywhere, unless a filter narrows it.
+        let everywhere = filter.as_deref() == Some("all") || (filter.is_none() && query.is_some());
+        let wanted = |row: &Session| match filter.as_deref() {
+            Some("bots") => group(row) == 0,
+            Some("subagents") => group(row) == 1,
+            Some("sessions") => group(row) == 2,
+            _ if everywhere => true,
+            _ => match group(row) {
+                0 => true,
+                1 => row.parent_id.as_deref() == me && me.is_some() && row.status != "exited",
+                _ => !matches!(row.status.as_str(), "idle" | "done" | "exited"),
+            },
+        };
+        let matches = |row: &Session| {
+            query.as_deref().is_none_or(|query| {
+                let haystack = format!("{} {} {}", row.name, row.id, row.description).to_lowercase();
+                query.split_whitespace().all(|term| haystack.contains(term))
+            })
+        };
+        let others: Vec<&Session> = rows.iter().filter(|row| Some(row.id.as_str()) != me).collect();
+        let mut shown: Vec<&Session> = others.iter().copied().filter(|row| wanted(row) && matches(row)).collect();
+        shown.sort_by_key(|row| group(row));
+        let hidden = if filter.is_none() && query.is_none() {
+            let count = |kind: usize| others.iter().filter(|row| group(row) == kind && !wanted(row)).count();
+            [(count(2), "sessions"), (count(1), "subagents")]
+                .into_iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, what)| format!("{n} {what}"))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let total = shown.len();
+        let page: Vec<&Session> = shown.into_iter().skip(from).take(limit).collect();
+
         let folder = crate::workspace::get(&self.store, workspace)?.map(|row| row.path);
         let branches: HashMap<String, Option<String>> = match &folder {
-            Some(folder) if rows.iter().any(|row| row.worktree.is_some()) => {
+            Some(folder) if page.iter().any(|row| row.worktree.is_some()) => {
                 crate::worktree::branches(folder).into_iter().collect()
             }
             _ => HashMap::new(),
         };
-        let listed: Vec<Value> = rows
+        let listed: Vec<String> = page
             .iter()
-            .filter(|row| Some(row.id.as_str()) != me)
             .map(|row| {
-                let kind = if row.kind == "bot" { "bot" } else { "session" };
                 let mut out = json!({
                     "id": row.id,
                     "name": row.name,
@@ -417,7 +477,6 @@ impl SessionTools {
                         "child" => "subagent",
                         _ => "session",
                     },
-                    "kind": kind,
                     "status": self.peer_status(caller, row),
                 });
                 if let Some(parent) = row.parent_id.as_deref() {
@@ -426,10 +485,9 @@ impl SessionTools {
                 if let Some(by) = row.launched_by.as_deref() {
                     out["launched_by"] = json!(if Some(by) == me { "you".to_string() } else { self.who(Some(by)) });
                 }
-                out["worktree"] = json!(match row.worktree.as_deref() {
-                    None => "main checkout".to_string(),
-                    Some(path) => branches.get(path).cloned().flatten().unwrap_or_else(|| path.to_string()),
-                });
+                if let Some(path) = row.worktree.as_deref() {
+                    out["worktree"] = json!(branches.get(path).cloned().flatten().unwrap_or_else(|| path.to_string()));
+                }
                 if row.kind == "bot" && !row.description.trim().is_empty() {
                     let line = row.description.trim().lines().next().unwrap_or("");
                     let about: String = line.chars().take(100).collect();
@@ -441,11 +499,20 @@ impl SessionTools {
                     }
                 }
                 // A retired provider's session is read only: nobody writes to it.
-                out["write"] = json!(self.may_send(caller, row).is_ok() && session::refuse_retired(row).is_ok());
-                out
+                if !(self.may_send(caller, row).is_ok() && session::refuse_retired(row).is_ok()) {
+                    out["write"] = json!(false);
+                }
+                out.to_string()
             })
             .collect();
-        Ok(Value::Array(listed))
+        let mut tail = String::new();
+        if from + page.len() < total {
+            tail.push_str(&format!(",\"next\":\"{}\"", from + page.len()));
+        }
+        if !hidden.is_empty() {
+            tail.push_str(&format!(",\"hidden\":{}", json!(format!("{}: filter or q shows them", hidden.join(", ")))));
+        }
+        Ok(Value::String(format!("{{\"peers\":[{}{}]{tail}}}", if listed.is_empty() { "" } else { "\n" }, listed.join(",\n"))))
     }
 
     fn send(&self, caller: &Caller, args: &Value) -> Result<Value, String> {
@@ -2203,14 +2270,14 @@ fn start_schema(wait: bool) -> Value {
         "prompt": { "type": "string", "description": "The job, with everything it needs: the goal, the files, the constraints, what done looks like, and whether it may commit." },
         "provider": { "type": "string", "enum": provider_names(), "description": "Which CLI runs it. Defaults to yours." },
         "model": crate::tools::model_property(),
-        "worktree": { "type": "string", "description": "current (the default), new, or a branch name or worktree path." },
+        "worktree": { "type": "string", "description": "current (the default, yours), new (a fresh branch and worktree of its own), or a branch name or worktree path." },
         "name": { "type": "string", "description": "What it is listed as. Defaults to the provider and the first words of the prompt." },
         "autonomy": { "type": "string", "enum": ["auto", "full"], "description": "Defaults to yours. Never more than yours." }
     });
     properties["request_id"] = request_id_property();
     if wait {
-        properties["wait"] = json!({ "type": "boolean", "description": "Block until its turn ends and return its result." });
-        properties["timeout_s"] = json!({ "type": "integer", "minimum": 1, "maximum": WAIT_MAX_S, "description": "With wait: seconds to wait, 600 by default, 3600 at most." });
+        properties["wait"] = json!({ "type": "boolean", "description": "Block until its turn ends and return its result, or sooner with its question if it asks one or waits on the user. Not for work that takes more than a few minutes." });
+        properties["timeout_s"] = json!({ "type": "integer", "minimum": 1, "maximum": WAIT_MAX_S, "description": "With wait: seconds to wait, 600 by default, 3600 at most. On timeout it keeps working (status running)." });
     }
     properties["effort"] = crate::tools::effort_property();
     json!({ "type": "object", "properties": properties, "required": ["prompt", "model", "effort"] })
@@ -2222,29 +2289,34 @@ pub fn catalog() -> Vec<Tool> {
     vec![
         Tool {
             name: "list_peers",
-            description: "Who is in this workspace and who you can write to: its bots and sessions, each with its id, type (bot; subagent, started with delegate by the session in parent; session, a session of the user's, which launched_by names if another session started it), kind (bot; session, a subagent or a session of the user's), status (idle, working, question: waiting on a question you can answer, approval: waiting on an approval that is yours to allow, deny or pass to the user, waiting_for_user: waiting on the user's approval, error, exited), where it works (main checkout or its branch), and write: whether send_message and interrupt_session reach it from you (a session cannot write to one that runs with more autonomy than it has).",
-            schema: json!({ "type": "object", "properties": {} }),
+            description: "Who here you may need to write to, one row per line: id, name, type (bot; subagent, started with delegate, with its parent; session, one of the user's, with launched_by if another session started it) and status (idle, working, question: waiting on a question you can answer, approval: waiting on one you can decide, waiting_for_user, error, exited). worktree appears when it is not the main checkout; write: false when send_message would not reach it. For your own subagents it also says context_used, what each holds now. By default: the bots, your subagents that have not exited and the sessions that are busy; hidden counts the rest.",
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "filter": { "type": "string", "enum": PEER_FILTERS, "description": "Everyone of a kind, idle and exited included: all subagents here, all sessions of the user's, the bots, or all." },
+                    "q": { "type": "string", "description": "Words in the name, id or description. Searches everyone unless filter narrows it." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": PEERS_MAX, "description": "Rows to a page, 30 by default." },
+                    "cursor": { "type": "string", "description": "The next of the previous answer, for the following page." }
+                }
+            }),
             audience: Audience::EVERYONE,
-            cli: vec![crate::tools::top("peers").about("The bots and sessions here: status, who started them, and whether you can write to them.").eg("crew peers\n  crew peers --json | jq '.[] | select(.kind == \"bot\") | .id'")],
+            cli: vec![crate::tools::top("peers").about("The bots and sessions here: status, who started them, and whether you can write to them.").eg("crew peers\n  crew peers --filter sessions --q login\n  crew peers --json | jq '.peers[] | select(.type == \"bot\") | .id'")],
         },
         Tool {
             name: "send_message",
             description: concat!(
-                "Write to a bot or a session in this workspace: any but yourself, and none that runs with more autonomy than you have (list_peers says write for each; the user can write to any). A message to a session that has exited, a subagent included, resumes it on its conversation (the call says resumed); a subagent may always write to the session that started it. ",
-                "It arrives as a turn, in an envelope naming you: your name and id, and what kind of sender you are. Idle, the reader starts on it now. Busy, it goes into the running turn and is read at the reader's next step, without interrupting a tool, so the turn's answer takes it into account (Claude, Codex and opencode); Cursor and Grok read it when their turn ends. ",
-                "steer: false holds it until the current turn ends instead, for something that must not touch the work in progress. ",
-                "To a subagent that is waiting on a question, it answers the question, from anyone who may write to it: text answers a single question (free text is fine), answers gives one answer per question, in order. ",
-                "To a subagent you started that is waiting on an approval you were told of (only full autonomy hears of them): decision allow or deny (text, if any, follows as a message). What you cannot decide goes to the user, not to you. ",
-                "The call returns how it went: delivery started, queued, steered or answered. A reply, if any, reaches you as a message of its own."
+                "Write to a bot or a session here: any but yourself, and none that runs with more autonomy than you (list_peers shows write: false for those; the user can write to all). It arrives as a turn, in an envelope naming you. Idle, the reader starts on it; busy, see steer. A message to an exited session, a subagent included, resumes it; a subagent may always write to the session that started it. ",
+                "To a subagent waiting on a question it answers it, from anyone who may write to it. To one waiting on an approval you were told of, decision allows or denies it; what you cannot decide goes to the user. ",
+                "The call returns how it went: started, queued, steered or answered. A reply, if any, reaches you as a message of its own."
             ),
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "to": { "type": "string", "description": "The id of a bot or a session, from list_peers or from the line a message arrived on. Not a name: names are the user's to change." },
+                    "to": { "type": "string", "description": "The id of a bot or a session, from list_peers or from the line a message arrived on. Not a name: names are the user's to change. A bot may pass \"user\"." },
                     "text": { "type": "string", "description": "What to say. Give it everything it needs; it cannot see your conversation." },
-                    "steer": { "type": "boolean", "description": "True by default: into its running turn, read at its next step without interrupting a tool (Claude, Codex, opencode); if nothing runs, it starts a turn; Grok reads it when its turn ends. false: held until the turn ends, for something that must not touch the work in progress." },
-                    "answers": { "type": "array", "items": { "type": "string" }, "description": "To a subagent waiting on several questions: one answer per question, in the order asked." },
-                    "decision": { "type": "string", "enum": ["allow", "deny"], "description": "To a subagent you started that waits on an approval you were told of (a command, an edit, the user's browser): allow or deny it." }
+                    "steer": { "type": "boolean", "description": "True by default: a busy reader takes it into its running turn at its next step, without interrupting a tool (Grok and Cursor read it when their turn ends). false holds it until the turn ends, for something that must not touch the work in progress." },
+                    "answers": { "type": "array", "items": { "type": "string" }, "description": "To a subagent waiting on several questions: one answer per question, in the order asked. With one question, text is enough." },
+                    "decision": { "type": "string", "enum": ["allow", "deny"], "description": "To a subagent you started that waits on an approval you were told of (a command, an edit, the user's browser; only full autonomy hears of them): allow or deny it. text, if any, follows as a message." },
                 },
                 "required": ["to"]
             }),
@@ -2254,11 +2326,9 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "delegate",
             description: concat!(
-                "Hand one job to a subagent: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, nested under you. It sees nothing of your conversation: put everything it needs in the prompt. Your harness's own subagent tool (Agent, spawn_agent) is for a helper of the same provider and model; delegate is for another provider or model, set autonomy or effort, or a worktree of its own. ",
-                "Each time it ends a turn you started, its final message, its result, comes back to you; a bot or a session is woken by it as a turn of its own (results that come close together are one turn), so end your turn rather than wait or poll. A turn the user starts in its tab returns its result only to the user. read_session reads what it did, send_message gives it more or answers its question, stop_session ends it. ",
-                "wait: true blocks until its turn ends and returns the result, or earlier with its questions if it asks one or waits on the user; timeout_s is 600 by default and 3600 at most, and on timeout it keeps working (status running). For work that takes more than a few minutes, do not wait. ",
-                "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. A subagent keeps its conversation, and every request it makes reads all of it again: send it what follows from its job (a fix, an answer) and delegate a new job to a new subagent. If it finished or was stopped, your next send_message resumes it. ",
-                "request_id makes a retry safe: the same id returns the subagent the first call made. Use start_session instead when the user wants a separate session they can see and talk to. To hand work to a bot, use send_message."
+                "Hand one job to a subagent: a CLI (claude, codex, opencode or grok) working on `prompt` in this workspace. It sees nothing of your conversation, so the prompt carries everything. For a helper on your own provider and model, your harness's subagent tool is enough; delegate is for another provider or model, other settings, or a worktree of its own. ",
+                "Its final message is its result and wakes you when its turn ends, so end your turn instead of waiting. Send it what follows from the same job (a fix, an answer); a new job goes to a new subagent, since every request it makes reads its whole conversation again. It never gets more autonomy than you. ",
+                "A session the user wants to see and talk to is start_session; work for a bot goes by send_message."
             ),
             schema: start_schema(true),
             audience: Audience::EVERYONE,
@@ -2267,10 +2337,8 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "start_session",
             description: concat!(
-                "Start a separate session: a provider CLI (claude, codex, opencode or grok) working on prompt, in this workspace, that shows in the sidebar like one the user opened. It is the user's: it works for the user, returns its result to nobody, is not capped and is not ended when idle. ",
-                "Use it when the user wants a session they can see and talk to. Do not use it just because the user said \"subagent\": that is delegate. ",
-                "It sees nothing of your conversation: put everything it needs in the prompt. Its first prompt arrives in a message naming you, so it can answer with send_message to your id; to coordinate, say so in the prompt (\"product decisions: ask me with send_message to <your id>, not the user\"). read_session and stop_session are for subagents. ",
-                "worktree: current (yours, the default), new (a fresh branch and worktree of its own), or a branch name or worktree path. It runs with your autonomy or less, never more. request_id makes the call safe to retry: the same id from you returns the session the first call made. For several at once, start_sessions."
+                "Start a session for the user: it shows in their sidebar like one they opened, works for them and returns its result to nobody. Use it when the user wants a session they can see and talk to, not because they said \"subagent\" (that is delegate). ",
+                "Its prompt carries everything it needs, and it can write back to you with send_message if the prompt says so. It never gets more autonomy than you. For several at once, start_sessions."
             ),
             schema: start_schema(false),
             audience: Audience::PARENTS,
@@ -2279,9 +2347,8 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "start_sessions",
             description: concat!(
-                "Start several separate sessions in one call: sessions is a list of 1 to 20 entries, each what start_session takes (prompt, model and effort, which are required; provider, worktree, name, autonomy), each with its own prompt. Each is the user's, like one start_session makes: it shows in the sidebar, returns its result to nobody and is not capped. ",
-                "Each entry succeeds or fails on its own, and the call returns both: sessions has one item per entry, in order, with ok, and on a failure the error. A worktree made for an entry that then failed is kept and named in its item. More than 20 entries is refused whole, before anything starts. ",
-                "request_id makes the whole call safe to retry. Use it for independent jobs that each need a session of their own; for one, use start_session."
+                "Start up to 20 sessions for the user in one call, each what start_session takes, with its own prompt. Each succeeds or fails on its own: sessions in the answer has one item per entry, in order, with ok and, on a failure, the error; a worktree made for an entry that then failed is kept and named in its item. More than 20 is refused whole, before anything starts. ",
+                "For independent jobs that each need a session of their own; for one, start_session."
             ),
             schema: json!({
                 "type": "object",
@@ -2314,7 +2381,11 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "read_session",
-            description: "Read a conversation in this workspace as numbered lines (#12 is block 12): what was said, and each tool that ran as one line (include_tools adds their output). Without session: your own conversation; with an id, any session or bot here. What it reads: query searches it (words, not meaning) and answers hits, each with at, when, role and the words around the match (a short message whole), the best hit with its neighbours; around reads the blocks either side of a block number, to scroll from a hit or a line; since reads on from a cursor; days alone reads that many days back, oldest first; nothing reads the tail. Up to max_bytes (16 KB by default, 256 KB at most). cursor is where a read stopped: pass it back as since to read only what is new; more says there is more. Only the session a subagent returns its result to advances what it has seen, with since or the tail and no roles, so another session reading it never swallows a result. status says whether it is waiting on a question (answer it with send_message), on an approval you can decide (send_message with decision), or on the user.",
+            description: concat!(
+                "Read a conversation here as numbered lines (#12 is block 12): what was said, and each tool that ran as one line. Without session it is your own; with an id, any session or bot here. query searches it (words, not meaning) and answers hits with the words around each match; around reads the blocks either side of a block number, to scroll from a hit; since reads on from a cursor; days alone reads that many days back; nothing reads the tail. ",
+                "cursor is where a read stopped: pass it back as since to read only what is new. Only the session a subagent returns its result to advances what it has seen (with since or the tail, and no roles), so another reader never swallows a result. ",
+                "status says whether it waits on a question (answer with send_message), an approval you can decide (send_message with decision), or the user."
+            ),
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -2326,7 +2397,7 @@ pub fn catalog() -> Vec<Tool> {
                     "days": { "type": "integer", "minimum": 1, "description": "With query: only the last N days. Alone: read from N days ago on." },
                     "roles": { "type": "array", "items": { "type": "string", "enum": ROLES }, "description": "Only these lines. A search looks in user and assistant by default; the rest read every role." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": HITS_MAX, "description": "With query: most hits, 8 by default." },
-                    "max_bytes": { "type": "integer", "minimum": 1, "maximum": READ_MAX },
+                    "max_bytes": { "type": "integer", "minimum": 1, "maximum": READ_MAX, "description": "Most bytes to read: 16 KB by default, 256 KB at most." },
                     "include_tools": { "type": "boolean", "description": "Add each tool's output under its line; a search also looks in tool rows." }
                 }
             }),
@@ -2375,7 +2446,7 @@ pub fn catalog() -> Vec<Tool> {
                     "session": session_arg(),
                     "action": { "type": "string", "enum": ["rename", "effort", "delete"] },
                     "name": { "type": "string", "description": "With rename: the new name." },
-                    "effort": { "type": "string", "description": "With effort: low, medium, high, xhigh or max for claude; minimal to max for codex; low to xhigh for grok. opencode carries it in the model id and refuses." }
+                    "effort": { "type": "string", "description": "With effort: a level its provider takes (list_models). opencode carries it in the model id and refuses." }
                 },
                 "required": ["session", "action"]
             }),
@@ -2438,7 +2509,7 @@ impl ToolFamily for SessionTools {
 
     fn run(&self, caller: &Caller, name: &str, args: &Value) -> Result<ToolOutput, String> {
         let out = match name {
-            "list_peers" => self.peers(caller)?,
+            "list_peers" => self.peers(caller, args)?,
             "send_message" => self.send(caller, args)?,
             "delegate" => self.start(caller, args, Start::Delegate)?,
             "start_session" => self.start(caller, args, Start::Launch)?,
@@ -6800,18 +6871,16 @@ time.sleep(600)
         assert!(shell.is_err_and(|e| e.contains("session of the user's")));
         // Listing is not driving either: someone else's subagent is among the
         // stranger's peers, writable, and the parent's own is too.
-        let listed = w.call(&stranger, "list_peers", json!({})).expect("list");
-        let seen = listed.as_array().unwrap().iter().find(|row| row["id"] == id).expect("listed to a stranger");
+        let seen = w.peer(&stranger, &id);
         assert_eq!(
-            (seen["parent"].clone(), seen["write"].clone()),
-            (json!("mine (terminal ".to_string() + parent.session_id().unwrap() + ")"), json!(true)),
+            (seen["parent"].clone(), seen.get("write").cloned()),
+            (json!("mine (terminal ".to_string() + parent.session_id().unwrap() + ")"), None),
             "{seen}"
         );
-        let mine = w.call(&parent, "list_peers", json!({})).expect("list");
-        let row = mine.as_array().unwrap().iter().find(|row| row["id"] == id).expect("its child");
+        let row = w.peer(&parent, &id);
         assert_eq!(
-            (row["kind"].clone(), row["parent"].clone(), row["write"].clone()),
-            (json!("session"), json!("you"), json!(true)),
+            (row["type"].clone(), row["parent"].clone(), row.get("write").cloned()),
+            (json!("subagent"), json!("you"), None),
             "{row}"
         );
         w.settle(&id);
@@ -7095,7 +7164,7 @@ time.sleep(600)
             );
         }
         let start = catalog().into_iter().find(|tool| tool.name == "start_session").unwrap();
-        assert!(start.description.contains("Do not use it just because the user said \"subagent\""), "{}", start.description);
+        assert!(start.description.contains("not because they said \"subagent\" (that is delegate)"), "{}", start.description);
         assert!(w.tools.instructions(&shell).is_none(), "the terminal's own text says it already");
         let bot = w.session("bot", "Planner", "full");
         // A bot's prompt is Crew's and says it all: nothing to add until it has subagents.
@@ -7503,8 +7572,19 @@ time.sleep(600)
         }
 
         fn peer(&self, caller: &Caller, id: &str) -> Value {
-            let peers = self.call(caller, "list_peers", json!({})).expect("peers");
-            peers.as_array().unwrap().iter().find(|row| row["id"] == id).cloned().unwrap_or(Value::Null)
+            self.peers(caller, json!({ "filter": "all", "limit": 100 }))["peers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == id)
+                .cloned()
+                .unwrap_or(Value::Null)
+        }
+
+        /// What `list_peers` answers with `args`, as data: it is JSON in the answer's own text.
+        fn peers(&self, caller: &Caller, args: Value) -> Value {
+            let text = self.call(caller, "list_peers", args).expect("peers");
+            serde_json::from_str(text.as_str().expect("text")).expect("list_peers answers in JSON")
         }
     }
 
@@ -7609,23 +7689,24 @@ time.sleep(600)
         delivered(&w.user(), bot.session_id().unwrap());
         w.settle(bot.session_id().unwrap());
         // The listing says the same.
-        assert_eq!(w.peer(&shell, &child)["write"], json!(true));
-        assert_eq!(w.peer(&other, &child)["write"], json!(true));
-        assert_eq!(w.peer(&other, &top)["write"], json!(true));
+        // `write` is said only when it is false.
+        assert!(w.peer(&shell, &child).get("write").is_none());
+        assert!(w.peer(&other, &child).get("write").is_none());
+        assert!(w.peer(&other, &top).get("write").is_none());
         assert_eq!(w.peer(&careful, &child)["write"], json!(false));
-        assert_eq!(w.peer(&careful, ask_peer.session_id().unwrap())["write"], json!(true));
-        assert_eq!(w.peer(&bot, shell.session_id().unwrap())["write"], json!(true));
-        assert_eq!(w.peer(&bot, shell.session_id().unwrap())["kind"], "session");
+        assert!(w.peer(&careful, ask_peer.session_id().unwrap()).get("write").is_none());
+        assert!(w.peer(&bot, shell.session_id().unwrap()).get("write").is_none());
+        assert_eq!(w.peer(&bot, shell.session_id().unwrap())["type"], "session");
         assert_eq!(
-            (w.peer(&bot, &chat.id)["kind"].clone(), w.peer(&bot, &chat.id)["write"].clone()),
-            (json!("session"), json!(true))
+            (w.peer(&bot, &chat.id)["type"].clone(), w.peer(&bot, &chat.id).get("write").cloned()),
+            (json!("session"), None)
         );
         assert!(w.peer(&bot, bot.session_id().unwrap()).is_null(), "a caller is not its own peer");
         // An exited subagent is listed to everyone and takes a letter as before.
         w.call(&shell, "stop_session", json!({ "session": child })).expect("stop");
         for caller in [&shell, &other, &bot] {
             assert_eq!(w.peer(caller, &child)["status"], "exited");
-            assert_eq!(w.peer(caller, &child)["write"], json!(true));
+            assert!(w.peer(caller, &child).get("write").is_none());
         }
         let resumed = w.call(&other, "send_message", json!({ "to": child, "text": "more" })).expect("send");
         assert_eq!(resumed["delivery"], "resumed", "{resumed}");
@@ -8062,8 +8143,8 @@ time.sleep(600)
         // Listed for what it is, and the launcher's chat says it started it.
         let peer = w.peer(&bot, &id);
         assert_eq!(
-            (peer["kind"].clone(), peer["launched_by"].clone(), peer["write"].clone()),
-            (json!("session"), json!("you"), json!(true)),
+            (peer["type"].clone(), peer["launched_by"].clone(), peer.get("write").cloned()),
+            (json!("session"), json!("you"), None),
             "{peer}"
         );
         assert!(peer.get("parent").is_none(), "{peer}");
@@ -8179,10 +8260,7 @@ time.sleep(600)
         let other = w.session("bot", "Other", "full");
         let id = w.start(&bot, "find it");
         w.settle(&id);
-        let shown = |w: &World, who: &Caller| {
-            let listed = w.call(who, "list_peers", json!({})).expect("peers");
-            listed.as_array().unwrap().iter().find(|row| row["id"] == json!(id)).cloned().expect("listed")
-        };
+        let shown = |w: &World, who: &Caller| w.peer(who, &id);
         let set = |used: u64, stale: Option<bool>| {
             w.turns
                 .record_context(&id, crew_protocol::ContextReading { used, window: Some(200_000), auto_compact_at: None, stale });
@@ -8209,10 +8287,7 @@ time.sleep(600)
         let bot = w.session("bot", "Planner", "full");
         let id = w.start(&bot, "find it");
         w.settle(&id);
-        let peer = |w: &World| {
-            let listed = w.call(&bot, "list_peers", json!({})).expect("peers");
-            listed.as_array().unwrap().iter().find(|row| row["id"] == json!(id)).cloned().expect("the child is listed")
-        };
+        let peer = |w: &World| w.peer(&bot, &id);
         let from = crew_protocol::BotRef { id: id.clone(), name: "kid".into(), kind: Some("session".into()) };
         let unread = |value: &Value| value.get("context_used").is_none();
 
@@ -11097,8 +11172,136 @@ time.sleep(600)
         assert!(from_careful(&chat.id).get("launched_by").is_none());
         // `write` is the reach rule: an ask-autonomy caller cannot write up.
         assert_eq!(from_careful(&top)["write"], false);
-        assert_eq!(w.peer(&bot, &top)["write"], true);
+        assert!(w.peer(&bot, &top).get("write").is_none(), "write is said only when it is false");
         assert_eq!(w.peer(&careful, &top)["write"], false);
+    }
+
+    /// A workspace after months of use, as a real call once found it: 517 idle sessions of
+    /// the user's, 37 idle and 49 exited subagents, some bots. By default a caller is told only
+    /// who it may need (the bots, its own subagents that have not exited and the busy sessions)
+    /// and how many are left out; `filter`, `q`, `limit` and `cursor` reach the rest.
+    #[test]
+    #[allow(clippy::disallowed_macros)] // the sizes are the point: `--nocapture` shows them
+    fn list_peers_in_a_crowded_workspace_lists_who_may_be_needed_and_pages_the_rest() {
+        let w = world();
+        let store = w.turns.store();
+        let me = w.session("bot", "Planner", "full");
+        let me_id = me.session_id().unwrap().to_string();
+        let other_bot = w.session("bot", "Reviewer", "full");
+        let child_of = |parent: &str, name: String, status: &str| {
+            let row = session::create_child(
+                store,
+                w.workspace.clone(),
+                name,
+                "claude".into(),
+                MODEL.into(),
+                "full".into(),
+                None,
+                Some(parent.into()),
+            )
+            .unwrap();
+            session::set_status(store, row.id.clone(), status.into()).unwrap();
+            row.id
+        };
+        let mine_working = child_of(&me_id, "Auditor".into(), "working");
+        let mine_idle = child_of(&me_id, "Tester".into(), "idle");
+        let mine_exited = child_of(&me_id, "Old job".into(), "exited");
+        let others_parent = other_bot.session_id().unwrap().to_string();
+        for n in 0..37 {
+            child_of(&others_parent, format!("Subagent number {n}"), "idle");
+        }
+        for n in 0..49 {
+            child_of(&others_parent, format!("Finished subagent {n}"), "exited");
+        }
+        let mut busy = Vec::new();
+        for n in 0..517 {
+            let name = if n == 200 { "Login page redesign".to_string() } else { format!("Session of the user number {n}") };
+            let row = session::create(
+                store,
+                w.workspace.clone(),
+                "terminal".into(),
+                name,
+                "claude".into(),
+                MODEL.into(),
+                String::new(),
+                "full".into(),
+            )
+            .unwrap();
+            if n % 170 == 0 {
+                session::set_status(store, row.id.clone(), "working".into()).unwrap();
+                busy.push(row.id);
+            }
+        }
+
+        let ids = |list: &Value| -> Vec<String> {
+            list["peers"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap().to_string()).collect()
+        };
+        let by_default = w.call(&me, "list_peers", json!({})).expect("peers");
+        let text = by_default.as_str().expect("text");
+        let list: Value = serde_json::from_str(text).expect("JSON");
+        let mut expected = vec![other_bot.session_id().unwrap().to_string(), mine_working.clone(), mine_idle.clone()];
+        expected.extend(busy.iter().cloned());
+        let mut listed = ids(&list);
+        listed.sort();
+        expected.sort();
+        assert_eq!(listed, expected, "the other bot, my subagents that have not exited, the busy sessions");
+        assert!(!listed.contains(&mine_exited));
+        assert_eq!(list["hidden"], json!("513 sessions, 87 subagents: filter or q shows them"), "{list}");
+        assert!(list.get("next").is_none());
+        // One row to a line, no indentation, and what holds for most rows is not said.
+        assert!(text.lines().count() <= 1 + 7 && !text.contains("  "), "{text}");
+        assert!(!text.contains("\"write\"") && !text.contains("main checkout") && !text.contains("\"kind\""), "{text}");
+        let auditor = list["peers"].as_array().unwrap().iter().find(|row| row["id"] == json!(mine_working)).unwrap();
+        assert_eq!(
+            (auditor["type"].clone(), auditor["parent"].clone(), auditor["status"].clone()),
+            (json!("subagent"), json!("you"), json!("working"))
+        );
+
+        // What it was: every row, pretty-printed, with the fields every row repeats.
+        let before: usize = {
+            let rows: Vec<Value> = session::list(store, w.workspace.clone()).unwrap().iter().filter(|row| row.id != me_id).map(|row| json!({
+                "id": row.id, "name": row.name, "type": if row.kind == "child" { "subagent" } else if row.kind == "bot" { "bot" } else { "session" },
+                "kind": if row.kind == "bot" { "bot" } else { "session" }, "status": row.status, "worktree": "main checkout", "write": true,
+            })).collect();
+            serde_json::to_string_pretty(&rows).unwrap().len()
+        };
+        println!("list_peers over 612 rows: {before} bytes before, {} bytes now", text.len());
+        assert!(text.len() * 20 < before, "{} against {before}", text.len());
+
+        // The rest by filter, a page at a time.
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut args = json!({ "filter": "sessions", "limit": 100 });
+            if let Some(cursor) = &cursor {
+                args["cursor"] = json!(cursor);
+            }
+            let page = w.peers(&me, args);
+            seen.extend(ids(&page));
+            match page["next"].as_str() {
+                Some(next) => cursor = Some(next.to_string()),
+                None => break,
+            }
+        }
+        assert_eq!(seen.len(), 517, "every session of the user's, each once");
+        assert_eq!(seen.iter().collect::<std::collections::HashSet<_>>().len(), 517);
+        assert_eq!(
+            ids(&w.peers(&me, json!({ "filter": "subagents", "limit": 100 }))).len(),
+            3 + 37 + 49,
+            "every subagent here, mine and the others'"
+        );
+        assert_eq!(w.peers(&me, json!({ "filter": "subagents" }))["next"], "30", "a page is 30 rows unless limit says more");
+        assert_eq!(ids(&w.peers(&me, json!({ "filter": "bots" }))), [other_bot.session_id().unwrap().to_string()]);
+        // A search looks at everyone, by name or id, and a filter narrows it.
+        assert_eq!(w.peers(&me, json!({ "q": "login REDESIGN" }))["peers"].as_array().unwrap().len(), 1);
+        assert_eq!(w.peers(&me, json!({ "q": "finished SUBAGENT", "limit": 100 }))["peers"].as_array().unwrap().len(), 49);
+        assert!(w.peers(&me, json!({ "q": "finished subagent", "filter": "sessions" }))["peers"].as_array().unwrap().is_empty());
+        assert_eq!(ids(&w.peers(&me, json!({ "q": &mine_exited[..12] }))), [mine_exited.clone()]);
+        // A bad filter or cursor says what it takes.
+        assert!(w
+            .call(&me, "list_peers", json!({ "filter": "idle" }))
+            .is_err_and(|e| e.contains("bots, subagents, sessions, all")));
+        assert!(w.call(&me, "list_peers", json!({ "cursor": "abc" })).is_err());
     }
 
     fn recorded(w: &World) -> (Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<String>>>) {
@@ -11337,7 +11540,7 @@ time.sleep(600)
         assert_eq!(kid.autonomy(), "auto");
         let to_parent = w.call(&kid, "send_message", json!({ "to": lead.session_id().unwrap(), "text": "a question" }));
         assert!(to_parent.is_ok(), "{to_parent:?}");
-        assert_eq!(w.peer(&kid, lead.session_id().unwrap())["write"], json!(true));
+        assert!(w.peer(&kid, lead.session_id().unwrap()).get("write").is_none(), "a subagent reaches its parent");
         let to_other = w.call(&kid, "send_message", json!({ "to": other.session_id().unwrap(), "text": "hi" }));
         assert!(to_other.is_err_and(|e| e.contains("allowed more than it is")));
         w.settle(lead.session_id().unwrap());

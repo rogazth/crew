@@ -74,7 +74,7 @@ pub fn default_effort(provider: &str) -> &'static str {
 pub fn effort_property() -> Value {
     json!({
         "type": "string",
-        "description": "Required. How hard it thinks: low, medium, high, xhigh or max for claude; minimal to max for codex; low to xhigh for grok; \"none\" for opencode, whose model id carries it. Choose it for the job; nothing defaults it."
+        "description": "Required. How hard it thinks, chosen for the job; nothing defaults it. list_models says which levels each provider takes."
     })
 }
 
@@ -84,11 +84,8 @@ pub fn effort_property() -> Value {
 pub fn model_property() -> Value {
     json!({
         "type": "string",
-        "description": format!(
-            "Required. Choose it for the job: a lighter model for lookups, tests and screenshots, a stronger one for hard work; nothing defaults it. \
-             A model belongs to one provider and is spelled differently by each, so pass the two together. What there is:\n{}",
-            model_sheet()
-        )
+        "description": "Required. A lighter model for lookups, tests and screenshots, a stronger one for hard work; nothing defaults it. \
+             A model belongs to one provider and each spells it differently, so pass the provider too. list_models has the ids."
     })
 }
 
@@ -446,15 +443,13 @@ pub(crate) fn provider_names() -> Vec<&'static str> {
     PROVIDERS.iter().map(|(id, _)| *id).collect()
 }
 
-/// Every model there is, grouped by the provider that has it.
+/// Every model there is, grouped by the provider that has it: what a refusal
+/// says when a call named a model that is nowhere.
 ///
-/// It rides in `create_bot`'s own schema rather than behind a tool of its
-/// own: the moment a bot needs a model id is the moment it is reading this
-/// schema, and there is no second moment. Thirty-odd ids are shorter than most
-/// tools' arguments, and only a turn that looks up `create_bot` pays for
-/// them. Without it a bot guesses from memory — `grok-4.6` under codex,
-/// which is neither the provider nor the spelling — and reports back that the
-/// model does not exist here.
+/// It is not in the schema of the tools that take a model. A list that changes
+/// when a model ships changes every tool listing with it, and each open
+/// session then pays its whole prompt cache again; `list_models` answers it
+/// on demand instead, and the schemas stay as they are.
 pub(crate) fn model_sheet() -> String {
     let sheet = PROVIDERS
         .iter()
@@ -501,6 +496,31 @@ fn listed_models(_provider: &str) -> Vec<String> {
     Vec::new()
 }
 
+/// `list_models`: each provider's models, spelled as `model` takes them, and the
+/// efforts each takes, as its CLI lists them now.
+fn list_models(args: &Value) -> Result<Value, String> {
+    let only = text(args.get("provider"));
+    let all = catalogue();
+    if let Some(only) = &only {
+        if !all.iter().any(|(provider, _)| provider == only) {
+            return Err(format!("No provider {only}. One of: {}.", provider_names().join(", ")));
+        }
+    }
+    let lines: Vec<String> = all
+        .into_iter()
+        .filter(|(provider, _)| only.as_deref().is_none_or(|only| only == *provider))
+        .map(|(provider, models)| {
+            let effort = match efforts(provider) {
+                [] => "none".to_string(),
+                levels => levels.join(", "),
+            };
+            let models = if models.is_empty() { "whatever its CLI lists".to_string() } else { models.join(", ") };
+            format!("{provider} (effort: {effort}): {models}")
+        })
+        .collect();
+    Ok(Value::String(lines.join("\n")))
+}
+
 /// Every tool Crew has, its families' included, for the CLI to build a
 /// command from each: a person at a shell has no prompt to keep them out of.
 pub fn every_tool() -> Vec<Tool> {
@@ -539,8 +559,20 @@ pub(crate) fn catalog() -> Vec<Tool> {
     });
     vec![
         Tool {
+            name: "list_models",
+            description: "The models each provider offers, spelled as `model` takes them, and the efforts each takes. Look here before choosing one for create_bot, delegate or start_session: an id guessed from memory is refused.",
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "provider": { "type": "string", "enum": provider_names(), "description": "Only this provider's. Omit for all." }
+                }
+            }),
+            audience: Audience::EVERYONE,
+            cli: vec![cli("models", "list").alias(&["ls"]).eg("crew models list\n  crew models list --provider codex")],
+        },
+        Tool {
             name: "create_bot",
-            description: "Create a new bot in this workspace. It stays idle until the user messages it or a routine wakes it. Provider defaults to yours, the model is yours to choose for its job, and it runs with your autonomy: you cannot make one that is allowed more than you are.",
+            description: "Create a bot in this workspace. It stays idle until the user messages it or a routine wakes it, and runs with your autonomy at most.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -705,6 +737,86 @@ pub fn on_demand(name: &str) -> bool {
     !LOADED.contains(&name)
 }
 
+/// What opencode's server lists beside the core: it puts every tool of a server
+/// in each request, so a long list is paid for in every turn of every session. A
+/// session loads the rest with this tool, and the server tells opencode its
+/// list changed.
+pub const TOOL_SEARCH: &str = "tool_search";
+/// Where the server says which tools it has loaded, in `tools/list`.
+pub const LOADED_PARAM: &str = "_crewLoaded";
+/// Where `tool_search` says which tools it found, in the `_meta` of its answer: for
+/// the server to keep, not for the model to read.
+pub const LOADED_META: &str = "crew/loaded";
+const SEARCH_MAX: usize = 10;
+
+/// The tools opencode lists without a search: what a turn of any kind of session
+/// reaches for without thinking, since its one server cannot list one thing to a
+/// bot and another to a subagent. A bot talks (`send_message`, `list_peers`),
+/// looks back (`read_session`), hands off (`delegate`) and keeps what it learns
+/// (`memory`); a subagent needs the first three, and a session of the user's
+/// the same as a bot but for memory. `start_session`, the process, browser and
+/// routine tools and the rest are named in the prompt and loaded when a job asks.
+pub fn opencode_core(name: &str) -> bool {
+    matches!(name, "list_peers" | "send_message" | "read_session" | "delegate" | "memory")
+}
+
+fn tool_search_tool() -> Value {
+    json!({
+        "name": TOOL_SEARCH,
+        "description": "Lists the tools your instructions name that are not listed yet, such as the process, browser and routine tools, so you can call them. Search by a tool's name or by words for what it does.",
+        "inputSchema": {
+            "type": "object",
+            "properties": { "query": { "type": "string", "description": "A tool's name, or words for what you need." } },
+            "required": ["query"]
+        }
+    })
+}
+
+/// `tool_search`: the tools this caller may call that match `query`, best first, as
+/// names; the server that answers loads them.
+fn search_tools(host: &Host<'_>, caller: &Caller, args: &Value) -> Value {
+    let query = text(args.get("query")).unwrap_or_default().to_lowercase();
+    let terms: Vec<&str> = query
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map(|term| term.trim_start_matches("crew__").trim_start_matches("crew_"))
+        .filter(|term| !term.is_empty())
+        .collect();
+    let kind = caller.kind();
+    let candidates: Vec<Tool> =
+        host.toolbox.visible(kind).into_iter().map(|entry| entry.tool).filter(|tool| !opencode_core(tool.name)).collect();
+    let score = |tool: &Tool| -> usize {
+        let (name, description) = (tool.name.to_lowercase(), tool.description.to_lowercase());
+        terms
+            .iter()
+            .map(|term| match () {
+                _ if *term == name => 100,
+                _ if name.contains(term) => 3,
+                _ if description.contains(term) => 1,
+                _ => 0,
+            })
+            .sum()
+    };
+    let mut found: Vec<(usize, &Tool)> =
+        candidates.iter().map(|tool| (score(tool), tool)).filter(|(score, _)| *score > 0).collect();
+    found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    found.truncate(SEARCH_MAX);
+    if found.is_empty() {
+        let names: Vec<&str> = candidates.iter().map(|tool| tool.name).collect();
+        return json!({ "content": [{ "type": "text", "text": format!("No tool matches \"{}\". Not listed yet: {}.", query.trim(), names.join(", ")) }] });
+    }
+    let lines: Vec<String> = found
+        .iter()
+        .map(|(_, tool)| {
+            let first = tool.description.split(". ").next().unwrap_or("").trim_end_matches('.');
+            format!("{}: {first}.", tool.name)
+        })
+        .collect();
+    json!({
+        "content": [{ "type": "text", "text": format!("Listed now, call them as usual:\n{}", lines.join("\n")) }],
+        "_meta": { LOADED_META: found.iter().map(|(_, tool)| tool.name).collect::<Vec<_>>() }
+    })
+}
+
 /// The two words models have mixed up before, said the same way wherever a
 /// model reads them: here, in `instructions()`, and in the session tools.
 pub const GLOSSARY: &str = "A bot is a persistent identity: a name, a mailbox and a history; send_message reaches it. A session is one provider CLI (claude, codex, opencode, grok) running a conversation; a bot outlives its sessions, and a session can be thrown away. A subagent is a session started with delegate to do one job for the session that started it, with any provider: nested under its parent and returning its result to it. A session of the user's, an independent one, is started with start_session: it shows in the sidebar like one the user opened, starts on the prompt it was given and returns its result to nobody. A message is written with send_message; it arrives as a turn, in an envelope that names who wrote it. A result is a subagent's final message of a turn its parent started; it needs no tool. A subagent works for the session that started it; a session works for the user.";
@@ -847,14 +959,31 @@ pub fn handle(host: &Host<'_>, caller: &Caller, method: &str, params: Value) -> 
 /// to its own: a tool outside its kind is refused saying so, not hidden.
 pub fn handle_opencode(host: &Host<'_>, caller: Option<&Caller>, method: &str, params: Value) -> Result<Value, String> {
     match (method, caller) {
-        ("tools/list", _) => Ok(json!({
-            "tools": host
+        // The core, what a session has loaded since (`LOADED_PARAM`) and the tool that
+        // loads more. The server that asks keeps what was loaded; nothing here does.
+        ("tools/list", _) => {
+            let loaded: Vec<&str> = params
+                .get(LOADED_PARAM)
+                .and_then(Value::as_array)
+                .map(|names| names.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let mut tools: Vec<Value> = host
                 .toolbox
                 .visible_to_any()
                 .iter()
-                .map(|(entry, kind)| describe(&entry.tool, *kind))
-                .collect::<Vec<_>>()
-        })),
+                .filter(|(entry, _)| opencode_core(entry.tool.name) || loaded.contains(&entry.tool.name))
+                .map(|(entry, kind)| {
+                    let mut listed = describe(&entry.tool, *kind);
+                    // opencode has no use for what Claude reads here.
+                    if let Some(map) = listed.as_object_mut() {
+                        map.remove("_meta");
+                    }
+                    listed
+                })
+                .collect();
+            tools.push(tool_search_tool());
+            Ok(json!({ "tools": tools }))
+        }
         // Asked once for the whole folder, so it cannot name one session's
         // tools or notes the way `instructions` does for a caller.
         ("instructions", _) => Ok(json!({
@@ -864,6 +993,9 @@ pub fn handle_opencode(host: &Host<'_>, caller: Option<&Caller>, method: &str, p
                 crate::prompts::CREW
             )
         })),
+        ("tools/call", Some(caller)) if params.get("name").and_then(Value::as_str) == Some(TOOL_SEARCH) => {
+            Ok(search_tools(host, caller, params.get("arguments").unwrap_or(&Value::Null)))
+        }
         ("tools/call", Some(caller)) => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let kind = caller.kind();
@@ -954,6 +1086,7 @@ fn run(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Too
 fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Value, String> {
     let store = host.store;
     match name {
+        "list_models" => list_models(args),
         "create_bot" => create_bot(store, host.transcripts, host.on_created, caller, args),
         "update_description" => update_description(store, host.transcripts, caller, bot(caller, name)?, args),
         "memory" => memory(host, caller, bot(caller, name)?, args),
@@ -2032,17 +2165,18 @@ mod tests {
     /// opencode bot inherits its own provider as the default and is told it
     /// does not exist. It cannot create any bot at all without naming someone
     /// else's provider, and nobody can create an opencode bot.
-    /// The catalogue lives in one const and is read into the schema, so a model
-    /// added to one cannot go missing from the other — which is how an agent
-    /// ends up guessing a spelling.
+    /// The catalogue lives in one const and `list_models` reads it, so a model added there
+    /// cannot go missing from what an agent is told; the schemas only point to it.
     #[test]
-    fn the_create_schema_names_every_model_there_is() {
+    fn the_create_schema_points_to_list_models_for_the_models() {
         let tool = catalog().into_iter().find(|tool| tool.name == "create_bot").expect("create_bot");
         let schema = describe(&tool, CallerKind::Bot).to_string();
+        assert!(schema.contains("list_models"), "{schema}");
+        let listed = list_models(&json!({})).expect("models");
         for (provider, models) in PROVIDERS {
-            assert!(schema.contains(provider), "{provider} is not in the schema");
+            assert!(listed.as_str().is_some_and(|text| text.contains(provider)), "{provider} is not in list_models");
             for model in *models {
-                assert!(schema.contains(model), "{model} is not in the schema");
+                assert!(listed.as_str().is_some_and(|text| text.contains(model)), "{model} is not in list_models");
             }
         }
     }
@@ -2442,10 +2576,11 @@ mod tests {
         toolbox
     }
 
-    /// Every session in an opencode folder is shown one list, so it has to
-    /// hold what any kind of caller may call, and nothing else.
+    /// Every session in an opencode folder is shown one list: a core of what any kind
+    /// of session reaches for, `tool_search`, and what the server has loaded since. What
+    /// can be loaded is what any kind of caller may call, and nothing else.
     #[test]
-    fn opencodes_shared_list_is_the_union_of_what_each_kind_may_call() {
+    fn opencode_lists_a_core_and_a_search_and_what_was_loaded() {
         let store = store();
         let transcripts = TranscriptHub::new(store.clone());
         let toolbox = session_family();
@@ -2457,25 +2592,127 @@ mod tests {
             toolbox: &toolbox,
             user_turn: &|_| false,
         };
-        let out = handle_opencode(&host, None, "tools/list", json!({})).expect("list");
-        let listed: Vec<&str> = out["tools"].as_array().expect("tools").iter().filter_map(|t| t["name"].as_str()).collect();
+        let names = |params: Value| -> Vec<String> {
+            let out = handle_opencode(&host, None, "tools/list", params).expect("list");
+            out["tools"].as_array().expect("tools").iter().filter_map(|t| t["name"].as_str()).map(str::to_string).collect()
+        };
+        let mut core = names(json!({}));
+        core.sort_unstable();
+        assert_eq!(core, ["delegate", "list_peers", "memory", "read_session", "send_message", "tool_search"]);
 
+        let mut more = names(json!({ LOADED_PARAM: ["start_session", "update_description", "make_tea"] }));
+        more.sort_unstable();
+        assert_eq!(
+            more,
+            [
+                "delegate",
+                "list_peers",
+                "memory",
+                "read_session",
+                "send_message",
+                "start_session",
+                "tool_search",
+                "update_description"
+            ],
+            "a name nobody has is not listed"
+        );
+        // Claude's marker is no use to opencode.
+        let out = handle_opencode(&host, None, "tools/list", json!({ LOADED_PARAM: ["start_session"] })).expect("list");
+        assert!(out["tools"].as_array().unwrap().iter().all(|t| t.get("_meta").is_none()), "{out}");
+
+        // Everything loadable is in what some kind may call.
         let mut union: Vec<&str> = Vec::new();
         for kind in [CallerKind::Bot, CallerKind::Terminal, CallerKind::Child, CallerKind::User] {
-            for name in toolbox.visible_names(kind) {
-                if !union.contains(&name) {
-                    union.push(name);
-                }
+            union.extend(toolbox.visible_names(kind));
+        }
+        let everything = names(json!({ LOADED_PARAM: union.clone() }));
+        assert_eq!(
+            everything.len(),
+            union.iter().collect::<std::collections::HashSet<_>>().len() + 1,
+            "each once, and the search"
+        );
+    }
+
+    /// `tool_search` finds by name and by what a tool says, only among what the caller may
+    /// call and has not got already, and says what it found to the server in `_meta`.
+    #[test]
+    fn tool_search_finds_what_the_caller_may_call_and_says_so_to_the_server() {
+        let store = store();
+        let transcripts = TranscriptHub::new(store.clone());
+        let ws = workspace(&store);
+        let toolbox = session_family();
+        toolbox.register(Arc::new(CatalogOnly(crate::process_tools::catalog)));
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| false,
+        };
+        let search = |caller: &Caller, query: &str| {
+            handle_opencode(&host, Some(caller), "tools/call", json!({ "name": "tool_search", "arguments": { "query": query } }))
+                .expect("search")
+        };
+        let found = |reply: &Value| -> Vec<String> {
+            reply["_meta"][LOADED_META]
+                .as_array()
+                .map(|names| names.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default()
+        };
+        let me = Caller::from_session(bot(&store, &ws, "Coder"));
+        let reply = search(&me, "crew_control_process");
+        assert_eq!(found(&reply).first().map(String::as_str), Some("control_process"), "{reply}");
+        assert!(body(&reply).contains("control_process: "), "{}", body(&reply));
+        // By what it does, and not what is listed already.
+        let by_words = search(&me, "dev server logs");
+        assert!(found(&by_words).iter().any(|name| name == "wait_for_log" || name == "read_logs"), "{by_words}");
+        assert!(!found(&search(&me, "send_message delegate")).iter().any(|name| name == "send_message" || name == "delegate"));
+        // A subagent is not offered what a parent starts.
+        let kid = Caller::from_session(child(&store, &ws));
+        assert!(!found(&search(&kid, "start_session")).iter().any(|name| name == "start_session"));
+        // Nothing matching says what there is, and loads nothing.
+        let none = search(&me, "zzzz");
+        assert!(
+            found(&none).is_empty() && body(&none).starts_with("No tool matches \"zzzz\". Not listed yet: "),
+            "{}",
+            body(&none)
+        );
+    }
+
+    /// `list_models` answers each provider's models and efforts, and one provider alone.
+    #[test]
+    fn list_models_says_each_providers_models_and_efforts() {
+        let all = list_models(&json!({})).expect("all");
+        let all = all.as_str().expect("text");
+        for (provider, models) in PROVIDERS {
+            let line = all
+                .lines()
+                .find(|line| line.starts_with(&format!("{provider} (effort: ")))
+                .unwrap_or_else(|| panic!("{provider}: {all}"));
+            assert!(models.iter().all(|model| line.contains(model)), "{line}");
+        }
+        assert!(
+            all.contains("opencode (effort: none)") && all.contains("claude (effort: low, medium, high, xhigh, max)"),
+            "{all}"
+        );
+        let one = list_models(&json!({ "provider": "codex" })).expect("one");
+        assert!(one.as_str().is_some_and(|text| text.lines().count() == 1 && text.starts_with("codex ")), "{one}");
+        assert!(list_models(&json!({ "provider": "gemini" })).is_err_and(|e| e.contains("claude, codex")));
+    }
+
+    /// The model is not spelled out in any schema: a new model must not change a listing.
+    #[test]
+    fn no_listing_carries_a_model_id() {
+        let listing = serde_json::to_string(
+            &crate::tools::every_tool().iter().map(|tool| (tool.description, tool.schema.clone())).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        for (_, models) in PROVIDERS {
+            for model in *models {
+                assert!(!listing.contains(model), "{model} is in a tool listing: list_models has it");
             }
         }
-        let mut sorted_listed = listed.clone();
-        sorted_listed.sort_unstable();
-        union.sort_unstable();
-        assert_eq!(sorted_listed, union);
-        // What only a bot may call, and what only a parent may, are both there.
-        assert!(listed.contains(&"update_description") && listed.contains(&"start_session"), "{listed:?}");
-        let again: std::collections::HashSet<&&str> = listed.iter().collect();
-        assert_eq!(again.len(), listed.len(), "a tool listed twice");
     }
 
     #[test]

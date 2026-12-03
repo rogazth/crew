@@ -9,7 +9,7 @@ These tools come from the `crew` MCP server. Call one with `use_tool`: `tool_nam
 - `crew__list_peers`: the bots and sessions in this workspace, each with the id it is reached by.
 - `crew__send_message`: write to Lead or to a bot at any time, without ending your turn:
   `{"to": "b0b", "text": "…"}`
-- Also yours: `crew__delegate`, `crew__read_session`, `crew__stop_session`, `crew__interrupt_session`.
+- Also yours: `crew__list_models`, `crew__delegate`, `crew__read_session`, `crew__stop_session`, `crew__interrupt_session`.
 
 Do the work yourself; `crew__delegate` only if your task says to. Your harness's own subagent tool suits the same provider and model; `crew__delegate`, another provider, model, settings or a worktree. `crew__read_session` reads any session here. Your final message is delivered once nothing you started still runs.
 </tools>

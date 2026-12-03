@@ -3,6 +3,8 @@
 //! process at spawn; from the user's own shell the `crew` CLI builds the link
 //! out of `daemon.json` instead.
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
@@ -29,6 +31,12 @@ pub const CONNECTOR_WORKSPACE_PARAM: &str = "_crewWorkspace";
 const CONNECTOR_TIMEOUT: Duration = Duration::from_secs(320);
 /// The newest revision this shim knows; a client that asks for an older one gets its own back.
 const PROTOCOL_VERSION: &str = "2025-06-18";
+
+/// `crewd --mcp --defer-tools`: opencode's server. opencode puts every tool of a
+/// server in each request, so this one lists a core and a `tool_search` that
+/// loads the rest (`tools::opencode_core`), and says so with
+/// `notifications/tools/list_changed` when it does.
+pub const DEFER_ARG: &str = "--defer-tools";
 
 /// One way into the bridge: where it is and who is knocking.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,6 +172,7 @@ fn call_timeout(method: &str, params: &Value) -> Duration {
 #[allow(clippy::disallowed_macros)] // `crew mcp` speaks MCP on stdout, so its error goes to stderr
 pub fn serve_stdio() -> ExitCode {
     match Link::from_env() {
+        Ok(link) if std::env::args().any(|arg| arg == DEFER_ARG) => serve_deferring(&link),
         Ok(link) => serve_stdio_with(&link),
         Err(e) => {
             eprintln!("{e}");
@@ -176,6 +185,20 @@ pub fn serve_stdio() -> ExitCode {
 /// session speaks as the user, from `daemon.json`.
 pub fn serve_stdio_with(link: &Link) -> ExitCode {
     serve_lines(|method, params| handle(link, method, params))
+}
+
+/// The tools a deferring server has loaded since it started, and the notices
+/// it owes the client for them. One server serves one folder, so what one
+/// session loads stays listed for every session there.
+#[derive(Default)]
+struct Deferral {
+    loaded: RefCell<BTreeSet<String>>,
+    notices: RefCell<Vec<Value>>,
+}
+
+fn serve_deferring(link: &Link) -> ExitCode {
+    let deferral = Deferral::default();
+    serve_lines_noticing(|method, params| handle_with(link, method, params, Some(&deferral)), || deferral.notices.take())
 }
 
 /// `crewd --mcp-connector <name>`: one of Crew's connectors as a stdio
@@ -193,7 +216,15 @@ pub fn serve_connector_stdio(name: &str, workspace: Option<String>) -> ExitCode 
     }
 }
 
-fn serve_lines(mut handle: impl FnMut(&str, Value) -> Result<Value, (i64, String)>) -> ExitCode {
+fn serve_lines(handle: impl FnMut(&str, Value) -> Result<Value, (i64, String)>) -> ExitCode {
+    serve_lines_noticing(handle, Vec::new)
+}
+
+/// [`serve_lines`], and after each answer the notifications `notices` hands over.
+fn serve_lines_noticing(
+    mut handle: impl FnMut(&str, Value) -> Result<Value, (i64, String)>,
+    mut notices: impl FnMut() -> Vec<Value>,
+) -> ExitCode {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -218,6 +249,10 @@ fn serve_lines(mut handle: impl FnMut(&str, Value) -> Result<Value, (i64, String
         };
         let mut text = body.to_string();
         text.push('\n');
+        for notice in notices() {
+            text.push_str(&notice.to_string());
+            text.push('\n');
+        }
         if stdout.write_all(text.as_bytes()).and_then(|_| stdout.flush()).is_err() {
             break;
         }
@@ -277,12 +312,17 @@ fn connector_instructions(name: &str) -> String {
 }
 
 fn handle(link: &Link, method: &str, params: Value) -> Result<Value, (i64, String)> {
+    handle_with(link, method, params, None)
+}
+
+/// [`handle`] for a server that may be deferring its tools (`DEFER_ARG`).
+fn handle_with(link: &Link, method: &str, params: Value, deferral: Option<&Deferral>) -> Result<Value, (i64, String)> {
     match method {
         "initialize" => {
             let requested = params.get("protocolVersion").and_then(Value::as_str);
             let mut result = json!({
                 "protocolVersion": requested.unwrap_or(PROTOCOL_VERSION),
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": if deferral.is_some() { json!({ "listChanged": true }) } else { json!({}) } },
                 "serverInfo": { "name": "crew", "version": env!("CARGO_PKG_VERSION") },
             });
             // Asked of the daemon, because what is listed depends on who is
@@ -298,16 +338,50 @@ fn handle(link: &Link, method: &str, params: Value) -> Result<Value, (i64, Strin
             Ok(result)
         }
         "ping" => Ok(json!({})),
-        "tools/list" => link.call(method, params).map_err(|e| (-32603, e)),
+        "tools/list" => {
+            let mut params = match params {
+                Value::Object(map) => Value::Object(map),
+                _ => json!({}),
+            };
+            // The daemon keeps nothing of what was loaded: this server says it at each list.
+            if let Some(deferral) = deferral {
+                params[crate::tools::LOADED_PARAM] = json!(deferral.loaded.borrow().iter().collect::<Vec<_>>());
+            }
+            link.call(method, params).map_err(|e| (-32603, e))
+        }
         // A failed call is an answer the model should read, not a protocol error.
         "tools/call" => {
             let opencode_session =
                 params.get("_meta").and_then(|meta| meta.get(OPENCODE_SESSION_META)).and_then(Value::as_str).map(str::to_string);
-            Ok(link
+            let mut reply = link
                 .call_from(method, params, opencode_session.as_deref())
-                .unwrap_or_else(|e| json!({ "content": [{ "type": "text", "text": e }], "isError": true })))
+                .unwrap_or_else(|e| json!({ "content": [{ "type": "text", "text": e }], "isError": true }));
+            if let Some(deferral) = deferral {
+                take_loaded(&mut reply, deferral);
+            }
+            Ok(reply)
         }
         _ => Err((-32601, format!("Method not found: {method}"))),
+    }
+}
+
+/// The tools a `tool_search` answer says it loaded: kept, and the client told its list changed.
+/// What the client reads of the answer is only the text.
+fn take_loaded(reply: &mut Value, deferral: &Deferral) {
+    let Some(meta) = reply.get_mut("_meta").and_then(Value::as_object_mut) else { return };
+    let Some(Value::Array(names)) = meta.remove(crate::tools::LOADED_META) else { return };
+    let names: Vec<String> = names.iter().filter_map(Value::as_str).map(str::to_string).collect();
+    // Told only of a change: a list that did not grow is not one to read again, and
+    // the client's prompt cache would pay for it.
+    let known = deferral.loaded.borrow().len();
+    deferral.loaded.borrow_mut().extend(names);
+    if meta.is_empty() {
+        if let Some(map) = reply.as_object_mut() {
+            map.remove("_meta");
+        }
+    }
+    if deferral.loaded.borrow().len() > known {
+        deferral.notices.borrow_mut().push(json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }));
     }
 }
 
@@ -375,6 +449,78 @@ mod tests {
             },
         );
         assert!(listed.get("opencodeSession").is_none(), "{listed}");
+    }
+
+    /// A daemon that answers each request in turn with the next of `replies`, and hands back
+    /// what it was asked.
+    fn answering(replies: Vec<Value>) -> (Link, std::thread::JoinHandle<Vec<Value>>) {
+        let path = std::env::temp_dir().join(format!("cd-{}.sock", &uuid::Uuid::new_v4().to_string()[..8]));
+        let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
+        let link = Link::new(path.to_string_lossy().into_owned(), "host", None);
+        let asked = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for reply in replies {
+                let (stream, _) = listener.accept().expect("accept");
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().expect("clone")).read_line(&mut line).expect("read");
+                asked.push(serde_json::from_str(&line).expect("json"));
+                (&stream).write_all(format!("{}\n", json!({ "result": reply })).as_bytes()).expect("reply");
+            }
+            let _ = std::fs::remove_file(&path);
+            asked
+        });
+        (link, asked)
+    }
+
+    /// opencode's server lists what it was told to and loads more on a search: what a search
+    /// found is kept and asked for at each list, the list-changed notice is owed once, and the
+    /// model reads only the text.
+    #[test]
+    fn a_deferring_server_keeps_what_a_search_loaded_and_says_its_list_changed() {
+        let found = json!({
+            "content": [{ "type": "text", "text": "Listed now" }],
+            "_meta": { "crew/loaded": ["control_process", "open_tab"] }
+        });
+        let (link, asked) =
+            answering(vec![json!({ "tools": [] }), found.clone(), json!({ "tools": [] }), found, json!({ "tools": [] })]);
+        let deferral = Deferral::default();
+        let call = |name: &str| {
+            handle_with(
+                &link,
+                "tools/call",
+                json!({ "name": name, "arguments": { "query": "x" }, "_meta": { OPENCODE_SESSION_META: "ses_1" } }),
+                Some(&deferral),
+            )
+            .expect("call")
+        };
+        handle_with(&link, "tools/list", Value::Null, Some(&deferral)).expect("list");
+        let answer = call("tool_search");
+        assert_eq!(answer, json!({ "content": [{ "type": "text", "text": "Listed now" }] }), "the model reads the text only");
+        assert_eq!(deferral.notices.take(), [json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" })]);
+        handle_with(&link, "tools/list", Value::Null, Some(&deferral)).expect("list");
+        // The same tools again are no change: nothing to tell.
+        call("tool_search");
+        assert!(deferral.notices.take().is_empty());
+        handle_with(&link, "tools/list", Value::Null, Some(&deferral)).expect("list");
+        let asked = asked.join().expect("join");
+        assert_eq!(asked[0]["params"]["_crewLoaded"], json!([]));
+        assert_eq!(asked[2]["params"]["_crewLoaded"], json!(["control_process", "open_tab"]));
+        assert_eq!(asked[4]["params"]["_crewLoaded"], json!(["control_process", "open_tab"]));
+        assert_eq!(asked[1]["opencodeSession"], "ses_1");
+    }
+
+    /// A server that does not defer says nothing of it: no marker on its list, no change to tell.
+    #[test]
+    fn a_server_that_does_not_defer_asks_for_the_whole_list() {
+        let (link, asked) = answering(vec![json!({ "tools": [] })]);
+        handle(&link, "tools/list", Value::Null).expect("list");
+        assert!(asked.join().expect("join")[0]["params"].get("_crewLoaded").is_none());
+        let hello = handle(&Link::new("/nonexistent/crew.sock", "t", None), "initialize", json!({})).expect("hello");
+        assert_eq!(hello["capabilities"], json!({ "tools": {} }));
+        let hello =
+            handle_with(&Link::new("/nonexistent/crew.sock", "t", None), "initialize", json!({}), Some(&Deferral::default()))
+                .expect("hello");
+        assert_eq!(hello["capabilities"], json!({ "tools": { "listChanged": true } }));
     }
 
     #[test]

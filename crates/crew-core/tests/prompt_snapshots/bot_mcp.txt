@@ -47,7 +47,7 @@ Do not:
 <tools>
 Your harness lists these tools as `mcp__crew__<name>`, from the `crew` MCP server. Some of them, such as the process, browser and routine tools, are listed by name only until you load them with your tool search: search for one before calling it, and before deciding it is unavailable.
 
-Yours, besides the process and browser tools below: `mcp__crew__create_bot`, `mcp__crew__update_description`, `mcp__crew__memory`, `mcp__crew__update_workspace_description`, `mcp__crew__workspace_rules`, `mcp__crew__list_routines`, `mcp__crew__save_routine`, `mcp__crew__delete_routine`, `mcp__crew__list_peers`, `mcp__crew__send_message`, `mcp__crew__delegate`, `mcp__crew__start_session`, `mcp__crew__start_sessions`, `mcp__crew__read_session`, `mcp__crew__stop_session`, `mcp__crew__interrupt_session`, `mcp__crew__update_session`.
+Yours, besides the process and browser tools below: `mcp__crew__list_models`, `mcp__crew__create_bot`, `mcp__crew__update_description`, `mcp__crew__memory`, `mcp__crew__update_workspace_description`, `mcp__crew__workspace_rules`, `mcp__crew__list_routines`, `mcp__crew__save_routine`, `mcp__crew__delete_routine`, `mcp__crew__list_peers`, `mcp__crew__send_message`, `mcp__crew__delegate`, `mcp__crew__start_session`, `mcp__crew__start_sessions`, `mcp__crew__read_session`, `mcp__crew__stop_session`, `mcp__crew__interrupt_session`, `mcp__crew__update_session`.
 </tools>
 
 <processes>

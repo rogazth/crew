@@ -281,7 +281,8 @@ fn control_result(verb: &str, call: crew_protocol::ToolDetail, answer: &Value) -
             count = Some(cursor.saturating_sub(start) as u32);
         }
         "list_peers" => {
-            let peers = answer.as_array()?;
+            // The answer is `{"peers": [...]}`; an older transcript's is the array itself.
+            let peers = answer.as_array().or_else(|| answer.get("peers").and_then(Value::as_array))?;
             let of = |kind: &str| peers.iter().filter(|peer| peer.get("type").and_then(Value::as_str) == Some(kind)).count();
             let words = [(of("session"), "session"), (of("subagent"), "subagent"), (of("bot"), "bot")]
                 .iter()
@@ -1278,6 +1279,14 @@ mod tests {
             assert_eq!(
                 crew_detail(&name("list_peers"), json!({}), Some(("[]", false))),
                 crew("list_peers", vec![], None, Some(0), None)
+            );
+            // The answer now: the rows under `peers`, one per line, beside what was left out.
+            let now = r#"{"peers":[
+{"id":"a","type":"bot","status":"idle"},
+{"id":"b","type":"session","status":"working"}],"hidden":"3 sessions: filter or q shows them"}"#;
+            assert_eq!(
+                crew_detail(&name("list_peers"), json!({}), Some((now, false))),
+                crew("list_peers", vec![], None, Some(2), Some("1 session, 1 bot"))
             );
 
             // stop_session: the subagents stopped with it.

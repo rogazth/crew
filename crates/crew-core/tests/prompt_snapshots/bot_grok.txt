@@ -47,7 +47,7 @@ Do not:
 <tools>
 These tools come from the `crew` MCP server. Call one with `use_tool`: `tool_name` is `crew__<name>` and `tool_input` is the arguments.
 
-Yours, besides the process and browser tools below: `crew__create_bot`, `crew__update_description`, `crew__memory`, `crew__update_workspace_description`, `crew__workspace_rules`, `crew__list_routines`, `crew__save_routine`, `crew__delete_routine`, `crew__list_peers`, `crew__send_message`, `crew__delegate`, `crew__start_session`, `crew__start_sessions`, `crew__read_session`, `crew__stop_session`, `crew__interrupt_session`, `crew__update_session`.
+Yours, besides the process and browser tools below: `crew__list_models`, `crew__create_bot`, `crew__update_description`, `crew__memory`, `crew__update_workspace_description`, `crew__workspace_rules`, `crew__list_routines`, `crew__save_routine`, `crew__delete_routine`, `crew__list_peers`, `crew__send_message`, `crew__delegate`, `crew__start_session`, `crew__start_sessions`, `crew__read_session`, `crew__stop_session`, `crew__interrupt_session`, `crew__update_session`.
 </tools>
 
 <processes>

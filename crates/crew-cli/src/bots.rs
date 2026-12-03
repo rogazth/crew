@@ -13,7 +13,7 @@ use crate::{read_stdin, CliError, Ctx};
 const PEER_COLUMNS: &[Column] = &[
     Column::new("NAME", &["name"]),
     Column::new("ID", &["id"]),
-    Column::new("KIND", &["kind"]),
+    Column::new("TYPE", &["type"]),
     Column::new("STATUS", &["status"]),
     Column::new("PARENT", &["parent", "launched_by"]),
     Column::new("WORKTREE", &["worktree"]),
@@ -28,14 +28,35 @@ fn yes(value: &Value) -> String {
     }
 }
 
-pub fn peers(ctx: &Ctx) -> Result<ExitCode, CliError> {
-    let reply = ctx.client()?.run("list_peers", json!({}))?;
+/// `list_peers` leaves out what holds for most rows; a table says it.
+fn with_defaults(rows: &[Value]) -> Vec<Value> {
+    rows.iter()
+        .cloned()
+        .map(|mut row| {
+            if let Some(row) = row.as_object_mut() {
+                row.entry("write").or_insert(json!(true));
+                row.entry("worktree").or_insert(json!("main checkout"));
+            }
+            row
+        })
+        .collect()
+}
+
+pub fn peers(ctx: &Ctx, args: Value) -> Result<ExitCode, CliError> {
+    let reply = ctx.client()?.run("list_peers", args)?;
     ctx.show(&reply, |value| {
         let rows = output::rows(value, &["peers"])?;
         if rows.is_empty() {
             return Some("Nobody else in this workspace.".into());
         }
-        Some(output::table(rows, PEER_COLUMNS).render(output::styled()))
+        let mut text = output::table(&with_defaults(rows), PEER_COLUMNS).render(output::styled());
+        if let Some(hidden) = value.get("hidden").and_then(Value::as_str) {
+            text.push_str(&format!("\n{hidden}"));
+        }
+        if let Some(next) = value.get("next").and_then(Value::as_str) {
+            text.push_str(&format!("\nMore: --cursor {next}"));
+        }
+        Some(text)
     });
     Ok(ExitCode::SUCCESS)
 }
@@ -50,7 +71,8 @@ pub fn send(ctx: &Ctx, args: &SendArgs) -> Result<ExitCode, CliError> {
         return Err(CliError::Usage("Nothing to send.".into()));
     }
     let client = ctx.client()?;
-    let roster = client.run("list_peers", json!({}))?.value();
+    // The ones by that name or id, wherever they are: the default list leaves out the idle.
+    let roster = client.run("list_peers", json!({ "q": who, "filter": "all", "limit": 100 }))?.value();
     let to = pick_peer(output::rows(&roster, &["peers"]).map(Vec::as_slice).unwrap_or(&[]), who)?;
     let mut call = json!({ "to": to, "text": text });
     if args.queue {
@@ -128,11 +150,9 @@ mod tests {
 
     #[test]
     fn the_peers_table_says_who_can_be_written_to() {
-        let rows = vec![
-            json!({ "id": "a1", "name": "Lead", "kind": "bot", "status": "idle", "worktree": "main checkout", "write": true }),
-        ];
-        let table = output::table(&rows, PEER_COLUMNS);
-        assert_eq!(table.headers, ["NAME", "ID", "KIND", "STATUS", "WORKTREE", "WRITE"]);
+        let rows = vec![json!({ "id": "a1", "name": "Lead", "type": "bot", "status": "idle" })];
+        let table = output::table(&with_defaults(&rows), PEER_COLUMNS);
+        assert_eq!(table.headers, ["NAME", "ID", "TYPE", "STATUS", "WORKTREE", "WRITE"]);
         assert_eq!(table.rows[0], ["Lead", "a1", "bot", "idle", "main checkout", "yes"]);
     }
 }

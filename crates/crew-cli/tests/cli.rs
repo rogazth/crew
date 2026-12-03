@@ -132,14 +132,14 @@ fn crew_speaks_as_the_user_through_daemon_json() {
     let out = crew(&daemon.dir, &folder, &["peers", "--json"]);
     assert!(out.status.success(), "{out:?}");
     let rows: Value = serde_json::from_slice(&out.stdout).expect("json");
-    assert_eq!(rows[0]["id"], bot.as_str(), "{rows}");
+    assert_eq!(rows["peers"][0]["id"], bot.as_str(), "{rows}");
 
     // Named by id from anywhere.
     let elsewhere = std::env::temp_dir();
     let out = crew(&daemon.dir, &elsewhere, &["peers", "--json", "--workspace", &workspace]);
     assert!(out.status.success(), "{out:?}");
     let rows: Value = serde_json::from_slice(&out.stdout).expect("json");
-    assert_eq!(rows[0]["name"], "Reviewer");
+    assert_eq!(rows["peers"][0]["name"], "Reviewer");
 
     // Status says who it took us for.
     let out = crew(&daemon.dir, &folder, &["status", "--json"]);

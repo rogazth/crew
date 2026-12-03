@@ -42,6 +42,7 @@ pub const GROUPS: &[Group] = &[
         about: "What holds for everyone who works in this workspace: its description and its rules",
         aliases: &["ws"],
     },
+    Group { name: "models", about: "The models each provider offers, as sessions and bots name them", aliases: &["model"] },
     Group { name: "messages", about: "A conversation in Crew: search what was said", aliases: &["message"] },
     Group { name: "routines", about: "Standing orders that wake a bot on a schedule, or once", aliases: &["routine"] },
     Group {
@@ -389,7 +390,7 @@ fn run_verb(ctx: &Ctx, group: &str, name: &str, matches: &ArgMatches) -> Result<
     let parsed = |error: clap::Error| CliError::Usage(error.to_string());
     let shape = shape(tool, verb);
     match shape {
-        Shape::ListPeers => bots::peers(ctx),
+        Shape::ListPeers => bots::peers(ctx, arguments(matches, tool, verb)?),
         Shape::ListTabs => bots::tabs(ctx),
         Shape::ListProcesses => processes::ps(ctx),
         Shape::Send => bots::send(ctx, &SendArgs::from_arg_matches(matches).map_err(parsed)?),

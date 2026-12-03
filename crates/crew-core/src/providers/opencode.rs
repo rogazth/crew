@@ -59,6 +59,8 @@ pub fn server_config(
     if let Some((exe, args)) = mcp {
         let mut command = vec![exe.clone()];
         command.extend(args.iter().cloned());
+        // opencode puts every tool of a server in each request: this one lists a core and a search.
+        command.push(crate::mcp::DEFER_ARG.into());
         let environment = env.iter().map(|(key, value)| (key.clone(), json!(value))).collect::<Map<String, Value>>();
         servers.insert(
             "crew".into(),
@@ -843,7 +845,11 @@ mod tests {
             serde_json::from_str(&server_config(Some(&("/bin/crewd".into(), vec!["--mcp".into()])), &env, &[], &[])).unwrap();
         let crew = &config["mcp"]["servers"]["crew"];
         assert_eq!(crew["environment"], json!({ "CREW_TOKEN": "host" }));
-        assert_eq!(crew["command"], json!(["/bin/crewd", "--mcp"]));
+        assert_eq!(
+            crew["command"],
+            json!(["/bin/crewd", "--mcp", "--defer-tools"]),
+            "opencode lists a core and loads the rest on demand"
+        );
         assert_eq!(crew["timeout"], json!({ "execution": MCP_TIMEOUT_MS }), "a catalog timeout would wait the 65 minutes too");
         assert_eq!(crew["codemode"], json!(false));
         assert_eq!(config["permissions"], json!([{ "action": "crew_*", "resource": "*", "effect": "allow" }]));
@@ -865,7 +871,7 @@ mod tests {
         assert_eq!(notion["environment"], json!({ "CREW_TOKEN": "host" }));
         assert_eq!(notion["timeout"], json!({ "execution": MCP_TIMEOUT_MS }));
         assert!(notion.get("codemode").is_none(), "{config}");
-        assert_eq!(config["mcp"]["servers"]["crew"]["command"], json!(["/bin/crewd", "--mcp"]));
+        assert_eq!(config["mcp"]["servers"]["crew"]["command"], json!(["/bin/crewd", "--mcp", "--defer-tools"]));
         assert_eq!(config["permissions"], json!([{ "action": "crew_*", "resource": "*", "effect": "allow" }]));
         let bare: Value = serde_json::from_str(&server_config(None, &env, &connectors, &[])).unwrap();
         assert!(bare.get("mcp").is_none(), "{bare}");
