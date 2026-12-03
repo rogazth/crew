@@ -259,7 +259,7 @@ function NoticeRow({ notice, line }: { notice: AgentNoticeItem; line: AgentsLine
 /** In the line under the prompt, beside Connectors: the way to everyone this chat has started. The clip says when to look. */
 export function SubAgentsSegment({ line }: { line: AgentsLine }) {
   if (!line.any) return null;
-  return <StatusSegment data-agents-segment icon={WorkflowIcon} label="Sub-agents" open={line.open} onClick={line.onToggleList} />;
+  return <StatusSegment data-agents-segment icon={WorkflowIcon} label="Subagents" open={line.open} onClick={line.onToggleList} />;
 }
 
 /** A segment of the line under the prompt. Its label leaves first when the pane narrows. */

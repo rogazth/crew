@@ -207,7 +207,7 @@ test("a Crew subagent opens in the right panel beside the chat, with its own com
   assert.match(await header.innerText(), /Lint pass/);
   assert.doesNotMatch(await header.innerText(), new RegExp(`${chat.name}|Done|esc`, "i"), "only this agent's name");
   assert.equal(await header.getByRole("button", { name: "Close" }).count(), 1);
-  assert.equal(await header.getByRole("button", { name: "All sub-agents" }).count(), 1);
+  assert.equal(await header.getByRole("button", { name: "All subagents" }).count(), 1);
   assert.match((await header.getAttribute("title")) ?? "", /Subagent .*reports to /s);
 
   // The chips are the main prompt's, shown and not offered.
@@ -354,7 +354,7 @@ test("the list holds a native subagent, a Crew subagent and a session alike, and
   const all = await titles();
   assert.ok(all.length >= 4, all.join(", "));
   await list().getByRole("button", { name: "Find", exact: true }).click();
-  await list().getByLabel("Find sub-agents").fill("billing");
+  await list().getByLabel("Find subagents").fill("billing");
   await waitFor(async () => (await titles()).join() === "billing-ui", { message: "search narrows the list" });
   await list().getByRole("button", { name: "Close search" }).click();
   const view = () => list().locator("[data-list-view]");

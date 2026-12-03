@@ -91,8 +91,8 @@ test("Crew calls draw as steps that say who and to whom, never the words: agents
   await shoot("transcript-start-sessions");
 
   // A message out: whom, never what it said.
-  const message = crew.window.locator("[data-block]").filter({ hasText: /Sent to.*refunds-api/ }).last();
-  assert.match(flat(await message.innerText()), /Sent to refunds-api/);
+  const message = crew.window.locator("[data-block]").filter({ hasText: /Message to.*refunds-api/ }).last();
+  assert.match(flat(await message.innerText()), /Message to refunds-api/);
   // A session is never drawn with the bot's face, even when the chat does not know which CLI it runs.
   assert.equal(await message.locator('[data-face="unknown"]').count(), 0);
   assert.equal(await crew.window.getByText("Decision: partial refunds keep the 90-day limit.").count(), 0, "no preview of the message");
@@ -197,7 +197,7 @@ test("a message to a child opens its thread in the right panel at the letter, wi
   const message = crew.window.locator(`button[data-letter="${letter}"]`);
   await message.waitFor({ timeout: 30_000 });
   await idle();
-  assert.match(flat(await message.innerText()), /Sent to Lint pass/);
+  assert.match(flat(await message.innerText()), /Message to Lint pass/);
   await message.click();
 
   const page = crew.window.locator("[data-agent-view]");

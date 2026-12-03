@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, TurnUsage } from "./blocks";
-import { approvalBy, waitsOnConfirm, foldTurns, gapBefore, groupRows, isStepRow, reportAfter, sameRow, speaker, splitQueued, STEP_GAP, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
+import { approvalBy, dmTurns, waitsOnConfirm, foldTurns, gapBefore, groupRows, isStepRow, reportAfter, sameRow, speaker, splitQueued, STEP_GAP, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
 
 const COST: TurnUsage = { costUsd: 0.02 };
 
@@ -908,5 +908,138 @@ describe("confirmation cards", () => {
     // A line a quiet-note pattern would drop, on a card, stays.
     const rows = groupRows([card("pending", { text: "Turn ended" })]);
     expect(kinds(rows)).toEqual(["decision"]);
+  });
+});
+
+describe("a bot's chat as a DM", () => {
+  const call = (callId: string, name = "Bash"): Block => block("tool", name, { tool: { callId, name, title: name, status: "completed" } });
+  const start = (callId: string, name: string): Block =>
+    block("tool", "delegate", {
+      tool: { callId, name: "delegate", title: "delegate", status: "completed", detail: { kind: "message", to: name, text: "go", what: "start", toId: `id-${name}`, toName: name } },
+    });
+  const note = (text: string): Block => block("system", text, { kind: "note" });
+  const dm = (blocks: Block[], working = false) => dmTurns(groupRows(blocks), working, (text) => /^\/(cost|fast)\b/.test(text.trim()));
+
+  it("draws no tools, thinking, notes between calls, fold or footer: the question and the answer", () => {
+    const rows = dm([
+      block("user", "check the deploy", { at: 1_000 }),
+      block("reasoning", "hmm"),
+      call("c1"),
+      block("assistant", "Looking at it.", { at: 2_000 }),
+      call("c2"),
+      block("assistant", "All good.", { at: 5_000, usage: { durationMs: 4_000 } }),
+    ]);
+    expect(kinds(rows)).toEqual(["date", "message", "message"]);
+    expect((rows[2] as Extract<Row, { kind: "message" }>).block.text).toBe("All good.");
+  });
+
+  it("keeps a long message the bot wrote on the way, which is output rather than a note", () => {
+    const list = "Findings:\n- one\n- two";
+    const rows = dm([block("user", "go", { at: 1_000 }), call("c1"), block("assistant", list, { at: 2_000 }), call("c2"), block("assistant", "Done.", { at: 3_000, usage: COST })]);
+    expect(rows.filter((row) => row.kind === "message").map((row) => (row as Extract<Row, { kind: "message" }>).block.text)).toEqual(["go", list, "Done."]);
+  });
+
+  it("groups two agents started one after the other, whatever the bot did between them", () => {
+    const rows = dm([
+      block("user", "run both", { at: 1_000 }),
+      start("d1", "scout"),
+      block("reasoning", "now the second"),
+      block("assistant", "Starting the other.", { at: 2_000 }),
+      start("d2", "lint"),
+      block("assistant", "Both are running.", { at: 3_000, usage: COST }),
+    ]);
+    expect(kinds(rows)).toEqual(["date", "message", "started", "started", "message"]);
+  });
+
+  it("keeps letters and the cards where the user acts, and drops the settled one-off approval", () => {
+    const ask = block("approval", "Run npm test?", { approval: { requestId: 1, name: "Bash", input: { command: "npm test" } } });
+    const oneOff = block("tool", "ls", {
+      tool: { callId: "e4", name: "Bash", title: "ls", status: "completed" },
+      approval: { requestId: 2, name: "Bash", input: { command: "ls" }, decided: "allow" },
+    });
+    const rows = dm([block("user", "go", { at: 1_000 }), call("c1"), oneOff, block("user", "fyi", { fromBot: { id: "s", name: "scout" }, letterId: "L1", letterKind: "message", at: 1_500 }), ask], true);
+    expect(kinds(rows)).toEqual(["date", "message", "letter", "activity"]);
+    expect((rows[3] as Extract<Row, { kind: "activity" }>).blocks).toEqual([ask]);
+  });
+
+  it("shows errors, a sign-in prompt and confirmation cards, and no notice", () => {
+    const confirm = block("system", "Waiting for the user to confirm: change its description", {
+      kind: "note",
+      confirm: { id: "c1", kind: "description", action: "set", body: "New.", before: "Old.", state: "pending" },
+    });
+    const rows = dm([
+      block("user", "go", { at: 1_000 }),
+      note("Started fresh because the conversation got too long."),
+      note("Saved to memory"),
+      note("Description changed"),
+      note("Routine · morning sweep"),
+      note("Created by Conductor"),
+      note("Stopped by Conductor"),
+      note("Context compacted"),
+      confirm,
+      block("system", "The turn failed: out of credit", { kind: "error" }),
+    ]);
+    expect(kinds(rows)).toEqual(["date", "message", "decision", "message"]);
+    expect((rows[3] as Extract<Row, { kind: "message" }>).block.kind).toBe("error");
+  });
+
+  it("treats the message before more work, in a turn still running, as a note, and the one being written as the reply", () => {
+    const running = dm([block("user", "go", { at: 1_000 }), block("assistant", "Let me look.", { at: 2_000 }), call("c1")], true);
+    expect(kinds(running)).toEqual(["date", "message"]);
+    const writing = dm([block("user", "go", { at: 1_000 }), call("c1"), block("assistant", "Found it", { at: 2_000, streaming: true })], true);
+    expect(kinds(writing)).toEqual(["date", "message", "message"]);
+  });
+
+  it("keeps what answers something the user did: a slash command's output and a Fast or Auto setting that was refused", () => {
+    const rows = dm([
+      block("user", "/cost", { at: 1_000 }),
+      note("Total cost: $0.12\nTotal duration (API): 41s"),
+      block("user", "/Users/me/notes.md what is in here?", { at: 1_500 }),
+      note("Saved to memory"),
+      block("user", "hi", { at: 2_000 }),
+      note("Fast mode is not available: this model does not offer it."),
+      note("Saved to memory"),
+      block("assistant", "Hello", { at: 3_000, usage: COST }),
+    ]);
+    expect(rows.filter((row) => row.kind === "message").map((row) => (row as Extract<Row, { kind: "message" }>).block.text)).toEqual([
+      "/cost",
+      "Total cost: $0.12\nTotal duration (API): 41s",
+      "/Users/me/notes.md what is in here?",
+      "hi",
+      "Fast mode is not available: this model does not offer it.",
+      "Hello",
+    ]);
+  });
+
+  it("leaves a routine's turn with what the bot says and nothing else", () => {
+    const rows = dm([note("Routine · morning sweep"), call("c1"), block("assistant", "Nothing new today.", { at: 2_000, usage: COST })]);
+    expect(kinds(rows)).toEqual(["message"]);
+  });
+});
+
+describe("two agents started one after the other", () => {
+  const start = (callId: string, name: string): Block =>
+    block("tool", "delegate", {
+      tool: { callId, name: "delegate", title: "delegate", status: "completed", detail: { kind: "message", to: name, text: "go", what: "start", toId: `id-${name}`, toName: name } },
+    });
+
+  it("sit side by side in a finished turn even with one line of work between them, so they draw as one group", () => {
+    const rows = foldTurns(
+      groupRows([
+        block("user", "run both", { at: 1_000 }),
+        start("d1", "scout"),
+        block("reasoning", "now the second", { at: 1_500 }),
+        start("d2", "lint"),
+        block("assistant", "Both are running.", { at: 3_000, usage: COST }),
+      ]),
+      false,
+    );
+    expect(kinds(rows)).toEqual(["date", "message", "fold", "started", "started", "message", "footer"]);
+  });
+
+  it("keep their own rows when a message the reader sees comes between them", () => {
+    const said = "Scout is on it.\n\n- one\n- two";
+    const rows = foldTurns(groupRows([block("user", "run both", { at: 1_000 }), start("d1", "scout"), block("assistant", said, { at: 2_000 }), start("d2", "lint"), block("assistant", "Done.", { at: 3_000, usage: COST })]), false);
+    expect(kinds(rows.filter((row) => row.kind === "started" || row.kind === "message"))).toEqual(["message", "started", "message", "started", "message"]);
   });
 });
