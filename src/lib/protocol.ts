@@ -284,7 +284,13 @@ kind?: NoteKind,
  * agent asked for, waiting on the user or settled. A line that is not a
  * card has none.
  */
-confirm?: BlockConfirm, };
+confirm?: BlockConfirm, 
+/**
+ * An assistant block a bot sent to the user in the middle of its turn, with
+ * `send_message` to `user`: a message of its own, not the turn's answer. The
+ * chat draws it where it came, and the quiet marker never hides it.
+ */
+sent?: boolean, };
 
 export type BlockApproval = { requestId: number, name: string, input?: Record<string, unknown>, decided?: ApprovalDecision, };
 
@@ -912,7 +918,7 @@ kind?: NoteKind, } | { "type": "session.note", message: string, kind?: NoteKind,
  * The line is a confirmation card. A window that does not know the
  * field draws it as the note its `text` is.
  */
-confirm?: BlockConfirm, } | { "type": "confirm.resolved", confirmId: string, state: ConfirmState, text: string, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "reasoning.delta", text: string, } | { "type": "reply.quiet", } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
+confirm?: BlockConfirm, } | { "type": "confirm.resolved", confirmId: string, state: ConfirmState, text: string, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "message.sent", text: string, } | { "type": "reasoning.delta", text: string, } | { "type": "reply.quiet", } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
 /**
  * Its report, when it came this way rather than as the call's result.
  */

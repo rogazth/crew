@@ -715,6 +715,12 @@ pub struct Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub confirm: Option<BlockConfirm>,
+    /// An assistant block a bot sent to the user in the middle of its turn, with
+    /// `send_message` to `user`: a message of its own, not the turn's answer. The
+    /// chat draws it where it came, and the quiet marker never hides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sent: Option<bool>,
 }
 
 /// How full a session's context window is, as its CLI last reported it.
@@ -829,6 +835,12 @@ pub enum HarnessEvent {
     #[serde(rename = "message.completed")]
     #[ts(rename = "message.completed")]
     MessageCompleted {},
+    /// A bot wrote to the user mid-turn (`send_message` to `user`): a whole
+    /// assistant message of its own, which the turn's answer does not replace.
+    /// Only the daemon emits it.
+    #[serde(rename = "message.sent")]
+    #[ts(rename = "message.sent")]
+    MessageSent { text: String },
     #[serde(rename = "reasoning.delta")]
     #[ts(rename = "reasoning.delta")]
     ReasoningDelta { text: String },

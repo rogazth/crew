@@ -133,6 +133,9 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
       return appendStreaming(blocks, "reasoning", event.text);
     case "message.completed":
       return settleStreaming(blocks);
+    case "message.sent":
+      // Whole at once, after whatever the model had half-said before the call.
+      return [...settleStreaming(blocks), { ...newBlock("assistant", event.text), sent: true }];
     case "turn.completed": {
       const settled = settleTurn(blocks, "completed");
       const usage = event.usage;
@@ -378,7 +381,7 @@ function hideDuplicateReply(blocks: Block[], message: string): { blocks: Block[]
   }
   for (let index = blocks.length - 1; index >= start; index -= 1) {
     const block = blocks[index]!;
-    if (block.role !== "assistant" || block.text.trim() !== trimmed) continue;
+    if (block.role !== "assistant" || block.sent || block.text.trim() !== trimmed) continue;
     const { usage, ...rest } = block;
     const next = blocks.slice();
     next[index] = { ...rest, hidden: true };
@@ -402,7 +405,8 @@ function hideQuietReply(blocks: Block[]): Block[] {
   }
   let at = -1;
   for (let index = blocks.length - 1; index >= start; index -= 1) {
-    if (blocks[index]!.role === "assistant") {
+    // What the bot sent on the way is a message of its own: the turn's answer is the text after it.
+    if (blocks[index]!.role === "assistant" && !blocks[index]!.sent) {
       at = index;
       break;
     }

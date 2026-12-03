@@ -227,6 +227,7 @@ mod tests {
             letter_kind: None,
             kind: None,
             confirm: None,
+            sent: None,
         }
     }
 

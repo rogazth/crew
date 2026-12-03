@@ -3197,23 +3197,31 @@ impl TurnHost {
                 // A bot with nothing to tell the user said exactly `NO_REPLY`: the reply is hidden and
                 // the turn ends `idle`, so it leaves no unread mark and no banner. Only a bot has the
                 // marker; the same words from a subagent or the user's session are their result.
-                let quiet = driven(row) == Some(Driven::Bot)
-                    && self.transcripts.read(&session_id, |blocks| {
+                // What the bot sent on the way (`send_message` to the user) is a message of its own and
+                // never the turn's reply: the reply is the last text that is not one of those.
+                let (quiet, said) = if driven(row) == Some(Driven::Bot) {
+                    self.transcripts.read(&session_id, |blocks| {
                         let start =
                             blocks.iter().rposition(|block| block.role == crew_protocol::BlockRole::User).map_or(0, |at| at + 1);
-                        blocks[start..]
+                        let turn = &blocks[start..];
+                        let quiet = turn
                             .iter()
                             .rev()
-                            .find(|block| block.role == crew_protocol::BlockRole::Assistant)
-                            .is_some_and(|reply| crate::blocks::is_no_reply(&reply.text))
-                    });
+                            .find(|block| block.role == crew_protocol::BlockRole::Assistant && block.sent != Some(true))
+                            .is_some_and(|reply| crate::blocks::is_no_reply(&reply.text));
+                        (quiet, turn.iter().any(|block| block.sent == Some(true)))
+                    })
+                } else {
+                    (false, false)
+                };
                 if quiet {
                     tracing::info!(session_id = %session_id, "turn.quiet");
                     self.transcripts.apply(&session_id, HarnessEvent::ReplyQuiet {});
                 }
                 // A quiet turn leaves the row as it was read before the turn began: it must not clear the
-                // unread mark of a reply the user has not seen yet.
-                let status = if quiet && row.status != "done" { "idle" } else { "done" };
+                // unread mark of a reply the user has not seen yet. One that sent the user a message
+                // leaves it unread, as that message is the reply.
+                let status = if quiet && !said && row.status != "done" { "idle" } else { "done" };
                 self.transcripts.set_status(&session_id, status, None);
                 self.transcripts.flush(&session_id);
             }
@@ -6847,6 +6855,29 @@ mod mailbox_tests {
         assert_eq!(status(&world), "done", "the routine that found nothing cleared the mark");
         let replies = assistant_texts(&world, &probe.id);
         assert_eq!(replies[1], ("NO_REPLY".to_string(), Some(true)), "{replies:?}");
+    }
+
+    /// A bot that sent the user a message on the way and then answered `NO_REPLY` ends `done`: the
+    /// message is the reply, so the row is unread (the banner went out when it was sent). Its text
+    /// stays, and only the marker is hidden.
+    #[test]
+    fn a_bot_that_sent_a_message_and_then_answers_no_reply_ends_unread() {
+        let world = world();
+        let ws = workspace(&world);
+        let probe = bot(&world, &ws, "Probe");
+        let transcripts = world.host.transcripts();
+        transcripts.append_user(&probe.id, "count the files", false, None, None);
+        transcripts.apply(&probe.id, HarnessEvent::MessageSent { text: "Counting.".into() });
+        transcripts.apply(&probe.id, HarnessEvent::MessageDelta { text: "NO_REPLY".into() });
+        transcripts.apply(&probe.id, HarnessEvent::MessageCompleted {});
+        let row = session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap();
+        world.host.settle_turn(&row, TurnOutcome::Completed, false);
+        let row = session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap();
+        assert_eq!(row.status, "done");
+        let blocks = blocks(&world, &probe.id);
+        let sent = blocks.iter().find(|block| block.sent == Some(true)).expect("the message");
+        assert_eq!((sent.text.as_str(), sent.hidden), ("Counting.", None));
+        assert_eq!(blocks.last().unwrap().hidden, Some(true));
     }
 
     /// A subagent has no marker: what it answers is its result, and its parent gets it.

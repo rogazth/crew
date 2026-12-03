@@ -256,6 +256,39 @@ describe("news of a session asking", () => {
     expect(bodies()).toEqual(["Real reply"]);
   });
 
+  // A bot's `send_message` to the user is news when it is sent, not when the turn ends; the quiet end after it adds none.
+  it("announces what a bot sent to the user at once, and nothing more when the turn ends quiet", async () => {
+    await transcript.load(bot.id);
+    status("working");
+    emit("transcript-apply", { sessionId: bot.id, seq: 1, event: { type: "user.message", text: "count the files", hidden: true } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 2, event: { type: "message.sent", text: "Counting the files.\n---\nBack in a moment." } });
+    await vi.waitFor(() => expect(bodies()).toEqual(["Counting the files."]), { timeout: 3000 });
+    notifications.resetNotifications();
+    emit("transcript-apply", { sessionId: bot.id, seq: 3, event: { type: "message.delta", text: "NO_REPLY" } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 4, event: { type: "message.completed" } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 5, event: { type: "reply.quiet" } });
+    status("done");
+    await past(500);
+    expect(bodies()).toEqual(["Counting the files."]);
+    // The message stays in the chat: only the marker was hidden.
+    const blocks = transcript.latestBlocks(bot.id);
+    expect(blocks.find((block) => block.sent)?.hidden).toBeUndefined();
+    expect(blocks.at(-1)?.hidden).toBe(true);
+  });
+
+  // The answer comes seconds after the opening line, inside the cooldown: it replaces that banner and is not dropped.
+  it("announces the answer that follows a bot's opening line, in its place", async () => {
+    await transcript.load(bot.id);
+    status("working");
+    emit("transcript-apply", { sessionId: bot.id, seq: 1, event: { type: "user.message", text: "count the files", hidden: true } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 2, event: { type: "message.sent", text: "Counting the files." } });
+    await vi.waitFor(() => expect(bodies()).toEqual(["Counting the files."]), { timeout: 3000 });
+    emit("transcript-apply", { sessionId: bot.id, seq: 3, event: { type: "message.delta", text: "42 files; the biggest is store.rs." } });
+    emit("transcript-apply", { sessionId: bot.id, seq: 4, event: { type: "message.completed" } });
+    status("done");
+    await vi.waitFor(() => expect(bodies()).toEqual(["Counting the files.", "42 files; the biggest is store.rs."]), { timeout: 3000 });
+  });
+
   it("falls back to the vague line when nothing explains it", async () => {
     status("needs-input");
     await vi.waitFor(() => expect(bodies()).toEqual(["Needs your input"]), { timeout: 3000 });

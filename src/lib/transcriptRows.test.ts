@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, TurnUsage } from "./blocks";
-import { approvalBy, dmTurns, waitsOnConfirm, foldTurns, gapBefore, groupRows, isStepRow, reportAfter, sameRow, speaker, splitQueued, STEP_GAP, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
+import { approvalBy, dmTurns, quietNarration, waitsOnConfirm, foldTurns, gapBefore, groupRows, isStepRow, reportAfter, sameRow, speaker, splitQueued, STEP_GAP, threadRows, tidyNotes, turnStart, underway, type Row } from "./transcriptRows";
 
 const COST: TurnUsage = { costUsd: 0.02 };
 
@@ -937,6 +937,41 @@ describe("a bot's chat as a DM", () => {
     const list = "Findings:\n- one\n- two";
     const rows = dm([block("user", "go", { at: 1_000 }), call("c1"), block("assistant", list, { at: 2_000 }), call("c2"), block("assistant", "Done.", { at: 3_000, usage: COST })]);
     expect(rows.filter((row) => row.kind === "message").map((row) => (row as Extract<Row, { kind: "message" }>).block.text)).toEqual(["go", list, "Done."]);
+  });
+
+  it("draws what the bot sent to the user on the way, short or not, and the answer after it", () => {
+    const sent = (text: string, at: number): Block => block("assistant", text, { at, sent: true });
+    const rows = dm([
+      block("user", "count the files", { at: 1_000 }),
+      sent("Counting the files.", 2_000),
+      call("c1"),
+      block("assistant", "Let me look at the biggest.", { at: 3_000 }),
+      call("c2"),
+      block("assistant", "42 files; the biggest is store.rs.", { at: 5_000, usage: COST }),
+    ]);
+    expect(rows.filter((row) => row.kind === "message").map((row) => (row as Extract<Row, { kind: "message" }>).block.text)).toEqual([
+      "count the files",
+      "Counting the files.",
+      "42 files; the biggest is store.rs.",
+    ]);
+    // Still working, with nothing after it but calls: it shows at once, and the call row does not.
+    const live = dm([block("user", "go", { at: 1_000 }), sent("On it.", 2_000), call("c1")], true);
+    expect(kinds(live)).toEqual(["date", "message", "message"]);
+  });
+
+  it("shows only what was sent when the turn ends with the quiet marker, narration included", () => {
+    const blocks = [
+      block("user", "go", { at: 1_000 }),
+      block("assistant", "Sending a note.", { at: 1_500 }),
+      block("assistant", "Looking now.", { at: 2_000, sent: true }),
+      call("c1"),
+      block("assistant", "Checking one more thing.", { at: 3_000 }),
+      block("assistant", "NO_REPLY", { at: 4_000, hidden: true }),
+    ];
+    const rows = dmTurns(groupRows(blocks), false, () => false, quietNarration(blocks));
+    expect(rows.filter((row) => row.kind === "message").map((row) => (row as Extract<Row, { kind: "message" }>).block.text)).toEqual(["go", "Looking now."]);
+    // A turn that answers in words keeps them: the set is empty.
+    expect(quietNarration([block("user", "go"), block("assistant", "Looking now.", { sent: true }), block("assistant", "Done.")]).size).toBe(0);
   });
 
   it("groups two agents started one after the other, whatever the bot did between them", () => {

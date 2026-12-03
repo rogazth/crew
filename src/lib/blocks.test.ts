@@ -249,6 +249,39 @@ describe("a quiet reply", () => {
   });
 });
 
+describe("a message a bot sent to the user", () => {
+  // Mirrors `a_message_sent_to_the_user_is_no_reply_and_the_marker_hides_alone` in crew-core's blocks.rs.
+  it("is a whole assistant block of its own, after what the model had half said", () => {
+    const blocks = run([
+      { type: "message.delta", text: "Let me" },
+      { type: "message.sent", text: "Counting.\n---\nBack soon." },
+    ], [newBlock("user", "count")]);
+    expect(blocks.map((b) => [b.role, b.streaming ?? false, b.sent ?? false])).toEqual([
+      ["user", false, false],
+      ["assistant", false, false],
+      ["assistant", false, true],
+    ]);
+    expect(blocks[2]?.text).toBe("Counting.\n---\nBack soon.");
+  });
+
+  it("is never the turn's quiet reply: the marker after it hides, and it stays", () => {
+    const blocks = run(
+      [
+        { type: "message.sent", text: "On it." },
+        { type: "message.delta", text: "NO_REPLY" },
+        { type: "turn.completed", usage: { costUsd: 0.01 } },
+        { type: "reply.quiet" },
+      ],
+      [newBlock("user", "go")],
+    );
+    expect(blocks.find((b) => b.sent)?.hidden).toBeUndefined();
+    expect(blocks.at(-1)).toMatchObject({ hidden: true });
+    // Nothing but the message: its text is not the marker either, so a quiet event after it hides nothing.
+    const only = run([{ type: "message.sent", text: "NO_REPLY" }, { type: "reply.quiet" }], [newBlock("user", "go")]);
+    expect(only.at(-1)?.hidden).toBeUndefined();
+  });
+});
+
 describe("confirmation cards", () => {
   const confirm = { id: "c1", kind: "description" as const, action: "set", body: "New.", before: "Old.", state: "pending" as const };
 

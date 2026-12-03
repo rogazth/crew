@@ -11,6 +11,7 @@ import { isLetter, isRefused, isSteering, isWaiting, letterIdOf } from "./letter
 import { controlOf, isPeek, isReportLetter, nativeReportAt, startedOf, startNoteTarget, waitedReport } from "./orchestration";
 import { agentDetail } from "./subagent";
 import { isAuthFailure } from "./auth";
+import { isNoReply } from "./noReply";
 import { describeApproval, type ApprovalKind } from "./approvals";
 
 /** A gap this long between messages gets a date line, like a chat app. */
@@ -588,11 +589,12 @@ export function dmTurns(
   rows: Row[],
   working: boolean,
   opensCommand: (text: string) => boolean = () => false,
+  quiet: ReadonlySet<string> = NONE,
 ): Row[] {
   const out: Row[] = [];
   let turn: Row[] = [];
   const close = (live: boolean) => {
-    out.push(...dmTurn(turn, live, opensCommand));
+    out.push(...dmTurn(turn, live, opensCommand, quiet));
     turn = [];
   };
   for (const row of rows) {
@@ -611,8 +613,36 @@ export function dmTurns(
 /** What Crew says back when the user's own setting could not be honoured: a turn asked to be fast or on auto. */
 const SETTING_REFUSED = /^(Fast|Auto) mode is not available/;
 
+const NONE: ReadonlySet<string> = new Set();
 
-function dmTurn(turn: Row[], live: boolean, opensCommand: (text: string) => boolean): Row[] {
+/**
+ * The text a bot wrote on the way in a turn that ended with the quiet marker (`NO_REPLY`): such a turn
+ * shows nothing but what the bot sent to the user, so these are never drawn, not even as the answer.
+ * A turn still running has no marker yet, and the text before a call is already out of sight.
+ */
+export function quietNarration(blocks: readonly Block[]): ReadonlySet<string> {
+  const muted = new Set<string>();
+  let turn: Block[] = [];
+  const close = () => {
+    let last: Block | undefined;
+    for (let index = turn.length - 1; index >= 0 && !last; index -= 1) {
+      const block = turn[index]!;
+      if (block.role === "assistant" && !block.sent) last = block;
+    }
+    if (last?.hidden && isNoReply(last.text)) {
+      for (const block of turn) if (block.role === "assistant" && !block.sent && !block.hidden) muted.add(block.id);
+    }
+    turn = [];
+  };
+  for (const block of blocks) {
+    if (block.role === "user") close();
+    turn.push(block);
+  }
+  close();
+  return muted;
+}
+
+function dmTurn(turn: Row[], live: boolean, opensCommand: (text: string) => boolean, quiet: ReadonlySet<string>): Row[] {
   // A slash command's output (`/cost`) is the reply to what the user typed: it stays, like a refused setting.
   // `opensCommand` says whether a message opens with a command the chat knows, not a path or a skill.
   const command = turn.some((row) => row.kind === "message" && row.block.role === "user" && !row.block.fromBot && opensCommand(row.block.text));
@@ -621,7 +651,8 @@ function dmTurn(turn: Row[], live: boolean, opensCommand: (text: string) => bool
     const row = turn[index]!;
     // Work that came after a message, in a turn still running, makes it a note.
     if (live && row.kind === "activity" && row.blocks.some((block) => !awaitsUser(block))) break;
-    if (isReply(row)) {
+    // What the bot sent on the way is not the turn's answer: that is the text after it.
+    if (isReply(row) && !(row.kind === "message" && (row.block.sent || quiet.has(row.block.id)))) {
       answer = index;
       break;
     }
@@ -645,7 +676,9 @@ function dmTurn(turn: Row[], live: boolean, opensCommand: (text: string) => bool
           else if (block.kind === undefined && block.text !== "Context compacted") out.push(row);
           return;
         }
-        if (block.role === "assistant" && index !== answer && !isOutputRow(row)) return;
+        // What the bot sent on the way is a message to the user, drawn where it came.
+        if (block.role === "assistant" && quiet.has(block.id)) return;
+        if (block.role === "assistant" && !block.sent && index !== answer && !isOutputRow(row)) return;
         out.push(row);
         return;
       }

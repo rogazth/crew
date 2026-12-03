@@ -26,6 +26,11 @@ export type NotificationEvent = {
    * closing it takes it down. Defaults to the session.
    */
   group?: string;
+  /**
+   * It is the answer to news this session gave moments ago (a bot's opening line): inside the cooldown it
+   * takes that banner down and shows in its place, where any other news would be dropped.
+   */
+  replaces?: boolean;
 };
 
 /** Why a notification was not shown. */
@@ -131,7 +136,12 @@ export async function dispatchNotification(event: NotificationEvent): Promise<Di
   if (session && !session.notifications) return skip("muted");
   const focused = windowFocused();
   if (session && session.id === visible && focused) return skip("suppressed-focus");
-  if (!test && !reserveCooldown(recent, cooldownKey(event), Date.now())) return skip("cooldown");
+  if (!test && !reserveCooldown(recent, cooldownKey(event), Date.now())) {
+    if (!event.replaces) return skip("cooldown");
+    // The earlier banner is stale now: the answer comes in its place, and takes the cooldown from it.
+    if (session) dismissNotifications(session.id);
+    recent.set(cooldownKey(event), Date.now());
+  }
 
   const target: NotificationTarget | null = session ? { workspaceId: session.workspaceId, sessionId: session.id } : null;
   // Banners are for Crew in the background; in front, a sound and a toast are enough.
@@ -166,12 +176,13 @@ function skip(reason: SkipReason): DispatchResult {
 type Announced = Pick<Session, "id" | "workspaceId" | "name" | "notifications">;
 
 /** News of a session, under its name; a click on it opens the session. */
-export function announceSession(session: Announced, source: NotificationSource, body: string, key?: string): void {
+export function announceSession(session: Announced, source: NotificationSource, body: string, key?: string, replaces = false): void {
   void dispatchNotification({
     source,
     title: session.name,
     body,
     ...(key ? { key } : {}),
+    ...(replaces ? { replaces } : {}),
     session: { id: session.id, workspaceId: session.workspaceId, notifications: session.notifications },
   });
 }

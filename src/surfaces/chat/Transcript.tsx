@@ -6,7 +6,7 @@ import {
   type Block,
 } from "../../lib/blocks";
 import { scrollShadow } from "../../lib/scrollShadow";
-import { dmTurns, foldTurns, groupRows, waitsOnConfirm, speaker, splitQueued, threadRows, turnStart, underway, type Row } from "../../lib/transcriptRows";
+import { dmTurns, quietNarration, foldTurns, groupRows, waitsOnConfirm, speaker, splitQueued, threadRows, turnStart, underway, type Row } from "../../lib/transcriptRows";
 import { WorkingLine } from "./Activity";
 import { QueuedGroup } from "./Letters";
 import { Rows } from "./Rows";
@@ -139,7 +139,7 @@ export function Transcript({
     const rows = prompt
       ? [...split.rows, { kind: "message" as const, block: settledPrompt(prompt) }]
       : split.rows;
-    const shown = inThread ? threadRows(rows, working) : bot ? dmTurns(rows, working, opensCommand) : foldTurns(rows, working);
+    const shown = inThread ? threadRows(rows, working) : bot ? dmTurns(rows, working, opensCommand, quietNarration(blocks)) : foldTurns(rows, working);
     return { rows: waitingCards.length > 0 ? [...shown, ...waitingCards] : shown, queued };
   }, [blocks, outside, calls, inThread, bot, working, opensCommand]);
 

@@ -264,6 +264,8 @@ impl TranscriptHub {
         let flush_now = matches!(
             event,
             HarnessEvent::MessageCompleted { .. }
+                // A message to the user is said once: a restart must not lose it.
+                | HarnessEvent::MessageSent { .. }
                 | HarnessEvent::TurnCompleted { .. }
                 | HarnessEvent::SessionError { .. }
                 | HarnessEvent::SessionEnded { .. }
