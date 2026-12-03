@@ -186,6 +186,28 @@ pub fn resend(store: &Store, session_id: &str) {
     });
 }
 
+/// Sessions whose compaction the hook has handed the notes back for, until
+/// that compaction is noted.
+static HANDED_BACK: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The compaction that is about to be noted had its notes handed back by the
+/// `SessionStart` hook: the conversation has them, so it is not told again.
+pub fn handed_back(session_id: &str) {
+    let mut held = HANDED_BACK.lock().unwrap_or_else(|e| e.into_inner());
+    if !held.iter().any(|id| id == session_id) {
+        held.push(session_id.to_string());
+    }
+}
+
+/// Whether the compaction being noted was one the hook handed the notes back
+/// for. Asked once per compaction.
+pub fn take_handed_back(session_id: &str) -> bool {
+    let mut held = HANDED_BACK.lock().unwrap_or_else(|e| e.into_inner());
+    let before = held.len();
+    held.retain(|id| id != session_id);
+    held.len() != before
+}
+
 /// A bot changed its own description: it knows, so it is not told.
 pub fn absorb_description(store: &Store, session_id: &str, description: &str) {
     let digest = crate::prompts::description_digest(description);

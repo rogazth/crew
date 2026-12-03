@@ -498,6 +498,10 @@ impl ToolHost for ToolDispatch {
             }
             return if method == "app/watch" { self.app.watch(&params) } else { self.app.unwatch(&params) };
         }
+        // The hook of a conversation Claude compacted asks for the notes it took.
+        if let Some(answer) = self.turns.compact_hook(caller, method, &params) {
+            return answer;
+        }
         if let Some(name) = params.get(crew_core::mcp::CONNECTOR_PARAM).and_then(Value::as_str).map(str::to_string) {
             return self.connector(Some(caller), &name, method, params);
         }

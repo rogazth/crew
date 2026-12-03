@@ -64,23 +64,23 @@
     "crewMentions": 1
   },
   "tools_list_bot": {
-    "maxBytes": 34896,
+    "maxBytes": 34942,
     "crewMentions": 0
   },
   "tools_list_child": {
-    "maxBytes": 23928,
+    "maxBytes": 23974,
     "crewMentions": 0
   },
   "tools_list_opencode": {
-    "maxBytes": 9521,
+    "maxBytes": 9567,
     "crewMentions": 0
   },
   "tools_list_terminal": {
-    "maxBytes": 33365,
+    "maxBytes": 33411,
     "crewMentions": 0
   },
   "tools_list_user": {
-    "maxBytes": 30372,
+    "maxBytes": 30418,
     "crewMentions": 0
   },
   "user_session": {

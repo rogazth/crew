@@ -43,6 +43,8 @@ fn main() -> ExitCode {
         // falls back to daemon.json, which an old config naming crewd never
         // asked for.
         Some("--mcp") => crew_core::mcp::serve_stdio(),
+        // The hook Claude runs when it compacts a conversation of a spawn.
+        Some(crew_core::mcp::HOOK_ARG) => crew_core::mcp::run_hook(),
         // One of Crew's connectors, beside Crew's own server in a spawn.
         Some("--mcp-connector") => match args.get(1) {
             Some(name) => {

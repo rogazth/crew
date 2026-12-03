@@ -38,6 +38,13 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 /// `notifications/tools/list_changed` when it does.
 pub const DEFER_ARG: &str = "--defer-tools";
 
+/// `crewd --hook`: what Claude runs when it has compacted a conversation.
+pub const HOOK_ARG: &str = "--hook";
+/// The bridge method the hook asks, for the notes a compaction took.
+pub const HOOK_METHOD: &str = "hook/session_start";
+/// Claude waits on its hooks, so the daemon gets little time to answer one.
+const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// One way into the bridge: where it is and who is knocking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -124,6 +131,9 @@ fn unreachable_error(error: &std::io::Error) -> String {
 /// wait `timeout_s` and caps it at 60 itself. `delegate` with `wait` is
 /// the one longer wait. Never less than the default.
 fn call_timeout(method: &str, params: &Value) -> Duration {
+    if method == HOOK_METHOD {
+        return HOOK_TIMEOUT;
+    }
     if params.get(CONNECTOR_PARAM).is_some() {
         return CONNECTOR_TIMEOUT;
     }
@@ -199,6 +209,47 @@ struct Deferral {
 fn serve_deferring(link: &Link) -> ExitCode {
     let deferral = Deferral::default();
     serve_lines_noticing(|method, params| handle_with(link, method, params, Some(&deferral)), || deferral.notices.take())
+}
+
+/// `crewd --hook`: the `SessionStart` hook of a conversation Claude compacted.
+/// It reads the hook's input from stdin, asks the daemon for the notes the
+/// compaction took (`hook/session_start`) and prints them as the context the
+/// model reads next. Anything that is not a compaction, or not a Crew
+/// session, ends quietly with 0. A daemon that does not answer ends with 1
+/// and says why on stderr: Claude reports the hook as failed (not blocking),
+/// and Crew, which watches for that, says the notes again with the next turn.
+#[allow(clippy::disallowed_macros)] // a hook speaks on stdout and stderr
+pub fn run_hook() -> ExitCode {
+    use std::io::Read;
+    let mut input = String::new();
+    let _ = std::io::stdin().take(1 << 20).read_to_string(&mut input);
+    let Ok(link) = Link::from_env() else { return ExitCode::SUCCESS };
+    match hook_output(&link, &input) {
+        Ok(Some(output)) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Ok(None) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Crew could not hand over the notes: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// What the hook prints for the hook's `input`: the notes as additional
+/// context, or nothing.
+fn hook_output(link: &Link, input: &str) -> Result<Option<String>, String> {
+    let Ok(event) = serde_json::from_str::<Value>(input) else { return Ok(None) };
+    if event.get("source").and_then(Value::as_str) != Some("compact") {
+        return Ok(None);
+    }
+    let reply = link.call(HOOK_METHOD, event)?;
+    Ok(reply
+        .get("additionalContext")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(|text| json!({ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": text } }).to_string()))
 }
 
 /// `crewd --mcp-connector <name>`: one of Crew's connectors as a stdio
@@ -411,6 +462,48 @@ mod tests {
         act(&link);
         let _ = std::fs::remove_file(&path);
         serde_json::from_str(&seen.join().expect("join")).expect("json")
+    }
+
+    /// What the hook prints when a daemon at `socket` answers `body`.
+    fn hook_said(body: &'static str, input: &str) -> (Result<Option<String>, String>, Value) {
+        let path = std::env::temp_dir().join(format!("ch-{}.sock", &uuid::Uuid::new_v4().to_string()[..8]));
+        let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
+        let link = Link::new(path.to_string_lossy().into_owned(), "t", None);
+        let seen = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().expect("clone")).read_line(&mut line).expect("read");
+            (&stream).write_all(body.as_bytes()).expect("reply");
+            line
+        });
+        let out = hook_output(&link, input);
+        let _ = std::fs::remove_file(&path);
+        (out, serde_json::from_str(&seen.join().expect("join")).expect("json"))
+    }
+
+    /// The hook asks the daemon only after a compaction, and prints what it hands back as the
+    /// context the model reads; a daemon with nothing to say, or none, is told apart.
+    #[test]
+    fn the_compaction_hook_prints_the_notes_the_daemon_hands_over() {
+        let input = r#"{"hook_event_name":"SessionStart","source":"compact","cwd":"/w"}"#;
+        let (out, sent) = hook_said("{\"result\":{\"additionalContext\":\"<memory_update>\\nx\\n</memory_update>\"}}\n", input);
+        assert_eq!(
+            (sent["method"].as_str(), sent["token"].as_str(), sent["params"]["cwd"].as_str()),
+            (Some(HOOK_METHOD), Some("t"), Some("/w"))
+        );
+        let printed: Value = serde_json::from_str(&out.expect("ok").expect("notes")).expect("json");
+        assert_eq!(printed["hookSpecificOutput"]["hookEventName"], "SessionStart");
+        assert_eq!(printed["hookSpecificOutput"]["additionalContext"], "<memory_update>\nx\n</memory_update>");
+
+        let (nothing, _) = hook_said("{\"result\":{}}\n", input);
+        assert_eq!(nothing, Ok(None), "no notes, no context");
+
+        // Not a compaction: no call at all, so not even a dead socket matters.
+        let dead = Link::new("/nonexistent/crew.sock", "t", None);
+        assert_eq!(hook_output(&dead, r#"{"source":"startup"}"#), Ok(None));
+        assert_eq!(hook_output(&dead, "not json"), Ok(None));
+        let failed = hook_output(&dead, input).expect_err("a daemon that is not there fails the hook");
+        assert!(failed.starts_with(NOT_RUNNING), "{failed}");
     }
 
     #[test]

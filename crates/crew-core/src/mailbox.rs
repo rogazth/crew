@@ -243,7 +243,8 @@ pub fn envelope(from: &BotRef, body: &str, at: Option<i64>, parent: Option<&str>
     } else if parent == Some(from.id.as_str()) {
         attrs.push(("from", &from.name));
         attrs.push(("id", &from.id));
-        reply = "It started you: your result at the end of this turn reaches it, so there is no need for `send_message`.".to_string();
+        reply =
+            "It started you: your result at the end of this turn reaches it, so there is no need for `send_message`.".to_string();
     } else {
         attrs.push(("from", &from.name));
         attrs.push(("id", &from.id));
@@ -270,16 +271,41 @@ fn who_session(from: &BotRef) -> (Vec<(&str, &str)>, &'static str) {
     }
 }
 
+/// What a subagent's result says of its work, as data and nothing more.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spend {
+    /// The context it holds now (`context_used`), when it has been read.
+    pub context: Option<u64>,
+    /// What its turns for this result read and wrote, the cache's share
+    /// included (`tokens`); none when its provider does not report it.
+    pub tokens: Option<u64>,
+    /// How many times it compacted in those turns (`compactions`); said only above 0.
+    pub compactions: u64,
+}
+
+impl From<Option<u64>> for Spend {
+    fn from(context: Option<u64>) -> Self {
+        Self { context, ..Self::default() }
+    }
+}
+
 /// A child's report, handed over as a `<result>`: whose it is, then what it
 /// said. Nothing about what to do next; above all, nothing that sends the
 /// bot to wait on the session, since this letter is what a wait would return.
-/// `context` is the context the child holds, as a datum (`context_used`), when
-/// it has been read; without a reading the attribute is not there.
-pub fn report_envelope(from: &BotRef, body: &str, context: Option<u64>) -> String {
+/// The `spend` is data (`context_used`, `tokens`, `compactions`); an attribute
+/// without a reading is not there.
+pub fn report_envelope(from: &BotRef, body: &str, spend: impl Into<Spend>) -> String {
+    let spend = spend.into();
     let (mut attrs, gone) = who_session(from);
-    let used = context.map(|used| tag::attr(&used.to_string()));
-    if let Some(used) = &used {
-        attrs.push(("context_used", used));
+    let (used, tokens, compactions) = (
+        spend.context.map(|used| tag::attr(&used.to_string())),
+        spend.tokens.map(|tokens| tag::attr(&tokens.to_string())),
+        (spend.compactions > 0).then(|| tag::attr(&spend.compactions.to_string())),
+    );
+    for (name, value) in [("context_used", &used), ("tokens", &tokens), ("compactions", &compactions)] {
+        if let Some(value) = value {
+            attrs.push((name, value));
+        }
     }
     tag::block(tag::RESULT, &attrs, &format!("{gone}{}", tag::body(body.trim())))
 }
@@ -375,7 +401,11 @@ pub fn browser_text(request: &serde_json::Value) -> String {
     let url = request.get("url").and_then(Value::as_str).unwrap_or("");
     let title = request.get("title").and_then(Value::as_str).map(str::trim).unwrap_or("");
     let what = if request.get("tab").and_then(Value::as_str).is_some() {
-        if title.is_empty() { format!("their tab at {url}") } else { format!("their tab \"{title}\" at {url}") }
+        if title.is_empty() {
+            format!("their tab at {url}")
+        } else {
+            format!("their tab \"{title}\" at {url}")
+        }
     } else {
         format!("a new tab at {url}")
     };
@@ -409,9 +439,9 @@ pub fn approval_text(request: &serde_json::Value) -> String {
 
 /// A letter as the model reads it, by its kind. `parent` is the reader's
 /// parent, for a reader that is a session somebody started.
-pub fn render(letter: &Letter, parent: Option<&str>, context: Option<u64>) -> String {
+pub fn render(letter: &Letter, parent: Option<&str>, spend: impl Into<Spend>) -> String {
     match letter.kind.as_str() {
-        REPORT => report_envelope(&letter.from, &letter.text, context),
+        REPORT => report_envelope(&letter.from, &letter.text, spend),
         QUESTION => question_envelope(&letter.from, &letter.text),
         APPROVAL => approval_envelope(&letter.from, &letter.text),
         _ => envelope(&letter.from, &letter.text, Some(letter.at), parent),
@@ -1038,10 +1068,8 @@ pub fn dispose_approvals(store: &Store, to_session: &str, from_session: &str) ->
 /// stopped with the daemon, and asks again when it carries on.
 pub fn dispose_asks(store: &Store) -> Result<usize, String> {
     store.with(|conn| {
-        conn.prepare_cached(&format!(
-            "UPDATE mailbox SET disposed_at = ?1 WHERE kind IN (?2, ?3) AND {PENDING}"
-        ))?
-        .execute(params![now_millis(), QUESTION, APPROVAL])
+        conn.prepare_cached(&format!("UPDATE mailbox SET disposed_at = ?1 WHERE kind IN (?2, ?3) AND {PENDING}"))?
+            .execute(params![now_millis(), QUESTION, APPROVAL])
     })
 }
 
@@ -1416,7 +1444,10 @@ mod tests {
     #[test]
     fn a_deleted_sender_is_named_without_an_address() {
         let letter = envelope(&BotRef::bot("", "Coder"), "hi", None, None);
-        assert!(letter.starts_with("<message from=\"Coder\" kind=\"bot\">\nIts sender is no longer in this workspace."), "{letter}");
+        assert!(
+            letter.starts_with("<message from=\"Coder\" kind=\"bot\">\nIts sender is no longer in this workspace."),
+            "{letter}"
+        );
         assert!(!letter.contains("send_message") && !letter.contains(" id="), "{letter}");
     }
 
@@ -1459,7 +1490,12 @@ mod tests {
         let request = serde_json::json!({ "kind": "approval", "tool": "Bash", "title": "npm test",
             "input": { "command": "npm test", "description": "Run the unit tests" } });
         let out = render(&Letter::new("p1", &from, &approval_text(&request), APPROVAL, Some(3)), None, None);
-        assert!(out.starts_with("<approval from=\"claude: build\" id=\"c1\">\nIt wants to use Bash: npm test\nWhy: Run the unit tests\nInput: {"), "{out}");
+        assert!(
+            out.starts_with(
+                "<approval from=\"claude: build\" id=\"c1\">\nIt wants to use Bash: npm test\nWhy: Run the unit tests\nInput: {"
+            ),
+            "{out}"
+        );
         assert!(out.contains(r#"{"to": "c1", "decision": "allow"}"#) && !out.contains("ask_user"), "{out}");
     }
 
@@ -1602,6 +1638,24 @@ mod tests {
         // Only a result carries it.
         let message = Letter::new("p1", &from, "hi", MESSAGE, None);
         assert!(!render(&message, None, Some(48_210)).contains("context_used"));
+    }
+
+    /// What a result says of the work behind it: tokens, and the compactions only above 0.
+    #[test]
+    fn a_result_carries_its_tokens_and_compactions_as_data() {
+        let from = BotRef { id: "c1".into(), name: "Auditor".into(), kind: Some("session".into()) };
+        let letter = Letter::new("p1", &from, "done", REPORT, Some(4));
+        let spend = Spend { context: Some(48_210), tokens: Some(1_240_000), compactions: 2 };
+        assert_eq!(
+            render(&letter, None, spend),
+            "<result from=\"Auditor\" id=\"c1\" context_used=\"48210\" tokens=\"1240000\" compactions=\"2\">\ndone\n</result>"
+        );
+        let none = Spend { compactions: 0, tokens: None, ..spend };
+        assert_eq!(render(&letter, None, none), render(&letter, None, Some(48_210)));
+        assert_eq!(
+            render(&letter, None, Spend { tokens: Some(7), ..Spend::default() }),
+            "<result from=\"Auditor\" id=\"c1\" tokens=\"7\">\ndone\n</result>"
+        );
     }
 
     /// What a letter says cannot end its envelope, and a name cannot add an attribute.
