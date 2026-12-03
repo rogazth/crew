@@ -693,6 +693,13 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (61, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 62 {
+        let tx = conn.unchecked_transaction()?;
+        // What a routine said in its last runs, and the notes it keeps for itself.
+        crate::routine::migrate_v62(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (62, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

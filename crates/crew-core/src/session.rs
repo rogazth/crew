@@ -337,7 +337,7 @@ pub fn list(store: &Store, workspace_id: String) -> Result<Vec<Session>, String>
     store.with(|conn| {
         let mut stmt = conn.prepare_cached(&format!(
             "SELECT {SESSION_COLUMNS} FROM {SESSIONS}
-             WHERE s.workspace_id = ?1
+             WHERE s.workspace_id = ?1 AND s.kind <> 'routine'
              ORDER BY s.sort_order ASC, s.created_at ASC"
         ))?;
         let rows = stmt.query_map(params![workspace_id], |row| row_to_session(row, 0))?;
@@ -348,7 +348,9 @@ pub fn list(store: &Store, workspace_id: String) -> Result<Vec<Session>, String>
 /// Every session in every workspace. The startup sweep needs it; screens do not.
 pub fn list_all(store: &Store) -> Result<Vec<Session>, String> {
     store.with(|conn| {
-        let mut stmt = conn.prepare_cached(&format!("SELECT {SESSION_COLUMNS} FROM {SESSIONS} ORDER BY s.created_at ASC"))?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {SESSION_COLUMNS} FROM {SESSIONS} WHERE s.kind <> 'routine' ORDER BY s.created_at ASC"
+        ))?;
         let rows = stmt.query_map([], |row| row_to_session(row, 0))?;
         rows.collect()
     })
@@ -803,6 +805,7 @@ pub fn delete(store: &Store, id: String) -> Result<(), String> {
     let folder = crate::bot_folder::get(store, &id)?;
     store.with(|conn| {
         let tx = conn.unchecked_transaction()?;
+        delete_runs_of(&tx, &id)?;
         tx.execute("DELETE FROM bots WHERE id = ?1", params![id])?;
         tx.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
         tx.commit()
@@ -1077,6 +1080,109 @@ pub fn retire_ask_and_edits(store: &Store) -> Result<(), String> {
     })
 }
 
+// ---- the conversation of a routine's run ---------------------------------------------------------
+
+/// A routine's run has a conversation of its own: a hidden row, made for the run and gone when it ends.
+/// Its id starts with this, so the daemon can tell its events from a session's without a read.
+pub const RUN_PREFIX: &str = "run-";
+
+/// The bot a session is: its own id for a bot, the bot a routine's run is for for a run.
+pub fn bot_of(session: &Session) -> &str {
+    session.bot_id.as_deref().unwrap_or(&session.id)
+}
+
+/// Whether a session is launched as a bot: a bot, or a routine's run, which is the bot in a conversation of
+/// its own. What a bot is not given (the user's settings, skills and commands) a run is not given either.
+pub fn runs_as_bot(session: &Session) -> bool {
+    session.kind == "bot" || session.kind == "routine"
+}
+
+pub fn is_run_id(id: &str) -> bool {
+    id.starts_with(RUN_PREFIX)
+}
+
+/// The hidden session a routine's run happens in. It is the bot (its name, description, memory,
+/// autonomy and tools come from `bots` through `bot_id`) on the provider, model and folder the bot has
+/// now, with nothing of the bot's own conversation. No list reads it (`kind` is `routine`), and it has
+/// no parent, so no subagent's report reaches it.
+pub fn create_run(store: &Store, owner: &Session, run_id: &str, routine_id: &str) -> Result<Session, String> {
+    let id = format!("{RUN_PREFIX}{run_id}");
+    let now = now_millis();
+    let bot = owner.bot_id.clone().unwrap_or_else(|| owner.id.clone());
+    store.with(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO sessions
+               (id, workspace_id, kind, name, provider, model, description, notifications, created_at,
+                updated_at, sort_order, autonomy, worktree, status, bot_id, effort, service_tier)
+             VALUES (?1, ?2, 'routine', ?3, ?4, ?5, '', 0, ?6, ?6, ?6, ?7, ?8, 'idle', ?9, ?10, ?11)",
+            params![
+                id,
+                owner.workspace_id,
+                owner.name,
+                owner.provider,
+                owner.model,
+                now,
+                owner.autonomy,
+                owner.worktree,
+                bot,
+                owner.effort,
+                owner.service_tier
+            ],
+        )?;
+        // Which routine it is for: what lets a tool of the run find the notes it may write.
+        tx.execute(
+            "INSERT OR REPLACE INTO app_state (key, value) VALUES (?1, ?2)",
+            params![format!("{RUN_ROUTINE_KEY}{id}"), routine_id],
+        )?;
+        tx.commit()
+    })?;
+    tracing::info!(session_id = %id, bot_id = %bot, routine_id, "session.run_created");
+    get(store, id.clone())?.ok_or_else(|| "The run's conversation was not written.".to_string())
+}
+
+const RUN_ROUTINE_KEY: &str = "routine_run:";
+
+/// The routine a run's hidden session is for.
+pub fn routine_of_run(store: &Store, id: &str) -> Option<String> {
+    store
+        .with(|conn| {
+            conn.prepare_cached("SELECT value FROM app_state WHERE key = ?1")?
+                .query_row(params![format!("{RUN_ROUTINE_KEY}{id}")], |row| row.get(0))
+                .optional()
+        })
+        .ok()
+        .flatten()
+}
+
+/// The run's conversation, once it is over: its transcript and everything that hangs on its id.
+pub fn delete_run(store: &Store, id: &str) -> Result<(), String> {
+    if !is_run_id(id) {
+        return Ok(());
+    }
+    store.with(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM app_state WHERE key = ?1", params![format!("{RUN_ROUTINE_KEY}{id}")])?;
+        tx.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        tx.commit()
+    })?;
+    Ok(())
+}
+
+/// What a bot's deletion leaves: the conversations of its runs still going.
+fn delete_runs_of(tx: &rusqlite::Connection, bot_id: &str) -> rusqlite::Result<()> {
+    tx.execute("DELETE FROM sessions WHERE kind = 'routine' AND bot_id = ?1", params![bot_id])?;
+    Ok(())
+}
+
+/// Runs a daemon that stopped left behind: nothing drives them, and nothing reads them.
+pub fn sweep_runs(store: &Store) -> Result<usize, String> {
+    store.with(|conn| {
+        conn.execute("DELETE FROM app_state WHERE key LIKE 'routine_run:%'", [])?;
+        conn.execute("DELETE FROM sessions WHERE kind = 'routine'", [])
+    })
+}
+
 /// The sessions last touched before `before`, less the ones deleting would
 /// cost something: a bot's history is its memory, a routine goes with its
 /// session, a tab would open onto nothing, and anything but idle still has a
@@ -1087,7 +1193,7 @@ pub fn stale(store: &Store, before: i64) -> Result<Vec<String>, String> {
         let ids = conn
             .prepare(
                 "SELECT id FROM sessions
-                 WHERE updated_at < ?1 AND status = 'idle' AND kind <> 'bot'
+                 WHERE updated_at < ?1 AND status = 'idle' AND kind NOT IN ('bot', 'routine')
                    AND id NOT IN (SELECT session_id FROM routines)
                  ORDER BY updated_at ASC",
             )?

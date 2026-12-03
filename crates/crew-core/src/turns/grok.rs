@@ -206,8 +206,10 @@ impl TurnHost {
     /// Grok's own commands, from `available_commands_update`. A bot's process
     /// keeps nothing: its persona must not see the user's commands.
     fn grok_catalog(&self, session_id: &str, cwd: &str, entries: Vec<CommandEntry>) {
-        let bot =
-            crate::session::get(&self.store, session_id.to_string()).ok().flatten().is_some_and(|session| session.kind == "bot");
+        let bot = crate::session::get(&self.store, session_id.to_string())
+            .ok()
+            .flatten()
+            .is_some_and(|session| crate::session::runs_as_bot(&session));
         if bot {
             return;
         }

@@ -119,7 +119,7 @@ export function RunMark({ run }: { run: RoutineRun }) {
   if (run.status === "running")
     return <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-warning" />;
   if (run.status === "ok") return <CheckIcon className="size-3.5 shrink-0 text-success" />;
-  // Came due while the bot was busy: nothing ran, and nothing went wrong.
+  // Came due while its last run was still going: nothing ran, and nothing went wrong.
   if (run.status === "skipped") return <MinusIcon className="size-3.5 shrink-0 text-placeholder" />;
   return <XIcon className="size-3.5 shrink-0 text-danger" aria-label="Failed" />;
 }

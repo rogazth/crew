@@ -11,6 +11,8 @@
 //!   drives its turns, and its last message of each one is its report to
 //!   whoever started it, so it needs no way to answer and gets no way to start
 //!   sessions of its own;
+//! - a routine's run is a bot's: it acts as the bot, whose memory, tools and chat are its own, and it
+//!   also has what only a run has, the notes of its routine;
 //! - the user, from the `crew` command line, is no session at all and names
 //!   its workspace on each call.
 //!
@@ -30,6 +32,12 @@ pub enum Caller {
     Bot(Session),
     Terminal(Session),
     Child(Session),
+    /// A run of one of `bot`'s routines, in a conversation of its own. It speaks as the bot (`bot` is the
+    /// bot's own row, not the run's), and `routine_id` is what lets it keep the routine's notes.
+    Routine {
+        bot: Session,
+        routine_id: String,
+    },
     /// `None` when the call named no workspace, or one that resolved to none.
     /// Tools that need one say so through [`Caller::workspace_id`].
     User {
@@ -43,6 +51,8 @@ pub enum CallerKind {
     Bot,
     Terminal,
     Child,
+    /// A bot, in a run of one of its routines.
+    Routine,
     User,
 }
 
@@ -53,9 +63,13 @@ impl Caller {
     /// one, or in none.
     pub fn resolve(store: &Store, bearer: &Bearer, workspace: Option<&str>) -> Result<Self, String> {
         match bearer {
-            Bearer::Session(id) => session::get(store, id.clone())?
-                .map(Caller::from_session)
-                .ok_or_else(|| "This session no longer exists in Crew".to_string()),
+            Bearer::Session(id) => {
+                let row = session::get(store, id.clone())?.ok_or_else(|| "This session no longer exists in Crew".to_string())?;
+                if row.kind == "routine" {
+                    return Self::of_run(store, &row);
+                }
+                Ok(Caller::from_session(row))
+            }
             Bearer::User => Ok(Caller::User {
                 workspace_id: match workspace {
                     Some(needle) => crate::workspace::resolve(store, needle)?,
@@ -69,6 +83,15 @@ impl Caller {
                     .to_string())
             }
         }
+    }
+
+    /// The bot a run's hidden session is for, speaking from its routine.
+    fn of_run(store: &Store, run: &Session) -> Result<Self, String> {
+        let bot_id = run.bot_id.clone().unwrap_or_default();
+        let bot =
+            session::get(store, bot_id)?.ok_or_else(|| "The bot this routine runs for no longer exists in Crew".to_string())?;
+        let routine_id = session::routine_of_run(store, &run.id).ok_or_else(|| "This run is over.".to_string())?;
+        Ok(Caller::Routine { bot, routine_id })
     }
 
     /// A session, as the kind its row says it is. A terminal session is one the
@@ -86,7 +109,16 @@ impl Caller {
             Caller::Bot(_) => CallerKind::Bot,
             Caller::Terminal(_) => CallerKind::Terminal,
             Caller::Child(_) => CallerKind::Child,
+            Caller::Routine { .. } => CallerKind::Routine,
             Caller::User { .. } => CallerKind::User,
+        }
+    }
+
+    /// The bot behind the call: a bot itself, or the bot a routine's run speaks as.
+    pub fn bot(&self) -> Option<&Session> {
+        match self {
+            Caller::Bot(session) | Caller::Routine { bot: session, .. } => Some(session),
+            _ => None,
         }
     }
 
@@ -94,6 +126,7 @@ impl Caller {
     pub fn session(&self) -> Option<&Session> {
         match self {
             Caller::Bot(session) | Caller::Terminal(session) | Caller::Child(session) => Some(session),
+            Caller::Routine { bot, .. } => Some(bot),
             Caller::User { .. } => None,
         }
     }
@@ -107,6 +140,7 @@ impl Caller {
     pub fn workspace_id(&self) -> Result<&str, String> {
         match self {
             Caller::Bot(session) | Caller::Terminal(session) | Caller::Child(session) => Ok(&session.workspace_id),
+            Caller::Routine { bot, .. } => Ok(&bot.workspace_id),
             Caller::User { workspace_id: Some(id) } => Ok(id),
             Caller::User { workspace_id: None } => {
                 Err("No workspace: run this from inside a workspace's folder, or name one with --workspace (an id or a path)."
@@ -124,7 +158,7 @@ impl Caller {
     /// by …". Names are the user's and change, so the id rides along.
     pub fn label(&self) -> String {
         match self {
-            Caller::Bot(session) => format!("{} (bot {})", session.name, session.id),
+            Caller::Bot(session) | Caller::Routine { bot: session, .. } => format!("{} (bot {})", session.name, session.id),
             Caller::Terminal(session) => format!("{} (terminal {})", session.name, session.id),
             Caller::Child(session) => format!("{} (session {})", session.name, session.id),
             Caller::User { .. } => "the user".to_string(),
@@ -136,6 +170,7 @@ impl Caller {
     pub fn autonomy(&self) -> &str {
         match self {
             Caller::Bot(session) | Caller::Terminal(session) | Caller::Child(session) => &session.autonomy,
+            Caller::Routine { bot, .. } => &bot.autonomy,
             Caller::User { .. } => "full",
         }
     }
@@ -148,7 +183,7 @@ impl Caller {
     /// envelope tell the reader whether a reply can reach the sender.
     pub fn sender(&self) -> BotRef {
         match self {
-            Caller::Bot(session) => BotRef::bot(session.id.clone(), session.name.clone()),
+            Caller::Bot(session) | Caller::Routine { bot: session, .. } => BotRef::bot(session.id.clone(), session.name.clone()),
             Caller::Terminal(session) => {
                 BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("terminal".into()) }
             }

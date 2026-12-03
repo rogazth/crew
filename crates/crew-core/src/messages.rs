@@ -339,6 +339,8 @@ pub fn find(store: &Store, query: SearchQuery, find: &Find) -> Result<Vec<Found>
          JOIN messages m ON m.rowid = messages_fts.rowid
          JOIN sessions s ON s.id = m.session_id
          WHERE messages_fts MATCH ?1
+           -- A routine's run is a conversation nobody opens: what it said is in the bot's chat.
+           AND s.kind <> 'routine'
            -- A hidden block is not part of the conversation anyone reads: a
            -- routine's wake-up prompt is sent that way.
            AND json_extract(m.extra_json, '$.hidden') IS NOT 1

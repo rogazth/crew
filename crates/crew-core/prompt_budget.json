@@ -31,6 +31,22 @@
     "maxBytes": 1040,
     "crewMentions": 1
   },
+  "routine_run_grok": {
+    "maxBytes": 4722,
+    "crewMentions": 1
+  },
+  "routine_run_mcp": {
+    "maxBytes": 5081,
+    "crewMentions": 1
+  },
+  "routine_run_opencode": {
+    "maxBytes": 4703,
+    "crewMentions": 1
+  },
+  "routine_wake": {
+    "maxBytes": 776,
+    "crewMentions": 0
+  },
   "session_bot_grok": {
     "maxBytes": 3201,
     "crewMentions": 1

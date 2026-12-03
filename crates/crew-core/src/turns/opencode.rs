@@ -380,7 +380,7 @@ impl TurnHost {
         let client = conn.client();
         let autonomy = self.autonomy(session);
         let folder = self.bot_folder(session);
-        let rules = permission_rules(&autonomy, session.kind == "bot", folder.as_deref());
+        let rules = permission_rules(&autonomy, crate::session::runs_as_bot(&session), folder.as_deref());
         let model = model_ref(&session.model, &session.effort);
         let resume = conversation_to_resume(session)
             .filter(|oc| client.get_json(&format!("/api/session/{oc}")).is_ok_and(|reply| reply.status == 200));
@@ -489,7 +489,7 @@ impl TurnHost {
         }
         if now.autonomy != since.autonomy {
             let folder = self.bot_folder(session);
-            let rules = permission_rules(&now.autonomy, session.kind == "bot", folder.as_deref());
+            let rules = permission_rules(&now.autonomy, crate::session::runs_as_bot(&session), folder.as_deref());
             ok(client.patch_json(&format!("/api/session/{oc}"), &json!({ "permissions": rules })), "set the permissions")?;
         }
         if epoch != conn.epoch {
@@ -1354,7 +1354,7 @@ impl TurnHost {
         ok(conn.client().post_json_in("/api/location/reload", None, cwd), "reload")?;
         // What the server read now is what every session of the folder has.
         self.opencode.learn_config(conn.epoch, cwd, self.mcp_config_of(session, cwd));
-        if session.kind != "bot" {
+        if !crate::session::runs_as_bot(&session) {
             self.opencode_menu(Some(&session.id), cwd)?;
         }
         Ok(OpencodeReload::Done)
@@ -1706,7 +1706,7 @@ pub(crate) fn fake_opencode_server(dir: &std::path::Path) -> (String, std::path:
 /// form, `MCP` calls `crew_list_peers`, `TOKENS` reports a bigger step,
 /// `FAIL` fails the execution, `CRASH` kills the server, `HOLDSTEERS` leaves
 /// what is steered in unread, and `SELFSTART n` has the server start a turn
-/// by itself n seconds after this one ends; `QUIET` answers exactly `NO_REPLY`, and a message ending in `SILENT`
+/// by itself n seconds after this one ends; `QUIET` answers exactly `NO_REPLY` (so does `ROUTINE-QUIET` anywhere in a message, as `ROUTINE-ASK` asks for a shell), and a message ending in `SILENT`
 /// is taken and never answered.
 #[cfg(test)]
 const FAKE_OPENCODE: &str = r##"#!/usr/bin/env python3
@@ -1805,7 +1805,7 @@ def run_turn(s, item):
             return ""
         if tool(sid, msg, "shell", {"command": "sleep " + m.group(1)}, sleep) is None:
             return interrupted()
-    if "ASK" in last:
+    if "ASK" in last or "ROUTINE-ASK" in text:
         def ask(call):
             pid = hexid("per_")
             emit("permission.asked", {"id": pid, "sessionID": sid, "action": "shell", "resources": ["touch asked.txt"], "save": ["touch *"], "source": {"type": "tool", "messageID": msg, "id": call}})
@@ -1899,7 +1899,7 @@ def run_turn(s, item):
         emit("session.step.ended", {"sessionID": sid, "assistantMessageID": msg, "finish": "tool-calls", "cost": 0, "tokens": tokens()})
         emit("session.execution.failed", {"sessionID": sid, "error": {"type": "provider", "message": "boom"}})
         return finish(s, "failed")
-    reply = "NO_REPLY" if "QUIET" in last else "report: " + " + ".join(heard)
+    reply = "NO_REPLY" if "QUIET" in last or "ROUTINE-QUIET" in text else "report: " + " + ".join(heard)
     half = len(reply) // 2
     emit("session.text.started", {"sessionID": sid, "assistantMessageID": msg, "ordinal": 0})
     for piece in (reply[:half], reply[half:]):

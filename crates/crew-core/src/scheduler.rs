@@ -2,10 +2,11 @@
 //!
 //! A routine that only runs while a window is open is not a standing order, so
 //! the timer lives in the daemon: one timer for the earliest due routine, and
-//! a tick that wakes every routine whose time has passed. Firing joins the
-//! bot's own conversation as a hidden turn — what it found last time is
-//! context for this time — and the note is the only visible trace of the
-//! wake-up.
+//! a tick that wakes every routine whose time has passed. A run happens in a
+//! conversation of its own (`session::create_run`): the bot, with its job, its
+//! last reports and its notes, and nothing of its chat with the user. What it
+//! says goes to that chat as one more message, and nothing else of the run is
+//! seen there.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,8 @@ use std::thread;
 use std::time::Duration;
 
 use crew_protocol::TurnStart;
+
+use crew_protocol::{BlockRole, HarnessEvent};
 
 use crate::routine::{self, wake_prompt, Routine, RoutineRun, RunStatus, RunTrigger, ScheduledRoutine};
 use crate::schedule::{next_run, parse_schedule, Schedule};
@@ -62,6 +65,8 @@ pub struct Scheduler {
 
 impl Scheduler {
     pub fn new(store: Store, turns: TurnHost) -> Self {
+        // A run the last daemon was in the middle of has no one left to publish it.
+        let _ = routine::fail_unfinished(&store, "Crew stopped while it ran.");
         Self {
             store,
             turns,
@@ -171,13 +176,9 @@ impl Scheduler {
         // schedule at all, so a fired routine always gets a next time.
         let schedule = parse_schedule(&row.routine.schedule).unwrap_or(Schedule::Daily { hour: 9, minute: 0, days: Vec::new() });
         let next = if row.routine.enabled { next_run(&schedule, started) } else { None };
-        // The status now, not the one the tick's snapshot read: an earlier
-        // routine in this same sweep may already have woken this bot.
-        let busy = match session::get(&self.store, row.session.id.clone()) {
-            Ok(Some(live)) => live.status == "working" || live.status == "needs-input",
-            // A session we cannot read is one we will not start a turn on.
-            _ => true,
-        };
+        // Whether this routine's own last run is still going. The bot's chat being busy is no reason to
+        // wait: a run has a conversation of its own.
+        let busy = self.is_running(&row.routine);
         let once = trigger == RunTrigger::Schedule && matches!(schedule, Schedule::Once { .. });
         // A recurring routine that finds its bot busy skips a beat; a once
         // routine has no next beat, so it waits for the bot instead, a
@@ -194,6 +195,7 @@ impl Scheduler {
             finished_at: if busy { Some(started) } else { None },
             status: if busy { RunStatus::Skipped } else { RunStatus::Running },
             trigger,
+            error: None,
         };
         // The clock moves either way — a routine left past due fires again on
         // the next tick, and the next — but "last run" is for runs that ran.
@@ -219,21 +221,31 @@ impl Scheduler {
         if moved.is_err() || busy {
             return;
         }
-        // The routine's own prompt goes in hidden, so this line is what tells the person why the agent answers.
-        self.turns.transcripts().append_system(
-            &row.session.id,
-            &format!("Routine · {}", row.routine.name),
-            crew_protocol::NoteKind::Note,
-        );
+        // The run's own conversation: the bot's, on its provider, with nothing of its chat.
+        let owner = match session::get(&self.store, row.session.id.clone()) {
+            Ok(Some(owner)) => owner,
+            _ => {
+                self.finish(&row.routine.id, &run, RunStatus::Error, Some("The bot is gone.".into()));
+                return;
+            }
+        };
+        let conversation = match session::create_run(&self.store, &owner, &run.id, &row.routine.id) {
+            Ok(conversation) => conversation,
+            Err(error) => {
+                self.finish(&row.routine.id, &run, RunStatus::Error, Some(error));
+                return;
+            }
+        };
         let text = wake_prompt(
             &row.routine.name,
             &schedule,
             trigger,
             &row.routine.prompt,
             self.creator_name(&row.routine, &row.session).as_deref(),
+            &routine::memory_of(&self.store, &row.routine.id),
         );
         let started_turn = self.turns.start(TurnStart {
-            session_id: row.session.id.clone(),
+            session_id: conversation.id.clone(),
             cwd: row.cwd.clone(),
             text,
             files: None,
@@ -247,19 +259,76 @@ impl Scheduler {
             command: None,
             skills: None,
         });
-        if started_turn.is_err() {
-            self.finish(&row.routine.id, &run, RunStatus::Error);
+        if let Err(error) = started_turn {
+            self.turns.end_run(&conversation.id);
+            self.finish(&row.routine.id, &run, RunStatus::Error, Some(error));
             return;
         }
-        // The run is over when the bot is, so the history keeps saying
+        // The run is over when its conversation is, so the history keeps saying
         // "running" while the turn it woke is still going.
         let scheduler = self.clone();
         thread::spawn(move || {
-            if let Some(ok) = scheduler.await_turn(&row.session.id) {
-                let status = if ok { RunStatus::Ok } else { RunStatus::Error };
-                scheduler.finish(&row.routine.id, &run, status);
+            if let Some(ok) = scheduler.await_turn(&conversation.id) {
+                scheduler.conclude(&row, &run, &conversation.id, ok);
             }
         });
+    }
+
+    /// Whether a run of this routine is still going: one that says so and whose conversation is still
+    /// there. A store that cannot say counts as going, so nothing is started on a guess.
+    fn is_running(&self, routine: &Routine) -> bool {
+        let Ok(Some(row)) = routine::scheduled(&self.store, routine.id.clone()) else {
+            return true;
+        };
+        routine::parse_runs(&row.routine.runs_json).iter().filter(|run| run.status == RunStatus::Running).any(|run| {
+            match session::get(&self.store, format!("{}{}", session::RUN_PREFIX, run.id)) {
+                Ok(found) => found.is_some(),
+                Err(_) => true,
+            }
+        })
+    }
+
+    /// The end of a run: what it said goes to the bot's chat, and its conversation goes.
+    fn conclude(&self, row: &ScheduledRoutine, run: &RoutineRun, conversation: &str, ok: bool) {
+        let (reply, failure) = self.turns.transcripts().read(conversation, |blocks| {
+            let start = blocks.iter().rposition(|block| block.role == BlockRole::User).map_or(0, |at| at + 1);
+            let turn = &blocks[start..];
+            let reply = turn
+                .iter()
+                .rev()
+                .find(|block| block.role == BlockRole::Assistant && block.hidden != Some(true) && !block.text.trim().is_empty())
+                .map(|block| block.text.clone());
+            let failure = turn
+                .iter()
+                .rev()
+                .find(|block| block.role == BlockRole::System && block.kind == Some(crew_protocol::NoteKind::Error))
+                .map(|block| block.text.clone());
+            (reply, failure)
+        });
+        // A bot with nothing to say answers the quiet marker, and a run that failed has nothing to publish.
+        if let Some(reply) = reply.filter(|reply| ok && !crate::blocks::is_no_reply(reply)) {
+            self.publish(row, run, &reply);
+        }
+        self.turns.end_run(conversation);
+        let error = (!ok).then(|| failure.unwrap_or_else(|| "The run did not finish.".into()));
+        self.finish(&row.routine.id, run, if ok { RunStatus::Ok } else { RunStatus::Error }, error);
+    }
+
+    /// What a run said, in the bot's chat as one more message of its own: the user can answer it, and the
+    /// bot finds it in its history. No row says it was a routine. It is unread and announced as any
+    /// message of the bot's is, and kept for the routine's next runs.
+    fn publish(&self, row: &ScheduledRoutine, run: &RoutineRun, reply: &str) {
+        let bot = &row.session.id;
+        let transcripts = self.turns.transcripts();
+        transcripts.apply(bot, HarnessEvent::MessageSent { text: reply.to_string() });
+        // A chat that is busy sets its own mark when its turn ends; one that is quiet has no turn to.
+        if matches!(session::get(&self.store, bot.clone()), Ok(Some(live)) if live.status == "idle") {
+            transcripts.set_status(bot, "done", None);
+            transcripts.flush(bot);
+        }
+        if let Err(error) = routine::add_report(&self.store, &row.routine, &run.id, reply, now_millis()) {
+            tracing::warn!(routine_id = %row.routine.id, error = %crate::trace::error_text(&error), "routine.report_unsaved");
+        }
     }
 
     /// Whether the turn ended well, or None when the daemon went away first: a
@@ -283,17 +352,46 @@ impl Scheduler {
                 Ok(None) => return Some(false),
                 Err(_) => continue,
             };
+            if live.status == "needs-input" {
+                self.decline_asks(session_id);
+            }
             if live.status != "working" && live.status != "needs-input" {
                 return Some(live.status != "error");
             }
         }
     }
 
+    /// Nobody reads a run's conversation, so a card it raises would wait for ever: an approval is denied and
+    /// a question dismissed, and the run goes on and says in its message what it could not do.
+    fn decline_asks(&self, run_id: &str) {
+        let pending = self.turns.transcripts().read(run_id, |blocks| {
+            let approvals: Vec<u64> = blocks
+                .iter()
+                .filter_map(|block| block.approval.as_ref().filter(|approval| approval.decided.is_none()))
+                .map(|approval| approval.request_id)
+                .collect();
+            let questions: Vec<u64> = blocks
+                .iter()
+                .filter_map(|block| {
+                    block.question.as_ref().filter(|question| question.answers.is_none() && question.dismissed != Some(true))
+                })
+                .map(|question| question.request_id)
+                .collect();
+            (approvals, questions)
+        });
+        for id in pending.0 {
+            let _ = self.turns.respond(run_id, id, crew_protocol::ApprovalDecision::Deny);
+        }
+        for id in pending.1 {
+            let _ = self.turns.answer(run_id, id, None);
+        }
+    }
+
     /// The end of a run, and only that. The schedule this fire computed is
     /// already written; a turn can outlast the row that started it, and the
     /// one the user saved in between is the one that stands.
-    fn finish(&self, routine_id: &str, run: &RoutineRun, status: RunStatus) {
-        let done = RoutineRun { finished_at: Some(now_millis()), status, ..run.clone() };
+    fn finish(&self, routine_id: &str, run: &RoutineRun, status: RunStatus, error: Option<String>) {
+        let done = RoutineRun { finished_at: Some(now_millis()), status, error, ..run.clone() };
         tracing::info!(routine_id, status = ?status, duration_ms = done.finished_at.map(|at| at - run.started_at), "routine.finished");
         let _ = routine::finish_run(&self.store, routine_id, &done);
         self.changed();
@@ -369,6 +467,7 @@ mod tests {
         scheduler: Scheduler,
         host: TurnHost,
         workspace: String,
+        dir: std::path::PathBuf,
     }
 
     fn world() -> World {
@@ -381,7 +480,7 @@ mod tests {
         let workspace =
             crate::workspace::create(host.test_store(), "w".into(), dir.to_string_lossy().into_owned()).expect("workspace").id;
         let scheduler = Scheduler::new(host.test_store().clone(), host.clone());
-        World { scheduler, host, workspace }
+        World { scheduler, host, workspace, dir }
     }
 
     impl World {
@@ -448,6 +547,38 @@ mod tests {
             routine::scheduled(self.store(), routine_id.to_string()).expect("scheduled").expect("routine").routine
         }
 
+        /// A run of the routine that is still going: its line says so and its conversation is there.
+        fn going(&self, bot: &Session, routine: &Routine) {
+            let run = RoutineRun {
+                id: "going".into(),
+                started_at: now_millis(),
+                finished_at: None,
+                status: RunStatus::Running,
+                trigger: RunTrigger::Schedule,
+                error: None,
+            };
+            self.seed_runs(&routine.id, &[run]);
+            session::create_run(self.store(), bot, "going", &routine.id).expect("the run's conversation");
+        }
+
+        /// What the bot's chat holds that is the bot's own words.
+        fn said(&self, session_id: &str) -> Vec<String> {
+            self.blocks(session_id)
+                .into_iter()
+                .filter(|block| block.role == BlockRole::Assistant && block.sent == Some(true))
+                .map(|block| block.text)
+                .collect()
+        }
+
+        /// The turns the provider was handed, as the fake server logged them: its persona and its message.
+        fn launches(&self) -> Vec<serde_json::Value> {
+            std::fs::read_to_string(self.dir.join("launches.jsonl"))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok())
+                .collect()
+        }
+
         /// The tail of a fire runs on its own thread; wait for it to land.
         fn settled_run(&self, routine_id: &str) -> RoutineRun {
             for _ in 0..200 {
@@ -463,32 +594,173 @@ mod tests {
         }
     }
 
-    fn wake_text(world: &World, session_id: &str) -> String {
-        world
-            .blocks(session_id)
-            .into_iter()
-            .find(|block| block.role == BlockRole::User && block.text.starts_with("<routine"))
-            .map(|block| block.text)
-            .unwrap_or_default()
+    /// The routine's message as the provider read it, in the run's conversation.
+    fn wake_text(world: &World, _bot: &str) -> String {
+        for _ in 0..100 {
+            if let Some(found) =
+                world.launches().iter().filter_map(|launch| launch["prompt"].as_str()).find(|text| text.starts_with("<routine"))
+            {
+                return found.to_string();
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        String::new()
     }
 
+    /// A run is a conversation of its own: the bot's chat is not touched by the wake-up, and gets no row
+    /// that says a routine ran. The provider is handed the bot's prompt for a run and the routine's job.
     #[test]
-    fn a_due_routine_wakes_its_bot_with_a_hidden_turn() {
+    fn a_due_routine_runs_in_a_conversation_of_its_own() {
         let world = world();
         let coder = world.bot("Coder");
-        world.routine(&coder, "Standup", Some(now_millis() - 1_000));
+        let routine = world.routine(&coder, "Standup", Some(now_millis() - 1_000));
 
         world.tick();
+        world.settled_run(&routine.id);
 
+        let launches = world.launches();
+        assert_eq!(launches.len(), 1, "{launches:?}");
+        let woke = launches[0]["prompt"].as_str().unwrap();
+        assert!(woke.starts_with("<routine name=\"Standup\">\nIt is due (every 30 minutes)"), "{woke}");
+        assert!(woke.contains("check the board"), "{woke}");
+        let persona = launches[0]["system"].as_str().unwrap();
+        assert!(persona.contains("<routine_run>") && persona.contains("You are Coder"), "{persona}");
+        assert!(!persona.contains("<history>"), "{persona}");
+        // Nothing of the run is in the bot's chat but what it said: no hidden turn, no note.
         let blocks = world.blocks(&coder.id);
-        assert!(
-            blocks.iter().any(|block| block.role == BlockRole::System && block.text == "Routine · Standup"),
-            "the transcript does not say the routine woke it"
-        );
-        let woke = blocks.iter().find(|block| block.role == BlockRole::User).expect("no turn was started");
-        assert_eq!(woke.hidden, Some(true), "the wake-up was not hidden");
-        assert!(woke.text.starts_with("<routine name=\"Standup\">\nIt is due (every 30 minutes)"), "{}", woke.text);
-        assert!(woke.text.contains("check the board"), "{}", woke.text);
+        assert!(blocks.iter().all(|block| block.role == BlockRole::Assistant), "{blocks:?}");
+        // And its conversation is gone with it.
+        assert!(session::get(world.store(), format!("{}{}", session::RUN_PREFIX, world.runs(&routine.id)[0].id))
+            .unwrap()
+            .is_none());
+    }
+
+    /// What the run said is in the bot's chat as a message of its own, unread; the chat's own session is
+    /// the one it was, and it holds no conversation of the run's.
+    #[test]
+    fn what_a_run_says_lands_in_the_chat_and_leaves_the_chat_unread() {
+        let world = world();
+        let coder = world.bot("Coder");
+        session::set_provider_session(world.store(), coder.id.clone(), "main-conversation".into()).expect("bind");
+        let routine = world.routine(&coder, "Standup", Some(now_millis() - 1_000));
+
+        world.tick();
+        world.settled_run(&routine.id);
+
+        let said = world.said(&coder.id);
+        assert_eq!(said.len(), 1, "{:?}", world.blocks(&coder.id));
+        assert!(said[0].starts_with("report: "), "{said:?}");
+        let live = session::get(world.store(), coder.id.clone()).unwrap().unwrap();
+        assert_eq!(live.status, "done", "an unread message is how a chat says news");
+        assert_eq!(live.provider_session_id.as_deref(), Some("main-conversation"), "a run took the chat's own conversation");
+        let kept = routine::last_reports(world.store(), &routine.id, 5).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, said[0]);
+    }
+
+    /// A routine with nothing to say answers the quiet marker, and the chat gets nothing: not a message, not
+    /// an unread mark, not a report for the next run.
+    #[test]
+    fn a_run_that_answers_no_reply_posts_nothing() {
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = routine::upsert(
+            world.store(),
+            None,
+            coder.id.clone(),
+            "Standup".into(),
+            true,
+            "ROUTINE-QUIET".into(),
+            Schedule::Interval { minutes: 30 }.to_json(),
+            Some(now_millis() - 1_000),
+            None,
+        )
+        .expect("routine");
+
+        world.tick();
+        let run = world.settled_run(&routine.id);
+
+        assert_eq!(run.status, RunStatus::Ok);
+        assert!(world.blocks(&coder.id).is_empty(), "{:?}", world.blocks(&coder.id));
+        assert_eq!(session::get(world.store(), coder.id.clone()).unwrap().unwrap().status, "idle");
+        assert!(routine::last_reports(world.store(), &routine.id, 5).unwrap().is_empty());
+    }
+
+    /// The next run reads what the last ones said, and the notes it kept, and its provider is handed a
+    /// session of its own each time.
+    #[test]
+    fn the_next_run_reads_the_last_reports_and_the_notes() {
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = world.routine(&coder, "Standup", Some(now_millis() - 1_000));
+        routine::set_notes(world.store(), &routine.id, "seen up to id 42").unwrap();
+
+        world.tick();
+        world.settled_run(&routine.id);
+        world.scheduler.run_now(routine.id.clone()).expect("run now");
+        for _ in 0..200 {
+            if world.runs(&routine.id).iter().filter(|run| run.status == RunStatus::Ok).count() == 2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+
+        let launches = world.launches();
+        assert_eq!(launches.len(), 2, "{launches:?}");
+        let first = launches[0]["prompt"].as_str().unwrap();
+        assert!(!first.contains("<earlier_report"), "{first}");
+        assert!(first.contains("<notes>\nseen up to id 42\n</notes>"), "{first}");
+        let second = launches[1]["prompt"].as_str().unwrap();
+        assert!(second.contains("<earlier_report at=") && second.contains("report: Carry it out now."), "{second}");
+        assert!(second.contains("Do not tell them again what one already said"), "{second}");
+        assert_ne!(launches[0]["session"], launches[1]["session"], "the second run carried the first's conversation");
+    }
+
+    /// Nobody reads a run's conversation, so an approval it raises is declined at once: the run goes on
+    /// and says what it could not do, instead of waiting for ever for a card no one sees.
+    #[test]
+    fn an_approval_a_run_raises_is_declined_and_the_run_goes_on() {
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = routine::upsert(
+            world.store(),
+            None,
+            coder.id.clone(),
+            "Standup".into(),
+            true,
+            "ROUTINE-ASK".into(),
+            Schedule::Interval { minutes: 30 }.to_json(),
+            Some(now_millis() - 1_000),
+            None,
+        )
+        .expect("routine");
+
+        world.tick();
+        let run = world.settled_run(&routine.id);
+
+        assert_eq!(run.status, RunStatus::Ok, "{run:?}");
+        let said = world.said(&coder.id);
+        assert!(said.len() == 1 && said[0].contains("decision: reject"), "{said:?}");
+    }
+
+    /// A run that fails leaves why on its line, says nothing in the chat, and its conversation goes.
+    #[test]
+    fn a_run_that_fails_says_why_on_its_line_and_nothing_in_the_chat() {
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = world.routine(&coder, "Standup", None);
+        world.going(&coder, &routine);
+        let run = world.runs(&routine.id).remove(0);
+        let row = routine::scheduled(world.store(), routine.id.clone()).unwrap().unwrap();
+        let conversation = format!("{}{}", session::RUN_PREFIX, run.id);
+        world.host.transcripts().apply(&conversation, HarnessEvent::SessionError { message: "boom".into(), kind: None });
+
+        world.scheduler.conclude(&row, &run, &conversation, false);
+
+        let after = world.runs(&routine.id).remove(0);
+        assert_eq!((after.status, after.error.as_deref()), (RunStatus::Error, Some("boom")));
+        assert!(world.blocks(&coder.id).is_empty());
+        assert!(session::get(world.store(), conversation).unwrap().is_none());
     }
 
     #[test]
@@ -580,19 +852,19 @@ mod tests {
         assert_eq!(world.runs(&routine.id).len(), 1, "it fired twice");
     }
 
-    /// A once routine has no next beat to wait for, so a busy bot does not
+    /// A once routine has no next beat to wait for, so a run still going does not
     /// cost it its only run: it tries again in a minute, writing no history.
     #[test]
-    fn a_once_routine_waits_for_a_busy_bot_instead_of_skipping() {
+    fn a_once_routine_waits_for_its_own_running_run_instead_of_skipping() {
         let world = world();
         let coder = world.bot("Coder");
         let routine = once(&world, &coder, now_millis() - 1_000);
-        session::set_status(world.store(), coder.id.clone(), "working".into()).expect("status");
+        world.going(&coder, &routine);
         let before = now_millis();
 
         world.tick();
 
-        assert!(world.runs(&routine.id).is_empty(), "a retry is not a run");
+        assert_eq!(world.runs(&routine.id).len(), 1, "a retry is not a run");
         let after = world.reload(&routine.id);
         assert!(after.enabled);
         assert!(after.next_run_at.is_some_and(|at| at >= before + ONCE_RETRY_MS), "{:?}", after.next_run_at);
@@ -642,7 +914,24 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_bot_skips_the_run() {
+    fn a_routine_whose_last_run_is_still_going_skips_the_beat() {
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = world.routine(&coder, "Standup", Some(now_millis() - 1_000));
+        world.going(&coder, &routine);
+
+        world.tick();
+
+        let runs = world.runs(&routine.id);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].status, RunStatus::Skipped);
+        assert!(runs[0].finished_at.is_some());
+        assert!(world.launches().is_empty(), "a second run started on top of the first");
+    }
+
+    /// The bot's chat being busy is no reason to hold a routine back: its run has a conversation of its own.
+    #[test]
+    fn a_busy_chat_does_not_hold_a_run_back() {
         let world = world();
         let coder = world.bot("Coder");
         let routine = world.routine(&coder, "Standup", Some(now_millis() - 1_000));
@@ -650,28 +939,24 @@ mod tests {
 
         world.tick();
 
-        let runs = world.runs(&routine.id);
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].status, RunStatus::Skipped);
-        assert!(runs[0].finished_at.is_some());
-        assert!(world.blocks(&coder.id).is_empty(), "a busy bot was woken anyway");
+        assert_eq!(world.settled_run(&routine.id).status, RunStatus::Ok);
+        assert_eq!(world.launches().len(), 1);
     }
 
-    /// A tick reads every routine once and then fires them one after another,
-    /// so the second routine on a bot holds a status from before the first
-    /// one woke it. Trusting it appends a note for a turn that never starts.
+    /// A tick reads every routine once and then fires them one after another: the history it holds is from
+    /// before the run that started meanwhile.
     #[test]
-    fn a_fire_reads_the_status_now_not_the_one_the_tick_read() {
+    fn a_fire_reads_the_history_now_not_the_one_the_tick_read() {
         let world = world();
         let coder = world.bot("Coder");
         let routine = world.routine(&coder, "Standup", Some(now_millis() - 1_000));
         let row = routine::scheduled(world.store(), routine.id.clone()).expect("scheduled").expect("routine");
-        assert_eq!(row.session.status, "idle", "the snapshot should be the stale one");
-        session::set_status(world.store(), coder.id.clone(), "working".into()).expect("status");
+        assert!(row.routine.runs_json == "[]", "the snapshot should be the stale one");
+        world.going(&coder, &routine);
 
         world.scheduler.fire(row, RunTrigger::Schedule);
 
-        assert!(world.blocks(&coder.id).is_empty(), "it woke a bot that was working");
+        assert!(world.launches().is_empty(), "it started a run on top of one that was going");
         assert_eq!(world.runs(&routine.id)[0].status, RunStatus::Skipped);
     }
 
@@ -688,7 +973,7 @@ mod tests {
         world.settled_run(&routine.id);
         let ran_at = world.reload(&routine.id).last_run_at.expect("the first run");
 
-        // Now it comes due again while the bot is busy with something else.
+        // Now it comes due again while its last run is still going.
         routine::record_run(
             world.store(),
             &routine.id,
@@ -700,10 +985,11 @@ mod tests {
                 finished_at: Some(ran_at),
                 status: RunStatus::Ok,
                 trigger: RunTrigger::Schedule,
+                error: None,
             },
         )
         .expect("seed");
-        session::set_status(world.store(), coder.id.clone(), "working".into()).expect("status");
+        world.going(&coder, &routine);
 
         world.tick();
 
@@ -816,6 +1102,7 @@ mod tests {
             finished_at: None,
             status: RunStatus::Running,
             trigger: RunTrigger::Schedule,
+            error: None,
         };
         routine::record_run(world.store(), &routine.id, Some(run.started_at), Some(1), &run).expect("start");
 
@@ -837,7 +1124,7 @@ mod tests {
         let other = RoutineRun { id: "run-2".into(), status: RunStatus::Skipped, ..run.clone() };
         routine::record_run(world.store(), &routine.id, None, Some(saved), &other).expect("skip");
 
-        world.scheduler.finish(&routine.id, &run, RunStatus::Ok);
+        world.scheduler.finish(&routine.id, &run, RunStatus::Ok, None);
 
         let after = world.reload(&routine.id);
         assert_eq!(after.next_run_at, Some(saved), "the watcher wrote back the old schedule");
@@ -1010,6 +1297,7 @@ mod tests {
                 finished_at: Some(i as i64),
                 status: RunStatus::Ok,
                 trigger: RunTrigger::Schedule,
+                error: None,
             })
             .collect();
         world.seed_runs(&routine.id, &old);
@@ -1032,6 +1320,7 @@ mod tests {
             finished_at: None,
             status: RunStatus::Skipped,
             trigger: RunTrigger::Manual,
+            error: None,
         };
         assert_eq!(
             routine::runs_json(&[run]),
