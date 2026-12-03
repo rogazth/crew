@@ -759,7 +759,7 @@ pub fn instructions(toolbox: &Toolbox, caller: &Caller) -> String {
     // A bot's and a subagent's prompt is Crew's, and says the words and the
     // tools already: this only adds who is calling and what is live.
     match caller {
-        Caller::Bot(_) => format!("Crew is the app this runs in; your instructions describe its tools.{notes}"),
+        Caller::Bot(_) => format!("Your instructions describe these tools.{notes}"),
         Caller::Terminal(_) => unreachable!("answered above"),
         Caller::Child(session) => format!(
             "You are the subagent \"{}\", started by {}: your final message of each turn it starts is the result you return to it. A `<message>` comes from the session or bot it names, not the user. read_session reads any session here.{notes}",
@@ -767,8 +767,9 @@ pub fn instructions(toolbox: &Toolbox, caller: &Caller) -> String {
             session.parent_id.as_deref().map(|id| format!("session {id}")).unwrap_or_else(|| "the user".into())
         ),
         Caller::User { .. } => format!(
-            "Crew is the app this runs in: it holds a workspace of bots, and these tools reach them. You are calling as the user.\n\
-             {GLOSSARY}{notes}"
+            "{} These tools reach its bots and sessions; you call them as the user.\n\
+             {GLOSSARY}{notes}",
+            crate::prompts::CREW
         ),
     }
 }
@@ -858,8 +859,9 @@ pub fn handle_opencode(host: &Host<'_>, caller: Option<&Caller>, method: &str, p
         // tools or notes the way `instructions` does for a caller.
         ("instructions", _) => Ok(json!({
             "instructions": format!(
-                "Crew is the app this runs in: it holds a workspace of bots, and these tools reach them. \
-                 Every session in this folder is listed the same tools, so some are not for every session: a call a session may not make is refused saying so.\n{GLOSSARY}"
+                "{} \
+                 Every session in this folder is listed the same tools, so some are not for every session: a call a session may not make is refused saying so.\n{GLOSSARY}",
+                crate::prompts::CREW
             )
         })),
         ("tools/call", Some(caller)) => {
@@ -1035,7 +1037,8 @@ fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> 
         Asked::Pending(_) => confirmations::pending_answer(crew_protocol::ConfirmKind::Memory),
         Asked::Applied(answer) => Value::String(answer),
     };
-    let write = |change: Change| crate::memory::write(store, transcripts, &session.id, change).map(|done| Value::String(done.answer));
+    let write =
+        |change: Change| crate::memory::write(store, transcripts, &session.id, change).map(|done| Value::String(done.answer));
     let say = |content: &str| {
         if rules::tidy(content).is_empty() {
             Err("content is required: the entry.".to_string())
@@ -1052,8 +1055,9 @@ fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> 
                         return Err(NOT_THEIRS.into());
                     }
                     let same = rules::tidy(&body);
-                    if let Some(there) =
-                        rules::list(store, rules::Owner::Bot(&session.id))?.into_iter().find(|rule| rule.body == same && !rule.origin.learned())
+                    if let Some(there) = rules::list(store, rules::Owner::Bot(&session.id))?
+                        .into_iter()
+                        .find(|rule| rule.body == same && !rule.origin.learned())
                     {
                         return Ok(Value::String(format!("already {}", rules::label(there.id))));
                     }
@@ -1061,7 +1065,9 @@ fn memory(host: &Host<'_>, caller: &Caller, session: &Session, args: &Value) -> 
                 }
                 Some("learned") => write(Change::Add { body, origin: Origin::Learned }),
                 Some(other) => Err(format!("Unknown origin \"{other}\". One of: user, learned")),
-                None => Err("origin is required: user if the user told you or decided it, learned if you noticed it yourself.".into()),
+                None => {
+                    Err("origin is required: user if the user told you or decided it, learned if you noticed it yourself.".into())
+                }
             }
         }
         Some(action @ ("edit" | "remove")) => {
@@ -1549,14 +1555,8 @@ mod tests {
     ) -> Result<Value, String> {
         let args = with_effort(caller, name, args);
         let toolbox = Toolbox::default();
-        let host = Host {
-            store,
-            transcripts,
-            on_created: &|_| {},
-            on_routines: &|| {},
-            toolbox: &toolbox,
-            user_turn: &|_| user_wrote,
-        };
+        let host =
+            Host { store, transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| user_wrote };
         handle(&host, caller, "tools/call", json!({ "name": name, "arguments": args }))
     }
 
@@ -1596,7 +1596,14 @@ mod tests {
         }
 
         let toolbox = Toolbox::default();
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| false,
+        };
         let out = handle(&host, &Caller::from_session(coder), "tools/list", json!({})).expect("list");
         let upsert = out["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "save_routine").expect("listed");
         assert!(upsert["inputSchema"]["properties"]["schedule"].is_object(), "listed with its schema: {upsert}");
@@ -1704,7 +1711,10 @@ mod tests {
         assert_eq!(waiting.len(), 1);
         // Confirming makes it theirs, and the bot hears the id.
         crate::confirmations::answer(&w.store, &w.transcripts, &waiting[0].id, true).unwrap();
-        assert_eq!(w.entries(), [(1, "Spike is yours: create or delete it without asking.".to_string(), crate::rules::Origin::User)]);
+        assert_eq!(
+            w.entries(),
+            [(1, "Spike is yours: create or delete it without asking.".to_string(), crate::rules::Origin::User)]
+        );
         let heard = crate::confirmations::render(&crate::confirmations::untold(&w.store, &w.bot.id));
         assert!(heard.contains("It is saved as m1."), "{heard}");
         // Saying it again is the entry that is there.
@@ -1852,13 +1862,16 @@ mod tests {
         assert!(is_error(&refused) && body(&refused).contains("the most is 600"), "{}", body(&refused));
         assert_eq!(session::get(&store, fresh.id.clone()).unwrap().unwrap().description, "");
         // The first fill is made at once, with no card.
-        let first = call(&store, &transcripts, &fresh, "update_description", json!({ "text": "x".repeat(DESCRIPTION_MAX_CHARS) })).expect("call");
+        let first =
+            call(&store, &transcripts, &fresh, "update_description", json!({ "text": "x".repeat(DESCRIPTION_MAX_CHARS) }))
+                .expect("call");
         assert!(!is_error(&first) && !body(&first).contains("pending"), "{}", body(&first));
         assert!(crate::confirmations::pending(&store, &fresh.id).unwrap().is_empty());
         assert_eq!(session::get(&store, fresh.id.clone()).unwrap().unwrap().description.len(), DESCRIPTION_MAX_CHARS);
         // The next waits, like any change to one that exists.
         let fresh = session::get(&store, fresh.id.clone()).unwrap().unwrap();
-        let next = call(&store, &transcripts, &fresh, "update_description", json!({ "text": "You review diffs." })).expect("call");
+        let next =
+            call(&store, &transcripts, &fresh, "update_description", json!({ "text": "You review diffs." })).expect("call");
         assert!(body(&next).contains("pending"), "{}", body(&next));
     }
 
@@ -1955,8 +1968,16 @@ mod tests {
         assert!(owed(&store).is_empty());
 
         call(&store, &transcripts, &coder, "update_description", json!({ "text": "You keep the release notes." })).expect("call");
-        call(&store, &transcripts, &coder, "memory", json!({ "action": "add", "origin": "learned", "content": "Never push." })).expect("add");
-        call(&store, &transcripts, &coder, "memory", json!({ "action": "add", "origin": "learned", "content": "Run the tests." })).expect("add");
+        call(&store, &transcripts, &coder, "memory", json!({ "action": "add", "origin": "learned", "content": "Never push." }))
+            .expect("add");
+        call(
+            &store,
+            &transcripts,
+            &coder,
+            "memory",
+            json!({ "action": "add", "origin": "learned", "content": "Run the tests." }),
+        )
+        .expect("add");
         call(&store, &transcripts, &coder, "memory", json!({ "action": "edit", "id": "m1", "content": "Never push to master." }))
             .expect("edit");
         call(&store, &transcripts, &coder, "memory", json!({ "action": "remove", "id": "m2" })).expect("remove");
@@ -2386,7 +2407,14 @@ mod tests {
         assert!(!toolbox.visible_names(CallerKind::User).contains(&"boil_kettle"));
         assert!(!listed_as(&store, &transcripts, &toolbox, &user(Some(&ws))).contains(&"boil_kettle".to_string()));
 
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| false,
+        };
         let out =
             handle(&host, &me, "tools/call", json!({ "name": "boil_kettle", "arguments": { "kettle": "blue" } })).expect("call");
         assert_eq!(body(&out), format!("blue boiled by Coder (bot {})", coder.id));
@@ -2421,7 +2449,14 @@ mod tests {
         let store = store();
         let transcripts = TranscriptHub::new(store.clone());
         let toolbox = session_family();
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| false,
+        };
         let out = handle_opencode(&host, None, "tools/list", json!({})).expect("list");
         let listed: Vec<&str> = out["tools"].as_array().expect("tools").iter().filter_map(|t| t["name"].as_str()).collect();
 
@@ -2449,7 +2484,14 @@ mod tests {
         let transcripts = TranscriptHub::new(store.clone());
         let ws = workspace(&store);
         let toolbox = session_family();
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| false,
+        };
         let call = |caller: &Caller, name: &str| {
             handle_opencode(&host, Some(caller), "tools/call", json!({ "name": name, "arguments": {} })).expect("call")
         };
@@ -2480,7 +2522,14 @@ mod tests {
         let ws = workspace(&store);
         let toolbox = Toolbox::default();
         toolbox.register(Arc::new(Kettle));
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| false,
+        };
         let out = handle(&host, &user(Some(&ws)), "tools/catalog", json!({})).expect("catalog");
         let tools = out["tools"].as_array().expect("tools");
         let named = |name: &str| tools.iter().find(|tool| tool["name"] == name);
@@ -2498,7 +2547,14 @@ mod tests {
         let ws = workspace(&store);
         let coder = bot(&store, &ws, "Coder");
         let toolbox = Toolbox::default();
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| false,
+        };
         let me = handle(&host, &Caller::from_session(coder.clone()), "whoami", json!({})).expect("whoami");
         assert_eq!(me["kind"], "bot");
         assert_eq!(me["sessionId"], coder.id);
@@ -2520,7 +2576,14 @@ mod tests {
         let toolbox = Toolbox::default();
         toolbox.register(Arc::new(CatalogOnly(crate::session_tools::catalog)));
         toolbox.register(Arc::new(CatalogOnly(crate::browser_tools::catalog)));
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| false,
+        };
         let out = handle(&host, &coder, "tools/list", json!({})).expect("list");
         let tool = |name: &str| out["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == name).cloned().expect(name);
         for loaded in ["delegate", "send_message", "list_peers", "start_session", "read_session"] {
@@ -2536,10 +2599,10 @@ mod tests {
         let toolbox = Toolbox::default();
         let bot = instructions(&toolbox, &someone("bot"));
         // A bot's prompt says the words; the user, calling from outside, hears them here.
-        assert!(bot.starts_with("Crew is the app this runs in") && !bot.contains(GLOSSARY), "{bot}");
+        assert!(bot.starts_with("Your instructions describe these tools") && !bot.contains(GLOSSARY), "{bot}");
         assert!(instructions(&toolbox, &user(None)).contains(GLOSSARY));
         let shell = instructions(&toolbox, &someone("terminal"));
-        assert!(shell.contains("which is driven in the chat") && !shell.contains("cannot write back"), "{shell}");
+        assert!(shell.contains("which the user drives in the chat") && !shell.contains("cannot write back"), "{shell}");
         for text in [&bot, &shell] {
             for gone in ["find_tool", "call_tool", "not listed"] {
                 assert!(!text.contains(gone), "{gone}: {text}");
@@ -2623,16 +2686,28 @@ mod tests {
         let w = Place::new("auto");
         let kid = child(&w.store, &w.workspace);
         for tool in ["workspace_rules", "update_workspace_description"] {
-            assert!(visible_names(CallerKind::Bot).contains(&tool) && visible_names(CallerKind::Terminal).contains(&tool), "{tool}");
-            assert!(!visible_names(CallerKind::Child).contains(&tool) && !visible_names(CallerKind::User).contains(&tool), "{tool}");
+            assert!(
+                visible_names(CallerKind::Bot).contains(&tool) && visible_names(CallerKind::Terminal).contains(&tool),
+                "{tool}"
+            );
+            assert!(
+                !visible_names(CallerKind::Child).contains(&tool) && !visible_names(CallerKind::User).contains(&tool),
+                "{tool}"
+            );
             assert!(listed(&w.store, &w.transcripts, &w.bot).iter().any(|name| name == tool));
             assert!(listed(&w.store, &w.transcripts, &w.shell).iter().any(|name| name == tool));
             assert!(!listed(&w.store, &w.transcripts, &kid).iter().any(|name| name == tool));
             let refused = w.run(&kid, true, tool, json!({ "action": "add", "content": "x", "text": "x" })).unwrap_err();
             assert!(refused.starts_with(&format!("Unknown tool \"{tool}\"")), "{refused}");
         }
-        let out = call_as(&w.store, &w.transcripts, &user(Some(&w.workspace)), "workspace_rules", json!({ "action": "add", "content": "x" }))
-            .expect("call");
+        let out = call_as(
+            &w.store,
+            &w.transcripts,
+            &user(Some(&w.workspace)),
+            "workspace_rules",
+            json!({ "action": "add", "content": "x" }),
+        )
+        .expect("call");
         assert!(is_error(&out) && body(&out).starts_with("Unknown tool"), "{}", body(&out));
         assert!(w.rules().is_empty());
     }
@@ -2653,11 +2728,20 @@ mod tests {
         assert!(w.waiting(&w.bot).is_empty(), "a refusal leaves no card");
         // Wrong arguments are said before anything else.
         assert!(w.run(&w.bot, true, "workspace_rules", json!({})).unwrap_err().starts_with("action is required"));
-        assert!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "add" })).unwrap_err().starts_with("content is required"));
+        assert!(w
+            .run(&w.bot, true, "workspace_rules", json!({ "action": "add" }))
+            .unwrap_err()
+            .starts_with("content is required"));
         assert!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "remove" })).unwrap_err().starts_with("id is required"));
-        assert!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "remove", "id": "w9" })).unwrap_err().starts_with("No rule w9"));
+        assert!(w
+            .run(&w.bot, true, "workspace_rules", json!({ "action": "remove", "id": "w9" }))
+            .unwrap_err()
+            .starts_with("No rule w9"));
         let long = "x".repeat(DESCRIPTION_MAX_CHARS + 1);
-        assert!(w.run(&w.bot, true, "update_workspace_description", json!({ "text": long })).unwrap_err().contains("the most is 600"));
+        assert!(w
+            .run(&w.bot, true, "update_workspace_description", json!({ "text": long }))
+            .unwrap_err()
+            .contains("the most is 600"));
     }
 
     /// Without full the call waits on a card, and the card says where it goes; confirming adds,
@@ -2688,12 +2772,16 @@ mod tests {
         assert_eq!(w.rules(), [(1, PUSH.to_string())]);
         // The bot hears what became of it, with the id.
         let heard = render(&untold(&w.store, &w.bot.id));
-        assert!(heard.contains("kind=\"workspace_rules\"") && heard.contains("It is saved as w1 in the workspace's rules."), "{heard}");
+        assert!(
+            heard.contains("kind=\"workspace_rules\"") && heard.contains("It is saved as w1 in the workspace's rules."),
+            "{heard}"
+        );
         // Saying it again is the rule that is there.
         assert_eq!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "add", "content": PUSH })).unwrap(), "already w1");
 
         // Editing, and removing, through the card; both revalidate.
-        w.run(&w.bot, true, "workspace_rules", json!({ "action": "edit", "id": "w1", "content": "Never push without asking." })).unwrap();
+        w.run(&w.bot, true, "workspace_rules", json!({ "action": "edit", "id": "w1", "content": "Never push without asking." }))
+            .unwrap();
         let edit = w.waiting(&w.bot).remove(0);
         assert_eq!(edit.request.before.as_deref(), Some(PUSH));
         assert_eq!(answer(&w.store, &w.transcripts, &edit.id, true).unwrap(), ConfirmState::Applied);
@@ -2726,7 +2814,10 @@ mod tests {
         assert!(w.waiting(&w.bot).is_empty());
         assert_eq!(w.said(&w.bot), [format!("Saved for the whole workspace: \"{PUSH}\"")]);
 
-        assert_eq!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "edit", "id": "w1", "content": "Never push." })).unwrap(), "edited w1");
+        assert_eq!(
+            w.run(&w.bot, true, "workspace_rules", json!({ "action": "edit", "id": "w1", "content": "Never push." })).unwrap(),
+            "edited w1"
+        );
         assert_eq!(w.run(&w.bot, true, "workspace_rules", json!({ "action": "remove", "id": "w1" })).unwrap(), "removed w1");
         assert!(w.rules().is_empty());
         assert_eq!(
@@ -2735,7 +2826,8 @@ mod tests {
         );
 
         // The user's own session gets the same, in its own chat.
-        let done = w.run(&w.shell, true, "update_workspace_description", json!({ "text": "A Rust daemon and its window." })).unwrap();
+        let done =
+            w.run(&w.shell, true, "update_workspace_description", json!({ "text": "A Rust daemon and its window." })).unwrap();
         assert_eq!(done, "Workspace description changed");
         assert_eq!(w.description(), "A Rust daemon and its window.");
         assert_eq!(w.said(&w.shell), ["Workspace description changed: \"A Rust daemon and its window.\""]);

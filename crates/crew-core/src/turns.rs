@@ -5922,7 +5922,10 @@ mod mailbox_tests {
         turn(&world, &coder, "el parser se cae con tabs");
         settle(&world, &coder.id);
         let first = launches(&world)[0].clone();
-        assert!(first["system"].as_str().unwrap().starts_with("<bot>\nYou are Coder,"), "{first}");
+        assert!(
+            first["system"].as_str().unwrap().starts_with(&format!("<bot>\n{} You are Coder,", crate::prompts::CREW)),
+            "{first}"
+        );
         let episode = crate::bot_episode::get(world.host.test_store(), &coder.id).expect("read").expect("an episode");
         assert_eq!((episode.turns, episode.failed, episode.provider.as_str()), (1, false, "opencode"));
 
@@ -5969,7 +5972,10 @@ mod mailbox_tests {
         assert!(requests.contains(&deleted), "the first turn's session outlived it: {requests}");
         // The persona is the session's instruction entry, on every turn.
         let system = second["system"].as_str().unwrap();
-        assert!(system.starts_with("<bot>\nYou are Coder,"), "the persona is on every turn: {system}");
+        assert!(
+            system.starts_with(&format!("<bot>\n{} You are Coder,", crate::prompts::CREW)),
+            "the persona is on every turn: {system}"
+        );
         let prompt = second["prompt"].as_str().unwrap();
         assert!(system.contains("`crew_read_session`") && !prompt.contains("You are Coder,"), "{prompt}");
         assert!(system.contains("<memory>\n"), "the memory is on every turn: {system}");

@@ -82,7 +82,13 @@ fn workspace() -> Workspace {
         name: "App".into(),
         id: "w1".into(),
         description: "A small web app.".into(),
-        rules: vec![crate::rules::Rule { id: 1, body: "Reply in plain language.".into(), origin: crate::rules::Origin::User, created_at: 0, updated_at: 0 }],
+        rules: vec![crate::rules::Rule {
+            id: 1,
+            body: "Reply in plain language.".into(),
+            origin: crate::rules::Origin::User,
+            created_at: 0,
+            updated_at: 0,
+        }],
     }
 }
 
@@ -148,7 +154,14 @@ fn texts() -> BTreeMap<String, String> {
 
     for (label, who) in callers(&store) {
         out.insert(format!("mcp_instructions_{label}"), tools::instructions(&toolbox, &who));
-        let host = Host { store: &store, transcripts: &transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| false };
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| false,
+        };
         let list = tools::handle(&host, &who, "tools/list", json!({})).expect("tools/list");
         out.insert(format!("tools_list_{label}"), list["tools"].to_string());
     }
