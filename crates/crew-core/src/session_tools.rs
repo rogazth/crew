@@ -6496,7 +6496,7 @@ time.sleep(600)
 
     /// A process that dies under work it still ran (here, killed from
     /// outside) takes that work with it: the entries stop, saying so, and stay
-    /// listed.
+    /// listed. The turn that waited on it carries on, on a new process.
     #[test]
     fn a_claude_process_that_dies_with_work_running_stops_its_entries() {
         use crew_protocol::BackgroundState;
@@ -6511,10 +6511,14 @@ time.sleep(600)
 
         let pid = launched(&log)[0]["pid"].as_u64().expect("pid").to_string();
         std::process::Command::new("kill").args(["-9", pid.as_str()]).status().expect("kill");
-        let after = until_background(&w, &id, |list| !list.live);
+        let after = until_background(&w, &id, |list| list.commands[0].state != BackgroundState::Running);
         let row = &after.commands[0];
         assert_eq!((row.state, row.stop_note.as_deref()), (BackgroundState::Stopped, Some("its CLI exited")));
         assert!(row.ended_at.is_some());
+        let out = wait_ended(&w, &parent, &id);
+        assert!(out["sessions"][0]["result"].as_str().is_some_and(|said| said.contains("Your process stopped")), "{out}");
+        assert_eq!(launched(&log).len(), 2);
+        assert_eq!(w.turns.background_list(&id).commands[0].state, BackgroundState::Stopped, "the new process revived it");
     }
 
     /// Clearing from the window: the finished entries go, a running one stays,
@@ -9010,6 +9014,22 @@ time.sleep(600)
             !blocks.iter().any(|b| b.text.contains("Your final message is still your result")),
             "only a subagent has a result"
         );
+    }
+
+    /// A restart caught a bot that never bound a conversation: there is nothing
+    /// to carry on, and what waits for it is handed over, not left in its box.
+    #[test]
+    fn a_bot_a_restart_cut_short_with_no_conversation_is_handed_its_letters() {
+        let w = world();
+        let bot = w.session("bot", "Planner", "full");
+        let me = bot.session_id().unwrap().to_string();
+        let shell = w.session("terminal", "Shell", "full");
+        session::set_status(w.turns.store(), me.clone(), "starting".into()).unwrap();
+        crate::mailbox::enqueue(w.turns.store(), &me, &shell.sender(), "tests pass").unwrap();
+        w.turns.deliver_waiting();
+        w.turns.resume_interrupted();
+        assert!(w.heard(&me, shell.session_id().unwrap()).iter().any(|b| b.text == "tests pass"));
+        w.settle(&me);
     }
 
     /// A restart of the daemon caught the user's own session mid-turn: it

@@ -3986,11 +3986,12 @@ impl TurnHost {
     /// Sessions a restart of the daemon caught mid-turn: `settle_open_turns`
     /// left them `starting`. Each carries on in its own conversation, told
     /// why its turn broke off in a hidden message, so whoever waits on it
-    /// still gets a report and the user finds it finished. One a letter it
-    /// carried has started again (`deliver_waiting`) is left to that turn. A
-    /// child or the user's session whose first turn never bound a
-    /// conversation starts that turn again; a bot with none waits for its next
-    /// letter, which is where its turns come from.
+    /// still gets a report and the user finds it finished. What else waits in
+    /// its box goes after that turn. A bot or the user's session that was still
+    /// carrying a letter is not among them: the letter starts its turn again
+    /// (`deliver_waiting`). A child or the user's session whose first turn
+    /// never bound a conversation starts that turn again; a bot with none is
+    /// handed what waits for it.
     pub fn resume_interrupted(&self) {
         // A routine's run the daemon's stop cut short has nobody to publish it: its conversation is gone and
         // the run is told as failed (`scheduler`).
@@ -4014,6 +4015,7 @@ impl TurnHost {
                 (carry_on_text(&row, CUT_BY_RESTART), None, Some(true), None)
             } else if driven(&row) == Some(Driven::Bot) {
                 self.transcripts.set_status(&row.id, "idle", None);
+                self.wake(&row.id);
                 continue;
             } else {
                 let (blocks, _) = self.transcripts.since(&row.id, 0);
@@ -4026,6 +4028,7 @@ impl TurnHost {
                     }
                     None => {
                         self.transcripts.set_status(&row.id, "idle", None);
+                        self.wake(&row.id);
                         continue;
                     }
                 }
