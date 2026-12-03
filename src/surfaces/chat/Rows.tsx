@@ -15,7 +15,8 @@ import { agentDetail } from "../../lib/subagent";
 import { waitedReport } from "../../lib/orchestration";
 import { SettledCard } from "./SettledCard";
 import { ConfirmCard } from "./ConfirmCard";
-import { StartBlock, LaterLine, Letter, RefusedLetter } from "./Orchestration";
+import { StartBlock, LaterLine, Letter, LetterGroup, RefusedLetter } from "./Orchestration";
+import { letterRuns, type Slot } from "../../lib/letterGroups";
 import { eventsOf, hiddenEv, isLetterEv, settledBy, type Ev } from "../../lib/orchestrationEvents";
 import { couldBecomeNoReply, isNoReply } from "../../lib/noReply";
 import { useChatSession, useLetterScope, useOrchCtx } from "./context";
@@ -60,8 +61,6 @@ type RowProps = {
   signedIn: boolean;
   /** In a bot's chat: its replies are bubbles. */
   bot: boolean;
-  /** A bot's line between its calls, not its answer. */
-  narration: boolean;
 };
 
 /**
@@ -82,7 +81,6 @@ function sameRowProps(prev: RowProps, next: RowProps): boolean {
     prev.absorbed === next.absorbed &&
     prev.signedIn === next.signedIn &&
     prev.bot === next.bot &&
-    prev.narration === next.narration &&
     sameRow(prev.row, next.row)
   );
 }
@@ -115,6 +113,21 @@ export function Rows({ rows: all, working, focusId, onApprove, onAnswer, since, 
     if (isStepRow(row) && row.kind !== "control") return true;
     return Boolean(evsAt[index] && !childStart(index) && evsAt[index]!.every((ev) => !ev.starts));
   };
+  // In a bot's chat, a run of three letters or more is one line that opens (`LetterGroup`).
+  const runOf = new Map<number, number[]>();
+  if (bot && proto) {
+    const slots = rows.map((row, index): Slot => {
+      const evs = evsAt[index];
+      if (row.kind === "report" && reportAfter(rows[index - 1], row)) return "blank";
+      if (!evs) return "other";
+      const shown = evs.filter((ev) => !hiddenEv(ev));
+      if (shown.length === 0) return "blank";
+      // A letter still waiting on someone is a card to act on: it stays where it is.
+      const asking = shown.some((ev) => ev.act === "ask" && (ev.state === "question" || ev.state === "approval"));
+      return row.kind === "letter" && shown.every(isLetterEv) && !asking ? "letter" : "other";
+    });
+    for (const run of letterRuns(slots)) for (const index of run) runOf.set(index, run);
+  }
   /** One row, memoized: while a turn streams, only the row that changed draws again. */
   const view = (row: Row, index: number, gap: string) => {
     const live = working && index === rows.length - 1;
@@ -137,7 +150,6 @@ export function Rows({ rows: all, working, focusId, onApprove, onAnswer, since, 
         absorbed={reportAfter(rows[index - 1], row) !== undefined}
         signedIn={index < signed}
         bot={bot}
-        narration={bot && row.kind === "message" && !row.answer && row.block.role === "assistant" && (inFold || rows[index + 1]?.kind === "activity")}
       />
     );
   };
@@ -150,6 +162,12 @@ export function Rows({ rows: all, working, focusId, onApprove, onAnswer, since, 
       // A row that draws nothing of its own (a report its start line already says) still has its place, for a search hit to go to.
       const hidden = (block: Block) => <span key={rowKey(row)} data-block={block.id} className="block h-0" />;
       if (row.kind === "report" && reportAfter(prev, row)) return hidden(row.block);
+      const run = runOf.get(index);
+      if (run) {
+        if (index !== run[0]) return null;
+        const letters = run.flatMap((at) => evsAt[at]!.filter((ev) => !hiddenEv(ev)));
+        return <div key={rowKey(row)} className={gap}><LetterGroup evs={letters} marked={focusId} /></div>;
+      }
       // A refused send: the letter's line in red, not the prompt and the error.
       if (row.kind === "refused") return <div key={rowKey(row)} className={gap}><RefusedLetter block={row.block} marked={focusId} /></div>;
       if (!evs) return <div key={rowKey(row)}>{view(row, index, gap)}</div>;
@@ -181,7 +199,7 @@ function isQuietReply(row: Row): boolean {
 
 const rowKey = (row: Row): string => ("block" in row ? row.block.id : row.id);
 
-const RowView = memo(function RowView({ row, className, live, focusId, onApprove, onAnswer, since, inFold, done, absorbed, signedIn, bot, narration }: RowProps) {
+const RowView = memo(function RowView({ row, className, live, focusId, onApprove, onAnswer, since, inFold, done, absorbed, signedIn, bot }: RowProps) {
   switch (row.kind) {
     case "activity":
       return (
@@ -194,7 +212,7 @@ const RowView = memo(function RowView({ row, className, live, focusId, onApprove
             onApprove={onApprove}
             onAnswer={onAnswer}
             since={since}
-            flat={inFold}
+            flat={inFold || bot}
           />
         </div>
       );
@@ -295,7 +313,6 @@ const RowView = memo(function RowView({ row, className, live, focusId, onApprove
         <div
           data-block={block.id}
           data-message={block.role}
-          {...(narration ? { "data-narration": "" } : {})}
           className={`${className}${block.id === focusId ? " crew-found" : ""}`}
         >
           {row.answer ? (

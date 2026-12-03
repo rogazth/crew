@@ -28,6 +28,7 @@ import { Blockquote } from "./Alert";
 import { CodeBlock } from "./CodeBlock";
 import { useChatActions } from "./context";
 import { SiteIcon } from "./SiteIcon";
+import { MessageActions } from "./MessageActions";
 import { MessageDirs, useFileOnDisk } from "./useFileOnDisk";
 
 type Props = {
@@ -35,6 +36,8 @@ type Props = {
   streaming?: boolean;
   /** A bot's reply: its prose runs are bubbles and a `---` line cuts one from the next. Never set inside a bubble of its own (`Thread`). */
   bot?: boolean;
+  /** When a bot said it: each of its bubbles shows the time and a copy button beside it on hover. */
+  at?: number;
 };
 
 function codeText(children: ReactNode): string {
@@ -247,7 +250,7 @@ function runClass(kind: "prose" | "wide", text: string): string {
  * Each run is its own Streamdown, which also keeps settled runs from re-parsing
  * while the last one streams.
  */
-export const Markdown = memo(function Markdown({ text, streaming, bot }: Props) {
+export const Markdown = memo(function Markdown({ text, streaming, bot, at }: Props) {
   const runs = useMemo(() => groupRuns(text, { bot: bot === true, streaming: streaming === true }), [text, bot, streaming]);
   // Joined, so a streaming reply that names no new folder keeps the same list.
   const dirsKey = useMemo(() => namedDirs(text).join("\n"), [text]);
@@ -263,6 +266,9 @@ export const Markdown = memo(function Markdown({ text, streaming, bot }: Props) 
           kind={run.kind}
           text={run.text}
           animating={streaming === true && index === last}
+          last={index === last}
+          bot={bot === true}
+          at={at}
         />
       ))}
     </div>
@@ -279,10 +285,17 @@ const MarkdownRun = memo(function MarkdownRun({
   kind,
   text,
   animating,
+  last,
+  bot,
+  at,
 }: {
   kind: "prose" | "wide";
   text: string;
   animating: boolean;
+  /** The message's last block, of whatever kind. */
+  last: boolean;
+  bot: boolean;
+  at: number | undefined;
 }) {
   const className = runClass(kind, text);
   const body = (
@@ -300,6 +313,24 @@ const MarkdownRun = memo(function MarkdownRun({
       </Streamdown>
     </div>
   );
-  // The reply is copied whole from its footer; code and diffs carry their own.
+  // A bot's bubble carries its own time and copy, beside it, on hover; the words are that bubble's alone.
+  // The room for them is there from the first word (`pending`), so the bubble does not narrow when the reply ends.
+  if (bot && className === "crew-md-prose") {
+    return (
+      <div className="crew-md-row">
+        {body}
+        <MessageActions text={text.trim()} at={at} side="end" className="crew-copy-aside" pending={animating} />
+      </div>
+    );
+  }
+  // A reply that ends on a table, a quote or code has no bubble to carry them: they go under that last block.
+  if (bot && last && className === "crew-md-wide") {
+    return (
+      <div className="crew-md-row is-wide">
+        {body}
+        <MessageActions text={text.trim()} at={at} side="start" className="crew-copy-aside" pending={animating} />
+      </div>
+    );
+  }
   return <div className="crew-md-row">{body}</div>;
 });

@@ -6,11 +6,15 @@ import {
   type Block,
 } from "../../lib/blocks";
 import { scrollShadow } from "../../lib/scrollShadow";
-import { foldTurns, groupRows, waitsOnConfirm, speaker, splitQueued, threadRows, turnStart, underway } from "../../lib/transcriptRows";
+import { dmTurns, foldTurns, groupRows, waitsOnConfirm, speaker, splitQueued, threadRows, turnStart, underway, type Row } from "../../lib/transcriptRows";
 import { WorkingLine } from "./Activity";
 import { QueuedGroup } from "./Letters";
 import { Rows } from "./Rows";
-import { useBackgroundScope, useLetterScope } from "./context";
+import { useBackgroundScope, useChatSession, useLetterScope } from "./context";
+import { useCommands } from "../../hooks/useCommands";
+import { dispatchOf } from "../../lib/slashCommands";
+import { AccessCard } from "../browser/AccessCard";
+import { useAccessRequestOf } from "../browser/useBrowserAccess";
 import { ChatFiles } from "./useFileOnDisk";
 import { detailOf } from "../../lib/toolDetail";
 
@@ -112,6 +116,14 @@ export function Transcript({
   // The queue at the foot waits under the working line, outside any turn.
   const { calls } = useBackgroundScope();
   const { inThread } = useLetterScope();
+  // A bot's chat is a DM: no tools, thinking, notices or footers, only what the bot and the user say and the cards they act on.
+  const chat = useChatSession();
+  const bot = chat?.bot === true && !inThread;
+  // What the chat knows after a slash, so a bot's chat keeps the answer to `/cost` and not to a message that starts with a path.
+  const commands = useCommands(bot ? chat!.id : null)?.entries;
+  const opensCommand = useCallback((text: string) => commands !== undefined && dispatchOf(text, commands).command !== undefined, [commands]);
+  // A bot's chat draws no calls, so the person's leave to use their browser, which one waits on, is drawn on its own.
+  const access = useAccessRequestOf(bot && working ? chat!.id : undefined);
   // Joined, so a turn that touches no new file keeps the same list while it streams.
   const filesKey = useMemo(() => touchedFiles(blocks).join("\n"), [blocks]);
   const files = useMemo(() => (filesKey ? filesKey.split("\n") : []), [filesKey]);
@@ -127,9 +139,9 @@ export function Transcript({
     const rows = prompt
       ? [...split.rows, { kind: "message" as const, block: settledPrompt(prompt) }]
       : split.rows;
-    const shown = inThread ? threadRows(rows, working) : foldTurns(rows, working);
+    const shown = inThread ? threadRows(rows, working) : bot ? dmTurns(rows, working, opensCommand) : foldTurns(rows, working);
     return { rows: waitingCards.length > 0 ? [...shown, ...waitingCards] : shown, queued };
-  }, [blocks, outside, calls, inThread, working]);
+  }, [blocks, outside, calls, inThread, bot, working, opensCommand]);
 
   const onScroll = useCallback(() => {
     const el = scroller.current;
@@ -316,8 +328,9 @@ export function Transcript({
           <Rows rows={rows} working={working} focusId={focusId} onApprove={onApprove} onAnswer={onAnswer} since={since ?? turnStart(blocks)} />
         </ChatFiles>
         {/* The live run's own line already says the agent is at it. */}
-        {working && rows.at(-1)?.kind !== "activity" && !waiting(blocks) && (
-          <div className={rows.length > 0 ? (speaker(rows.at(-1)!) === "agent" ? "mt-2.5" : "mt-7") : ""}>
+        {access && <div className="mt-2.5"><AccessCard request={access} /></div>}
+        {working && (bot || rows.at(-1)?.kind !== "activity") && !waiting(blocks) && !access && (
+          <div className={rows.length > 0 ? workingGap(rows.at(-1)!, bot) : ""}>
             <WorkingLine since={since ?? turnStart(blocks)} />
           </div>
         )}
@@ -330,6 +343,12 @@ export function Transcript({
       </div>
     </div>
   );
+}
+
+/** Under what came last: a bot's chat sits close to anything but the user's own bubble; the others close to the agent's own steps. */
+function workingGap(last: Row, bot: boolean): string {
+  const from = speaker(last);
+  return (bot ? from === "user" : from !== "agent") ? "mt-7" : "mt-2.5";
 }
 
 /** Every file the chat's calls read or edited, once each, newest last. */

@@ -42,7 +42,7 @@ test("a bot answers in three bubbles, and no separator is ever shown", async (t)
   await turnOver(crew);
   const reply = replyIn(crew);
   await reply.waitFor();
-  await waitFor(async () => (await reply.locator(".crew-md-prose").count()) === 3, { message: "the reply is three bubbles" }).catch(async (error) => {
+  await waitFor(async () => (await reply.locator(".crew-md-prose").count()) === 3 && (await reply.locator(".crew-md-prose").last().innerText()).endsWith("?"), { message: "the reply is three bubbles, the last one written" }).catch(async (error) => {
     throw new Error(`${String(error)}\n${(await reply.evaluate((el) => el.outerHTML)).slice(0, 1500)}`);
   });
 
@@ -66,6 +66,13 @@ test("a bot answers in three bubbles, and no separator is ever shown", async (t)
   assert.doesNotMatch(await reply.innerText(), /---/);
   assert.equal(await reply.locator("hr, [data-streamdown='horizontal-rule'], [data-streamdown^='heading']").count(), 0);
   assert.equal(await reply.evaluate((el) => el.classList.contains("is-bot")), true);
+  // Each bubble has its own time and copy beside it, shown on hover; nothing is fixed under the reply.
+  await waitFor(async () => (await reply.locator(".crew-copy-aside").count()) === 3, { message: "every bubble has its actions once the reply is written" });
+  assert.equal(await crew.window.locator("[data-turn-footer]:visible").count(), 0);
+  const aside = reply.locator(".crew-copy-aside").nth(1);
+  assert.equal(await aside.evaluate((el) => getComputedStyle(el).opacity), "0");
+  await bubbles.nth(1).hover();
+  await waitFor(async () => (await aside.evaluate((el) => getComputedStyle(el).opacity)) === "1", { message: "the second bubble's actions show on hover" });
   await shots(crew, "bot-bubbles");
 });
 

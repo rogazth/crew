@@ -13,6 +13,7 @@ import {
   InfoIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
+  MessagesSquareIcon,
   PencilIcon,
   SendIcon,
   SquareIcon,
@@ -21,6 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
+import { messagedBy } from "../../lib/letterGroups";
 import type { Block } from "../../lib/blocks";
 import { botLabel } from "../../lib/botNames";
 import { checkpointOf, letterIdOf, resolveParty, USER, type ThreadBlock } from "../../lib/letters";
@@ -39,10 +41,10 @@ import {
 } from "../../lib/orchestration";
 import type { CrewTarget } from "../../lib/protocol";
 import { agentDetail, entryOfCall, resumesEntry } from "../../lib/subagent";
-import { useChatActions, useLetterScope, useOrchCtx, WorkContext } from "./context";
+import { useChatActions, useChatSession, useLetterScope, useOrchCtx, WorkContext } from "./context";
 import { Note, UserMessage } from "./Message";
 import { Beat, PeerMark, type Peer } from "./Beat";
-import { FailedCross, StepLine } from "./StepLine";
+import { FailedCross, StepLine, StepNode, STEP_ROW } from "./StepLine";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { StatusDot } from "../../chrome/StatusDot";
 
@@ -455,6 +457,8 @@ function Clickable({ open, className, title, children }: { open?: (() => void) |
 }
 
 /** A state as a glyph: a slow dashed ring at work, a green check, a red cross, a grey square; a ring with a dot, in ink, when it waits on you. */
+const STATE_LABEL: Record<Standing["kind"], string> = { working: "Working", done: "Done", failed: "Failed", stopped: "Stopped", waiting: "Needs you" };
+
 function StateGlyph({ st }: { st: Standing }) {
   switch (st.kind) {
     case "working":
@@ -472,12 +476,15 @@ function StateGlyph({ st }: { st: Standing }) {
 
 const nounOf = (evs: Ev[]) => (evs[0]!.rel === "launch" ? (evs.length === 1 ? "session" : "sessions") : evs.length === 1 ? "agent" : "agents");
 
-/** Split a run of starts: sessions started for the user are their own group. */
+/**
+ * Split a run of starts: sessions started for the user are their own group, apart from the agents. Each kind
+ * is one group however the two interleave, so a session started between two agents does not cut their count.
+ */
 function runsOf(evs: Ev[]): Ev[][] {
   const runs: Ev[][] = [];
   for (const ev of evs) {
-    const last = runs.at(-1);
-    if (last && (last[0]!.rel === "launch") === (ev.rel === "launch")) last.push(ev);
+    const same = runs.find((run) => (run[0]!.rel === "launch") === (ev.rel === "launch"));
+    if (same) same.push(ev);
     else runs.push([ev]);
   }
   return runs;
@@ -512,14 +519,18 @@ function Branch({ last, children }: { last: boolean; children: ReactNode }) {
 /** An agent's line: its state as the glyph, its name, then the model that runs it. */
 function AgentLine({ ev }: { ev: Ev }) {
   const st = standingOf(ev);
+  // A bot's chat is a conversation, not a console: which model runs an agent is a developer's detail.
+  const inBotChat = useChatSession()?.bot === true;
+  const { inThread } = useLetterScope();
+  const bot = inBotChat && !inThread;
   return (
     <Clickable open={ev.open} title={ev.act === "fail" ? ev.words : undefined} className="-mx-1.5 flex h-7 w-[calc(100%+12px)] min-w-0 items-center overflow-hidden rounded-md px-1.5 text-[13px] leading-[18px]">
-      <span className="grid size-4 shrink-0 place-items-center">
+      <span className="grid size-4 shrink-0 place-items-center" title={STATE_LABEL[st.kind]}>
         <StateGlyph st={st} />
       </span>
       <span className="ml-1.5 max-w-[60%] shrink-0 truncate font-medium text-text">{ev.peer.name}</span>
       {/* The model with its provider's mark, both in grey: what runs it, next to what it is called. */}
-      {ev.meta ? (
+      {ev.meta && !bot ? (
         <span className="ml-2 flex min-w-[7ch] shrink-[2] items-center gap-1 text-placeholder">
           {ev.peer.provider ? <ProviderIcon provider={ev.peer.provider} className="size-3 shrink-0" /> : null}
           <span className="truncate">{ev.meta}</span>
@@ -560,7 +571,7 @@ function StartRun({ evs, marked }: { evs: Ev[]; marked: string | null }) {
 /** What kind of message a letter is: its icon and which way it reads. */
 const LETTER: Record<"brief" | "out" | "ask" | "in", { icon: LucideIcon; lead: string }> = {
   brief: { icon: InfoIcon, lead: "Started by" },
-  out: { icon: SendIcon, lead: "Sent to" },
+  out: { icon: SendIcon, lead: "Message to" },
   ask: { icon: MessageCircleQuestionIcon, lead: "Question from" },
   in: { icon: MessageSquareIcon, lead: "Message from" },
 };
@@ -577,6 +588,65 @@ export function Letter({ ev, failed = false, marked = null }: { ev: Ev; failed?:
       <span className="shrink-0">{failed ? "Couldn't message" : lead}</span>
       <Who peer={ev.peer} />
     </StepLine>
+  );
+}
+
+/**
+ * A run of letters in a bot's chat, as one fixed line: who wrote to whom, the names with their marks as
+ * everywhere else. Nothing opens under it. Each letter keeps its place for a search hit, which marks the line.
+ */
+export function LetterGroup({ evs, marked = null }: { evs: Ev[]; marked?: string | null }) {
+  const ctx = useOrchCtx();
+  const bot = peerOf(ctx.sessions, ctx.ownerId, ctx.ownerName);
+  const line = messagedBy(evs);
+  const holds = marked !== null && evs.some((ev) => ev.rowId === marked);
+  const word = (text: string) => <span className="shrink-0">{text}</span>;
+  const first = line.others[0];
+  const sentence =
+    line.kind === "each" ? (
+      <>
+        <Who peer={bot} />
+        {word("and")}
+        <Who peer={first!} />
+        {word("messaged each other")}
+      </>
+    ) : line.kind === "sent" ? (
+      <>
+        <Who peer={bot} />
+        {word("messaged")}
+        <Who peer={first!} />
+      </>
+    ) : line.kind === "got" ? (
+      <>
+        <Who peer={first!} />
+        {word("messaged")}
+        <Who peer={bot} />
+      </>
+    ) : (
+      <>
+        <Who peer={bot} />
+        {word("messaged")}
+        {line.others.map((peer, index) => (
+          <span key={peer.id ?? peer.name} className="flex min-w-0 items-center gap-1">
+            <Who peer={peer} />
+            {(line.more > 0 ? index < line.others.length - 1 : index < line.others.length - 2) ? word(",") : null}
+            {index === line.others.length - 2 && line.more === 0 ? word("and") : null}
+          </span>
+        ))}
+        {line.more > 0 ? word(`and ${line.more} more`) : null}
+      </>
+    );
+  return (
+    <div className={`${STEP_ROW} w-full min-w-0 text-left text-text-muted${holds ? " crew-found" : ""}`} data-block={evs[0]!.rowId}>
+      <StepNode>
+        <MessagesSquareIcon className="size-3.5" />
+      </StepNode>
+      <span className="flex min-w-0 items-center gap-1">{sentence}</span>
+      {/* The other letters have no row of their own: their places stay, for a search hit to go to. */}
+      {evs.slice(1).map((ev) => (
+        <span key={ev.rowId} data-block={ev.rowId} className="block h-0 w-0" />
+      ))}
+    </div>
   );
 }
 

@@ -618,8 +618,17 @@ sql.push(
 );
 transcript(gardener.id, [
   { role: "user", text: "deja de mandarme tablas, con dos líneas basta", ago: 20 * HOUR },
-  { role: "assistant", text: "Hecho: dos líneas." },
+  { role: "assistant", text: "Hecho: dos líneas.", ...usage(3, 1_200, 40, 0.01) },
   { role: "system", kind: "note", text: "Memory tidied overnight: 1 learned, 1 changed, 1 removed.", ago: 9 * HOUR },
+  // A routine's turn: the note says why the bot answers, the prompt is hidden. A bot's chat shows only the answer.
+  { role: "system", kind: "note", text: "Routine · Watering check", ago: 2 * HOUR },
+  { role: "user", text: "Routine: Watering check. Look at the garden notes and say what needs water today.", hidden: true, ago: 2 * HOUR },
+  tool("Read", "Read garden.md", { kind: "file", path: "garden.md" }),
+  { role: "assistant", text: "Tomatoes and the basil need water today.\n---\nThe ferns are fine until Thursday.", ago: 2 * HOUR - MIN },
+  { role: "user", text: "What did you change in my notes yesterday?", ago: 90 * MIN },
+  { role: "assistant", text: "I moved the tomatoes to the sunny bed, shortened the basil's watering gap from three days to two, and added a line about the ferns: they sulk when the soil dries out completely, so a quick check every Thursday is enough to keep them happy through the colder weeks.", ...usage(4, 1_400, 90, 0.01) },
+  { role: "user", text: "Give me the schedule as a table.", ago: 60 * MIN },
+  { role: "assistant", text: "| Plant | Water |\n| --- | --- |\n| Tomatoes | Daily |\n| Basil | Every 2 days |\n| Ferns | Thursdays |", ...usage(3, 1_500, 60, 0.01) },
 ]);
 
 // A picture to attach: the app's own icon, copied into the repo.
@@ -1102,7 +1111,7 @@ const conductorBlocks = [
   { ...devServer, ago: 30 * MIN },
   vitest,
   monitor,
-  { role: "assistant", text: "Five subagents are on it and a bundle audit runs in the background. I'll stitch their reports as they land." },
+  { role: "assistant", text: "Six subagents are on it, and the bundle audit runs in the background. I'll stitch their reports as they land." },
   {
     ...tool("mcp__crew__stop_session", "Stop Bundle spike", { kind: "crew", verb: "stop_session", targets: [{ id: spike.id, name: spike.name, provider: "claude" }], count: 0 }),
     ago: 20 * MIN,
@@ -1127,7 +1136,9 @@ const conductorBlocks = [
   const [out] = letter(conductor, reviewer, ask, 11 * MIN, "queued");
   const reply = "Yes. Ping me with the commit. I'll check the lock wait doesn't hide a real hang.";
   const at = conductorBlocks.findIndex((b) => b.letter_kind === "report");
-  conductorBlocks.splice(at, 0, out, received(reviewer, reply, mail(reviewer, conductor, reply, 10 * MIN), 10 * MIN));
+  const [out2] = letter(conductor, reviewer, "Could you also look at how the harness waits on the lock?", 9 * MIN, "queued");
+  const reply2 = "On it. I'll start with the retry loop.";
+  conductorBlocks.splice(at, 0, out, received(reviewer, reply, mail(reviewer, conductor, reply, 10 * MIN), 10 * MIN), out2, received(reviewer, reply2, mail(reviewer, conductor, reply2, 8 * MIN), 8 * MIN));
 }
 const PORT_FAIL = "Its turn failed: grok exited with code 1\nWhat it said last:\n\nThe container has no `xkbcommon`, so the layout tests can't load a keymap. Installing it next.";
 conductorBlocks.push(

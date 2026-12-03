@@ -151,12 +151,12 @@ export function AgentList({
     <div data-agent-list className="flex min-h-0 flex-1 flex-col text-[13px]">
       <div className="shrink-0 px-3 pt-2.5 pb-1">
         {searching ? (
-          <FindField value={query} label="Find sub-agents" onChange={setQuery} onClose={closeSearch} />
+          <FindField value={query} label="Find subagents" onChange={setQuery} onClose={closeSearch} />
         ) : (
           <div className="flex h-8 items-center gap-0.5 pl-1.5">
             {/* No total in the header; only what the filters left, beside the word. */}
             <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-              <span className="truncate text-[13.5px] font-medium">Sub-agents</span>
+              <span className="truncate text-[13.5px] font-medium">Subagents</span>
               {listed !== total ? <span className="shrink-0 text-[12px] text-text-muted tabular-nums">{listed} of {total}</span> : null}
             </span>
             <button type="button" aria-label="Find" title="Find" onClick={() => setSearching(true)} className="grid size-6 shrink-0 place-items-center rounded-md text-icon transition-colors hover:bg-hover hover:text-text">
@@ -172,7 +172,7 @@ export function AgentList({
       <div data-selectable="blocks" className="crew-scroll-shadow min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {listed === 0 ? (
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center">
-            <span className="text-placeholder">{total === 0 ? "No sub-agents yet" : q ? "Nothing matches" : "Nothing left after the filters"}</span>
+            <span className="text-placeholder">{total === 0 ? "No subagents yet" : q ? "Nothing matches" : "Nothing left after the filters"}</span>
             {total > 0 && (filtered || q) ? (
               <button
                 type="button"
@@ -257,7 +257,7 @@ function AgentItem({ entry, last, error, onOpen, onStop }: { entry: PanelEntry; 
         <span className="truncate">
           {asks ? <span className="text-warning">{asks} · </span> : null}
           {ended ? <span>{ended} · </span> : null}
-          {model ?? (entry.kind === "session" ? "Session" : "Sub-agent")}
+          {model ?? (entry.kind === "session" ? "Session" : "Subagent")}
           {tokens ? <span title={tokensTitle(entry)}> · {tokens}</span> : null}
           {error ? <span title={error} className="text-danger"> · {error}</span> : null}
         </span>

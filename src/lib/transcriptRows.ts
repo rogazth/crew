@@ -6,7 +6,7 @@
  * the turn. The component below this renders rows and nothing else, so the
  * decisions live here where they can be checked.
  */
-import { allFailed, type Block, type TurnUsage } from "./blocks";
+import { allFailed, awaitsUser, type Block, type TurnUsage } from "./blocks";
 import { isLetter, isRefused, isSteering, isWaiting, letterIdOf } from "./letters";
 import { controlOf, isPeek, isReportLetter, nativeReportAt, startedOf, startNoteTarget, waitedReport } from "./orchestration";
 import { agentDetail } from "./subagent";
@@ -575,6 +575,88 @@ export function foldTurns(rows: Row[], working: boolean): Row[] {
 }
 
 /**
+ * A bot's chat, as a DM: what the bot said, what the user said, the agents it started, the letters, and the
+ * cards where the user acts. Everything else (tools, thinking, the notes between calls, the fold line, notices,
+ * the line under an answer) is not drawn; the daemon still writes it, and other agents read it with
+ * `read_session`. Errors stay, and so does a sign-in prompt, the output of a slash command the chat knows (see
+ * `opensCommand`) and a refused Fast or Auto setting: those answer something the user did.
+ *
+ * A message is a note rather than an answer when more work followed it in a turn still running, and so is
+ * every message before the last one of a finished turn, unless it was written to be read (`isOutputRow`).
+ */
+export function dmTurns(
+  rows: Row[],
+  working: boolean,
+  opensCommand: (text: string) => boolean = () => false,
+): Row[] {
+  const out: Row[] = [];
+  let turn: Row[] = [];
+  const close = (live: boolean) => {
+    out.push(...dmTurn(turn, live, opensCommand));
+    turn = [];
+  };
+  for (const row of rows) {
+    if (row.kind === "date" || isUser(row)) close(false);
+    if (row.kind === "date") {
+      out.push(row);
+      continue;
+    }
+    if (row.kind !== "footer") turn.push(row);
+    else close(false);
+  }
+  close(working);
+  return out;
+}
+
+/** What Crew says back when the user's own setting could not be honoured: a turn asked to be fast or on auto. */
+const SETTING_REFUSED = /^(Fast|Auto) mode is not available/;
+
+
+function dmTurn(turn: Row[], live: boolean, opensCommand: (text: string) => boolean): Row[] {
+  // A slash command's output (`/cost`) is the reply to what the user typed: it stays, like a refused setting.
+  // `opensCommand` says whether a message opens with a command the chat knows, not a path or a skill.
+  const command = turn.some((row) => row.kind === "message" && row.block.role === "user" && !row.block.fromBot && opensCommand(row.block.text));
+  let answer = -1;
+  for (let index = turn.length - 1; index >= 0; index -= 1) {
+    const row = turn[index]!;
+    // Work that came after a message, in a turn still running, makes it a note.
+    if (live && row.kind === "activity" && row.blocks.some((block) => !awaitsUser(block))) break;
+    if (isReply(row)) {
+      answer = index;
+      break;
+    }
+  }
+  const out: Row[] = [];
+  turn.forEach((row, index) => {
+    switch (row.kind) {
+      case "activity": {
+        const asks = row.blocks.filter(awaitsUser);
+        if (asks.length > 0) out.push({ kind: "activity", id: asks[0]!.id, blocks: asks });
+        return;
+      }
+      case "background":
+      case "fold":
+      case "footer":
+        return;
+      case "message": {
+        const { block } = row;
+        if (block.role === "system") {
+          if (block.kind === "error" || isAuthFailure(block.text) || (block.kind === "note" && (command || SETTING_REFUSED.test(block.text)))) out.push(row);
+          else if (block.kind === undefined && block.text !== "Context compacted") out.push(row);
+          return;
+        }
+        if (block.role === "assistant" && index !== answer && !isOutputRow(row)) return;
+        out.push(row);
+        return;
+      }
+      default:
+        out.push(row);
+    }
+  });
+  return out;
+}
+
+/**
  * Every finished answer gets its line (copy, the time), whether or not its
  * provider reported what the turn cost: Codex closes a turn with no usage, and
  * its answers would otherwise end on nothing. A turn ends at the
@@ -654,7 +736,11 @@ function foldTurn(turn: Row[]): Row[] {
 /** The work between two things the reader sees, behind one line; the beats in it stay out, under it. */
 function foldPiece(piece: Row[], durationMs: number | undefined): Row[] {
   const work = piece.filter((row) => !staysOut(row));
-  if (work.length < 2 || !work.some((row) => row.kind === "activity")) return piece;
+  // Two agents started one after the other read as one group, so a single line of work between their
+  // starts folds too: left in place it would cut "Started 2 agents" into two "Started 1 agent".
+  const starts = piece.flatMap((row, index) => (isChildStart(row) ? [index] : []));
+  const apart = starts.length >= 2 && piece.slice(starts[0]! + 1, starts.at(-1)).some((row) => !staysOut(row));
+  if (work.length < (apart ? 1 : 2) || !work.some((row) => row.kind === "activity")) return piece;
   const fold: Row = {
     kind: "fold",
     id: `fold-${rowId(work[0]!)}`,
@@ -664,6 +750,9 @@ function foldPiece(piece: Row[], durationMs: number | undefined): Row[] {
   };
   return [fold, ...piece.filter(staysOut)];
 }
+
+/** A row that starts an agent: the ones the transcript draws as one "Started N agents" group when they sit side by side. */
+const isChildStart = (row: Row): boolean => row.kind === "started" || row.kind === "subagent";
 
 /** Longer than a note to self, by this many characters, it was written to be read. */
 const NOTE_MAX = 400;

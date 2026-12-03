@@ -9,7 +9,8 @@
 //   agent         a turn that sends a subagent to the background
 //   !<command>    runs the command with sh in the session's cwd, with the
 //                 environment the CLI was given (CREW_SOCKET, CREW_TOKEN), as a
-//                 model's Bash tool would, then answers as any turn does
+//                 model's Bash tool would, then answers as any turn does (in a
+//                 bot's turn, whose message is wrapped in a header, the last line)
 //   late <text>   a message the running turn reads three seconds after it came
 //   ask           a turn that asks to run a command first, unless permissions
 //                 are skipped, and answers `Reply <n>: ask allowed` or `denied`
@@ -164,9 +165,9 @@ serve();
  * - `bubbles` (the last word of a message) is a turn whose reply is three bubbles cut by `---` lines, as a bot
  *   is asked to write: `First idea.`, `Second idea, with a list:` (two items)
  *   and `Third: is it fine?`.
- * - `quiet` (the last word of a message) is a turn that answers exactly `NO_REPLY`, as a bot with nothing to say
+ * - `quiet` (the last word of a message, or a line of its own: a letter's envelope goes on past its text) is a turn that answers exactly `NO_REPLY`, as a bot with nothing to say
  *   does: Crew hides the reply, ends the turn `idle` and rings nothing.
- * - `replyfile` (the last word of a message) answers with the text of
+ * - `replyfile` (the last word of a message, or a line of its own) answers with the text of
  *   $HOME/fake-claude-reply.txt. `slowshots` is `shots` with six seconds
  *   between the note and the second screenshot and five more before the reply,
  *   so a test can see the turn while it is under way.
@@ -575,8 +576,8 @@ function serve() {
     let reply = `Reply ${n}: ${bare.replace(/\s*\n\s*/g, " / ")}`;
     // A bot's turn wraps the message in a header: it ends with the word.
     // `replyfile` (the last word): the reply is $HOME/fake-claude-reply.txt, for a test that needs its own text.
-    if (/(^|\s)replyfile$/.test(text.trim())) reply = fs.readFileSync(path.join(process.env.HOME, "fake-claude-reply.txt"), "utf8");
-    if (/(^|\s)quiet$/.test(text.trim())) reply = "NO_REPLY";
+    if (/(^|\s)replyfile$/.test(text.trim()) || /^replyfile$/m.test(text)) reply = fs.readFileSync(path.join(process.env.HOME, "fake-claude-reply.txt"), "utf8");
+    if (/(^|\s)quiet$/.test(text.trim()) || /^quiet$/m.test(text)) reply = "NO_REPLY";
     if (/(^|\s)bubbles$/.test(text.trim())) reply = "First idea.\n---\nSecond idea, with a list:\n\n- one\n- two\n---\nThird: is it fine?";
     const id = `msg_${randomUUID().slice(0, 8)}`;
     emit({ type: "stream_event", session_id: sessionId, event: { type: "message_start", message: { id, role: "assistant" } } });
@@ -611,12 +612,14 @@ function serve() {
     }
     if (command === "crew") crewCalls();
     if (command === "crewsent") crewCalls(text.trim().split(/\s+/).slice(1));
-    if (text.startsWith("!")) {
+    // A bot's turn wraps the message in a header, so its `!` is the last line.
+    const bang = text.startsWith("!") ? text : (text.trim().split("\n").at(-1) ?? "").startsWith("!") ? text.trim().split("\n").at(-1) : null;
+    if (bang) {
       // A Bash call, as the CLI shows one: its row runs while the command does.
       const call = `toolu_sh${Date.now()}`;
-      emit({ type: "assistant", session_id: sessionId, message: { id: `msg_${call}`, role: "assistant", content: [{ type: "tool_use", id: call, name: "Bash", input: { command: text.slice(1) } }] } });
+      emit({ type: "assistant", session_id: sessionId, message: { id: `msg_${call}`, role: "assistant", content: [{ type: "tool_use", id: call, name: "Bash", input: { command: bang.slice(1) } }] } });
       await new Promise((resolve) => {
-        const child = spawn("sh", ["-c", text.slice(1)], { cwd: CWD, env: process.env, stdio: "ignore" });
+        const child = spawn("sh", ["-c", bang.slice(1)], { cwd: CWD, env: process.env, stdio: "ignore" });
         child.on("exit", resolve);
         child.on("error", resolve);
       });

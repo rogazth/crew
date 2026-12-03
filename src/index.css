@@ -901,7 +901,8 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 }
 .crew-md-row {
   display: flex;
-  align-items: center;
+  /* The time and copy sit by the last line of a tall bubble, not halfway up it. */
+  align-items: flex-end;
   gap: 4px;
   width: 100%;
   min-width: 0;
@@ -911,8 +912,23 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 }
 .crew-copy-aside {
   flex-shrink: 0;
+  /* Half a line above the bubble's foot: level with its last line. */
+  margin-bottom: 8px;
   opacity: 0;
   transition: opacity 100ms ease, background-color 100ms ease, color 100ms ease;
+}
+/* A last block that is no bubble (a table, code): the pair goes under it. */
+.crew-md-row.is-wide {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.crew-md-row.is-wide .crew-copy-aside {
+  margin-bottom: 0;
+}
+/* Reserved while the reply is still arriving, drawn once it is not. */
+.crew-copy-aside[data-pending] {
+  visibility: hidden;
 }
 .crew-md-row:hover .crew-copy-aside,
 .crew-copy-aside:focus-visible,
@@ -1379,14 +1395,6 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 }
 .crew-md.is-bot .crew-md-label {
   padding-top: 0;
-}
-/* What a bot says between two calls is a note on its work, not a message: when its
-   next call arrives the bubble fades to plain muted text. The text keeps its place
-   (the top padding stays) and the note sits against its call. */
-[data-narration] .crew-md.is-bot .crew-md-prose {
-  padding-bottom: 0;
-  background: transparent;
-  color: var(--color-text-muted);
 }
 /* The link's blue on the grey fill is 4.2:1; a touch of the text colour clears 4.5. */
 .crew-md.is-bot .crew-md-prose [data-streamdown="link"] {

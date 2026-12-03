@@ -218,7 +218,7 @@ export function AgentView({
     return (
       <div ref={root} className="absolute inset-0 z-20 flex flex-col bg-canvas" data-agent-view={entry.id} {...(active && stoppable ? { "data-keys": "x" } : {})}>
         <header data-thread-header title={[...meta, branch, tokens && tokensTitle(entry)].filter(Boolean).join(' · ')} className="flex shrink-0 items-center gap-2 pt-3 pr-4 pb-2 pl-2.5">
-          <button type="button" onClick={onBack} aria-label="All sub-agents" title="All sub-agents" className="grid size-6 shrink-0 place-items-center rounded-chrome text-icon hover:bg-hover hover:text-text">
+          <button type="button" onClick={onBack} aria-label="All subagents" title="All subagents" className="grid size-6 shrink-0 place-items-center rounded-chrome text-icon hover:bg-hover hover:text-text">
             <ChevronLeftIcon className="size-3.5" />
           </button>
           <EntryIcon entry={entry} className="size-4 shrink-0" />

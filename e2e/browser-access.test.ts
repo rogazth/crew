@@ -16,7 +16,8 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { BrowserAccess, BrowserLeases } from "../src/lib/protocol.ts";
-import { launchCrew, newSession, sendInChat, waitFor, type Crew } from "./harness.ts";
+import type { Session } from "../src/lib/types.ts";
+import { launchCrew, newSession, sendInChat, sessionRow, waitFor, type Crew } from "./harness.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CREW = path.join(ROOT, "target/debug/crew");
@@ -49,15 +50,31 @@ after(async () => {
   await new Promise<void>((resolve) => server?.close(() => resolve()));
 });
 
+/** A bot, made as the new-bot dialog makes one, on the default agent. */
+async function newBot(workspaceId: string): Promise<Session> {
+  const made = await crew.request<Session>("session_create", {
+    workspaceId,
+    kind: "bot",
+    name: "Courier",
+    provider: "claude",
+    model: "",
+    description: "",
+    autonomy: "full",
+    worktree: null,
+  });
+  await waitFor(async () => (await sessionRow(crew, made).count()) > 0, { message: "the bot reaches the sidebar" });
+  return made;
+}
+
 /**
  * A terminal session with full autonomy, and a way to run the CLI in it. A
  * line that waits on the person runs while the test answers: `start` returns
  * at once, with a function that waits for the output.
  */
-async function agent() {
+async function agent(kind: "terminal" | "bot" = "terminal") {
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
-  const shell = await newSession(crew, workspace.id);
+  const shell = kind === "bot" ? await newBot(workspace.id) : await newSession(crew, workspace.id);
   const cwd = shell.worktree ?? workspace.path;
   agents += 1;
   const name = `Agent ${agents}`;
@@ -78,7 +95,8 @@ async function agent() {
     const out = path.join(cwd, `.crew-access-${run}.out`);
     await writeFile(script, ["set +e", `exec > '${out}.part' 2>&1`, ...lines, `mv '${out}.part' '${out}'`].join("\n"));
     // The session's own tab, wherever the test left the window: its composer runs the script.
-    await crew.window.getByRole("tab", { name: new RegExp(shell.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).first().click();
+    if (kind === "bot") await sessionRow(crew, shell).first().click({ force: true });
+    else await crew.window.getByRole("tab", { name: new RegExp(shell.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).first().click();
     await sendInChat(crew, `!sh '${script}'`);
     const done = () => waitFor(() => readFile(out, "utf8").catch(() => null), { timeout: SCRIPT_MS, message: `script ${run} ends` });
     /** What the script printed up to `marker`, once it has. */
@@ -174,4 +192,15 @@ test("a yes lets the session in; take control, hand back and stop work from the 
   await go("stopped");
   const again = (await script()).split("== again")[1] ?? "";
   assert.match(again, /stopped you/i, again);
+});
+
+test("a bot's chat shows the browser permission card, with no row for the call that waits on it", async () => {
+  const { start } = await agent("bot");
+  await start([`'${CREW}' tabs open '${url}' --browser user; echo "exit=$?"`]);
+  await card().first().waitFor();
+  // A bot's chat draws no calls: the card stands alone, and the working line gives way to it.
+  assert.equal(await crew.window.getByText(/^Working( for|$)/).filter({ visible: true }).count(), 0);
+  assert.equal(await crew.window.locator("[data-block]:visible button[aria-expanded]").count(), 0);
+  await card().first().getByRole("button", { name: "Deny" }).click();
+  await card().first().waitFor({ state: "detached" });
 });
