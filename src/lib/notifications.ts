@@ -1,3 +1,4 @@
+import { plainMentions } from "./crewRefs";
 import { dismissNotifications, notificationStatus, notify } from "./host";
 import {
   loadNotificationPrefs,
@@ -122,7 +123,9 @@ function windowFocused(): boolean {
  * says why not. The test button skips the switches and the cooldown, since
  * pressing it means it; it sounds like a session waiting on the user.
  */
-export async function dispatchNotification(event: NotificationEvent): Promise<DispatchResult> {
+export async function dispatchNotification(news: NotificationEvent): Promise<DispatchResult> {
+  // A mention in it reads `@Name`, never as the link it was written as.
+  const event = { ...news, title: plainMentions(news.title), body: plainMentions(news.body) };
   // The saved prefs, if the daemon answers in time; news does not wait on a socket.
   await Promise.race([loadNotificationPrefs(), new Promise((resolve) => setTimeout(resolve, PREFS_WAIT_MS))]);
   const prefs = notificationPrefs();

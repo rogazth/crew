@@ -1,13 +1,15 @@
+import { crewLink } from "./crewRefs";
 import type { Session, Worktree } from "./types";
 import { worktreeLabel } from "./worktrees";
 
 /**
  * `@name` names a bot or a session of the workspace, or a worktree of its
  * repo; the same `@` menu reaches the files too, behind its Files row. The
- * draft keeps the name; what the agent needs to act on it, the id or the
- * path, goes in a note under the message (`agentNote`), which the bubble
- * leaves out. A worktree's ref carries its path as its id. Messages from
- * before wrote `#name`, which their bubbles still read.
+ * draft keeps the name; what is sent carries `[@name](crew:id)` in its
+ * place (`linkMentions`, see `crewRefs.ts`), which the bubble draws as the
+ * chip. A worktree's ref carries its path as its id. Messages from before
+ * wrote `@name` with a note of ids under it, or `#name`: their bubbles
+ * still read both (`splitAgentNote`).
  */
 export type AgentRef = { id: string; name: string; kind: string; provider: string };
 
@@ -150,17 +152,19 @@ const OLD_HEAD = "[Crew mentions: the ids of the bots and sessions named above, 
 const NOTE_LINE = /^- [@#](.+): (bot|session|subagent) (\S+) \(([^,)]*)/;
 const TREE_LINE = /^- @(.+): worktree (.+)$/;
 
-/** The note that goes under a message naming agents or worktrees: one line each, with its id or path. */
-export function agentNote(agents: readonly Session[], trees: readonly TreeMention[] = []): string {
-  if (agents.length === 0 && trees.length === 0) return "";
-  const lines = [
-    ...agents.map((agent) => `- @${agent.name}: ${agentKind(agent)} ${agent.id} (${agent.provider}, ${agent.status})`),
-    ...trees.map((tree) => `- @${tree.name}: worktree ${tree.path}`),
-  ];
-  return `\n\n${NOTE_HEAD}\n${lines.join("\n")}`;
+/**
+ * The draft with each `@name` of an agent or a worktree it names written as `[@name](crew:id)`: the form
+ * that goes to the agent, and that the bubble draws as a chip. A name an agent has too stays the agent's.
+ */
+export function linkMentions(text: string, agents: readonly Session[], trees: readonly TreeMention[] = []): string {
+  const both = [...agents.map((agent) => ({ name: agent.name, id: agent.id })), ...trees.map((tree) => ({ name: tree.name, id: tree.path }))];
+  let linked = text;
+  for (const run of agentRuns(text, both).reverse())
+    linked = linked.slice(0, run.from) + crewLink(run.agent.name, run.agent.id) + linked.slice(run.to);
+  return linked;
 }
 
-/** A sent message split into what the user wrote and the agents and worktrees its note names. */
+/** A message sent before the links, split into what the user wrote and the agents and worktrees its note names. */
 export function splitAgentNote(text: string): { body: string; agents: AgentRef[] } {
   const head = [NOTE_HEAD, OLD_HEAD].find((one) => text.includes(`\n\n${one}\n`));
   if (!head) return { body: text, agents: [] };

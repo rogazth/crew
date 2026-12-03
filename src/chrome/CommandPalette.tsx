@@ -16,6 +16,7 @@ import type { SearchHit } from "../lib/protocol";
 import { elapsed } from "../lib/time";
 import type { ProjectFile, Session, Workspace, Worktree } from "../lib/types";
 import { worktreeLabel, worktreeOf } from "../lib/worktrees";
+import { plainMentions } from "../lib/crewRefs";
 import { scrollShadow } from "../lib/scrollShadow";
 import { preloadFileTab } from "../surfaces/load";
 
@@ -120,7 +121,7 @@ type ChatAnswer = {
 /** The last thing said in a page of a transcript, on one line, its markdown marks dropped. */
 function lastSaid(blocks: { role: string; text: string; hidden?: boolean }[]): string {
   const said = [...blocks].reverse().find((block) => SAID.has(block.role) && !block.hidden && block.text.trim());
-  return said ? said.text.replace(/[#*_`>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240) : "";
+  return said ? plainMentions(said.text).replace(/[#*_`>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240) : "";
 }
 
 /**

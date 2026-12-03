@@ -1,13 +1,13 @@
 import { Button } from "../../chrome/kit";
-import { GitBranchIcon, ImagesIcon, InfoIcon, KeyRoundIcon, LoaderCircleIcon } from "lucide-react";
-import { ProviderIcon } from "../../chrome/ProviderIcon";
-import { BotAvatar } from "../../chrome/BotAvatar";
+import { ImagesIcon, InfoIcon, KeyRoundIcon, LoaderCircleIcon } from "lucide-react";
 import { lazy, memo, Suspense, useState, type ReactNode } from "react";
 import { FileRef } from "../../chrome/FileRef";
 import type { BotRef, Block } from "../../lib/blocks";
 import { agentRuns, splitAgentNote, type AgentRef } from "../../lib/agentMentions";
+import { splitCrewLinks } from "../../lib/crewRefs";
 import { looksLikePath, splitMentions } from "../../lib/mentions";
 import { attachedFrom, imageMime } from "../../lib/attachments";
+import { AgentChip, CrewRef } from "./AgentChip";
 import { AttachmentStrip, Lightbox } from "./Attachments";
 import { isAuthFailure, loginArgv } from "../../lib/auth";
 import { chatLogin, signsInHere } from "../../lib/agentAccounts";
@@ -38,7 +38,7 @@ const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markd
 export const UserMessage = memo(function UserMessage({ block }: { block: Block }) {
   if (block.fromBot) return <Letter block={block} from={block.fromBot} />;
   // One still queued is drawn with the rest of the queue, under one label (`QueuedGroup`).
-  // The note naming the agents it mentions is for the agent; the bubble shows what you wrote.
+  // A message from before the links carries a note of ids for the agent; the bubble shows what you wrote.
   const { body, agents } = splitAgentNote(block.text ?? "");
   return (
     <div className="flex flex-col items-end gap-1.5">
@@ -82,12 +82,13 @@ function Letter({ block, from }: { block: Block; from: BotRef }) {
 }
 
 /**
- * `@name` runs of the agents and worktrees the message's note names become pills that open that session
- * or that folder (`#name` too, as messages from before wrote them). `@path` runs that read as paths become
- * pills that open the file, an image in the viewer. The rest is the text as typed.
+ * `[@Name](crew:id)` links become pills that open that session or that folder, with the name it has now.
+ * Messages from before wrote `@name` (`#name` earlier) with a note of ids under it: those runs of the
+ * agents `agents` names are pills too. `@path` runs that read as paths become pills that open the file, an
+ * image in the viewer. The rest is the text as typed.
  */
 function MentionText({ text, agents }: { text: string; agents: AgentRef[] }) {
-  const { openPath, openFolder, resolvePath, openSession, files } = useChatActions();
+  const { openPath, openFolder, resolvePath, files } = useChatActions();
   const [image, setImage] = useState<string | null>(null);
   const open = (path: string) => {
     if (path.endsWith("/")) return openFolder(path);
@@ -96,42 +97,29 @@ function MentionText({ text, agents }: { text: string; agents: AgentRef[] }) {
   };
   const paths = { has: (token: string) => looksLikePath(token, files) };
   const parts: ReactNode[] = [];
-  const plain = (from: number, to: number) => {
-    for (const [index, segment] of splitMentions(text.slice(from, to), paths).entries())
+  const plain = (key: string, text: string) => {
+    for (const [index, segment] of splitMentions(text, paths).entries())
       parts.push(
         segment.kind === "mention" ? (
-          <FileRef key={`${from}:${index}`} path={segment.path} onOpen={open} />
+          <FileRef key={`${key}:${index}`} path={segment.path} onOpen={open} />
         ) : (
-          <span key={`${from}:${index}`}>{segment.text}</span>
+          <span key={`${key}:${index}`}>{segment.text}</span>
         ),
       );
   };
-  let at = 0;
-  for (const run of agentRuns(text, agents, "@#")) {
-    if (run.from > at) plain(at, run.from);
-    const { agent } = run;
-    parts.push(
-      <button
-        key={run.from}
-        type="button"
-        onClick={() => (agent.kind === "worktree" ? openFolder(agent.id) : openSession(agent.id))}
-        title={`${agent.kind} ${agent.id}`}
-        className="crew-file-ref"
-        data-agent-ref={agent.id}
-      >
-        {agent.kind === "worktree" ? (
-          <GitBranchIcon className="size-3 self-center" aria-hidden />
-        ) : agent.kind === "bot" ? (
-          <BotAvatar seed={agent.id} bare className="size-3.5 self-center" />
-        ) : (
-          <ProviderIcon provider={agent.provider} className="size-3 self-center" />
-        )}
-        <span className="crew-file-ref-name">{agent.name}</span>
-      </button>,
-    );
-    at = run.to;
+  const noted = (key: string, text: string) => {
+    let at = 0;
+    for (const run of agentRuns(text, agents, "@#")) {
+      if (run.from > at) plain(`${key}:${at}`, text.slice(at, run.from));
+      parts.push(<AgentChip key={`${key}:${run.from}`} target={run.agent} />);
+      at = run.to;
+    }
+    if (at < text.length) plain(`${key}:${at}`, text.slice(at));
+  };
+  for (const [index, piece] of splitCrewLinks(text).entries()) {
+    if (piece.kind === "ref") parts.push(<CrewRef key={index} id={piece.id} name={piece.name} />);
+    else noted(String(index), piece.text);
   }
-  if (at < text.length) plain(at, text.length);
   return (
     <>
       {parts}

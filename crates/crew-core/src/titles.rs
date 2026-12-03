@@ -26,6 +26,27 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a CLI that answered gets to write what it holds and exit.
 const EXIT_GRACE: Duration = Duration::from_secs(10);
 
+/// `text` with each `[@Name](crew:<id>)` link as the `@Name` it shows: a title is made of what was
+/// said, and the link's markup and id are not the words.
+pub fn plain_mentions(text: &str) -> String {
+    use std::sync::OnceLock;
+    static LINK: OnceLock<regex::Regex> = OnceLock::new();
+    let link = LINK.get_or_init(|| {
+        regex::Regex::new(r"\[@((?:\\.|[^\]\\\n])+)\]\((?:<crew:[^>\n]+>|crew:[^\s()<>]+)\)").expect("a link pattern")
+    });
+    link.replace_all(text, |found: &regex::Captures| {
+        let name = found[1].chars().fold((String::new(), false), |(mut out, escaped), c| {
+            if c == '\\' && !escaped {
+                return (out, true);
+            }
+            out.push(c);
+            (out, false)
+        });
+        format!("@{}", name.0)
+    })
+    .into_owned()
+}
+
 /// What asks a live Claude CLI to name its conversation after `description`.
 /// With `persist` the name goes into its transcript as an `ai-title`.
 pub fn claude_request(description: &str) -> Value {
@@ -261,5 +282,16 @@ mod tests {
     fn rfc3339_is_utc() {
         assert_eq!(rfc3339(UNIX_EPOCH), "1970-01-01T00:00:00Z");
         assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(1_791_995_400)), "2026-10-14T16:30:00Z");
+    }
+}
+
+#[cfg(test)]
+mod mention_tests {
+    use super::plain_mentions;
+
+    #[test]
+    fn a_mention_link_reads_as_its_name() {
+        assert_eq!(plain_mentions("ask [@Lead](crew:b-1) and [@a \\[b\\]](<crew:/x y>) now"), "ask @Lead and @a [b] now");
+        assert_eq!(plain_mentions("[docs](https://x.y) [Lead](crew:b-1) @Lead"), "[docs](https://x.y) [Lead](crew:b-1) @Lead");
     }
 }

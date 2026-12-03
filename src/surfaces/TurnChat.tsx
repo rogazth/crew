@@ -22,7 +22,7 @@ import type { ThreadRef } from "../lib/letters";
 import { descendantsOf, queuedLetters, sessionParty, withLetters } from "../lib/letters";
 import { answerAccess, isTheirs, useAccessRequests } from "./browser/useBrowserAccess";
 import { clearFirstPrompt, forgetUnsent, noteUnsent, peekFirstFiles, peekFirstPrompt, takeCarried } from "../lib/firstPrompt";
-import { agentNote, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
+import { linkMentions, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
 import { mentionedFiles, mentionTokens, wasPicked } from "../lib/mentions";
 import { dispatchOf } from "../lib/slashCommands";
 import { sameQueue, transcriptPending, userQueue, whileWorkingOf } from "../lib/queue";
@@ -324,8 +324,8 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
       }
       const { command, skills } = dispatchOf(text, menu?.entries ?? []);
       const asked = { mentions, ...(command ? { command } : {}), skills };
-      // The agents and worktrees it names go under it with their ids and paths, which the agent acts on; a command's arguments take none.
-      const sent = command ? text : text + agentNote(mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents));
+      // The agents and worktrees it names go as links to their ids and paths, which the agent acts on; a command's arguments take none.
+      const sent = command ? text : linkMentions(text, mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents));
       setDraft("");
       setFiles([]);
       setSent((count) => count + 1);
