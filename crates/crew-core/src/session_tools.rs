@@ -63,6 +63,8 @@ const AROUND_MAX: u64 = 50;
 /// Hits a search answers, by default and at most.
 const HITS_DEFAULT: u64 = 8;
 /// `list_peers`: rows to a page, by default and at most; what `filter` takes.
+/// What a bot's `send_message` takes as `to` for the user.
+const TO_USER: &str = "user";
 const PEERS_DEFAULT: u64 = 30;
 const PEERS_MAX: u64 = 100;
 const PEER_FILTERS: [&str; 4] = ["bots", "subagents", "sessions", "all"];
@@ -525,6 +527,9 @@ impl SessionTools {
 
     fn send(&self, caller: &Caller, args: &Value) -> Result<Value, String> {
         let to = text(args.get("to")).ok_or("to is required: an id from list_peers, or from the line a message arrived on")?;
+        if to.trim().eq_ignore_ascii_case(TO_USER) {
+            return self.say_to_user(caller, args);
+        }
         // A message goes into the running turn unless `steer: false` asks it to wait.
         let asked = args.get("steer").and_then(Value::as_bool);
         let steer = asked.unwrap_or(true);
@@ -696,6 +701,36 @@ impl SessionTools {
             }
         }
         Ok(out)
+    }
+
+    /// `send_message` to `user`, from a bot: a message in its chat now, in the middle of the turn.
+    /// It is an assistant message like the turn's answer (the window draws it as one and hears it as
+    /// news), not a letter, and it is in the bot's history like any reply. A subagent's last message
+    /// is its report to whoever started it, and a session's words are its own chat's: neither writes
+    /// to the user this way.
+    fn say_to_user(&self, caller: &Caller, args: &Value) -> Result<Value, String> {
+        let Caller::Bot(bot) = caller else {
+            return Err("Only a bot writes to the user with send_message. Your last message goes to whoever started you; \
+                 anything the user must decide goes to them through that."
+                .into());
+        };
+        if args.get("answers").is_some_and(|value| !value.is_null()) || args.get("decision").is_some_and(|value| !value.is_null())
+        {
+            return Err("The user has no question of yours to answer here: send text.".into());
+        }
+        let body = text(args.get("text")).ok_or("text is required: what the user should read.")?;
+        if crate::blocks::is_no_reply(&body) {
+            return Err(format!(
+                "{} is how a turn ends with nothing to add, and the last thing you write; it is not a message to send.",
+                crate::blocks::NO_REPLY
+            ));
+        }
+        let note = format!(
+            "The user has it in their chat now. Your reply at the end of this turn comes after it; if this said everything, end with {}.",
+            crate::blocks::NO_REPLY
+        );
+        self.turns.transcripts().apply(&bot.id, crew_protocol::HarnessEvent::MessageSent { text: body });
+        Ok(json!({ "to": TO_USER, "delivery": "sent", "note": note }))
     }
 
     /// `send_message` to a subagent waiting on a question: the answer, through
@@ -6883,6 +6918,69 @@ time.sleep(600)
         assert_eq!(numbers, [1, 2, 3, 4, 6], "the hidden reply (#5) kept its number: {text}");
         let found = w.call(&reader, "read_session", json!({ "query": "NO_REPLY", "session": id })).expect("search");
         assert!(found["hits"].as_array().unwrap().is_empty(), "{found}");
+    }
+
+    /// A bot's `send_message` to the user is an assistant message in its own chat at once, marked
+    /// as sent, and it reads in its history like a reply. It is no letter, no turn starts, and the
+    /// turn's quiet marker after it hides only the marker.
+    #[test]
+    fn a_bot_writes_to_the_user_mid_turn() {
+        let w = world();
+        let bot = w.session("bot", "Home", "ask");
+        let id = bot.session_id().expect("id").to_string();
+        let transcripts = w.turns.transcripts();
+        transcripts.append_user(&id, "cuenta los archivos", false, None, None);
+        transcripts.apply(&id, crew_protocol::HarnessEvent::MessageDelta { text: "Voy a contar".into() });
+        let sent = w
+            .call(&bot, "send_message", json!({ "to": "user", "text": "Contando los archivos.\n---\nTe aviso." }))
+            .expect("send");
+        assert_eq!(sent["delivery"], "sent", "{sent}");
+        assert!(sent.get("letter_id").is_none(), "a message, not a letter: {sent}");
+        let said = transcripts.read(&id, |blocks| blocks.to_vec());
+        let last = said.last().expect("a block");
+        assert_eq!(last.role, crew_protocol::BlockRole::Assistant);
+        assert_eq!(last.sent, Some(true));
+        assert_eq!(last.text, "Contando los archivos.\n---\nTe aviso.");
+        assert_eq!(said[1].streaming, Some(false), "what it had half-said is whole");
+        assert!(crate::mailbox::waiting(w.turns.store(), &id).expect("box").is_empty(), "no letter");
+
+        transcripts.apply(&id, crew_protocol::HarnessEvent::MessageDelta { text: "NO_REPLY".into() });
+        transcripts.apply(&id, crew_protocol::HarnessEvent::TurnCompleted { usage: None });
+        transcripts.apply(&id, crew_protocol::HarnessEvent::ReplyQuiet {});
+        transcripts.flush(&id);
+        let blocks = transcripts.read(&id, |blocks| blocks.to_vec());
+        let sent_block = blocks.iter().find(|block| block.sent == Some(true)).expect("sent");
+        assert_ne!(sent_block.hidden, Some(true), "the message stays");
+        assert_eq!(blocks.last().unwrap().hidden, Some(true), "the marker goes");
+
+        let reader = w.session("bot", "Reader", "ask");
+        let read = w.call(&reader, "read_session", json!({ "session": id })).expect("read");
+        let text = read["text"].as_str().unwrap();
+        assert!(text.contains("[assistant] Contando los archivos.\n\nTe aviso."), "in its history: {text}");
+        assert!(!text.contains("NO_REPLY"), "{text}");
+    }
+
+    /// Only a bot writes to the user this way; and the marker is not a message.
+    #[test]
+    fn only_a_bot_may_send_to_the_user() {
+        let w = world();
+        let parent = w.session("bot", "Lead", "full");
+        let child = w.start(&parent, "do it");
+        let child = Caller::Child(w.row(&child));
+        let refused = w.call(&child, "send_message", json!({ "to": "user", "text": "hi" })).expect_err("a subagent");
+        assert!(refused.contains("Only a bot writes to the user"), "{refused}");
+        let terminal = w.session("terminal", "Shell", "full");
+        assert!(w.call(&terminal, "send_message", json!({ "to": "user", "text": "hi" })).is_err());
+        assert!(w.call(&w.user(), "send_message", json!({ "to": "user", "text": "hi" })).is_err());
+        let blocks = w.turns.transcripts().read(child.session_id().unwrap(), |blocks| blocks.to_vec());
+        assert!(blocks.iter().all(|block| block.sent.is_none()), "nothing was written");
+
+        let marker = w.call(&parent, "send_message", json!({ "to": "user", "text": "NO_REPLY" })).expect_err("the marker");
+        assert!(marker.contains("NO_REPLY"), "{marker}");
+        let empty = w.call(&parent, "send_message", json!({ "to": "user" })).expect_err("no text");
+        assert!(empty.contains("text is required"), "{empty}");
+        let deciding = w.call(&parent, "send_message", json!({ "to": "user", "text": "x", "decision": "allow" }));
+        assert!(deciding.is_err());
     }
 
     /// A `NO_REPLY` nobody marked hidden is skipped by its words, in a bot; and a search shows a

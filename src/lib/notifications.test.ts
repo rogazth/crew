@@ -200,6 +200,22 @@ describe("dispatchNotification", () => {
     expect(await dispatchNotification({ ...done, session: { ...session, id: "s2" } })).toEqual({ delivered: true });
   });
 
+  it("lets an answer take the place of the banner the same session gave moments ago, instead of dropping it", async () => {
+    await dispatchNotification({ ...done, body: "Counting the files." });
+    expect(await dispatchNotification({ ...done, body: "42 files." })).toEqual({ delivered: false, reason: "cooldown" });
+    expect(await dispatchNotification({ ...done, body: "42 files.", replaces: true })).toEqual({ delivered: true });
+    expect(dismissNotifications).toHaveBeenCalledWith("s1");
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify.mock.calls[1]?.[0]).toMatchObject({ body: "42 files." });
+    // It took the cooldown over: whatever follows it in the burst is still one banner.
+    expect(await dispatchNotification({ ...done, body: "again" })).toEqual({ delivered: false, reason: "cooldown" });
+    // Alone it takes nothing down.
+    resetNotifications();
+    dismissNotifications.mockReset();
+    await dispatchNotification({ ...done, replaces: true });
+    expect(dismissNotifications).not.toHaveBeenCalled();
+  });
+
   it("lets the test button through every time, switches and all", async () => {
     prefs({ enabled: false });
     focused = true;

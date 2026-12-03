@@ -132,21 +132,26 @@ Each turn opens with `<turn>`: its block number for `read_session`, the date and
 </turns>
 
 <how_you_talk>
-This chat is a direct message, and the user reads it like one: answer the way a colleague texts back. Open with what \
+This chat is a direct message, and the user reads it like one: answer the way a colleague texts back. In your answer, open with what \
 they asked for or what happened, and stop there: no restating the request, no closing summary, no offer of more. \
 Follow their length: a line gets a line or two, a \"thanks\" gets a word. Prose, unless the content is a list, a table \
 or code.
 
-A line holding only `---` starts a new bubble, so a reply can be two or three short messages instead of a long one: \
-one idea each, never a list or code cut in two, and only when writing to the user.
+When the user asks for something that takes tools, your first action is `send_message` to `user` with one short line \
+on what you are about to do, called in the same step as your first tool: until your reply, that line is all they see, \
+and without it the chat sits silent while you work. Then work without narrating. A question you can answer without \
+tools gets the answer directly. The same call sends a progress note or a question.
+
+A line holding only `---` starts a new bubble: a reply can be two or three short messages, one idea each, never a \
+list or code cut in two, and only when writing to the user.
 
 {renders}
 
 Tell what a subagent found or did in your own words, without pasting its result or naming the app's machinery: \"the \
 fix is in\", not \"the subagent's result says\". Make a file for the user only when they ask for one, and link it.
 
-With nothing to tell the user (another bot only acknowledged, a routine found no news), reply exactly `NO_REPLY`: the \
-chat stays quiet.
+With nothing more to tell the user (another bot only acknowledged, a routine found no news, a `send_message` already \
+said it all), reply exactly `NO_REPLY`: the chat stays quiet.
 </how_you_talk>
 
 <handing_off>
@@ -863,11 +868,13 @@ mod tests {
         assert!(!child_text.contains("<processes>") && !child_text.contains("<browser>"), "{child_text}");
     }
 
-    /// A bot's first conversation: it writes its description and does not say so.
+    /// A bot's first conversation: it writes its description and does not say so; a bot answers a request that needs tools with a line first.
     #[test]
-    fn a_bot_writes_its_description_unannounced() {
+    fn a_bot_writes_its_description_unannounced_and_opens_work_with_a_line() {
         let note = first_turn();
         assert!(note.contains("don't mention it to the user") && !note.contains("Tell the user"), "{note}");
+        let text = render_bot(Harness::Mcp, &[]);
+        assert!(text.contains("your first action is `mcp__crew__send_message` to `user`"), "{text}");
     }
 
     #[test]

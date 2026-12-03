@@ -23,6 +23,7 @@ pub fn new_block(role: BlockRole, text: impl Into<String>) -> Block {
         letter_kind: None,
         kind: None,
         confirm: None,
+        sent: None,
     }
 }
 
@@ -113,6 +114,14 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
         HarnessEvent::MessageDelta { text } => append_streaming(blocks, BlockRole::Assistant, text),
         HarnessEvent::ReasoningDelta { text } => append_streaming(blocks, BlockRole::Reasoning, text),
         HarnessEvent::MessageCompleted {} => settle_streaming(blocks),
+        HarnessEvent::MessageSent { text } => {
+            // Whole at once, after whatever the model had half-said before the call.
+            let mut next = settle_streaming(blocks);
+            let mut block = new_block(BlockRole::Assistant, text);
+            block.sent = Some(true);
+            next.push(block);
+            next
+        }
         HarnessEvent::TurnCompleted { usage } => {
             let mut settled = settle_turn(blocks, ToolStatus::Completed);
             let Some(usage) = usage else {
@@ -555,9 +564,9 @@ fn hide_duplicate_reply(blocks: &mut [Block], message: &str) -> Option<crew_prot
         return None;
     }
     let start = blocks.iter().rposition(|block| block.role == BlockRole::User).map_or(0, |index| index + 1);
-    let at = (start..blocks.len())
-        .rev()
-        .find(|index| blocks[*index].role == BlockRole::Assistant && blocks[*index].text.trim() == trimmed)?;
+    let at = (start..blocks.len()).rev().find(|index| {
+        blocks[*index].role == BlockRole::Assistant && blocks[*index].sent != Some(true) && blocks[*index].text.trim() == trimmed
+    })?;
     let usage = blocks[at].usage.take();
     blocks[at].hidden = Some(true);
     usage
@@ -589,7 +598,11 @@ pub fn is_no_reply(text: &str) -> bool {
 /// otherwise it stays on the hidden block, and the turn's cost is not lost.
 fn hide_quiet_reply(blocks: &mut [Block]) {
     let start = blocks.iter().rposition(|block| block.role == BlockRole::User).map_or(0, |index| index + 1);
-    let Some(at) = (start..blocks.len()).rev().find(|index| blocks[*index].role == BlockRole::Assistant) else {
+    // What the bot sent on the way is a message of its own: the turn's answer is the text after it.
+    let Some(at) = (start..blocks.len())
+        .rev()
+        .find(|index| blocks[*index].role == BlockRole::Assistant && blocks[*index].sent != Some(true))
+    else {
         return;
     };
     if !is_no_reply(&blocks[at].text) {
@@ -746,6 +759,39 @@ mod tests {
         // The earlier turn's reply is not the step before: it is not this turn's, and stays as it was.
         assert_eq!(blocks[0].usage, None);
         assert_eq!(blocks[0].hidden, None);
+    }
+
+    /// What a bot sends to the user on the way is a block of its own: whole at once, after what the model
+    /// had half said, and never the turn's reply, so the marker after it hides itself and not the message.
+    #[test]
+    fn a_message_sent_to_the_user_is_no_reply_and_the_marker_hides_alone() {
+        let blocks = run(
+            vec![
+                HarnessEvent::MessageDelta { text: "Let me".into() },
+                HarnessEvent::MessageSent { text: "Counting.\n---\nBack soon.".into() },
+                HarnessEvent::MessageDelta { text: "NO_REPLY".into() },
+                HarnessEvent::TurnCompleted { usage: None },
+                HarnessEvent::ReplyQuiet {},
+            ],
+            vec![new_block(BlockRole::User, "count")],
+        );
+        let roles: Vec<_> = blocks.iter().map(|block| (block.role.clone(), block.streaming, block.sent, block.hidden)).collect();
+        assert_eq!(
+            roles,
+            [
+                (BlockRole::User, None, None, None),
+                (BlockRole::Assistant, Some(false), None, None),
+                (BlockRole::Assistant, None, Some(true), None),
+                (BlockRole::Assistant, Some(false), None, Some(true)),
+            ]
+        );
+        assert_eq!(blocks[2].text, "Counting.\n---\nBack soon.");
+        // With nothing after it, even a message that reads as the marker is not hidden by a quiet turn.
+        let only = run(
+            vec![HarnessEvent::MessageSent { text: "NO_REPLY".into() }, HarnessEvent::ReplyQuiet {}],
+            vec![new_block(BlockRole::User, "go")],
+        );
+        assert_eq!(only.last().unwrap().hidden, None);
     }
 
     #[test]

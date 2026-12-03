@@ -22,6 +22,8 @@ type KnownSession = { name: string; workspaceId: string; notifications: boolean;
 const patchListeners = new Set<PatchListener>();
 const statuses = new Map<string, SessionStatus>();
 const seenDone = new Set<string>();
+/** Bots that told the user something mid-turn, and whose turn has not ended: their answer replaces that banner. */
+const sentOnTheWay = new Set<string>();
 const known = new Map<string, KnownSession>();
 /** Subagents the user wrote to in this window, until that turn ends. */
 const userTurns = new Set<string>();
@@ -288,6 +290,8 @@ function endedQuiet(id: string): boolean {
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     const block = blocks[i];
     if (block?.role === "user") return false;
+    // Nothing after what the bot sent on the way: that message was the news, and it was announced when it came.
+    if (block?.role === "assistant" && block.sent) return true;
     if (block?.role === "assistant") return block.hidden === true || isNoReply(block.text);
   }
   return false;
@@ -358,6 +362,11 @@ function announceVagueAsk(id: string) {
 }
 
 function onHarness(id: string, event: HarnessEvent) {
+  // A bot wrote to the user in the middle of its turn: it is news now, as its answer will be at the end.
+  if (event.type === "message.sent") {
+    sentOnTheWay.add(id);
+    announce(id, "done", joinBubbles(event.text).trim().split("\n")[0] ?? "Done");
+  }
   if (event.type === "approval.requested") {
     cancelVagueAsk(id);
     announce(id, "approval", `Wants to run: ${event.title}`);
@@ -392,7 +401,9 @@ function onStatus(event: SessionStatusEvent) {
     finishWaiters(id, status !== "error");
     if (status === "error") announce(id, "error", "Ran into an error");
     // A quiet turn (`NO_REPLY`) leaves a `done` of an earlier reply as it was, and says nothing of its own.
-    if (status === "done" && !(known.get(id)?.kind === "bot" && endedQuiet(id))) announce(id, "done", lastReply(id, known.get(id)?.kind === "bot"));
+    // An answer that follows the bot's opening line closely takes that banner's place instead of being dropped by the cooldown.
+    if (status === "done" && !(known.get(id)?.kind === "bot" && endedQuiet(id))) announce(id, "done", lastReply(id, known.get(id)?.kind === "bot"), sentOnTheWay.has(id));
+    sentOnTheWay.delete(id);
     userTurns.delete(id);
   }
 }
@@ -424,11 +435,11 @@ function remember(session: Session) {
 }
 
 /** News of a session this window knows; one it never listed has no name to put on it. */
-function announce(id: string, source: NotificationSource, body: string) {
+function announce(id: string, source: NotificationSource, body: string, replaces = false) {
   const row = known.get(id);
   // A subagent answers to the session that started it, which asks the user if
   // it has to. A turn the user started in its tab is theirs to hear of.
-  if (row && (row.kind !== "child" || userTurns.has(id))) announceSession({ id, ...row }, source, body);
+  if (row && (row.kind !== "child" || userTurns.has(id))) announceSession({ id, ...row }, source, body, undefined, replaces);
 }
 
 function whenSettled(id: string): Promise<boolean> {
