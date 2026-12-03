@@ -1,5 +1,6 @@
 import { useContext } from "react";
 import { splitAgentNote } from "../../lib/agentMentions";
+import { plainMentions } from "../../lib/crewRefs";
 import { Trash2Icon } from "lucide-react";
 import type { Block } from "../../lib/blocks";
 import { heldIdOf } from "../../hooks/useHeldSends";
@@ -24,8 +25,8 @@ export type QueueScope = {
  */
 export function QueuedBubble({ block }: { block: Block }) {
   const queue = useContext(QueueContext);
-  // The note naming the agents it mentions is for the agent; the bubble shows what you wrote.
-  const body = splitAgentNote(block.text ?? "").body;
+  // A note of ids from before the links is for the agent; the bubble shows what you wrote, a link as its `@Name`.
+  const body = plainMentions(splitAgentNote(block.text ?? "").body);
   const id = block.letterId;
   const heldId = heldIdOf(block);
   const waits = queue?.items.some((message) => message.id === id && !message.steering);

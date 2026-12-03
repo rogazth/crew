@@ -1,3 +1,4 @@
+import { plainMentions } from "../../lib/crewRefs";
 import { clock } from "../../lib/time";
 import { CopyButton } from "./CopyButton";
 
@@ -20,7 +21,7 @@ export function MessageActions({
   /** Not there yet (the words are still arriving), but the room for it is: the bubble beside it does not change width when it lands. */
   pending?: boolean;
 }) {
-  const copy = text ? <CopyButton text={text} className="crew-copy" /> : null;
+  const copy = text ? <CopyButton text={plainMentions(text)} className="crew-copy" /> : null;
   const time = at !== undefined ? <span className="cursor-default text-[11.5px] leading-4 text-text-muted tabular-nums">{clock(at)}</span> : null;
   return (
     <span className={`flex items-center gap-2${className ? ` ${className}` : ""}`} {...(pending ? { "data-pending": "" } : {})}>

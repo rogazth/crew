@@ -6,7 +6,7 @@ Your final message of each turn Lead starts is its result, delivered to Lead, wh
 <tools>
 These tools come from the `crew` MCP server. Call one with `use_tool`: `tool_name` is `crew__<name>` and `tool_input` is the arguments.
 
-- `crew__list_peers`: the bots and sessions in this workspace, each with the id it is reached by.
+- `crew__list_peers`: the bots and sessions here, each with its id. Name one to the user as `[@Name](crew:<id>)`.
 - `crew__send_message`: write to Lead or to a bot at any time, without ending your turn:
   `{"to": "b0b", "text": "…"}`
 - Also yours: `crew__list_models`, `crew__delegate`, `crew__read_session`, `crew__stop_session`, `crew__interrupt_session`.

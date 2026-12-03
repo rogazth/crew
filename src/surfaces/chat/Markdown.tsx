@@ -23,7 +23,9 @@ import { Lightbox } from "./Attachments";
 import { BROWSER_CLICK, openLink } from "../../lib/external";
 import { isPathLike, localPath, namedDirs } from "../../lib/localLink";
 import { fenceTitle, remarkAlerts, remarkTightLinks } from "../../lib/markdown/alerts";
+import { remarkCrewRefs } from "../../lib/markdown/crewRefs";
 import { groupRuns, isHeadingOnly } from "../../lib/markdownRuns";
+import { CrewRef } from "./AgentChip";
 import { Blockquote } from "./Alert";
 import { CodeBlock } from "./CodeBlock";
 import { useChatActions } from "./context";
@@ -92,10 +94,21 @@ function InlineFile({ path, children }: { path: string; children: ReactNode }) {
   );
 }
 
-type LinkProps = ComponentProps<"a"> & { node?: unknown };
+type LinkProps = ComponentProps<"a"> & { node?: unknown; "data-crew-ref"?: string };
+
+/** A link to a bot, a session or a worktree (`[@Name](crew:id)`): its chip, with the name it has now. */
+function CrewLink({ id, children }: { id: string; children: ReactNode }) {
+  return <CrewRef id={id} name={codeText(children).replace(/^@/, "")} />;
+}
 
 /** Links open per the browser setting; the URL shows on hover instead of in a dialog. */
 function Link({ href, children, node: _node, ...rest }: LinkProps) {
+  const crew = rest["data-crew-ref"];
+  if (crew) return <CrewLink id={crew}>{children}</CrewLink>;
+  return <WebLink href={href} {...rest}>{children}</WebLink>;
+}
+
+function WebLink({ href, children, ...rest }: Omit<LinkProps, "node">) {
   const { openPath } = useChatActions();
   // A footnote's ref and backref are `#ids` into this same message, not the web.
   const anchor = href?.startsWith("#") ? href.slice(1) : undefined;
@@ -207,7 +220,7 @@ const COMPONENTS: Components = {
 };
 
 /** Streamdown's own plugins, then callouts. Module-level: a new array would re-parse every run. */
-const REMARK = [...Object.values(defaultRemarkPlugins), remarkAlerts, remarkTightLinks];
+const REMARK = [...Object.values(defaultRemarkPlugins), remarkAlerts, remarkCrewRefs, remarkTightLinks];
 /**
  * Streamdown's sanitizer keeps a blockquote's `cite` and nothing else, which
  * would strip the kind `remarkAlerts` put on it. Its schema, plus those two.
@@ -224,7 +237,7 @@ const REHYPE = Object.entries(defaultRehypePlugins).map(([name, plugin]) => {
       attributes: {
         ...attributes,
         blockquote: [...(attributes.blockquote ?? []), "dataAlert", "dataAlertTitle"],
-        a: [...(attributes.a ?? []), "dataTight"],
+        a: [...(attributes.a ?? []), "dataTight", "dataCrewRef"],
       },
     },
   ] as Pluggable;

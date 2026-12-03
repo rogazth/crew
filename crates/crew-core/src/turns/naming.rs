@@ -192,15 +192,16 @@ impl TurnHost {
             blocks
                 .iter()
                 .filter(|block| block.role == BlockRole::User && block.hidden != Some(true) && block.from_bot.is_none())
-                .map(|block| block.text.trim().to_string())
+                .map(|block| titles::plain_mentions(block.text.trim()))
                 .filter(|text| !text.is_empty())
                 .collect()
         });
         // The notes of changed instructions that ride ahead of the message are not the user's words.
         let now = now.map(crate::prompts::without_notes);
         if let Some(now) = now.map(str::trim).filter(|text| !text.is_empty()) {
-            if texts.last().map(String::as_str) != Some(now) {
-                texts.push(now.to_string());
+            let now = titles::plain_mentions(now);
+            if texts.last() != Some(&now) {
+                texts.push(now);
             }
         }
         (texts.len(), texts.join("\n\n").chars().take(DESCRIPTION_CHARS).collect())

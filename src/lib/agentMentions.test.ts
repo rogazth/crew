@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  agentNote,
   agentRuns,
   completeAgentMention,
+  linkMentions,
   mentionedAgents,
   nameMentionAt,
-  mentionedTrees,
   searchAgents,
   searchTrees,
   splitAgentNote,
@@ -105,29 +104,40 @@ describe("mentionedAgents", () => {
   });
 });
 
-describe("agent notes", () => {
-  it("round-trips: the note goes under the text and comes off again", () => {
-    const text = `@Lead sigue con esto${agentNote([AGENTS[2]!, AGENTS[0]!])}`;
-    expect(text).toContain("- @Lead: bot b-1 (claude, idle)");
-    expect(text).toContain("- @Menciones de bots: session s-1 (claude, idle)");
-    expect(splitAgentNote(text)).toEqual({
-      body: "@Lead sigue con esto",
-      agents: [
-        { name: "Lead", kind: "bot", id: "b-1", provider: "claude" },
-        { name: "Menciones de bots", kind: "session", id: "s-1", provider: "claude" },
-      ],
-    });
+describe("linkMentions", () => {
+  it("writes each named agent as a link to its id, and leaves the rest as typed", () => {
+    expect(linkMentions("@Lead sigue con @Menciones de bots, o @nadie", AGENTS)).toBe(
+      "[@Lead](crew:b-1) sigue con [@Menciones de bots](crew:s-1), o @nadie",
+    );
   });
 
-  it("names a worktree by its path, and brings it back as a ref", () => {
-    const trees = [{ name: "feat/x", path: "/repo/.worktrees/x" }];
-    const named = mentionedTrees("mira @feat/x y @Lead", trees, AGENTS);
-    expect(named).toEqual(trees);
-    const text = `mira @feat/x${agentNote([], named)}`;
-    expect(text).toContain("- @feat/x: worktree /repo/.worktrees/x");
+  it("names a worktree by its path, in angle brackets when the path needs them", () => {
+    const trees = [{ name: "feat/x", path: "/repo/.worktrees/x" }, { name: "my tree", path: "/my repo/t" }];
+    expect(linkMentions("mira @feat/x y @my tree y @Lead", AGENTS.slice(2), trees)).toBe(
+      "mira [@feat/x](crew:/repo/.worktrees/x) y [@my tree](<crew:/my repo/t>) y [@Lead](crew:b-1)",
+    );
+  });
+
+  it("escapes the brackets of a name", () => {
+    expect(linkMentions("@a [b]", [session("s-9", "a [b]", "terminal", 1)])).toBe("[@a \\[b\\]](crew:s-9)");
+  });
+
+  it("leaves a message that names nobody as it is", () => {
+    expect(linkMentions("hola @", AGENTS)).toBe("hola @");
+  });
+});
+
+describe("a note from before the links", () => {
+  const head = "[Crew mentions: what the names above stand for: a bot's or session's id, for read_session, send_message and delegate; a worktree's path, for delegate's or start_session's worktree]";
+
+  it("still comes off the text and brings its agents and worktrees back as refs", () => {
+    const text = `@Lead mira @feat/x\n\n${head}\n- @Lead: bot b-1 (claude, idle)\n- @feat/x: worktree /repo/.worktrees/x`;
     expect(splitAgentNote(text)).toEqual({
-      body: "mira @feat/x",
-      agents: [{ name: "feat/x", kind: "worktree", id: "/repo/.worktrees/x", provider: "" }],
+      body: "@Lead mira @feat/x",
+      agents: [
+        { name: "Lead", kind: "bot", id: "b-1", provider: "claude" },
+        { name: "feat/x", kind: "worktree", id: "/repo/.worktrees/x", provider: "" },
+      ],
     });
   });
 
@@ -137,7 +147,6 @@ describe("agent notes", () => {
   });
 
   it("leaves a message with no note as it is", () => {
-    expect(agentNote([])).toBe("");
     expect(splitAgentNote("hola")).toEqual({ body: "hola", agents: [] });
   });
 });

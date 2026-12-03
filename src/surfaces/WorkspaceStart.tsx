@@ -8,7 +8,7 @@ import { useUploads } from "../hooks/useUploads";
 import { useWorkspaceLink } from "../hooks/useEnvLinks";
 import { useDefaultAgent } from "../hooks/useDefaultAgent";
 import { useProjectFiles } from "../hooks/useProjectFiles";
-import { agentNote, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
+import { linkMentions, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
 import { effortsOf, fastChoice, fitChoice, type AgentChoice } from "../lib/providers";
 import type { CommandEntry } from "../lib/protocol";
 import type { Session } from "../lib/types";
@@ -151,8 +151,8 @@ export function StartScreen({
     setFiles([]);
     // A pick made here was for this session: the next first screen opens on the preferred agent again.
     if (!rememberPick) setPickedDraft(null);
-    // The agents and worktrees it names go under it with their ids and paths, as a session's composer sends them.
-    onAsk(text + agentNote(mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents)), choice, files);
+    // The agents and worktrees it names go as links to their ids and paths, as a session's composer sends them.
+    onAsk(linkMentions(text, mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents)), choice, files);
   };
   const send = () => {
     // Enter again changes nothing: only the button cancels.

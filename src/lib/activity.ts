@@ -1,3 +1,4 @@
+import { plainMentions } from "./crewRefs";
 import { isOpen, type Block } from "./blocks";
 import { detailOf, prettyTitle, toolLine } from "./toolDetail";
 
@@ -253,7 +254,7 @@ function decap(label: string): string {
 /** The first line of a thought, markdown noise stripped, for the folded row. */
 export function summarize(text: string, max = 96): string {
   const line =
-    text
+    plainMentions(text)
       .split("\n")
       .map((row) => row.replace(/^[#>\-*\s]+/, "").replace(/[*_`]/g, "").trim())
       .find((row) => row.length > 0) ?? "";
