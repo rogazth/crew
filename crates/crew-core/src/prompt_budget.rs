@@ -165,6 +165,17 @@ fn texts() -> BTreeMap<String, String> {
         let list = tools::handle(&host, &who, "tools/list", json!({})).expect("tools/list");
         out.insert(format!("tools_list_{label}"), list["tools"].to_string());
     }
+    // opencode's server lists one core to every session of a folder: its first request.
+    let host = Host {
+        store: &store,
+        transcripts: &transcripts,
+        on_created: &|_| {},
+        on_routines: &|| {},
+        toolbox: &toolbox,
+        user_turn: &|_| false,
+    };
+    let list = tools::handle_opencode(&host, None, "tools/list", json!({})).expect("tools/list");
+    out.insert("tools_list_opencode".into(), list["tools"].to_string());
     out
 }
 

@@ -268,6 +268,18 @@ This is policy, not isolation. Everything Crew starts runs under the user's UID 
 
 Tools reach models through an MCP server (`crew mcp`), and each answers according to the caller. The `crew` command is a client of the same bridge: each tool declares its command in `Tool.cli`, and `crates/crew-cli/src/commands.rs` builds the tree from those, so the CLI and MCP cannot drift apart.
 
+### What a turn is shown of the tools
+
+The tool list is paid for in every request of every session, so what it holds is kept short and fixed:
+
+- **Claude** keeps the tools `tools::on_demand` names behind its own tool search: each is listed by name and marked `anthropic/alwaysLoad: false`, and the schema arrives with the first search.
+- **opencode** puts every tool of a server in every request, so its server (`crewd --mcp --defer-tools`, set in `providers/opencode.rs`) lists a core (`tools::opencode_core`: `list_peers`, `send_message`, `read_session`, `delegate`, `memory`) and `tool_search`. A search (`tools::search_tools`) ranks the tools the caller may call by name and description and answers their names; the server keeps them, lists them from then on and sends `notifications/tools/list_changed`, which opencode answers with a new `tools/list` in the same turn (measured on 2.4.3). One server serves a folder, so what one session loads is listed to all of them there.
+- **Grok** defers the tools of every MCP server by itself (its own `search_tool` and `use_tool`; measured on 1.0.97: sixty more tools did not change a request's size). It does not re-list after `list_changed`, so Crew sends it the whole list. **Codex** has a tool search of its own.
+- **The models** are not in any schema: a list that changes when a model ships would change every tool listing and cost each open session its prompt cache. `list_models` (deferred) answers them, with the efforts each provider takes, and the `model` and `effort` parameters point to it.
+- **`list_peers`** answers one JSON row per line: the bots, the caller's own subagents that have not exited and the busy sessions, with `hidden` counting the rest. `filter` (`bots`, `subagents`, `sessions`, `all`) and `q` reach them, `limit` and `cursor` page. A row leaves out `worktree` for the main checkout and `write` when true. For the caller's own subagents it adds `context_used`.
+
+`crates/crew-core/tests/prompt_snapshots/tools_list_*.txt` and `prompt_budget.json` fix the sizes; `tools_list_opencode` is opencode's first request.
+
 ## Tracing
 
 A bug seen yesterday is diagnosed from files. `<data>/trace/` holds JSON lines from the daemon and the window: `crewd.ndjson`, `errors.ndjson` (WARN and up, which outlive the main file's rotation) and `app.ndjson`. `crew trace` merges and filters them without the daemon, so it works while `crewd` is stalled or stopped.

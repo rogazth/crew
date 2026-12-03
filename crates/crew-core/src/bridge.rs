@@ -850,9 +850,18 @@ mod tests {
         let reply = rig.ask(&run.host_token, "tools/list", json!({}), None);
         let listed: Vec<&str> =
             reply["result"]["tools"].as_array().expect("tools").iter().filter_map(|tool| tool["name"].as_str()).collect();
-        // A parent's tool and a bot's own are both in it.
-        for name in ["start_session", "update_description", "who_am_i", "send_message"] {
+        // The core, whoever it is for (a bot's own among a parent's), and the search for the rest.
+        for name in ["memory", "send_message", "tool_search"] {
             assert!(listed.contains(&name), "{name} missing from {listed:?}");
+        }
+        assert!(!listed.contains(&"start_session"), "not until a search loads it: {listed:?}");
+        // What this server has loaded is asked for in the list, and then it is there.
+        let more =
+            rig.ask(&run.host_token, "tools/list", json!({ "_crewLoaded": ["start_session", "update_description"] }), None);
+        let loaded: Vec<&str> =
+            more["result"]["tools"].as_array().expect("tools").iter().filter_map(|tool| tool["name"].as_str()).collect();
+        for name in ["start_session", "update_description"] {
+            assert!(loaded.contains(&name), "{name} missing from {loaded:?}");
         }
         let told = rig.ask(&run.host_token, "instructions", Value::Null, None);
         assert!(told["result"]["instructions"].as_str().is_some_and(|text| text.contains("refused saying so")), "{told}");

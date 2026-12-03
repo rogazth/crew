@@ -67,14 +67,16 @@ impl Harness {
     /// What a reader is told of tools listed by name only. Claude Code keeps
     /// the tools Crew marks on demand behind its tool search (`tools::on_demand`),
     /// and calling one before it is loaded fails; Codex has a tool search of
-    /// its own. opencode and Grok list every tool whole.
+    /// its own. opencode lists a core and `tool_search` loads the rest
+    /// (`tools::opencode_core`). Grok defers the tools of every MCP server by itself.
     fn deferred(self) -> &'static str {
         match self {
             Harness::Mcp => {
                 "Some of them, such as the process, browser and routine tools, are listed by name only until you load \
                  them with your tool search: search for one before calling it, and before deciding it is unavailable."
             }
-            Harness::Opencode | Harness::Grok => "",
+            Harness::Opencode => "Some are listed by name only: load one with `crew_tool_search` before calling it.",
+            Harness::Grok => "",
         }
     }
 }

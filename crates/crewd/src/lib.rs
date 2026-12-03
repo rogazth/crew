@@ -3749,6 +3749,86 @@ mod tests {
         drop(producer_ack);
     }
 
+    /// opencode's server, as the real `crewd --mcp --defer-tools` process speaks it over a real
+    /// bridge: the first list is a core and the search, a search from a bound session answers
+    /// what it loaded and owes the client a `list_changed`, and the next list has those tools.
+    #[tokio::test]
+    async fn opencodes_server_lists_a_core_and_loads_the_rest_on_a_search() {
+        use std::io::{BufRead, BufReader, Write};
+        let dir = test_dir("opencode-defer");
+        let (handle, bridge) = test_serve_bridged(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let (_workspace, bot, _terminal) = seed_terminal(&mut ws, dir.to_str().unwrap()).await;
+        let run = bridge.opencode().start_run();
+        bridge.opencode().bind(&run.run_id, "ses_1", &bot).expect("bind");
+        let info = bridge.info().expect("info");
+        // The binary this package builds, beside the test's own.
+        let exe =
+            std::env::current_exe().expect("exe").parent().and_then(|deps| deps.parent()).expect("target dir").join("crewd");
+        let (socket, token) = (info.socket_path.clone(), run.host_token.clone());
+        let lines = tokio::task::spawn_blocking(move || {
+            let mut shim = std::process::Command::new(exe)
+                .args(["--mcp", "--defer-tools"])
+                .env("CREW_SOCKET", socket)
+                .env("CREW_TOKEN", token)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("spawn crewd --mcp");
+            let mut stdin = shim.stdin.take().expect("stdin");
+            let mut out = BufReader::new(shim.stdout.take().expect("stdout"));
+            let mut ask = |request: serde_json::Value, replies: usize| -> Vec<serde_json::Value> {
+                writeln!(stdin, "{request}").expect("write");
+                (0..replies)
+                    .map(|_| {
+                        let mut line = String::new();
+                        out.read_line(&mut line).expect("read");
+                        serde_json::from_str(line.trim()).unwrap_or_else(|_| panic!("not JSON: {line:?}"))
+                    })
+                    .collect()
+            };
+            let mut all = Vec::new();
+            all.extend(ask(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }), 1));
+            all.extend(ask(serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), 1));
+            // The answer, then the notice behind it.
+            all.extend(ask(
+                serde_json::json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                    "params": { "name": "tool_search", "arguments": { "query": "open a browser tab" }, "_meta": { "ai.opencode/sessionID": "ses_1" } } }),
+                2,
+            ));
+            all.extend(ask(serde_json::json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" }), 1));
+            drop(stdin);
+            let _ = shim.wait();
+            all
+        })
+        .await
+        .expect("shim");
+        let names = |reply: &serde_json::Value| -> Vec<String> {
+            reply["result"]["tools"]
+                .as_array()
+                .expect("tools")
+                .iter()
+                .filter_map(|tool| tool["name"].as_str())
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(lines[0]["result"]["capabilities"]["tools"]["listChanged"], true, "{}", lines[0]);
+        let first = names(&lines[1]);
+        assert!(
+            first.contains(&"tool_search".to_string())
+                && first.contains(&"send_message".to_string())
+                && !first.contains(&"open_tab".to_string()),
+            "{first:?}"
+        );
+        let said = lines[2]["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert!(said.contains("open_tab: "), "{}", lines[2]);
+        assert!(lines[2]["result"].get("_meta").is_none(), "the model reads the text only: {}", lines[2]);
+        assert_eq!(lines[3], serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }));
+        let later = names(&lines[4]);
+        assert!(later.contains(&"open_tab".to_string()) && later.len() > first.len(), "{later:?}");
+        handle.shutdown();
+    }
+
     #[tokio::test]
     async fn list_peers_runs_without_a_window() {
         let dir = test_dir("tool-headless");
@@ -3765,7 +3845,7 @@ mod tests {
         let reply = unix_call(&info.socket_path, &payload);
         let text = reply["result"]["content"][0]["text"].as_str().unwrap_or("");
         // Nobody else is here: the bot is not its own peer.
-        assert!(reply["result"]["isError"].is_null() && text == "[]", "reply: {reply}");
+        assert!(reply["result"]["isError"].is_null() && text == "{\"peers\":[]}", "reply: {reply}");
         handle.shutdown();
     }
 
