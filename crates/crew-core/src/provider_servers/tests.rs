@@ -281,6 +281,7 @@ fn a_server_off_in_crew_is_denied_in_claudes_settings() {
         fast: false,
         add_dirs: Vec::new(),
         denied_mcp: vec!["context7".into(), "claude.ai Notion".into()],
+        compact_hook: None,
     };
     let args = build_claude_spawn_args(&spawn);
     let settings: Value = serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1]).unwrap();

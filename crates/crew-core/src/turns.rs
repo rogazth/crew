@@ -21,13 +21,13 @@ pub(crate) use crate::prompts::Harness;
 use crate::providers::claude::{
     assistant_context, assistant_text_blocks, assistant_tool_uses, build_claude_dispatch_message, build_claude_spawn_args,
     build_claude_user_message, build_control_request, build_control_response, get_context_usage_request, get_task_output_request,
-    input_json_delta_from_event, is_compact_boundary, is_message_start, is_subagent_message, parse_context_usage,
-    parse_control_cancel_id, parse_control_request, parse_control_response, parse_questions, reload_plugins_request,
-    reload_skills_request, result_context_window, session_id_from_message, stop_task_request, stream_text_delta,
-    to_permission_result, to_question_result, tool_detail as claude_tool_detail, tool_label as claude_tool_label,
-    tool_result_detail as claude_tool_result_detail, tool_result_files as claude_tool_result_files,
-    tool_results_from_user_message, tool_start_from_event, try_parse_json_record, turn_failed as claude_turn_failed,
-    turn_usage as claude_turn_usage, ClaudeControlRequest, ClaudeSpawn, Subagents,
+    input_json_delta_from_event, is_compact_boundary, is_compact_hook_done, is_message_start, is_subagent_message,
+    parse_context_usage, parse_control_cancel_id, parse_control_request, parse_control_response, parse_questions,
+    reload_plugins_request, reload_skills_request, result_context_window, session_id_from_message, stop_task_request,
+    stream_text_delta, to_permission_result, to_question_result, tool_detail as claude_tool_detail,
+    tool_label as claude_tool_label, tool_result_detail as claude_tool_result_detail,
+    tool_result_files as claude_tool_result_files, tool_results_from_user_message, tool_start_from_event, try_parse_json_record,
+    turn_failed as claude_turn_failed, turn_usage as claude_turn_usage, ClaudeControlRequest, ClaudeSpawn, Subagents,
 };
 use crate::providers::parse_json_line;
 use crate::providers::{string_field, Autonomy};
@@ -1300,6 +1300,31 @@ impl TurnHost {
         notes.join("\n\n")
     }
 
+    /// The bridge's call from a conversation's `SessionStart` hook (`crewd --hook`), answered for
+    /// the methods that are the hook's and `None` for any other. After a compaction it hands
+    /// back, as the context the model reads next, what the compaction took: the notes of what
+    /// changed since the text it was written with (`<memory_update>`, `<workspace_update>`). They
+    /// are told here, so the next turn does not say them again.
+    pub fn compact_hook(&self, caller: &crate::caller::Caller, method: &str, params: &Value) -> Option<Result<Value, String>> {
+        if method != crate::mcp::HOOK_METHOD {
+            return None;
+        }
+        let told = |notes: String| Ok(if notes.is_empty() { json!({}) } else { json!({ "additionalContext": notes }) });
+        let Some(session) = caller.session().filter(|session| session.provider == "claude") else {
+            return Some(told(String::new()));
+        };
+        if params.get("source").and_then(Value::as_str) != Some("compact") {
+            return Some(told(String::new()));
+        }
+        let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or_default();
+        // What the conversation was told after the text is gone with the compaction: from the text on.
+        crate::prompt_state::resend(&self.store, &session.id);
+        let notes = self.instruction_notes(session, cwd, carries_conversation(session), None);
+        // The hook hands them over in the same breath: the model reads them as it goes on.
+        self.seal_notes(&session.id);
+        Some(told(notes))
+    }
+
     pub fn set_runtime(&self, handle: tokio::runtime::Handle) {
         *self.runtime.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
     }
@@ -1766,7 +1791,7 @@ impl TurnHost {
                     if as_typed(letter) {
                         letter.text.clone()
                     } else {
-                        mailbox::render(letter, session.parent_id.as_deref(), self.context_used_by(&letter.from))
+                        mailbox::render(letter, session.parent_id.as_deref(), self.spend_by(&letter.from))
                     }
                 })
                 .collect::<Vec<_>>()
@@ -2183,6 +2208,29 @@ impl TurnHost {
             return None;
         }
         self.context_used(&from.id)
+    }
+
+    /// What a subagent's result says of its work (see [`mailbox::Spend`]): its context, and what
+    /// the turns behind this result read and wrote, and how often they compacted. A sender that
+    /// is not a session has none.
+    pub fn spend_by(&self, from: &crew_protocol::BotRef) -> mailbox::Spend {
+        if from.id.is_empty() {
+            return mailbox::Spend::default();
+        }
+        self.spend(&from.id)
+    }
+
+    /// [`Self::spend_by`] for a session's id.
+    pub fn spend(&self, session_id: &str) -> mailbox::Spend {
+        let (tokens, compactions) = self.transcripts.read(session_id, crate::blocks::spend_of_latest_work);
+        mailbox::Spend { context: self.context_used(session_id), tokens, compactions }
+    }
+
+    /// [`Self::spend`] over everything the session has done, not only the work behind its
+    /// newest result: what `list_peers` says of a subagent.
+    pub fn spend_total(&self, session_id: &str) -> mailbox::Spend {
+        let (tokens, compactions) = self.transcripts.read(session_id, crate::blocks::spend_of_all_work);
+        mailbox::Spend { context: self.context_used(session_id), tokens, compactions }
     }
 
     /// [`Self::context_used_by`] for a session's id.
@@ -4204,7 +4252,7 @@ impl TurnHost {
     ) -> String {
         use crew_protocol::LetterKind;
         match kind {
-            Some(LetterKind::Report) => mailbox::report_envelope(from, text, self.context_used_by(from)),
+            Some(LetterKind::Report) => mailbox::report_envelope(from, text, self.spend_by(from)),
             Some(LetterKind::Question) => mailbox::question_envelope(from, text),
             Some(LetterKind::Approval) => mailbox::approval_envelope(from, text),
             _ => self.steer_text(session_id, from, text),
@@ -4419,6 +4467,8 @@ impl TurnHost {
         let mcp = self.mcp();
         let connectors = self.connector_servers(session, mcp.as_ref());
         let persona = self.system_prompt(session, Harness::Mcp, mcp.is_some(), &params.cwd);
+        // What gives a conversation back its notes the moment a compaction takes them.
+        let compact_hook = mcp.as_ref().map(|(exe, _)| crate::providers::claude::compact_hook_command(exe));
         let spawn = ClaudeSpawn {
             model: Some(session.model.clone()).filter(|m| !m.is_empty()),
             effort: Some(session.effort.clone()).filter(|e| !e.is_empty()),
@@ -4438,6 +4488,7 @@ impl TurnHost {
                 && crate::provider_session::claude_fast_mode().availability != crew_protocol::FastModeAvailability::Hidden,
             add_dirs: self.bot_folder(session).into_iter().collect(),
             denied_mcp: crate::provider_servers::spawn_off(&self.store, "claude", &kept_servers(&connectors)),
+            compact_hook,
         };
         if self.stop_requested(&session_id) {
             self.agents.kill(&session_id);
@@ -4923,6 +4974,11 @@ impl TurnHost {
                     }
                     _ => {}
                 }
+            }
+            // The hook of a compaction ran and Claude took what it printed: the notes are in the
+            // conversation. It says so before the boundary of the same compaction.
+            if is_compact_hook_done(&rec) {
+                crate::prompt_state::handed_back(session_id);
             }
             if is_compact_boundary(&rec) {
                 events.push(HarnessEvent::SessionNote {

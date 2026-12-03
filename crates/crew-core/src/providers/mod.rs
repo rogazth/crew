@@ -955,6 +955,7 @@ mod tests {
             fast: false,
             add_dirs: Vec::new(),
             denied_mcp: Vec::new(),
+            compact_hook: None,
         });
         assert!(args.windows(2).any(|pair| pair[0] == "--append-system-prompt" && pair[1] == persona), "{args:?}");
         let message = claude::build_claude_user_message("sid", Some(TAIL), "y ahora?", &[], &[]);
@@ -982,6 +983,7 @@ mod tests {
                 fast: false,
                 add_dirs: Vec::new(),
                 denied_mcp: Vec::new(),
+                compact_hook: None,
             })
         };
         let pair = |args: &[String], flag: &str, value: &str| args.windows(2).any(|w| w[0] == flag && w[1] == value);
@@ -1027,6 +1029,7 @@ mod tests {
                 fast: false,
                 add_dirs: Vec::new(),
                 denied_mcp: Vec::new(),
+                compact_hook: None,
             }),
             grok::build_grok_spawn_args(&Autonomy::Auto),
         ];
@@ -1061,6 +1064,7 @@ mod tests {
             fast: false,
             add_dirs: Vec::new(),
             denied_mcp: Vec::new(),
+            compact_hook: None,
         });
         assert!(claude.windows(2).any(|pair| pair == ["--resume", "conv-1"]), "{claude:?}");
         assert!(!claude.contains(&"--session-id".to_string()), "a resume that also names a new session: {claude:?}");

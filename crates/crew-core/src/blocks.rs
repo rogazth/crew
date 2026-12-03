@@ -513,6 +513,42 @@ pub fn step_event(event: HarnessEvent) -> Option<HarnessEvent> {
 
 /// The reply of the turn now ending, when it says exactly what the error says.
 /// Its cost moves onto the note, so "Worked" stays under the one line left.
+/// What the turns behind a session's newest result cost, from its blocks: the tokens
+/// they read and wrote (cache included) and how many times they compacted. The turns are the
+/// ones since the last message that began a turn: a message written while a turn ran belongs
+/// to it, since the turn before it ended with its usage. `tokens` is `None` when no turn of
+/// them carries a usage, as with a provider that does not report one.
+pub fn spend_of_latest_work(blocks: &[Block]) -> (Option<u64>, u64) {
+    let Some(last_user) = blocks.iter().rposition(|block| block.role == BlockRole::User) else {
+        return (None, 0);
+    };
+    let previous_end = blocks[..last_user].iter().rposition(|block| block.usage.is_some());
+    let from = previous_end.map_or(0, |end| end + 1);
+    let start = blocks[from..=last_user].iter().position(|block| block.role == BlockRole::User).map_or(last_user, |at| from + at);
+    spend_of(&blocks[start..])
+}
+
+/// What all of a session's turns cost: the same count over its whole conversation.
+pub fn spend_of_all_work(blocks: &[Block]) -> (Option<u64>, u64) {
+    spend_of(blocks)
+}
+
+fn spend_of(blocks: &[Block]) -> (Option<u64>, u64) {
+    let mut tokens: Option<u64> = None;
+    let mut compactions = 0;
+    for block in blocks {
+        if let Some(usage) = &block.usage {
+            if usage.input_tokens.is_some() || usage.output_tokens.is_some() {
+                tokens = Some(tokens.unwrap_or(0) + usage.input_tokens.unwrap_or(0) + usage.output_tokens.unwrap_or(0));
+            }
+        }
+        if block.role == BlockRole::System && block.text == crate::prompt_state::COMPACTED {
+            compactions += 1;
+        }
+    }
+    (tokens, compactions)
+}
+
 fn hide_duplicate_reply(blocks: &mut [Block], message: &str) -> Option<crew_protocol::TurnUsage> {
     let trimmed = message.trim();
     if trimmed.is_empty() {
@@ -743,6 +779,45 @@ mod tests {
             blocks.iter().map(|block| block.kind).collect::<Vec<_>>(),
             [Some(NoteKind::Error), Some(NoteKind::Quiet), Some(NoteKind::Note), None, Some(NoteKind::Quiet)]
         );
+    }
+
+    /// The spend behind a result is that of the turns since the message that began them, a
+    /// message steered into a turn included, and counts what the turn's usage read and wrote.
+    #[test]
+    fn the_spend_of_the_latest_work_is_what_its_turns_read_wrote_and_compacted() {
+        let ended = |text: &str, input: u64, output: u64| {
+            let mut block = new_block(BlockRole::Assistant, text);
+            block.usage = Some(TurnUsage { input_tokens: Some(input), output_tokens: Some(output), ..TurnUsage::default() });
+            block
+        };
+        let compacted = || new_block(BlockRole::System, "Context compacted");
+        let blocks = vec![
+            new_block(BlockRole::User, "first job"),
+            ended("done", 1000, 100),
+            new_block(BlockRole::System, "Stopped"),
+            new_block(BlockRole::User, "second job"),
+            new_block(BlockRole::Assistant, "working"),
+            compacted(),
+            new_block(BlockRole::User, "also this (steered)"),
+            compacted(),
+            ended("done", 5000, 500),
+        ];
+        assert_eq!(spend_of_latest_work(&blocks), (Some(5500), 2));
+        // A provider that reports no usage has no tokens to say, and still compacts.
+        let silent = vec![new_block(BlockRole::User, "job"), compacted(), new_block(BlockRole::Assistant, "done")];
+        assert_eq!(spend_of_latest_work(&silent), (None, 1));
+        assert_eq!(spend_of_latest_work(&[]), (None, 0));
+        // All of it: the turns before the newest result count too.
+        let twice = vec![
+            new_block(BlockRole::User, "first"),
+            ended("done", 1000, 100),
+            new_block(BlockRole::User, "second"),
+            compacted(),
+            ended("again", 4000, 500),
+        ];
+        assert_eq!(spend_of_all_work(&twice), (Some(5600), 1));
+        assert_eq!(spend_of_latest_work(&twice), (Some(4500), 1));
+        assert_eq!(spend_of_all_work(&[]), (None, 0));
     }
 
     #[test]

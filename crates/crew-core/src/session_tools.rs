@@ -494,8 +494,16 @@ impl SessionTools {
                     out["about"] = json!(if about.len() < line.len() { format!("{about}…") } else { about });
                 }
                 if row.kind == "child" && row.parent_id.as_deref() == me {
-                    if let Some(used) = self.turns.context_used(&row.id) {
+                    // What the subagent holds now and all it has spent, as the result says of its last work.
+                    let spend = self.turns.spend_total(&row.id);
+                    if let Some(used) = spend.context {
                         out["context_used"] = json!(used);
+                    }
+                    if let Some(tokens) = spend.tokens {
+                        out["tokens"] = json!(tokens);
+                    }
+                    if spend.compactions > 0 {
+                        out["compactions"] = json!(spend.compactions);
                     }
                 }
                 // A retired provider's session is read only: nobody writes to it.
@@ -1337,8 +1345,15 @@ impl SessionTools {
                         "cursor": event["cursor"],
                         "note": format!("send_message to {} continues the same job; read_session shows what it did.", row.id),
                     });
-                    if let Some(used) = self.turns.context_used(&row.id) {
+                    let spend = self.turns.spend(&row.id);
+                    if let Some(used) = spend.context {
                         result["context_used"] = json!(used);
+                    }
+                    if let Some(tokens) = spend.tokens {
+                        result["tokens"] = json!(tokens);
+                    }
+                    if spend.compactions > 0 {
+                        result["compactions"] = json!(spend.compactions);
                     }
                     for key in ["outcome"] {
                         if !event[key].is_null() && !(key == "outcome" && status == "returned") {
@@ -2289,7 +2304,7 @@ pub fn catalog() -> Vec<Tool> {
     vec![
         Tool {
             name: "list_peers",
-            description: "Who here you may need to write to, one row per line: id, name, type (bot; subagent, started with delegate, with its parent; session, one of the user's, with launched_by if another session started it) and status (idle, working, question: waiting on a question you can answer, approval: waiting on one you can decide, waiting_for_user, error, exited). worktree appears when it is not the main checkout; write: false when send_message would not reach it. For your own subagents it also says context_used, what each holds now. By default: the bots, your subagents that have not exited and the sessions that are busy; hidden counts the rest.",
+            description: "Who here you may need to write to, one row per line: id, name, type (bot; subagent, started with delegate, with its parent; session, one of the user's, with launched_by if another session started it) and status (idle, working, question: waiting on a question you can answer, approval: waiting on one you can decide, waiting_for_user, error, exited). worktree appears when it is not the main checkout; write: false when send_message would not reach it. For your own subagents it also says context_used, what each holds now, and tokens and compactions, all it has spent. By default: the bots, your subagents that have not exited and the sessions that are busy; hidden counts the rest.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -2577,7 +2592,7 @@ mod tests {
             dir,
             "fake-claude",
             r#"#!/usr/bin/env python3
-import collections, json, os, signal, sys, threading, time, re, uuid
+import collections, json, os, signal, subprocess, sys, threading, time, re, uuid
 # A moment to read what was written just before the end, as a CLI would.
 signal.signal(signal.SIGTERM, lambda *_: (time.sleep(0.2), os._exit(0)))
 args = sys.argv[1:]
@@ -2864,7 +2879,32 @@ while True:
         if replay:
             out({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": more}]}, "session_id": sid})
         heard.append(more)
+    # COMPACT makes the CLI compact in the middle of the turn, as 2.1.332 does
+    # past its window: a tool call, the `compacting` status, the `SessionStart`
+    # hooks the settings name (run for `compact` as the CLI runs them, their
+    # stdout the context the model reads next), the status that closes it and
+    # the boundary; the turn goes on, and the reply says what the hooks gave.
+    context = ""
+    if "COMPACT" in heard[0]:
+        out({"type": "assistant", "message": {"id": "mc0", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_c0", "name": "Read", "input": {"file_path": "a.rs"}}]}, "session_id": sid})
+        out({"type": "system", "subtype": "status", "status": "compacting", "compact_output_chars": 0, "session_id": sid})
+        settings = json.loads(args[args.index("--settings") + 1]) if "--settings" in args else {}
+        for entry in settings.get("hooks", {}).get("SessionStart", []):
+            if entry.get("matcher") not in (None, "", "compact"):
+                continue
+            for hook in entry.get("hooks", []):
+                hid = "h" + uuid.uuid4().hex[:6]
+                out({"type": "system", "subtype": "hook_started", "hook_id": hid, "hook_name": "SessionStart:compact", "hook_event": "SessionStart", "session_id": sid})
+                ran = subprocess.run(hook["command"], shell=True, input=json.dumps({"session_id": sid, "cwd": os.getcwd(), "hook_event_name": "SessionStart", "source": "compact", "model": "fake"}), capture_output=True, text=True, timeout=15)
+                ok = ran.returncode == 0
+                out({"type": "system", "subtype": "hook_response", "hook_id": hid, "hook_name": "SessionStart:compact", "hook_event": "SessionStart", "output": ran.stdout + ran.stderr, "stdout": ran.stdout, "stderr": ran.stderr, "exit_code": ran.returncode, "outcome": "success" if ok else "error", "session_id": sid})
+                if ok and ran.stdout.strip():
+                    context += json.loads(ran.stdout)["hookSpecificOutput"]["additionalContext"]
+        out({"type": "system", "subtype": "status", "status": None, "compact_result": "success", "session_id": sid})
+        out({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto", "pre_tokens": 67939, "post_tokens": 14184}, "session_id": sid})
     reply = "report: " + " + ".join(([l for l in h.strip().splitlines() if not l.startswith("</")] or [""])[-1] for h in heard)
+    if context:
+        reply += "\n" + context
     # The request's usage: 100 + 1000 + 10 + 5 tokens. A subagent's frame and a
     # message said twice carry usage too, which are not new readings.
     usage = {"input_tokens": 100, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 10, "output_tokens": 5}
@@ -2913,6 +2953,9 @@ while True:
         }
 
         fn handle(&self, caller: &Caller, method: &str, params: Value) -> Result<Value, String> {
+            if let Some(answer) = self.turns.compact_hook(caller, method, &params) {
+                return answer;
+            }
             let host = crate::tools::Host {
                 store: self.turns.store(),
                 transcripts: self.turns.transcripts(),
@@ -3769,6 +3812,96 @@ while True:
         assert!(said[1].starts_with("<workspace_update>\n") && said[1].contains("The client's shop."), "{said:?}");
         assert!(said[1].contains("again"), "{said:?}");
         assert_eq!(launched(&log).len(), 1, "the same process");
+    }
+
+    /// `crewd --hook` as a test has it: it asks the bridge for the notes the way the real one
+    /// does, from the environment the CLI was given. A file `hook-fail` beside it is a daemon
+    /// that does not answer.
+    fn fake_hook(dir: &Path) -> String {
+        let path = crate::fakes::install(
+            dir,
+            "fake-hook",
+            r#"#!/usr/bin/env python3
+import json, os, socket, sys
+if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "hook-fail")):
+    sys.stderr.write("Crew could not hand over the notes\n")
+    sys.exit(1)
+event = json.load(sys.stdin)
+link = socket.socket(socket.AF_UNIX)
+link.connect(os.environ["CREW_SOCKET"])
+link.sendall((json.dumps({"token": os.environ["CREW_TOKEN"], "method": "hook/session_start", "params": event}) + "\n").encode())
+reply = json.loads(link.makefile().readline())
+if "error" in reply:
+    sys.stderr.write(reply["error"] + "\n")
+    sys.exit(1)
+context = reply["result"].get("additionalContext")
+if context:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}))
+"#,
+        );
+        path.to_string_lossy().into_owned()
+    }
+
+    /// What a subagent says over a turn that compacts in the middle: the workspace changed, it is
+    /// told with the message, the CLI compacts, and a third message follows.
+    fn compacted_subagent(w: &World, fail_hook: bool) -> (Vec<String>, Vec<Block>, PathBuf, Value) {
+        w.turns.override_mcp_exe(fake_hook(&w.dir));
+        if fail_hook {
+            std::fs::write(w.dir.join("hook-fail"), "").expect("fail");
+        }
+        let parent = w.session("terminal", "shell", "full");
+        let (id, log) = w.claude(&parent, "hello");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        crate::workspace::set_description(w.turns.store(), &w.workspace, "The client's shop.").unwrap();
+        w.call(&parent, "send_message", json!({ "to": id, "text": "COMPACT now" })).expect("send");
+        let waited = w.tools.await_turn(&parent, &w.row(&id), Duration::from_secs(20)).expect("wait");
+        w.settle(&id);
+        w.call(&parent, "send_message", json!({ "to": id, "text": "after" })).expect("send");
+        w.wait(&parent, &id, json!({}));
+        w.settle(&id);
+        (claude_said(w), w.blocks(&id), log, waited)
+    }
+
+    /// A subagent whose CLI compacts in the middle of a turn goes on to the end of it, says so in
+    /// its chat once, and gets back the notes the compaction took in that same turn, from the
+    /// `SessionStart` hook Crew registered. The next message does not say them again.
+    #[test]
+    fn a_subagent_compacting_mid_turn_gets_its_notes_back_from_the_hook_and_not_twice() {
+        let w = world();
+        let (said, blocks, log, waited) = compacted_subagent(&w, false);
+        assert_eq!(waited["compactions"], json!(1), "the result says how often it compacted: {waited}");
+        assert!(waited.get("tokens").is_none(), "this CLI reported no usage: {waited}");
+
+        let settings = after_flag(&launched(&log)[0], "--settings").expect("settings");
+        let hook = &serde_json::from_str::<Value>(&settings).expect("json")["hooks"]["SessionStart"][0];
+        assert_eq!(hook["matcher"], "compact");
+        assert!(hook["hooks"][0]["command"].as_str().is_some_and(|command| command.ends_with("fake-hook' --hook")), "{hook}");
+
+        assert!(said[1].starts_with("<workspace_update>\n") && said[1].contains("COMPACT now"), "{said:?}");
+        let answered: Vec<&str> =
+            blocks.iter().filter(|block| block.role == BlockRole::Assistant).map(|block| block.text.as_str()).collect();
+        assert!(
+            answered.iter().any(|text| text.contains("COMPACT now")
+                && text.contains("<workspace_update>")
+                && text.contains("The client's shop.")),
+            "the hook's notes reached the model in the turn: {answered:?}"
+        );
+        assert!(!said[2].contains("_update"), "not told twice: {said:?}");
+        assert_eq!(blocks.iter().filter(|block| block.text == crate::prompt_state::COMPACTED).count(), 1, "{blocks:?}");
+        assert_eq!(launched(&log).len(), 1, "the same process");
+    }
+
+    /// The hook that fails (the daemon did not answer) leaves the notes to the turn after.
+    #[test]
+    fn a_compaction_whose_hook_fails_says_the_notes_again_with_the_next_message() {
+        let w = world();
+        let (said, blocks, _, _) = compacted_subagent(&w, true);
+        let answered: Vec<&str> =
+            blocks.iter().filter(|block| block.role == BlockRole::Assistant).map(|block| block.text.as_str()).collect();
+        assert!(answered.iter().any(|text| text.contains("COMPACT now") && !text.contains("<workspace_update>")), "{answered:?}");
+        assert!(said[2].starts_with("<workspace_update>\n") && said[2].contains("The client's shop."), "{said:?}");
+        assert_eq!(blocks.iter().filter(|block| block.text == crate::prompt_state::COMPACTED).count(), 1, "{blocks:?}");
     }
 
     /// A bot's turn waits for what it left running in the background, as a
@@ -7352,10 +7485,8 @@ time.sleep(600)
         let woke = prompts(&w).into_iter().find(|p| p.contains("<result from=")).expect("the bot was never woken");
         let used = w.turns.context(&id).expect("the child's turn was read").used;
         assert!(
-            woke.contains(&format!(
-                "<result from=\"{}\" id=\"{id}\" context_used=\"{used}\">\nreport: x\n</result>",
-                w.row(&id).name
-            )),
+            woke.contains(&format!("<result from=\"{}\" id=\"{id}\" context_used=\"{used}\" tokens=\"", w.row(&id).name))
+                && woke.contains("\">\nreport: x\n</result>"),
             "{woke}"
         );
     }
@@ -11302,6 +11433,39 @@ time.sleep(600)
             .call(&me, "list_peers", json!({ "filter": "idle" }))
             .is_err_and(|e| e.contains("bots, subagents, sessions, all")));
         assert!(w.call(&me, "list_peers", json!({ "cursor": "abc" })).is_err());
+    }
+
+    /// What an agent that has subagents reads of what they cost: the tokens and compactions over
+    /// all their turns, and only for its own subagents.
+    #[test]
+    fn list_peers_says_what_a_parents_subagents_have_spent() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let other = w.session("bot", "Other", "full");
+        let id = w.start(&parent, "find it");
+        w.settle(&id);
+        let turn = |text: &str, input: u64, output: u64| {
+            let transcripts = w.turns.transcripts();
+            transcripts.apply(&id, crew_protocol::HarnessEvent::MessageDelta { text: text.into() });
+            let usage = crew_protocol::TurnUsage { input_tokens: Some(input), output_tokens: Some(output), ..Default::default() };
+            transcripts.apply(&id, crew_protocol::HarnessEvent::TurnCompleted { usage: Some(usage) });
+        };
+        // The fake CLI's first turn has spent something already.
+        let base = w.peer(&parent, &id)["tokens"].as_u64().unwrap_or(0);
+        turn("first", 900, 100);
+        let row = w.peer(&parent, &id);
+        assert_eq!(row["tokens"], json!(base + 1_000), "{row}");
+        assert!(row.get("compactions").is_none(), "said only above 0: {row}");
+        w.turns.transcripts().append_system(&id, crate::prompt_state::COMPACTED, crew_protocol::NoteKind::Quiet);
+        w.turns.transcripts().append_user(&id, "second", false, None, None);
+        turn("second", 4_000, 500);
+        let row = w.peer(&parent, &id);
+        assert_eq!(
+            (row["tokens"].clone(), row["compactions"].clone()),
+            (json!(base + 5_500), json!(1)),
+            "all it has spent, not the last turn's: {row}"
+        );
+        assert!(w.peer(&other, &id).get("tokens").is_none(), "somebody else's subagent says nothing of its spend");
     }
 
     fn recorded(w: &World) -> (Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<String>>>) {

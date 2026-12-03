@@ -49,6 +49,16 @@ pub struct ClaudeSpawn {
     /// `deniedMcpServers`. That setting drops a server of any scope (user,
     /// claude.ai, plugin) by its name; measured on 2.1.310.
     pub denied_mcp: Vec<String>,
+    /// The command of the `SessionStart` hook for a compaction (see
+    /// [`compact_hook_command`]); `None` registers no hook.
+    pub compact_hook: Option<String>,
+}
+
+/// What a conversation's `SessionStart` hook runs when Claude has compacted
+/// it: Crew's own binary, which asks the daemon for the notes the compaction
+/// took and prints them for the model to read in the same turn.
+pub fn compact_hook_command(exe: &str) -> String {
+    format!("'{}' {}", exe.replace('\'', "'\\''"), crate::mcp::HOOK_ARG)
 }
 
 /// `CLAUDE_CODE_ENTRYPOINT` for every Claude Crew starts: the client its
@@ -122,6 +132,12 @@ pub fn build_claude_spawn_args(input: &ClaudeSpawn) -> Vec<String> {
     };
     if input.fast {
         settings["fastMode"] = json!(true);
+    }
+    if let Some(command) = &input.compact_hook {
+        // The matcher is the hook's source; the command checks it as well.
+        settings["hooks"] = json!({
+            "SessionStart": [{ "matcher": "compact", "hooks": [{ "type": "command", "command": command, "timeout": 10 }] }]
+        });
     }
     if !input.denied_mcp.is_empty() {
         settings["deniedMcpServers"] = crate::provider_servers::claude_denied(&input.denied_mcp);
@@ -834,6 +850,14 @@ pub fn is_compact_boundary(rec: &Map<String, Value>) -> bool {
         && string_field(Some(rec), "subtype").as_deref() == Some("compact_boundary")
 }
 
+/// The end of the `SessionStart` hook Claude ran for a compaction, when it ran well.
+pub fn is_compact_hook_done(rec: &Map<String, Value>) -> bool {
+    string_field(Some(rec), "type").as_deref() == Some("system")
+        && string_field(Some(rec), "subtype").as_deref() == Some("hook_response")
+        && string_field(Some(rec), "hook_name").as_deref() == Some("SessionStart:compact")
+        && string_field(Some(rec), "outcome").as_deref() == Some("success")
+}
+
 pub fn tool_label(name: &str, input: &Map<String, Value>) -> String {
     if let Some(label) = super::crew_label(name, input) {
         return label;
@@ -1527,6 +1551,7 @@ mod tests {
             fast: false,
             add_dirs: vec!["/w/workspaces/w/bots/brisa".into()],
             denied_mcp: Vec::new(),
+            compact_hook: None,
         });
         assert!(args.windows(2).any(|pair| pair == ["--add-dir", "/w/workspaces/w/bots/brisa"]), "{args:?}");
     }
@@ -1549,6 +1574,7 @@ mod tests {
             fast: false,
             add_dirs: Vec::new(),
             denied_mcp: Vec::new(),
+            compact_hook: None,
         });
         let at = args.iter().position(|arg| arg == "--settings").expect("settings");
         let settings: Value = serde_json::from_str(&args[at + 1]).expect("json");
@@ -1580,6 +1606,7 @@ mod tests {
             fast: false,
             add_dirs: Vec::new(),
             denied_mcp: Vec::new(),
+            compact_hook: None,
         });
         let at = args.iter().position(|arg| arg == "--mcp-config").expect("mcp");
         let mcp: Value = serde_json::from_str(&args[at + 1]).expect("json");
@@ -1630,6 +1657,7 @@ mod tests {
                 fast: false,
                 add_dirs: Vec::new(),
                 denied_mcp: Vec::new(),
+                compact_hook: None,
             })
         };
         let bot = spawn(false);
@@ -1662,6 +1690,7 @@ mod tests {
                 fast,
                 add_dirs: Vec::new(),
                 denied_mcp: Vec::new(),
+                compact_hook: None,
             });
             let at = args.iter().position(|arg| arg == "--settings").expect("settings");
             let parsed: Value = serde_json::from_str(&args[at + 1]).expect("json");
@@ -1690,6 +1719,7 @@ mod tests {
                 fast: false,
                 add_dirs: Vec::new(),
                 denied_mcp: Vec::new(),
+                compact_hook: None,
             })
         };
         let child = spawn(true);
