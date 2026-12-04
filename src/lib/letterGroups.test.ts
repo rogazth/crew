@@ -7,15 +7,16 @@ const ev = (agent: string, act: Act, name = agent): Ev => ({ rowId: `${agent}-${
 describe("letterRuns", () => {
   const runs = (...slots: Slot[]) => letterRuns(slots);
 
-  it("folds three letters or more, and leaves one or two as the rows they are", () => {
+  it("folds two letters or more, and leaves one alone as the row it is", () => {
     expect(runs("letter", "letter", "letter")).toEqual([[0, 1, 2]]);
-    expect(runs("letter", "letter")).toEqual([]);
+    expect(runs("letter", "letter")).toEqual([[0, 1]]);
     expect(runs("letter")).toEqual([]);
   });
 
   it("is not cut by a row that draws nothing, and is by anything the reader sees", () => {
     expect(runs("letter", "blank", "letter", "blank", "blank", "letter")).toEqual([[0, 2, 5]]);
-    expect(runs("letter", "letter", "other", "letter")).toEqual([]);
+    expect(runs("letter", "other", "letter")).toEqual([]);
+    expect(runs("letter", "letter", "other", "letter")).toEqual([[0, 1]]);
     expect(runs("letter", "letter", "letter", "other", "letter", "letter", "letter", "letter")).toEqual([[0, 1, 2], [4, 5, 6, 7]]);
   });
 });
@@ -29,13 +30,17 @@ describe("messagedBy", () => {
 
   it("several parties are named once each, in the order they come, and the rest counted past three", () => {
     const two = messagedBy([ev("x", "out", "X"), ev("y", "in", "Y"), ev("x", "in", "X")]);
-    expect(two).toMatchObject({ kind: "many", more: 0 });
+    expect(two).toMatchObject({ kind: "many", more: 0, way: "both" });
     expect(two.others.map((p) => p.name)).toEqual(["X", "Y"]);
     const three = messagedBy([ev("x", "out", "X"), ev("y", "out", "Y"), ev("z", "out", "Z")]);
-    expect(three).toMatchObject({ kind: "many", more: 0 });
+    expect(three).toMatchObject({ kind: "many", more: 0, way: "out" });
     expect(three.others).toHaveLength(3);
     const five = messagedBy(["a", "b", "c", "d", "e"].map((name) => ev(name, "out", name.toUpperCase())));
-    expect(five).toMatchObject({ kind: "many", more: 3 });
+    expect(five).toMatchObject({ kind: "many", more: 3, way: "out" });
     expect(five.others.map((p) => p.name)).toEqual(["A", "B"]);
+  });
+
+  it("says who wrote to whom when several wrote only to the chat's owner", () => {
+    expect(messagedBy([ev("x", "in"), ev("y", "in"), ev("z", "ask")])).toMatchObject({ kind: "many", way: "in" });
   });
 });

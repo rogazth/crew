@@ -297,15 +297,19 @@ function endedQuiet(id: string): boolean {
   return false;
 }
 
-function lastReply(id: string, bot: boolean): string {
+/** Whose `NO_REPLY` is no reply: a bot's and a session of the user's. A subagent's is its result. */
+const hasMarker = (kind: Session["kind"] | undefined) => kind === "bot" || kind === "terminal";
+
+function lastReply(id: string, kind: Session["kind"] | undefined): string {
+  const bot = kind === "bot";
   // Not the painted snapshot: with the window behind, it still holds the turn before.
   const blocks = transcript.latestBlocks(id);
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     const block = blocks[i];
     // A quiet reply (`NO_REPLY`) is hidden: it is no reply, and a banner never reads it.
     if (block?.hidden) continue;
-    // A bot's `NO_REPLY` that was never marked hidden (the turn failed or was stopped) is no reply either.
-    if (bot && block?.role === "assistant" && isNoReply(block.text)) continue;
+    // A `NO_REPLY` that was never marked hidden (the turn failed or was stopped) is no reply either.
+    if (hasMarker(kind) && block?.role === "assistant" && isNoReply(block.text)) continue;
     // A bot's reply may open with a separator or hold several bubbles: the banner reads the text, not the `---`.
     if (block?.role === "assistant" && block.text.trim()) return (bot ? joinBubbles(block.text) : block.text).trim().split("\n")[0] ?? "Done";
   }
@@ -400,9 +404,11 @@ function onStatus(event: SessionStatusEvent) {
   if (status === "done" || status === "idle" || status === "error" || status === "exited") {
     finishWaiters(id, status !== "error");
     if (status === "error") announce(id, "error", "Ran into an error");
-    // A quiet turn (`NO_REPLY`) leaves a `done` of an earlier reply as it was, and says nothing of its own.
-    // An answer that follows the bot's opening line closely takes that banner's place instead of being dropped by the cooldown.
-    if (status === "done" && !(known.get(id)?.kind === "bot" && endedQuiet(id))) announce(id, "done", lastReply(id, known.get(id)?.kind === "bot"), sentOnTheWay.has(id));
+    // A quiet turn (`NO_REPLY`, a bot's or a session of the user's) leaves a `done` of an earlier reply as it was, and says
+    // nothing of its own: a letter between agents that ends in silence is no news. An answer that follows the bot's opening
+    // line closely takes that banner's place instead of being dropped by the cooldown.
+    const kind = known.get(id)?.kind;
+    if (status === "done" && !(hasMarker(kind) && endedQuiet(id))) announce(id, "done", lastReply(id, kind), sentOnTheWay.has(id));
     sentOnTheWay.delete(id);
     userTurns.delete(id);
   }

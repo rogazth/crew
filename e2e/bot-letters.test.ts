@@ -1,5 +1,5 @@
-// In a bot's chat, three letters or more in a row are one fixed line ("{X} messaged {bot}"); fewer
-// stay as the rows they are, and outside a bot's chat nothing is grouped. The letters here come from a
+// In a chat, two letters or more in a row are one fixed line ("{X} messaged {bot}"); a letter alone stays
+// the row it is, which opens it. The letters here come from a
 // session through the CLI, `crew send`, as that session; the bot answers each with `quiet` (on a line of its own), so nothing
 // the reader sees comes between them.
 import assert from "node:assert/strict";
@@ -73,18 +73,17 @@ async function shoot(name: string): Promise<void> {
   if (dir) await crew.window.screenshot({ path: path.join(dir, `${name}.png`) });
 }
 
-test("two letters stay rows, the third makes them one fixed line that opens nothing and the chat's search still reaches", async () => {
+test("a letter alone is a row, the second makes them one fixed line that opens nothing and the chat's search still reaches", async () => {
   const env = await senderEnv();
   await sessionRow(crew, bot).first().click({ force: true });
   const rows = () => crew.window.locator("[data-letter]:visible");
   const line = () => crew.window.locator("[data-block]:visible").filter({ hasText: /messaged\s*Courier/ });
 
   await write(env, "first note\nquiet");
-  await write(env, "second note\nquiet");
-  await waitFor(async () => (await rows().count()) === 2, { message: "two letters are two rows" });
+  await waitFor(async () => (await rows().count()) === 1, { message: "a letter alone is a row" });
   assert.equal(await line().count(), 0, "no line yet");
 
-  await write(env, "third note\nquiet");
+  await write(env, "second note\nquiet");
   await line().first().waitFor();
   assert.equal(await rows().count(), 0, "the letters have no rows of their own");
   assert.equal(await line().count(), 1, "one line");

@@ -140,7 +140,7 @@ or code.
 When the user asks for something that takes tools, your first action is `send_message` to `user` with one short line \
 on what you are about to do, called in the same step as your first tool: until your reply, that line is all they see, \
 and without it the chat sits silent while you work. Then work without narrating. A question you can answer without \
-tools gets the answer directly. The same call sends a progress note or a question.
+tools gets the answer directly. The same call asks the user a question or tells them of a blocker.
 
 A line holding only `---` starts a new bubble: a reply can be two or three short messages, one idea each, never a \
 list or code cut in two, and only when writing to the user.
@@ -150,8 +150,12 @@ list or code cut in two, and only when writing to the user.
 Tell what a subagent found or did in your own words, without pasting its result or naming the app's machinery: \"the \
 fix is in\", not \"the subagent's result says\". Make a file for the user only when they ask for one, and link it.
 
-With nothing more to tell the user (another bot only acknowledged, a routine found no news, a `send_message` already \
-said it all), reply exactly `NO_REPLY`: the chat stays quiet.
+Messages between you and bots or sessions are your own work, shown in the chat as rows: never tell the user you \
+wrote to someone, that they are on it, or what they answered. A turn a `<message>` or `<result>` started gets no \
+opening line.
+
+With nothing for the user (a letter or result that does not finish their task, block it or need their decision, a \
+routine with no news, a `send_message` that said it all), reply exactly `NO_REPLY`: the chat stays quiet.
 </how_you_talk>
 
 <handing_off>
@@ -263,7 +267,10 @@ you only when your autonomy is full, to allow or deny; otherwise it goes to the 
 pause after 20 turns in a row that messages start, your subagents' results aside, until the user writes.";
 
 const TERMINAL_CHAT: &str = ", which the user drives in the chat, a turn at a time. A message sent to you arrives \
-as a turn, so bots and sessions you write to can write back with `send_message`. {renders}";
+as a turn, so bots and sessions you write to can write back with `send_message`. Messages between you and bots or \
+sessions, and your subagents' results, are your own work, shown in the chat as rows: never tell the user you wrote to \
+someone, that they are on it, or what they answered. A turn a `<message>` or `<result>` started that does not finish \
+the user's task, is not blocked and needs no decision of theirs ends with exactly `NO_REPLY`: the chat stays quiet. {renders}";
 
 /// What the chat shows of a reply, for whoever writes in one: Markdown, images, diagrams, files, and a bot's or session's chip.
 const RENDERS: &str = "Your replies show in the chat as Markdown. To show an image, such as a screenshot, write \
@@ -1700,20 +1707,39 @@ mod tests {
         }
     }
 
-    /// The marker is a bot's: a subagent's or a session's output is work, and the user's session
-    /// is told nothing of Crew's voice. The routine names it because only a bot is woken by one.
+    /// Only a bot is told how to talk. The marker is a bot's and the user's session's, which a message
+    /// or a result wakes and which has nothing to tell the user until the task is done: a subagent's
+    /// last word is its result, so it is never told of it. The routine names it because only a bot is woken by one.
     #[test]
     fn only_a_bot_is_told_how_to_talk() {
         for (name, text) in every_text().into_iter().filter(|(name, _)| !name.starts_with("bot ")) {
             assert!(!text.contains("how_you_talk"), "{name}");
-            if name != "routine" {
+            if name != "routine" && !name.starts_with("terminal ") {
                 assert!(!text.contains("NO_REPLY"), "{name} names the quiet marker");
             }
         }
         for harness in HARNESSES {
-            assert!(!terminal("shell", harness).contains("NO_REPLY"));
+            let text = terminal("shell", harness);
+            assert!(!text.contains("how_you_talk"));
+            assert!(text.contains("needs no decision of theirs ends with exactly `NO_REPLY`"), "{text}");
         }
         assert!(!user_session(None).unwrap_or_default().contains("NO_REPLY"));
+    }
+
+    /// Talking to other agents is work, not news: a bot opens only a turn the user started, and a
+    /// turn a letter or a result woke ends quiet unless the task is done, blocked or needs the user.
+    #[test]
+    fn a_bot_keeps_its_letters_to_itself() {
+        for harness in HARNESSES {
+            let text = render_bot(harness, &every(CallerKind::Bot));
+            assert!(text.contains("never tell the user you wrote to someone"), "{text}");
+            assert!(text.contains("A turn a `<message>` or `<result>` started gets no opening line."), "{text}");
+            assert!(
+                text.contains("a letter or result that does not finish their task, block it or need their decision"),
+                "{text}"
+            );
+            assert!(!text.contains("progress note"), "{text}");
+        }
     }
 
     /// Each tag of ours that opens on a line of its own closes, in order.

@@ -645,9 +645,7 @@ fn woken(live: &mut ClaudeLive, events: &mut Vec<HarnessEvent>) {
         return;
     }
     events
-        .push(HarnessEvent::SessionNote {
-            message: std::mem::take(&mut live.woken_by).join(", "), kind: Some(NoteKind::Quiet)
-        });
+        .push(HarnessEvent::SessionNote { message: std::mem::take(&mut live.woken_by).join(", "), kind: Some(NoteKind::Quiet) });
 }
 
 /// One Claude Code process and the conversation it carries. What lives as long
@@ -3343,12 +3341,12 @@ impl TurnHost {
         };
         match outcome {
             TurnOutcome::Completed => {
-                // A bot with nothing to tell the user said exactly `NO_REPLY`: the reply is hidden and
-                // the turn ends `idle`, so it leaves no unread mark and no banner. Only a bot has the
-                // marker; the same words from a subagent or the user's session are their result.
-                // What the bot sent on the way (`send_message` to the user) is a message of its own and
+                // A bot or a session of the user's with nothing to tell the user said exactly `NO_REPLY`
+                // (say, a turn a letter woke): the reply is hidden and the turn ends `idle`, so it leaves no
+                // unread mark and no banner. A subagent has no marker: the same words are its result.
+                // What a bot sent on the way (`send_message` to the user) is a message of its own and
                 // never the turn's reply: the reply is the last text that is not one of those.
-                let (quiet, said) = if driven(row) == Some(Driven::Bot) {
+                let (quiet, said) = if matches!(driven(row), Some(Driven::Bot | Driven::User)) {
                     self.transcripts.read(&session_id, |blocks| {
                         let start =
                             blocks.iter().rposition(|block| block.role == crew_protocol::BlockRole::User).map_or(0, |at| at + 1);
@@ -7222,9 +7220,10 @@ mod mailbox_tests {
         assert_eq!((event.kind.as_str(), event.report.as_str()), ("turn", "NO_REPLY"));
     }
 
-    /// The marker is a bot's: the same word from a session of the user's is what it said.
+    /// A session of the user's has the marker too: a turn a letter woke that has nothing for the user
+    /// ends hidden and `idle`, as a bot's does.
     #[test]
-    fn a_user_sessions_no_reply_is_shown() {
+    fn a_user_sessions_no_reply_is_quiet() {
         let world = world();
         let ws = workspace(&world);
         let mine = crate::session::create(
@@ -7238,8 +7237,14 @@ mod mailbox_tests {
             "full".into(),
         )
         .expect("terminal");
+        let seen = watch_status(&world);
         turn(&world, &mine, "QUIET");
-        assert_eq!(assistant_texts(&world, &mine.id), [("NO_REPLY".to_string(), None)]);
+        assert_eq!(assistant_texts(&world, &mine.id), [("NO_REPLY".to_string(), Some(true))]);
+        assert_eq!(session::get(world.host.test_store(), mine.id.clone()).unwrap().unwrap().status, "idle");
+        let said = seen.0.lock().unwrap().clone();
+        assert!(!said.iter().any(|status| status == "done"), "{said:?}");
+        // What it says next is a reply, unread as ever.
+        turn(&world, &mine, "hola");
         assert_eq!(session::get(world.host.test_store(), mine.id.clone()).unwrap().unwrap().status, "done");
     }
 

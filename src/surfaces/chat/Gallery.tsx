@@ -4,10 +4,10 @@ import { use, useEffect, useMemo, useState } from "react";
 import { choicePicks, openChoices, type Answers, type ApprovalDecision, type Block } from "../../lib/blocks";
 import { RESUMED_NOTE } from "../../lib/auth";
 import { THEME } from "../../lib/highlighting";
-import { groupRows } from "../../lib/transcriptRows";
+import { dmTurns, foldTurns, groupRows, quietNarration } from "../../lib/transcriptRows";
 import type { Session } from "../../lib/types";
 import { access } from "../../lib/browser/access";
-import { AlwaysAllow, ChatContext, ChatSessionContext, ChoiceContext, QueueContext, type ChoiceScope } from "./context";
+import { AlwaysAllow, ChatContext, ChatSessionContext, ChoiceContext, LetterContext, QueueContext, type ChoiceScope, type LetterScope } from "./context";
 import type { QueueScope } from "./Queue";
 import { Rows } from "./Rows";
 import { PromptEditor } from "./PromptEditor";
@@ -33,6 +33,8 @@ type Example = {
   browser?: { tab?: string; title: string; url: string };
   /** The chat knows the bots, sessions and worktrees `REF_AGENTS` names, and absolute paths, so references draw as they do in a real chat. */
   refs?: boolean;
+  /** The chat is this party's, and its letters are drawn as a real chat's: who wrote to whom, in a row each or a run in one line. */
+  owner?: { id: string; name: string };
 };
 
 
@@ -161,6 +163,103 @@ const browserAsk = (id: string, title: string, browser: NonNullable<Example["bro
     },
   ],
 });
+
+/** A send this chat made: the tool call a letter out is. */
+const sendTo = (id: string, to: string, text: string, minutesAgo: number): Block => ({
+  id,
+  role: "tool",
+  text: "",
+  at: at(minutesAgo),
+  tool: { callId: id, name: "send_message", title: "send_message", status: "completed", detail: { kind: "message", to, toId: to, toName: to, text, what: "message", letterId: `L-${id}`, delivery: "started" } },
+});
+/** A letter this chat got, and the quiet turn it woke (`NO_REPLY`, hidden). */
+const letterFrom = (id: string, from: string, text: string, minutesAgo: number): Block[] => [
+  { id, role: "user", text, at: at(minutesAgo), fromBot: { id: from, name: ORCH_NAMES[from] ?? from }, letterId: `L-${id}` },
+  { id: `${id}-quiet`, role: "assistant", text: "NO_REPLY", at: at(minutesAgo), hidden: true },
+];
+const ORCH_NAMES: Record<string, string> = { "orch-a": "Test app", "orch-b": "Test app 2", "orch-c": "Test app 3", "orch-d": "Reviewer", "orch-e": "Docs writer" };
+const PLAN = "Plan for the release: Test app checks the login, Test app 2 the payments, Test app 3 the emails.";
+
+/** A bot that hands a plan out, hears back from five agents and reports once. */
+const ORCHESTRATIONS: Example[] = [
+  {
+    group: "Letters",
+    title: "A bot orchestrating five agents",
+    note: "One line when it starts, then only rows for the letters, then the report.",
+    bot: true,
+    refs: true,
+    owner: { id: "orch-lead", name: "Planner" },
+    blocks: [
+      { id: "or-0", role: "user", text: PLAN, at: at(30) },
+      { id: "or-1", role: "assistant", text: "Sending the plan to the three of them and a reviewer.", at: at(30), sent: true },
+      sendTo("or-2", "orch-c", "Check the welcome and reset emails.", 29),
+      sendTo("or-3", "orch-b", "Run the payment flows on staging.", 29),
+      sendTo("or-4", "orch-a", "Check the login with Google and email.", 29),
+      { id: "or-5", role: "assistant", text: "NO_REPLY", at: at(29), hidden: true },
+      ...letterFrom("or-6", "orch-b", "Payments pass, one refund is slow.", 20),
+      ...letterFrom("or-7", "orch-a", "Login works on both.", 18),
+      sendTo("or-8", "orch-d", "Look at the slow refund Test app 2 found.", 18),
+      { id: "or-9", role: "assistant", text: "NO_REPLY", at: at(18), hidden: true },
+      ...letterFrom("or-10", "orch-c", "The reset email has a broken link.", 15),
+      sendTo("or-11", "orch-e", "Fix the reset link in the email template.", 15),
+      sendTo("or-12", "orch-c", "Docs writer is fixing the link; check it again after.", 15),
+      { id: "or-13", role: "assistant", text: "NO_REPLY", at: at(15), hidden: true },
+      ...letterFrom("or-14", "orch-d", "The refund waits on a retry; a timeout fixes it.", 9),
+      ...letterFrom("or-15", "orch-e", "Link fixed.", 6),
+      ...letterFrom("or-16", "orch-c", "Reset email works now.", 4),
+      {
+        id: "or-17",
+        role: "assistant",
+        text: "The release is ready: login and emails work, and payments pass. The slow refund needs a longer timeout; [@Reviewer](crew:orch-d) has the change.",
+        at: at(3),
+      },
+    ],
+  },
+  {
+    group: "Letters",
+    title: "A session of the user's orchestrating",
+    note: "Its turns that letters woke end quiet: their work folds, the letters stay in sight.",
+    refs: true,
+    owner: { id: "orch-shell", name: "Release check" },
+    blocks: [
+      { id: "os-0", role: "user", text: PLAN, at: at(30) },
+      { id: "os-1", role: "assistant", text: "Reading the release notes first.", at: at(30) },
+      { id: "os-2", role: "tool", text: "", at: at(30), tool: { callId: "os-2", name: "Read", title: "Read RELEASE.md", status: "completed" } },
+      { id: "os-3", role: "tool", text: "", at: at(30), tool: { callId: "os-3", name: "Bash", title: "git log --oneline -5", status: "completed" } },
+      sendTo("os-4", "orch-a", "Check the login with Google and email.", 29),
+      sendTo("os-5", "orch-b", "Run the payment flows on staging.", 29),
+      sendTo("os-6", "orch-c", "Check the welcome and reset emails.", 29),
+      { id: "os-7", role: "assistant", text: "Sent the plan to Test app, Test app 2 and Test app 3; I'll report when all three answer.", at: at(29), usage: { durationMs: 41_000 } },
+      ...letterFrom("os-8", "orch-b", "Payments pass, one refund is slow.", 20),
+      ...letterFrom("os-9", "orch-a", "Login works on both.", 18),
+      { id: "os-10", role: "user", text: "Sure.", at: at(15), fromBot: { id: "orch-c", name: "Test app 3" }, letterId: "L-os-10" },
+      { id: "os-11", role: "assistant", text: "Test app 3 found a broken link, asking Docs writer to fix it.", at: at(15) },
+      { id: "os-12", role: "tool", text: "", at: at(15), tool: { callId: "os-12", name: "Grep", title: "Grep reset_link", status: "completed" } },
+      // The quiet reply's cost, which the daemon moves onto the block before it.
+      { ...sendTo("os-13", "orch-e", "Fix the reset link in the email template.", 15), usage: { durationMs: 52_000 } },
+      { id: "os-14", role: "assistant", text: "NO_REPLY", at: at(14), hidden: true },
+      ...letterFrom("os-15", "orch-e", "Link fixed.", 6),
+      { id: "os-16", role: "user", text: "Reset email works now.", at: at(4), fromBot: { id: "orch-c", name: "Test app 3" }, letterId: "L-os-16" },
+      { id: "os-17", role: "assistant", text: "The release is ready: login, payments and emails pass. One refund is slow on staging; it is not a blocker.", at: at(3), usage: { durationMs: 9_000 } },
+    ],
+  },
+  {
+    group: "Letters",
+    title: "Two letters out, one back",
+    bot: true,
+    refs: true,
+    owner: { id: "orch-lead", name: "Planner" },
+    blocks: [
+      { id: "ot-0", role: "user", text: "Ask Test app 2 and 3 for their status.", at: at(10) },
+      { id: "ot-1", role: "assistant", text: "Asking both.", at: at(10), sent: true },
+      sendTo("ot-2", "orch-c", "Status?", 10),
+      sendTo("ot-3", "orch-b", "Status?", 10),
+      { id: "ot-4", role: "assistant", text: "NO_REPLY", at: at(10), hidden: true },
+      ...letterFrom("ot-5", "orch-b", "Green.", 6),
+      { id: "ot-6", role: "assistant", text: "Test app 2 is green; Test app 3 hasn't answered yet.", at: at(5) },
+    ],
+  },
+];
 
 const EXAMPLES: Example[] = [
   browserAsk("ba1", "A tab of theirs", { tab: "browser:a", title: "Dashboard | Acme Analytics", url: "https://app.acme.com/dashboard?range=30d" }),
@@ -592,6 +691,7 @@ const EXAMPLES: Example[] = [
       },
     ],
   },
+  ...ORCHESTRATIONS,
 ];
 
 /** The bots and sessions the References examples name. */
@@ -600,6 +700,9 @@ const REF_AGENTS = [
   { id: "ref-bot2", name: "Finanzas", kind: "bot", provider: "claude" },
   { id: "ref-session", name: "Fix the login bug", kind: "session", provider: "codex" },
   { id: "ref-subagent", name: "helper", kind: "subagent", provider: "claude" },
+  ...Object.entries(ORCH_NAMES).map(([id, name]) => ({ id, name, kind: "bot", provider: "claude", workspaceId: "gallery" })),
+  { id: "orch-lead", name: "Planner", kind: "bot", provider: "claude", workspaceId: "gallery" },
+  { id: "orch-shell", name: "Release check", kind: "terminal", provider: "claude", workspaceId: "gallery" },
 ] as unknown as Session[];
 const REF_TREES = [{ name: "login-fix", path: "/tmp/crew-gallery/login-fix" }];
 
@@ -665,8 +768,16 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
   // A pick is drawn by its offer, as the transcript does: not as a message, nor in the queue.
   const rows = useMemo(() => {
     const said = new Set([...picks.values()].map((pick) => pick.answer.id));
-    return groupRows(blocks.filter((block) => !said.has(block.id))).filter((row) => row.kind !== "date");
-  }, [blocks, picks]);
+    const rows = groupRows(blocks.filter((block) => !said.has(block.id))).filter((row) => row.kind !== "date");
+    // A chat with an owner is drawn as the real one is: a bot's as a DM, a session's in folds; what a quiet turn
+    // wrote on the way out of sight.
+    if (!example.owner) return rows;
+    return example.bot ? dmTurns(rows, false, () => false, quietNarration(blocks)) : foldTurns(rows, false, quietNarration(blocks));
+  }, [blocks, picks, example.owner, example.bot]);
+  const letters = useMemo<LetterScope>(
+    () => ({ owner: example.owner ?? null, sessions: REF_AGENTS, openThread: () => undefined }),
+    [example.owner],
+  );
   const queue = useMemo<QueueScope>(
     () => ({
       items: blocks.flatMap((b) => (b.streaming && b.role === "user" && b.letterId ? [{ id: b.letterId, text: b.text, files: [], steering: false }] : [])),
@@ -713,13 +824,15 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
         )}
       </header>
       <ChatContext value={example.refs ? refActions : actions}>
-      <ChatSessionContext value={{ id: `gallery-${example.title}`, provider: example.provider ?? "claude", ...(example.bot ? { bot: true } : {}) }}>
+      <ChatSessionContext value={{ id: `gallery-${example.title}`, provider: example.provider ?? "claude", ...(example.bot ? { bot: true } : {}), ...(example.owner ? { quiet: true } : {}) }}>
         <ChoiceContext value={choices}>
         <QueueContext value={queue}>
         <AlwaysAllow value={!example.noAlways}>
+        <LetterContext value={letters}>
           <div>
             <Rows rows={rows} working={example.browser !== undefined && !settled} focusId={null} onApprove={onApprove} onAnswer={onAnswer} />
           </div>
+        </LetterContext>
         </AlwaysAllow>
         </QueueContext>
         </ChoiceContext>

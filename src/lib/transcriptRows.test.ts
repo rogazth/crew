@@ -296,6 +296,28 @@ describe("foldTurns", () => {
     expect(kinds(rows)).toEqual(["date", "message", "fold", "decision", "message", "footer"]);
   });
 
+  // A session of the user's that a letter woke and that had nothing for the user (`NO_REPLY`): no answer, no line under
+  // one. What it wrote on the way folds with its work, and its letters stay in sight.
+  it("gives a quiet turn no answer: its narration folds with the work, its letters stay out", () => {
+    const send = (id: string, to: string) =>
+      block("tool", "", { id, tool: { callId: id, name: "send_message", title: "send_message", status: "completed", detail: { kind: "message", to, toId: to, toName: to, text: "go", what: "message", letterId: `L-${id}` } } });
+    const blocks = [
+      block("user", "<message>done</message>", { id: "in", at: 1_000, fromBot: { id: "a", name: "A" }, letterId: "L-in" }),
+      block("assistant", "A answered, writing to B and C.", { id: "said", at: 1_500 }),
+      block("tool", "ls", { id: "ls", tool: { callId: "ls", name: "Bash", title: "ls", status: "completed" } }),
+      send("s-b", "b"),
+      send("s-c", "c"),
+      block("assistant", "NO_REPLY", { id: "quiet", at: 3_000, hidden: true, usage: { durationMs: 2_000 } }),
+    ];
+    const rows = foldTurns(groupRows(blocks), false, quietNarration(blocks));
+    expect(kinds(rows)).toEqual(["date", "letter", "fold", "letter", "letter"]);
+    const fold = rows.find((row) => row.kind === "fold") as Extract<Row, { kind: "fold" }>;
+    expect(fold.rows.some((row) => row.kind === "message" && row.block.id === "said")).toBe(true);
+    // The same turn ending in words keeps them as its answer.
+    const said = blocks.slice(0, -1).concat(block("assistant", "B and C have it.", { id: "reply", at: 3_000 }));
+    expect(kinds(foldTurns(groupRows(said), false, quietNarration(said))).at(-2)).toBe("message");
+  });
+
   it("keeps a decided plan and an answered question out of the fold, as cards", () => {
     const rows = foldTurns(
       groupRows([

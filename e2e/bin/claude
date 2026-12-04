@@ -16,6 +16,7 @@
 //                 are skipped, and answers `Reply <n>: ask allowed` or `denied`
 //   /clear        moves the process to a new, empty conversation
 //   <first_message> a new bot's greeting: sends the user a message with three choices, then answers `NO_REPLY`
+//   fanout <ids>  (a line of its own) tells the user it asks them, sends each id a letter, then answers `NO_REPLY`
 //   anything else a short turn that answers `Reply <n>: <message>`
 //
 // While $HOME/fake-claude-signed-out exists, every turn fails as an expired
@@ -87,12 +88,23 @@ function flag(name) {
 
 /** A new bot's greeting: `send_message` to the user with three choices, over Crew's bridge as its `--mcp` server calls it. */
 function greetTheUser(env) {
-  const net = process.getBuiltinModule("node:net");
   let args = { to: "user", text: "Hi, I'm new here. What will you mainly use me for?", options: [{ label: "Sort my inbox" }, { label: "Plan my week", description: "Every Monday" }, { label: "Watch my spending" }] };
   // A spec that needs a greeting of its own writes its `text` and `options` here.
   try {
     args = { ...args, ...JSON.parse(fs.readFileSync(path.join(HOME, "fake-claude-greeting.json"), "utf8")) };
   } catch {}
+  return sendMessage(env, args);
+}
+
+/** `fanout <id> <id> <id>`: a line on what it is about to do to the user, then a letter to each, as an orchestrating bot does. */
+async function fanOut(env, ids) {
+  await sendMessage(env, { to: "user", text: `Asking ${ids.length} agents.` });
+  for (const id of ids) await sendMessage(env, { to: id, text: "Your part of the plan." });
+}
+
+/** `send_message` over Crew's bridge, as the `--mcp` server calls it. */
+function sendMessage(env, args) {
+  const net = process.getBuiltinModule("node:net");
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(env.CREW_SOCKET, () =>
       socket.write(`${JSON.stringify({ token: env.CREW_TOKEN, method: "tools/call", params: { name: "send_message", arguments: args } })}\n`),
@@ -597,6 +609,8 @@ function serve() {
     // tag tells it from the history of a later turn, where Crew defuses it.
     const greeting = text.includes("</first_message>");
     if (greeting) await greetTheUser(process.env);
+    const fanout = /^fanout ((?:\S+ ?)+)$/m.exec(text);
+    if (fanout) await fanOut(process.env, fanout[1].trim().split(/\s+/));
     const [command, seconds] = text.trim().split(/\s+/);
     // The reply echoes what it was told, less the tags Crew wraps a turn in: a real
     // model answers the letter, and a tag streamed into the chat only slows its reveal.
@@ -607,7 +621,7 @@ function serve() {
     if (/(^|\s)replyfile$/.test(text.trim()) || /^replyfile$/m.test(text)) reply = fs.readFileSync(path.join(process.env.HOME, "fake-claude-reply.txt"), "utf8");
     if (/(^|\s)quiet$/.test(text.trim()) || /^quiet$/m.test(text)) reply = "NO_REPLY";
     if (/(^|\s)bubbles$/.test(text.trim())) reply = "First idea.\n---\nSecond idea, with a list:\n\n- one\n- two\n---\nThird: is it fine?";
-    if (greeting) reply = "NO_REPLY";
+    if (greeting || fanout) reply = "NO_REPLY";
     const id = `msg_${randomUUID().slice(0, 8)}`;
     emit({ type: "stream_event", session_id: sessionId, event: { type: "message_start", message: { id, role: "assistant" } } });
     if (command === "work") {

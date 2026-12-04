@@ -1635,7 +1635,9 @@ impl SessionTools {
             args.get("max_bytes").and_then(Value::as_u64).map(|n| (n as usize).clamp(1, READ_MAX)).unwrap_or(READ_DEFAULT);
         let tools = args.get("include_tools").and_then(Value::as_bool).unwrap_or(false);
         let roles = roles(args)?;
-        let read = Read { budget, tools, roles: roles.as_deref(), bot: row.as_ref().is_some_and(|row| row.kind == "bot") };
+        let kind = row.as_ref().map(|row| row.kind.as_str()).unwrap_or_default();
+        let read =
+            Read { budget, tools, roles: roles.as_deref(), bot: kind == "bot", marker: matches!(kind, "bot" | "terminal") };
         if let Some(query) = text(args.get("query")) {
             return self.search(caller, row.as_ref(), &query, args, &read);
         }
@@ -1847,8 +1849,9 @@ impl SessionTools {
             return Ok(out);
         };
         // The best hit with its neighbours, in what the budget has left.
-        let bot = session::get(&self.store, top.session_id.clone()).ok().flatten().is_some_and(|row| row.kind == "bot");
-        let left = Read { budget: read.budget.saturating_sub(spent).max(1024), tools: read.tools, roles: None, bot };
+        let kind = session::get(&self.store, top.session_id.clone()).ok().flatten().map(|row| row.kind).unwrap_or_default();
+        let (bot, marker) = (kind == "bot", matches!(kind.as_str(), "bot" | "terminal"));
+        let left = Read { budget: read.budget.saturating_sub(spent).max(1024), tools: read.tools, roles: None, bot, marker };
         let at = top.pos.max(1) as usize;
         if let Some((text, start, end)) =
             self.turns.transcripts().read(&top.session_id, |blocks| left.around(blocks, at, TOP_WINDOW))
@@ -2175,6 +2178,8 @@ struct Read<'a> {
     /// The conversation is a bot's: its replies are in bubbles, which read as paragraphs here.
     /// A session's own `---` is a rule, and stays.
     bot: bool,
+    /// The conversation is a bot's or a session of the user's: `NO_REPLY` there is no reply.
+    marker: bool,
 }
 
 impl Read<'_> {
@@ -2184,11 +2189,11 @@ impl Read<'_> {
         if block.kind == Some(crew_protocol::NoteKind::Quiet) {
             return None;
         }
-        // A bot's `NO_REPLY` is no reply: the gap in the numbering says it was there. One that never
+        // A bot's or a user's session's `NO_REPLY` is no reply: the gap in the numbering says it was there. One that never
         // got marked hidden (a turn that failed or was stopped, a steer that left a message behind it)
         // is told by its words.
         if block.role == BlockRole::Assistant
-            && (block.hidden == Some(true) || (self.bot && crate::blocks::is_no_reply(&block.text)))
+            && (block.hidden == Some(true) || (self.marker && crate::blocks::is_no_reply(&block.text)))
         {
             return None;
         }
