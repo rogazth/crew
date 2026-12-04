@@ -87,8 +87,9 @@ test("a letter alone is a row, the second makes them one fixed line that opens n
   await line().first().waitFor();
   assert.equal(await rows().count(), 0, "the letters have no rows of their own");
   assert.equal(await line().count(), 1, "one line");
-  // Fixed: no button, nothing to open, and clicking it changes nothing.
-  assert.equal(await line().first().locator("[aria-expanded], button").count(), 0);
+  // Fixed: the line opens nothing and clicking it changes nothing. Only a name is a button: it opens its agent.
+  assert.equal(await line().first().locator("[aria-expanded], button:not(.crew-mention)").count(), 0);
+  assert.ok((await line().first().locator("button.crew-mention").count()) > 0, "the names open their agents");
   await line().first().click();
   assert.equal(await rows().count(), 0);
   await shoot("letters-row");
