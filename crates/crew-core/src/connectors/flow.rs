@@ -534,12 +534,12 @@ impl Connectors {
         }
     }
 
-    /// "Notion · Work", for the lines a model reads.
+    /// "Notion (Work)", for the lines a model reads.
     fn label(&self, account_id: &str) -> String {
         let account = super::account(&self.store, account_id).ok().flatten();
         let connector = super::connector_of(&self.store, account_id).ok().flatten();
         match (connector, account) {
-            (Some(c), Some(a)) => format!("{} · {}", c.name, a.label),
+            (Some(c), Some(a)) => format!("{} ({})", c.name, a.label),
             _ => "This connector".into(),
         }
     }

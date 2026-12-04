@@ -114,7 +114,7 @@ pub fn read_daemon_file(data_dir: &Path) -> Result<DaemonFile, CliError> {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(CliError::NotRunning(format!(
-                "Crew isn't running — open it or run `crew open` (no daemon.json in {})",
+                "Crew isn't running. Open it or run `crew open` (no daemon.json in {})",
                 data_dir.display()
             )))
         }

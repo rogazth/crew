@@ -2194,7 +2194,7 @@ mod tests {
             .position(|event| matches!(event, HarnessEvent::MessageDelta { .. } | HarnessEvent::MessageCompleted { .. }))
             .expect("the reply");
         assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].1, "Agent \"Backend\" finished · Agent \"UI\" finished");
+        assert_eq!(notes[0].1, "Agent \"Backend\" finished, Agent \"UI\" finished");
         assert!(notes[0].0 < first_said);
     }
 

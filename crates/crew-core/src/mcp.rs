@@ -116,7 +116,7 @@ impl Link {
 pub const NOT_RUNNING: &str = "Crew isn't running";
 
 fn unreachable_error(error: &std::io::Error) -> String {
-    format!("{NOT_RUNNING} ({error}) — open it or run `crew open`")
+    format!("{NOT_RUNNING} ({error}). Open it or run `crew open`")
 }
 
 /// How long one call may take, by the tool it names.

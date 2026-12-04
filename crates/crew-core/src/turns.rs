@@ -646,7 +646,7 @@ fn woken(live: &mut ClaudeLive, events: &mut Vec<HarnessEvent>) {
     }
     events
         .push(HarnessEvent::SessionNote {
-            message: std::mem::take(&mut live.woken_by).join(" · "), kind: Some(NoteKind::Quiet)
+            message: std::mem::take(&mut live.woken_by).join(", "), kind: Some(NoteKind::Quiet)
         });
 }
 
