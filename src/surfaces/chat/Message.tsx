@@ -27,7 +27,7 @@ import { groupRuns, isHeadingOnly } from "../../lib/markdownRuns";
 const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markdown })));
 
 /**
- * What the user said sits on the right, in grey; a bot answers on the left in
+ * What the user said sits on the right, in ink; a bot answers on the left in
  * grey bubbles of its own, and a session's agent writes flush on the canvas.
  * Attachments are their own row under the bubble: a picture inside it
  * would set the bubble's width, not the words.
