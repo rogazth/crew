@@ -96,10 +96,9 @@ function PaceLine({ window, pace }: { window: Window; pace: Pace | null }) {
         : [`${points}% in deficit`, "text-warning"];
   const out = pace.runsOutIn;
   return (
-    <span className="text-[11.5px] text-text-muted tabular-nums">
+    <span className="inline-flex gap-2.5 text-[11.5px] text-text-muted tabular-nums">
       <span className={leadClass}>{lead}</span>
-      {" · "}
-      {out === null ? "Lasts until reset" : `Runs out in ${span(out)}`}
+      <span>{out === null ? "Lasts until reset" : `Runs out in ${span(out)}`}</span>
     </span>
   );
 }

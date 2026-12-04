@@ -59,8 +59,8 @@ export function Beat({ id, marked = null, letter, first, verb, second, note, wai
       {first ? <Named who={first} /> : null}
       <span className="shrink-0">{verb}</span>
       {second ? <Named who={second} /> : null}
-      {note ? <span className="shrink-0 text-placeholder">· {note}</span> : null}
-      {waiting ? <span className="shrink-0 text-warning">· waiting for an answer</span> : null}
+      {note ? <span className="ml-1.5 shrink-0 text-placeholder">{note}</span> : null}
+      {waiting ? <span className="ml-1.5 shrink-0 text-warning">waiting for an answer</span> : null}
     </>
   );
   const shape = "flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full px-2 text-[12px] whitespace-nowrap text-text-muted";

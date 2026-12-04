@@ -316,7 +316,7 @@ test("a subagent the chat's CLI runs shows its tokens, and x stops it through th
   const row = agentRow("Explore the repo");
   await row.waitFor();
   const text = await row.textContent();
-  assert.match(text ?? "", /Opus 5\.5 · 41k tokens/, text ?? "");
+  assert.match(text ?? "", /Opus 5\.5\s*41k tokens/, text ?? "");
   assert.equal(await row.getByRole("button", { name: "Stop" }).count(), 1, "a subagent can be stopped alone");
 
   await row.hover();
@@ -346,7 +346,7 @@ test("the list holds a native subagent, a Crew subagent and a session alike, and
   await agentRow("Explore the repo").first().waitFor();
   await agentRow("billing-ui").waitFor();
   await agentRow("Lint pass").waitFor();
-  await list().locator("[data-entry]").filter({ hasText: "Explore the repo" }).filter({ hasText: /Stopped · Opus 5\.5/ }).first().waitFor();
+  await list().locator("[data-entry]").filter({ hasText: "Explore the repo" }).filter({ hasText: /Stopped\s*Opus 5\.5/ }).first().waitFor();
   if (process.env.E2E_SHOTS) await crew.window.screenshot({ path: path.join(process.env.E2E_SHOTS, "agent-list.png") });
 
   // No limit on what it lists, and it finds, sorts and filters as the sessions' list does.

@@ -333,7 +333,7 @@ mod tests {
                 (BlockRole::Tool, "Read hello.txt"),
                 (BlockRole::Tool, "echo hi-from-tool"),
                 (BlockRole::Reasoning, "Now the MCP tool."),
-                (BlockRole::Tool, "demo · echo"),
+                (BlockRole::Tool, "demo: echo"),
                 (BlockRole::Assistant, "done one"),
                 (BlockRole::User, "And the second turn"),
                 (BlockRole::Assistant, "done two"),
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(exit_code, Some(0));
         assert_eq!(output.as_deref(), Some("hi-from-tool\n"));
 
-        let mcp = tool(&blocks, "demo · echo");
+        let mcp = tool(&blocks, "demo: echo");
         assert_eq!(mcp.name, "mcp__demo__echo");
         assert_eq!(mcp.status, ToolStatus::Failed);
         let Some(ToolDetail::Mcp { server, tool, input, output }) = mcp.detail else { panic!("mcp: {:?}", mcp.detail) };

@@ -143,8 +143,8 @@ export function MachinePalette({ start, onThisMac, onOpen, onAdd, onClose }: Pro
                       <span className="truncate font-medium">{link.name}</span>
                       <span className="truncate text-[12px] text-text-muted">
                         {local
-                          ? ["Local", link.info?.hostname].filter(Boolean).join(" · ")
-                          : [whereOf(link), link.info?.os].filter(Boolean).join(" · ")}
+                          ? ["Local", link.info?.hostname].filter(Boolean).join(", ")
+                          : [whereOf(link), link.info?.os].filter(Boolean).join(", ")}
                       </span>
                     </span>
                     <span className="flex-1" />

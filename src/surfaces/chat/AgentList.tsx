@@ -254,12 +254,12 @@ function AgentItem({ entry, last, error, onOpen, onStop }: { entry: PanelEntry; 
       </span>
       <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-text-muted">
         {entry.provider ? <ProviderIcon provider={entry.provider} className="size-3 shrink-0" /> : null}
-        <span className="truncate">
-          {asks ? <span className="text-warning">{asks} · </span> : null}
-          {ended ? <span>{ended} · </span> : null}
-          {model ?? (entry.kind === "session" ? "Session" : "Subagent")}
-          {tokens ? <span title={tokensTitle(entry)}> · {tokens}</span> : null}
-          {error ? <span title={error} className="text-danger"> · {error}</span> : null}
+        <span className="truncate [&>*+*]:ml-2.5">
+          {asks ? <span className="text-warning">{asks}</span> : null}
+          {ended ? <span>{ended}</span> : null}
+          <span>{model ?? (entry.kind === "session" ? "Session" : "Subagent")}</span>
+          {tokens ? <span title={tokensTitle(entry)}>{tokens}</span> : null}
+          {error ? <span title={error} className="text-danger">{error}</span> : null}
         </span>
       </span>
     </div>

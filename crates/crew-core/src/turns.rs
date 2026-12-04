@@ -6655,7 +6655,7 @@ mod mailbox_tests {
         // A routine cut by the login: its transcript says so, and the retry is not the user's.
         let routine = bot(&world, &ws, "Routine");
         let blocks = [
-            crate::blocks::new_block(BlockRole::System, "Routine · Digest"),
+            crate::blocks::new_block(BlockRole::System, "Routine: Digest"),
             {
                 let mut prompt = crate::blocks::new_block(BlockRole::User, "SLEEP 1.5");
                 prompt.hidden = Some(true);

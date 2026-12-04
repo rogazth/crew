@@ -1761,7 +1761,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(started, ["echo hi > hello.txt", "Write notes.txt", "echoer · echo"], "{got:?}");
+        assert_eq!(started, ["echo hi > hello.txt", "Write notes.txt", "echoer: echo"], "{got:?}");
         let text: String = got
             .iter()
             .filter_map(|event| match event {

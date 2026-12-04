@@ -14,10 +14,9 @@ export function Tokens({ reading }: { reading: Reading }) {
   return (
     <div className="flex items-baseline justify-between text-[12px]">
       <span>Last 7 days</span>
-      <span className="text-text-muted tabular-nums">
-        {reading.tokens !== null && `${count(reading.tokens)} tokens`}
-        {reading.tokens !== null && reading.cost !== null && " · "}
-        {reading.cost !== null && `$${reading.cost.toFixed(2)}`}
+      <span className="flex gap-3 text-text-muted tabular-nums">
+        {reading.tokens !== null && <span>{count(reading.tokens)} tokens</span>}
+        {reading.cost !== null && <span>${reading.cost.toFixed(2)}</span>}
       </span>
     </div>
   );

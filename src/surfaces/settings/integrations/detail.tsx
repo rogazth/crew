@@ -211,7 +211,7 @@ function ServerPage({ groupKey }: { groupKey: string }) {
       <Header
         mark={<ServerMark server={first} registry={service.registry} size={40} />}
         title={service.name}
-        subtitle={on ? serverLine(first) : `Off in Crew${several ? " on every machine" : ""} · ${serverLine(first)}`}
+        subtitle={on ? serverLine(first) : `Off in Crew${several ? " on every machine" : ""} (${serverLine(first)})`}
         action={<Switch label={`Use ${service.name} in Crew`} checked={on} onChange={toggle} />}
       />
       <ConfirmDialog confirm={confirm} onAsk={setConfirm} onClose={() => setConfirm(null)} />

@@ -2,7 +2,7 @@ import type { CookieSource } from "../protocol";
 
 /** "Chrome — Work": the browser, then the name its user gave the profile. */
 export function cookieSourceLabel(source: CookieSource): string {
-  return source.profile ? `${source.browser} — ${source.profile}` : source.browser;
+  return source.profile ? `${source.browser} (${source.profile})` : source.browser;
 }
 
 const count = (n: number) => n.toLocaleString("en-US");

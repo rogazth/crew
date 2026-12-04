@@ -47,7 +47,7 @@ describe("the chip", () => {
     expect(chipLabel(status(server("a", "needs_auth")))).toBe("1 needs sign-in");
     expect(chipLabel(status(server("a", "needs_auth"), server("b", "needs_auth")))).toBe("2 need sign-in");
     expect(chipLabel(status(server("a", "failed"), server("b", "connected")))).toBe("1 failed");
-    expect(chipLabel(status(server("a", "needs_auth"), server("b", "failed"), server("c", "failed")))).toBe("1 needs sign-in · 2 failed");
+    expect(chipLabel(status(server("a", "needs_auth"), server("b", "failed"), server("c", "failed")))).toBe("1 needs sign-in, 2 failed");
   });
 });
 

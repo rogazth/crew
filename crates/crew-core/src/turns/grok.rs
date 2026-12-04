@@ -1740,7 +1740,7 @@ mod tests {
 
         let HarnessEvent::ToolStarted { name, title, detail, .. } = &live[0] else { panic!("open: {live:?}") };
         assert_eq!(name, "mcp__demo__echo");
-        assert_eq!(title, "demo · echo");
+        assert_eq!(title, "demo: echo");
         let Some(crew_protocol::ToolDetail::Mcp { server, tool, input, .. }) = detail else { panic!("{detail:?}") };
         assert_eq!((server.as_str(), tool.as_str()), ("demo", "echo"));
         assert!(input.as_deref().unwrap().contains("\"text\": \"ping\""));

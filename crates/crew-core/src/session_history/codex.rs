@@ -1195,7 +1195,7 @@ mod tests {
 
         // The image is left out; its placeholder in the text stays.
         assert_eq!(blocks[6].text, "[Image #1] What page is this? Ask me before changing anything.");
-        assert_eq!(blocks[7].text, "chrome devtools · take snapshot");
+        assert_eq!(blocks[7].text, "chrome devtools: take snapshot");
         let (_, status, detail) = tool(&blocks[7]);
         assert_eq!(status, &ToolStatus::Completed);
         assert!(matches!(detail, Some(ToolDetail::Mcp { output: Some(out), .. }) if out == "Page: Settings"));

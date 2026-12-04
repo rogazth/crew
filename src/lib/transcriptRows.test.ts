@@ -783,8 +783,8 @@ describe("tidyNotes", () => {
 
   it("says what a line is for from its kind: quiet goes, note and error stay, whatever the words", () => {
     const out = tidyNotes([
-      note("q", "Routine · Standup", { kind: "quiet" }),
-      note("n", "Routine · Standup", { kind: "note" }),
+      note("q", "Routine: Standup", { kind: "quiet" }),
+      note("n", "Routine: Standup", { kind: "note" }),
       note("e", "Turn ended", { kind: "error" }),
       note("old", "Turn ended"),
       note("compact", "Compacted the conversation.", { kind: "note" }),
@@ -792,6 +792,11 @@ describe("tidyNotes", () => {
     expect(out.map((b) => b.id)).toEqual(["n", "e", "compact"]);
     // Untouched: a typed line is not told by its words.
     expect(out.find((b) => b.id === "compact")!.text).toBe("Compacted the conversation.");
+  });
+
+  it("drops a routine's line saved before it carried a kind, in the old format and the new", () => {
+    const out = tidyNotes([note("old", "Routine \u00b7 Standup"), note("new", "Routine: Standup set up by Conductor")]);
+    expect(out).toEqual([]);
   });
 
   it("still moves a quiet line onto its approval, and gives its usage to the block before when it goes", () => {
@@ -1047,7 +1052,7 @@ describe("a bot's chat as a DM", () => {
   });
 
   it("leaves a routine's turn with what the bot says and nothing else", () => {
-    const rows = dm([note("Routine · morning sweep"), call("c1"), block("assistant", "Nothing new today.", { at: 2_000, usage: COST })]);
+    const rows = dm([note("Routine: morning sweep"), call("c1"), block("assistant", "Nothing new today.", { at: 2_000, usage: COST })]);
     expect(kinds(rows)).toEqual(["message"]);
   });
 });

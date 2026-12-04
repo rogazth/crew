@@ -61,7 +61,7 @@ export function WorkspaceConnectors({
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-[13px] leading-[18px] font-medium">{connector.name}</span>
                   <span className={`truncate text-[12px] leading-4 ${problem ? "text-warning" : "text-text-muted"}`}>
-                    {problem ? `${account.identity ?? account.label} · ${problem}` : (account.identity ?? account.label)}
+                    {problem ? `${account.identity ?? account.label}: ${problem}` : (account.identity ?? account.label)}
                   </span>
                 </span>
                 <Switch label={`${connector.name}, ${account.label}`} checked={onHere(account, workspace.id)} onChange={(on) => toggle(account, on)} />

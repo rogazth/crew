@@ -125,7 +125,7 @@ function ServerName({ server, name, check = true }: { server: RegistryServer; na
     <span className="flex min-w-0 items-center gap-1">
       <span className="truncate">{name}</span>
       {check && server.firstParty && (
-        <Tooltip content={`Verified publisher · served from ${server.publisher}`} render={<span className="shrink-0" />}>
+        <Tooltip content={`Verified publisher, served from ${server.publisher}`} render={<span className="shrink-0" />}>
           <BadgeCheckIcon aria-label="Verified publisher" className="size-3.5 text-info" />
         </Tooltip>
       )}

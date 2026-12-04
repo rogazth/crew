@@ -94,7 +94,7 @@ test("the ⋯ menu zooms in place and offers the Chrome profile by its name", as
 
   await menu.getByRole("menuitem", { name: "Import cookies" }).click();
   const dialog = page.getByRole("alertdialog");
-  await dialog.getByText("Import cookies from Chrome — Work?").waitFor();
+  await dialog.getByText("Import cookies from Chrome (Work)?").waitFor();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await dialog.waitFor({ state: "detached" });
 

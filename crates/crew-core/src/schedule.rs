@@ -217,7 +217,7 @@ pub fn next_run(schedule: &Schedule, from_ms: i64) -> Option<i64> {
 pub fn describe_schedule(schedule: &Schedule) -> String {
     match schedule {
         Schedule::Cron { expression } => format!("Cron {expression}"),
-        Schedule::Once { at } => format!("Once · {}", local_time(*at)),
+        Schedule::Once { at } => format!("Once on {}", local_time(*at)),
         Schedule::Interval { minutes } if minutes % 60 == 0 => {
             let hours = minutes / 60;
             if hours == 1 {
@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(parse_schedule(&stored.to_json()), Some(stored.clone()));
         assert_eq!(next_run(&stored, local - 1), Some(local));
         assert_eq!(next_run(&stored, local), None, "once is once");
-        assert!(describe_schedule(&stored).starts_with("Once · Oct 5, 2026, 3:30 PM"), "{}", describe_schedule(&stored));
+        assert!(describe_schedule(&stored).starts_with("Once on Oct 5, 2026, 3:30 PM"), "{}", describe_schedule(&stored));
     }
 
     #[test]

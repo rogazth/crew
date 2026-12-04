@@ -89,7 +89,7 @@ describe("groupStatus", () => {
   const [context7] = groupsOf(MAC);
 
   it("speaks for the worst copy that is on", () => {
-    expect(groupStatus(context7!, idle)).toEqual({ tone: "warning", text: "Sign in required · Codex" });
+    expect(groupStatus(context7!, idle)).toEqual({ tone: "warning", text: "Sign in required in Codex" });
   });
 
   it("says a sign-in first, then a start", () => {
@@ -99,7 +99,7 @@ describe("groupStatus", () => {
 
   it("is quiet when every copy is off", () => {
     const off = groupsOf([inv("claude", [server("claude", "x", "connected", { offInCrew: true })]), inv("grok", [server("grok", "x", "disabled")])])[0]!;
-    expect(groupStatus(off, idle)).toEqual({ tone: undefined, text: "Off · Claude Code, Grok Build" });
+    expect(groupStatus(off, idle)).toEqual({ tone: undefined, text: "Off in Claude Code, Grok Build" });
   });
 });
 
@@ -114,7 +114,7 @@ describe("rowStatus", () => {
   });
 
   it("says what failed and offers a new try", () => {
-    expect(rowStatus(server("grok", "pw", "failed", { error: "npx exited 1" }), null)).toMatchObject({ text: "Failed to start · npx exited 1", fix: "retry" });
+    expect(rowStatus(server("grok", "pw", "failed", { error: "npx exited 1" }), null)).toMatchObject({ text: "Failed to start: npx exited 1", fix: "retry" });
   });
 
   it("says where Grok's off reaches", () => {
@@ -128,18 +128,18 @@ describe("rowStatus", () => {
     expect(rowStatus(figma, "signing-in")).toMatchObject({ text: "Signing in…", working: true, fix: null });
     expect(rowStatus(figma, "starting")).toMatchObject({ text: "Starting…", working: true });
     expect(rowStatus({ ...figma, state: "pending" }, null)).toMatchObject({ text: "Starting…", working: true });
-    expect(rowStatus({ ...figma, state: "connected", tools: 11 }, null)).toMatchObject({ text: "From a plugin · 11 tools", working: false, fix: null });
+    expect(rowStatus({ ...figma, state: "connected", tools: 11 }, null)).toMatchObject({ text: "From a plugin, 11 tools", working: false, fix: null });
   });
 });
 
 describe("scopeLine and serverLine", () => {
   it("names the scope and the tool count when the CLI says them", () => {
-    expect(scopeLine(server("claude", "a", "connected", { tools: 1 }))).toBe("User config · 1 tool");
+    expect(scopeLine(server("claude", "a", "connected", { tools: 1 }))).toBe("User config, 1 tool");
     expect(scopeLine(server("grok", "a", "unknown", { scope: null }))).toBe("Grok Build’s config");
   });
 
   it("says where a server runs", () => {
-    expect(serverLine(server("claude", "a", "connected", { tools: 26 }))).toBe("26 tools · mcp.context7.com");
+    expect(serverLine(server("claude", "a", "connected", { tools: 26 }))).toBe("26 tools, mcp.context7.com");
     expect(serverLine(server("claude", "a", "connected", { transport: "stdio", target: "npx x", tools: null }))).toBe("Runs on the machine");
   });
 });

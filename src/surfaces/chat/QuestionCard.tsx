@@ -123,7 +123,7 @@ export function QuestionCard({ block, hot = false, onAnswer }: Props) {
         <Options key={current.question} question={current} chosen={pick.chosen} onChoose={choose} />
         <label className={CHOICE}>
           <span className="crew-keycap" {...(pick.other.trim() ? { "data-checked": "" } : {})}>
-            {LETTERS[current.options.length] ?? "·"}
+            {LETTERS[current.options.length] ?? current.options.length + 1}
           </span>
           <input
             ref={other}
@@ -197,7 +197,7 @@ function Options({
               onCheckedChange={() => onChoose(option.label)}
               className="crew-keycap outline-none focus-visible:ring-2 focus-visible:ring-focus/50"
             >
-              {LETTERS[index] ?? "·"}
+              {LETTERS[index] ?? index + 1}
             </Checkbox.Root>
             <OptionLabel option={option} />
           </label>
@@ -215,7 +215,7 @@ function Options({
       {question.options.map((option, index) => (
         <label key={option.label} className={CHOICE}>
           <Radio.Root value={option.label} className="crew-keycap outline-none focus-visible:ring-2 focus-visible:ring-focus/50">
-            {LETTERS[index] ?? "·"}
+            {LETTERS[index] ?? index + 1}
           </Radio.Root>
           <OptionLabel option={option} />
         </label>
@@ -279,7 +279,7 @@ export function ChoiceList({
         {options.map((option, index) => (
           <button key={option.label} type="button" disabled={held} onClick={() => choose(option.label)} className={`${CHOICE} text-left`}>
             <span className="crew-keycap" aria-hidden>
-              {LETTERS[index] ?? "·"}
+              {LETTERS[index] ?? index + 1}
             </span>
             <OptionLabel option={option} />
           </button>
@@ -314,7 +314,7 @@ export function AnsweredChoice({
       <div role="group" aria-label="Your reply" className="crew-options flex flex-col">
         <label data-static className={CHOICE}>
           <span className="crew-keycap" data-checked="">
-            {LETTERS[index] ?? "·"}
+            {LETTERS[index] ?? index + 1}
           </span>
           <OptionLabel option={option} />
         </label>
@@ -394,7 +394,7 @@ export function AnsweredQuestions({ block }: { block: Block }) {
               {question.options.map((option, index) => (
                 <label key={option.label} data-static {...(chosen.has(option.label) ? {} : { "data-dim": "" })} className={CHOICE}>
                   <span className="crew-keycap" {...(chosen.has(option.label) ? { "data-checked": "" } : {})}>
-                    {LETTERS[index] ?? "·"}
+                    {LETTERS[index] ?? index + 1}
                   </span>
                   <OptionLabel option={option} />
                 </label>
@@ -402,7 +402,7 @@ export function AnsweredQuestions({ block }: { block: Block }) {
               {other ? (
                 <label data-static className={CHOICE}>
                   <span className="crew-keycap" data-checked="">
-                    {LETTERS[question.options.length] ?? "·"}
+                    {LETTERS[question.options.length] ?? question.options.length + 1}
                   </span>
                   <span className="min-w-0">{other}</span>
                 </label>

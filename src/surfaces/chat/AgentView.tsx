@@ -57,7 +57,7 @@ const open: symbol[] = [];
 
 /** Why there is nothing to write to, and the keys the thread answers to. */
 function ReadOnlyFooter({ entry, parent, stoppable }: { entry: PanelEntry; parent: string; stoppable: boolean }) {
-  const why = entry.kind === 'shell' ? 'Output of a shell' : `Read only · its report goes to ${parent}`;
+  const why = entry.kind === 'shell' ? 'Output of a shell' : `Read only. Its report goes to ${parent}`;
   return (
     <div
       className="mx-auto flex h-11 w-full max-w-chat shrink-0 items-center gap-2 px-6 text-[11.5px] text-placeholder"
@@ -69,8 +69,9 @@ function ReadOnlyFooter({ entry, parent, stoppable }: { entry: PanelEntry; paren
         <kbd className="font-sans">esc</kbd> back
         {stoppable && (
           <>
-            {' '}
-            · <kbd className="font-sans">x</kbd> stop
+            <span className="ml-3">
+              <kbd className="font-sans">x</kbd> stop
+            </span>
           </>
         )}
       </span>
@@ -183,7 +184,7 @@ export function AgentView({
   if (entry.kind === 'shell') meta.push(command?.command ?? entry.title);
   else {
     if (entry.kind === 'session') meta.push('yours');
-    else if (entry.model) meta.push(entry.effort ? `${entry.model} · ${entry.effort}` : entry.model);
+    else if (entry.model) meta.push(entry.effort ? `${entry.model} (${entry.effort})` : entry.model);
     if (entry.kind === 'subagent' && parent) meta.push(`reports to ${parent.name}`);
     else if (entry.kind === 'session' && (startedBy ?? parent?.name)) meta.push(`started by ${startedBy ?? parent!.name}`);
   }
@@ -217,7 +218,7 @@ export function AgentView({
   if (onBack) {
     return (
       <div ref={root} className="absolute inset-0 z-20 flex flex-col bg-canvas" data-agent-view={entry.id} {...(active && stoppable ? { "data-keys": "x" } : {})}>
-        <header data-thread-header title={[...meta, branch, tokens && tokensTitle(entry)].filter(Boolean).join(' · ')} className="flex shrink-0 items-center gap-2 pt-3 pr-4 pb-2 pl-2.5">
+        <header data-thread-header title={[...meta, branch, tokens && tokensTitle(entry)].filter(Boolean).join(', ')} className="flex shrink-0 items-center gap-2 pt-3 pr-4 pb-2 pl-2.5">
           <button type="button" onClick={onBack} aria-label="All subagents" title="All subagents" className="grid size-6 shrink-0 place-items-center rounded-chrome text-icon hover:bg-hover hover:text-text">
             <ChevronLeftIcon className="size-3.5" />
           </button>
@@ -225,8 +226,10 @@ export function AgentView({
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[13.5px] leading-[18px] font-medium">{name}</span>
             {/* What it runs on, what it used, how long it ran. */}
-            <span className="truncate text-[11.5px] leading-4 text-text-muted tabular-nums">
-              {[model, tokens, elapsed].filter(Boolean).join(' · ')}
+            <span className="truncate text-[11.5px] leading-4 text-text-muted tabular-nums [&>*+*]:ml-2.5">
+              {[model, tokens, elapsed].filter(Boolean).map((part, index) => (
+                <span key={index}>{part}</span>
+              ))}
             </span>
           </span>
           {stoppable && (
@@ -251,7 +254,7 @@ export function AgentView({
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-16 bg-gradient-to-b from-canvas via-canvas/90 to-transparent" />
       <header className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center gap-2 px-6" data-thread-header>
         <div
-          title={[...meta, branch, tokens && tokensTitle(entry)].filter(Boolean).join(' · ')}
+          title={[...meta, branch, tokens && tokensTitle(entry)].filter(Boolean).join(', ')}
           className={`pointer-events-auto flex h-9 max-w-full min-w-0 items-center gap-2 rounded-full bg-surface pl-3 shadow-float ${stoppable ? 'pr-1' : 'pr-3'}`}
         >
           <EntryIcon entry={entry} className="size-4 shrink-0" />

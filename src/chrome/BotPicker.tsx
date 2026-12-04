@@ -139,7 +139,7 @@ export function BotPicker({ workspaces, workspaceId, sessionId, onChange }: Prop
           <>
             <BotAvatar seed={chosen.id} bare className="size-4" />
             <span className="truncate">{chosen.name}</span>
-            <span className="truncate font-normal opacity-70">· {chosenWorkspace.name}</span>
+            <span className="truncate font-normal opacity-70">{chosenWorkspace.name}</span>
           </>
         ) : loaded === null && sessionId ? (
           "Loading…"

@@ -569,7 +569,7 @@ test("a session's connectors show under the prompt, a dot says one needs the use
     await chip.waitFor();
     assert.equal((await chip.innerText()).trim(), "Connectors");
     await chip.locator('[data-status-dot="warning"]').waitFor({ state: "attached" });
-    assert.equal(await chip.getAttribute("title"), "1 needs sign-in · 1 failed");
+    assert.equal(await chip.getAttribute("title"), "1 needs sign-in, 1 failed");
 
     await chip.click();
     const sheet = crew.window.locator("[data-connectors-sheet]:visible");

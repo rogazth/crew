@@ -258,7 +258,7 @@ function ColorPicker({ provider, name, config }: { provider: string; name: strin
                     type="button"
                     disabled={off}
                     aria-label={off ? `${color.label}, in use` : color.label}
-                    title={off ? `${color.label} · in use` : color.label}
+                    title={off ? `${color.label}, in use` : color.label}
                     onClick={() => setRingColor(provider, color.id)}
                     className="grid h-9 place-items-center rounded-lg outline-none enabled:hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/50 disabled:cursor-default"
                   >

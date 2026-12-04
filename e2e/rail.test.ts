@@ -49,7 +49,7 @@ async function listed(crew: Crew): Promise<Workspace[]> {
 function panelRows(crew: Crew): Promise<string[]> {
   return crew.window
     .locator("[data-sidebar-panel] button[data-session]")
-    .evaluateAll((rows) => rows.map((row) => (row.getAttribute("title") ?? "").split(" — ")[0] ?? ""));
+    .evaluateAll((rows) => rows.map((row) => (row.getAttribute("title") ?? "").split("\n")[0] ?? ""));
 }
 
 /** crewd has `workspace` active, and the panel lists exactly its sessions. */

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { BotIcon, MessagesSquareIcon, LayersIcon, SquareIcon, TerminalIcon } from "lucide-react";
+import { BanIcon, BotIcon, MessagesSquareIcon, LayersIcon, SquareIcon, TerminalIcon } from "lucide-react";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { useNow } from "../../hooks/useNow";
 import { entryAge, entryDetail, panelSummary, stepCursor, type PanelEntry, type PanelKind, type PanelState } from "../../lib/backgroundPanel";
@@ -225,8 +225,8 @@ export function QuietStop({ entry, onStop }: { entry: PanelEntry; onStop: () => 
   if (entry.state !== "running") return <span className="w-12 shrink-0" />;
   if (!entry.stoppable)
     return (
-      <span title={entry.stopNote ?? "It can't be stopped on its own"} className="w-12 shrink-0 text-right text-[11px] text-placeholder">
-        —
+      <span title={entry.stopNote ?? "It can't be stopped on its own"} className="flex w-12 shrink-0 justify-end text-placeholder">
+        <BanIcon aria-label="Can't be stopped" className="size-3" />
       </span>
     );
   return (

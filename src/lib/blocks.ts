@@ -440,7 +440,7 @@ export function answerSummary(block: Block): string {
   if (!ask) return "";
   if (ask.dismissed) return "Dismissed";
   if (!ask.answers) return "";
-  return ask.questions.flatMap((q) => ask.answers?.[q.question] || []).join(" · ");
+  return ask.questions.flatMap((q) => ask.answers?.[q.question] || []).join(", ");
 }
 
 /**

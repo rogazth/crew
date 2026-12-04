@@ -87,7 +87,7 @@ export function chipLabel(status: McpStatus | null | undefined): string | null {
   const failed = count(status, "failed");
   if (auth > 0) parts.push(`${auth} ${auth === 1 ? "needs" : "need"} sign-in`);
   if (failed > 0) parts.push(`${failed} failed`);
-  return parts.length > 0 ? parts.join(" · ") : null;
+  return parts.length > 0 ? parts.join(", ") : null;
 }
 
 /** The state as a row says it. */

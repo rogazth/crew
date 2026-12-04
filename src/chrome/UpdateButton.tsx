@@ -113,9 +113,11 @@ export function ReleaseCard({ release, phase: update, progress, onDownload, onSk
         <CrewGlyph className="size-9" />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-[15px] font-semibold tracking-[-0.01em]">Crew {release.version}</span>
-          <span className="text-[12px] text-text-muted">
-            You have {release.current}
-            {[release.size, release.date].filter(Boolean).map((part) => ` · ${part}`)}
+          <span className="flex flex-wrap gap-x-3 text-[12px] text-text-muted">
+            <span>You have {release.current}</span>
+            {[release.size, release.date].filter(Boolean).map((part) => (
+              <span key={part}>{part}</span>
+            ))}
           </span>
         </div>
         {onClose && <IconButton icon={XIcon} label="Close" className="size-7" onClick={onClose} />}

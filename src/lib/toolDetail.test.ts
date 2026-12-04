@@ -199,7 +199,7 @@ describe("a result with no shape of its own", () => {
 
   it("reads an old transcript's raw MCP name as its server and tool", () => {
     const row = tool({ kind: "output", text: "{}" }, "completed", "mcp__chrome-devtools__take_snapshot");
-    expect(toolLine(row).text).toBe("chrome-devtools · take snapshot");
+    expect(toolLine(row).text).toBe("chrome-devtools: take snapshot");
   });
 
   it("has nothing to open when it answered blank", () => {
@@ -229,7 +229,7 @@ describe("the shaped tools", () => {
 
   it("names an MCP call by its server and tool", () => {
     const row = tool({ kind: "mcp", server: "claude_ai_Notion", tool: "notion-fetch", output: "{}" });
-    expect(toolLine(row).text).toBe("Notion · notion fetch");
+    expect(toolLine(row).text).toBe("Notion: notion fetch");
     expect(hasBody(row)).toBe(true);
   });
 });
@@ -247,6 +247,10 @@ describe("a Crew tool's title", () => {
     expect(prettyTitle("Crew")).toBe("Crew");
     expect(prettyTitle("Crew Release notes", "mcp__crew__start_session")).toBe("Crew Release notes");
     expect(prettyTitle("Crew daemon is not reachable", "Bash")).toBe("Crew daemon is not reachable");
-    expect(prettyTitle("mcp__chrome-devtools__take_snapshot")).toBe("chrome-devtools · take snapshot");
+    expect(prettyTitle("mcp__chrome-devtools__take_snapshot")).toBe("chrome-devtools: take snapshot");
+  });
+
+  it("writes again an MCP title saved with the old separator", () => {
+    expect(prettyTitle("chrome-devtools \u00b7 take snapshot", "mcp__chrome-devtools__take_snapshot")).toBe("chrome-devtools: take snapshot");
   });
 });

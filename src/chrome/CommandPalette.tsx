@@ -368,7 +368,7 @@ export function CommandPalette(props: Props) {
     }
     const space = workspaces.find((w) => w.id === session.workspaceId)?.name;
     const tree = session.worktree?.split("/").filter(Boolean).at(-1);
-    return [space, tree].filter(Boolean).join(" · ");
+    return [space, tree].filter(Boolean).join(", ");
   };
 
   return (

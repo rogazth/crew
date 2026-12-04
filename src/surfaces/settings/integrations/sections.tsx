@@ -229,8 +229,8 @@ export function Installed() {
         const worst = mine.length === 0 ? "pending" : worstOf(mine);
         const bad = mine.filter((a) => a.state === worst);
         const word = ACCOUNT_PROBLEM[worst];
-        // With several accounts, say which one: "Work · Needs authentication".
-        const account = word && (mine.length > 1 && bad.length < mine.length ? `${bad.map((a) => a.label).join(", ")} · ${word}` : word);
+        // With several accounts, say which one: "Work: Needs authentication".
+        const account = word && (mine.length > 1 && bad.length < mine.length ? `${bad.map((a) => a.label).join(", ")}: ${word}` : word);
         return (
           <Tile
             key={connector.id}

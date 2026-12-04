@@ -322,7 +322,7 @@ function MachineCard({
   const progress = busy ? busy.label : link.status === "connecting" ? "Connecting" : null;
   const where = local ? (info?.hostname ?? null) : whereOf(link);
   const about = where && info?.os ? `${where} (${info.os})` : (where ?? info?.os ?? "");
-  const dash = <span className="text-text-muted">—</span>;
+  const dash = <span className="text-text-muted">No data</span>;
 
   return (
     <article data-setting={`env-${link.id}`} className="flex flex-col rounded-[14px] bg-card">
@@ -389,7 +389,7 @@ function Stat({ label, sub, chart = false, children }: { label: string; sub?: Re
 
 /** What crewd runs there; with an update, what it runs and what it goes to. */
 function Version({ link, newer }: { link: EnvLink; newer: string | null }) {
-  if (!link.version) return <span className="text-text-muted">—</span>;
+  if (!link.version) return <span className="text-text-muted">Unknown</span>;
   if (!newer) return <span className="tabular-nums">{link.version}</span>;
   return (
     <span className="tabular-nums">
