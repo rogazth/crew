@@ -262,7 +262,7 @@ const ONCE_AT = new Intl.DateTimeFormat("en-US", {
 
 export function describeSchedule(schedule: Schedule): string {
   if (schedule.kind === "cron") return `Cron ${schedule.expression}`;
-  if (schedule.kind === "once") return `Once · ${ONCE_AT.format(schedule.at)}`;
+  if (schedule.kind === "once") return `Once on ${ONCE_AT.format(schedule.at)}`;
   if (schedule.kind === "interval") {
     if (schedule.minutes % 60 === 0) {
       const hours = schedule.minutes / 60;

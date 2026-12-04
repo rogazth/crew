@@ -21,7 +21,6 @@ import { useRules } from "../hooks/useRules";
 import { useSettingsDialog } from "../hooks/useSettingsDialog";
 import { BOT_AVATARS, dealSeeds, type BotFace } from "../lib/botAvatar";
 import { capNote } from "../lib/memory";
-import { tidiesOvernight } from "../lib/dreaming";
 import { SUBMIT_KEYS } from "../lib/hotkey";
 import { DEFAULT_PROVIDER, defaultModelOf, type ProviderId } from "../lib/providers";
 import { describeSchedule, parseSchedule } from "../lib/routines";
@@ -142,7 +141,8 @@ function BotSettings({
               <InstructionsField label="Description" value={bot.description} onKeep={(description) => patch({ description })} placeholder={DESCRIPTION} />
             </Section>
             <Section title="Memory" aside={rules.rows ? capNote(rules.rows.flatMap((row) => (row.id ? [{ origin: row.origin, body: row.text }] : []))) : null}>
-              <MemoryCard rules={rules} tidy={tidiesOvernight(bot.provider) ? { botId: bot.id } : null} />
+              {/* TODO: remove before release, temporary for testing the overnight tidy (`tidyBotId`). */}
+              <MemoryCard rules={rules} tidyBotId={bot.provider === "claude" || bot.provider === "codex" ? bot.id : null} />
             </Section>
             <Section title="Runs on">
               <RunsOn provider={bot.provider} model={bot.model || defaultModelOf(bot.provider)} autonomy={bot.autonomy} onChange={patch} />
@@ -319,7 +319,7 @@ function Routines({ botId, onNew, onOpen }: { botId: string; onNew: () => void; 
           key={routine.id}
           icon={<CalendarClockIcon className="size-4" />}
           title={routine.name || "Untitled"}
-          line={`${describeSchedule(parseSchedule(routine.schedule))}${routine.enabled ? "" : " · Off"}`}
+          line={`${describeSchedule(parseSchedule(routine.schedule))}${routine.enabled ? "" : " (off)"}`}
           onClick={() => onOpen(routine.id)}
         >
           <ChevronRightIcon data-row-go className="size-4 text-icon transition-colors group-hover:text-text" />
@@ -345,7 +345,7 @@ function FacePicker({ seed, face, onChange }: { seed: string; face: BotFace; onC
   const style = face.style ?? avatar;
   return (
     <PaneCard label="Face">
-      <PaneRow title="Style" line={`${BOT_AVATARS.find((a) => a.id === style)?.label ?? style}${face.style ? "" : " · everyone's"}`}>
+      <PaneRow title="Style" line={`${BOT_AVATARS.find((a) => a.id === style)?.label ?? style}${face.style ? "" : " (everyone's)"}`}>
         <div role="radiogroup" aria-label="Face style" className="flex items-center gap-0.5">
           {BOT_AVATARS.map((option) => (
             <Choice

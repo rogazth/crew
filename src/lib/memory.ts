@@ -12,15 +12,11 @@ type Written = { origin?: RuleOrigin | undefined; createdAt?: number | undefined
 
 const learnedOf = (rules: (Written & { body: string })[]) => rules.filter((rule) => rule.origin === "learned" || rule.origin === "dreaming");
 
-/**
- * What a card says of who wrote an entry: "From you", or "Learned" with the day it was
- * made, and "overnight" when the tidy-up wrote it.
- */
+/** What a card says of who wrote an entry: "From you", or "Learned" with the day it was made ("Learned Dec 3"). */
 export function entryBadge(rule: Written, locale?: string): { label: string; learned: boolean } {
   if (rule.origin === "learned" || rule.origin === "dreaming") {
     const day = rule.createdAt ? new Date(rule.createdAt).toLocaleDateString(locale, { day: "numeric", month: "short" }) : "";
-    const parts = ["Learned", ...(day ? [day] : []), ...(rule.origin === "dreaming" ? ["overnight"] : [])];
-    return { label: parts.join(" · "), learned: true };
+    return { label: day ? `Learned ${day}` : "Learned", learned: true };
   }
   return { label: "From you", learned: false };
 }

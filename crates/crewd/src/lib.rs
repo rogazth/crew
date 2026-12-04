@@ -2078,22 +2078,12 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let id = save.id.clone();
             json(block(move || bot_rules(&store, &id, Some(save))).await?)
         }
-        // The overnight tidy-up of a bot's memory: its last run, taking it back, and running it now.
-        "bot_dream_last" => {
-            let proto::BotDream { bot_id } = parse(params)?;
-            let store = hosts.store.clone();
-            json(block(move || Ok(crew_core::dreaming::last(&store, &bot_id)?.as_ref().map(dream_pass))).await?)
-        }
-        "bot_dream_undo" => {
-            let proto::BotDreamUndo { bot_id, pass_id } = parse(params)?;
-            let store = hosts.store.clone();
-            let undone = block(move || crew_core::dreaming::undo(&store, &bot_id, pass_id)).await?;
-            json(proto::DreamUndone { restored: undone.restored as i64, kept: undone.kept as i64 })
-        }
+        // TODO: remove before release, temporary for testing the overnight tidy.
+        // Tidies a bot's memory now; the nightly run is `serve`'s own tick.
         "bot_dream_run" => {
             let proto::BotDream { bot_id } = parse(params)?;
             let turns = hosts.turns.clone();
-            json(block(move || turns.dream_now(&bot_id).map(|pass| dream_pass(&pass))).await?)
+            json(block(move || turns.dream_now(&bot_id).map(|_| ())).await?)
         }
         "workspace_icon_get" => {
             let get: proto::WorkspaceIconGet = parse(params)?;
@@ -4025,65 +4015,6 @@ mod tests {
             (updated.session.id.as_str(), updated.session.description.as_str()),
             (session_id.as_str(), "You keep the notes.")
         );
-        handle.shutdown();
-    }
-
-    /// The sheet reads a bot's last overnight tidy-up and takes it back: the entry is as it was,
-    /// and the run says so.
-    #[tokio::test]
-    async fn the_bot_sheet_undoes_the_last_tidy_up_run() {
-        use crew_core::dreaming::{self, Kind, NewPass, Op};
-        use crew_core::rules::{self, Change, Origin, Owner};
-        let dir = test_dir("bot-dream");
-        let handle = test_serve(&dir);
-        let mut ws = connect_authed(&handle).await;
-        let bot = seed_bot(&mut ws, dir.to_str().unwrap()).await;
-        let last = rpc(&mut ws, 62, "bot_dream_last", serde_json::json!({ "botId": bot })).await;
-        assert!(last.ok && last.result.map_or(true, |result| result.is_null()), "nothing has run");
-
-        // A run changed an entry, as the daemon's own turn would have written it.
-        let store = Store::open(dir.join("crew.sqlite3")).expect("store");
-        let owner = Owner::Bot(&bot);
-        rules::apply(&store, owner, vec![Change::Add { body: "The deploy needs the VPN.".into(), origin: Origin::Learned }])
-            .unwrap()
-            .unwrap();
-        let memory = rules::list(&store, owner).unwrap();
-        let edit = Op { kind: Kind::Edit, id: 1, content: "The staging deploy needs the VPN.".into(), quote: String::new() };
-        let pass = dreaming::apply(
-            &store,
-            &bot,
-            vec![edit],
-            &memory,
-            NewPass { started_at: 1_790_000_000_000, to_block: 3, usage: None },
-        )
-        .unwrap();
-
-        let last: Option<proto::DreamPass> =
-            serde_json::from_value(rpc(&mut ws, 63, "bot_dream_last", serde_json::json!({ "botId": bot })).await.result.unwrap())
-                .unwrap();
-        let last = last.expect("a run");
-        assert_eq!((last.id, last.status.as_str(), last.at), (pass.id, "ok", 1_790_000_000_000));
-        assert_eq!(
-            last.changes,
-            [proto::DreamChange {
-                op: "edit".into(),
-                id: "m1".into(),
-                body: "The staging deploy needs the VPN.".into(),
-                before: Some("The deploy needs the VPN.".into()),
-            }]
-        );
-
-        let undo = serde_json::json!({ "botId": bot, "passId": pass.id });
-        let undone: proto::DreamUndone =
-            serde_json::from_value(rpc(&mut ws, 64, "bot_dream_undo", undo.clone()).await.result.unwrap()).unwrap();
-        assert_eq!(undone, proto::DreamUndone { restored: 1, kept: 0 });
-        let read = rpc(&mut ws, 65, "bot_rules_get", serde_json::json!({ "id": bot })).await;
-        let rules: BotRules = serde_json::from_value(read.result.expect("rules")).unwrap();
-        assert_eq!(rules.rules[0].body, "The deploy needs the VPN.");
-        // Only a run that has not been undone can be.
-        assert!(rpc(&mut ws, 66, "bot_dream_undo", undo).await.error.is_some());
-        let again = rpc(&mut ws, 67, "bot_dream_run", serde_json::json!({ "botId": bot })).await;
-        assert!(again.error.is_some_and(|error| error.contains("Nothing new")), "no messages from the user yet");
         handle.shutdown();
     }
 

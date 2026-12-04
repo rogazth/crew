@@ -277,13 +277,22 @@ pub fn tidy(body: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     /// A new entry, with who wrote it. A workspace's has no origin to keep.
-    Add { body: String, origin: Origin },
+    Add {
+        body: String,
+        origin: Origin,
+    },
     /// Its words change; who wrote it does not. The user's edit: held to no cap.
-    Edit { id: i64, body: String },
+    Edit {
+        id: i64,
+        body: String,
+    },
     Remove(i64),
     /// What the bot does to an entry it believes is its own (learned): [`Change::Edit`] held to the
     /// learned cap, refused if the entry turned out to be the user's by the time it is written.
-    EditLearned { id: i64, body: String },
+    EditLearned {
+        id: i64,
+        body: String,
+    },
     /// [`Change::Remove`] with the same check.
     RemoveLearned(i64),
     /// A learned entry becomes the user's. Only the window asks for it.
@@ -395,7 +404,9 @@ pub(crate) fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusq
                         &format!("UPDATE {table} SET source = 'user', updated_at = ?3 WHERE {column} = ?1 AND number = ?2"),
                         params![owner.id(), same.id, now],
                     )?;
-                    return Ok(Ok(Done::Owned(read(conn, owner)?.into_iter().find(|rule| rule.id == same.id).expect("just owned"))));
+                    return Ok(Ok(Done::Owned(
+                        read(conn, owner)?.into_iter().find(|rule| rule.id == same.id).expect("just owned"),
+                    )));
                 }
                 return Ok(Ok(Done::Repeated(same.clone())));
             }
@@ -468,17 +479,6 @@ pub(crate) fn apply_one(conn: &Connection, owner: Owner, change: Change) -> rusq
     })
 }
 
-/// Puts an entry back as it was, with its number, text, origin and time: what
-/// undoing a removal does. Numbers are never given twice, so the number is
-/// free; the cap is not checked, since the entry was there before.
-pub(crate) fn restore(conn: &Connection, bot_id: &str, rule: &Rule) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT OR IGNORE INTO bot_rules (bot_id, number, body, source, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![bot_id, rule.id, rule.body, rule.origin.source(), rule.created_at, rule.updated_at],
-    )?;
-    Ok(())
-}
-
 /// A message the user typed in this conversation, not a letter, a line of
 /// Crew's or a routine's prompt: what the trail numbers.
 pub fn typed_by_user(block: &Block) -> bool {
@@ -491,7 +491,11 @@ pub fn lines(owner: Owner, rules: &[Rule]) -> String {
     if rules.is_empty() {
         return "None yet.".into();
     }
-    rules.iter().map(|rule| format!("[{}] {}", owner.label(rule.id), crate::prompts::tag::body(&tidy(&rule.body)))).collect::<Vec<_>>().join("\n")
+    rules
+        .iter()
+        .map(|rule| format!("[{}] {}", owner.label(rule.id), crate::prompts::tag::body(&tidy(&rule.body))))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A bot's memory as it is shown, one entry a line, each with who wrote it:
@@ -575,7 +579,9 @@ mod tests {
     fn rules_are_kept_per_bot_and_go_with_it() {
         let (store, bot, _) = store();
         assert!(list(&store, Owner::Bot(&bot)).unwrap().is_empty());
-        apply(&store, Owner::Bot(&bot), vec![add("Never push to master"), add("Run the tests\n  before pushing")]).unwrap().unwrap();
+        apply(&store, Owner::Bot(&bot), vec![add("Never push to master"), add("Run the tests\n  before pushing")])
+            .unwrap()
+            .unwrap();
         assert_eq!(bodies(&store, &bot), ["Never push to master", "Run the tests before pushing"]);
         crate::session::delete(&store, bot.clone()).unwrap();
         let left: i64 = store.with(|conn| conn.query_row("SELECT COUNT(*) FROM bot_rules", [], |row| row.get(0))).unwrap();
@@ -690,7 +696,10 @@ mod tests {
     fn each_rule_is_one_line() {
         let (store, bot, _) = store();
         apply(&store, Owner::Bot(&bot), vec![add("Never push to master."), add("Run the tests.")]).unwrap().unwrap();
-        assert_eq!(lines(Owner::Bot(&bot), &list(&store, Owner::Bot(&bot)).unwrap()), "[m1] Never push to master.\n[m2] Run the tests.");
+        assert_eq!(
+            lines(Owner::Bot(&bot), &list(&store, Owner::Bot(&bot)).unwrap()),
+            "[m1] Never push to master.\n[m2] Run the tests."
+        );
         assert_eq!(lines(Owner::Bot(&bot), &[]), "None yet.");
     }
 
@@ -771,8 +780,15 @@ mod tests {
             apply(&store, owner, vec![learn(&format!("fact {n}"))]).unwrap().unwrap();
         }
         let refused = apply(&store, owner, vec![learn("one more")]).unwrap().unwrap_err();
-        assert_eq!(refused, Refused::Full { entries: LEARNED_MAX_ENTRIES, chars: learned_usage(&list(&store, owner).unwrap()).1 });
-        assert!(refused.say().starts_with("Your learned entries are full (200 entries or 8,000 characters)."), "{}", refused.say());
+        assert_eq!(
+            refused,
+            Refused::Full { entries: LEARNED_MAX_ENTRIES, chars: learned_usage(&list(&store, owner).unwrap()).1 }
+        );
+        assert!(
+            refused.say().starts_with("Your learned entries are full (200 entries or 8,000 characters)."),
+            "{}",
+            refused.say()
+        );
         // The user's own are not held back by it, and do not count.
         for n in 0..5 {
             apply(&store, owner, vec![add(&format!("order {n}"))]).unwrap().unwrap();
@@ -841,10 +857,14 @@ mod tests {
         let (store, bot, _) = store();
         let owner = Owner::Bot(&bot);
         let learned = added(apply(&store, owner, vec![learn("The VPN is needed")]));
-        let edited = apply(&store, owner, vec![Change::Edit { id: learned.id, body: "The VPN is needed for staging".into() }]).unwrap().unwrap();
+        let edited = apply(&store, owner, vec![Change::Edit { id: learned.id, body: "The VPN is needed for staging".into() }])
+            .unwrap()
+            .unwrap();
         assert!(matches!(&edited[..], [Done::Edited(rule)] if rule.origin == Origin::Learned));
         let owned = apply(&store, owner, vec![Change::Own(learned.id)]).unwrap().unwrap();
-        assert!(matches!(&owned[..], [Done::Owned(rule)] if rule.origin == Origin::User && rule.body == "The VPN is needed for staging"));
+        assert!(
+            matches!(&owned[..], [Done::Owned(rule)] if rule.origin == Origin::User && rule.body == "The VPN is needed for staging")
+        );
         assert_eq!(learned_usage(&list(&store, owner).unwrap()), (0, 0));
 
         let other = added(apply(&store, owner, vec![learn("Tests live in spec/")]));

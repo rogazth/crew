@@ -2,28 +2,22 @@
 //! for what it may change, when it is due and `crate::oneshot` for the run). It is not a turn of
 //! the bot: it has no process of the bot's, no token and no message in its
 //! conversation. The bot hears of what changed the way it hears of any change to
-//! its memory the user made, as a `<memory_update>` at its next turn, and the chat
-//! gets one line saying so.
+//! its memory the user made, as a `<memory_update>` at its next turn. Nothing is
+//! written in the chat.
 
 use std::sync::Mutex;
 use std::time::Instant;
-
-use crew_protocol::NoteKind;
 
 use super::TurnHost;
 use crate::dreaming::{self as night, NewPass, Pass};
 use crate::session;
 use crate::store::now_millis;
 
-/// The kind of the line a night that changed something leaves in the chat. Not
-/// `Quiet`: that is not drawn, and this is the one place the user is told.
-const PASS_NOTE: NoteKind = NoteKind::Note;
-
 /// What the host keeps of the tidy-up.
 #[derive(Default)]
 pub(crate) struct Dreaming {
     /// One run at a time in the daemon: each is a process, and the nightly
-    /// tick, the button and a test would otherwise start them side by side.
+    /// tick, a run asked for now and a test would otherwise start them side by side.
     gate: Mutex<()>,
 }
 
@@ -50,6 +44,8 @@ impl TurnHost {
         }
     }
 
+    // TODO: remove before release, temporary for testing the overnight tidy (`bot_dream_run`; the
+    /// tests here use it too, so it can stay under `cfg(test)` once the button goes).
     /// Tidies `bot_id`'s memory now, whatever the hour and the user's silence: the
     /// button, and a real test. Refused when the bot has a turn running or its
     /// user wrote nothing since the last run.
@@ -123,9 +119,6 @@ impl TurnHost {
             usage = %usage.as_ref().map(|usage| usage.to_string()).unwrap_or_default(),
             "dream.finished"
         );
-        if let Some(note) = done.note() {
-            self.transcripts.append_system(bot_id, &note, PASS_NOTE);
-        }
         // A dialog open on this bot reads its memory again.
         self.store.session_changed(bot_id);
         Ok(done)
@@ -240,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn a_night_pass_changes_the_memory_and_says_so_once() {
+    fn a_night_pass_changes_the_memory_once_and_says_nothing_in_the_chat() {
         let night = night(ANSWER);
         let changed = std::sync::Arc::new(Mutex::new(0));
         let seen = changed.clone();
@@ -256,7 +249,7 @@ mod tests {
         assert_eq!(memory.len(), 1);
         assert_eq!((memory[0].body.as_str(), memory[0].origin), ("The user wants answers in two lines", Origin::Dreaming));
         assert_eq!(pass.dropped, 0);
-        assert_eq!(night.notes(), ["Memory tidied overnight: 1 learned."]);
+        assert!(night.notes().is_empty(), "{:?}", night.notes());
         assert!(*changed.lock().unwrap() >= 1, "a dialog is told");
         let stdin = std::fs::read_to_string(night.dir.join("seen.stdin")).unwrap();
         assert!(
@@ -265,16 +258,15 @@ mod tests {
         );
         assert!(stdin.contains("[you] Hecho: dos líneas."), "{stdin}");
 
-        // Nothing new from the user: the tick and the button both leave it be, and the chat gets no second line.
+        // Nothing new from the user: the tick and the button both leave it be.
         std::fs::remove_file(night.dir.join("ran")).unwrap();
         night.host.dream_due();
         assert_eq!(night.host.dream_now(&night.bot.id).unwrap_err(), "Nothing new since the last run.");
         assert!(!night.ran());
-        assert_eq!(night.notes().len(), 1);
     }
 
     #[test]
-    fn a_pass_that_changes_nothing_leaves_no_line() {
+    fn a_pass_that_changes_nothing_leaves_the_memory_alone() {
         let night = night(r#"printf '%s\n' '{"is_error":false,"structured_output":{"operations":[]}}'"#);
         let pass = night.host.dream_now(&night.bot.id).unwrap();
         assert_eq!(pass.status, "empty");

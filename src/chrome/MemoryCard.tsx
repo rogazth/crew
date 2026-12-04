@@ -1,20 +1,23 @@
 // A bot's memory, one list in a card: every entry says who wrote it ("From you", or "Learned" with its day),
 // can be edited where it reads and removed, and a learned one can be kept as the user's. The entries are
 // read and written by useRules, as the workspace's rules are (RulesCard), but this card is the bot's alone.
-import { ChevronDownIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { IconButton } from "./kit";
 import { Kept } from "./SettingsSection";
-import { useDream } from "../hooks/useDream";
+import * as api from "../lib/api";
 import type { useRules } from "../hooks/useRules";
-import { changeLine, tidyLine } from "../lib/dreaming";
 import { entryActions, entryBadge } from "../lib/memory";
 import { newRuleRow } from "../lib/rules";
 
-/** The overnight tidy-up of a bot's memory: absent for a bot on a provider that does not do it. */
-export type Tidy = { botId: string };
-
-export function MemoryCard({ rules: { rows, error, commit, own }, tidy = null }: { rules: ReturnType<typeof useRules>; tidy?: Tidy | null }) {
+export function MemoryCard({
+  rules: { rows, error, commit, own },
+  tidyBotId = null,
+}: {
+  rules: ReturnType<typeof useRules>;
+  // TODO: remove before release, temporary for testing the overnight tidy.
+  tidyBotId?: string | null;
+}) {
   const [adding, setAdding] = useState(false);
   return (
     <>
@@ -83,75 +86,39 @@ export function MemoryCard({ rules: { rows, error, commit, own }, tidy = null }:
               <PlusIcon className="size-4" /> Add to memory
             </button>
           ))}
-        {tidy && <TidyRow {...tidy} />}
+        {tidyBotId && <TidyNow botId={tidyBotId} />}
       </div>
       {error && <p className="mt-1.5 text-[12px] text-danger">{error}</p>}
     </>
   );
 }
 
-/**
- * The card's last row: what the overnight tidy-up's last run did ("Tidied today: 1 learned, 1 removed") with
- * "Undo" and the list of changes it opens, and "Tidy now". It always runs, so there is nothing to switch;
- * before a first run it says "Tidies itself overnight" beside "Tidy now".
- */
-function TidyRow({ botId }: Tidy) {
-  const { pass, loaded, undone, busy, message, undo, run } = useDream(botId);
-  const [open, setOpen] = useState(false);
-  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+// TODO: remove before release, temporary for testing the overnight tidy.
+function TidyNow({ botId }: { botId: string }) {
+  const [running, setRunning] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const run = async () => {
+    setRunning(true);
+    setFailure(null);
+    try {
+      await api.botDreamRun(botId);
+    } catch (error) {
+      setFailure(error instanceof Error && error.message ? error.message : "The tidy-up could not run.");
+    } finally {
+      setRunning(false);
+    }
+  };
   return (
-    <div className="py-2.5">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-text-muted">
-        {loaded && !pass && <span>Tidies itself overnight</span>}
-        {pass && (
-          <>
-            <button
-              type="button"
-              aria-expanded={open}
-              onClick={() => setOpen((was) => !was)}
-              className="flex items-center gap-1 rounded-md outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-focus/50"
-            >
-              <Chevron className="size-3.5" />
-              {tidyLine(pass, undone)}
-            </button>
-            {pass.status === "ok" && (
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void undo()}
-                className="rounded-md outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-focus/50 disabled:opacity-50"
-              >
-                Undo
-              </button>
-            )}
-          </>
-        )}
-        <button
-          type="button"
-          disabled={busy !== null}
-          onClick={() => void run()}
-          className="rounded-md outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-focus/50 disabled:opacity-50"
-        >
-          {busy === "run" ? "Tidying…" : "Tidy now"}
-        </button>
-        {message && <span className="text-text-muted">{message}</span>}
-      </div>
-      {pass && open && (
-        <ul className="mt-1.5 space-y-1.5 text-[13px] leading-[18px]">
-          {pass.changes.map((change) => {
-            const line = changeLine(change);
-            return (
-              <li key={`${change.op}-${change.id}`} className="flex gap-2">
-                <span className="w-[4.5rem] shrink-0 text-[12px] text-text-muted">{line.verb}</span>
-                <span className="min-w-0 flex-1">
-                  {line.before && <span className="block text-text-muted line-through">{line.before}</span>}
-                  <span className={pass.status === "undone" ? "text-text-muted" : ""}>{line.text}</span>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+    <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-[13px] text-text-muted">
+      <button
+        type="button"
+        disabled={running}
+        onClick={() => void run()}
+        className="rounded-md outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-focus/50 disabled:opacity-50"
+      >
+        {running ? "Tidying…" : "Tidy now"}
+      </button>
+      {failure && <span className="text-[12px]">{failure}</span>}
     </div>
   );
 }

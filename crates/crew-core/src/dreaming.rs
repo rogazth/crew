@@ -4,7 +4,7 @@
 //! that its user wrote to since the last run, a model of its own reads
 //! what was said and the memory and answers with operations (add, edit,
 //! remove, each by id). Crew checks each one and applies the valid ones in
-//! one transaction, with a row of history the user can undo.
+//! one transaction, with a row of history.
 //!
 //! The model proposes; this module decides. It only ever creates and edits
 //! learned entries: the user's are never touched. A new entry has to quote
@@ -428,7 +428,7 @@ pub fn validate(ops: Vec<Op>, memory: &[Rule], quotes: &[String]) -> (Vec<Op>, u
 
 // ---- Runs and their history -------------------------------------------------
 
-/// What a change did, with what is needed to undo it. The history's `changes` column holds these.
+/// What a change did, with what it replaced. The history's `changes` column holds these.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Applied {
     Add { id: i64, body: String, quote: String },
@@ -446,24 +446,6 @@ impl Applied {
                 "created_at": created_at, "updated_at": updated_at
             }),
         }
-    }
-
-    fn from_json(value: &Value) -> Option<Self> {
-        let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
-        let number = |key: &str| value.get(key).and_then(Value::as_i64);
-        let id = number("id")?;
-        Some(match value.get("op")?.as_str()? {
-            "add" => Applied::Add { id, body: text("body")?, quote: text("quote").unwrap_or_default() },
-            "edit" => Applied::Edit { id, before: text("before")?, after: text("after")? },
-            "remove" => Applied::Remove {
-                id,
-                body: text("body")?,
-                origin: Origin::from_source(&text("origin")?),
-                created_at: number("created_at")?,
-                updated_at: number("updated_at").or(number("created_at"))?,
-            },
-            _ => return None,
-        })
     }
 }
 
@@ -487,17 +469,6 @@ impl Pass {
             count(|c| matches!(c, Applied::Edit { .. })),
             count(|c| matches!(c, Applied::Remove { .. })),
         )
-    }
-
-    /// The line for the chat: `Memory tidied overnight: 2 learned, 1 changed, 1 removed.`
-    pub fn note(&self) -> Option<String> {
-        let (added, edited, removed) = self.counts();
-        let parts: Vec<String> = [(added, "learned"), (edited, "changed"), (removed, "removed")]
-            .iter()
-            .filter(|(n, _)| *n > 0)
-            .map(|(n, what)| format!("{n} {what}"))
-            .collect();
-        (!parts.is_empty()).then(|| format!("Memory tidied overnight: {}.", parts.join(", ")))
     }
 }
 
@@ -546,7 +517,7 @@ pub fn apply(store: &Store, bot_id: &str, ops: Vec<Op>, snapshot: &[Rule], pass:
                     created_at: rule.created_at,
                     updated_at: rule.updated_at,
                 }),
-                // The same body was already there, or it is now the user's: nothing to do, nothing to undo.
+                // The same body was already there, or it is now the user's: nothing to do.
                 Ok(Done::Repeated(_)) | Ok(Done::Owned(_)) => dropped += 1,
                 Err(_) => dropped += 1,
             }
@@ -595,7 +566,7 @@ fn insert_pass(
 /// A run that failed: it changes nothing and does not move the cursor, and counts as an attempt
 /// (the next waits [`RETRY_AFTER_MS`]). There is no count of failures and no limit: it is tried
 /// again however many times it failed. Only the latest failure is kept, so a night of them does
-/// not push the runs the user can undo out of the history.
+/// not push the runs that changed something out of the history.
 pub fn failed(store: &Store, bot_id: &str, error: &str, pass: NewPass) -> Result<(), String> {
     let line: String = error.lines().next().unwrap_or_default().chars().take(300).collect();
     store.with(|conn| {
@@ -606,111 +577,6 @@ pub fn failed(store: &Store, bot_id: &str, error: &str, pass: NewPass) -> Result
         insert_pass(&tx, bot_id, &pass, "failed", Some(&line), "[]", 0)?;
         tx.commit()
     })
-}
-
-/// What undoing a run did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Undone {
-    pub restored: usize,
-    /// Changes left in place because the entry was changed since.
-    pub kept: usize,
-}
-
-fn pass_from(row: &rusqlite::Row) -> rusqlite::Result<Pass> {
-    let changes: String = row.get(4)?;
-    let changes =
-        serde_json::from_str::<Vec<Value>>(&changes).unwrap_or_default().iter().filter_map(Applied::from_json).collect();
-    Ok(Pass {
-        id: row.get(0)?,
-        started_at: row.get(1)?,
-        status: row.get(2)?,
-        to_block: row.get(3)?,
-        changes,
-        dropped: row.get::<_, i64>(5)? as usize,
-    })
-}
-
-/// The bot's last run that changed something: `ok`, or `undone` once it was undone.
-pub fn last(store: &Store, bot_id: &str) -> Result<Option<Pass>, String> {
-    store.with(|conn| {
-        conn.query_row(
-            "SELECT id, started_at, status, to_block, changes, dropped FROM dream_passes
-              WHERE bot_id = ?1 AND status IN ('ok', 'undone') ORDER BY id DESC LIMIT 1",
-            params![bot_id],
-            pass_from,
-        )
-        .optional()
-    })
-}
-
-/// Undoes `pass_id`, which has to be the bot's last run that changed
-/// something. What was added goes (if it is still the learned entry it was),
-/// what was edited goes back (if it still says what the run wrote), what was
-/// removed comes back with its number. An entry the user changed since stays
-/// as they left it.
-pub fn undo(store: &Store, bot_id: &str, pass_id: i64) -> Result<Undone, String> {
-    let owner = Owner::Bot(bot_id);
-    let done = store.with(|conn| {
-        let tx = conn.unchecked_transaction()?;
-        let pass = tx
-            .query_row(
-                "SELECT id, started_at, status, to_block, changes, dropped FROM dream_passes
-                  WHERE bot_id = ?1 AND status = 'ok' ORDER BY id DESC LIMIT 1",
-                params![bot_id],
-                pass_from,
-            )
-            .optional()?;
-        let Some(pass) = pass.filter(|pass| pass.id == pass_id) else {
-            return Ok(Err("Only the last run can be undone.".to_string()));
-        };
-        let (mut restored, mut kept) = (0, 0);
-        for change in pass.changes.iter().rev() {
-            let now = rules::read(&tx, owner)?;
-            let current = |id: i64| now.iter().find(|rule| rule.id == id);
-            match change {
-                Applied::Add { id, body, .. } => match current(*id) {
-                    Some(rule) if rule.origin.learned() && rule.body == *body => {
-                        tx.execute("DELETE FROM bot_rules WHERE bot_id = ?1 AND number = ?2", params![bot_id, id])?;
-                        restored += 1;
-                    }
-                    Some(_) => kept += 1,
-                    // The user removed it already: it is as undone as it gets.
-                    None => restored += 1,
-                },
-                Applied::Edit { id, before, after } => match current(*id) {
-                    Some(rule) if rule.origin.learned() && rule.body == *after => {
-                        tx.execute(
-                            "UPDATE bot_rules SET body = ?3, updated_at = ?4 WHERE bot_id = ?1 AND number = ?2",
-                            params![bot_id, id, before, now_millis()],
-                        )?;
-                        restored += 1;
-                    }
-                    _ => kept += 1,
-                },
-                Applied::Remove { id, body, origin, created_at, updated_at } => {
-                    // Its number taken, or its words already written under another: not put back twice.
-                    if current(*id).is_some() || now.iter().any(|rule| rule.body == *body) {
-                        kept += 1;
-                    } else {
-                        let rule = Rule {
-                            id: *id,
-                            body: body.clone(),
-                            origin: *origin,
-                            created_at: *created_at,
-                            updated_at: *updated_at,
-                        };
-                        rules::restore(&tx, bot_id, &rule)?;
-                        restored += 1;
-                    }
-                }
-            }
-        }
-        tx.execute("UPDATE dream_passes SET status = 'undone' WHERE id = ?1", params![pass_id])?;
-        tx.commit()?;
-        Ok(Ok(Undone { restored, kept }))
-    })??;
-    store.session_changed(bot_id);
-    Ok(done)
 }
 
 #[cfg(test)]
@@ -946,14 +812,16 @@ mod tests {
         assert_eq!(due(&store, &hub, at(2026, 12, 1, 3, 36)), [bot.clone()], "after the pause, in the same window");
         assert_eq!(cursor(&store, &bot).unwrap(), 0, "the cursor did not move");
 
-        // A real run in the history, then a night of failures: the run stays, undoable, and the
+        // A real run in the history, then a night of failures: the run stays and the
         // failures do not pile up.
         let done = apply(&store, &bot, vec![add("Dos líneas.", SAID)], &[], new_pass(at(2026, 12, 2, 3, 5), 1)).unwrap();
         say(&hub, &bot, "otra");
         for n in 0..40 {
             failed(&store, &bot, "claude: no answer\nmore", new_pass(at(2026, 12, 3, 3, 5) + n, 2)).unwrap();
         }
-        assert_eq!(last(&store, &bot).unwrap().map(|pass| pass.id), Some(done.id));
+        let kept: i64 =
+            store.with(|conn| conn.query_row("SELECT id FROM dream_passes WHERE status = 'ok'", [], |row| row.get(0))).unwrap();
+        assert_eq!(kept, done.id);
         let failures: i64 = store
             .with(|conn| conn.query_row("SELECT COUNT(*) FROM dream_passes WHERE status = 'failed'", [], |row| row.get(0)))
             .unwrap();
@@ -1261,8 +1129,8 @@ mod tests {
         );
     }
 
-    /// One run with an add, an edit and a remove, and what the memory was before.
-    fn one_night() -> (Store, String, Vec<Rule>, Pass) {
+    /// One run with an add, an edit and a remove.
+    fn one_night() -> (Store, String, Pass) {
         let (store, bot) = store();
         put(&store, &bot, "Never push to master.", Origin::User);
         put(&store, &bot, "The deploy needs the VPN.", Origin::Learned);
@@ -1281,15 +1149,14 @@ mod tests {
             &said(),
         );
         let pass = apply(&store, &bot, stands, &before, new_pass(now_millis(), 4)).unwrap();
-        (store, bot, before, pass)
+        (store, bot, pass)
     }
 
     #[test]
     fn a_pass_writes_dreaming_entries_and_a_row_of_history() {
-        let (store, bot, _, pass) = one_night();
+        let (store, bot, pass) = one_night();
         assert_eq!(pass.status, "ok");
         assert_eq!(pass.counts(), (1, 1, 1));
-        assert_eq!(pass.note().as_deref(), Some("Memory tidied overnight: 1 learned, 1 changed, 1 removed."));
         let now = memory(&store, &bot);
         assert_eq!(
             now.iter().find(|rule| rule.id == 7).map(|rule| (rule.body.as_str(), rule.origin)),
@@ -1298,76 +1165,9 @@ mod tests {
         assert_eq!(now.iter().find(|rule| rule.id == 2).unwrap().body, "The staging deploy needs the VPN.");
         assert!(now.iter().all(|rule| rule.id != 3));
         assert_eq!(cursor(&store, &bot).unwrap(), 4);
-        assert_eq!(last(&store, &bot).unwrap().unwrap().changes, pass.changes);
-        // A pass with nothing to change is an `empty` row and says nothing.
+        // A pass with nothing to change is an `empty` row.
         let empty = apply(&store, &bot, vec![], &now, new_pass(now_millis(), 9)).unwrap();
-        assert_eq!((empty.status.as_str(), empty.note()), ("empty", None));
-    }
-
-    #[test]
-    fn undo_restores_adds_edits_and_removes_with_their_ids() {
-        let (store, bot, before, pass) = one_night();
-        let undone = undo(&store, &bot, pass.id).unwrap();
-        assert_eq!(undone, Undone { restored: 3, kept: 0 });
-        let key = |rules: Vec<Rule>| {
-            rules.into_iter().map(|rule| (rule.id, rule.body, rule.origin, rule.created_at)).collect::<Vec<_>>()
-        };
-        assert_eq!(key(memory(&store, &bot)), key(before));
-        // The number the bot would give next is still a new one: 7 was never reused.
-        assert_eq!(put(&store, &bot, "Next", Origin::Learned), 8);
-        assert_eq!(last(&store, &bot).unwrap().unwrap().status, "undone");
-        assert!(undo(&store, &bot, pass.id).is_err(), "already undone");
-    }
-
-    #[test]
-    fn undo_keeps_what_the_user_changed_since() {
-        let (store, bot, _, pass) = one_night();
-        // They made the new entry theirs, and rewrote the edited one.
-        rules::apply(&store, Owner::Bot(&bot), vec![Change::Own(7)]).unwrap().unwrap();
-        rules::apply(&store, Owner::Bot(&bot), vec![Change::Edit { id: 2, body: "Always use the VPN.".into() }])
-            .unwrap()
-            .unwrap();
-        let undone = undo(&store, &bot, pass.id).unwrap();
-        assert_eq!(undone, Undone { restored: 1, kept: 2 });
-        let now = memory(&store, &bot);
-        assert_eq!(now.iter().find(|rule| rule.id == 7).unwrap().origin, Origin::User);
-        assert_eq!(now.iter().find(|rule| rule.id == 2).unwrap().body, "Always use the VPN.");
-        assert_eq!(now.iter().find(|rule| rule.id == 3).unwrap().body, "The ticket is 4312.");
-    }
-
-    /// An entry the user made theirs is not rewritten by an undo, even if it still says what the run wrote.
-    #[test]
-    fn undo_leaves_an_edited_entry_the_user_made_theirs() {
-        let (store, bot, _, pass) = one_night();
-        rules::apply(&store, Owner::Bot(&bot), vec![Change::Own(2)]).unwrap().unwrap();
-        let undone = undo(&store, &bot, pass.id).unwrap();
-        assert_eq!(undone, Undone { restored: 2, kept: 1 });
-        let entry = memory(&store, &bot).into_iter().find(|rule| rule.id == 2).unwrap();
-        assert_eq!((entry.body.as_str(), entry.origin), ("The staging deploy needs the VPN.", Origin::User));
-    }
-
-    /// A removed entry whose words the user wrote again meanwhile is not put back beside it.
-    #[test]
-    fn undo_does_not_bring_back_an_entry_that_was_written_again() {
-        let (store, bot, _, pass) = one_night();
-        put(&store, &bot, "The ticket is 4312.", Origin::User);
-        let undone = undo(&store, &bot, pass.id).unwrap();
-        assert_eq!(undone, Undone { restored: 2, kept: 1 });
-        let same = memory(&store, &bot).into_iter().filter(|rule| rule.body == "The ticket is 4312.").count();
-        assert_eq!(same, 1);
-    }
-
-    #[test]
-    fn only_the_last_pass_can_be_undone() {
-        let (store, bot, _, first) = one_night();
-        let now = memory(&store, &bot);
-        let second =
-            apply(&store, &bot, vec![op(Kind::Edit, 4, "Other learned zero", "")], &now, new_pass(now_millis(), 8)).unwrap();
-        let error = undo(&store, &bot, first.id).unwrap_err();
-        assert!(error.contains("last run"), "{error}");
-        assert_eq!(undo(&store, &bot, second.id).unwrap().restored, 1);
-        // With the later one undone, the earlier is the last that is not.
-        assert_eq!(undo(&store, &bot, first.id).unwrap().restored, 3);
+        assert_eq!(empty.status, "empty");
     }
 
     #[test]
