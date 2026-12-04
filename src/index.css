@@ -7,8 +7,9 @@
  * `static`: every token reaches :root, used by a utility or only by a plain rule.
  */
 @theme static {
-  /* The chat's column: the transcript and the composer share it, so their edges line up. */
-  --container-chat: 720px;
+  /* The chat's column: the transcript and the composer share it, so their edges line up. It grows with the chat's
+     text size (720px at 14px), so a line holds about as many words whatever the size. */
+  --container-chat: calc(var(--chat-text, 16px) * 720 / 14);
 
   /* Surfaces, back to front. */
   --color-canvas: light-dark(#ffffff, oklch(17% 0 0));
@@ -866,7 +867,7 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 }
 /* The chat's text size: the transcript and the composer read it. Settings > General sets it on <html>. */
 :root {
-  --chat-text: 14px;
+  --chat-text: 16px;
 }
 /* The composer's pickers: the card and shadow of the app's other menus (kit's PANEL). */
 .crew-popover {
@@ -1182,6 +1183,15 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   box-shadow: inset 0 0 0 1px var(--color-hairline);
   font: 12.5px/18px ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+/* In the chat, code and files in text follow its text size (12.5px and 13px at 14px). */
+:is(.crew-md, .crew-bubble, .crew-thread-bubble) .crew-inline-code {
+  font-size: calc(var(--chat-text) - 1.5px);
+  line-height: calc(var(--chat-text) + 4px);
+}
+:is(.crew-md, .crew-bubble, .crew-thread-bubble) .crew-file-ref {
+  font-size: calc(var(--chat-text) - 1px);
+  line-height: calc(var(--chat-text) + 4px);
+}
 /* Under an image file: its transparent pixels read as a checkerboard, not as the pane. */
 .crew-checkerboard {
   --check: light-dark(oklch(92% 0 0), oklch(30% 0 0));
@@ -1346,7 +1356,11 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 }
 /* In a message the mark sits close to its words, as one name. */
 .crew-md [data-streamdown="link"] .crew-site-icon {
+  /* With the chat's text size: 15px at 14px. */
+  width: 1.07em;
+  height: 1.07em;
   margin-right: 4px;
+  vertical-align: -0.18em;
 }
 
 /* A tool's payload hangs under its row, narrower than the prose column so the
@@ -1375,7 +1389,7 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 .crew-md.is-bot .crew-md-prose {
   width: fit-content;
   /* A DM's gutter on a wide column; the whole width on a narrow one. */
-  max-width: max(88%, min(100%, 420px));
+  max-width: max(88%, min(100%, calc(var(--chat-text) * 30)));
   padding: 10px 16px;
   border-radius: 20px;
   background: var(--color-fill);
@@ -1406,7 +1420,7 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 :is(.crew-md.is-bot .crew-md-prose, .crew-bubble, .crew-thread-bubble) .crew-file-ref {
   background: var(--bubble-box);
   box-shadow: none;
-  font: 12.5px/18px ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: calc(var(--chat-text) - 1.5px) / calc(var(--chat-text) + 4px) ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 :is(.crew-md.is-bot .crew-md-prose, .crew-bubble, .crew-thread-bubble) .crew-file-ref:hover {
   background: var(--bubble-box-hover);
@@ -1447,14 +1461,15 @@ button.crew-mention:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--color-focus) 50%, transparent);
   outline-offset: 1px;
 }
+/* Marks in em: they grow with the chat's text size (14px and 12px at 14px). */
 .crew-mention-face {
-  width: 14px;
-  height: 14px;
+  width: 1em;
+  height: 1em;
   align-self: center;
 }
 .crew-mention-mark {
-  width: 12px;
-  height: 12px;
+  width: 0.86em;
+  height: 0.86em;
   align-self: center;
 }
 /* A one-colour CLI logo, drawn as a mask outside React (the composer's chip). */

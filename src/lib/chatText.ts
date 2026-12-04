@@ -1,8 +1,8 @@
 import { defineSetting } from "./settingsEngine/define";
 /** The chat's text size in px, read by the transcript and the composer through `--chat-text`. */
 export const CHAT_TEXT_MIN = 12;
-export const CHAT_TEXT_MAX = 18;
-export const DEFAULT_CHAT_TEXT = 14;
+export const CHAT_TEXT_MAX = 20;
+export const DEFAULT_CHAT_TEXT = 16;
 
 export function parseChatText(raw: string | null | undefined): number {
   const value = Number(raw);
