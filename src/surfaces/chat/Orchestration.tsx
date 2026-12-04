@@ -369,7 +369,7 @@ function Speech({ id, marked, letter, peer, at, tag, note, text }: { id: string;
         <div className="flex items-baseline gap-1.5 px-0.5 text-[12px] leading-4">
           <span className="font-medium text-text">{peer.name}</span>
           {at !== undefined ? <span className="text-placeholder tabular-nums">{clock(at)}</span> : null}
-          {note ? <span className="text-placeholder">· {note}</span> : null}
+          {note ? <span className="text-placeholder">{note}</span> : null}
         </div>
         <div className="max-w-full min-w-0 rounded-2xl rounded-tl-md bg-card px-3.5 py-2.5">
           {tag ? <div className="mb-1 text-[11px] font-medium text-text-muted">{tag}</div> : null}

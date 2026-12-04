@@ -964,7 +964,7 @@ function Badge({ status }: { status: SessionStatus }) {
 }
 
 const titleOf = (session: Session) =>
-  `${session.name} — ${providerLine(session.provider, session.model)}${session.launchedBy ? `\nStarted by ${session.launchedByName ?? "a session"}` : ""}`;
+  `${session.name}\n${providerLine(session.provider, session.model)}${session.launchedBy ? `\nStarted by ${session.launchedByName ?? "a session"}` : ""}`;
 
 /** A session on one line, under its worktree's heading: what runs it, its name, when, its dot. */
 const Line = memo(function Line({ session, prefs, active, selected, dot, menuOpen, actions }: CardProps) {

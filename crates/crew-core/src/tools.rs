@@ -1498,7 +1498,7 @@ fn save_routine(
     )?;
     if Some(target.id.as_str()) != caller.session_id() {
         let verb = if existing.is_some() { "updated" } else { "set up" };
-        transcripts.append_system(&target.id, &format!("Routine · {name} {verb} by {}", by(caller)), NoteKind::Quiet);
+        transcripts.append_system(&target.id, &format!("Routine: {name} {verb} by {}", by(caller)), NoteKind::Quiet);
     }
     on_routines();
     Ok(describe_routine(&row, &target))
@@ -1515,7 +1515,7 @@ fn delete_routine(
     let found = find_routine(store, caller, &id)?;
     routine::delete(store, id)?;
     if Some(found.0.id.as_str()) != caller.session_id() {
-        transcripts.append_system(&found.0.id, &format!("Routine · {} removed by {}", found.1.name, by(caller)), NoteKind::Quiet);
+        transcripts.append_system(&found.0.id, &format!("Routine: {} removed by {}", found.1.name, by(caller)), NoteKind::Quiet);
     }
     on_routines();
     Ok(Value::String(format!("Deleted \"{}\" from {}.", found.1.name, found.0.name)))
@@ -2635,7 +2635,7 @@ mod tests {
         .expect("call");
         assert!(!is_error(&saved), "{}", body(&saved));
         let row: Value = serde_json::from_str(&body(&saved)).expect("json");
-        assert!(row["schedule"].as_str().unwrap().starts_with("Once · "), "{row}");
+        assert!(row["schedule"].as_str().unwrap().starts_with("Once on "), "{row}");
         assert_eq!(row["next_run"], json!(when(at)));
         let stored = routine::list_for_session(&store, coder.id.clone()).expect("list");
         assert_eq!(stored[0].next_run_at, Some(at));

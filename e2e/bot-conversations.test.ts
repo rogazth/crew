@@ -50,7 +50,7 @@ test("a bot the chat wrote to is a conversation in the status line, and opens as
   const view = crew.window.locator("[data-conversation-view]");
   await view.waitFor();
   await view.getByText("please look at the diff on main").waitFor();
-  assert.match(await view.locator("[data-thread-header]").innerText(), /Reviewer[\s\S]*Conversation · 1 letter/);
+  assert.match(await view.locator("[data-thread-header]").innerText(), /Reviewer[\s\S]*Conversation, 1 letter/);
   assert.equal(await view.locator("[data-composer]").count(), 0, "no composer");
   await shots(crew, "bot-conversation");
 

@@ -520,8 +520,8 @@ function ToolLine({
       ) : null}
       {/* Another agent settled this approval: who, on the call's own line. */}
       {approvalBy(block).by ? (
-        <span className="flex min-w-0 shrink-0 items-center gap-1 text-text-muted">
-          <span className="shrink-0">· {approvalBy(block).verb} by{approvalBy(block).by === "The user" ? " you" : ""}</span>
+        <span className="ml-1.5 flex min-w-0 shrink-0 items-center gap-1 text-text-muted">
+          <span className="shrink-0">{approvalBy(block).verb} by{approvalBy(block).by === "The user" ? " you" : ""}</span>
           {approvalBy(block).by === "The user" ? null : <NamedAgent name={approvalBy(block).by!} />}
         </span>
       ) : null}

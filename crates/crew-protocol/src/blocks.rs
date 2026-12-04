@@ -535,7 +535,7 @@ impl ToolDetail {
                 format!("{done}/{} done", items.len())
             }
             ToolDetail::Agent { description, .. } => description.clone(),
-            ToolDetail::Mcp { server, tool, .. } => format!("{server} · {tool}"),
+            ToolDetail::Mcp { server, tool, .. } => format!("{server}: {tool}"),
             ToolDetail::Plan { text } => text.lines().find(|line| !line.trim().is_empty()).unwrap_or("").to_string(),
             ToolDetail::Output { text } => text.lines().next().unwrap_or("").to_string(),
         }

@@ -3,7 +3,7 @@ import { cookieSourceLabel, importSummary } from "./cookies";
 
 describe("cookieSourceLabel", () => {
   it("names the browser, then the profile", () => {
-    expect(cookieSourceLabel({ id: "chrome/Profile 2", browser: "Chrome", profile: "Work" })).toBe("Chrome — Work");
+    expect(cookieSourceLabel({ id: "chrome/Profile 2", browser: "Chrome", profile: "Work" })).toBe("Chrome (Work)");
     expect(cookieSourceLabel({ id: "arc/Default", browser: "Arc", profile: "" })).toBe("Arc");
   });
 });

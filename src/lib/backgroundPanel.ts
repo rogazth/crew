@@ -302,10 +302,10 @@ export const KIND_LABEL: Record<PanelKind, string> = { subagent: "Subagent", ses
  */
 export function entryDetail(entry: PanelEntry, now: number): string {
   const model = modelLine(entry);
-  const kind = model ? `${KIND_LABEL[entry.kind]} · ${model}` : KIND_LABEL[entry.kind];
-  if (entry.state === "running") return `${kind} · ${duration(now - entry.startedAt)}`;
+  const kind = model ? `${KIND_LABEL[entry.kind]}, ${model}` : KIND_LABEL[entry.kind];
+  if (entry.state === "running") return `${kind}, ${duration(now - entry.startedAt)}`;
   const ended = entry.endedAt === undefined ? entry.state : `${entry.state} after ${duration(entry.endedAt - entry.startedAt)}`;
-  return `${kind} · ${ended}${entry.stopNote ? ` · ${entry.stopNote}` : ""}`;
+  return `${kind}, ${ended}${entry.stopNote ? `, ${entry.stopNote}` : ""}`;
 }
 
 /** How long it has run, or ran. */
@@ -315,7 +315,7 @@ export function entryAge(entry: PanelEntry, now: number): string {
 }
 
 /**
- * "Haiku 5.5 · high": the model as the picker names it, and the effort when
+ * "Haiku 5.5 (high)": the model as the picker names it, and the effort when
  * known; null when the source names no model. An id Crew does not list is
  * kept as is, without the date a CLI stamps on it.
  */
@@ -324,7 +324,7 @@ export function modelLine(entry: PanelEntry): string | null {
   const id = entry.model.replace(/-\d{8}$/, "");
   const model = entry.provider ? modelLabel(entry.provider, id) : id;
   const effort = entry.effort && (EFFORT_LABELS[entry.effort as Effort]?.toLowerCase() ?? entry.effort);
-  return effort ? `${model} · ${effort}` : model;
+  return effort ? `${model} (${effort})` : model;
 }
 
 /** "41k tokens" for an entry whose source counts them; null when it does not, or none were used. */

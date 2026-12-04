@@ -133,7 +133,7 @@ test("an image opens in the viewer, fitted, and zooms", async () => {
   const image = crew.window.getByRole("img", { name: "dot.png" });
   await waitFor(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth === 2), { message: "the image loads" });
   await crew.window.getByText("2 × 2", { exact: true }).waitFor();
-  await crew.window.getByRole("button", { name: "Show at actual size" }).filter({ hasText: "Fit · 100%" }).waitFor();
+  await crew.window.getByRole("button", { name: "Show at actual size" }).filter({ hasText: "Fit (100%)" }).waitFor();
   await crew.window.getByRole("button", { name: "Zoom in" }).click();
   await crew.window.getByRole("button", { name: "Fit to window" }).filter({ hasText: "150%" }).waitFor();
   assert.equal(await image.evaluate((img: HTMLImageElement) => img.getBoundingClientRect().width), 3);

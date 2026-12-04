@@ -27,7 +27,7 @@ export function ApprovalTitle({ view, decided, passed }: { view: ApprovalView; d
         <span className="flex min-w-0 items-center gap-1 text-[12.5px] leading-[17px] text-text-muted">
           <span className="shrink-0">Passed to you by</span>
           <NamedAgent name={passed.by} />
-          {passed.why ? <span className="min-w-0 truncate" title={passed.why}>· {passed.why}</span> : null}
+          {passed.why ? <span className="ml-1.5 min-w-0 truncate" title={passed.why}>{passed.why}</span> : null}
         </span>
       ) : null}
       {view.subtitle ? (

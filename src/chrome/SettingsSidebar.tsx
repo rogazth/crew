@@ -103,7 +103,7 @@ function UpdatePill({ onOpen }: { onOpen: () => void }) {
       break;
     case "downloading": {
       const percent = state.total ? Math.round((state.received / state.total) * 100) : null;
-      label = percent === null ? `Downloading ${state.offer.version}` : `Downloading ${state.offer.version} · ${percent}%`;
+      label = percent === null ? `Downloading ${state.offer.version}` : `Downloading ${state.offer.version} (${percent}%)`;
       action = { label: "Cancel", run: cancel };
       break;
     }

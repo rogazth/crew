@@ -19,12 +19,12 @@ describe("claudeFastShown", () => {
 
 describe("claudeFastTitle", () => {
   it("says when fast resumes during a cooldown, whichever way it is set", () => {
-    expect(claudeFastTitle(at("cooldown"), false)).toBe("Rate limited — fast resumes after a cooldown");
-    expect(claudeFastTitle(at("cooldown"), true)).toBe("Rate limited — fast resumes after a cooldown");
+    expect(claudeFastTitle(at("cooldown"), false)).toBe("Rate limited, fast resumes after a cooldown");
+    expect(claudeFastTitle(at("cooldown"), true)).toBe("Rate limited, fast resumes after a cooldown");
   });
 
   it("names what a click does when the account can use fast mode", () => {
-    expect(claudeFastTitle(at("available"), true)).toBe("Running in fast mode — click for standard");
+    expect(claudeFastTitle(at("available"), true)).toBe("Running in fast mode, click for standard");
     expect(claudeFastTitle(at("available"), false)).toBe("A faster run of this model");
   });
 });

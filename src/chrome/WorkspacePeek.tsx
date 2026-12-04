@@ -76,8 +76,7 @@ function Machine({ workspaceId }: { workspaceId: string }) {
       {facts.length > 0 && (
         <span className="truncate pl-5.5 text-text-muted">
           {facts.map((fact, index) => (
-            <span key={fact}>
-              {index > 0 && " · "}
+            <span key={fact} className={index > 0 ? "ml-3" : ""}>
               {index === 0 && !local ? <span className="font-mono text-[11.5px]">{fact}</span> : fact}
             </span>
           ))}

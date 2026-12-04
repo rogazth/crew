@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn a_routine_that_never_ran_goes_again_and_is_not_the_users() {
         let blocks = vec![
-            block(BlockRole::System, "Routine · Morning digest"),
+            block(BlockRole::System, "Routine: Morning digest"),
             hidden(block(BlockRole::User, "summarise the inbox")),
             block(BlockRole::System, EXPIRED),
         ];

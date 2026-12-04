@@ -122,7 +122,8 @@ const QUIET_NOTES: readonly RegExp[] = [
   /^Crew restarted mid-turn; the turn carries on\.$/,
   /^Description updated by itself$/,
   // A routine firing, or set up or taken away by someone else: the Routines page has it.
-  /^Routine · /,
+  // "Routine: " as written now; with a middle dot in a transcript saved before.
+  /^Routine(?::| \u00b7) /,
   // A bot starting afresh because its cache went cold: it happens too often to say each time.
   /^New session: the cache went cold after /,
   /^Stopped$/,

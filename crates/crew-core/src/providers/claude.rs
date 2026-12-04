@@ -2477,8 +2477,8 @@ mod tests {
                 output: Some("[\n  {\"uid\": 1}\n]".into()),
             })
         );
-        assert_eq!(tool_label("mcp__chrome-devtools__take_snapshot", &Map::new()), "chrome-devtools · take snapshot");
-        assert_eq!(tool_label("mcp__claude_ai_Notion__notion-fetch", &Map::new()), "Notion · notion fetch");
+        assert_eq!(tool_label("mcp__chrome-devtools__take_snapshot", &Map::new()), "chrome-devtools: take snapshot");
+        assert_eq!(tool_label("mcp__claude_ai_Notion__notion-fetch", &Map::new()), "Notion: notion fetch");
     }
 
     #[test]

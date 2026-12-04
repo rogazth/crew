@@ -620,7 +620,7 @@ transcript(gardener.id, [
   { role: "user", text: "deja de mandarme tablas, con dos líneas basta", ago: 20 * HOUR },
   { role: "assistant", text: "Hecho: dos líneas.", ...usage(3, 1_200, 40, 0.01) },
   // A routine's turn: the note says why the bot answers, the prompt is hidden. A bot's chat shows only the answer.
-  { role: "system", kind: "note", text: "Routine · Watering check", ago: 2 * HOUR },
+  { role: "system", kind: "note", text: "Routine: Watering check", ago: 2 * HOUR },
   { role: "user", text: "Routine: Watering check. Look at the garden notes and say what needs water today.", hidden: true, ago: 2 * HOUR },
   tool("Read", "Read garden.md", { kind: "file", path: "garden.md" }),
   { role: "assistant", text: "Tomatoes and the basil need water today.\n---\nThe ferns are fine until Thursday.", ago: 2 * HOUR - MIN },

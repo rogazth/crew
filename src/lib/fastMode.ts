@@ -61,6 +61,6 @@ export function claudeFastShown(mode: FastMode | null): boolean {
 
 /** The Fast toggle's title for Claude. A cooldown says when fast resumes. */
 export function claudeFastTitle(mode: FastMode | null, on: boolean): string {
-  if (mode?.availability === "cooldown") return "Rate limited — fast resumes after a cooldown";
-  return on ? "Running in fast mode — click for standard" : "A faster run of this model";
+  if (mode?.availability === "cooldown") return "Rate limited, fast resumes after a cooldown";
+  return on ? "Running in fast mode, click for standard" : "A faster run of this model";
 }

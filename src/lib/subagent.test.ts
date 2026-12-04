@@ -144,8 +144,8 @@ describe("the subagent's line", () => {
     ]);
     const view = subagentView(agentOf(blocks).block)!;
     expect(view.steps).toBe(2);
-    expect(subagentSuffix(agentOf(blocks).detail, view.steps)).toBe("Explore · 2 steps");
-    expect(subagentSuffix({ ...AGENT, agentType: undefined } as never, 1)).toBe("subagent · 1 step");
+    expect(subagentSuffix(agentOf(blocks).detail, view.steps)).toBe("Explore, 2 steps");
+    expect(subagentSuffix({ ...AGENT, agentType: undefined } as never, 1)).toBe("subagent, 1 step");
     expect(subagentSuffix(AGENT, 0)).toBe("Explore");
   });
 

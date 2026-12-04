@@ -38,20 +38,25 @@ function host(url: string): string {
 }
 
 /**
- * `mcp__chrome-devtools__take_snapshot` reads as `chrome-devtools · take
+ * `mcp__chrome-devtools__take_snapshot` reads as `chrome-devtools: take
  * snapshot`. The daemon already titles new calls this way; transcripts from
  * before it did still carry the raw name.
  */
 export function mcpLabel(server: string, tool: string): string {
   const host = server.replace(/^claude_ai_/, "").replace(/_/g, " ");
-  return `${host} · ${tool.replace(/[_-]/g, " ")}`;
+  return `${host}: ${tool.replace(/[_-]/g, " ")}`;
 }
 
 export function prettyTitle(title: string, name?: string): string {
   const crew = crewTitle(title, name);
   if (crew) return crew;
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(title);
-  return mcp ? mcpLabel(mcp[1]!, mcp[2]!) : title;
+  const raw = /^mcp__(.+?)__(.+)$/.exec(title);
+  if (raw) return mcpLabel(raw[1]!, raw[2]!);
+  // A title saved with the old separator (a middle dot) is written again from the call's name.
+  const named = /^mcp__(.+?)__(.+)$/.exec(name ?? "");
+  if (!named) return title;
+  const label = mcpLabel(named[1]!, named[2]!);
+  return title === label.replace(": ", " \u00b7 ") ? label : title;
 }
 
 const capitalized = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);

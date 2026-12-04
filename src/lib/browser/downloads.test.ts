@@ -110,7 +110,7 @@ describe("downloadStatus", () => {
   it("says how far along, and how it ended", () => {
     expect(downloadStatus(info("a", { received: 4_200_000, total: 10_000_000 }))).toBe("4.2 MB of 10 MB");
     expect(downloadStatus(info("a", { received: 4_200_000, total: 0 }))).toBe("4.2 MB");
-    expect(downloadStatus(info("a", { state: "paused", received: 1000, total: 2000 }))).toBe("Paused · 1.0 KB of 2.0 KB");
+    expect(downloadStatus(info("a", { state: "paused", received: 1000, total: 2000 }))).toBe("Paused, 1.0 KB of 2.0 KB");
     expect(downloadStatus(info("a", { state: "completed", received: 2000, total: 2000 }))).toBe("2.0 KB");
     expect(downloadStatus(info("a", { state: "cancelled" }))).toBe("Cancelled");
     expect(downloadStatus(info("a", { state: "interrupted" }))).toBe("Failed");

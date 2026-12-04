@@ -33,7 +33,7 @@ export const RefusedRow = memo(function RefusedRow({ block }: { block: Block }) 
       <StepNode failed />
       <span className="min-w-0 pt-px">
         <span>Not sent to {refused.to}</span>
-        {first && <span className="text-placeholder"> · “{first}”</span>}
+        {first && <span className="ml-2 text-placeholder">“{first}”</span>}
         {refused.reason && <span className="block text-[12px] text-text-muted">{refused.reason}</span>}
       </span>
     </div>

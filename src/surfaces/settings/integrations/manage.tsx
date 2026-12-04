@@ -32,7 +32,7 @@ export function AccountRow({ account }: { account: Account }) {
     ? flowLine(flow)
     : [problem, account.identity === account.label ? null : account.identity, problem || s.workspaces.length < 2 ? null : workspacesLine(account, s.workspaces)]
         .filter(Boolean)
-        .join(" · ");
+        .join(", ");
   const remove = () =>
     setConfirm({
       title: `Remove ${account.label}?`,

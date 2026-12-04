@@ -455,7 +455,7 @@ mod tests {
                 (BlockRole::Tool, "npm test"),
                 (BlockRole::Assistant, "Fixed: `add` subtracted."),
                 (BlockRole::User, "Now look it up in the docs"),
-                (BlockRole::Tool, "context7 · resolve library id"),
+                (BlockRole::Tool, "context7: resolve library id"),
                 (BlockRole::System, "Interrupted"),
             ]
         );
@@ -466,7 +466,7 @@ mod tests {
         let blocks = fixture();
         let status = |text: &str| blocks.iter().find(|b| b.text == text).and_then(|b| b.tool.clone()).map(|t| t.status);
         assert_eq!(status("npm test"), Some(ToolStatus::Completed));
-        assert_eq!(status("context7 · resolve library id"), Some(ToolStatus::Interrupted));
+        assert_eq!(status("context7: resolve library id"), Some(ToolStatus::Interrupted));
     }
 
     #[test]

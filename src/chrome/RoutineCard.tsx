@@ -67,7 +67,7 @@ export function RoutineCard({ entry, workspace, onOpen }: Props) {
   const last = routine.runs[0];
   const schedule = parseSchedule(routine.schedule);
   const when = describeSchedule(schedule);
-  const bot = workspace ? `${session.name} · ${workspace}` : session.name;
+  const bot = workspace ? `${session.name} in ${workspace}` : session.name;
   // A once routine runs on schedule a single time, and the daemon then
   // switches it off: done, not paused.
   const done = !routine.enabled && schedule.kind === "once" && routine.runs.some((run) => run.trigger === "schedule");
@@ -108,7 +108,7 @@ export function RoutineCard({ entry, workspace, onOpen }: Props) {
         className="truncate text-right text-[12px] tabular-nums text-text-muted"
         title={routine.enabled && routine.nextRunAt ? new Date(routine.nextRunAt).toLocaleString() : undefined}
       >
-        {routine.enabled ? (routine.nextRunAt ? until(routine.nextRunAt) : "—") : done ? "Done" : "Paused"}
+        {routine.enabled ? (routine.nextRunAt ? until(routine.nextRunAt) : "Not scheduled") : done ? "Done" : "Paused"}
       </span>
     </button>
   );

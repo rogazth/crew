@@ -404,15 +404,15 @@ describe("what a row says", () => {
   const ended = (patch: Partial<PanelEntry>): PanelEntry => ({ ...entry("shell", "done"), startedAt: 1000, ...patch });
 
   it("says the kind and how long it has run", () => {
-    expect(entryDetail(ended({ state: "running", kind: "subagent" }), 1000 + 192_000)).toBe("Subagent · 3m 12s");
-    expect(entryDetail(ended({ state: "running", kind: "session" }), 1000 + 9_000)).toBe("Session · 9s");
+    expect(entryDetail(ended({ state: "running", kind: "subagent" }), 1000 + 192_000)).toBe("Subagent, 3m 12s");
+    expect(entryDetail(ended({ state: "running", kind: "session" }), 1000 + 9_000)).toBe("Session, 9s");
   });
 
   it("says how it ended and after how long, with the reason when there is one", () => {
-    expect(entryDetail(ended({ endedAt: 1000 + 61_000 }), 0)).toBe("Shell · done after 1m 1s");
-    expect(entryDetail(ended({ state: "failed", endedAt: 1000 + 4_000 }), 0)).toBe("Shell · failed after 4s");
+    expect(entryDetail(ended({ endedAt: 1000 + 61_000 }), 0)).toBe("Shell, done after 1m 1s");
+    expect(entryDetail(ended({ state: "failed", endedAt: 1000 + 4_000 }), 0)).toBe("Shell, failed after 4s");
     expect(entryDetail(ended({ state: "stopped", kind: "subagent", endedAt: 1000 + 4_000, stopNote: "its CLI exited" }), 0)).toBe(
-      "Subagent · stopped after 4s · its CLI exited",
+      "Subagent, stopped after 4s, its CLI exited",
     );
   });
 
@@ -420,14 +420,14 @@ describe("what a row says", () => {
     const sub = { state: "running", kind: "subagent", provider: "claude" } as const;
     expect(modelLine(ended({ ...sub, model: "claude-haiku-5-5" }))).toBe("Haiku 5.5");
     expect(modelLine(ended({ ...sub, model: "claude-haiku-5-5-20261001" }))).toBe("Haiku 5.5");
-    expect(modelLine(ended({ ...sub, model: "claude-opus-5-5", effort: "xhigh" }))).toBe("Opus 5.5 · extra high");
+    expect(modelLine(ended({ ...sub, model: "claude-opus-5-5", effort: "xhigh" }))).toBe("Opus 5.5 (extra high)");
     expect(modelLine(ended({ ...sub, model: "some-new-model" }))).toBe("some-new-model");
     expect(modelLine(ended(sub))).toBeNull();
-    expect(entryDetail(ended({ ...sub, model: "claude-haiku-5-5" }), 1000 + 9_000)).toBe("Subagent · Haiku 5.5 · 9s");
+    expect(entryDetail(ended({ ...sub, model: "claude-haiku-5-5" }), 1000 + 9_000)).toBe("Subagent, Haiku 5.5, 9s");
   });
 
   it("names only the state of an ended entry whose source never says when", () => {
-    expect(entryDetail(ended({ kind: "process", state: "stopped" }), 5_000_000)).toBe("Process · stopped");
+    expect(entryDetail(ended({ kind: "process", state: "stopped" }), 5_000_000)).toBe("Process, stopped");
   });
 
   it("says tokens only when the source counts some", () => {

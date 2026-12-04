@@ -92,7 +92,7 @@ export function downloadStatus(info: DownloadInfo): string {
     case "progressing":
       return sofar;
     case "paused":
-      return `Paused · ${sofar}`;
+      return `Paused, ${sofar}`;
     case "completed":
       return size(info.total > 0 ? info.total : info.received);
     case "cancelled":

@@ -156,7 +156,7 @@ export function Thread({ thread, sessionId, sessions, active, inChat, onClose, o
           <span className="mx-1.5 h-4 w-px shrink-0 bg-hairline" />
           <Kbd keys="esc" />
         </div>
-        <div className="truncate pl-8 text-[12px] leading-4 text-text-muted">{page.loading && page.letters.length === 0 ? "Conversation" : `Conversation · ${count}`}</div>
+        <div className="truncate pl-8 text-[12px] leading-4 text-text-muted">{page.loading && page.letters.length === 0 ? "Conversation" : `Conversation, ${count}`}</div>
       </header>
       <div
         ref={scroller}
@@ -233,7 +233,7 @@ function Letter({
         <div className={`flex w-full items-center gap-1.5 px-1 text-[12px] leading-4 ${right ? "flex-row-reverse" : ""}`}>
           {!same && <span className="shrink-0 font-medium">{from.name}</span>}
           <span className="shrink-0 text-placeholder tabular-nums">{clock(letter.at)}</span>
-          {letter.state === "pending" && <span className="shrink-0 text-text-muted">· queued</span>}
+          {letter.state === "pending" && <span className="shrink-0 text-text-muted">queued</span>}
           <span className="flex-1" />
           {onShowInChat && (
             <button

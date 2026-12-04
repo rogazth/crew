@@ -160,12 +160,12 @@ function whereOf(servers: Server[]): string {
 export function groupStatus(group: Group, busy: (server: Server) => Busy): { tone: Tone | undefined; text: string } {
   const on = group.servers.filter((x) => !isOff(x));
   if (group.servers.some((x) => busy(x) === "signing-in")) return { tone: "info", text: "Signing in…" };
-  if (on.some((x) => x.state === "pending" || busy(x) === "starting")) return { tone: "info", text: `Starting… · ${whereOf(group.servers)}` };
-  if (on.length === 0) return { tone: undefined, text: `Off · ${whereOf(group.servers)}` };
+  if (on.some((x) => x.state === "pending" || busy(x) === "starting")) return { tone: "info", text: `Starting in ${whereOf(group.servers)}…` };
+  if (on.length === 0) return { tone: undefined, text: `Off in ${whereOf(group.servers)}` };
   const failed = on.find((x) => x.state === "failed");
-  if (failed) return { tone: "warning", text: `Failed to start · ${providerName(failed.provider)}` };
+  if (failed) return { tone: "warning", text: `Failed to start in ${providerName(failed.provider)}` };
   const auth = on.find((x) => x.state === "needs_auth");
-  if (auth) return { tone: "warning", text: `Sign in required · ${providerName(auth.provider)}` };
+  if (auth) return { tone: "warning", text: `Sign in required in ${providerName(auth.provider)}` };
   return { tone: "success", text: whereOf(group.servers) };
 }
 
@@ -186,7 +186,7 @@ const SCOPE: Record<string, string> = {
 /** Where a copy is set up, as its line says it. */
 export function scopeLine(server: Server): string {
   const scope = (server.scope && SCOPE[server.scope]) ?? `${providerName(server.provider)}’s config`;
-  return server.tools === null ? scope : `${scope} · ${plural(server.tools, "tool")}`;
+  return server.tools === null ? scope : `${scope}, ${plural(server.tools, "tool")}`;
 }
 
 /** A claude.ai connector is signed in at claude.ai, never from here. */
@@ -210,10 +210,10 @@ export function rowStatus(server: Server, busy: Busy): { text: string; working: 
   if (server.state === "needs_auth") {
     if (server.canSignIn) return { text: "Sign in required", working: false, problem: true, fix: "sign-in" };
     if (managedAtClaudeAi(server)) return { text: "Sign in required", working: false, problem: true, fix: "claude.ai" };
-    return { text: `Sign in required · Sign in from ${cli}`, working: false, problem: true, fix: null };
+    return { text: `Sign in required. Sign in from ${cli}`, working: false, problem: true, fix: null };
   }
   if (server.state === "failed")
-    return { text: server.error ? `Failed to start · ${server.error}` : "Failed to start", working: false, problem: true, fix: "retry" };
+    return { text: server.error ? `Failed to start: ${server.error}` : "Failed to start", working: false, problem: true, fix: "retry" };
   return { text: scopeLine(server), working: false, problem: false, fix: null };
 }
 
@@ -244,5 +244,5 @@ export function brandOfServer(server: Server, registry?: RegistryServer): Brand 
 export function serverLine(server: Server): string {
   const host = hostOf(server.target);
   const where = host ?? (managedAtClaudeAi(server) ? "claude.ai" : "Runs on the machine");
-  return server.tools === null ? where : `${plural(server.tools, "tool")} · ${where}`;
+  return server.tools === null ? where : `${plural(server.tools, "tool")}, ${where}`;
 }

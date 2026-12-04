@@ -571,11 +571,11 @@ pub fn mcp_name(name: &str) -> Option<(String, String)> {
     Some((server.to_string(), tool.to_string()))
 }
 
-/// The row line for an MCP call: `chrome-devtools · take snapshot`. Servers a
+/// The row line for an MCP call: `chrome-devtools: take snapshot`. Servers a
 /// connector names `claude_ai_Notion` read as `Notion`.
 pub fn mcp_label(server: &str, tool: &str) -> String {
     let server = server.strip_prefix("claude_ai_").unwrap_or(server).replace('_', " ");
-    format!("{server} · {}", tool.replace(['_', '-'], " "))
+    format!("{server}: {}", tool.replace(['_', '-'], " "))
 }
 
 /// Arguments as the JSON a person reads, or nothing for a call that took none.

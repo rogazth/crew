@@ -107,8 +107,8 @@ export function ShellOutput({ sessionId, command, live }: { sessionId: string; c
       <div className="mx-auto w-full max-w-chat px-6 pt-4 pb-10">
         <p className="mb-2 px-1 text-[12px] text-text-muted">
           {/* An ended command's output is just its output. */}
-          Started {clock(command.startedAt)}{following ? ' · following its output' : ''}
-          {output?.truncated ? ' · only the end' : ''}
+          Started {clock(command.startedAt)}{following ? ', following its output' : ''}
+          {output?.truncated ? ', only the end' : ''}
         </p>
         {error && <p className="mb-2 px-1 text-[12px] text-danger">{error}</p>}
         <pre

@@ -207,7 +207,7 @@ const SCENARIOS = {
     },
     check(coderEnd) {
       const note = coderEnd.blocks.find(
-        (b) => b.role === "system" && b.text.startsWith("Routine ·"),
+        (b) => b.role === "system" && b.text.startsWith("Routine:"),
       );
       const woken = coderEnd.blocks.find((b) => b.role === "user" && b.hidden);
       const answered = coderEnd.blocks.some((b) => b.role === "assistant" && b.text.trim());

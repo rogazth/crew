@@ -118,7 +118,7 @@ export function ImageView({ path, relative, actions }: { path: string; relative:
             onClick={() => setZoom(zoom === null ? 1 : null)}
             className="h-7 min-w-12 shrink-0 rounded-md px-1.5 text-[12px] text-icon tabular-nums hover:bg-hover hover:text-text"
           >
-            {zoom === null ? `Fit · ${percent}` : percent}
+            {zoom === null ? `Fit (${percent})` : percent}
           </button>
           <button
             type="button"

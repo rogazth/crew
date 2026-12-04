@@ -153,9 +153,9 @@ export function threadBlocks(calls: readonly Block[]): Block[] {
   return blocks;
 }
 
-/** "Explore · 12 steps"; the type when there is no count yet. */
+/** "Explore, 12 steps"; the type when there is no count yet. */
 export function subagentSuffix(detail: AgentDetail, steps: number): string {
   const kind = detail.agentType || "subagent";
   if (steps === 0) return kind;
-  return `${kind} · ${steps} ${steps === 1 ? "step" : "steps"}`;
+  return `${kind}, ${steps} ${steps === 1 ? "step" : "steps"}`;
 }
