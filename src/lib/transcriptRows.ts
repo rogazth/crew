@@ -793,7 +793,7 @@ function foldQuiet(turn: Row[], opening: number, muted: (row: Row) => boolean): 
 function foldPiece(piece: Row[], durationMs: number | undefined): Row[] {
   const work = piece.filter((row) => !staysOut(row));
   // Two agents started one after the other read as one group, so a single line of work between their
-  // starts folds too: left in place it would cut "Started 2 agents" into two "Started 1 agent".
+  // starts folds too: left in place it would cut "Started 2 agents" into two lines of one agent each.
   const starts = piece.flatMap((row, index) => (isChildStart(row) ? [index] : []));
   const apart = starts.length >= 2 && piece.slice(starts[0]! + 1, starts.at(-1)).some((row) => !staysOut(row));
   if (work.length < (apart ? 1 : 2) || !work.some((row) => row.kind === "activity")) return piece;

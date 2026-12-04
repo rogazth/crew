@@ -35,6 +35,12 @@ type Example = {
   refs?: boolean;
   /** The chat is this party's, and its letters are drawn as a real chat's: who wrote to whom, in a row each or a run in one line. */
   owner?: { id: string; name: string };
+  /** The sessions the chat knows, in place of `REF_AGENTS`: an example whose agents change as it plays. */
+  agents?: readonly Session[];
+  /** The chat is at work: its last rows are its live edge. */
+  working?: boolean;
+  /** Played out in time (`LiveStarts`), with a button to play it again. */
+  live?: boolean;
 };
 
 
@@ -179,6 +185,130 @@ const letterFrom = (id: string, from: string, text: string, minutesAgo: number):
 ];
 const ORCH_NAMES: Record<string, string> = { "orch-a": "Test app", "orch-b": "Test app 2", "orch-c": "Test app 3", "orch-d": "Reviewer", "orch-e": "Docs writer" };
 const PLAN = "Plan for the release: Test app checks the login, Test app 2 the payments, Test app 3 the emails.";
+
+/** A `delegate` call: this chat started a Crew subagent. */
+const delegate = (id: string, to: string, text: string, when: number): Block => ({
+  id,
+  role: "tool",
+  text: "",
+  at: when,
+  tool: { callId: id, name: "mcp__crew__delegate", title: "delegate", status: "completed", detail: { kind: "message", to, toId: to, toName: AGENT_NAMES[to] ?? to, text, what: "start", letterId: `L-${id}`, delivery: "started" } },
+});
+const AGENT_NAMES: Record<string, string> = {
+  "ag-1": "Scout",
+  "ag-2": "Agente A",
+  "ag-3": "Agente B",
+  "ag-4": "Agente C",
+  "ag-5": "Agente D",
+  "ag-6": "Refund auditor with a very long name that has to cut",
+  "ag-7": "Linter",
+  "ag-8": "Notes",
+  "ag-9": "Summary",
+};
+type AgentState = "working" | "done" | "failed";
+/** A Crew subagent of `parent`, as the sessions list has it: working, or ended with a report or a failure. */
+function child(id: string, parent: string, state: AgentState, model = "claude-haiku-5-5", effort = "low"): Session {
+  const ended = state === "working" ? {} : { lastEvent: { kind: state === "done" ? "report" : "failed", at: now, cursor: 1 } };
+  return { id, name: AGENT_NAMES[id] ?? id, kind: "terminal", provider: "claude", model, effort, status: state === "working" ? "working" : "idle", parentId: parent, createdAt: now, ...ended } as unknown as Session;
+}
+const SHELL = { id: "orch-shell", name: "Release check" };
+const LEAD = { id: "orch-lead", name: "Planner" };
+const AGENT_SESSIONS: Session[] = [
+  child("ag-1", SHELL.id, "working"),
+  child("ag-2", SHELL.id, "done"),
+  child("ag-3", SHELL.id, "working"),
+  child("ag-4", SHELL.id, "done", "claude-sonnet-5-5", "medium"),
+  child("ag-5", SHELL.id, "failed"),
+  child("ag-6", SHELL.id, "working", "claude-opus-5-5", "high"),
+  child("ag-7", SHELL.id, "failed"),
+  child("ag-8", LEAD.id, "working"),
+  child("ag-9", LEAD.id, "done"),
+];
+
+/** Agents a chat started: one is one line, two or more a count over a branch each. */
+const AGENT_STARTS: Example[] = [
+  { group: "Agents", title: "Started while you watch", note: "One agent, a second joins, each ends; then a third.", live: true, blocks: [] },
+  {
+    group: "Agents",
+    title: "One agent, at work",
+    refs: true,
+    owner: SHELL,
+    blocks: [
+      { id: "ag1-0", role: "user", text: "Find who calls the refund endpoint.", at: at(6) },
+      { id: "ag1-1", role: "assistant", text: "Asking a scout to look.", at: at(6) },
+      delegate("ag1-2", "ag-1", "Find every caller of POST /refunds.", at(6)),
+    ],
+  },
+  {
+    group: "Agents",
+    title: "Two agents",
+    refs: true,
+    owner: SHELL,
+    blocks: [
+      { id: "ag2-0", role: "user", text: "Pass a greeting down a chain of two.", at: at(8) },
+      { id: "ag2-1", role: "assistant", text: "Starting both.", at: at(8) },
+      delegate("ag2-2", "ag-2", "Greet Agente B.", at(8)),
+      delegate("ag2-3", "ag-3", "Greet me back.", at(8)),
+    ],
+  },
+  {
+    group: "Agents",
+    title: "Four agents, and the reply names them",
+    note: "Done, at work and failed, a long name; the punctuation after each name sits close to it.",
+    refs: true,
+    owner: SHELL,
+    blocks: [
+      { id: "ag4-0", role: "user", text: "Run the chain with everyone.", at: at(9) },
+      delegate("ag4-1", "ag-2", "Greet Agente B.", at(9)),
+      delegate("ag4-2", "ag-4", "Greet Agente D.", at(9)),
+      delegate("ag4-3", "ag-5", "Greet me.", at(9)),
+      delegate("ag4-4", "ag-6", "Audit the refunds.", at(9)),
+      {
+        id: "ag4-5",
+        role: "assistant",
+        text: "Lancé tres subagentes, [@Agente A](crew:ag-2), [@Agente C](crew:ag-4) y [@Agente D](crew:ag-5), para que pasen un saludo en cadena A → C → D → yo. [@Agente D](crew:ag-5): falló.",
+        at: at(8),
+      },
+    ],
+  },
+  {
+    group: "Agents",
+    title: "An agent that failed",
+    note: "Hover the line for why.",
+    refs: true,
+    owner: SHELL,
+    blocks: [
+      { id: "ag5-0", role: "user", text: "Lint the changed files.", at: at(4) },
+      delegate("ag5-1", "ag-7", "Lint what changed.", at(4)),
+    ],
+  },
+  {
+    group: "Agents",
+    title: "In a bot's chat, one agent",
+    note: "No model: a conversation, not a console.",
+    bot: true,
+    refs: true,
+    owner: LEAD,
+    blocks: [
+      { id: "ag6-0", role: "user", text: "Take notes of the call.", at: at(5) },
+      { id: "ag6-1", role: "assistant", text: "Someone will take them.", at: at(5), sent: true },
+      delegate("ag6-2", "ag-8", "Take notes of the call.", at(5)),
+    ],
+  },
+  {
+    group: "Agents",
+    title: "In a bot's chat, two agents",
+    bot: true,
+    refs: true,
+    owner: LEAD,
+    blocks: [
+      { id: "ag7-0", role: "user", text: "Notes and a summary, please.", at: at(5) },
+      { id: "ag7-1", role: "assistant", text: "Two of them are on it.", at: at(5), sent: true },
+      delegate("ag7-2", "ag-8", "Take notes of the call.", at(5)),
+      delegate("ag7-3", "ag-9", "Summarise the notes.", at(5)),
+    ],
+  },
+];
 
 /** A bot that hands a plan out, hears back from five agents and reports once. */
 const ORCHESTRATIONS: Example[] = [
@@ -691,6 +821,7 @@ const EXAMPLES: Example[] = [
       },
     ],
   },
+  ...AGENT_STARTS,
   ...ORCHESTRATIONS,
 ];
 
@@ -703,6 +834,7 @@ const REF_AGENTS = [
   ...Object.entries(ORCH_NAMES).map(([id, name]) => ({ id, name, kind: "bot", provider: "claude", workspaceId: "gallery" })),
   { id: "orch-lead", name: "Planner", kind: "bot", provider: "claude", workspaceId: "gallery" },
   { id: "orch-shell", name: "Release check", kind: "terminal", provider: "claude", workspaceId: "gallery" },
+  ...AGENT_SESSIONS,
 ] as unknown as Session[];
 const REF_TREES = [{ name: "login-fix", path: "/tmp/crew-gallery/login-fix" }];
 
@@ -775,8 +907,8 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
     return example.bot ? dmTurns(rows, false, () => false, quietNarration(blocks)) : foldTurns(rows, false, quietNarration(blocks));
   }, [blocks, picks, example.owner, example.bot]);
   const letters = useMemo<LetterScope>(
-    () => ({ owner: example.owner ?? null, sessions: REF_AGENTS, openThread: () => undefined }),
-    [example.owner],
+    () => ({ owner: example.owner ?? null, sessions: example.agents ?? REF_AGENTS, openThread: () => undefined }),
+    [example.owner, example.agents],
   );
   const queue = useMemo<QueueScope>(
     () => ({
@@ -808,8 +940,8 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
   const touched = blocks !== initial;
   const actions = use(ChatContext);
   const refActions = useMemo(
-    () => ({ ...actions, agents: REF_AGENTS, worktrees: REF_TREES, resolvePath: (path: string) => (path.startsWith("/") ? path : null) }),
-    [actions],
+    () => ({ ...actions, agents: example.agents ?? REF_AGENTS, worktrees: REF_TREES, resolvePath: (path: string) => (path.startsWith("/") ? path : null) }),
+    [actions, example.agents],
   );
   return (
     <section className="flex flex-col gap-3 border-t border-hairline pt-6">
@@ -830,7 +962,7 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
         <AlwaysAllow value={!example.noAlways}>
         <LetterContext value={letters}>
           <div>
-            <Rows rows={rows} working={example.browser !== undefined && !settled} focusId={null} onApprove={onApprove} onAnswer={onAnswer} />
+            <Rows rows={rows} working={example.working ?? (example.browser !== undefined && !settled)} focusId={null} onApprove={onApprove} onAnswer={onAnswer} />
           </div>
         </LetterContext>
         </AlwaysAllow>
@@ -839,6 +971,58 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
       </ChatSessionContext>
       </ChatContext>
     </section>
+  );
+}
+
+/**
+ * A chat starting agents as you watch: one, a second that turns the line into a group, each ending, then a
+ * third. What the motion is for is judged here, at its own pace, and again with reduced motion.
+ */
+const LIVE_STEPS: { after: number; starts?: string; ends?: [string, AgentState] }[] = [
+  { after: 0, starts: "ag-2" },
+  { after: 1400, starts: "ag-3" },
+  { after: 2800, ends: ["ag-2", "done"] },
+  { after: 3800, ends: ["ag-3", "failed"] },
+  { after: 5000, starts: "ag-4" },
+  { after: 6400, ends: ["ag-4", "done"] },
+];
+function LiveStarts({ example }: { example: Example }) {
+  const [run, setRun] = useState(0);
+  const [step, setStep] = useState(0);
+  const [base, setBase] = useState(now);
+  useEffect(() => {
+    const timers = LIVE_STEPS.map((one, index) => window.setTimeout(() => setStep(index + 1), one.after));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [run]);
+  const played = useMemo(() => {
+    const done = LIVE_STEPS.slice(0, step);
+    const state = new Map<string, AgentState>();
+    const blocks: Block[] = [{ id: `lv${run}-0`, role: "user", text: "Pass a greeting down the chain.", at: base }];
+    for (const [index, one] of done.entries()) {
+      if (one.starts) {
+        state.set(one.starts, "working");
+        blocks.push(delegate(`lv${run}-${index + 1}`, one.starts, "Greet the next one.", base + one.after));
+      }
+      if (one.ends) state.set(one.ends[0], one.ends[1]);
+    }
+    const agents = [
+      ...REF_AGENTS.filter((agent) => !state.has(agent.id)),
+      ...[...state].map(([id, st]) => child(id, SHELL.id, st)),
+    ];
+    return { ...example, owner: SHELL, refs: true, working: step < LIVE_STEPS.length, agents, blocks };
+  }, [example, step, run, base]);
+  const replay = () => {
+    setStep(0);
+    setBase(Date.now());
+    setRun((n) => n + 1);
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <Widget key={run} example={played} settled={false} />
+      <button type="button" onClick={replay} className="self-start rounded-full bg-card px-3 py-1 text-[12.5px] text-text-muted hover:bg-selected hover:text-text">
+        Play again
+      </button>
+    </div>
   );
 }
 
@@ -940,7 +1124,7 @@ export default function Gallery() {
                   {example.group}
                 </h2>
               ) : null}
-              <Widget example={example} settled={state === "settled"} />
+              {example.live ? <LiveStarts example={example} /> : <Widget example={example} settled={state === "settled"} />}
             </div>
           ))}
         {ready ? <ComposerExample /> : null}

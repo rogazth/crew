@@ -21,7 +21,7 @@ import {
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
-import { lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { messagedBy } from "../../lib/letterGroups";
 import type { Block } from "../../lib/blocks";
 import { botLabel } from "../../lib/botNames";
@@ -467,12 +467,15 @@ function runsOf(evs: Ev[]): Ev[][] {
   return runs;
 }
 
-/** Agents started together: a count in ink, then a branch per agent. */
-export function StartBlock({ evs, marked = null }: { evs: Ev[]; marked?: string | null }) {
+/**
+ * Agents started together. One reads as one line, "Started" and the agent; two or more as a count in ink
+ * over a branch per agent. `live`: they are being started now, so each line that comes eases in.
+ */
+export function StartBlock({ evs, marked = null, live = false }: { evs: Ev[]; marked?: string | null; live?: boolean }) {
   return (
     <div className="flex flex-col gap-1.5">
       {runsOf(evs).map((run) => (
-        <StartRun key={`${run[0]!.rowId}-${run[0]!.agent}`} evs={run} marked={marked} />
+        <StartRun key={`${run[0]!.rowId}-${run[0]!.agent}`} evs={run} marked={marked} live={live} />
       ))}
     </div>
   );
@@ -481,28 +484,81 @@ export function StartBlock({ evs, marked = null }: { evs: Ev[]; marked?: string 
 /** Opaque, so where the trunk and a curve overlap the line does not darken. */
 const TREE_LINE = "color-mix(in oklch, var(--color-text) 18%, var(--color-canvas))";
 
-/** One agent under its count, joined to the trunk by a hairline elbow. */
-function Branch({ last, children }: { last: boolean; children: ReactNode }) {
+/** The app's curves (index.css), for the motion drawn from script. */
+const curve = (name: "--ease-out" | "--ease-in-out") => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "ease-out";
+const stillMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Fades in when it comes while the agents are being started; drawn in place when it was already there. */
+function Appear({ when, delay = 0, className = "", children }: { when: boolean; delay?: number; className?: string; children?: ReactNode }) {
+  const [fade] = useState(when);
   return (
-    <div className="relative pl-[22px]">
+    <span className={`${className}${fade ? " crew-start-fade" : ""}`} style={fade && delay > 0 ? { animationDelay: `${delay}ms` } : undefined}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * One agent of a start. In a group it hangs from the count by a hairline elbow; alone it sits beside "Started".
+ * `enter`: it joined while the agents were being started, so it rises in, after the ones started with it.
+ * `lines`: its tree lines, drawn as it joins, fade in.
+ */
+function Branch({ grouped, last, enter, lines, delay, children }: { grouped: boolean; last: boolean; enter: boolean; lines: boolean; delay: number; children: ReactNode }) {
+  const [rise] = useState(enter);
+  return (
+    <div
+      className={`relative min-w-0 ${grouped ? "pl-[22px]" : "ml-1.5 flex-1"}${rise ? " crew-start-in" : ""}`}
+      style={rise && delay > 0 ? { animationDelay: `${delay}ms` } : undefined}
+    >
       {/* The trunk runs on past this branch unless it is the last; the branch leaves it on a curve. */}
-      {last ? null : <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px" style={{ background: TREE_LINE }} />}
-      <span aria-hidden className="absolute top-0 left-[7px] h-[15px] w-[12px] rounded-bl-[6px] border-b border-l" style={{ borderColor: TREE_LINE }} />
+      {grouped && !last ? <Appear when={lines} className="absolute top-0 bottom-0 left-[7px] w-px"><TreeTrunk /></Appear> : null}
+      {grouped ? <Appear when={lines} className="absolute top-0 left-[7px] h-[15px] w-[12px]"><TreeElbow /></Appear> : null}
       {children}
     </div>
   );
 }
 
+const TreeTrunk = () => <span aria-hidden className="absolute inset-0" style={{ background: TREE_LINE }} />;
+const TreeElbow = () => <span aria-hidden className="absolute inset-0 rounded-bl-[6px] border-b border-l" style={{ borderColor: TREE_LINE }} />;
+
+/**
+ * A change of state, said by the glyph: the new one settles in with a short fade. Not while the line is
+ * new, when what the chat already knew lands and nothing happened; with reduced motion, the fade alone.
+ */
+function useGlyphChange(glyph: RefObject<HTMLSpanElement | null>, kind: Standing["kind"]) {
+  const settled = useRef(false);
+  const was = useRef(kind);
+  useEffect(() => {
+    const timer = window.setTimeout(() => (settled.current = true), 1_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  useLayoutEffect(() => {
+    if (was.current === kind) return;
+    was.current = kind;
+    const el = glyph.current;
+    if (!settled.current || !el) return;
+    const frames = stillMotion()
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : [
+          { opacity: 0, transform: "scale(0.9)", filter: "blur(2px)" },
+          { opacity: 1, transform: "none", filter: "none" },
+        ];
+    el.animate(frames, { duration: 200, easing: curve("--ease-out") });
+  }, [glyph, kind]);
+}
+
 /** An agent's line: its state as the glyph, its name, then the model that runs it. */
 function AgentLine({ ev }: { ev: Ev }) {
   const st = standingOf(ev);
+  const glyph = useRef<HTMLSpanElement>(null);
+  useGlyphChange(glyph, st.kind);
   // A bot's chat is a conversation, not a console: which model runs an agent is a developer's detail.
   const inBotChat = useChatSession()?.bot === true;
   const { inThread } = useLetterScope();
   const bot = inBotChat && !inThread;
   return (
     <Clickable open={ev.open} title={ev.act === "fail" ? ev.words : undefined} className="-mx-1.5 flex h-7 w-[calc(100%+12px)] min-w-0 items-center overflow-hidden rounded-md px-1.5 text-[13px] leading-[18px]">
-      <span className="grid size-4 shrink-0 place-items-center" title={STATE_LABEL[st.kind]}>
+      <span ref={glyph} className="grid size-4 shrink-0 place-items-center" title={STATE_LABEL[st.kind]}>
         <StateGlyph st={st} />
       </span>
       <span className="ml-1.5 max-w-[60%] shrink-0 truncate font-medium text-text">{ev.peer.name}</span>
@@ -517,8 +573,33 @@ function AgentLine({ ev }: { ev: Ev }) {
   );
 }
 
-/** Always the count over the branches, one agent too: every start reads the same. */
-function StartRun({ evs, marked }: { evs: Ev[]; marked: string | null }) {
+/**
+ * When a second agent joins the first, the first's line moves from beside "Started" to its branch under the
+ * count: it slides there rather than jumping, so the eye stays on it. Reduced motion: it is simply there.
+ */
+function useSlideIntoGroup(box: RefObject<HTMLDivElement | null>, grouped: boolean) {
+  const was = useRef<{ grouped: boolean; x: number; y: number } | null>(null);
+  useLayoutEffect(() => {
+    const root = box.current;
+    const line = root?.querySelector<HTMLElement>("[data-agent-start]");
+    if (!root || !line) return;
+    // Its place in the layout, not on screen: a line still rising in would be measured mid-rise.
+    const now = { grouped, x: 0, y: 0 };
+    for (let el: HTMLElement | null = line; el && el !== root; el = el.offsetParent as HTMLElement | null) {
+      now.x += el.offsetLeft;
+      now.y += el.offsetTop;
+    }
+    const before = was.current;
+    was.current = now;
+    if (!before || before.grouped || !grouped || stillMotion()) return;
+    line.animate([{ transform: `translate(${before.x - now.x}px, ${before.y - now.y}px)` }, { transform: "none" }], { duration: 260, easing: curve("--ease-in-out") });
+  }, [box, grouped]);
+}
+
+const evKey = (ev: Ev) => `${ev.rowId}-${ev.agent}`;
+
+/** One agent: "Started" and its line. Two or more: the count over their branches. */
+function StartRun({ evs, marked, live }: { evs: Ev[]; marked: string | null; live: boolean }) {
   // The lines one call made are one block to a search hit: it marks them together.
   const calls: Ev[][] = [];
   for (const ev of evs) {
@@ -526,16 +607,31 @@ function StartRun({ evs, marked }: { evs: Ev[]; marked: string | null }) {
     if (last && last[0]!.rowId === ev.rowId) last.push(ev);
     else calls.push([ev]);
   }
+  const grouped = evs.length > 1;
+  const box = useRef<HTMLDivElement>(null);
+  useSlideIntoGroup(box, grouped);
+  // Started now, the block rises in as one, whatever it holds; an agent that joins it later rises in on its own.
+  const [born] = useState(live);
+  const [first] = useState(() => new Set(evs.map(evKey)));
+  const joined = live && evs.length > first.size;
+  // One element tree for both shapes: the first agent's line stays the same node as a second one joins.
   return (
-    <div className="flex flex-col">
-      <div className="flex h-7 items-center text-[13px] text-text-muted">
-        Started <span className="mx-1 font-medium text-text">{evs.length}</span> {nounOf(evs)}
+    <div ref={box} className={`relative ${grouped ? "flex flex-col" : "flex min-w-0 items-center"}${born ? " crew-start-in" : ""}`}>
+      <div className="flex h-7 shrink-0 items-center text-[13px] leading-[18px] text-text-muted">
+        Started
+        {grouped ? (
+          // After the first agent's line has slid out from beside "Started", so the two never cross.
+          <Appear when={joined} delay={140}>
+            <span className="mx-1 font-medium text-text">{evs.length}</span>
+            {nounOf(evs)}
+          </Appear>
+        ) : null}
         {evs[0]!.rel === "launch" ? <span className="ml-1">for you</span> : null}
       </div>
       {calls.map((call) => (
-        <div key={call[0]!.rowId} data-block={call[0]!.rowId} className={call[0]!.rowId === marked ? "crew-found" : undefined}>
-          {call.map((ev) => (
-            <Branch key={`${ev.rowId}-${ev.agent}`} last={ev === evs.at(-1)}>
+        <div key={call[0]!.rowId} data-block={call[0]!.rowId} className={`${grouped ? "" : "flex min-w-0 flex-1 "}${call[0]!.rowId === marked ? "crew-found" : ""}`.trim() || undefined}>
+          {call.map((ev, index) => (
+            <Branch key={evKey(ev)} grouped={grouped} last={ev === evs.at(-1)} enter={live && !first.has(evKey(ev))} lines={joined} delay={index * 50}>
               <AgentLine ev={ev} />
             </Branch>
           ))}
