@@ -581,7 +581,7 @@ mod tests {
     /// for it either.
     #[test]
     fn the_note_of_a_greeting_is_not_history() {
-        let mut note = new_block(BlockRole::User, crate::prompts::first_message("Lead", false, &[], &[], None));
+        let mut note = new_block(BlockRole::User, crate::prompts::first_message("Lead", None, false, &[], &[], None));
         note.hidden = Some(true);
         let blocks = vec![note.clone(), new_block(BlockRole::Assistant, "Hola."), new_block(BlockRole::User, "El correo")];
         let out = render(&blocks, TAIL_BUDGET, Harness::Mcp).expect("history");

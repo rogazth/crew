@@ -1531,15 +1531,19 @@ impl TurnHost {
         self.begin(params, Vec::new(), false)
     }
 
-    /// The turn a bot the user just made opens its chat with: hidden, in its own conversation, on its own model.
-    /// Nothing happens, and it is not an error, unless it is a bot nobody has talked to or written to yet.
-    pub fn greet(&self, session: &crate::session::Session, locale: Option<&str>) -> Result<(), String> {
+    /// The turn a new bot opens its chat with: hidden, in its own conversation, on its own model. `by` is the bot
+    /// that made it at the user's request, `None` when the user made it in the window. Nothing happens, and it is not
+    /// an error, unless it is a bot nobody has talked to or written to yet; the app's own notes, such as who made it,
+    /// are not anyone talking. `true` when the greeting started.
+    pub fn greet(&self, session: &crate::session::Session, by: Option<&str>, locale: Option<&str>) -> Result<bool, String> {
         if session.kind != "bot"
             || self.is_running(&session.id)
-            || self.transcripts.len(&session.id) > 0
+            || self
+                .transcripts
+                .read(&session.id, |blocks| blocks.iter().any(|block| block.role != crew_protocol::BlockRole::System))
             || mailbox::waiting_count(&self.store, &session.id)? > 0
         {
-            return Ok(());
+            return Ok(false);
         }
         let others: Vec<String> = session::list(&self.store, session.workspace_id.clone())?
             .iter()
@@ -1549,7 +1553,7 @@ impl TurnHost {
         let apps: Vec<String> =
             self.connector_servers(session, self.mcp().as_ref()).into_iter().map(|server| server.name).collect();
         let described = !session.description.trim().is_empty();
-        let text = crate::prompts::first_message(&session.name, described, &others, &apps, locale);
+        let text = crate::prompts::first_message(&session.name, by, described, &others, &apps, locale);
         let started = self.start(TurnStart {
             session_id: session.id.clone(),
             cwd: session::cwd(&self.store, session)?,
@@ -1567,8 +1571,8 @@ impl TurnHost {
         });
         match started {
             // Someone wrote to it between the look and the start: that turn is its first.
-            Err(error) if error == ALREADY_RUNNING => Ok(()),
-            started => started.map(|_| ()),
+            Err(error) if error == ALREADY_RUNNING => Ok(false),
+            started => started.map(|_| true),
         }
     }
 
@@ -7868,7 +7872,7 @@ mod mailbox_tests {
         let store = world.host.test_store();
 
         let fresh = bot(&world, &ws, "Fresh");
-        world.host.greet(&fresh, Some("es-CL")).expect("greet");
+        world.host.greet(&fresh, None, Some("es-CL")).expect("greet");
         settle(&world, &fresh.id);
         let prompt = launches(&world)[0]["prompt"].as_str().unwrap().to_string();
         assert!(prompt.contains("<first_message>") && prompt.contains("Nobody has said what you are for yet."), "{prompt}");
@@ -7879,7 +7883,7 @@ mod mailbox_tests {
         assert!(first.text.starts_with("<first_message>"), "{}", first.text);
 
         // A bot with a history is not greeted again.
-        world.host.greet(&fresh, None).expect("nothing to do");
+        world.host.greet(&fresh, None, None).expect("nothing to do");
         assert!(!world.host.is_running(&fresh.id));
         assert_eq!(launches(&world).len(), 1);
 
@@ -7901,7 +7905,7 @@ mod mailbox_tests {
             "full".into(),
         )
         .expect("bot");
-        world.host.greet(&described, None).expect("greet");
+        world.host.greet(&described, None, None).expect("greet");
         settle(&world, &described.id);
         let prompt = launches(&world).pop().unwrap()["prompt"].as_str().unwrap().to_string();
         assert!(prompt.contains("Your description already says what you are for"), "{prompt}");
@@ -7921,18 +7925,49 @@ mod mailbox_tests {
             "full".into(),
         )
         .expect("session");
-        world.host.greet(&terminal, None).expect("ignored");
+        world.host.greet(&terminal, None, None).expect("ignored");
         let written = bot(&world, &ws, "Written");
         mailbox::enqueue(store, &written.id, &mailbox::user(), "hola").expect("letter");
-        world.host.greet(&written, None).expect("ignored");
+        world.host.greet(&written, None, None).expect("ignored");
         assert!(!world.host.is_running(&terminal.id) && !world.host.is_running(&written.id));
         assert_eq!(world.host.transcripts().len(&written.id), 0);
         assert_eq!(launches(&world).len(), before);
         let busy = bot(&world, &ws, "Busy");
         world.host.running.lock().unwrap().insert(busy.id.clone());
-        world.host.greet(&busy, None).expect("ignored");
+        world.host.greet(&busy, None, None).expect("ignored");
         assert_eq!(world.host.transcripts().len(&busy.id), 0);
         world.host.running.lock().unwrap().remove(&busy.id);
+    }
+
+    /// A bot another bot made at the user's request greets past the app's note of who made it, and is told who did;
+    /// a chat where anyone said anything is not greeted.
+    #[test]
+    fn a_bot_made_by_another_greets_past_the_note_of_who_made_it() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let made = crate::session::create(
+            store,
+            ws.clone(),
+            "bot".into(),
+            "Keeper".into(),
+            "opencode".into(),
+            "m".into(),
+            "You keep the changelog.".into(),
+            "full".into(),
+        )
+        .expect("bot");
+        world.host.transcripts().append_system(&made.id, "Created by Mail", crew_protocol::NoteKind::Note);
+        assert!(world.host.greet(&made, Some("Mail"), None).expect("greet"));
+        settle(&world, &made.id);
+        let prompt = launches(&world)[0]["prompt"].as_str().unwrap().to_string();
+        assert!(prompt.contains("Mail created you just now because the user asked it to"), "{prompt}");
+        assert!(prompt.contains("Your description already says what you are for"), "{prompt}");
+
+        let talked = bot(&world, &ws, "Talked");
+        world.host.transcripts().append_user(&talked.id, "hola", false, None, None);
+        assert!(!world.host.greet(&talked, Some("Mail"), None).expect("ignored"));
+        assert_eq!(launches(&world).len(), 1);
     }
 
     /// What the user writes while a bot greets is not steered into the app's turn: it waits, and opens the
@@ -7943,7 +7978,7 @@ mod mailbox_tests {
         let ws = workspace(&world);
         // The name is in the note, and the fake takes `SLEEP n` from the message.
         let slow = bot(&world, &ws, "SLEEP 1.5");
-        world.host.greet(&slow, None).expect("greet");
+        world.host.greet(&slow, None, None).expect("greet");
         for _ in 0..200 {
             if !launches(&world).is_empty() {
                 break;
@@ -7989,7 +8024,7 @@ mod mailbox_tests {
     fn a_failed_greeting_says_nothing_unless_it_is_a_lapsed_sign_in() {
         let world = world();
         let ws = workspace(&world);
-        let note = crate::prompts::first_message("Quiet", false, &[], &[], None);
+        let note = crate::prompts::first_message("Quiet", None, false, &[], &[], None);
         let failed = |name: &str, message: &str| {
             let row = bot(&world, &ws, name);
             world.host.transcripts().append_user(&row.id, &note, true, None, None);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, isOpen, newBlock, openChoices, settleTurn, showsNothing, type Block, type Question } from "./blocks";
+import { applyEvent, choicePicks, isOpen, newBlock, openChoices, settleTurn, showsNothing, type Block, type Question } from "./blocks";
 
 const QUESTIONS: Question[] = [
   { question: "Pick a color", header: "Color", multiSelect: false, options: [{ label: "Red" }, { label: "Blue" }] },
@@ -323,6 +323,27 @@ describe("a bot's offer", () => {
     expect(openChoices([offer("a"), note, { id: "b", role: "assistant", text: "Still here." }, offer("c")])).toEqual(["c", "a"]);
     expect(openChoices([offer("a"), { id: "u", role: "user", text: "Mail" }])).toEqual([]);
     expect(openChoices([offer("a"), { id: "queued-1", role: "user", text: "something else", streaming: true }])).toEqual([]);
+  });
+
+  it("is answered by a message that says one of its choices, sent or still waiting", () => {
+    const mail: Block = { id: "u", role: "user", text: "Mail" };
+    expect([...choicePicks([note, offer("a"), mail])]).toEqual([["a", { answer: mail, index: 0 }]]);
+    const waiting: Block = { id: "queued-1", role: "user", text: "Budget", streaming: true, letterId: "1" };
+    expect(choicePicks([offer("a"), waiting]).get("a")).toEqual({ answer: waiting, index: 1 });
+    // Two open: the newest that has the choice takes it; the other closes unanswered.
+    const other: Block = { ...offer("c"), choices: [{ label: "Calendar" }] };
+    expect([...choicePicks([offer("a"), other, mail]).keys()]).toEqual(["a"]);
+    expect([...choicePicks([offer("a"), offer("c"), mail]).keys()]).toEqual(["c"]);
+  });
+
+  it("is not answered by anything else the user says", () => {
+    expect(choicePicks([offer("a"), { id: "u", role: "user", text: "Mail, and the budget" }]).size).toBe(0);
+    expect(choicePicks([offer("a"), { id: "u", role: "user", text: "Mail", files: [{ path: "/a.png", name: "a.png" }] }]).size).toBe(0);
+    expect(choicePicks([offer("a"), { id: "u", role: "user", text: "Mail", fromBot: { id: "b", name: "Atlas" } }]).size).toBe(0);
+    // Once something else was said, the offer is closed: a later "Mail" is a message of its own.
+    expect(choicePicks([offer("a"), { id: "u", role: "user", text: "Hold on" }, { id: "v", role: "user", text: "Mail" }]).size).toBe(0);
+    // A hidden prompt (a routine's) does not close it.
+    expect(choicePicks([offer("a"), note, { id: "u", role: "user", text: "Mail" }]).has("a")).toBe(true);
   });
 
   it("leaves a bot's chat on its first screen while there is nothing to draw", () => {

@@ -18,6 +18,16 @@ export type QueueScope = {
   held?: { uploads: ReadonlyMap<string, Upload[]>; onCancel: (id: string) => void };
 };
 
+/** How to take back one of the user's messages that still waits: null once a turn has taken it, or with no queue. */
+export function useDropQueued(block: Block): (() => void) | null {
+  const queue = useContext(QueueContext);
+  const id = block.letterId;
+  const heldId = heldIdOf(block);
+  if (heldId !== null) return queue?.held ? () => queue.held?.onCancel(heldId) : null;
+  const waits = queue?.items.some((message) => message.id === id && !message.steering);
+  return queue && id && waits ? () => queue.onDispose(id) : null;
+}
+
 /**
  * One of the user's messages at the transcript's foot. While it waits, the
  * pointer over it offers to drop it. A steer offers nothing: the running turn
@@ -27,10 +37,8 @@ export function QueuedBubble({ block }: { block: Block }) {
   const queue = useContext(QueueContext);
   // A note of ids from before the links is for the agent; the bubble shows what you wrote, a link as its `@Name`.
   const body = plainMentions(splitAgentNote(block.text ?? "").body);
-  const id = block.letterId;
   const heldId = heldIdOf(block);
-  const waits = queue?.items.some((message) => message.id === id && !message.steering);
-  const drop = heldId !== null ? () => queue?.held?.onCancel(heldId) : queue && id && waits ? () => queue.onDispose(id) : null;
+  const drop = useDropQueued(block);
   const uploads = heldId !== null ? (queue?.held?.uploads.get(heldId) ?? []) : [];
   return (
     <div {...(isSteering(block) ? {} : { "data-queued-bubble": "" })} className="flex flex-col items-end gap-1.5 self-stretch">

@@ -443,6 +443,9 @@ pub struct Host<'a> {
     pub store: &'a Store,
     pub transcripts: &'a TranscriptHub,
     pub on_created: &'a dyn Fn(&Session),
+    /// A bot just made opens its chat with a hello, as made by the bot named. `true` when it started; a host with
+    /// no turns to run answers `false`.
+    pub greet: &'a dyn Fn(&Session, &str) -> bool,
     /// A routine just written is one the daemon has to wake for.
     pub on_routines: &'a dyn Fn(),
     pub toolbox: &'a Toolbox,
@@ -587,7 +590,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "create_bot",
-            description: "Create a bot in this workspace. It stays idle until the user messages it or a routine wakes it, and runs with your autonomy at most.",
+            description: "Create a bot in this workspace, with your autonomy at most. When the user asked for it, it greets them in its own chat at once: don't introduce it.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -595,7 +598,8 @@ pub(crate) fn catalog() -> Vec<Tool> {
                     "description": { "type": "string", "description": "Who it is and what it does, in a few lines." },
                     "provider": { "type": "string", "enum": provider_names(), "description": "Defaults to yours." },
                     "model": model_property(),
-                    "effort": effort_property()
+                    "effort": effort_property(),
+                    "greet": { "type": "boolean", "description": "false: no hello, when you make it only to hand it work now." }
                 },
                 "required": ["name", "description", "model", "effort"]
             }),
@@ -1125,7 +1129,7 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
     let store = host.store;
     match name {
         "list_models" => list_models(args),
-        "create_bot" => create_bot(store, host.transcripts, host.on_created, caller, args),
+        "create_bot" => create_bot(host, caller, args),
         "update_description" => update_description(store, bot(caller, name)?, args),
         "memory" => memory(host, bot(caller, name)?, args),
         "update_workspace_description" => update_workspace_description(host, caller, args),
@@ -1340,13 +1344,8 @@ fn workspace_rules(host: &Host<'_>, caller: &Caller, args: &Value) -> Result<Val
 /// What a bot is told when it saves as the user's what the user did not say in this turn.
 const NOT_THEIRS: &str = "Only what the user told you in this turn is theirs. Save it as learned, or ask them.";
 
-fn create_bot(
-    store: &Store,
-    transcripts: &TranscriptHub,
-    on_created: &dyn Fn(&Session),
-    caller: &Caller,
-    args: &Value,
-) -> Result<Value, String> {
+fn create_bot(host: &Host<'_>, caller: &Caller, args: &Value) -> Result<Value, String> {
+    let (store, transcripts) = (host.store, host.transcripts);
     let me = caller.session().ok_or_else(|| "create_bot needs a session to inherit from.".to_string())?;
     let name = text(args.get("name")).ok_or_else(|| "name is required".to_string())?;
     let description =
@@ -1384,8 +1383,13 @@ fn create_bot(
         autonomy.clone(),
     )?;
     let session = session::get(store, session.id.clone())?.unwrap_or(session);
-    on_created(&session);
+    (host.on_created)(&session);
     transcripts.append_system(&session.id, &format!("Created by {}", me.name), NoteKind::Note);
+    // It says hello only when the user asked for it: in a turn the user wrote in, never in a routine's run (whose
+    // bot may have a turn of the user's running in its own chat at the same time).
+    let wanted = args.get("greet").and_then(Value::as_bool) != Some(false);
+    let greeting =
+        wanted && !matches!(caller, Caller::Routine { .. }) && (host.user_turn)(&me.id) && (host.greet)(&session, &me.name);
     Ok(json!({
         "id": session.id,
         "name": name,
@@ -1393,7 +1397,12 @@ fn create_bot(
         "model": model,
         "effort": effort,
         "autonomy": autonomy,
-        "status": "idle"
+        "status": if greeting { "greeting" } else { "idle" },
+        "note": if greeting {
+            "It is saying hello to the user in its own chat now: don't introduce it or ask the user to write to it."
+        } else {
+            "It stays idle until someone writes to it or a routine wakes it."
+        }
     }))
 }
 
@@ -1716,8 +1725,15 @@ mod tests {
     ) -> Result<Value, String> {
         let args = with_effort(caller, name, args);
         let toolbox = Toolbox::default();
-        let host =
-            Host { store, transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox: &toolbox, user_turn: &|_| user_wrote };
+        let host = Host {
+            store,
+            transcripts,
+            on_created: &|_| {},
+            greet: &|_, _| false,
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| user_wrote,
+        };
         handle(&host, caller, "tools/call", json!({ "name": name, "arguments": args }))
     }
 
@@ -1734,7 +1750,15 @@ mod tests {
     }
 
     fn listed_as(store: &Store, transcripts: &TranscriptHub, toolbox: &Toolbox, caller: &Caller) -> Vec<String> {
-        let host = Host { store, transcripts, on_created: &|_| {}, on_routines: &|| {}, toolbox, user_turn: &|_| false };
+        let host = Host {
+            store,
+            transcripts,
+            on_created: &|_| {},
+            greet: &|_, _| false,
+            on_routines: &|| {},
+            toolbox,
+            user_turn: &|_| false,
+        };
         let out = handle(&host, caller, "tools/list", json!({})).expect("list");
         out["tools"].as_array().expect("tools").iter().map(|tool| tool["name"].as_str().unwrap_or_default().to_string()).collect()
     }
@@ -1761,6 +1785,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,
@@ -2290,6 +2315,68 @@ mod tests {
         assert_eq!(made.worktree.as_deref(), Some("/wt/feat"));
     }
 
+    /// A bot made at the user's word says hello in its own chat, as made by its maker, and the maker is told so; one
+    /// made with `greet: false`, or in a turn the user did not write in (a letter, a parent's errand), stays quiet.
+    #[test]
+    fn a_bot_made_at_the_users_word_greets_and_the_maker_is_told() {
+        let store = store();
+        let transcripts = TranscriptHub::new(store.clone());
+        let ws = workspace(&store);
+        let coder = bot(&store, &ws, "Coder");
+        let greeted = std::cell::RefCell::new(Vec::<(String, String)>::new());
+        let make = |name: &str, greet: Option<bool>, user_wrote: bool| {
+            let mut args = json!({ "name": name, "description": "You keep the changelog." });
+            if let Some(greet) = greet {
+                args["greet"] = json!(greet);
+            }
+            let caller = Caller::from_session(coder.clone());
+            let args = with_effort(&caller, "create_bot", args);
+            let toolbox = Toolbox::default();
+            let host = Host {
+                store: &store,
+                transcripts: &transcripts,
+                on_created: &|_| {},
+                greet: &|made, by| {
+                    // The app's note of who made it is there already, and does not stop the greeting.
+                    assert_eq!(transcripts.len(&made.id), 1);
+                    greeted.borrow_mut().push((made.name.clone(), by.to_string()));
+                    true
+                },
+                on_routines: &|| {},
+                toolbox: &toolbox,
+                user_turn: &|id| user_wrote && id == coder.id,
+            };
+            let out = handle(&host, &caller, "tools/call", json!({ "name": "create_bot", "arguments": args })).expect("call");
+            assert!(!is_error(&out), "{}", body(&out));
+            body(&out)
+        };
+
+        let said = make("Keeper", None, true);
+        assert_eq!(greeted.borrow().as_slice(), [("Keeper".to_string(), "Coder".to_string())]);
+        assert!(said.contains("\"greeting\"") && said.contains("saying hello to the user in its own chat"), "{said}");
+
+        let quiet = [make("Worker", Some(false), true), make("Errand", None, false)];
+        assert_eq!(greeted.borrow().len(), 1, "{:?}", greeted.borrow());
+        for said in quiet {
+            assert!(said.contains("\"idle\"") && said.contains("stays idle"), "{said}");
+        }
+
+        // A routine's run is not the user asking, even with a turn of theirs running in the bot's chat.
+        let run = Caller::Routine { bot: coder.clone(), routine_id: "r".into() };
+        let toolbox = Toolbox::default();
+        let host = Host {
+            store: &store,
+            transcripts: &transcripts,
+            on_created: &|_| {},
+            greet: &|_, _| panic!("a routine's run made a bot that greets"),
+            on_routines: &|| {},
+            toolbox: &toolbox,
+            user_turn: &|_| true,
+        };
+        let args = with_effort(&run, "create_bot", json!({ "name": "Nightly", "description": "Runs at night." }));
+        let _ = handle(&host, &run, "tools/call", json!({ "name": "create_bot", "arguments": args }));
+    }
+
     #[test]
     fn review_an_opencode_bot_can_create_a_bot() {
         let store = store();
@@ -2417,6 +2504,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &with_family,
             user_turn: &|_| false,
@@ -2644,6 +2732,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,
@@ -2687,6 +2776,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,
@@ -2745,6 +2835,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,
@@ -2824,6 +2915,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,
@@ -2862,6 +2954,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,
@@ -2887,6 +2980,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,
@@ -2916,6 +3010,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,

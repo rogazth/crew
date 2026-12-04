@@ -289,6 +289,50 @@ export function ChoiceList({
   );
 }
 
+/**
+ * A bot's offer once a choice is picked: that choice alone, filled as an answered question's, under the message
+ * that asked. The pick is no message of the user's, so the card is where a search finds it (`data-block`). `queued`:
+ * it waits for the bot's turn to end, and `onUndo` takes it back, which offers the choices again.
+ */
+export function AnsweredChoice({
+  options,
+  index,
+  answerId,
+  queued = false,
+  onUndo,
+}: {
+  options: Question["options"];
+  index: number;
+  answerId: string;
+  queued?: boolean;
+  onUndo?: (() => void) | null;
+}) {
+  const option = options[index];
+  if (!option) return null;
+  return (
+    <div className="crew-card mt-2" data-block={answerId} data-answered-choice>
+      <div role="group" aria-label="Your reply" className="crew-options flex flex-col">
+        <label data-static className={CHOICE}>
+          <span className="crew-keycap" data-checked="">
+            {LETTERS[index] ?? "·"}
+          </span>
+          <OptionLabel option={option} />
+        </label>
+      </div>
+      {queued ? (
+        <div className="-my-1 flex items-center gap-2 text-[12.5px] text-text-muted">
+          <span className="flex-1">Queued. It goes once the current reply is done.</span>
+          {onUndo ? (
+            <button type="button" onClick={onUndo} className="-mr-1.5 rounded-md px-1.5 py-0.5 font-medium text-text transition-colors hover:bg-hover">
+              Undo
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** One choice: a row that lights when hovered, its letter on the left. */
 const CHOICE =
   "flex cursor-pointer items-start gap-2.5 rounded-lg ring-1 ring-hairline transition-colors hover:bg-hover has-data-checked:bg-card has-data-checked:ring-border-strong";

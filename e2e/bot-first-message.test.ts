@@ -1,12 +1,15 @@
 // A bot made from the window speaks first: it greets with choices drawn under
-// its message, a click sends one as the user's own message, typing instead
-// closes them too, and they outlast a restart. The fake CLIs answer a
+// its message, a click answers with one, which stays under the message as the
+// choice picked and is no bubble of the user's, typing instead closes them as a
+// message of its own, and they outlast a restart, answered or not. The fake CLIs answer a
 // `<first_message>` as a real bot is asked to: `send_message` to the user with
-// three choices, then `NO_REPLY`.
+// three choices, then `NO_REPLY`. A bot another bot makes at the user's word
+// greets the same way, told who made it.
 import assert from "node:assert/strict";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Session } from "../src/lib/types.ts";
 import {
   chatLine,
@@ -17,6 +20,7 @@ import {
   installFakeOpencode,
   launchCrew,
   newTabPick,
+  sendInChat,
   sessionRow,
   sessions,
   turnOver,
@@ -25,6 +29,7 @@ import {
 } from "./harness.ts";
 
 const GREETING = "Hi, I'm new here. What will you mainly use me for?";
+const CREW = path.join(fileURLToPath(new URL("..", import.meta.url)), "target/debug/crew");
 
 let crew: Crew;
 
@@ -39,6 +44,16 @@ after(async () => {
 const choices = () => crew.window.getByRole("group", { name: "Suggested replies" }).filter({ visible: true });
 const choice = (label: string) => choices().getByRole("button").filter({ hasText: label });
 const userBubbles = () => crew.window.locator("[data-message='user']:visible");
+/** The offer once answered: the choice picked, alone, under the bot's message. */
+const answered = () => crew.window.locator("[data-answered-choice]:visible");
+
+/** The click answered with `label`: the card shows it and only it, and no bubble says it. */
+async function pickedOnly(label: string): Promise<void> {
+  await answered().getByText(label, { exact: true }).waitFor();
+  await waitFor(async () => (await choices().count()) === 0, { message: "the choices go" });
+  assert.equal(await answered().locator("label").count(), 1, "only the choice picked stays");
+  assert.equal(await userBubbles().filter({ hasText: label }).count(), 0, "a pick is no message of the user's");
+}
 
 async function named(name: string): Promise<Session> {
   const [workspace] = crew.workspaces;
@@ -95,12 +110,12 @@ test("a new bot greets with choices before anything is typed, and a click answer
   await field.fill("");
 
   await choice("Plan my week").click();
-  await chatLine(crew, "Plan my week").waitFor();
-  await waitFor(async () => (await choices().count()) === 0, { message: "the choices go" });
+  await pickedOnly("Plan my week");
   await crew.window.locator("[data-message='assistant']:visible").getByText(/Reply \d+:/).waitFor();
-  assert.equal(await userBubbles().count(), 1, "sent once, its label alone");
-  const answered = await promptEndingWith("Plan my week");
-  assert.ok(answered.includes("<first_turn>"), answered);
+  assert.equal(await userBubbles().count(), 0, "no bubble for the pick");
+  // The bot is handed the choice's words as they are.
+  const handed = await promptEndingWith("Plan my week");
+  assert.ok(handed.includes("<first_turn>"), handed);
 });
 
 test("a bot with a description is greeted as one that knows what it is for", async () => {
@@ -118,6 +133,8 @@ test("typing something else closes the choices", async () => {
   await field.press("Enter");
   await chatLine(crew, "something else entirely").waitFor();
   await waitFor(async () => (await choices().count()) === 0, { message: "the choices go" });
+  assert.equal(await answered().count(), 0, "nothing was picked");
+  assert.equal(await userBubbles().filter({ hasText: "something else entirely" }).count(), 1, "what was typed is a message");
 });
 
 test("the choices are still there after a reload and a restart, and a letter picks one", async () => {
@@ -133,8 +150,13 @@ test("the choices are still there after a reload and a restart, and a letter pic
   await open();
   await crew.window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await crew.window.keyboard.press("c");
-  await chatLine(crew, "Watch my spending").waitFor();
-  await waitFor(async () => (await choices().count()) === 0, { message: "the choices go" });
+  await pickedOnly("Watch my spending");
+  await turnOver(crew);
+  // The pick outlasts a restart as the choice picked, still no bubble.
+  crew = await crew.restart();
+  await sessionRow(crew, bot).first().click({ force: true });
+  await composerOf(crew, bot).waitFor();
+  await pickedOnly("Watch my spending");
 });
 
 test("choices too tall for the smallest window leave the question at the top of the view", async (t) => {
@@ -178,7 +200,7 @@ test("choices too tall for the smallest window leave the question at the top of 
   await choice("Plan the next trip").scrollIntoViewIfNeeded();
   await holdsFor(500, async () => (await view()).below <= 40 || JSON.stringify(await view()), "the view did not jump back up");
   await choice("Plan the next trip").click();
-  await chatLine(crew, "Plan the next trip").waitFor();
+  await answered().getByText("Plan the next trip", { exact: true }).waitFor();
   await waitFor(async () => (await view()).below <= 0, { message: "the answer is followed to the foot" });
 });
 
@@ -204,8 +226,29 @@ test("bots on codex, opencode and grok greet and take a pick the same way", asyn
     await composerOf(crew, bot).waitFor();
     await greeted();
     await choice("Sort my inbox").click();
-    await chatLine(crew, "Sort my inbox").waitFor();
-    await waitFor(async () => (await choices().count()) === 0, { message: `${provider}: the choices go` });
+    await pickedOnly("Sort my inbox");
     await turnOver(crew);
   }
+});
+
+test("a bot another bot makes at the user's word greets in its own chat; one made with greet off stays quiet", async () => {
+  const maker = await newBot("Maker", "I set up bots for you.");
+  await greeted();
+  // The user's own turn: the fake runs the command as the maker's shell would, as the maker.
+  await sendInChat(crew, `!${CREW} bots create Scout --model claude-sonnet-5-5 --effort low --description "I watch prices for you."`);
+  await turnOver(crew);
+  const scout = await named("Scout");
+  const told = await waitFor(async () => (await claudePrompts()).find((prompt) => prompt.includes("Introduce yourself in one line as Scout")), { message: "Scout was handed its greeting" });
+  assert.ok(told.includes("Maker created you just now because the user asked it to"), told);
+  await sessionRow(crew, scout).first().click({ force: true });
+  await composerOf(crew, scout).waitFor();
+  await greeted();
+
+  await sessionRow(crew, maker).first().click({ force: true });
+  await composerOf(crew, maker).waitFor();
+  await sendInChat(crew, `!${CREW} bots create Runner --model claude-sonnet-5-5 --effort low --greet=false --description "I run errands."`);
+  await turnOver(crew);
+  const runner = await named("Runner");
+  await holdsFor(1500, async () => !(await claudePrompts()).some((prompt) => prompt.includes("one line as Runner")) || "Runner greeted", "Runner stays quiet");
+  assert.equal((await crew.request<Session>("session_get", { id: runner.id })).status, "idle");
 });
