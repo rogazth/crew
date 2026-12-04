@@ -21,7 +21,7 @@ import {
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
-import { lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import { messagedBy } from "../../lib/letterGroups";
 import type { Block } from "../../lib/blocks";
 import { botLabel } from "../../lib/botNames";
@@ -47,7 +47,6 @@ import { Beat, type Peer } from "./Beat";
 import { AgentMark, Mention } from "./Mention";
 import { peerTarget } from "./mentionTarget";
 import { FailedCross, StepLine, StepNode, STEP_ROW } from "./StepLine";
-import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { StatusDot } from "../../chrome/StatusDot";
 
 /** streamdown is half a megabyte: a long text loads it when it is first drawn. */
@@ -469,13 +468,13 @@ function runsOf(evs: Ev[]): Ev[][] {
 
 /**
  * Agents started together. One reads as one line, "Started" and the agent; two or more as a count in ink
- * over a branch per agent. `live`: they are being started now, so each line that comes eases in.
+ * over a branch per agent. `live`: they are being started now, so what comes fades in.
  */
 export function StartBlock({ evs, marked = null, live = false }: { evs: Ev[]; marked?: string | null; live?: boolean }) {
   return (
     <div className="flex flex-col gap-1.5">
       {runsOf(evs).map((run) => (
-        <StartRun key={`${run[0]!.rowId}-${run[0]!.agent}`} evs={run} marked={marked} live={live} />
+        <StartRun key={`${run[0]!.rowId}-${run[0]!.rel === "launch" ? "launch" : "child"}`} evs={run} marked={marked} live={live} />
       ))}
     </div>
   );
@@ -484,161 +483,152 @@ export function StartBlock({ evs, marked = null, live = false }: { evs: Ev[]; ma
 /** Opaque, so where the trunk and a curve overlap the line does not darken. */
 const TREE_LINE = "color-mix(in oklch, var(--color-text) 18%, var(--color-canvas))";
 
-/** The app's curves (index.css), for the motion drawn from script. */
-const curve = (name: "--ease-out" | "--ease-in-out") => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "ease-out";
-const stillMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/**
+ * The agent lines this window has drawn, by the call that started each and its place in it: never by its
+ * name or id, which change while the call resolves. One is faded in once at most, the first time it is
+ * drawn and only while it is being started; drawn again (a fold, a remount, a reload of the list) it is still.
+ */
+const drawn = new Set<string>();
+const startKey = (ev: Ev, index: number) => `${ev.rowId}#${index}`;
 
-/** Fades in when it comes while the agents are being started; drawn in place when it was already there. */
-function Appear({ when, delay = 0, className = "", children }: { when: boolean; delay?: number; className?: string; children?: ReactNode }) {
-  const [fade] = useState(when);
-  return (
-    <span className={`${className}${fade ? " crew-start-fade" : ""}`} style={fade && delay > 0 ? { animationDelay: `${delay}ms` } : undefined}>
-      {children}
-    </span>
-  );
+/** Fades in the first time it is drawn, when that is while the agents are being started. */
+function useFirstFade(key: string, live: boolean): boolean {
+  const [fade] = useState(() => live && !drawn.has(key));
+  useEffect(() => {
+    drawn.add(key);
+  }, [key]);
+  return fade;
 }
 
-/**
- * One agent of a start. In a group it hangs from the count by a hairline elbow; alone it sits beside "Started".
- * `enter`: it joined while the agents were being started, so it rises in, after the ones started with it.
- * `lines`: its tree lines, drawn as it joins, fade in.
- */
-function Branch({ grouped, last, enter, lines, delay, children }: { grouped: boolean; last: boolean; enter: boolean; lines: boolean; delay: number; children: ReactNode }) {
-  const [rise] = useState(enter);
+function Appear({ fade, className = "", children }: { fade: boolean; className?: string; children?: ReactNode }) {
+  const [once] = useState(fade);
+  return <span className={`${className}${once ? " crew-start-fade" : ""}`}>{children}</span>;
+}
+
+/** One agent of a start. In a group it hangs from the count by a hairline elbow; alone it sits beside "Started". */
+function Branch({ grouped, last, fade, children }: { grouped: boolean; last: boolean; fade: boolean; children: ReactNode }) {
   return (
-    <div
-      className={`relative min-w-0 ${grouped ? "pl-[22px]" : "ml-1.5 flex-1"}${rise ? " crew-start-in" : ""}`}
-      style={rise && delay > 0 ? { animationDelay: `${delay}ms` } : undefined}
-    >
+    <div className={`relative min-w-0 ${grouped ? "pl-[22px]" : "ml-1.5 flex-1"}${fade ? " crew-start-fade" : ""}`}>
       {/* The trunk runs on past this branch unless it is the last; the branch leaves it on a curve. */}
-      {grouped && !last ? <Appear when={lines} className="absolute top-0 bottom-0 left-[7px] w-px"><TreeTrunk /></Appear> : null}
-      {grouped ? <Appear when={lines} className="absolute top-0 left-[7px] h-[15px] w-[12px]"><TreeElbow /></Appear> : null}
+      {grouped && !last ? <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px" style={{ background: TREE_LINE }} /> : null}
+      {grouped ? <span aria-hidden className="absolute top-0 left-[7px] h-[15px] w-[12px] rounded-bl-[6px] border-b border-l" style={{ borderColor: TREE_LINE }} /> : null}
       {children}
     </div>
   );
 }
 
-const TreeTrunk = () => <span aria-hidden className="absolute inset-0" style={{ background: TREE_LINE }} />;
-const TreeElbow = () => <span aria-hidden className="absolute inset-0 rounded-bl-[6px] border-b border-l" style={{ borderColor: TREE_LINE }} />;
+const GLYPH_FADE_MS = 150;
 
 /**
- * A change of state, said by the glyph: the new one settles in with a short fade. Not while the line is
- * new, when what the chat already knew lands and nothing happened; with reduced motion, the fade alone.
+ * A change of state, said by the glyph: the old one fades out over the new one fading in, in place. Not in
+ * the first second a line is drawn, when what the chat already knew lands and nothing happened.
  */
-function useGlyphChange(glyph: RefObject<HTMLSpanElement | null>, kind: Standing["kind"]) {
-  const settled = useRef(false);
-  const was = useRef(kind);
+function useGlyphSwap(kind: Standing["kind"]): Standing["kind"] | null {
+  const [settled, setSettled] = useState(false);
+  const [seen, setSeen] = useState(kind);
+  const [leaving, setLeaving] = useState<Standing["kind"] | null>(null);
+  if (seen !== kind) {
+    setSeen(kind);
+    setLeaving(settled ? seen : null);
+  }
   useEffect(() => {
-    const timer = window.setTimeout(() => (settled.current = true), 1_000);
+    const timer = window.setTimeout(() => setSettled(true), 1_000);
     return () => window.clearTimeout(timer);
   }, []);
-  useLayoutEffect(() => {
-    if (was.current === kind) return;
-    was.current = kind;
-    const el = glyph.current;
-    if (!settled.current || !el) return;
-    const frames = stillMotion()
-      ? [{ opacity: 0 }, { opacity: 1 }]
-      : [
-          { opacity: 0, transform: "scale(0.9)", filter: "blur(2px)" },
-          { opacity: 1, transform: "none", filter: "none" },
-        ];
-    el.animate(frames, { duration: 200, easing: curve("--ease-out") });
-  }, [glyph, kind]);
+  useEffect(() => {
+    if (leaving === null) return;
+    const timer = window.setTimeout(() => setLeaving(null), GLYPH_FADE_MS);
+    return () => window.clearTimeout(timer);
+  }, [leaving]);
+  return leaving;
 }
 
-/** An agent's line: its state as the glyph, its name, then the model that runs it. */
+/** An agent's line: its state as the glyph, its name, then the model that runs it in grey. */
 function AgentLine({ ev }: { ev: Ev }) {
   const st = standingOf(ev);
-  const glyph = useRef<HTMLSpanElement>(null);
-  useGlyphChange(glyph, st.kind);
+  const leaving = useGlyphSwap(st.kind);
   // A bot's chat is a conversation, not a console: which model runs an agent is a developer's detail.
   const inBotChat = useChatSession()?.bot === true;
   const { inThread } = useLetterScope();
   const bot = inBotChat && !inThread;
   return (
     <Clickable open={ev.open} title={ev.act === "fail" ? ev.words : undefined} className="-mx-1.5 flex h-7 w-[calc(100%+12px)] min-w-0 items-center overflow-hidden rounded-md px-1.5 text-[13px] leading-[18px]">
-      <span ref={glyph} className="grid size-4 shrink-0 place-items-center" title={STATE_LABEL[st.kind]}>
-        <StateGlyph st={st} />
+      <span className="relative grid size-4 shrink-0 place-items-center" title={STATE_LABEL[st.kind]}>
+        {leaving ? (
+          <span key={`out-${leaving}`} aria-hidden className="crew-glyph-out absolute inset-0 grid place-items-center">
+            <StateGlyph st={{ kind: leaving, working: leaving === "working" }} />
+          </span>
+        ) : null}
+        <span key={st.kind} className={`grid place-items-center${leaving ? " crew-start-fade" : ""}`}>
+          <StateGlyph st={st} />
+        </span>
       </span>
       <span className="ml-1.5 max-w-[60%] shrink-0 truncate font-medium text-text">{ev.peer.name}</span>
-      {/* The model with its provider's mark, both in grey: what runs it, next to what it is called. */}
-      {ev.meta && !bot ? (
-        <span className="ml-2 flex min-w-[7ch] shrink-[2] items-center gap-1 text-placeholder">
-          {ev.peer.provider ? <ProviderIcon provider={ev.peer.provider} className="size-3 shrink-0" /> : null}
-          <span className="truncate">{ev.meta}</span>
-        </span>
-      ) : null}
+      {ev.meta && !bot ? <span className="ml-2 min-w-[7ch] shrink-[2] truncate text-placeholder">{ev.meta}</span> : null}
     </Clickable>
   );
 }
 
 /**
- * When a second agent joins the first, the first's line moves from beside "Started" to its branch under the
- * count: it slides there rather than jumping, so the eye stays on it. Reduced motion: it is simply there.
+ * One agent: "Started" and its line. Two or more: the count over their branches. When a second joins the
+ * first, nothing moves: the first's line takes its branch at once, and what is new (the count, the lines,
+ * the second agent) fades in.
  */
-function useSlideIntoGroup(box: RefObject<HTMLDivElement | null>, grouped: boolean) {
-  const was = useRef<{ grouped: boolean; x: number; y: number } | null>(null);
-  useLayoutEffect(() => {
-    const root = box.current;
-    const line = root?.querySelector<HTMLElement>("[data-agent-start]");
-    if (!root || !line) return;
-    // Its place in the layout, not on screen: a line still rising in would be measured mid-rise.
-    const now = { grouped, x: 0, y: 0 };
-    for (let el: HTMLElement | null = line; el && el !== root; el = el.offsetParent as HTMLElement | null) {
-      now.x += el.offsetLeft;
-      now.y += el.offsetTop;
-    }
-    const before = was.current;
-    was.current = now;
-    if (!before || before.grouped || !grouped || stillMotion()) return;
-    line.animate([{ transform: `translate(${before.x - now.x}px, ${before.y - now.y}px)` }, { transform: "none" }], { duration: 260, easing: curve("--ease-in-out") });
-  }, [box, grouped]);
-}
-
-const evKey = (ev: Ev) => `${ev.rowId}-${ev.agent}`;
-
-/** One agent: "Started" and its line. Two or more: the count over their branches. */
 function StartRun({ evs, marked, live }: { evs: Ev[]; marked: string | null; live: boolean }) {
   // The lines one call made are one block to a search hit: it marks them together.
-  const calls: Ev[][] = [];
+  const calls: { ev: Ev; key: string }[][] = [];
   for (const ev of evs) {
     const last = calls.at(-1);
-    if (last && last[0]!.rowId === ev.rowId) last.push(ev);
-    else calls.push([ev]);
+    if (last && last[0]!.ev.rowId === ev.rowId) last.push({ ev, key: startKey(ev, last.length) });
+    else calls.push([{ ev, key: startKey(ev, 0) }]);
   }
   const grouped = evs.length > 1;
-  const box = useRef<HTMLDivElement>(null);
-  useSlideIntoGroup(box, grouped);
-  // Started now, the block rises in as one, whatever it holds; an agent that joins it later rises in on its own.
-  const [born] = useState(live);
-  const [first] = useState(() => new Set(evs.map(evKey)));
-  const joined = live && evs.length > first.size;
-  // One element tree for both shapes: the first agent's line stays the same node as a second one joins.
+  const first = calls[0]![0]!.key;
+  const born = useFirstFade(first, live);
+  const groupKey = `${first}:group`;
   return (
-    <div ref={box} className={`relative ${grouped ? "flex flex-col" : "flex min-w-0 items-center"}${born ? " crew-start-in" : ""}`}>
+    <div className={`${grouped ? "flex flex-col" : "flex min-w-0 items-center"}${born ? " crew-start-fade" : ""}`}>
       <div className="flex h-7 shrink-0 items-center text-[13px] leading-[18px] text-text-muted">
         Started
         {grouped ? (
-          // After the first agent's line has slid out from beside "Started", so the two never cross.
-          <Appear when={joined} delay={140}>
+          <GroupCount groupKey={groupKey} live={live}>
             <span className="mx-1 font-medium text-text">{evs.length}</span>
             {nounOf(evs)}
-          </Appear>
+          </GroupCount>
         ) : null}
         {evs[0]!.rel === "launch" ? <span className="ml-1">for you</span> : null}
       </div>
       {calls.map((call) => (
-        <div key={call[0]!.rowId} data-block={call[0]!.rowId} className={`${grouped ? "" : "flex min-w-0 flex-1 "}${call[0]!.rowId === marked ? "crew-found" : ""}`.trim() || undefined}>
-          {call.map((ev, index) => (
-            <Branch key={evKey(ev)} grouped={grouped} last={ev === evs.at(-1)} enter={live && !first.has(evKey(ev))} lines={joined} delay={index * 50}>
+        <div
+          key={call[0]!.ev.rowId}
+          data-block={call[0]!.ev.rowId}
+          className={`${grouped ? "" : "flex min-w-0 flex-1 "}${call[0]!.ev.rowId === marked ? "crew-found" : ""}`.trim() || undefined}
+        >
+          {call.map(({ ev, key }) => (
+            // The first agent comes with the block, which fades in whole.
+            <StartBranch key={key} id={key} grouped={grouped} last={ev === evs.at(-1)} live={live && key !== first}>
               <AgentLine ev={ev} />
-            </Branch>
+            </StartBranch>
           ))}
         </div>
       ))}
     </div>
   );
+}
+
+function StartBranch({ id, grouped, last, live, children }: { id: string; grouped: boolean; last: boolean; live: boolean; children: ReactNode }) {
+  const fade = useFirstFade(id, live);
+  return (
+    <Branch grouped={grouped} last={last} fade={fade}>
+      {children}
+    </Branch>
+  );
+}
+
+/** The count, when a group forms while you watch: it fades in once, with the agent that made it a group. */
+function GroupCount({ groupKey, live, children }: { groupKey: string; live: boolean; children: ReactNode }) {
+  const fade = useFirstFade(groupKey, live);
+  return <Appear fade={fade}>{children}</Appear>;
 }
 
 /** What kind of message a letter is: its icon and which way it reads. */
