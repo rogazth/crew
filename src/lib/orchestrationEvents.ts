@@ -152,6 +152,9 @@ export function eventsOf(row: Row, next: Row | undefined, ctx: OrchCtx): Ev[] | 
     case "started": {
       const started = startedOf(block);
       if (!started) return null;
+      // The call before its input has arrived names no one yet ("new session", no prompt): its line waits for
+      // the name, rather than drawing a stand-in that changes under the reader a moment later.
+      if (started.kind !== "sessions" && !started.target.id && !started.prompt && block.tool?.status === "pending" && block.tool.detail?.kind === "message" && !block.tool.detail.toName) return [];
       const done = reportAfter(row, next);
       const targets = started.kind === "sessions" ? started.targets : [started.target];
       return targets.map((t) => {

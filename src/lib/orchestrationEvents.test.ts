@@ -88,6 +88,13 @@ describe("what a start becomes", () => {
     expect(ev.open).toBeTypeOf("function");
   });
 
+  it("draws nothing while the call's input has not arrived, so no stand-in name shows first", () => {
+    const waiting = tool({ kind: "message", to: "new session", text: "", what: "start" }, { tool: { callId: "cw", name: "x", title: "x", status: "pending", detail: { kind: "message", to: "new session", text: "", what: "start" } } });
+    expect(eventsOf({ kind: "started", block: waiting }, undefined, ctxOf())).toEqual([]);
+    const named = tool({ kind: "message", to: "Kid", text: "look", what: "start" }, { tool: { callId: "cn", name: "x", title: "x", status: "pending", detail: { kind: "message", to: "Kid", text: "look", what: "start" } } });
+    expect(eventsOf({ kind: "started", block: named }, undefined, ctxOf())).toHaveLength(1);
+  });
+
   it("reads the work list's state before the session's own", () => {
     const entry = { id: "session:kid", state: "running", attention: "question" } as unknown as PanelEntry;
     expect(only({ kind: "started", block: delegate() }, undefined, ctxOf({ entries: [entry] })).state).toBe("question");

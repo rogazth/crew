@@ -253,7 +253,6 @@ function AgentItem({ entry, last, error, onOpen, onStop }: { entry: PanelEntry; 
         {entry.attention ? <StatusDot status="needs-input" /> : entry.state === "running" ? <StatusDot status="working" /> : entry.state === "failed" ? <FailedCross /> : null}
       </span>
       <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-text-muted">
-        {entry.provider ? <ProviderIcon provider={entry.provider} className="size-3 shrink-0" /> : null}
         <span className="truncate [&>*+*]:ml-2.5">
           {asks ? <span className="text-warning">{asks}</span> : null}
           {ended ? <span>{ended}</span> : null}
