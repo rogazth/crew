@@ -375,6 +375,18 @@ const ORCHESTRATIONS: Example[] = [
   },
   {
     group: "Letters",
+    title: "One letter out",
+    note: "The line opens the letter; the name opens the agent.",
+    refs: true,
+    owner: { id: "orch-shell", name: "Release check" },
+    blocks: [
+      { id: "ol-0", role: "user", text: "Tell Reviewer the refund is slow.", at: at(4) },
+      sendTo("ol-1", "orch-d", "Look at the slow refund.", 4),
+      { id: "ol-2", role: "assistant", text: "Told [@Reviewer](crew:orch-d).", at: at(4) },
+    ],
+  },
+  {
+    group: "Letters",
     title: "Two letters out, one back",
     bot: true,
     refs: true,

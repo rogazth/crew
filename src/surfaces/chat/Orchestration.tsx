@@ -649,7 +649,7 @@ export function Letter({ ev, failed = false, marked = null }: { ev: Ev; failed?:
   return (
     <StepLine icon={icon} failed={failed} open={ev.open} id={ev.rowId} marked={marked} letter={ev.letter} title={failed ? ev.note : undefined}>
       <span className="shrink-0">{failed ? "Couldn't message" : lead}</span>
-      <Who peer={ev.peer} />
+      <Who peer={ev.peer} focus={ev.letter} />
     </StepLine>
   );
 }
@@ -692,10 +692,10 @@ export function LetterGroup({ evs, marked = null }: { evs: Ev[]; marked?: string
         {line.way !== "in" && word(line.way === "out" ? "messaged" : "exchanged messages with")}
         {line.others.map((peer, index) => (
           <span key={peer.id ?? peer.name} className="flex min-w-0 items-center gap-1">
-            {/* The comma sits on the name, as written, not a space away. */}
+            {/* The comma sits on the name, as written, not a space away: over the mention's own 2px of padding. */}
             <span className="flex min-w-0 items-center">
               <Who peer={peer} />
-              {(line.more > 0 ? index < line.others.length - 1 : index < line.others.length - 2) ? <span className="shrink-0">,</span> : null}
+              {(line.more > 0 ? index < line.others.length - 1 : index < line.others.length - 2) ? <span className="-ml-0.5 shrink-0">,</span> : null}
             </span>
             {index === line.others.length - 2 && line.more === 0 ? word("and") : null}
           </span>
@@ -719,9 +719,17 @@ export function LetterGroup({ evs, marked = null }: { evs: Ev[]; marked?: string
   );
 }
 
-/** An agent named inside a sentence, as every mention draws it. */
-function Who({ peer }: { peer: Peer }) {
-  return <Mention target={peerTarget(peer)} />;
+/**
+ * An agent named inside a sentence, as every mention draws it. Its name opens it (`openAgent`: a child in the
+ * right panel, a bot at the letters with it, else its own chat), at `focus` when the line stands for a letter.
+ * Not the chat's own agent, which is where you are, nor one the workspace does not know.
+ */
+function Who({ peer, focus }: { peer: Peer; focus?: string | undefined }) {
+  const { sessions } = useLetterScope();
+  const { openAgent } = useChatActions();
+  const here = useChatSession()?.id;
+  const id = peer.id && peer.id !== here && sessions.some((row) => row.id === peer.id) ? peer.id : undefined;
+  return <Mention target={peerTarget(peer)} onOpen={id ? () => openAgent(id, focus ? { focus } : undefined) : undefined} />;
 }
 
 /** An agent known only by the name a note gave: its mark and name, as `Who` draws them. */

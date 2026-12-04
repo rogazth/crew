@@ -194,11 +194,13 @@ test("a message to a child opens its thread in the right panel at the letter, wi
   await new Promise((resolve) => setTimeout(resolve, 3_000));
   await idle();
   await send(`crewsent ${child.id} ${letter} Lint pass`);
-  const message = crew.window.locator(`button[data-letter="${letter}"]`);
+  const message = crew.window.locator(`[data-letter="${letter}"]`);
   await message.waitFor({ timeout: 30_000 });
   await idle();
   assert.match(flat(await message.innerText()), /Message to Lint pass/);
-  await message.click();
+  // The line opens the letter; the name on it opens the agent, and is its own button beside the line's.
+  assert.equal(await message.locator("button button").count(), 0, "no button inside a button");
+  await message.getByRole("button", { name: /^Message to Lint pass/ }).click();
 
   const page = crew.window.locator("[data-agent-view]");
   await page.waitFor();

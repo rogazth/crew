@@ -5,7 +5,7 @@
  * route draws them (the top level, a fold, an agent's thread).
  */
 import { XIcon, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 /** The row's own layout. A row whose root must be something else (a collapsible's trigger) wears it itself. */
 export const STEP_ROW = "group flex min-h-6 items-center gap-2 text-[13px] leading-[18px]";
@@ -45,10 +45,11 @@ type Props = {
 };
 
 export function StepLine({ icon: Glyph, glyph, failed = false, open, title, id, letter, marked = null, suffix, children }: Props) {
+  const label = useId();
   const body = (
     <>
       <StepNode failed={failed}>{glyph ?? (Glyph ? <Glyph className="size-3.5" /> : null)}</StepNode>
-      <span className={`flex min-w-0 items-center gap-1 transition-colors group-hover:text-text${suffix ? "" : " flex-1"}`} title={title}>
+      <span id={label} className={`flex min-w-0 items-center gap-1 transition-colors group-hover:text-text${suffix ? "" : " flex-1"}`} title={title}>
         {children}
       </span>
       {suffix ? <span className="min-w-0 flex-1 truncate text-[11px] text-placeholder">{suffix}</span> : null}
@@ -56,12 +57,18 @@ export function StepLine({ icon: Glyph, glyph, failed = false, open, title, id, 
   );
   const row = `${STEP_ROW} w-full min-w-0 text-left text-text-muted${id && id === marked ? " crew-found" : ""}`;
   const mark = { ...(id ? { "data-block": id } : {}), ...(letter ? { "data-letter": letter } : {}) };
-  return open ? (
-    <button type="button" onClick={open} className={row} {...mark}>
-      {body}
-    </button>
-  ) : (
-    <div className={row} {...mark}>
+  if (!open) {
+    return (
+      <div className={row} {...mark}>
+        {body}
+      </div>
+    );
+  }
+  // The row opens what it stands for, and a name in it opens its agent: two buttons side by side, never one
+  // in the other. The row's lies under the whole line; the words let a click through to it, the names keep theirs.
+  return (
+    <div className={`${row} crew-step-open relative`} {...mark}>
+      <button type="button" onClick={open} aria-labelledby={label} title={title} className="crew-step-hit absolute inset-0 rounded-md" />
       {body}
     </div>
   );

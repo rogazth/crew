@@ -1443,8 +1443,7 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
    composer. Its mark and its name in ink, a bot's in its face's color
    (`--mention-ink`, useBotInk), no box at rest. The box hugs the words (a
    line-height of its own, inside the line's) with a couple of pixels each side,
-   there at rest, so the hover's fill moves nothing. The right one is given back
-   to the line: a comma or a stop after the name sits by it as after a word. */
+   there at rest, so the hover's fill moves nothing. */
 .crew-mention {
   display: inline-flex;
   align-items: baseline;
@@ -1452,7 +1451,6 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   max-width: 100%;
   min-width: 0;
   padding: 1px 2px;
-  margin-right: -2px;
   border-radius: 5px;
   color: var(--color-text);
   font-weight: 500;
@@ -1463,6 +1461,27 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 }
 .crew-mention[data-kind="bot"] {
   color: var(--mention-ink, var(--color-text));
+}
+/* A step that opens something (StepLine): its button lies under the whole
+   line, the words let a click through to it, and a name that opens its agent
+   sits above it. */
+.crew-step-open > :not(.crew-step-hit) {
+  pointer-events: none;
+}
+.crew-step-open button.crew-mention {
+  position: relative;
+  pointer-events: auto;
+}
+.crew-step-hit:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-focus) 50%, transparent);
+  outline-offset: -2px;
+}
+/* In running text the right padding is given back to the line: a comma or a
+   stop after the name sits by it as after a word. Only there: as an item of a
+   flex row (a letter's line, a step) the row would size it 2px short and cut
+   its name. */
+:where(p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6, strong, em, del) > .crew-mention {
+  margin-right: -2px;
 }
 button.crew-mention:hover {
   background: color-mix(in oklch, var(--color-text) 7%, transparent);
