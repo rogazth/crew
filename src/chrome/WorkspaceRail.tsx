@@ -21,6 +21,7 @@ import { UsageButton } from "./UsageButton";
 import { WorkspacePeek, type WorkspacePeekAnchor } from "./WorkspacePeek";
 import { commandKeys, type CommandId } from "../lib/commands";
 import { isDeleteChord } from "../lib/hotkey";
+import { isOwnedChild } from "../lib/letters";
 import { STATUS_ORDER, statusLabel } from "../lib/status";
 import type { Session, SessionStatus, Workspace } from "../lib/types";
 import type { EnvLink } from "../lib/client/registry";
@@ -65,16 +66,20 @@ function jumpKeys(index: number): string {
 }
 
 const IN_PROGRESS: SessionStatus[] = ["working", "starting"];
+/** How a subagent's turn ended goes to the session that started it, whose own row says so. */
+const PARENTS_NEWS: SessionStatus[] = ["done", "error"];
 
 /**
  * What a workspace has to say: the loudest status among its sessions, idle and read ones aside.
  * The current workspace shows its sessions itself, so it only reports work still in progress.
  */
 function loudest(sessions: Session[], current: boolean): SessionStatus | null {
+  const counted = (session: Session, status: SessionStatus) =>
+    session.status === status && !(PARENTS_NEWS.includes(status) && isOwnedChild(session));
   for (const status of STATUS_ORDER) {
     if (status === "idle") return null;
     if (current && !IN_PROGRESS.includes(status)) continue;
-    if (sessions.some((session) => session.status === status)) return status;
+    if (sessions.some((session) => counted(session, status))) return status;
   }
   return null;
 }
