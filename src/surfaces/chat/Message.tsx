@@ -7,7 +7,8 @@ import { agentRuns, splitAgentNote, type AgentRef } from "../../lib/agentMention
 import { splitCrewLinks } from "../../lib/crewRefs";
 import { looksLikePath, splitMentions } from "../../lib/mentions";
 import { attachedFrom, imageMime } from "../../lib/attachments";
-import { AgentChip, CrewRef } from "./AgentChip";
+import { CrewRef, Mention } from "./Mention";
+import { mentionKind } from "./mentionTarget";
 import { AttachmentStrip, Lightbox } from "./Attachments";
 import { isAuthFailure, loginArgv } from "../../lib/auth";
 import { chatLogin, signsInHere } from "../../lib/agentAccounts";
@@ -88,7 +89,7 @@ function Letter({ block, from }: { block: Block; from: BotRef }) {
  * image in the viewer. The rest is the text as typed.
  */
 function MentionText({ text, agents }: { text: string; agents: AgentRef[] }) {
-  const { openPath, openFolder, resolvePath, files } = useChatActions();
+  const { openPath, openFolder, openSession, resolvePath, files } = useChatActions();
   const [image, setImage] = useState<string | null>(null);
   const open = (path: string) => {
     if (path.endsWith("/")) return openFolder(path);
@@ -111,7 +112,14 @@ function MentionText({ text, agents }: { text: string; agents: AgentRef[] }) {
     let at = 0;
     for (const run of agentRuns(text, agents, "@#")) {
       if (run.from > at) plain(`${key}:${at}`, text.slice(at, run.from));
-      parts.push(<AgentChip key={`${key}:${run.from}`} target={run.agent} />);
+      const agent = run.agent;
+      parts.push(
+        <Mention
+          key={`${key}:${run.from}`}
+          target={{ id: agent.id, name: agent.name, kind: mentionKind(agent.kind), provider: agent.provider }}
+          onOpen={() => (agent.kind === "worktree" ? openFolder(agent.id) : openSession(agent.id))}
+        />,
+      );
       at = run.to;
     }
     if (at < text.length) plain(`${key}:${at}`, text.slice(at));

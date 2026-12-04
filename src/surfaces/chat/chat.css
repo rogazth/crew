@@ -691,25 +691,20 @@
   transform-origin: top left;
 }
 
-/* An `@name` in the composer: a bot or a session of the workspace. It wears the
-   bot's face or the session's provider logo, with no square behind it. */
-.ds-prompt .cm-chip[data-kind="agent"] {
-  --chip-ink: light-dark(oklch(55% 0.13 200), oklch(64% 0.12 200));
+/* A web address in the draft, as a link in a bubble looks: its favicon, then the address
+   underlined. It is still text the caret goes into; ⌘-click opens it (PromptEditor). */
+.ds-prompt .cm-link {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in oklch, var(--color-text) 40%, transparent);
+  text-underline-offset: 3px;
 }
-/* An `@branch`: a worktree of the repo, on git's orange. */
-.ds-prompt .cm-chip[data-kind="worktree"] {
-  --chip-ink: light-dark(oklch(60% 0.15 50), oklch(66% 0.14 50));
+.ds-prompt .cm-link-icon {
+  margin-right: 4px;
 }
-.ds-prompt .cm-chip[data-face] .cm-chip-icon {
-  background: none;
-}
-.ds-prompt .cm-chip-face {
-  display: block;
-  width: 14px;
-  height: 14px;
-}
-.ds-prompt span.cm-chip-face {
-  background: var(--color-icon);
+/* An `@name` in the composer is a mention, drawn as the transcript draws it (`.crew-mention`, index.css). */
+.ds-prompt .crew-mention {
+  cursor: default;
 }
 
 /* The `@` and `/` pickers: a card of their own width that hangs from the

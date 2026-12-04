@@ -3,6 +3,7 @@ import { focusEnv, envOf, LOCAL, RAIL_ORDER } from "./client/registry";
 import { open } from "./host";
 import { base64OfFile, CHUNK, extensionFor, fileSource, upload } from "./upload";
 import type { RoutineRow, ScheduledRoutine } from "./routines";
+import type { LinkPreview } from "./linkPreview";
 import type {
   BuiltinConnector,
   VaultJoin,
@@ -491,6 +492,9 @@ export const registrySearch = (text: string, limit: number): Promise<RegistrySer
 export const registryStatus = (): Promise<RegistryStatus> => client.request("registry_status", {});
 /** The registry servers some URLs are, from this Mac's copy of the registry. */
 export const registryMatch = (urls: string[]): Promise<RegistryMatched[]> => client.request("registry_match", { urls });
+
+/** What a web page says about itself, read by this Mac's daemon for a link's hover card; null when it says nothing. */
+export const linkPreview = (url: string): Promise<LinkPreview | null> => client.request("link_preview", { url });
 
 /*
  * Crew's connectors, kept by the vault: this Mac's daemon, or the machine the

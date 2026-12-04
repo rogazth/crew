@@ -2865,6 +2865,14 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let found = block(move || crew_core::registry::match_urls(&store, &urls)).await?;
             json(found.into_iter().map(|(url, server)| proto::RegistryMatched { url, server }).collect::<Vec<_>>())
         }
+        "link_preview" => {
+            #[derive(Deserialize)]
+            struct Link {
+                url: String,
+            }
+            let Link { url } = parse(params)?;
+            json(crew_core::link_preview::preview(&url).await)
+        }
         "connectors_list" => {
             let store = hosts.store.clone();
             json(block(move || connectors::list(&store)).await?)

@@ -4,12 +4,11 @@
  * Never the words of the letter: those are a click away,
  * in the agent's thread, or in a dialog when there is no thread to open.
  */
-import { SquareTerminalIcon } from "lucide-react";
 import { lazy, Suspense, useState, type ReactNode } from "react";
-import { BotAvatar } from "../../chrome/BotAvatar";
 import { Overlay } from "../../chrome/kit";
-import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { useLetterScope } from "./context";
+import { Mention } from "./Mention";
+import { peerTarget } from "./mentionTarget";
 import { FailedCross } from "./StepLine";
 
 /** streamdown is half a megabyte: a dialog loads it when it first opens. */
@@ -18,22 +17,10 @@ const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markd
 /** Who a name stands for: a bot is its face, an agent its CLI's mark. */
 export type Peer = { id?: string | undefined; name: string; provider?: string | undefined; bot?: boolean | undefined };
 
-export function PeerMark({ peer, className }: { peer: Peer; className: string }) {
-  if (peer.bot && peer.id) return <BotAvatar seed={peer.id} bare className={`${className} shrink-0`} />;
-  if (peer.provider) return <ProviderIcon provider={peer.provider} className={`${className} shrink-0`} />;
-  // A session whose CLI is not known (gone, or named only by a call): a neutral mark. Only a bot has a face.
-  return <SquareTerminalIcon aria-hidden className={`${className} shrink-0 text-icon`} />;
-}
-
-/** A name in a beat, with its mark. The person has neither face nor mark here: "You" says it. */
+/** A name in a beat, as every mention draws it. The person has neither face nor mark here: "You" says it. */
 function Named({ who }: { who: Peer | "you" }) {
   if (who === "you") return <span className="shrink-0 font-medium text-text">You</span>;
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-text">
-      <PeerMark peer={who} className="size-3.5" />
-      <span className="truncate">{who.name}</span>
-    </span>
-  );
+  return <Mention target={peerTarget(who)} />;
 }
 
 export type BeatProps = {

@@ -318,6 +318,7 @@ dependencies = [
  "cbc",
  "crew-core",
  "crew-protocol",
+ "encoding_rs",
  "futures-util",
  "globset",
  "grep-matcher",

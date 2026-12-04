@@ -1,13 +1,18 @@
 // DEV ONLY — every widget the transcript draws, on one page, with made-up blocks: `?widgets` in a dev build.
 import { preloadHighlighter } from "@pierre/diffs";
-import { useEffect, useMemo, useState } from "react";
-import { openChoices, type Answers, type ApprovalDecision, type Block } from "../../lib/blocks";
+import { use, useEffect, useMemo, useState } from "react";
+import { choicePicks, openChoices, type Answers, type ApprovalDecision, type Block } from "../../lib/blocks";
 import { RESUMED_NOTE } from "../../lib/auth";
 import { THEME } from "../../lib/highlighting";
 import { groupRows } from "../../lib/transcriptRows";
+import type { Session } from "../../lib/types";
 import { access } from "../../lib/browser/access";
-import { AlwaysAllow, ChatSessionContext, ChoiceContext, type ChoiceScope } from "./context";
+import { AlwaysAllow, ChatContext, ChatSessionContext, ChoiceContext, QueueContext, type ChoiceScope } from "./context";
+import type { QueueScope } from "./Queue";
 import { Rows } from "./Rows";
+import { PromptEditor } from "./PromptEditor";
+import { useAgentIcons } from "../../hooks/useAgentIcons";
+import { mentionKind } from "./mentionTarget";
 
 const now = Date.now();
 const at = (minutesAgo: number) => now - minutesAgo * 60_000;
@@ -26,6 +31,8 @@ type Example = {
   blocks: Block[];
   /** The session waits on the person's leave to use their browser for this. */
   browser?: { tab?: string; title: string; url: string };
+  /** The chat knows the bots, sessions and worktrees `REF_AGENTS` names, and absolute paths, so references draw as they do in a real chat. */
+  refs?: boolean;
 };
 
 
@@ -216,6 +223,23 @@ const EXAMPLES: Example[] = [
           { label: "Plan trips" },
         ],
       },
+    ],
+  },
+  {
+    group: "Questions",
+    title: "A choice picked while the bot is busy",
+    note: "It waits for the reply in progress; Undo offers the choices again.",
+    bot: true,
+    blocks: [
+      {
+        id: "fq-1",
+        role: "assistant",
+        text: "While I finish checking your calendar: should I also look at next week?",
+        sent: true,
+        at: at(2),
+        choices: [{ label: "Yes, next week too" }, { label: "Only this week", description: "Monday to Sunday." }],
+      },
+      { id: "queued-fq-2", role: "user", text: "Only this week", at: at(1), streaming: true, letterId: "fq-2" },
     ],
   },
   {
@@ -525,30 +549,89 @@ const EXAMPLES: Example[] = [
       { id: "nt5-3", role: "system", text: "opencode could not update its saved conversations: disk is full", kind: "error", at: at(2) },
     ],
   },
+  {
+    group: "References",
+    title: "Every reference in a bot's bubbles",
+    note: "Hover a web link for its card.",
+    bot: true,
+    refs: true,
+    blocks: [
+      {
+        id: "rf-0",
+        role: "user",
+        text: "Ask [@Scribe](crew:ref-bot) and [@Fix the login bug](crew:ref-session) to check @src/surfaces/chat/Markdown.tsx and @docs/reports/2026/december/week-49/weekly-spending-summary-final.md before we ship from [@login-fix](<crew:/tmp/crew-gallery/login-fix>).",
+        at: at(4),
+      },
+      {
+        id: "rf-1",
+        role: "assistant",
+        text: [
+          "I read the [Claude Code repository](https://github.com/anthropics/claude-code) and the [example page](https://example.com), and the [missing page](https://example.com/nothing-here) did not answer. [@Scribe](crew:ref-bot) will take the notes, [@Fix the login bug](crew:ref-session) has the fix on [@login-fix](<crew:/tmp/crew-gallery/login-fix>), and a [@helper](crew:ref-subagent) checked the build.",
+          "---",
+          "That one está[@Finanzas](crew:ref-bot2), and [@Scribe](crew:ref-bot)'s notes are done.",
+          "---",
+          "Run `npm run build` once, then open `/etc/hosts` and `/System/Library/CoreServices/SystemVersion.plist`. The report is at `~/Library/Application Support/Crew/reports/2026/december/week-49/weekly-spending-summary-final.md`, and the settings live in [hosts](/etc/hosts).",
+        ].join("\n\n"),
+        at: at(3),
+      },
+    ],
+  },
+  {
+    group: "References",
+    title: "A session's reply, a bot's letter and a note naming agents",
+    note: "Out of a bubble the mention is the same.",
+    refs: true,
+    blocks: [
+      { id: "rs-0", role: "user", text: "Ask Scribe for the notes.", at: at(5), fromBot: { id: "ref-bot", name: "Scribe" } },
+      { id: "rs-1", role: "system", text: "Created by Conductor", at: at(4) },
+      {
+        id: "rs-2",
+        role: "assistant",
+        text: "I asked[@Scribe](crew:ref-bot) and [@Finanzas](crew:ref-bot2) for their notes, [@Fix the login bug](crew:ref-session) has the fix on [@login-fix](<crew:/tmp/crew-gallery/login-fix>), and a [@helper](crew:ref-subagent) checked the build. See https://example.com and [the repo](https://github.com/anthropics/claude-code).",
+        at: at(3),
+      },
+    ],
+  },
 ];
+
+/** The bots and sessions the References examples name. */
+const REF_AGENTS = [
+  { id: "ref-bot", name: "Scribe", kind: "bot", provider: "claude" },
+  { id: "ref-bot2", name: "Finanzas", kind: "bot", provider: "claude" },
+  { id: "ref-session", name: "Fix the login bug", kind: "session", provider: "codex" },
+  { id: "ref-subagent", name: "helper", kind: "subagent", provider: "claude" },
+] as unknown as Session[];
+const REF_TREES = [{ name: "login-fix", path: "/tmp/crew-gallery/login-fix" }];
 
 /**
  * Every open card in an example as the user might have settled it: approvals
  * allowed, every third denied and every fifth always allowed; questions
- * answered with their first choices, every third skipped.
+ * answered with their first choices, every third skipped; a bot's offer answered with its longest choice.
  */
 let settles = 0;
 function settledAll(blocks: Block[]): Block[] {
-  return blocks.map((block) => {
+  const answered = new Set(choicePicks(blocks).keys());
+  return blocks.flatMap((block): Block[] => {
+    if (block.choices?.length && !answered.has(block.id)) {
+      // The longest, to show how one that wraps settles.
+      const size = (one: (typeof block.choices)[number]) => one.label.length + (one.description?.length ?? 0);
+      const choice = block.choices.reduce((long, one) => (size(one) > size(long) ? one : long));
+      return [block, { id: `${block.id}-picked`, role: "user", text: choice.label, at: (block.at ?? now) + 1 }];
+    }
     if (block.approval && !block.approval.decided) {
       settles += 1;
       const decided: ApprovalDecision = settles % 3 === 0 ? "deny" : settles % 5 === 0 ? "always" : "allow";
-      return { ...block, approval: { ...block.approval, decided } };
+      return [{ ...block, approval: { ...block.approval, decided } }];
     }
     if (block.question && !block.question.answers && !block.question.dismissed) {
       settles += 1;
-      if (settles % 3 === 0) return { ...block, question: { ...block.question, dismissed: true } };
+      if (settles % 3 === 0) return [{ ...block, question: { ...block.question, dismissed: true } }];
       const answers = Object.fromEntries(
         block.question.questions.map((q) => [q.question, (q.multiSelect ? q.options.slice(0, 2) : q.options.slice(0, 1)).map((o) => o.label).join(", ")]),
       );
-      return { ...block, question: { ...block.question, answers } };
+      return [{ ...block, question: { ...block.question, answers } }];
     }
-    return block;
+    return [block];
   });
 }
 
@@ -578,7 +661,19 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
     setBlocks(initial);
   }
   // Each example is its own short transcript: its day break would only repeat "Today".
-  const rows = useMemo(() => groupRows(blocks).filter((row) => row.kind !== "date"), [blocks]);
+  const picks = useMemo(() => choicePicks(blocks), [blocks]);
+  // A pick is drawn by its offer, as the transcript does: not as a message, nor in the queue.
+  const rows = useMemo(() => {
+    const said = new Set([...picks.values()].map((pick) => pick.answer.id));
+    return groupRows(blocks.filter((block) => !said.has(block.id))).filter((row) => row.kind !== "date");
+  }, [blocks, picks]);
+  const queue = useMemo<QueueScope>(
+    () => ({
+      items: blocks.flatMap((b) => (b.streaming && b.role === "user" && b.letterId ? [{ id: b.letterId, text: b.text, files: [], steering: false }] : [])),
+      onDispose: (id) => setBlocks((all) => all.filter((b) => b.letterId !== id)),
+    }),
+    [blocks],
+  );
   const onApprove = (requestId: number, decision: ApprovalDecision) =>
     setBlocks((all) => all.map((b) => (b.approval?.requestId === requestId ? { ...b, approval: { ...b.approval, decided: decision } } : b)));
   const onAnswer = (requestId: number, answers: Answers | null) =>
@@ -596,9 +691,15 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
         setBlocks((all) => [...all, { id: `picked-${all.length}`, role: "user", text: label, at: Date.now() }]);
         return Promise.resolve(true);
       },
+      picks,
     };
-  }, [blocks]);
+  }, [blocks, picks]);
   const touched = blocks !== initial;
+  const actions = use(ChatContext);
+  const refActions = useMemo(
+    () => ({ ...actions, agents: REF_AGENTS, worktrees: REF_TREES, resolvePath: (path: string) => (path.startsWith("/") ? path : null) }),
+    [actions],
+  );
   return (
     <section className="flex flex-col gap-3 border-t border-hairline pt-6">
       <header className="flex items-baseline gap-3">
@@ -611,15 +712,19 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
           </button>
         )}
       </header>
+      <ChatContext value={example.refs ? refActions : actions}>
       <ChatSessionContext value={{ id: `gallery-${example.title}`, provider: example.provider ?? "claude", ...(example.bot ? { bot: true } : {}) }}>
         <ChoiceContext value={choices}>
+        <QueueContext value={queue}>
         <AlwaysAllow value={!example.noAlways}>
           <div>
             <Rows rows={rows} working={example.browser !== undefined && !settled} focusId={null} onApprove={onApprove} onAnswer={onAnswer} />
           </div>
         </AlwaysAllow>
+        </QueueContext>
         </ChoiceContext>
       </ChatSessionContext>
+      </ChatContext>
     </section>
   );
 }
@@ -639,6 +744,45 @@ function useGalleryState(): [State, (next: State) => void] {
     setState(next);
   };
   return [state, choose];
+}
+
+const COMPOSER_DRAFT =
+  "Ask @Scribe and @Finanzas, then @Fix the login bug on @login-fix.\n@helper should read https://github.com/anthropics/claude-code and https://example.com/a/very/long/path/that/keeps/going/until/it/has/to/wrap/onto/the/next/line?with=query&and=more before https://example.com/nothing-here.";
+const NO_FILES = new Set<string>();
+
+/** The composer's field with mentions and links in it, as the chat's composer draws them; nothing is sent. */
+function ComposerExample() {
+  const [draft, setDraft] = useState(COMPOSER_DRAFT);
+  const icons = useAgentIcons(REF_AGENTS);
+  const agents = useMemo(
+    () => [
+      ...REF_AGENTS.map((agent) => ({ name: agent.name, icon: icons.get(agent.id), kind: mentionKind(agent.kind) })),
+      ...REF_TREES.map((tree) => ({ name: tree.name, kind: "worktree" })),
+    ],
+    [icons],
+  );
+  return (
+    <section data-composer-example className="flex flex-col gap-3 border-t border-hairline pt-6">
+      <header className="flex items-baseline gap-3">
+        <h3 className="text-[13px] font-medium">The composer, with mentions and links</h3>
+        <p className="text-[12px] text-text-muted">Edit inside a link; ⌘-click opens it.</p>
+      </header>
+      <div className="ds-composer rounded-[20px] border border-border bg-surface px-4 py-3">
+        <PromptEditor
+          value={draft}
+          placeholder="Ask anything"
+          label="Message"
+          known={NO_FILES}
+          agents={agents}
+          entries={[]}
+          onChange={(value) => setDraft(value)}
+          onCaret={() => {}}
+          onKeyDown={() => {}}
+          onPasteFiles={() => {}}
+        />
+      </div>
+    </section>
+  );
 }
 
 export default function Gallery() {
@@ -686,6 +830,7 @@ export default function Gallery() {
               <Widget example={example} settled={state === "settled"} />
             </div>
           ))}
+        {ready ? <ComposerExample /> : null}
       </div>
     </div>
   );

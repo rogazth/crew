@@ -88,21 +88,6 @@
   background: linear-gradient(to right, var(--chip) 0 2px, transparent 2px 4px, var(--chip) 4px 6px);
 }
 
-/* A name in a sentence ("Interrupted [mark] scout"): a soft pill that
-   opens its thread. Hover fills it; nothing underlines, nothing moves. */
-.crew-peer {
-  height: 20px;
-  margin-top: -1px;
-  padding: 0 7px 0 4px;
-  border-radius: 999px;
-  background: var(--color-card);
-  text-decoration: none !important;
-  transition: background-color 120ms var(--ease-out);
-}
-button.crew-peer:hover {
-  background: var(--color-selected);
-}
-
 /* ── The Work sheet ────────────────────────────────────────────────────────
    Under the agent clip it is the clip's own panel (chat.css); elsewhere it
    floats over the composer, so it is a shadow and no line; rows concentric in it; a child
