@@ -75,6 +75,8 @@
   --activity-bg: var(--color-text-muted);
   --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  /* Something already on screen moving to a new place. */
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 
   /* What dims the window behind a dialog or the palette. */
   --backdrop: light-dark(oklch(0% 0 0 / 0.4), oklch(0% 0 0 / 0.6));
@@ -1443,7 +1445,8 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
    composer. Its mark and its name in ink, a bot's in its face's color
    (`--mention-ink`, useBotInk), no box at rest. The box hugs the words (a
    line-height of its own, inside the line's) with a couple of pixels each side,
-   there at rest, so the hover's fill moves nothing and covers no letter beside it. */
+   there at rest, so the hover's fill moves nothing. The right one is given back
+   to the line: a comma or a stop after the name sits by it as after a word. */
 .crew-mention {
   display: inline-flex;
   align-items: baseline;
@@ -1451,6 +1454,7 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   max-width: 100%;
   min-width: 0;
   padding: 1px 2px;
+  margin-right: -2px;
   border-radius: 5px;
   color: var(--color-text);
   font-weight: 500;
@@ -1824,6 +1828,21 @@ svg.lucide {
 }
 @keyframes crew-fade-in {
   from { opacity: 0; }
+}
+/* An agent started while you watch: its line rises in, a group's lines and
+   count fade in. Only at the live edge (Orchestration.tsx): a transcript read
+   later is drawn still. */
+@keyframes crew-start-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+.crew-start-in {
+  animation: crew-start-in 220ms var(--ease-out) both;
+}
+.crew-start-fade {
+  animation: crew-fade-in 200ms var(--ease-out) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .crew-start-in { animation-name: crew-fade-in; }
 }
 /* A capture the agent just took eases in; its picture fades up once it loads. */
 @keyframes crew-capture-in {

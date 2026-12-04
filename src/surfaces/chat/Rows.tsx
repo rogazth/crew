@@ -181,8 +181,10 @@ export function Rows({ rows: all, working, focusId, onApprove, onAnswer, since, 
       if (childStart(index)) {
         if (index > 0 && childStart(index - 1)) return null;
         const run: Ev[] = [];
-        for (let at = index; at < rows.length && childStart(at); at++) run.push(...evsAt[at]!);
-        content = <StartBlock evs={run} marked={focusId} />;
+        let at = index;
+        for (; at < rows.length && childStart(at); at++) run.push(...evsAt[at]!);
+        // At the live edge of a working chat, the agents are being started now: each line eases in as it comes.
+        content = <StartBlock evs={run} marked={focusId} live={working && at === rows.length} />;
       } else {
         const shown = evs.filter((ev) => !hiddenEv(ev));
         if (shown.length === 0) return "block" in row ? hidden(row.block) : null;
