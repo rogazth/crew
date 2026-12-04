@@ -102,6 +102,57 @@ export function avatarUri(id: BotAvatarId, style: Style<StyleDefinition>, seed: 
   return uri;
 }
 
+/** The color each style's face is known by: the body, the glow or the face, not the ground it stands on. */
+const KEY_COLOR: Record<BotAvatarId, string> = {
+  gaze: "bodyColor",
+  pixelbot: "glowColor",
+  "voxel-bot": "glowColor",
+  moods: "faceColor",
+};
+
+const keyColors = new Map<string, string | null>();
+
+/** The face's own color, as `#rrggbb`, for text that names the bot; null when the style resolves none. */
+export function avatarColor(id: BotAvatarId, style: Style<StyleDefinition>, seed: string): string | null {
+  const key = `${id}\n${seed}`;
+  let color = keyColors.get(key);
+  if (color === undefined) {
+    const options = new Avatar(style, { seed, ...RENDER[id] }).toJSON().options as Record<string, unknown>;
+    const picked = options[KEY_COLOR[id]];
+    const first = Array.isArray(picked) ? picked[0] : undefined;
+    color = typeof first === "string" && /^#[0-9a-f]{6}/i.test(first) ? first.slice(0, 7) : null;
+    keyColors.set(key, color);
+  }
+  return color;
+}
+
+/**
+ * A bot's color as text on the chat's grey: its hue and some of its chroma, at a
+ * lightness that reads (4.5:1) on the bubble in either theme. OKLCH lightness is
+ * perceptual, so one value holds for every hue.
+ */
+export function inkOf(hex: string): string {
+  const [, c, h] = oklch(hex);
+  const chroma = Math.min(c, 0.15).toFixed(3);
+  const hue = h.toFixed(1);
+  return `light-dark(oklch(0.43 ${chroma} ${hue}), oklch(0.8 ${Math.min(c, 0.12).toFixed(3)} ${hue}))`;
+}
+
+/** `#rrggbb` as OKLCH (Björn Ottosson's matrices). */
+export function oklch(hex: string): [number, number, number] {
+  const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255)) as [number, number, number];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  const C = Math.hypot(A, B);
+  const H = ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360;
+  return [L, C, H];
+}
+
 export const botAvatarSetting = defineSetting<BotAvatarId>({
   key: "bot:avatar",
   scope: "global",

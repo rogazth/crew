@@ -21,13 +21,15 @@ import { attachedFrom, extensionOf, imageMime } from "../../lib/attachments";
 import type { AttachedFile } from "../../lib/blocks";
 import { Lightbox } from "./Attachments";
 import { BROWSER_CLICK, openLink } from "../../lib/external";
+import { previewable } from "../../lib/linkPreview";
 import { isPathLike, localPath, namedDirs } from "../../lib/localLink";
-import { fenceTitle, remarkAlerts, remarkTightLinks } from "../../lib/markdown/alerts";
+import { fenceTitle, remarkAlerts } from "../../lib/markdown/alerts";
 import { remarkCrewRefs } from "../../lib/markdown/crewRefs";
 import { groupRuns, isHeadingOnly } from "../../lib/markdownRuns";
-import { CrewRef } from "./AgentChip";
+import { CrewRef } from "./Mention";
 import { Blockquote } from "./Alert";
 import { CodeBlock } from "./CodeBlock";
+import { LinkHoverCard } from "./LinkHoverCard";
 import { useChatActions } from "./context";
 import { SiteIcon } from "./SiteIcon";
 import { MessageActions } from "./MessageActions";
@@ -135,8 +137,11 @@ function WebLink({ href, children, ...rest }: Omit<LinkProps, "node">) {
       </a>
     );
   }
-  const title = web && prefs.openLinksInCrew ? `${web}\n${BROWSER_CLICK}-click to open in your browser` : url;
-  return (
+  // A public page shows its card on hover, which names where it goes; the rest keep the address as a tooltip.
+  const card = previewable(web);
+  const hint = web && prefs.openLinksInCrew ? `${BROWSER_CLICK}-click to open in your browser` : undefined;
+  const title = card ? undefined : web && hint ? `${web}\n${hint}` : url;
+  const link = (
     <a
       {...rest}
       href={href ?? "#"}
@@ -152,6 +157,7 @@ function WebLink({ href, children, ...rest }: Omit<LinkProps, "node">) {
       {children}
     </a>
   );
+  return card ? <LinkHoverCard href={web} {...(hint ? { hint } : {})}>{link}</LinkHoverCard> : link;
 }
 
 type ImgProps = ComponentProps<"img"> & { node?: unknown };
@@ -220,7 +226,7 @@ const COMPONENTS: Components = {
 };
 
 /** Streamdown's own plugins, then callouts. Module-level: a new array would re-parse every run. */
-const REMARK = [...Object.values(defaultRemarkPlugins), remarkAlerts, remarkCrewRefs, remarkTightLinks];
+const REMARK = [...Object.values(defaultRemarkPlugins), remarkAlerts, remarkCrewRefs];
 /**
  * Streamdown's sanitizer keeps a blockquote's `cite` and nothing else, which
  * would strip the kind `remarkAlerts` put on it. Its schema, plus those two.
@@ -237,7 +243,7 @@ const REHYPE = Object.entries(defaultRehypePlugins).map(([name, plugin]) => {
       attributes: {
         ...attributes,
         blockquote: [...(attributes.blockquote ?? []), "dataAlert", "dataAlertTitle"],
-        a: [...(attributes.a ?? []), "dataTight", "dataCrewRef"],
+        a: [...(attributes.a ?? []), "dataCrewRef"],
       },
     },
   ] as Pluggable;

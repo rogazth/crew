@@ -1,13 +1,16 @@
 import type { Style, StyleDefinition } from "@dicebear/core";
 import { useEffect, useMemo, useState } from "react";
 import { providerMark } from "../chrome/providerMarks";
-import { avatarUri, loadAvatarStyle, type BotAvatarId } from "../lib/botAvatar";
+import { avatarColor, avatarUri, inkOf, loadAvatarStyle, type BotAvatarId } from "../lib/botAvatar";
 import type { Session } from "../lib/types";
 import { useBotAvatar } from "./useBotAvatar";
 import { useBotFaces } from "./useBotFaces";
 
-/** What an `@name` chip wears: a bot's face, a session's provider logo (a mask, for a one-colour one). */
-export type AgentIcon = { src: string; mask: boolean };
+/**
+ * What an `@name` chip wears: a bot's face, a session's provider logo (a mask, for a one-colour one),
+ * and for a bot the color its name is written in (`inkOf`), as a mention draws it.
+ */
+export type AgentIcon = { src: string; mask: boolean; ink?: string | undefined };
 
 /**
  * Each agent's icon as a URL, for what draws outside React (the composer's
@@ -45,7 +48,10 @@ export function useAgentIcons(agents: readonly Session[]): ReadonlyMap<string, A
       const face = faces[agent.id];
       const id = face?.style ?? avatar;
       const style = styles[id];
-      if (style) icons.set(agent.id, { src: avatarUri(id, style, face?.seed ?? agent.id), mask: false });
+      if (!style) continue;
+      const seed = face?.seed ?? agent.id;
+      const color = avatarColor(id, style, seed);
+      icons.set(agent.id, { src: avatarUri(id, style, seed), mask: false, ...(color ? { ink: inkOf(color) } : {}) });
     }
     return icons;
   }, [agents, faces, avatar, styles]);

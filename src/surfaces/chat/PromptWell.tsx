@@ -20,6 +20,7 @@ import type { ProjectFile, Session } from "../../lib/types";
 import { AttachmentStrip } from "./Attachments";
 import { AttachMenu } from "./ComposerParts";
 import { AgentPicker, MentionPicker, TreePicker } from "./MentionPicker";
+import { mentionKind } from "./mentionTarget";
 import { hasWorktreePicker, openWorktreePicker } from "./panePlace";
 import { PromptEditor, type PromptHandle } from "./PromptEditor";
 import { SlashPicker } from "./SlashPicker";
@@ -124,7 +125,7 @@ export function PromptWell({
   const agentIcons = useAgentIcons(agents);
   const chipAgents = useMemo(
     () => [
-      ...agents.map((agent) => ({ name: agent.name, icon: agentIcons.get(agent.id) })),
+      ...agents.map((agent) => ({ name: agent.name, icon: agentIcons.get(agent.id), kind: mentionKind(agent.kind) })),
       ...worktrees.map((tree) => ({ name: tree.name, kind: "worktree" })),
     ],
     [agents, agentIcons, worktrees],

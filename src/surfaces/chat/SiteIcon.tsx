@@ -1,21 +1,9 @@
 import { GlobeIcon } from "lucide-react";
 import { useState } from "react";
+import { isSiteIconHit, siteHost, siteIconFound as found, siteIconUrl as iconUrl } from "../../lib/siteIcons";
 
 /** Offline, or a site with no favicon, where a row keeps a slot for it: one neutral globe. */
 const GLOBE = <GlobeIcon className="crew-site-icon" aria-hidden />;
-
-/** What each host's favicon turned out to be, for the run: a link drawn again shows it at once. */
-const found = new Map<string, boolean>();
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "").toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-const iconUrl = (host: string) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`;
 
 /**
  * The site's real favicon, fetched through Google's resolver (allowed in the
@@ -25,7 +13,7 @@ const iconUrl = (host: string) => `https://www.google.com/s2/favicons?domain=${e
  * globe with `globe`, for a row that keeps a slot for the icon.
  */
 export function SiteIcon({ url, globe = false }: { url: string; globe?: boolean }) {
-  const host = hostOf(url);
+  const host = siteHost(url);
   const [hit, setHit] = useState<boolean | undefined>(() => found.get(host));
   const miss = globe ? GLOBE : null;
   if (!host || hit === false) return miss;
@@ -44,7 +32,7 @@ export function SiteIcon({ url, globe = false }: { url: string; globe?: boolean 
         loading={hit ? "lazy" : "eager"}
         style={hit ? undefined : { display: "none" }}
         onError={() => settle(false)}
-        onLoad={(event) => settle(event.currentTarget.naturalWidth > 16)}
+        onLoad={(event) => settle(isSiteIconHit(event.currentTarget))}
       />
     </>
   );

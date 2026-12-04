@@ -18,9 +18,14 @@ import { fileTypeIconElement } from "../../chrome/fileIconSprite";
 import type { TextEdit } from "../../lib/composerFormat";
 import type { AgentIcon } from "../../hooks/useAgentIcons";
 import { agentRuns } from "../../lib/agentMentions";
+import { linkRuns } from "../../lib/composerLinks";
+import { openLink } from "../../lib/external";
+import { IS_MAC } from "../../lib/hotkey";
+import { isSiteIconHit, siteHost, siteIconFound, siteIconUrl } from "../../lib/siteIcons";
 import { splitMentions } from "../../lib/mentions";
 import type { CommandEntry } from "../../lib/protocol";
 import { splitTokens } from "../../lib/slashCommands";
+import { AnchoredLinkCard, OPEN_DELAY_MS } from "./LinkHoverCard";
 
 /** What the composer drives the field by: the text and caret are plain string offsets, as in a textarea. */
 export type PromptHandle = {
@@ -56,7 +61,7 @@ type Props = {
   roomy?: boolean;
 };
 
-/** A bot, session or worktree an `@name` chip can stand for, with the icon it wears; a worktree is of `kind` worktree. */
+/** A bot, session, subagent or worktree an `@name` chip can stand for (its `kind`), with the icon it wears. */
 type ChipAgent = { name: string; icon?: AgentIcon | undefined; kind?: string };
 const NO_AGENTS: readonly ChipAgent[] = [];
 
@@ -77,11 +82,47 @@ const ICONS: Record<string, string> = {
   command: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
   worktree:
     '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
-  agent:
-    '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
 };
 
-/** An `@path`, a command or a skill as one thing: its icon (the explorer's, for a file), then its name. */
+const AGENT_KINDS = new Set(["bot", "session", "subagent", "worktree"]);
+const SVG = (paths: string, className: string) =>
+  `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+// Lucide's square-terminal: a session whose CLI has no mark, as the transcript's mention draws it.
+const TERMINAL = '<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>';
+
+/**
+ * An `@name` of a bot, a session or a worktree, as the transcript's `Mention` draws it
+ * (`.crew-mention`): its mark and its name, a bot's in its face's color. The composer's
+ * chips are drawn outside React, so this is that component's markup, not a look of its own.
+ */
+function mentionElement(text: string, kind: string, icon: AgentIcon | undefined): HTMLElement {
+  const chip = document.createElement("span");
+  chip.className = "crew-mention";
+  chip.dataset.chip = "";
+  chip.dataset.kind = kind;
+  if (kind === "bot" && icon?.ink) chip.style.setProperty("--mention-ink", icon.ink);
+  if (kind === "worktree") chip.insertAdjacentHTML("beforeend", SVG(ICONS.worktree!, "crew-mention-mark"));
+  else if (icon && !icon.mask) {
+    const face = document.createElement("img");
+    face.className = kind === "bot" ? "crew-mention-face" : "crew-mention-mark";
+    face.src = icon.src;
+    face.alt = "";
+    chip.append(face);
+  } else if (icon) {
+    const mark = document.createElement("span");
+    mark.className = "crew-mention-mark";
+    mark.dataset.mask = "";
+    mark.style.mask = mark.style.webkitMask = `url("${icon.src}") center / contain no-repeat`;
+    chip.append(mark);
+  } else chip.insertAdjacentHTML("beforeend", SVG(TERMINAL, "crew-mention-mark"));
+  const name = document.createElement("span");
+  name.className = "crew-mention-name";
+  name.textContent = text.slice(1);
+  chip.append(name);
+  return chip;
+}
+
+/** An `@path`, a command or a skill as one thing: its icon (the explorer's, for a file), then its name. An agent is a mention. */
 class ChipWidget extends WidgetType {
   constructor(
     readonly text: string,
@@ -94,24 +135,18 @@ class ChipWidget extends WidgetType {
     return other.text === this.text && other.kind === this.kind && other.icon?.src === this.icon?.src;
   }
   toDOM() {
+    if (AGENT_KINDS.has(this.kind)) return mentionElement(this.text, this.kind, this.icon);
     const chip = document.createElement("span");
     chip.className = "cm-chip";
     chip.dataset.chip = "";
     chip.dataset.kind = this.kind;
-    chip.title = this.text;
+    // A file's chip shows its name alone; the whole path is on hover, as the transcript's file chip has it.
+    if (this.kind === "file" || this.kind === "folder") chip.title = this.text.slice(1);
     const icon = document.createElement("span");
     icon.className = "cm-chip-icon";
     const path = this.text.slice(1);
     if (this.kind === "file" || this.kind === "folder") icon.append(fileTypeIconElement(path, this.kind === "folder"));
-    else if (this.icon) {
-      // A bot's face or a session's provider logo, as the `@` menu shows them.
-      chip.dataset.face = "";
-      const face = document.createElement(this.icon.mask ? "span" : "img");
-      face.className = "cm-chip-face";
-      if (face instanceof HTMLImageElement) face.src = this.icon.src;
-      else face.style.mask = face.style.webkitMask = `url("${this.icon.src}") center / contain no-repeat`;
-      icon.append(face);
-    } else
+    else
       icon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${ICONS[this.kind] ?? ""}</svg>`;
     const label = document.createElement("span");
     label.className = "cm-chip-label";
@@ -147,7 +182,7 @@ function chipRuns(text: string, { known, agents, entries }: ChipSource) {
   // An `@name` is a chip where nothing else already is.
   for (const run of agentRuns(text, agents)) {
     if (runs.some((other) => other.from < run.to && run.from < other.to)) continue;
-    runs.push({ from: run.from, to: run.to, text: text.slice(run.from, run.to), kind: run.agent.kind ?? "agent", icon: run.agent.icon });
+    runs.push({ from: run.from, to: run.to, text: text.slice(run.from, run.to), kind: run.agent.kind ?? "session", icon: run.agent.icon });
   }
   return runs;
 }
@@ -291,6 +326,73 @@ const markdown = ViewPlugin.fromClass(
   },
 );
 
+/** A web address's favicon before it, as the transcript's link wears it; nothing until it proves a real one. */
+class FaviconWidget extends WidgetType {
+  constructor(readonly host: string) {
+    super();
+  }
+  eq(other: FaviconWidget) {
+    return other.host === this.host;
+  }
+  toDOM() {
+    const icon = document.createElement("img");
+    icon.className = "crew-site-icon cm-link-icon";
+    icon.alt = "";
+    icon.draggable = false;
+    const known = siteIconFound.get(this.host);
+    if (known !== true) icon.style.display = "none";
+    if (known === false) return icon;
+    icon.onload = () => {
+      const hit = isSiteIconHit(icon);
+      siteIconFound.set(this.host, hit);
+      icon.style.display = hit ? "" : "none";
+    };
+    icon.onerror = () => siteIconFound.set(this.host, false);
+    icon.src = siteIconUrl(this.host);
+    return icon;
+  }
+}
+
+/**
+ * Web addresses in the draft, drawn as the transcript draws a link: favicon, then the
+ * address underlined. It stays text: the caret goes in, typing changes it, and the look
+ * follows (`linkRuns` runs again). ⌘-click (Ctrl on Windows and Linux) opens it.
+ */
+function linkDecorations(view: EditorView): DecorationSet {
+  const ranges: Range<Decoration>[] = [];
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos <= to; ) {
+      const line = view.state.doc.lineAt(pos);
+      for (const run of linkRuns(line.text)) {
+        const start = line.from + run.from;
+        const host = siteHost(run.url);
+        if (host) ranges.push(Decoration.widget({ widget: new FaviconWidget(host), side: -1 }).range(start));
+        ranges.push(Decoration.mark({ class: "cm-link", attributes: { "data-url": run.url } }).range(start, line.from + run.to));
+      }
+      pos = line.to + 1;
+    }
+  }
+  return Decoration.set(ranges, true);
+}
+
+const links = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = linkDecorations(view);
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.viewportChanged) this.decorations = linkDecorations(update.view);
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
+
+const linkAt = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>(".cm-link") : null);
+const modHeld = (event: MouseEvent) => (IS_MAC ? event.metaKey : event.ctrlKey);
+/** What the hover card says about opening a link from the field, where a plain click places the caret. */
+const OPEN_HINT = IS_MAC ? "⌘-click to open" : "Ctrl+click to open";
+
 /**
  * The composer's field: a CodeMirror editor over the plain-markdown draft. Mentions, commands and skills
  * show as chips and list items as real list lines, while the text underneath stays exactly what is sent.
@@ -307,6 +409,46 @@ export function PromptEditor({ ref, value, placeholder, label, known, agents = N
   useLayoutEffect(() => {
     latest.current = { onChange, onCaret, onKeyDown, onPasteFiles };
   });
+  // The link under the pointer, and whether its card is up: set after a rest, kept while the pointer is on the card.
+  const [linkCard, setLinkCard] = useState<{ href: string; anchor: HTMLElement } | null>(null);
+  const [overLink, setOverLink] = useState(false);
+  const linkTimers = useRef<{ open?: ReturnType<typeof setTimeout>; close?: ReturnType<typeof setTimeout>; at?: HTMLElement | null }>({});
+  const linkHover = useRef({
+    enter: (anchor: HTMLElement) => {
+      const timers = linkTimers.current;
+      clearTimeout(timers.close);
+      if (timers.at === anchor) return;
+      timers.at = anchor;
+      clearTimeout(timers.open);
+      const href = anchor.dataset.url ?? "";
+      timers.open = setTimeout(() => {
+        setLinkCard({ href, anchor });
+        setOverLink(true);
+      }, OPEN_DELAY_MS);
+    },
+    leave: () => {
+      const timers = linkTimers.current;
+      timers.at = null;
+      clearTimeout(timers.open);
+      clearTimeout(timers.close);
+      timers.close = setTimeout(() => setOverLink(false), 150);
+    },
+    /** Typing moves the text under the card: it goes at once. */
+    drop: () => {
+      const timers = linkTimers.current;
+      timers.at = null;
+      clearTimeout(timers.open);
+      clearTimeout(timers.close);
+      setOverLink(false);
+    },
+  });
+  useEffect(() => {
+    const timers = linkTimers.current;
+    return () => {
+      clearTimeout(timers.open);
+      clearTimeout(timers.close);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const editor = new EditorView({
@@ -319,11 +461,30 @@ export function PromptEditor({ ref, value, placeholder, label, known, agents = N
           source,
           chips,
           markdown,
+          links,
           prompt.of([placeholderText(placeholder), EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" })]),
           EditorView.domEventHandlers({
             keydown: (event) => {
               latest.current.onKeyDown(event);
               return event.defaultPrevented;
+            },
+            mousedown: (event) => {
+              const link = linkAt(event.target);
+              if (!link || !modHeld(event)) return false;
+              event.preventDefault();
+              linkHover.current.drop();
+              openLink(link.dataset.url ?? "", event);
+              return true;
+            },
+            mouseover: (event) => {
+              const link = linkAt(event.target);
+              if (link) linkHover.current.enter(link);
+              else if (linkTimers.current.at) linkHover.current.leave();
+              return false;
+            },
+            mouseleave: () => {
+              if (linkTimers.current.at) linkHover.current.leave();
+              return false;
             },
             paste: (event) => {
               const files = [...(event.clipboardData?.files ?? [])];
@@ -337,6 +498,7 @@ export function PromptEditor({ ref, value, placeholder, label, known, agents = N
           EditorView.updateListener.of((update) => {
             const outside = update.transactions.some((tr) => tr.annotation(fromOutside));
             const caret = update.view.hasFocus ? update.state.selection.main.head : -1;
+            if (update.docChanged) linkHover.current.drop();
             if (update.docChanged && !outside) latest.current.onChange(update.state.doc.toString(), caret);
             else if (update.docChanged || update.selectionSet || update.focusChanged) latest.current.onCaret(caret);
           }),
@@ -470,6 +632,16 @@ export function PromptEditor({ ref, value, placeholder, label, known, agents = N
   return (
     <div ref={box} className="ds-prompt-box" {...(roomy ? { "data-roomy": "" } : {})}>
       <div ref={host} className="ds-prompt" />
+      {linkCard ? (
+        <AnchoredLinkCard
+          href={linkCard.href}
+          anchor={linkCard.anchor}
+          hovering={overLink}
+          hint={OPEN_HINT}
+          onPointer={(inside) => (inside ? clearTimeout(linkTimers.current.close) : linkHover.current.leave())}
+          onOpened={() => linkHover.current.drop()}
+        />
+      ) : null}
     </div>
   );
 }

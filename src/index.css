@@ -901,8 +901,8 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 }
 .crew-md-row {
   display: flex;
-  /* The time and copy sit by the last line of a tall bubble, not halfway up it. */
-  align-items: flex-end;
+  /* The time and copy sit beside the bubble, centred on it however many lines it has. */
+  align-items: center;
   gap: 4px;
   width: 100%;
   min-width: 0;
@@ -912,8 +912,6 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 }
 .crew-copy-aside {
   flex-shrink: 0;
-  /* Half a line above the bubble's foot: level with its last line. */
-  margin-bottom: 8px;
   opacity: 0;
   transition: opacity 100ms ease, background-color 100ms ease, color 100ms ease;
 }
@@ -922,9 +920,6 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-}
-.crew-md-row.is-wide .crew-copy-aside {
-  margin-bottom: 0;
 }
 /* Reserved while the reply is still arriving, drawn once it is not. */
 .crew-copy-aside[data-pending] {
@@ -1219,12 +1214,6 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 .crew-file-ref:hover {
   background: var(--color-hover);
 }
-.crew-bubble .crew-file-ref {
-  background: color-mix(in srgb, var(--color-canvas) 70%, transparent);
-}
-.crew-bubble .crew-file-ref:hover {
-  background: var(--color-canvas);
-}
 .crew-file-ref-path {
   display: flex;
   min-width: 0;
@@ -1317,38 +1306,35 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   border-radius: 0 0 11px 11px;
   font-size: 12.5px;
 }
+/* A link, the one look for it in every message, in a bubble or not, and in the
+   composer (`.cm-link`): its favicon, then its words underlined in ink. No box
+   and no padding, so nothing opens a gap beside it or before the comma after it;
+   hover darkens the underline. */
 .crew-md [data-streamdown="link"] {
   cursor: pointer;
-  color: var(--color-link);
-  font-weight: 500;
-  text-decoration: none;
+  border-radius: 3px;
+  color: var(--color-text);
   overflow-wrap: anywhere;
-  /* Padded at rest so the hover pill costs no reflow; clone keeps a wrapped
-     link's second line inside the same shape. No negative margin: the pill
-     would slide under the words beside it and read as cut. The extra pixel
-     below balances the text's descender room, so the label sits centred. */
-  padding: 0 6px 2px 5px;
-  margin: 0 1px;
-  border-radius: 6px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-  transition: background-color 100ms ease;
-}
-/* A footnote's ref and backref are marks in the text, not labels: no pill to
-   push them off the line they sit on. */
-.crew-md sup [data-streamdown="link"],
-.crew-md [data-streamdown="link"][data-footnote-backref] {
-  padding: 0;
-  margin: 0;
-}
-/* Punctuation right after it: no room on the right, or "a link." reads "a link .". */
-.crew-md [data-streamdown="link"][data-tight] {
-  padding-right: 1px;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in oklch, var(--color-text) 40%, transparent);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 100ms ease;
 }
 .crew-md [data-streamdown="link"]:hover {
-  background: color-mix(in srgb, var(--color-link) 14%, transparent);
+  text-decoration-color: currentColor;
 }
-/* The host mark keeps the ink colour so the blue stays on the label alone. */
+.crew-md [data-streamdown="link"]:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-focus) 50%, transparent);
+  outline-offset: 1px;
+}
+/* A footnote's ref and backref are marks in the text, not words: coloured, not underlined.
+   The blue on a bubble's grey is 4.2:1; a touch of the text colour clears 4.5. */
+.crew-md :is(sup [data-streamdown="link"], [data-streamdown="link"][data-footnote-backref]) {
+  color: color-mix(in oklch, var(--color-link) 85%, var(--color-text));
+  text-decoration: none;
+}
+/* A site's mark before its name, in ink when it is a glyph (the globe). */
 .crew-site-icon {
   display: inline-block;
   width: 15px;
@@ -1357,6 +1343,10 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   vertical-align: -2.5px;
   object-fit: contain;
   color: var(--color-text);
+}
+/* In a message the mark sits close to its words, as one name. */
+.crew-md [data-streamdown="link"] .crew-site-icon {
+  margin-right: 4px;
 }
 
 /* A tool's payload hangs under its row, narrower than the prose column so the
@@ -1396,15 +1386,85 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
 .crew-md.is-bot .crew-md-label {
   padding-top: 0;
 }
-/* The link's blue on the grey fill is 4.2:1; a touch of the text colour clears 4.5. */
-.crew-md.is-bot .crew-md-prose [data-streamdown="link"] {
-  color: color-mix(in oklch, var(--color-link) 85%, var(--color-text));
+
+/* Inside a bubble (a bot's prose, your own message, a letter in a thread) a
+   reference is part of the sentence, not a chip sitting on it: a white pill on
+   the grey read as a hole in the bubble. A web page is underlined words after
+   its favicon; a bot or a session is its face and its name in colour; a
+   worktree is its mark and its name in ink. Code and files keep a box, a shade
+   of the text over the grey, in monospace. */
+:is(.crew-md.is-bot .crew-md-prose, .crew-bubble, .crew-thread-bubble) {
+  --bubble-box: color-mix(in oklch, var(--color-text) 7%, transparent);
+  --bubble-box-hover: color-mix(in oklch, var(--color-text) 12%, transparent);
 }
-.crew-md.is-bot .crew-md-prose :is(.crew-inline-code, .crew-file-ref) {
-  background: color-mix(in srgb, var(--color-canvas) 70%, transparent);
+:is(.crew-md.is-bot .crew-md-prose, .crew-bubble, .crew-thread-bubble) .crew-inline-code {
+  background: var(--bubble-box);
+  box-shadow: none;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
-.crew-md.is-bot .crew-md-prose .crew-file-ref:hover {
-  background: var(--color-canvas);
+:is(.crew-md.is-bot .crew-md-prose, .crew-bubble, .crew-thread-bubble) .crew-file-ref {
+  background: var(--bubble-box);
+  box-shadow: none;
+  font: 12.5px/18px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+:is(.crew-md.is-bot .crew-md-prose, .crew-bubble, .crew-thread-bubble) .crew-file-ref:hover {
+  background: var(--bubble-box-hover);
+}
+/* The folder part of a path, a step darker than elsewhere: muted grey on the box clears 4.5 only this way. */
+:is(.crew-md.is-bot .crew-md-prose, .crew-bubble, .crew-thread-bubble) .crew-file-ref-dir {
+  color: color-mix(in oklch, var(--color-text-muted) 75%, var(--color-text));
+}
+
+/* An agent named in text (Mention.tsx, and the composer's chip, which draws the
+   same markup): one look in a reply, a bubble, a beat, a letter's line and the
+   composer. Its mark and its name in ink, a bot's in its face's color
+   (`--mention-ink`, useBotInk), no box at rest. The box hugs the words (a
+   line-height of its own, inside the line's) with a couple of pixels each side,
+   there at rest, so the hover's fill moves nothing and covers no letter beside it. */
+.crew-mention {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 1px 2px;
+  border-radius: 5px;
+  color: var(--color-text);
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  vertical-align: baseline;
+  transition: background-color 100ms ease;
+}
+.crew-mention[data-kind="bot"] {
+  color: var(--mention-ink, var(--color-text));
+}
+button.crew-mention:hover {
+  background: color-mix(in oklch, var(--color-text) 7%, transparent);
+}
+button.crew-mention:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-focus) 50%, transparent);
+  outline-offset: 1px;
+}
+.crew-mention-face {
+  width: 14px;
+  height: 14px;
+  align-self: center;
+}
+.crew-mention-mark {
+  width: 12px;
+  height: 12px;
+  align-self: center;
+}
+/* A one-colour CLI logo, drawn as a mask outside React (the composer's chip). */
+.crew-mention-mark[data-mask] {
+  background: var(--color-icon);
+}
+.crew-mention-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* A letter in a pair's thread: grey, built for a long report, its markdown

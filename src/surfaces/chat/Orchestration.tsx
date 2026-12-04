@@ -43,7 +43,9 @@ import type { CrewTarget } from "../../lib/protocol";
 import { agentDetail, entryOfCall, resumesEntry } from "../../lib/subagent";
 import { useChatActions, useChatSession, useLetterScope, useOrchCtx, WorkContext } from "./context";
 import { Note, UserMessage } from "./Message";
-import { Beat, PeerMark, type Peer } from "./Beat";
+import { Beat, type Peer } from "./Beat";
+import { AgentMark, Mention } from "./Mention";
+import { peerTarget } from "./mentionTarget";
 import { FailedCross, StepLine, StepNode, STEP_ROW } from "./StepLine";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { StatusDot } from "../../chrome/StatusDot";
@@ -54,31 +56,6 @@ const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markd
 function usePeer(id: string | undefined, name: string, provider?: string): Peer {
   const { sessions } = useLetterScope();
   return peerOf(sessions, id, name, provider);
-}
-
-/** A name inside a sentence: set off from the words before it, its mark a little apart from it, long names cut. */
-const PEER_CHIP = "crew-peer ml-0.5 inline-flex h-[18px] max-w-[24em] items-center gap-1.5 align-top font-medium text-text";
-
-/** The mark and the name, in `text-text`; a click opens that party (its thread, or a bot's chat). */
-export function PeerName({ peer, focus }: { peer: Peer; focus?: string }) {
-  const { openAgent } = useChatActions();
-  const body = (
-    <>
-      <PeerMark peer={peer} className="size-3.5" />
-      <span className="truncate">{peer.name}</span>
-    </>
-  );
-  if (!peer.id) return <span className={PEER_CHIP}>{body}</span>;
-  const id = peer.id;
-  return (
-    <button
-      type="button"
-      onClick={() => openAgent(id, focus ? { focus } : undefined)}
-      className={`${PEER_CHIP} rounded-chrome hover:underline`}
-    >
-      {body}
-    </button>
-  );
 }
 
 /** The chat's owner, as a beat names it. */
@@ -386,7 +363,7 @@ function Speech({ id, marked, letter, peer, at, tag, note, text }: { id: string;
   return (
     <div data-block={id} data-letter={letter} className={`flex gap-2.5 rounded-xl${id === marked ? " crew-found" : ""}`}>
       <span className="mt-0.5 grid size-7 shrink-0 place-items-center">
-        <PeerMark peer={peer} className="size-6" />
+        <AgentMark target={peerTarget(peer)} className="size-6" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
         <div className="flex items-baseline gap-1.5 px-0.5 text-[12px] leading-4">
@@ -650,14 +627,9 @@ export function LetterGroup({ evs, marked = null }: { evs: Ev[]; marked?: string
   );
 }
 
-/** An agent named inside a sentence: its mark and its name, a word's space on each side of the mark. */
+/** An agent named inside a sentence, as every mention draws it. */
 function Who({ peer }: { peer: Peer }) {
-  return (
-    <span className="flex min-w-0 items-center gap-1">
-      <PeerMark peer={peer} className="size-3.5 shrink-0" />
-      <span className="truncate font-medium text-text">{peer.name}</span>
-    </span>
-  );
+  return <Mention target={peerTarget(peer)} />;
 }
 
 /** An agent known only by the name a note gave: its mark and name, as `Who` draws them. */
