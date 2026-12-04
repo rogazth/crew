@@ -329,14 +329,9 @@ export type BlockRole = "user" | "assistant" | "reasoning" | "tool" | "approval"
 export type BlockTool = { callId: string, name: string, title: string, status: ToolStatus, detail?: ToolDetail, };
 
 /**
- * `bot_dream_last`, `bot_dream_run`: which bot.
+ * `bot_dream_run`: which bot.
  */
 export type BotDream = { botId: string, };
-
-/**
- * `bot_dream_undo`: take back a run, which has to be the bot's last.
- */
-export type BotDreamUndo = { botId: string, passId: number, };
 
 /**
  * Who wrote a message, when it was not the user. Bots address each other by
@@ -832,37 +827,6 @@ export type DirListing = {
  * The folder listed, with `~` expanded.
  */
 path: string, repo: boolean, entries: Array<DirEntry>, };
-
-/**
- * One change of a run: `add`, `edit` or `remove`, of the entry `id` (`m4`).
- * `body` is the entry as the run left it, or as it was when removed; `before`
- * is what an edit replaced.
- */
-export type DreamChange = { op: string, id: string, body: string, before?: string, };
-
-/**
- * One run of a bot's overnight tidy-up that changed its memory, as the bot
- * sheet shows it and can undo it.
- */
-export type DreamPass = { id: number, 
-/**
- * When it started, in epoch milliseconds.
- */
-at: number, 
-/**
- * `ok`, or `undone` once the user took it back.
- */
-status: string, changes: Array<DreamChange>, 
-/**
- * How many of the model's proposals the checks dropped.
- */
-dropped: number, };
-
-/**
- * What undoing a run did: the changes taken back, and the ones left because
- * the user changed that entry since.
- */
-export type DreamUndone = { restored: number, kept: number, };
 
 /**
  * One replacement in a file: `before` became `after`.

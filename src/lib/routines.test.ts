@@ -210,7 +210,7 @@ describe("a once schedule", () => {
     expect(parseSchedule(JSON.stringify({ kind: "once", at }))).toEqual({ kind: "once", at });
     expect(nextRun({ kind: "once", at }, at - 1)).toBe(at);
     expect(nextRun({ kind: "once", at }, at)).toBeNull();
-    expect(describeSchedule({ kind: "once", at })).toBe("Once · Oct 5, 2026, 3:30 PM");
+    expect(describeSchedule({ kind: "once", at })).toBe("Once on Oct 5, 2026, 3:30 PM");
     expect(triggerOf({ kind: "once", at })).toBe("once");
   });
 

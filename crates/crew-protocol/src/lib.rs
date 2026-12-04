@@ -721,66 +721,13 @@ pub struct BotRulesSave {
     pub own: Option<Vec<String>>,
 }
 
-/// One run of a bot's overnight tidy-up that changed its memory, as the bot
-/// sheet shows it and can undo it.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/lib/protocol.ts")]
-pub struct DreamPass {
-    #[ts(type = "number")]
-    pub id: i64,
-    /// When it started, in epoch milliseconds.
-    #[ts(type = "number")]
-    pub at: i64,
-    /// `ok`, or `undone` once the user took it back.
-    pub status: String,
-    pub changes: Vec<DreamChange>,
-    /// How many of the model's proposals the checks dropped.
-    #[ts(type = "number")]
-    pub dropped: i64,
-}
-
-/// One change of a run: `add`, `edit` or `remove`, of the entry `id` (`m4`).
-/// `body` is the entry as the run left it, or as it was when removed; `before`
-/// is what an edit replaced.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
-#[ts(export, export_to = "../../../src/lib/protocol.ts")]
-pub struct DreamChange {
-    pub op: String,
-    pub id: String,
-    pub body: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub before: Option<String>,
-}
-
-/// `bot_dream_last`, `bot_dream_run`: which bot.
+// TODO: remove before release, temporary for testing the overnight tidy.
+/// `bot_dream_run`: which bot.
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts")]
 pub struct BotDream {
     pub bot_id: String,
-}
-
-/// `bot_dream_undo`: take back a run, which has to be the bot's last.
-#[derive(Serialize, Deserialize, Clone, Debug, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/lib/protocol.ts")]
-pub struct BotDreamUndo {
-    pub bot_id: String,
-    #[ts(type = "number")]
-    pub pass_id: i64,
-}
-
-/// What undoing a run did: the changes taken back, and the ones left because
-/// the user changed that entry since.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
-#[ts(export, export_to = "../../../src/lib/protocol.ts")]
-pub struct DreamUndone {
-    #[ts(type = "number")]
-    pub restored: i64,
-    #[ts(type = "number")]
-    pub kept: i64,
 }
 
 /// A rule's new text.

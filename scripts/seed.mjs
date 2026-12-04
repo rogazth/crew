@@ -594,8 +594,8 @@ transcript(
   ),
 );
 
-// What the overnight tidy-up left in Gardener's memory: one entry added, one edited, one removed, and a row to undo them
-// (the dialog's tidy-up row). The entries it holds now are m1, m2 and m5; m4 is the one it removed.
+// What the overnight tidy-up left in Gardener's memory: one entry added, one edited, one removed, and the run that records
+// them. The entries it holds now are m1, m2 and m5; m4 is the one it removed.
 const tidied = [
   ["user", "Never water on Sundays.", 8 * 24 * HOUR, 8 * 24 * HOUR],
   ["learned", "The staging deploy needs the VPN.", 5 * 24 * HOUR, 9 * HOUR],
@@ -619,7 +619,6 @@ sql.push(
 transcript(gardener.id, [
   { role: "user", text: "deja de mandarme tablas, con dos líneas basta", ago: 20 * HOUR },
   { role: "assistant", text: "Hecho: dos líneas.", ...usage(3, 1_200, 40, 0.01) },
-  { role: "system", kind: "note", text: "Memory tidied overnight: 1 learned, 1 changed, 1 removed.", ago: 9 * HOUR },
   // A routine's turn: the note says why the bot answers, the prompt is hidden. A bot's chat shows only the answer.
   { role: "system", kind: "note", text: "Routine · Watering check", ago: 2 * HOUR },
   { role: "user", text: "Routine: Watering check. Look at the garden notes and say what needs water today.", hidden: true, ago: 2 * HOUR },
