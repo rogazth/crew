@@ -4,7 +4,8 @@ import type { Session } from "./types";
  * A row the daemon says changed, over the one on screen: the bot's own
  * rewrite of its description, a terminal that moved to a new conversation.
  * Its status stays the window's to report, but for the unread the daemon
- * handed to the conversation it left.
+ * handed to the conversation it left, and a finished or failed turn the
+ * daemon has since marked read.
  */
 export function applyUpdated(held: Session, row: Session): Session {
   return {
@@ -17,7 +18,7 @@ export function applyUpdated(held: Session, row: Session): Session {
     autonomy: row.autonomy,
     description: row.description,
     providerSessionId: row.providerSessionId,
-    status: held.status === "done" ? row.status : held.status,
+    status: held.status === "done" || held.status === "error" ? row.status : held.status,
     // Where it got and what the user read of it: a child's chip, a handoff's unread dot.
     ...(row.cursor !== undefined ? { cursor: row.cursor } : {}),
     ...(row.userSeen !== undefined ? { userSeen: row.userSeen } : {}),

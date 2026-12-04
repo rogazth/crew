@@ -5,7 +5,7 @@ import type { Session } from "../lib/types";
 
 /**
  * The session on screen is read up to where it got: a handoff's unread dot,
- * and a failed child's dot on its bot, go once it is opened. The daemon moves
+ * a failed child's dot on its bot, and the child's own failure, go once it is opened. The daemon moves
  * the mark and every window hears `session-updated`; one call per position.
  */
 export function useMarkSeen(sessions: readonly Session[], visibleId: string | null) {
@@ -20,4 +20,16 @@ export function useMarkSeen(sessions: readonly Session[], visibleId: string | nu
       sent.current = null;
     });
   }, [pending]);
+
+  // A finished or failed turn is news until looked at; a subagent opened beside its parent's chat
+  // is never the foreground tab, so its failure is cleared here or it stays red for good.
+  const settled = session && (session.status === "error" || session.status === "done") ? `${session.id}:${session.status}` : null;
+  const cleared = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settled || cleared.current === settled) return;
+    cleared.current = settled;
+    void api.markSessionRead(settled.split(":")[0]!).catch(() => {
+      cleared.current = null;
+    });
+  }, [settled]);
 }

@@ -23,6 +23,10 @@ describe("applyUpdated", () => {
     const updated = applyUpdated(row("a", { cursor: 3, userSeen: 3 }), row("a", { cursor: 7, userSeen: 3, lastEvent }));
     expect(updated).toMatchObject({ cursor: 7, userSeen: 3, lastEvent });
   });
+
+  it("takes the idle the daemon left once a failed turn was read", () => {
+    expect(applyUpdated(row("a", { status: "error" }), row("a", { status: "idle" }))).toMatchObject({ status: "idle" });
+  });
 });
 
 describe("editRegistry", () => {
