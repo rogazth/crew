@@ -849,18 +849,26 @@ html:has(body > :not(#root) :is([role="dialog"], [role="alertdialog"], [role="me
   line-height: calc(var(--chat-text) * 1.43);
   letter-spacing: -0.1px;
 }
-/* The user's turn: a soft grey bubble on the right, the one shape on the page
-   that is not flush. Ink is for actions; a message is not one. */
+/* The user's turn: a bubble on the right in ink (near black in light, near white
+   in dark), so it never reads as a bot's grey one. The text colours flip inside
+   it, so code, files, links and marks follow without a rule each; a bot's name
+   takes the bubble's ink, its face keeps its colour. */
 .crew-bubble {
+  --color-text: var(--color-canvas);
+  --color-text-muted: color-mix(in oklch, var(--color-canvas) 72%, var(--color-accent));
+  --color-icon: color-mix(in oklch, var(--color-canvas) 80%, var(--color-accent));
   display: flex;
   flex-direction: column;
   gap: 6px;
   max-width: 78%;
   padding: 9px 14px;
   border-radius: 20px;
-  background: var(--color-fill);
+  background: var(--color-accent);
   color: var(--color-text);
   overflow-wrap: anywhere;
+}
+.crew-bubble .crew-mention[data-kind="bot"] {
+  color: inherit;
 }
 .crew-chip-on-ink {
   background: color-mix(in srgb, var(--color-canvas) 70%, transparent);
