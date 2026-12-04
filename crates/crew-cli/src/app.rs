@@ -112,17 +112,17 @@ impl Status {
             if self.running {
                 let mut line = "running".to_string();
                 if let Some(file) = &self.daemon {
-                    line.push_str(&format!(" · crewd {}", file.version));
+                    line.push_str(&format!(", crewd {}", file.version));
                     if file.version != CLI_VERSION {
                         line.push_str(&format!(" (this crew is {CLI_VERSION})"));
                     }
                     if let Some(pid) = file.pid {
-                        line.push_str(&format!(" · pid {pid}"));
+                        line.push_str(&format!(", pid {pid}"));
                     }
                 }
                 line
             } else {
-                "not running — open Crew or run `crew open`".to_string()
+                "not running. Open Crew or run `crew open`".to_string()
             },
         ));
         if let Some(dir) = &self.data_dir {
@@ -149,7 +149,7 @@ impl Status {
                 let field = |key: &str| found.get(key).and_then(Value::as_str).unwrap_or("").to_string();
                 format!("{}  {}  ({})", field("name"), field("path"), field("id"))
             }
-            None => "none here — cd into a workspace's folder, or pass --workspace".to_string(),
+            None => "none here: cd into a workspace's folder, or pass --workspace".to_string(),
         };
         vec![("caller", format!("{label}, from {how}")), ("workspace", workspace)]
     }
@@ -193,7 +193,7 @@ mod tests {
             problem: None,
         };
         let text = output::pairs(&status.rows());
-        assert!(text.contains(&format!("daemon     running · crewd {CLI_VERSION} · pid 42")), "{text}");
+        assert!(text.contains(&format!("daemon     running, crewd {CLI_VERSION}, pid 42")), "{text}");
         assert!(text.contains("caller     the user, from daemon.json"), "{text}");
         assert!(text.contains("workspace  crew  /code/crew  (w1)"), "{text}");
         // The tokens never leave the file.
@@ -222,7 +222,7 @@ mod tests {
         let status =
             Status { data_dir: Some("/d".into()), session: false, daemon: None, caller: None, running: false, problem: None };
         let text = output::pairs(&status.rows());
-        assert!(text.contains("not running — open Crew or run `crew open`"), "{text}");
+        assert!(text.contains("not running. Open Crew or run `crew open`"), "{text}");
         assert!(!text.contains("caller"), "{text}");
     }
 }

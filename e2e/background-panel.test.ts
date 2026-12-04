@@ -208,7 +208,7 @@ test("a Crew subagent opens in the right panel beside the chat, with its own com
   assert.doesNotMatch(await header.innerText(), new RegExp(`${chat.name}|Done|esc`, "i"), "only this agent's name");
   assert.equal(await header.getByRole("button", { name: "Close" }).count(), 1);
   assert.equal(await header.getByRole("button", { name: "All subagents" }).count(), 1);
-  assert.match((await header.getAttribute("title")) ?? "", /Subagent .*reports to /s);
+  assert.match((await header.getAttribute("title")) ?? "", /Subagent,.*reports to /s);
 
   // The chips are the main prompt's, shown and not offered.
   const chips = page.locator(".ds-model-group");

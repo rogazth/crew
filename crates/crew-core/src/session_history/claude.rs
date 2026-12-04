@@ -384,7 +384,7 @@ impl ClaudeDecoder {
 impl Wake {
     fn marker(self) -> Decoded {
         let message =
-            if self.summaries.is_empty() { "A background task finished".to_string() } else { self.summaries.join(" · ") };
+            if self.summaries.is_empty() { "A background task finished".to_string() } else { self.summaries.join(", ") };
         Decoded::Event { event: HarnessEvent::SessionNote { message, kind: Some(NoteKind::Quiet) }, at_ms: self.at_ms }
     }
 }
@@ -1058,7 +1058,7 @@ mod tests {
         assert_eq!(roles(&blocks), [BlockRole::System, BlockRole::Assistant]);
         assert_eq!(
             blocks[0].text,
-            "Agent \"A\" finished · Agent \"B\" finished · Background command \"Build\" completed (exit code 0) · Monitor event: \"tick\""
+            "Agent \"A\" finished, Agent \"B\" finished, Background command \"Build\" completed (exit code 0), Monitor event: \"tick\""
         );
     }
 
