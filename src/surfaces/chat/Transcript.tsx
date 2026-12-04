@@ -137,6 +137,8 @@ export function Transcript({
   // A bot's chat is a DM: no tools, thinking, notices or footers, only what the bot and the user say and the cards they act on.
   const chat = useChatSession();
   const bot = chat?.bot === true && !inThread;
+  // A session of the user's that ended a turn with `NO_REPLY` gave no answer: what it wrote on the way folds with the work.
+  const hush = chat?.quiet === true && !inThread;
   const choices = use(ChoiceContext);
   // What the chat knows after a slash, so a bot's chat keeps the answer to `/cost` and not to a message that starts with a path.
   const commands = useCommands(bot ? chat!.id : null)?.entries;
@@ -158,14 +160,14 @@ export function Transcript({
     const rows = prompt
       ? [...split.rows, { kind: "message" as const, block: settledPrompt(prompt) }]
       : split.rows;
-    const turns = inThread ? threadRows(rows, working) : bot ? dmTurns(rows, working, opensCommand, quietNarration(blocks)) : foldTurns(rows, working);
+    const turns = inThread ? threadRows(rows, working) : bot ? dmTurns(rows, working, opensCommand, quietNarration(blocks)) : foldTurns(rows, working, hush ? quietNarration(blocks) : undefined);
     // A pick is said by its offer, drawn answered: no bubble of its own, sent or waiting. Its turn still starts there.
     const picked = bot && choices ? new Set([...choices.picks.values()].map((pick) => pick.answer.id)) : null;
     const said = (row: Row) => !(row.kind === "message" && picked!.has(row.block.id));
     const shown = picked?.size ? turns.filter(said) : turns;
     const waits = picked?.size ? queued.filter((block) => !picked.has(block.id)) : queued;
     return { rows: waitingCards.length > 0 ? [...shown, ...waitingCards] : shown, queued: waits };
-  }, [blocks, outside, calls, inThread, bot, working, opensCommand, choices]);
+  }, [blocks, outside, calls, inThread, bot, hush, working, opensCommand, choices]);
 
   const onScroll = useCallback(() => {
     const el = scroller.current;

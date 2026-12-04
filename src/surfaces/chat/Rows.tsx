@@ -92,10 +92,12 @@ function sameRowProps(prev: RowProps, next: RowProps): boolean {
 export function Rows({ rows: all, working, focusId, onApprove, onAnswer, since, inFold = false }: Props) {
   const { inThread } = useLetterScope();
   // A bot's replies are bubbles; a thread's and an agent's own chat keep their column.
-  const bot = useChatSession()?.bot === true && !inThread;
-  // A bot with nothing to say answers `NO_REPLY`: no bubble, not even for the moment between the text
-  // arriving and the daemon marking the block hidden, nor while it is still being written.
-  const rows = useMemo(() => (bot ? all.filter((row) => !isQuietReply(row)) : all), [all, bot]);
+  const chat = useChatSession();
+  const bot = chat?.bot === true && !inThread;
+  // A bot or a session of the user's with nothing to say answers `NO_REPLY`: nothing is drawn, not even for the
+  // moment between the text arriving and the daemon marking the block hidden, nor while it is still being written.
+  const hush = bot || (chat?.quiet === true && !inThread);
+  const rows = useMemo(() => (hush ? all.filter((row) => !isQuietReply(row)) : all), [all, hush]);
   const ctx = useOrchCtx();
   const proto = !inThread && !inFold;
   const settled = proto ? settledBy(rows) : new Map();
@@ -116,9 +118,10 @@ export function Rows({ rows: all, working, focusId, onApprove, onAnswer, since, 
     if (isStepRow(row) && row.kind !== "control") return true;
     return Boolean(evsAt[index] && !childStart(index) && evsAt[index]!.every((ev) => !ev.starts));
   };
-  // In a bot's chat, a run of three letters or more is one line that opens (`LetterGroup`).
+  // A run of two letters or more is one line (`LetterGroup`), in a bot's chat and a session's alike: talking to
+  // other agents is the agent's own work, and one line says it. A letter alone stays its row, which opens it.
   const runOf = new Map<number, number[]>();
-  if (bot && proto) {
+  if (proto) {
     const slots = rows.map((row, index): Slot => {
       const evs = evsAt[index];
       if (row.kind === "report" && reportAfter(rows[index - 1], row)) return "blank";

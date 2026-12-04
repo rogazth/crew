@@ -289,6 +289,54 @@ describe("news of a session asking", () => {
     await vi.waitFor(() => expect(bodies()).toEqual(["Counting the files.", "42 files; the biggest is store.rs."]), { timeout: 3000 });
   });
 
+  // An orchestration: letters between agents are their own work. A session of the user's, like a bot, ends each
+  // turn a letter woke with `NO_REPLY` until the task is done, and only its start and its report are news.
+  it("announces an orchestrating session's report, and none of the quiet turns its letters woke", async () => {
+    const shell = { ...bot, id: "s2", kind: "terminal" as const, name: "Shell" };
+    runtime.rememberSessions([shell]);
+    await transcript.load(shell.id);
+    let seq = 0;
+    const event = (e: unknown) => emit("transcript-apply", { sessionId: shell.id, seq: (seq += 1), event: e });
+    status("working", shell.id);
+    event({ type: "user.message", text: "Ask the three bots for their numbers and sum them." });
+    event({ type: "message.delta", text: "Asking the three bots." });
+    event({ type: "message.completed" });
+    status("done", shell.id);
+    await vi.waitFor(() => expect(bodies()).toEqual(["Asking the three bots."]), { timeout: 3000 });
+    // Three letters back, each a turn that ends quiet: the row was left unread, and it stays as it was.
+    for (const from of ["A", "B", "C"]) {
+      notifications.resetNotifications();
+      status("working", shell.id);
+      event({ type: "user.message", text: `<message from="${from}">7</message>`, fromBot: { id: from, name: from }, letterId: `L-${from}` });
+      event({ type: "message.delta", text: from === "B" ? "**NO_REPLY**" : "NO_REPLY" });
+      event({ type: "message.completed" });
+      if (from !== "B") event({ type: "reply.quiet" });
+      status(from === "A" ? "idle" : "done", shell.id);
+      await past(400);
+    }
+    expect(bodies()).toEqual(["Asking the three bots."]);
+    // The last letter finishes the task: the report is news, though a letter woke the turn.
+    notifications.resetNotifications();
+    status("working", shell.id);
+    event({ type: "user.message", text: "<result>9</result>", fromBot: { id: "C", name: "C" }, letterId: "L-C2" });
+    event({ type: "message.delta", text: "The sum is 23." });
+    event({ type: "message.completed" });
+    status("done", shell.id);
+    await vi.waitFor(() => expect(bodies()).toEqual(["Asking the three bots.", "The sum is 23."]), { timeout: 3000 });
+  });
+
+  // A subagent has no marker: its `NO_REPLY` is its result, which its parent reads, not news for the user.
+  it("never announces a subagent's result to the user", async () => {
+    const kid = { ...bot, id: "s3", kind: "child" as const, name: "Kid", parentId: "lead" };
+    runtime.rememberSessions([kid]);
+    await transcript.load(kid.id);
+    emit("transcript-apply", { sessionId: kid.id, seq: 1, event: { type: "message.delta", text: "NO_REPLY" } });
+    emit("transcript-apply", { sessionId: kid.id, seq: 2, event: { type: "message.completed" } });
+    status("done", kid.id);
+    await past(400);
+    expect(bodies()).toEqual([]);
+  });
+
   it("falls back to the vague line when nothing explains it", async () => {
     status("needs-input");
     await vi.waitFor(() => expect(bodies()).toEqual(["Needs your input"]), { timeout: 3000 });

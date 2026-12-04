@@ -555,12 +555,12 @@ export function rowBlocks(row: Row): Block[] {
  * reader: the reply in between keeps its place, but its line (copy, the time)
  * gives way to the one under the last answer.
  */
-export function foldTurns(rows: Row[], working: boolean): Row[] {
-  rows = withFooters(rows, working);
+export function foldTurns(rows: Row[], working: boolean, quiet: ReadonlySet<string> = NONE): Row[] {
+  rows = withFooters(rows, working, quiet);
   const out: Row[] = [];
   let turn: Row[] = [];
   const close = (live: boolean) => {
-    out.push(...(live ? turn : foldTurn(turn)));
+    out.push(...(live ? turn : foldTurn(turn, quiet)));
     turn = [];
   };
   for (const row of rows) {
@@ -696,13 +696,14 @@ function dmTurn(turn: Row[], live: boolean, opensCommand: (text: string) => bool
  * its answers would otherwise end on nothing. A turn ends at the
  * next thing the user said; the one still running gets its line when it ends.
  */
-function withFooters(rows: Row[], working: boolean): Row[] {
+function withFooters(rows: Row[], working: boolean, quiet: ReadonlySet<string>): Row[] {
   const out: Row[] = [];
   let start = 0;
   const close = (live: boolean) => {
     const turn = out.slice(start);
     const last = turn.at(-1);
-    if (!live && last?.kind === "message" && last.block.role === "assistant" && !last.block.streaming && !turn.some((row) => row.kind === "footer")) {
+    // A turn that ended in `NO_REPLY` answered nothing: no line under an answer.
+    if (!live && last?.kind === "message" && last.block.role === "assistant" && !last.block.streaming && !quiet.has(last.block.id) && !turn.some((row) => row.kind === "footer")) {
       out.push({
         kind: "footer",
         id: `footer-${last.block.id}`,
@@ -722,9 +723,12 @@ function withFooters(rows: Row[], working: boolean): Row[] {
   return out;
 }
 
-function foldTurn(turn: Row[]): Row[] {
+function foldTurn(turn: Row[], quiet: ReadonlySet<string> = NONE): Row[] {
   let opening = 0;
   while (opening < turn.length && isOpening(turn[opening]!)) opening += 1;
+  // A turn that ended in `NO_REPLY` has no answer: what was written on the way is work, and folds with it.
+  const muted = (row: Row) => row.kind === "message" && quiet.has(row.block.id);
+  if (turn.some(muted)) return foldQuiet(turn, opening, muted);
   let answer = -1;
   for (let index = turn.length - 1; index >= opening; index -= 1) {
     if (isReply(turn[index]!)) {
@@ -765,6 +769,24 @@ function foldTurn(turn: Row[]): Row[] {
   if (!any) return turn;
   const rest = turn.slice(answer).map((row) => (row.kind === "footer" && said.length === 0 ? { ...row, folded: true } : row));
   return [...turn.slice(0, opening), ...folded, ...rest];
+}
+
+/** A quiet turn: its opening, then all of its work behind one line, the beats (its letters) still in sight under it. */
+function foldQuiet(turn: Row[], opening: number, muted: (row: Row) => boolean): Row[] {
+  const last = turn.at(-1);
+  const footer = last?.kind === "footer" ? last : undefined;
+  const span = turn.slice(opening, footer ? -1 : undefined);
+  const work = span.filter((row) => !staysOut(row));
+  const fold: Row = {
+    kind: "fold",
+    id: `fold-${rowId(work[0] ?? turn[0]!)}`,
+    rows: work,
+    ...(footer?.usage.durationMs ? { durationMs: footer.usage.durationMs } : {}),
+    failed: allFailed(work.flatMap(rowBlocks)),
+  };
+  // Nothing but the narration: no line to open, only what stays out.
+  const shown = work.every(muted) ? [] : [fold];
+  return [...turn.slice(0, opening), ...shown, ...span.filter(staysOut)];
 }
 
 /** The work between two things the reader sees, behind one line; the beats in it stay out, under it. */

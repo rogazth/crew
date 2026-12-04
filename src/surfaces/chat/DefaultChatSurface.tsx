@@ -69,7 +69,7 @@ export function DefaultChatSurface({
     field.current?.focus();
   };
   const chatSession = useMemo(
-    () => ({ id: session.id, provider: session.provider, ...(session.kind === "bot" ? { bot: true } : {}) }),
+    () => ({ id: session.id, provider: session.provider, ...(session.kind === "bot" ? { bot: true } : {}), ...(session.kind !== "child" ? { quiet: true } : {}) }),
     [session.id, session.provider, session.kind],
   );
   // A bot's chat draws its offers; one read only keeps those answered and offers nothing new.

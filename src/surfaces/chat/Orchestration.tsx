@@ -569,8 +569,9 @@ export function Letter({ ev, failed = false, marked = null }: { ev: Ev; failed?:
 }
 
 /**
- * A run of letters in a bot's chat, as one fixed line: who wrote to whom, the names with their marks as
- * everywhere else. Nothing opens under it. Each letter keeps its place for a search hit, which marks the line.
+ * A run of letters, as one fixed line: who wrote to whom, the names with their marks as everywhere else, the
+ * owner first when it wrote. Nothing opens under it; a name opens its agent. Each letter keeps its place for a
+ * search hit, which marks the line.
  */
 export function LetterGroup({ evs, marked = null }: { evs: Ev[]; marked?: string | null }) {
   const ctx = useOrchCtx();
@@ -601,16 +602,21 @@ export function LetterGroup({ evs, marked = null }: { evs: Ev[]; marked?: string
       </>
     ) : (
       <>
-        <Who peer={bot} />
-        {word("messaged")}
+        {line.way !== "in" && <Who peer={bot} />}
+        {line.way !== "in" && word(line.way === "out" ? "messaged" : "exchanged messages with")}
         {line.others.map((peer, index) => (
           <span key={peer.id ?? peer.name} className="flex min-w-0 items-center gap-1">
-            <Who peer={peer} />
-            {(line.more > 0 ? index < line.others.length - 1 : index < line.others.length - 2) ? word(",") : null}
+            {/* The comma sits on the name, as written, not a space away. */}
+            <span className="flex min-w-0 items-center">
+              <Who peer={peer} />
+              {(line.more > 0 ? index < line.others.length - 1 : index < line.others.length - 2) ? <span className="shrink-0">,</span> : null}
+            </span>
             {index === line.others.length - 2 && line.more === 0 ? word("and") : null}
           </span>
         ))}
-        {line.more > 0 ? word(`and ${line.more} more`) : null}
+        {line.more > 0 ? word(`and ${line.more} ${line.more === 1 ? "other" : "others"}`) : null}
+        {line.way === "in" && word("messaged")}
+        {line.way === "in" && <Who peer={bot} />}
       </>
     );
   return (

@@ -72,6 +72,8 @@ export type ChatSession = {
   provider: string;
   /** A bot's chat: what it writes is drawn as bubbles, and `---` cuts them. */
   bot?: boolean;
+  /** Its `NO_REPLY` is no reply: a bot's, or a session of the user's that a letter woke with nothing to say. A subagent's is its result. */
+  quiet?: boolean;
 };
 
 export const ChatSessionContext = createContext<ChatSession | null>(null);
