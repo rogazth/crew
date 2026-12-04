@@ -445,7 +445,8 @@ export function answerSummary(block: Block): string {
 
 /**
  * The messages whose choices are still open: those a bot offered after the last thing the user can see
- * having been said to it. A later message of the bot's, or a routine's, leaves them. Newest first.
+ * having been said to it. A later message of the bot's, or a routine's, leaves them. Newest first. A pick closes them
+ * as any message does: its offer is then drawn answered (`choicePicks`).
  */
 export function openChoices(blocks: readonly Block[]): string[] {
   const open: string[] = [];
@@ -455,6 +456,36 @@ export function openChoices(blocks: readonly Block[]): string[] {
     if (block.role === "assistant" && !block.hidden && block.choices?.length) open.push(block.id);
   }
   return open;
+}
+
+/** One of a bot's offers, answered: the user's message that picked it, and which choice that was. */
+export type ChoicePick = { answer: Block; index: number };
+
+/**
+ * The offers a click answered, by the offer's id. A pick is the user's own message, nothing attached, that says one
+ * of an open offer's choices word for word: what a click sends. Typed the same, it reads the same to the bot, so it
+ * is drawn as the pick too. Anything else the user says closes the offers unanswered, as in `openChoices`.
+ */
+export function choicePicks(blocks: readonly Block[]): Map<string, ChoicePick> {
+  const picks = new Map<string, ChoicePick>();
+  let open: Block[] = [];
+  for (const block of blocks) {
+    if (block.hidden) continue;
+    if (block.role === "assistant" && block.choices?.length) open.push(block);
+    if (block.role !== "user") continue;
+    if (!block.fromBot && !block.files?.length) {
+      const said = block.text.trim();
+      for (let at = open.length - 1; at >= 0; at -= 1) {
+        const offer = open[at]!;
+        const index = offer.choices!.findIndex((choice) => choice.label.trim() === said);
+        if (index < 0) continue;
+        picks.set(offer.id, { answer: block, index });
+        break;
+      }
+    }
+    open = [];
+  }
+  return picks;
 }
 
 /**

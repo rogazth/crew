@@ -187,11 +187,13 @@ fn texts() -> BTreeMap<String, String> {
             &memory,
         ),
     );
-    // A new bot's first turn: with nothing said of what it is for, and with a description.
+    // A new bot's first turn: with nothing said of what it is for, with a description, and made by another bot.
     let others = [prompts::other_bot_line("Mail", "Reads the inbox and drafts replies.")];
     let apps = ["Spendo".to_string(), "Figma".to_string()];
-    out.insert("first_message".into(), prompts::first_message("Lead", false, &others, &apps, Some("es-CL")));
-    out.insert("first_message_described".into(), prompts::first_message("Lead", true, &[], &[], Some("es-CL")));
+    out.insert("first_message".into(), prompts::first_message("Lead", None, false, &others, &apps, Some("es-CL")));
+    out.insert("first_message_described".into(), prompts::first_message("Lead", None, true, &[], &[], Some("es-CL")));
+    // One another bot made at the user's request: create_bot asks for a description.
+    out.insert("first_message_by_bot".into(), prompts::first_message("Lead", Some("Mail"), true, &others, &[], Some("es-CL")));
     out.insert("dream_system".into(), prompts::dream_system("Lead"));
     out.insert("user_session".into(), prompts::user_session(Some(&workspace())).expect("a workspace with text"));
 
@@ -201,6 +203,7 @@ fn texts() -> BTreeMap<String, String> {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,
@@ -213,6 +216,7 @@ fn texts() -> BTreeMap<String, String> {
         store: &store,
         transcripts: &transcripts,
         on_created: &|_| {},
+        greet: &|_, _| false,
         on_routines: &|| {},
         toolbox: &toolbox,
         user_turn: &|_| false,

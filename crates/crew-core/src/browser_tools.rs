@@ -1513,6 +1513,7 @@ mod tests {
             store: &store,
             transcripts: &transcripts,
             on_created: &|_| {},
+            greet: &|_, _| false,
             on_routines: &|| {},
             toolbox: &toolbox,
             user_turn: &|_| false,

@@ -9,6 +9,7 @@ import type { ProviderId } from "../../lib/providers";
 import type { ProjectFile, Session } from "../../lib/types";
 import type { QueueScope } from "./Queue";
 import type { OrchCtx } from "../../lib/orchestrationEvents";
+import type { ChoicePick } from "../../lib/blocks";
 
 /** What a chat surface can ask of the shell without a prop for every level. */
 export type ChatActions = {
@@ -129,10 +130,16 @@ export function useOrchCtx(): OrchCtx {
 }
 
 /**
- * The choices a bot's chat still offers (`openChoices`): which messages draw theirs, which one the keyboard answers,
- * and how a pick is sent. Null: none are drawn.
+ * The choices of a bot's chat: the ones it still offers (`openChoices`), which one the keyboard answers, and how a
+ * pick is sent; and the offers already answered (`choicePicks`), drawn with the choice that was picked, whose pick is
+ * no message of its own. Without `pick` nothing can be picked any more (a chat read only). Null: none are drawn.
  */
-export type ChoiceScope = { open: ReadonlySet<string>; hot: string | null; pick: (label: string) => Promise<boolean> };
+export type ChoiceScope = {
+  open: ReadonlySet<string>;
+  hot: string | null;
+  pick?: (label: string) => Promise<boolean>;
+  picks: ReadonlyMap<string, ChoicePick>;
+};
 
 export const ChoiceContext = createContext<ChoiceScope | null>(null);
 

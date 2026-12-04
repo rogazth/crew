@@ -705,6 +705,7 @@ mod tests {
                 store: &self.store,
                 transcripts: &self.transcripts,
                 on_created: &|_| {},
+                greet: &|_, _| false,
                 on_routines: &|| {},
                 toolbox: &self.toolbox,
                 user_turn: &|_| false,

@@ -19,6 +19,10 @@
     "maxBytes": 1183,
     "crewMentions": 0
   },
+  "first_message_by_bot": {
+    "maxBytes": 1190,
+    "crewMentions": 0
+  },
   "first_message_described": {
     "maxBytes": 1074,
     "crewMentions": 0
@@ -88,7 +92,7 @@
     "crewMentions": 1
   },
   "tools_list_bot": {
-    "maxBytes": 35243,
+    "maxBytes": 35356,
     "crewMentions": 0
   },
   "tools_list_child": {
@@ -100,7 +104,7 @@
     "crewMentions": 0
   },
   "tools_list_terminal": {
-    "maxBytes": 33712,
+    "maxBytes": 33825,
     "crewMentions": 0
   },
   "tools_list_user": {

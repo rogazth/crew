@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { awaitsUser, openChoices, showsNothing } from "../../lib/blocks";
+import { awaitsUser, choicePicks, openChoices, showsNothing } from "../../lib/blocks";
 import { isRetiredProvider } from "../../lib/providers";
 import { ChatFind } from "./ChatFind";
 import { ChatSessionContext, ChoiceContext, QueueContext, type ChoiceScope } from "./context";
@@ -72,13 +72,17 @@ export function DefaultChatSurface({
     () => ({ id: session.id, provider: session.provider, ...(session.kind === "bot" ? { bot: true } : {}) }),
     [session.id, session.provider, session.kind],
   );
-  const offers = session.kind === "bot" && !inThread && !readOnly && !retired ? onPick : undefined;
+  // A bot's chat draws its offers; one read only keeps those answered and offers nothing new.
+  const draws = session.kind === "bot" && !inThread;
+  const offers = draws && !readOnly && !retired ? onPick : undefined;
   const choices = useMemo<ChoiceScope | null>(() => {
-    if (!offers) return null;
+    if (!draws) return null;
+    const picks = choicePicks(blocks);
+    if (!offers) return { open: new Set(), hot: null, picks };
     const open = openChoices(blocks);
     // Only the tab on screen answers the keyboard.
-    return { open: new Set(open), hot: active ? (open[0] ?? null) : null, pick: offers };
-  }, [active, blocks, offers]);
+    return { open: new Set(open), hot: active ? (open[0] ?? null) : null, pick: offers, picks };
+  }, [active, blocks, draws, offers]);
   return (
     <ChatSessionContext value={chatSession}>
       <ChoiceContext value={choices}>

@@ -2054,6 +2054,13 @@ button:not(:disabled):active {
 .crew-options label[data-dim] {
   opacity: 0.45;
 }
+/* A bot's offer once a choice is picked: the letter filled and the words, on the card's own fill. No row, no
+   outline: nothing in it reads as still to be picked. */
+.crew-card[data-answered-choice] .crew-options label:has([data-checked]) {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
 .crew-options[data-compact] {
   gap: 4px;
 }

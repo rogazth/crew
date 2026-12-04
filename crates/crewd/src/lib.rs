@@ -611,6 +611,16 @@ impl ToolDispatch {
             store: &self.store,
             transcripts: &self.transcripts,
             on_created: &on_created,
+            greet: &|created, by| {
+                if !greetings_on() {
+                    return false;
+                }
+                // A greeting that cannot start does not undo the bot.
+                self.turns.greet(created, Some(by), None).unwrap_or_else(|error| {
+                    tracing::warn!(session_id = %created.id, %error, "bot.greeting_not_started");
+                    false
+                })
+            },
             on_routines: &|| self.scheduler.arm(),
             toolbox: &self.toolbox,
             user_turn: &|id| self.turns.user_wrote_this_turn(id),
@@ -619,31 +629,9 @@ impl ToolDispatch {
     }
 }
 
-/// A run of the overnight tidy-up, as the window shows it.
-fn dream_pass(pass: &crew_core::dreaming::Pass) -> proto::DreamPass {
-    use crew_core::dreaming::Applied;
-    let label = crew_core::rules::label;
-    proto::DreamPass {
-        id: pass.id,
-        at: pass.started_at,
-        status: pass.status.clone(),
-        dropped: pass.dropped as i64,
-        changes: pass
-            .changes
-            .iter()
-            .map(|change| match change {
-                Applied::Add { id, body, .. } => {
-                    proto::DreamChange { op: "add".into(), id: label(*id), body: body.clone(), before: None }
-                }
-                Applied::Edit { id, before, after } => {
-                    proto::DreamChange { op: "edit".into(), id: label(*id), body: after.clone(), before: Some(before.clone()) }
-                }
-                Applied::Remove { id, body, .. } => {
-                    proto::DreamChange { op: "remove".into(), id: label(*id), body: body.clone(), before: None }
-                }
-            })
-            .collect(),
-    }
+/// Whether a new bot says hello first: `CREW_NO_GREETING=1` keeps every one quiet (tests that count turns).
+fn greetings_on() -> bool {
+    std::env::var_os("CREW_NO_GREETING").is_none_or(|value| value != "1")
 }
 
 /// A bot's memory, after writing the user's edit when given. Only a bot has
@@ -2003,10 +1991,10 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             .await?;
             // Every window lists it, whoever made it; the one that asked already has it.
             hosts.hub.emit("session-created", SessionCreated { session: proto_session(&row), open: false });
-            if let Some(greet) = p.greet.filter(|_| std::env::var_os("CREW_NO_GREETING").is_none_or(|value| value != "1")) {
+            if let Some(greet) = p.greet.filter(|_| greetings_on()) {
                 let (turns, bot) = (hosts.turns.clone(), row.clone());
                 // A greeting that cannot start does not undo the bot.
-                if let Err(error) = block(move || turns.greet(&bot, greet.locale.as_deref())).await {
+                if let Err(error) = block(move || turns.greet(&bot, None, greet.locale.as_deref())).await {
                     tracing::warn!(session_id = %row.id, %error, "bot.greeting_not_started");
                 }
             }

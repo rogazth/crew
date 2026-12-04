@@ -20,7 +20,9 @@ import { letterRuns, type Slot } from "../../lib/letterGroups";
 import { eventsOf, hiddenEv, isLetterEv, settledBy, type Ev } from "../../lib/orchestrationEvents";
 import { couldBecomeNoReply, isNoReply } from "../../lib/noReply";
 import { ChoiceContext, useChatSession, useLetterScope, useOrchCtx } from "./context";
-import { ChoiceList } from "./QuestionCard";
+import { AnsweredChoice, ChoiceList } from "./QuestionCard";
+import { useDropQueued } from "./Queue";
+import { isWaiting } from "../../lib/letters";
 
 type Props = {
   rows: Row[];
@@ -200,11 +202,19 @@ function isQuietReply(row: Row): boolean {
 
 const rowKey = (row: Row): string => ("block" in row ? row.block.id : row.id);
 
-/** A bot's offer, under its message while it is open. */
+/** A bot's offer, under its message: its choices while it is open, the one picked once it is answered. */
 function Choices({ block }: { block: Block }) {
   const scope = use(ChoiceContext);
-  if (!scope || !block.choices || !scope.open.has(block.id)) return null;
+  const picked = scope?.picks.get(block.id);
+  if (!scope || !block.choices) return null;
+  if (picked) return <PickedChoice options={block.choices} index={picked.index} answer={picked.answer} />;
+  if (!scope.pick || !scope.open.has(block.id)) return null;
   return <ChoiceList options={block.choices} onPick={scope.pick} hot={scope.hot === block.id} />;
+}
+
+function PickedChoice({ options, index, answer }: { options: NonNullable<Block["choices"]>; index: number; answer: Block }) {
+  const undo = useDropQueued(answer);
+  return <AnsweredChoice options={options} index={index} answerId={answer.id} queued={isWaiting(answer)} onUndo={undo} />;
 }
 
 const RowView = memo(function RowView({ row, className, live, focusId, onApprove, onAnswer, since, inFold, done, absorbed, signedIn, bot }: RowProps) {
