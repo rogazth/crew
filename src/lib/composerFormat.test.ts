@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { continueList, indentList, listItemAt, listLines, listStart, onIndentedListLine, onListLine, removeListMarker, renumber, type TextEdit } from "./composerFormat";
+import {
+  codeRuns,
+  continueList,
+  drawnLines,
+  indentList,
+  listColumns,
+  listItemAt,
+  listLines,
+  listStart,
+  onIndentedListLine,
+  onListLine,
+  removeListMarker,
+  renumber,
+  type TextEdit,
+} from "./composerFormat";
 
 /** Applies an edit to a string, the caret written as `|` (or a selection as `[`…`]`). */
 function run(edit: TextEdit | null, text: string): string | null {
@@ -237,5 +251,33 @@ describe("onListLine / onIndentedListLine", () => {
     expect(onIndentedListLine("  - b", 3)).toBe(true);
     expect(onIndentedListLine("- b", 3)).toBe(false);
     expect(onIndentedListLine("  plain", 3)).toBe(false);
+  });
+});
+
+describe("drawnLines", () => {
+  const shape = (text: string) =>
+    drawnLines(text).map((line) => (line.kind === "text" ? line.text : `${line.item.depth}:${line.item.label || "•"}${line.box}|${line.text}`));
+  it("draws list items with their place and text, and keeps the rest and empty lines as they are", () => {
+    expect(shape("Mira:\n- a\n  1. x\n  2. y\n\n# no es un título")).toEqual(["Mira:", "0:•|a", "1:1.|x", "1:2.|y", "", "# no es un título"]);
+  });
+  it("shows a task's box, and nothing of a list inside a fence", () => {
+    expect(shape("- [x] hecho\n- [ ] falta")).toEqual(["0:•[x]|hecho", "0:•[ ]|falta"]);
+    expect(shape("```\n- a\n```")).toEqual(["```", "- a", "```"]);
+  });
+  it("gives a nested item the columns of the lists around it", () => {
+    const nested = drawnLines("1. a\n   - b")[1]!;
+    expect(nested.kind === "item" && listColumns(nested.item)).toEqual({ pad: "calc(1ch + 0.9em + 0.25em)", mark: "calc(1.5em)" });
+  });
+});
+
+describe("codeRuns", () => {
+  it("cuts inline code out of a line, without its ticks", () => {
+    expect(codeRuns("run `npm test` now")).toEqual([
+      { code: false, text: "run " },
+      { code: true, text: "npm test" },
+      { code: false, text: " now" },
+    ]);
+    expect(codeRuns("no `close")).toEqual([{ code: false, text: "no `close" }]);
+    expect(codeRuns("``` fence")).toEqual([{ code: false, text: "``` fence" }]);
   });
 });

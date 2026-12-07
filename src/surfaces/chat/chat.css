@@ -137,7 +137,7 @@
   padding-left: calc(var(--li-pad) + var(--li-mark) + 0.25em);
   text-indent: calc(-1 * var(--li-mark));
 }
-.ds-prompt .cm-li-mark {
+:is(.ds-prompt, .crew-bubble) .cm-li-mark {
   display: inline-flex;
   width: var(--li-mark);
   height: calc(var(--chat-text) * 1.5);
@@ -151,29 +151,46 @@
   font-variant-numeric: tabular-nums;
 }
 /* A bullet by depth, as a page draws them: a dot, a ring, a square, and round again. */
-.ds-prompt .cm-li-mark[data-bullet]::before {
+:is(.ds-prompt, .crew-bubble) .cm-li-mark[data-bullet]::before {
   content: "";
   width: 5px;
   height: 5px;
   border-radius: 999px;
   background: currentColor;
 }
-.ds-prompt .cm-li-mark[data-bullet="1"]::before {
+:is(.ds-prompt, .crew-bubble) .cm-li-mark[data-bullet="1"]::before {
   background: none;
   box-shadow: inset 0 0 0 1px currentColor;
 }
-.ds-prompt .cm-li-mark[data-bullet="2"]::before {
+:is(.ds-prompt, .crew-bubble) .cm-li-mark[data-bullet="2"]::before {
   border-radius: 1px;
 }
-.ds-prompt .cm-li-box {
+:is(.ds-prompt, .crew-bubble) .cm-li-box {
   width: 12px;
   height: 12px;
   border-radius: 3px;
   box-shadow: inset 0 0 0 1.5px var(--color-border-strong);
 }
-.ds-prompt .cm-li-box[data-done] {
+:is(.ds-prompt, .crew-bubble) .cm-li-box[data-done] {
   background: var(--color-text);
   box-shadow: none;
+}
+
+/* The same list in a sent bubble, whose lines are a little tighter than the composer's. The box takes
+   the bubble's ink, since the composer's border would not show on it. */
+.crew-bubble .crew-li {
+  padding-left: calc(var(--li-pad) + var(--li-mark) + 0.25em);
+  text-indent: calc(-1 * var(--li-mark));
+}
+/* A chip is an inline box: it would take the item's hanging indent as its own. */
+.crew-bubble .crew-li > * {
+  text-indent: 0;
+}
+.crew-bubble .cm-li-mark {
+  height: calc(var(--chat-text) * 1.43);
+}
+.crew-bubble .cm-li-box {
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklch, currentColor 55%, transparent);
 }
 
 /* Inline `code`: the transcript's pill (`.crew-inline-code`) around the code alone; its ticks are hidden,

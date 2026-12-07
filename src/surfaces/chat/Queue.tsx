@@ -8,6 +8,7 @@ import type { Upload } from "../../hooks/useUploads";
 import { isSteering } from "../../lib/letters";
 import type { QueuedMessage } from "../../lib/queue";
 import { AttachmentStrip } from "./Attachments";
+import { BubbleText } from "./BubbleText";
 import { QueueContext } from "./context";
 
 /** The user's queue, and what can be done with each message. */
@@ -46,7 +47,7 @@ export function QueuedBubble({ block }: { block: Block }) {
       <div className="crew-md-row is-user">
         {body ? (
           <div className="crew-bubble opacity-60" data-bubble>
-            <p data-queued-text className="whitespace-pre-wrap">{body}</p>
+            <BubbleText data-queued-text text={body} inline={(text, key) => <span key={key}>{text}</span>} />
           </div>
         ) : null}
         {drop && (

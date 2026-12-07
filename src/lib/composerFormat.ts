@@ -200,6 +200,54 @@ function placeRun(run: Parsed[], start: number | null = null): ListLine[] {
   }));
 }
 
+/** A list's marker column: room for its widest number, and a bullet's or a single digit's 1.5em at least. */
+const markWidth = (chars: number) => (chars > 0 ? `${chars}ch + 0.9em` : "1.5em");
+
+/**
+ * Where an item sits, as CSS lengths: `pad`, how far in the lists it is nested in move it (each by its
+ * column and gap, so it starts under their text), and `mark`, its own marker column. The composer and the
+ * sent bubble draw a list the same with them.
+ */
+export function listColumns(item: ListLine): { pad: string; mark: string } {
+  const pad = item.outer.map((chars) => `${markWidth(chars)} + 0.25em`).join(" + ") || "0px";
+  return { pad: `calc(${pad})`, mark: `calc(${markWidth(item.chars)})` };
+}
+
+/** One line of a message as the bubble draws it: plain text, or a list item with the text after its marker. */
+export type DrawnLine = { kind: "text"; text: string } | { kind: "item"; item: ListLine; text: string; box: string };
+
+/** The message's lines, its list items placed in their lists as the composer showed them. */
+export function drawnLines(text: string): DrawnLine[] {
+  const items = new Map(listLines(text).map((item) => [item.lineStart, item]));
+  const lines: DrawnLine[] = [];
+  let lineStart = 0;
+  for (const line of text.split("\n")) {
+    const item = items.get(lineStart);
+    lines.push(
+      item
+        ? { kind: "item", item, text: text.slice(item.contentStart, item.lineEnd), box: /\[[ xX]\]/.exec(item.gap)?.[0] ?? "" }
+        : { kind: "text", text: line },
+    );
+    lineStart += line.length + 1;
+  }
+  return lines;
+}
+
+const CODE = /`[^`\n]+`/g;
+
+/** A line cut into its inline `code` (without the ticks) and the text around it. */
+export function codeRuns(line: string): { code: boolean; text: string }[] {
+  const runs: { code: boolean; text: string }[] = [];
+  let at = 0;
+  for (const match of line.matchAll(CODE)) {
+    if (match.index > at) runs.push({ code: false, text: line.slice(at, match.index) });
+    runs.push({ code: true, text: match[0].slice(1, -1) });
+    at = match.index + match[0].length;
+  }
+  if (at < line.length) runs.push({ code: false, text: line.slice(at) });
+  return runs;
+}
+
 /** Every list item of the text, placed in its list. */
 export function listLines(text: string): ListLine[] {
   return listRuns(text).flatMap((run) => placeRun(run));

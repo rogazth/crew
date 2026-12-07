@@ -644,6 +644,19 @@ const EXAMPLES: Example[] = [
   },
   {
     group: "Notes and replies",
+    title: "Your message with lists and code",
+    note: "Lists and inline code as the composer showed them; a # or ** stays as typed. The second waits in the queue.",
+    blocks: [
+      ask(
+        "fm1",
+        "Revisa el `useTabs` y después:\n\n- corre `npm test`\n- si falla:\n  1. mira el log en src/lib/tabs.ts\n  2. arregla y vuelve a correr una línea larga que tiene que envolver debajo de su propio texto y no del número\n- [x] el build\n- [ ] el deploy\n\n# esto no es un título, **ni negrita**",
+      ),
+      { id: "fm1-a", role: "assistant", text: "Listo, todo pasa.", at: at(2) },
+      { id: "queued-fm2", role: "user", text: "Y además:\n* el `README`\n* el changelog", at: at(1), streaming: true, letterId: "fm2" },
+    ],
+  },
+  {
+    group: "Notes and replies",
     title: "Session notes",
     blocks: [
       ask("n1", "Refactor the sidebar."),
