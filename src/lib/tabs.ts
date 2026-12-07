@@ -358,10 +358,27 @@ export function childTabToParent(state: TabState, childTabId: string, parentTab:
 export function reopenTab(state: TabState): TabState {
   const [closed, ...rest] = state.closed;
   if (!closed) return state;
+  return reopenAt({ ...state, closed: rest }, closed);
+}
+
+/** A closed tab back where it was: after the tab it stood after, else at its old index. */
+function reopenAt(state: TabState, closed: ClosedTab): TabState {
   const { closedAt, ...tab } = closed;
   const left = closedAt?.after ? state.tabs.findIndex((t) => t.id === closedAt.after) : -1;
   const at = closedAt?.after === null ? 0 : left === -1 ? closedAt?.index : left + 1;
-  return openTab({ ...state, closed: rest }, tab as Tab, at === undefined ? {} : { at });
+  return openTab(state, tab as Tab, at === undefined ? {} : { at });
+}
+
+/**
+ * A page named by its id, brought to the front: open, it is selected; closed this run, it comes back where it
+ * was; with only its saved stack left (`saved`, its page then), it opens at the end under the same id, which
+ * restores its history.
+ */
+export function bringPage(state: TabState, id: string, saved?: { url: string; title: string }): TabState {
+  if (state.tabs.some((tab) => tab.id === id)) return selectTab(state, id);
+  const closed = state.closed.find((tab) => tab.id === id);
+  if (closed) return reopenAt({ ...state, closed: state.closed.filter((tab) => tab !== closed) }, closed);
+  return saved ? openTab(state, { id, kind: "browser", url: saved.url, title: saved.title }) : state;
 }
 
 /** Chromium's Ctrl+Tab: strip order, wrapping at both ends, past the tabs folded away. */

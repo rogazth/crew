@@ -3,6 +3,7 @@ import * as api from '../lib/api';
 import { safeStart } from '../lib/browser/safeStart';
 import {
   activateTab,
+  bringPage,
   closeSessionTab,
   closeTab,
   NO_TABS,
@@ -181,6 +182,11 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     [mutate],
   );
   const reopen = useCallback(() => mutate(reopenTab), [mutate]);
+  /** A page a chat names, by its id: selected, reopened, or opened again from its saved stack. */
+  const openPage = useCallback(
+    (id: string, saved?: { url: string; title: string }) => mutate((s) => bringPage(s, id, saved)),
+    [mutate],
+  );
   const step = useCallback(
     (delta: number) => mutate((s) => stepTab(s, delta, visibleIn(s, placeOf))),
     [mutate, placeOf],
@@ -332,6 +338,7 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     active,
     recentFiles,
     collapsed: shown?.collapsed ?? NO_COLLAPSED,
+    closed: shown?.closed ?? NO_TABS.closed,
     panes,
     open,
     openLink,
@@ -339,6 +346,7 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     closeForSession,
     childToParent,
     reopen,
+    openPage,
     step,
     activate,
     select,

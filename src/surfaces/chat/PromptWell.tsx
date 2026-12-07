@@ -13,13 +13,15 @@ import type { AttachedFile } from "../../lib/blocks";
 import { continueList, indentList, onIndentedListLine, onListLine, removeListMarker } from "../../lib/composerFormat";
 import { completeMention, mentionAt, rememberMention } from "../../lib/mentions";
 import type { CommandEntry } from "../../lib/protocol";
+import { searchTabs, type TabMention } from "../../lib/tabMentions";
+import { siteHost, siteIconUrl } from "../../lib/siteIcons";
 import { effortsOf, fitChoice, selectedEffort, toggledFast, type AgentChoice } from "../../lib/providers";
 import { nextEffort } from "../../lib/sessionOptions";
 import { completeSlash, opensMessage, removeSlash, slashAt, slashRows, type SlashRow } from "../../lib/slashCommands";
 import type { ProjectFile, Session } from "../../lib/types";
 import { AttachmentStrip } from "./Attachments";
 import { AttachMenu } from "./ComposerParts";
-import { AgentPicker, MentionPicker, TreePicker } from "./MentionPicker";
+import { AgentPicker, MentionPicker, TabPicker, TreePicker } from "./MentionPicker";
 import { mentionKind } from "./mentionTarget";
 import { hasWorktreePicker, openWorktreePicker } from "./panePlace";
 import { PromptEditor, type PromptHandle } from "./PromptEditor";
@@ -38,11 +40,12 @@ type Props = {
   onAttach: () => void;
   /** Files pasted from the clipboard (screenshots); they have no path yet. */
   onPasteFiles: (files: File[]) => void;
-  /** What `@` offers: the folder's files, and the workspace's bots, sessions and worktrees. */
+  /** What `@` offers: the folder's files, and the workspace's bots, sessions, worktrees and the user's browser tabs. */
   projectFiles: ProjectFile[];
   resolvePath: (path: string) => string | null;
   agents: readonly Session[];
   worktrees: readonly TreeMention[];
+  tabs?: readonly TabMention[];
   /** What `/` offers. A provider's commands only open a message; Crew's actions and skills go anywhere. */
   commands: readonly CommandEntry[];
   /** A `/` has started to be typed: the caller can read its commands again. */
@@ -73,6 +76,8 @@ type Props = {
   session?: string;
 };
 
+const NO_TABS: readonly TabMention[] = [];
+
 export function PromptWell({
   ref,
   draft,
@@ -87,6 +92,7 @@ export function PromptWell({
   resolvePath,
   agents,
   worktrees,
+  tabs = NO_TABS,
   commands,
   onSlash,
   onAction,
@@ -121,49 +127,65 @@ export function PromptWell({
   const [picked, setPicked] = useState<readonly string[]>([]);
   const known = useMemo(() => new Set([...indexed.map((file) => file.relative), ...picked]), [indexed, picked]);
 
-  // An `@` names a bot or a session of the workspace, or a worktree of its repo; its chip wears the menu's icon.
+  // An `@` names a bot or a session of the workspace, a worktree of its repo, or a tab of the user's browser;
+  // its chip wears the menu's icon.
   const agentIcons = useAgentIcons(agents);
   const chipAgents = useMemo(
     () => [
       ...agents.map((agent) => ({ name: agent.name, icon: agentIcons.get(agent.id), kind: mentionKind(agent.kind) })),
       ...worktrees.map((tree) => ({ name: tree.name, kind: "worktree" })),
+      ...tabs.map((tab) => {
+        const host = siteHost(tab.url);
+        return { name: tab.name, kind: "tab", ...(host && { icon: { src: siteIconUrl(host), mask: false } }) };
+      }),
     ],
-    [agents, agentIcons, worktrees],
+    [agents, agentIcons, worktrees, tabs],
   );
   // A name may have spaces, as a session's does: the `@` for names reads past them, where a path's stops.
-  const names = useMemo(() => [...agents, ...worktrees], [agents, worktrees]);
+  const names = useMemo(() => [...agents, ...worktrees, ...tabs], [agents, worktrees, tabs]);
   const named = nameMentionAt(draft, cursor, names);
-  // The menu's last rows turn the `@` into a search of the files alone, or of the worktrees alone; a path being
-  // typed is a file search already, and with no agents or worktrees the `@` is only for files.
-  const [sub, setSub] = useState<{ at: number; kind: "files" | "trees" } | null>(null);
+  // The menu's last rows turn the `@` into a search of the files alone, the worktrees alone or the tabs alone;
+  // a path being typed is a file search already, and with nothing else to name the `@` is only for files.
+  const [sub, setSub] = useState<{ at: number; kind: "files" | "trees" | "tabs" } | null>(null);
   const searchingFiles =
     mention !== null &&
-    ((sub?.kind === "files" && sub.at === mention.start) || mention.query.includes("/") || agents.length + worktrees.length === 0);
+    ((sub?.kind === "files" && sub.at === mention.start) || mention.query.includes("/") || names.length === 0);
   const fileMention = searchingFiles ? mention : null;
   const inTrees = !searchingFiles && named !== null && sub?.kind === "trees" && sub.at === named.start;
+  const inTabs = !searchingFiles && named !== null && sub?.kind === "tabs" && sub.at === named.start;
+  const inGroup = inTrees || inTabs;
   const query = named?.query ?? "";
   const listsNames = named !== null && !searchingFiles;
   const agentResults = useMemo(
-    () => (listsNames && !inTrees ? searchAgents(query, agents, query ? 5 : 4) : []),
-    [listsNames, inTrees, query, agents],
+    () => (listsNames && !inGroup ? searchAgents(query, agents, query ? 5 : 4) : []),
+    [listsNames, inGroup, query, agents],
   );
-  // Once something is typed, the worktrees and files that match follow the agents.
+  // Once something is typed, the worktrees, tabs and files that match follow the agents.
   const treeResults = useMemo(
-    () => (listsNames ? searchTrees(query, worktrees, inTrees ? 8 : query ? 3 : 0) : []),
-    [listsNames, inTrees, query, worktrees],
+    () => (listsNames && !inTabs ? searchTrees(query, worktrees, inTrees ? 8 : query ? 3 : 0) : []),
+    [listsNames, inTrees, inTabs, query, worktrees],
+  );
+  const tabResults = useMemo(
+    () => (listsNames && !inTrees ? searchTabs(query, tabs, inTabs ? 8 : query ? 3 : 0) : []),
+    [listsNames, inTrees, inTabs, query, tabs],
   );
   const spaced = /\s/.test(query);
   // A name with a space in it stays a mention while something answers it, so a sentence after an `@` closes it.
   const treeMention = inTrees && (!spaced || treeResults.length > 0) ? named : null;
-  const fileHits = listsNames && !inTrees && mention?.query ? results.slice(0, 4) : [];
+  const tabMention = inTabs && (!spaced || tabResults.length > 0) ? named : null;
+  const fileHits = listsNames && !inGroup && mention?.query ? results.slice(0, 4) : [];
   // Once something is typed the menu is its matches alone, and with none it closes; before, it offers its
-  // Files and Worktrees rows.
+  // Files, Worktrees and Tabs rows.
   const agentMention =
-    listsNames && !inTrees && (!query || agentResults.length + treeResults.length + fileHits.length > 0) ? named : null;
-  const moreRows = query ? 0 : worktrees.length > 0 ? 2 : 1;
+    listsNames && !inGroup && (!query || agentResults.length + treeResults.length + tabResults.length + fileHits.length > 0)
+      ? named
+      : null;
+  const more: Array<"files" | "trees" | "tabs"> = query
+    ? []
+    : ["files", ...(worktrees.length > 0 ? (["trees"] as const) : []), ...(tabs.length > 0 ? (["tabs"] as const) : [])];
 
   // The same for a `/`: a provider's commands only open a message, so the menu depends on where the slash is.
-  const slash = mention || agentMention || treeMention ? null : slashAt(draft, cursor);
+  const slash = mention || agentMention || treeMention || tabMention ? null : slashAt(draft, cursor);
   const slashStarts = slash ? opensMessage(draft, slash.start) : false;
   // The closed row, once opened, stays open for the slash that opened it.
   const [moreAt, setMoreAt] = useState<number | null>(null);
@@ -182,17 +204,21 @@ export function PromptWell({
     // A menu that closed takes its opened row with it: the next `/` opens folded again.
     else setMoreAt(null);
   }, [typingSlash]);
-  // The agents' menu has more rows than its matches: Files, and Worktrees when the repo has any.
+  // The agents' menu has more rows than its matches: Files, Worktrees when the repo has any, Tabs when the
+  // browser has some.
   const choices = fileMention
     ? results.length
     : treeMention
       ? treeResults.length
-      : agentMention
-        ? agentResults.length + treeResults.length + fileHits.length + moreRows
-        : slashResults.length;
+      : tabMention
+        ? tabResults.length
+        : agentMention
+          ? agentResults.length + treeResults.length + tabResults.length + fileHits.length + more.length
+          : slashResults.length;
   // The open picker hangs from the character that opened it, and stays there as the query is typed.
   const well = useRef<HTMLFormElement>(null);
-  const trigger = (fileMention ?? treeMention ?? agentMention)?.start ?? (slashResults.length > 0 ? slash?.start : undefined) ?? null;
+  const trigger =
+    (fileMention ?? treeMention ?? tabMention ?? agentMention)?.start ?? (slashResults.length > 0 ? slash?.start : undefined) ?? null;
   const pickerLeft = usePickerAnchor(field, well, trigger);
 
   const model = useRef<Opener>(null);
@@ -262,14 +288,15 @@ export function PromptWell({
     setActive(0);
   };
 
-  const listTrees = () => {
+  const listGroup = (kind: "trees" | "tabs") => {
     if (!named) return;
-    setSub({ at: named.start, kind: "trees" });
+    setSub({ at: named.start, kind });
     setActive(0);
   };
+  const openRow = (row: "files" | "trees" | "tabs") => (row === "files" ? searchFiles() : listGroup(row));
 
-  const pickAgent = (agent: Session | TreeMention) => {
-    const at = treeMention ?? agentMention;
+  const pickAgent = (agent: Session | TreeMention | TabMention) => {
+    const at = treeMention ?? tabMention ?? agentMention;
     if (!at) return;
     const next = completeAgentMention(draft, at, agent);
     setSub(null);
@@ -323,21 +350,22 @@ export function PromptWell({
         const at = Math.min(active, choices - 1);
         if (fileMention) pick(results[at]!, event.key === "Tab");
         else if (treeMention) pickAgent(treeResults[at]!);
+        else if (tabMention) pickAgent(tabResults[at]!);
         else if (agentMention) {
-          const target = agentResults[at] ?? treeResults[at - agentResults.length];
-          const matched = agentResults.length + treeResults.length;
-          const file = fileHits[at - matched];
+          const listed = [...agentResults, ...treeResults, ...tabResults];
+          const target = listed[at];
+          const file = fileHits[at - listed.length];
+          const row = more[at - listed.length - fileHits.length];
           if (target) pickAgent(target);
           else if (file) pick(file, event.key === "Tab");
-          else if (at === matched + fileHits.length) searchFiles();
-          else listTrees();
+          else if (row) openRow(row);
         } else pickSlash(slashResults[at]!);
         return;
       }
       if (event.key === "Escape") {
         event.preventDefault();
         // Out of the files or worktrees it went into, back to the agents; from there, the menu closes.
-        if ((fileMention && sub?.at === fileMention.start) || treeMention) {
+        if ((fileMention && sub?.at === fileMention.start) || treeMention || tabMention) {
           setSub(null);
           setActive(0);
         } else setCursor(-1);
@@ -435,17 +463,27 @@ export function PromptWell({
           left={pickerLeft}
         />
       )}
+      {tabMention && (
+        <TabPicker
+          results={tabResults}
+          active={Math.min(active, Math.max(0, tabResults.length - 1))}
+          onHover={setActive}
+          onPick={pickAgent}
+          left={pickerLeft}
+        />
+      )}
       {agentMention && (
         <AgentPicker
           results={agentResults}
           trees={treeResults}
+          tabs={tabResults}
           files={fileHits}
+          more={more}
           active={Math.min(active, choices - 1)}
           onHover={setActive}
           onPick={pickAgent}
           onPickFile={pick}
-          onFiles={query ? undefined : searchFiles}
-          onTrees={!query && worktrees.length > 0 ? listTrees : undefined}
+          onMore={openRow}
           left={pickerLeft}
         />
       )}
@@ -479,7 +517,7 @@ export function PromptWell({
             onDraft(value);
             setCursor(caret);
             setActive(0);
-            // The file or worktree search lasts as long as the `@` it was opened for.
+            // The file, worktree or tab search lasts as long as the `@` it was opened for.
             if (sub) {
               const open = sub.kind === "files" ? mentionAt(value, caret) : nameMentionAt(value, caret, names);
               if (open?.start !== sub.at) setSub(null);

@@ -38,6 +38,11 @@ export function searchTrees(query: string, trees: readonly TreeMention[], limit 
   return matchNames(query, trees, limit);
 }
 
+/** Anything named, in the order given, matched on name once something is typed. */
+export function searchNames<T extends { name: string }>(query: string, items: readonly T[], limit: number): T[] {
+  return matchNames(query, items, limit);
+}
+
 /**
  * Names that answer what is typed after an `@`, as Slack's do: each word typed starts a word of the name, in
  * order, so `@a` finds `Alpha` and not `Beta`. A space typed after the last word means the name goes on past
@@ -153,11 +158,21 @@ const NOTE_LINE = /^- [@#](.+): (bot|session|subagent) (\S+) \(([^,)]*)/;
 const TREE_LINE = /^- @(.+): worktree (.+)$/;
 
 /**
- * The draft with each `@name` of an agent or a worktree it names written as `[@name](crew:id)`: the form
- * that goes to the agent, and that the bubble draws as a chip. A name an agent has too stays the agent's.
+ * The draft with each `@name` of an agent, a worktree or a browser tab it names written as `[@name](crew:id)`:
+ * the form that goes to the agent, and that the bubble draws as a chip. A name an agent has too stays the
+ * agent's, and one a worktree has, the worktree's.
  */
-export function linkMentions(text: string, agents: readonly Session[], trees: readonly TreeMention[] = []): string {
-  const both = [...agents.map((agent) => ({ name: agent.name, id: agent.id })), ...trees.map((tree) => ({ name: tree.name, id: tree.path }))];
+export function linkMentions(
+  text: string,
+  agents: readonly Session[],
+  trees: readonly TreeMention[] = [],
+  tabs: readonly { name: string; id: string }[] = [],
+): string {
+  const both = [
+    ...agents.map((agent) => ({ name: agent.name, id: agent.id })),
+    ...trees.map((tree) => ({ name: tree.name, id: tree.path })),
+    ...tabs.map((tab) => ({ name: tab.name, id: tab.id })),
+  ];
   let linked = text;
   for (const run of agentRuns(text, both).reverse())
     linked = linked.slice(0, run.from) + crewLink(run.agent.name, run.agent.id) + linked.slice(run.to);

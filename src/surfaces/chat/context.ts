@@ -5,6 +5,7 @@ import type { Process } from "../../lib/processes";
 import type { BackgroundCommand } from "../../lib/protocol";
 import type { Ask } from "../../lib/turnRuntime";
 import type { TreeMention } from "../../lib/agentMentions";
+import type { TabMention } from "../../lib/tabMentions";
 import type { ProviderId } from "../../lib/providers";
 import type { ProjectFile, Session } from "../../lib/types";
 import type { QueueScope } from "./Queue";
@@ -33,6 +34,14 @@ export type ChatActions = {
   agents?: readonly Session[];
   /** The worktrees of the session's repo, for `#` mentions too; absent outside a session's chat. */
   worktrees?: readonly TreeMention[];
+  /** The pages open in the strip on screen, live: what a tab's chip shows and opens. */
+  browserTabs?: readonly TabMention[];
+  /** The tabs `@` offers, under every name they had while the draft was written; absent where the agent cannot use them. */
+  tabs?: readonly TabMention[];
+  /** The strip's pages closed this run, newest first: a chip naming one brings it back. */
+  closedTabs?: readonly TabMention[];
+  /** Brings a page to the front: open, closed this run, or from its saved stack (`saved`, its page). */
+  openTab?: (tabId: string, saved?: { url: string; title: string }) => void;
   /** The workspace's commands, whose runs a session started are in its background panel. */
   processes: readonly Process[];
   /** A command's run in a tab of its worktree's strip. */
