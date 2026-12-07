@@ -49,7 +49,9 @@ impl Sources {
     pub fn from_env() -> Self {
         let home = std::env::var("HOME").ok().filter(|h| !h.is_empty()).map(PathBuf::from);
         Self {
-            claude_projects: crate::agent_accounts::default_claude_dir().or_else(|| home.map(|h| h.join(".claude"))).map(|dir| dir.join("projects")),
+            claude_projects: crate::agent_accounts::default_claude_dir()
+                .or_else(|| home.map(|h| h.join(".claude")))
+                .map(|dir| dir.join("projects")),
             codex_home: provider_session::codex_home(),
             opencode_db: provider_session::opencode_db(),
             cursor_transcript: provider_session::legacy_cursor_transcript,

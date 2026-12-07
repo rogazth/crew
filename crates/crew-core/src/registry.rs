@@ -429,8 +429,7 @@ fn url_keys(url: &str) -> Option<(String, String)> {
 /// One server by its name, as the copy has it: what a connector is installed from.
 pub fn server(store: &Store, name: &str) -> Result<Option<RegistryServer>, String> {
     store.with(|conn| {
-        conn.query_row(&format!("SELECT {COLUMNS} FROM registry_servers s WHERE s.name = ?1"), [name], read_row)
-            .optional()
+        conn.query_row(&format!("SELECT {COLUMNS} FROM registry_servers s WHERE s.name = ?1"), [name], read_row).optional()
     })
 }
 
@@ -724,7 +723,14 @@ mod tests {
             first_party: false,
             updated_at: String::new(),
         };
-        let list = vec![row("a/1", "a.com"), row("a/2", "a.com"), row("a/3", "a.com"), row("b/1", "b.com"), row("a/4", "a.com"), row("c/1", "c.com")];
+        let list = vec![
+            row("a/1", "a.com"),
+            row("a/2", "a.com"),
+            row("a/3", "a.com"),
+            row("b/1", "b.com"),
+            row("a/4", "a.com"),
+            row("c/1", "c.com"),
+        ];
         let names: Vec<String> = varied(list, 3).into_iter().map(|r| r.name).collect();
         assert_eq!(names, ["a/1", "a/2", "b/1"]);
     }

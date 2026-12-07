@@ -218,11 +218,8 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Recorded
     let (method, path) = (first.next().unwrap_or_default().to_string(), first.next().unwrap_or_default().to_string());
     let headers: Vec<(String, String)> =
         lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
-    let length: usize = headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.parse().ok())
-        .unwrap_or(0);
+    let length: usize =
+        headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
     let mut body = buf[head_end + 4..].to_vec();
     while body.len() < length {
         let n = stream.read(&mut chunk).await?;
@@ -344,11 +341,20 @@ fn authorize(state: &mut State, query: &str) -> Reply {
     let code = format!("code-{}", uuid::Uuid::new_v4());
     state.codes.insert(
         code.clone(),
-        Code { client_id, redirect_uri: get("redirect_uri"), challenge: get("code_challenge"), resource: get("resource"), scope: get("scope") },
+        Code {
+            client_id,
+            redirect_uri: get("redirect_uri"),
+            challenge: get("code_challenge"),
+            resource: get("resource"),
+            scope: get("scope"),
+        },
     );
-    let location = url::Url::parse_with_params(&get("redirect_uri"), [("code", code.as_str()), ("state", &get("state")), ("iss", &state.url)])
-        .map(String::from)
-        .unwrap_or_default();
+    let location = url::Url::parse_with_params(
+        &get("redirect_uri"),
+        [("code", code.as_str()), ("state", &get("state")), ("iss", &state.url)],
+    )
+    .map(String::from)
+    .unwrap_or_default();
     Reply { status: 302, headers: vec![("Location".into(), location)], body: String::new() }
 }
 
@@ -361,7 +367,10 @@ fn token(state: &mut State, client_id: &str, form: &HashMap<String, String>) -> 
     let grant = match get("grant_type").as_str() {
         "authorization_code" => {
             let Some(code) = state.codes.remove(&get("code")) else { return oauth_error("invalid_grant") };
-            if code.client_id != client_id || code.redirect_uri != get("redirect_uri") || code.challenge != s256(&get("code_verifier")) {
+            if code.client_id != client_id
+                || code.redirect_uri != get("redirect_uri")
+                || code.challenge != s256(&get("code_verifier"))
+            {
                 return oauth_error("invalid_grant");
             }
             if code.resource != resource || get("resource") != resource {
@@ -462,7 +471,8 @@ fn bearer(state: &State, req: &Recorded) -> bool {
 
 fn mcp(state: &mut State, req: &Recorded) -> Reply {
     if !bearer(state, req) {
-        let challenge = format!(r#"Bearer resource_metadata="{}/.well-known/oauth-protected-resource/mcp", scope="read""#, state.url);
+        let challenge =
+            format!(r#"Bearer resource_metadata="{}/.well-known/oauth-protected-resource/mcp", scope="read""#, state.url);
         return Reply { status: 401, headers: vec![("WWW-Authenticate".into(), challenge)], body: String::new() };
     }
     let message: Value = serde_json::from_str(&req.body).unwrap_or_default();
@@ -497,9 +507,16 @@ fn mcp(state: &mut State, req: &Recorded) -> Reply {
     match method {
         "tools/list" => {
             let page = match message["params"]["cursor"].as_str() {
-                None => json!({ "tools": [tool("search", json!({ "readOnlyHint": true })), tool("create_page", json!({ "destructiveHint": false }))], "nextCursor": "page-2" }),
+                None => {
+                    json!({ "tools": [tool("search", json!({ "readOnlyHint": true })), tool("create_page", json!({ "destructiveHint": false }))], "nextCursor": "page-2" })
+                }
                 Some("page-2") => json!({ "tools": [tool("delete_page", json!({ "destructiveHint": true }))] }),
-                Some(_) => return reply(200, json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32602, "message": "bad cursor" } })),
+                Some(_) => {
+                    return reply(
+                        200,
+                        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32602, "message": "bad cursor" } }),
+                    )
+                }
             };
             if !state.opts.sse {
                 return reply(200, answer(page));
@@ -540,9 +557,9 @@ fn tool(name: &str, annotations: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connectors::net;
     use crate::connectors::oauth::{self, OAuthError, Pkce};
     use crate::connectors::remote::{RemoteClient, RemoteError};
-    use crate::connectors::net;
 
     const REDIRECT: &str = "http://127.0.0.1:9/callback";
 
@@ -585,7 +602,10 @@ mod tests {
             .call_tool(&tokens.access_token, "search", json!({ "text": "hi" }), Some(json!({ "progressToken": 1 })))
             .await
             .unwrap();
-        assert_eq!(result["structuredContent"], json!({ "name": "search", "arguments": { "text": "hi" }, "meta": { "progressToken": 1 } }));
+        assert_eq!(
+            result["structuredContent"],
+            json!({ "name": "search", "arguments": { "text": "hi" }, "meta": { "progressToken": 1 } })
+        );
         let initializes = server.requests().iter().filter(|r| r.body.contains(r#""method":"initialize""#)).count();
         assert_eq!(initializes, 2, "discovery's probe and the client's one handshake");
 

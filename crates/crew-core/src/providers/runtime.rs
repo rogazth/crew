@@ -11,7 +11,11 @@ impl Autonomy {
     /// A stored or given autonomy. Anything but full is auto: `ask` and
     /// `edits`, which Crew no longer has, read as auto, never as more.
     pub fn parse(value: &str) -> Self {
-        if value.trim() == "full" { Self::Full } else { Self::Auto }
+        if value.trim() == "full" {
+            Self::Full
+        } else {
+            Self::Auto
+        }
     }
 }
 
