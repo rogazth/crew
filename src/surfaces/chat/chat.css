@@ -42,9 +42,11 @@
   position: relative;
   padding: 2px 8px 0;
 }
-/* The box eases to the editor's height, so a new line slides in. */
+/* The box eases to the editor's height, so a new line slides in. It clips and
+   does not scroll: hidden would let the editor scroll the caret's new line into
+   view inside it while it grows, lifting the first line under its top edge. */
 .ds-prompt-box {
-  overflow: hidden;
+  overflow: clip;
 }
 .ds-prompt-box[data-eased] {
   transition: height 300ms var(--ease-out);
