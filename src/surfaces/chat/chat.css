@@ -47,7 +47,7 @@
   overflow: hidden;
 }
 .ds-prompt-box[data-eased] {
-  transition: height 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: height 300ms var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
   .ds-prompt-box[data-eased] {
@@ -134,7 +134,7 @@
 /* A list item: its marker in a column of its own, the item's wrapped lines
    hanging under its text, each level in by one step. */
 .ds-prompt .cm-line.cm-li {
-  padding-left: calc(var(--li-depth) * 1.25em + var(--li-mark) + 0.25em);
+  padding-left: calc(var(--li-pad) + var(--li-mark) + 0.25em);
   text-indent: calc(-1 * var(--li-mark));
 }
 .ds-prompt .cm-li-mark {
@@ -146,14 +146,24 @@
   justify-content: flex-end;
   padding-right: 0.45em;
   text-indent: 0;
+  /* The editor breaks words anywhere; a number is one piece, however many digits. */
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* A bullet by depth, as a page draws them: a dot, a ring, a square, and round again. */
 .ds-prompt .cm-li-mark[data-bullet]::before {
   content: "";
   width: 5px;
   height: 5px;
   border-radius: 999px;
   background: currentColor;
+}
+.ds-prompt .cm-li-mark[data-bullet="1"]::before {
+  background: none;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.ds-prompt .cm-li-mark[data-bullet="2"]::before {
+  border-radius: 1px;
 }
 .ds-prompt .cm-li-box {
   width: 12px;
