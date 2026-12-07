@@ -367,10 +367,11 @@ export function PromptWell({
       }
       // Tab indents a list item; ⇧Tab outdents one that is indented, and otherwise steps the modes below.
       if (event.key === "Tab" && (event.shiftKey ? onIndentedListLine(value, selectionStart) : onListLine(value, selectionStart))) {
+        // A first item has nothing to go under: Tab does nothing there, and does not leave the field.
         const edit = indentList(value, selectionStart, selectionEnd, event.shiftKey ? -1 : 1);
-        if (edit) {
+        if (edit || !event.shiftKey) {
           event.preventDefault();
-          el.apply(edit);
+          if (edit) el.apply(edit);
           return;
         }
       }

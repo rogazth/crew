@@ -1,7 +1,7 @@
 // react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the composer is on screen from the start
 import { defaultKeymap, history, historyKeymap, insertNewline } from "@codemirror/commands";
 // react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the composer is on screen from the start
-import { Annotation, Compartment, EditorState, StateEffect, StateField, type Range } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, StateEffect, StateField, type Range, type Text } from "@codemirror/state";
 // react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the composer is on screen from the start
 import {
   Decoration,
@@ -15,7 +15,7 @@ import {
 } from "@codemirror/view";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { fileTypeIconElement } from "../../chrome/fileIconSprite";
-import type { TextEdit } from "../../lib/composerFormat";
+import { listItemAt, listLines, listStart, renumber, type TextEdit } from "../../lib/composerFormat";
 import type { AgentIcon } from "../../hooks/useAgentIcons";
 import { agentRuns } from "../../lib/agentMentions";
 import { linkRuns } from "../../lib/composerLinks";
@@ -217,35 +217,37 @@ const chips = StateField.define<DecorationSet>({
   provide: (field) => [EditorView.decorations.from(field), EditorView.atomicRanges.of((view) => view.state.field(field))],
 });
 
-const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])( +(?:\[[ xX]\] )?)/;
 const CODE = /`[^`\n]+`/g;
 
 /** A list marker drawn as a bullet or its number, in a column of its own that the item's lines hang from. */
 class MarkerWidget extends WidgetType {
   constructor(
-    readonly marker: string,
+    readonly label: string,
     readonly box: string,
+    readonly depth: number,
   ) {
     super();
   }
   eq(other: MarkerWidget) {
-    return other.marker === this.marker && other.box === this.box;
+    return other.label === this.label && other.box === this.box && other.depth === this.depth;
   }
   toDOM() {
     const mark = document.createElement("span");
     mark.className = "cm-li-mark";
-    // A task shows its box alone, as a checklist does; a bullet its dot; a number itself.
-    if (!this.box && /^[-*+]$/.test(this.marker)) mark.dataset.bullet = "";
-    else if (!this.box) mark.textContent = this.marker;
-    else {
+    // A task shows its box alone, as a checklist does; a bullet its dot, by depth; a number itself.
+    if (this.box) {
       const box = document.createElement("span");
       box.className = "cm-li-box";
       if (/x/i.test(this.box)) box.dataset.done = "";
       mark.append(box);
-    }
+    } else if (this.label) mark.textContent = this.label;
+    else mark.dataset.bullet = String(this.depth % 3);
     return mark;
   }
 }
+
+/** A list's marker column: room for its widest number, and a bullet's or a single digit's 1.5em at least. */
+const markWidth = (chars: number) => (chars > 0 ? `${chars}ch + 0.9em` : "1.5em");
 
 /**
  * What the draft's markdown looks like: list markers as bullets, and inline code as a pill whose ticks are
@@ -255,19 +257,20 @@ class MarkerWidget extends WidgetType {
 function markdownDecorations(view: EditorView): { all: DecorationSet; atomic: DecorationSet } {
   const ranges: Range<Decoration>[] = [];
   const atomic: Range<Decoration>[] = [];
+  const items = new Map(listLines(view.state.doc.toString()).map((item) => [item.lineStart, item]));
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to; ) {
       const line = view.state.doc.lineAt(pos);
-      const item = ITEM.exec(line.text);
+      const item = items.get(line.from);
       if (item) {
-        const [whole, indent, marker, gap] = item as unknown as [string, string, string, string];
-        const depth = indent.replace(/\t/g, "  ").length / 2;
-        const box = /\[[ xX]\]/.exec(gap)?.[0] ?? "";
-        const mark = Decoration.replace({ widget: new MarkerWidget(marker, box) }).range(line.from, line.from + whole.length);
+        const box = /\[[ xX]\]/.exec(item.gap)?.[0] ?? "";
+        const mark = Decoration.replace({ widget: new MarkerWidget(item.label, box, item.depth) }).range(line.from, item.contentStart);
+        // Each list it is nested in moves it in by that list's column and gap, so it starts under their text.
+        const pad = item.outer.map((chars) => `${markWidth(chars)} + 0.25em`).join(" + ") || "0px";
         ranges.push(
           Decoration.line({
             class: "cm-li",
-            attributes: { style: `--li-depth: ${depth}; --li-mark: 1.5em` },
+            attributes: { style: `--li-pad: calc(${pad}); --li-mark: calc(${markWidth(item.chars)})` },
           }).range(line.from),
           mark,
         );
@@ -308,6 +311,36 @@ function backspaceCode(view: EditorView): boolean {
   }
   return false;
 }
+
+/** True when `pos` is in a list item's indent or marker, where an edit changes the list and not its text. */
+function inMarker(doc: Text, pos: number): boolean {
+  const line = doc.lineAt(pos);
+  const item = listItemAt(line.text, 0);
+  return item !== null && pos - line.from < item.contentStart;
+}
+
+/**
+ * Numbered lists keep count: an edit that changes a list (a line made or taken, a marker typed, an item
+ * moved in or out) also renumbers the items around it, as part of the same edit, so one undo takes both.
+ * Typing in an item's text renumbers nothing, and neither does a paste, which goes in as it was copied.
+ */
+const renumbering = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || tr.annotation(fromOutside)) return tr;
+  if (["input.paste", "input.drop", "input.type.compose", "undo", "redo"].some((event) => tr.isUserEvent(event))) return tr;
+  const before = tr.startState.doc;
+  const after = tr.newDoc;
+  const at: number[] = [];
+  let was = -1;
+  tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+    const lines = inserted.lines > 1 || before.lineAt(fromA).number !== before.lineAt(toA).number;
+    if (!lines && !inMarker(before, fromA) && !inMarker(after, fromB)) return;
+    at.push(fromB, toB);
+    if (was === -1) was = fromA;
+  });
+  if (at.length === 0) return tr;
+  const changes = renumber(after.toString(), at, listStart(before.toString(), was));
+  return changes.length === 0 ? tr : [tr, { changes, sequential: true }];
+});
 
 const markdown = ViewPlugin.fromClass(
   class {
@@ -460,6 +493,7 @@ export function PromptEditor({ ref, value, placeholder, label, known, agents = N
           EditorView.lineWrapping,
           source,
           chips,
+          renumbering,
           markdown,
           links,
           prompt.of([placeholderText(placeholder), EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" })]),
