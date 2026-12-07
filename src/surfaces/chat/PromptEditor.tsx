@@ -1,7 +1,7 @@
 // react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the composer is on screen from the start
-import { defaultKeymap, history, historyKeymap, insertNewline } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, insertNewline, undoDepth } from "@codemirror/commands";
 // react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the composer is on screen from the start
-import { Annotation, Compartment, EditorState, StateEffect, StateField, type Range, type Text } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, StateEffect, StateField, Transaction, type Range, type Text } from "@codemirror/state";
 // react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the composer is on screen from the start
 import {
   Decoration,
@@ -486,6 +486,8 @@ export function PromptEditor({ ref, value, placeholder, label, known, agents = N
       parent: host.current!,
       state: EditorState.create({
         doc: value,
+        // A draft that was already there is carried on from its end, not written in front of.
+        selection: { anchor: value.length },
         extensions: [
           history(),
           EditorView.lineWrapping,
@@ -564,6 +566,24 @@ export function PromptEditor({ ref, value, placeholder, label, known, agents = N
     if (!editor) return;
     const current = editor.state.doc.toString();
     if (current === value) return;
+    // An empty field filled from outside (a stored draft that arrived late, a message that did not go, a
+    // starter) is carried on from its end. In a field nobody has typed in, it is no step to undo either:
+    // ⌘Z would empty the composer, and with it the stored draft.
+    if (current === "") {
+      editor.dispatch({
+        changes: { from: 0, insert: value },
+        selection: { anchor: value.length },
+        annotations: [fromOutside.of(true), ...(undoDepth(editor.state) === 0 ? [Transaction.addToHistory.of(false)] : [])],
+      });
+      return;
+    }
+    // Text put in front of what is there (a message that did not go) goes in at the start, whatever the
+    // two share, and the caret stays in what the user was writing, after it.
+    if (value.endsWith(current)) {
+      const changes = editor.state.changes({ from: 0, insert: value.slice(0, value.length - current.length) });
+      editor.dispatch({ changes, selection: editor.state.selection.map(changes, 1), annotations: fromOutside.of(true) });
+      return;
+    }
     let start = 0;
     while (start < current.length && start < value.length && current[start] === value[start]) start++;
     let end = 0;

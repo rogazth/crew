@@ -138,16 +138,32 @@ export function isWorking(id: string): boolean {
   return transcript.read(id).working;
 }
 
+/**
+ * Starts a turn with `text`, and resolves when that turn ends: false when it
+ * never started or ended in an error. `taken` hears much sooner, once: true
+ * when the daemon has accepted the turn, false when it has not and the
+ * message is still the sender's to keep.
+ */
 export async function send(
   session: Session,
   cwd: string,
   text: string,
   files: AttachedFile[] = [],
-  options: { fresh?: boolean; hidden?: boolean; mentions?: string[]; command?: string; skills?: string[] } = {},
+  options: {
+    fresh?: boolean;
+    hidden?: boolean;
+    mentions?: string[];
+    command?: string;
+    skills?: string[];
+    taken?: (ok: boolean) => void;
+  } = {},
 ): Promise<boolean> {
   const id = session.id;
   remember(session);
-  if (transcript.read(id).working) return false;
+  if (transcript.read(id).working) {
+    options.taken?.(false);
+    return false;
+  }
   userTurns.add(id);
   await boot();
   await transcript.load(id);
@@ -169,8 +185,10 @@ export async function send(
   try {
     await startOnce(params);
   } catch (error) {
+    options.taken?.(false);
     return failed(id, error);
   }
+  options.taken?.(true);
   await transcript.reload(id);
   return finished;
 }

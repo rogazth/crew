@@ -148,6 +148,40 @@ describe("send", () => {
     status("error");
     expect(await settled).toBe(false);
   });
+
+  // The composer keeps what was sent until this says the daemon has it: long before the turn ends.
+  it("says the daemon took the turn as soon as it did, whatever the turn ends in", async () => {
+    request.mockImplementation((method: string) =>
+      method === "turn_start"
+        ? Promise.resolve({ sessionId: bot.id })
+        : Promise.resolve({ blocks: [], seq: 0, working: false, status: "idle" }),
+    );
+    const taken = vi.fn();
+    const settled = runtime.send(bot, "/tmp", "hello", [], { taken });
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledWith(true));
+    status("error");
+    expect(await settled).toBe(false);
+    expect(taken).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the daemon did not take the turn when it refused it", async () => {
+    request.mockImplementation((method: string) =>
+      method === "turn_start"
+        ? Promise.reject(new Error("no such session"))
+        : Promise.resolve({ blocks: [], seq: 0, working: false, status: "idle" }),
+    );
+    const taken = vi.fn();
+    expect(await runtime.send(bot, "/tmp", "hello", [], { taken })).toBe(false);
+    expect(taken.mock.calls).toEqual([[false]]);
+  });
+
+  it("says the turn was not taken when one is already running", async () => {
+    request.mockResolvedValue({ blocks: [], fromPos: 0, toPos: 0, more: false, seq: 0, working: true, status: "working" });
+    await transcript.load(bot.id);
+    const taken = vi.fn();
+    expect(await runtime.send(bot, "/tmp", "hello", [], { taken })).toBe(false);
+    expect(taken.mock.calls).toEqual([[false]]);
+  });
 });
 
 describe("pass", () => {

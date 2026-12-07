@@ -26,6 +26,7 @@ import { useNavigation } from "./hooks/useNavigation";
 import { useNotificationTarget } from "./hooks/useNotificationTarget";
 import { useMarkSeen } from "./hooks/useMarkSeen";
 import { useDockBadge } from "./hooks/useDockBadge";
+import { drafts } from "./hooks/useDraft";
 import { Toaster } from "./chrome/Toaster";
 import { useExplorerRoot } from "./hooks/useExplorerRoot";
 import { useProjectFiles } from "./hooks/useProjectFiles";
@@ -35,7 +36,7 @@ import { useSidebarWidth } from "./hooks/useSidebarWidth";
 import { useWorkspaces } from "./hooks/useWorkspaces";
 import { useWorkContext } from "./hooks/useWorkContext";
 import * as api from "./lib/api";
-import { peekUnsent } from "./lib/firstPrompt";
+import { sessionDraftKey, startDraftKey } from "./lib/drafts";
 import { zoomApp } from "./lib/host";
 import { isBlankTab, isTerminalTab, newBlankTab, paneId, sessionTabId, tabFile } from "./lib/tabs";
 import { worktreeLabel } from "./lib/worktrees";
@@ -121,7 +122,7 @@ export function App() {
     reorder,
     dropWorkspace: forgetSessions,
   } = useSessions(workspaceId);
-  const { blank, markBlank } = useBlankSessions(all);
+  const { blank, markBlank, listBlank } = useBlankSessions(all);
   const listed = useMemo(() => sessions.filter((session) => !blank.has(session.id)), [blank, sessions]);
   const work = useWorkContext(active, sessions, { workspaces: workspaces.workspaces, sessions: all });
   const { tabs, worktrees, current } = work;
@@ -152,12 +153,17 @@ export function App() {
   const { forget: forgetExplorer } = explorer;
   const removeWorkspace = useCallback(
     async (id: string) => {
+      const gone = all.filter((session) => session.workspaceId === id);
       forgetTabs(id);
       forgetSessions(id);
       await deleteWorkspace(id);
       forgetExplorer(id);
+      // What was being written in it goes too, its sessions' as well: drafts are kept on this Mac, so a
+      // workspace on another machine cannot clear them.
+      drafts.forget(startDraftKey(id));
+      for (const session of gone) drafts.forget(sessionDraftKey(session.id));
     },
-    [deleteWorkspace, forgetExplorer, forgetSessions, forgetTabs],
+    [all, deleteWorkspace, forgetExplorer, forgetSessions, forgetTabs],
   );
 
   // The daemon deletes its sessions with it; the strip it had goes the way a
@@ -233,6 +239,7 @@ export function App() {
     sessions,
     confirms,
     removeSession: remove,
+    listSession: listBlank,
     closePage,
   });
 
@@ -451,14 +458,19 @@ export function App() {
               ...(paneSession.serviceTier ? { serviceTier: paneSession.serviceTier } : {}),
             },
             path === active?.path ? null : path,
-            undefined,
-            undefined,
-            peekUnsent(paneSession.id),
           ).then(async (moved) => {
             if (!moved) return;
+            // What is being written goes along, as it stands now that the new session is there to take it.
+            const written = sessionDraftKey(paneSession.id);
+            drafts.write(sessionDraftKey(moved.id), drafts.read(written));
             // The new one takes the old one's place and, once it is gone, its name.
             nav.closeTab(paneTab.id);
-            await api.deleteSession(paneSession.id).catch(() => {});
+            const deleted = await api.deleteSession(paneSession.id).then(
+              () => true,
+              () => false,
+            );
+            // One that could not be deleted is still there to write in.
+            if (deleted) drafts.forget(written);
             void rename(moved.id, paneSession.name);
           })
       : null;
@@ -630,9 +642,11 @@ export function App() {
               empty={
                 isHome ? (
                   <HomeStart
+                    key={active.id}
+                    workspaceId={active.id}
                     firstRun={workspaces.projects.length === 0}
-                    cwd={active?.path ?? null}
-                    onAsk={(text, choice, files) => void newSession(choice, null, text, files)}
+                    cwd={active.path}
+                    onAsk={(text, choice, files) => newSession(choice, null, text, files)}
                     onOpenFolder={envs.openWorkspace}
                     onNewBot={() => sheet.newBot()}
                     onOpenBrowser={() => nav.openBrowser("")}
@@ -646,9 +660,7 @@ export function App() {
                     defaultPath={work.placeIn ?? active.path}
                     onPlace={setStartIn}
                     onCreateWorktree={async (branch) => setStartIn((await worktrees.create(branch)).path)}
-                    onAsk={(text, choice, path, files) => {
-                      void newSession(choice, path === active.path ? null : path, text, files);
-                    }}
+                    onAsk={(text, choice, path, files) => newSession(choice, path === active.path ? null : path, text, files)}
                   />
                 ) : undefined
               }

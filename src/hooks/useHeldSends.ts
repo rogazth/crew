@@ -32,8 +32,13 @@ export function heldIdOf(block: Pick<Block, "id">): string | null {
 type Options<T> = {
   /** Finished uploads nobody sent yet: the composer's. */
   addPaths: (paths: string[]) => void;
-  /** An upload of a held message failed: what it said and carried goes back to the composer. */
-  restore: (draft: string, files: AttachedFile[]) => void;
+  /**
+   * A held message will not go: an upload of it failed, or its chat closed while it waited. What it said
+   * and carried goes back to the composer.
+   */
+  restore: (draft: string, files: AttachedFile[], payload: T) => void;
+  /** The user dropped a held message. */
+  dropped?: (payload: T) => void;
   /** Hands a message to the agent; the next one waits for this to resolve, so they arrive in order. */
   deliver: (payload: T, files: AttachedFile[]) => Promise<unknown>;
   /** Nothing is delivered until the session can take it. */
@@ -46,7 +51,7 @@ type Options<T> = {
  * every message after it until it has gone: they go in the order they were
  * sent. One whose upload fails goes back to the composer, with the failure.
  */
-export function useHeldSends<T>({ addPaths, restore, deliver, ready }: Options<T>) {
+export function useHeldSends<T>({ addPaths, restore, dropped, deliver, ready }: Options<T>) {
   const [held, setHeldState] = useState<Held<T>[]>([]);
   /** The held messages as of the last change, not the last render: an upload can land and another fail between two. */
   const heldNow = useRef<Held<T>[]>([]);
@@ -56,10 +61,18 @@ export function useHeldSends<T>({ addPaths, restore, deliver, ready }: Options<T
   }, []);
   /** Which held message each running upload belongs to: read by callbacks that cannot wait for a render. */
   const owners = useRef(new Map<number, string>());
-  const latest = useRef({ addPaths, restore, deliver });
+  const latest = useRef({ addPaths, restore, dropped, deliver });
   useEffect(() => {
-    latest.current = { addPaths, restore, deliver };
+    latest.current = { addPaths, restore, dropped, deliver };
   });
+  // A chat that closes takes its held messages with it: they go back to the composer rather than nowhere.
+  useEffect(
+    () => () => {
+      for (const message of heldNow.current) latest.current.restore(message.draft, message.files, message.payload);
+      heldNow.current = [];
+    },
+    [],
+  );
 
   const onDone = useCallback((paths: string[], upload: number) => {
     const owner = owners.current.get(upload);
@@ -81,7 +94,7 @@ export function useHeldSends<T>({ addPaths, restore, deliver, ready }: Options<T
     // Its other uploads are the composer's again, as the failed one is.
     for (const [id, of] of owners.current) if (of === owner) owners.current.delete(id);
     setHeld((prev) => prev.filter((one) => one.id !== owner));
-    if (message) latest.current.restore(message.draft, message.files);
+    if (message) latest.current.restore(message.draft, message.files, message.payload);
   }, [setHeld]);
 
   const { uploads: all, start, dismiss, active } = useUploads({ onDone, onFail });
@@ -107,6 +120,8 @@ export function useHeldSends<T>({ addPaths, restore, deliver, ready }: Options<T
         owners.current.delete(upload);
         dismiss(upload);
       }
+      const message = heldNow.current.find((one) => one.id === id);
+      if (message) latest.current.dropped?.(message.payload);
       setHeld((prev) => prev.filter((one) => one.id !== id));
     },
     [dismiss, setHeld],

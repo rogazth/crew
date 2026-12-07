@@ -25,6 +25,9 @@ type Props = {
   session: Session;
   draft: string;
   files: AttachedFile[];
+  /** Paths picked from the `@` menu for this draft, and one more of them. */
+  picked?: readonly string[];
+  onPickPath?: (path: string) => void;
   working: boolean;
   ready: boolean;
   /** Something above waits on the user: an approval or a question. */
@@ -83,6 +86,8 @@ export function Composer({
   session,
   draft,
   files,
+  picked,
+  onPickPath,
   working,
   ready,
   waiting = false,
@@ -160,6 +165,8 @@ export function Composer({
         draft={draft}
         onDraft={onDraft}
         files={files}
+        picked={picked}
+        onPickPath={onPickPath}
         uploads={uploads}
         onRemoveFile={onRemoveFile}
         onDismissUpload={onDismissUpload}

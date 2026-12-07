@@ -9,11 +9,12 @@ import { showLetter, useAgentLetters, useChatLetters, usePending } from "../hook
 import { useMarkSeen } from "../hooks/useMarkSeen";
 import { useThread } from "../hooks/useThread";
 import { useHeldSends } from "../hooks/useHeldSends";
+import { drafts, useDraft } from "../hooks/useDraft";
 import { onAgentRequest, peekAgentRequest, takeAgentRequest } from "../lib/agentRoute";
 import { answer, pass, respond, send, stop } from "../lib/turnRuntime";
 import { mailboxDispose, pickFiles, setSessionOptions, switchSessionProvider, updateSession, writeTempFile } from "../lib/api";
 import { attachedFrom } from "../lib/attachments";
-import { focusEnv } from "../lib/client/registry";
+import { envOfSession, focusEnv } from "../lib/client/registry";
 import { LOCAL } from "../lib/client/route";
 import { extensionFor, pathSource, upload } from "../lib/upload";
 import { markedCalls, turnTray } from "../lib/background";
@@ -21,7 +22,8 @@ import { commandEntryId, conversationsOf, isAgentEntry, type PanelEntry } from "
 import type { ThreadRef } from "../lib/letters";
 import { descendantsOf, queuedLetters, sessionParty, withLetters } from "../lib/letters";
 import { answerAccess, isTheirs, useAccessRequests, useUserAccess } from "./browser/useBrowserAccess";
-import { clearFirstPrompt, forgetUnsent, noteUnsent, peekFirstFiles, peekFirstPrompt, takeCarried } from "../lib/firstPrompt";
+import { FIRST, sessionDraftKey } from "../lib/drafts";
+import { takeFirstPrompt } from "../lib/firstPrompt";
 import { linkMentions, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
 import { mentionedFiles, mentionTokens, wasPicked } from "../lib/mentions";
 import { mentionedTabs, rememberTabs, type TabMention } from "../lib/tabMentions";
@@ -69,16 +71,12 @@ const PaneContext = createContext<HTMLElement | null>(null);
 export function TurnChat({ session, sessions, cwd, active, trail, readOnly = false, focusLetter }: Props) {
   const embedded = trail !== undefined;
   const { blocks: held, ready, working, more, loadingEarlier, loadEarlier, focusId, waitingCards } = useThread(session.id, active);
-  // A fresh session moved to another worktree arrives with what was written in the one it replaces.
-  const [carried] = useState(() => takeCarried(session.id));
-  const [draft, setDraft] = useState(carried?.draft ?? "");
-  const [files, setFiles] = useState<AttachedFile[]>(carried?.files ?? []);
+  // What is being written to this session is its draft, kept by its id: it is here again after the tab or
+  // the thread closes, after a reload, and in a fresh session that replaces this one in another worktree.
+  const draftKey = sessionDraftKey(session.id);
+  const { text: draft, files, picked, setText: setDraft, setFiles, pick } = useDraft(draftKey, envOfSession(session.id));
   /** Bumped by each message the user sends: the transcript goes back to its foot. */
   const [sent, setSent] = useState(0);
-  useEffect(() => {
-    noteUnsent(session.id, { draft, files });
-  }, [session.id, draft, files]);
-  useEffect(() => () => forgetUnsent(session.id), [session.id]);
   const field = useRef<PromptHandle>(null);
   const pane = useRef<HTMLDivElement | null>(null);
   const [paneEl, setPaneEl] = useState<HTMLElement | null>(null);
@@ -205,13 +203,13 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
     if (focusLetter && ready) showLetter(pane.current, focusLetter, !embedded);
   }, [embedded, focusLetter, ready]);
 
-  // What home's composer wrote before the session existed is its first turn.
+  // What home's composer wrote before the session existed is its first turn. Until the daemon takes it, the
+  // words are this session's draft on its way; refused, they are in this composer.
   useEffect(() => {
-    const prompt = peekFirstPrompt(session.id);
-    if (!prompt) return;
-    const files = peekFirstFiles(session.id);
-    clearFirstPrompt(session.id);
-    void send(session, cwd, prompt, files);
+    const first = takeFirstPrompt(session.id);
+    if (!first) return;
+    const key = sessionDraftKey(session.id);
+    void send(session, cwd, first.text, first.files, { taken: (ok) => (ok ? drafts.sent(key, FIRST) : drafts.giveBack(key, FIRST)) });
   }, [cwd, session]);
 
   const addPaths = useCallback((paths: string[]) => {
@@ -227,20 +225,37 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
       return [...prev, ...next];
     });
     field.current?.focus();
-  }, []);
+  }, [setFiles]);
 
-  /** How a message goes to the agent: its text with the agents it names, how it goes while a turn runs, what it mentions. */
-  type Outgoing = { text: string; mode: "steer" | "queue" | undefined; asked: { mentions: string[]; command?: string; skills: string[] } };
+  /**
+   * How a message goes to the agent: its text with the agents it names, how it goes while a turn runs, what
+   * it mentions. `draft` is the id its words are kept under until the daemon takes it; a choice picked from
+   * a bot's offer has none, since nobody typed it.
+   */
+  type Outgoing = { text: string; mode: "steer" | "queue" | undefined; asked: { mentions: string[]; command?: string; skills: string[] }; draft: string | null };
+  // The daemon took it, and its draft goes; it did not, and its words and files are the composer's again,
+  // ahead of whatever was written since.
+  const settle = useCallback(
+    (message: string | null, ok: boolean, attached?: AttachedFile[]) => {
+      if (!message) return;
+      if (ok) drafts.sent(draftKey, message);
+      else drafts.giveBack(draftKey, message, attached);
+    },
+    [draftKey],
+  );
   // A message held for its uploads goes when they land: into the turn or after it, as the daemon sees fit then.
   const deliverHeld = useCallback(
-    (out: Outgoing, attached: AttachedFile[]) => pass(session, cwd, out.text, attached, out.mode ?? "queue", out.asked),
-    [cwd, session],
+    async (out: Outgoing, attached: AttachedFile[]) => {
+      const ok = await pass(session, cwd, out.text, attached, out.mode ?? "queue", out.asked);
+      settle(out.draft, ok, attached);
+      return ok;
+    },
+    [cwd, session, settle],
   );
-  // An upload of a held message failed: its words and files are the composer's again, ahead of whatever was written since.
-  const restoreHeld = useCallback((text: string, attached: AttachedFile[]) => {
-    setDraft((prev) => (prev.trim() ? `${text}\n\n${prev}` : text));
-    setFiles((prev) => [...attached, ...prev.filter((file) => !attached.some((one) => one.path === file.path))]);
-  }, []);
+  // An upload of a held message failed, or the chat closed while it waited: it goes back to the composer.
+  const restoreHeld = useCallback((_text: string, attached: AttachedFile[], out: Outgoing) => settle(out.draft, false, attached), [settle]);
+  // Dropped by the user, a held message leaves nothing to keep.
+  const dropHeld = useCallback((out: Outgoing) => settle(out.draft, true), [settle]);
   const {
     uploads,
     start: startUploads,
@@ -251,7 +266,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
     cancel: cancelHeld,
     blocks: heldBlocks,
     heldUploads,
-  } = useHeldSends<Outgoing>({ addPaths, restore: restoreHeld, deliver: deliverHeld, ready });
+  } = useHeldSends<Outgoing>({ addPaths, restore: restoreHeld, dropped: dropHeld, deliver: deliverHeld, ready });
   // A message waiting on its uploads sits at the transcript's foot, under what the box already holds.
   const shownBlocks = useMemo(() => (heldBlocks.length > 0 ? [...blocks, ...heldBlocks] : blocks), [blocks, heldBlocks]);
 
@@ -337,16 +352,16 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
       const sent = command
         ? text
         : linkMentions(text, mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents), mentionedTabs(text, tabs, [...agents, ...worktrees]));
-      setDraft("");
-      setFiles([]);
+      // The composer empties now; the words stay stored until the daemon has taken the message.
+      const message = drafts.send(draftKey);
       setSent((count) => count + 1);
       // Files still uploading: it waits for them, and whatever is sent after it waits behind it.
-      if (uploading || holding) return hold(text, attached, { text: sent, mode, asked });
+      if (uploading || holding) return hold(text, attached, { text: sent, mode, asked, draft: message });
       // What is held after a stop goes with the next message: the daemon queues it behind them.
-      if (working || waiting.length > 0) void pass(session, cwd, sent, attached, mode ?? "queue", asked);
-      else void send(session, cwd, sent, attached, asked);
+      if (working || waiting.length > 0) void pass(session, cwd, sent, attached, mode ?? "queue", asked).then((ok) => settle(message, ok));
+      else void send(session, cwd, sent, attached, { ...asked, taken: (ok) => settle(message, ok) });
     },
-    [actions, agents, cwd, draft, files, hold, holding, menu, projectFiles, ready, session, uploading, waiting.length, whileWorking, working, worktrees, tabs],
+    [actions, agents, cwd, draft, draftKey, files, hold, holding, menu, projectFiles, ready, session, settle, uploading, waiting.length, whileWorking, working, worktrees, tabs],
   );
 
   // A choice a bot offered, picked: its words go as a message of the user's, steered or queued like one they typed.
@@ -359,7 +374,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
       const mode = working || waiting.length > 0 ? (working ? whileWorking : "queue") : undefined;
       // Behind a message still waiting for its uploads, which it does not take with it.
       if (holding) {
-        hold(label, [], { text: label, mode, asked }, { alone: true });
+        hold(label, [], { text: label, mode, asked, draft: null }, { alone: true });
         return true;
       }
       return mode ? pass(session, cwd, label, [], mode, asked) : send(session, cwd, label, [], asked);
@@ -611,6 +626,8 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
               waitingCards={waitingCards}
               draft={draft}
               files={files}
+              picked={picked}
+              onPickPath={pick}
               over={over}
               field={field}
               onDraft={setDraft}

@@ -34,6 +34,13 @@ type Props = {
   draft: string;
   onDraft: (value: string) => void;
   files: AttachedFile[];
+  /**
+   * Paths picked from the `@` menu for this draft that the index does not hold, as its text names them:
+   * a draft read back after a reload still draws their chips and sends them.
+   */
+  picked?: readonly string[] | undefined;
+  /** One more of them was picked. */
+  onPickPath?: ((path: string) => void) | undefined;
   uploads: Upload[];
   onRemoveFile: (path: string) => void;
   onDismissUpload: (id: number) => void;
@@ -77,12 +84,15 @@ type Props = {
 };
 
 const NO_TABS: readonly TabMention[] = [];
+const NO_PICKS: readonly string[] = [];
 
 export function PromptWell({
   ref,
   draft,
   onDraft,
   files,
+  picked: kept = NO_PICKS,
+  onPickPath,
   uploads,
   onRemoveFile,
   onDismissUpload,
@@ -125,7 +135,14 @@ export function PromptWell({
   const [active, setActive] = useState(0);
   const { mention, indexed, results } = useMentionMenu(draft, cursor, projectFiles, resolvePath);
   const [picked, setPicked] = useState<readonly string[]>([]);
-  const known = useMemo(() => new Set([...indexed.map((file) => file.relative), ...picked]), [indexed, picked]);
+  const known = useMemo(() => new Set([...indexed.map((file) => file.relative), ...picked, ...kept]), [indexed, picked, kept]);
+  // The picks of a draft from before this window are remembered again, so the message that names them sends them.
+  useEffect(() => {
+    for (const relative of kept) {
+      const path = resolvePath(relative);
+      if (path) rememberMention(path);
+    }
+  }, [kept, resolvePath]);
 
   // An `@` names a bot or a session of the workspace, a worktree of its repo, or a tab of the user's browser;
   // its chip wears the menu's icon.
@@ -270,6 +287,7 @@ export function PromptWell({
     if (!next) return;
     rememberMention(file.path);
     setPicked((list) => (list.includes(file.relative) ? list : [...list, file.relative]));
+    onPickPath?.(file.relative);
     onDraft(next.text);
     setActive(0);
     place(next.cursor);

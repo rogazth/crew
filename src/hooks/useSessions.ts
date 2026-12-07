@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rememberBots } from '../lib/botNames';
+import { sessionDraftKey } from '../lib/drafts';
 import { dispose, onSessionPatch, reconcile, rememberSessions } from '../lib/turnRuntime';
 import { client } from '../lib/client';
 import * as api from '../lib/api';
 import { applyUpdated, editQueue, editRegistry, type SessionChange } from '../lib/sessionList';
 import { reloadBotFaces } from './useBotFaces';
+import { drafts } from './useDraft';
 import { useWorkspaceLink } from './useEnvLinks';
 import type { Greet, SessionCreated, SessionsDeleted, SessionUpdated } from '../lib/protocol';
 import type { Autonomy, Session, SessionKind, SessionStatus } from '../lib/types';
@@ -99,9 +101,14 @@ export function useSessions(workspaceId: string | null) {
     [edits],
   );
 
-  /** The daemon already deleted these, with their worktree or for their age; the list lets them go. */
+  /**
+   * The daemon already deleted these, with their worktree or for their age; the list lets them go.
+   * So does what was being written to each: drafts are kept on this Mac, which a session on another
+   * machine cannot clear.
+   */
   const forget = useCallback(async (ids: string[]) => {
     const gone = new Set(ids);
+    for (const id of ids) drafts.forget(sessionDraftKey(id));
     await Promise.all(ids.map((id) => dispose(id)));
     setRegistry((prev) => {
       let changed = false;
@@ -172,6 +179,7 @@ export function useSessions(workspaceId: string | null) {
   const remove = useCallback(async (id: string) => {
     await dispose(id);
     await api.deleteSession(id);
+    drafts.forget(sessionDraftKey(id));
     setRegistry((prev) => {
       const entry = Object.entries(prev).find(([, list]) => list.some((s) => s.id === id));
       if (!entry) return prev;

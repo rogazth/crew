@@ -2,6 +2,7 @@
 // screen: a mark and a line, the composer, then the other ways in. Sending is
 // what creates the session, with the text as its first message.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { drafts, useDraft } from "../hooks/useDraft";
 import { CrewGlyph } from "../chrome/CrewGlyph";
 import { machineIcon } from "../chrome/EnvBits";
 import { useUploads } from "../hooks/useUploads";
@@ -16,7 +17,8 @@ import { WorktreeFact, type Place } from "./chat/panePlace";
 import { pickFiles, writeTempFile } from "../lib/api";
 import { attachedFrom } from "../lib/attachments";
 import type { AttachedFile } from "../lib/blocks";
-import { focusEnv } from "../lib/client/registry";
+import { envOf, focusEnv } from "../lib/client/registry";
+import { FIRST, sessionDraftKey, startDraftKey } from "../lib/drafts";
 import { LOCAL } from "../lib/client/route";
 import { extensionFor, pathSource, upload } from "../lib/upload";
 import { SendButton } from "./chat/ComposerParts";
@@ -48,12 +50,18 @@ function Ways({ render, onDraft }: { render: (draftText: (text: string) => void)
   return render(onDraft);
 }
 
+/** What sending answers with: the session it made, or nothing when none was made. */
+export type Asked = Promise<Pick<Session, "id"> | null | undefined>;
+
 /**
  * The first screen of anything with no tab open, Home and a workspace alike:
  * a title and badges, the composer, then three ways in. Each caller brings
- * its own badges and ways; sending is what creates the session.
+ * its own badges and ways; sending is what creates the session. What is being
+ * written is the workspace's draft: it is here again after another workspace
+ * or a tab was on screen, and after a reload.
  */
 export function StartScreen({
+  workspaceId,
   title,
   facts,
   ways,
@@ -63,6 +71,8 @@ export function StartScreen({
   agents = NO_AGENTS,
   onAsk,
 }: {
+  /** Whose start screen this is: its draft is kept under it. */
+  workspaceId: string;
   title: string;
   facts: ReactNode;
   /** The ways in under the composer; given a way to draft text into it, for starters. */
@@ -76,7 +86,7 @@ export function StartScreen({
   /** The workspace's bots and sessions, which `@` names alongside its worktrees. */
   agents?: readonly Session[];
   /** A new session with `text` as its first message, in what the chips say. */
-  onAsk: (text: string, choice: AgentChoice, files: AttachedFile[]) => void;
+  onAsk: (text: string, choice: AgentChoice, files: AttachedFile[]) => Asked;
 }) {
   const { draft: choice, setDraft: setPickedDraft, update } = useDefaultAgent();
   const setPicked = useCallback(
@@ -87,7 +97,8 @@ export function StartScreen({
     },
     [rememberPick, setPickedDraft, update],
   );
-  const [draft, setDraft] = useState("");
+  const draftKey = startDraftKey(workspaceId);
+  const { text: draft, files, picked, setText: setDraft, setFiles, pick } = useDraft(draftKey, envOf(workspaceId));
   const field = useRef<PromptHandle>(null);
   // The same menus as a session's composer: `@` reads the folder and names the workspace's others, `/` offers what exists before a session does.
   const projectFiles = useProjectFiles(indexFiles ? cwd : null);
@@ -110,7 +121,6 @@ export function StartScreen({
 
   useEffect(() => field.current?.focus(), []);
 
-  const [files, setFiles] = useState<AttachedFile[]>([]);
   const addPaths = (paths: string[]) => {
     setFiles((prev) => {
       const seen = new Set(prev.map((file) => file.path));
@@ -147,12 +157,29 @@ export function StartScreen({
   const deliver = () => {
     const text = draft.trim();
     if (!text && files.length === 0) return;
-    setDraft("");
-    setFiles([]);
-    // A pick made here was for this session: the next first screen opens on the preferred agent again.
-    if (!rememberPick) setPickedDraft(null);
+    // The composer empties now; the words stay stored until a session has them.
+    const message = drafts.send(draftKey);
     // The agents and worktrees it names go as links to their ids and paths, as a session's composer sends them.
-    onAsk(linkMentions(text, mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents)), choice, files);
+    const linked = linkMentions(text, mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents));
+    const back = () => drafts.giveBack(draftKey, message);
+    // The session made, the words are its own until its first turn is taken; none made, they are back here,
+    // with the pick they were to be sent with.
+    const made = (session: Awaited<Asked>) => {
+      if (!session) return back();
+      drafts.handOver(draftKey, message, sessionDraftKey(session.id), FIRST);
+      // A pick made here was for this session: the next first screen opens on the preferred agent again.
+      if (!rememberPick) setPickedDraft(null);
+    };
+    // Why it failed still reaches the trace, as a promise nobody caught: the error alone, never the words.
+    const failed = (error: unknown) => {
+      back();
+      throw error;
+    };
+    try {
+      void onAsk(linked, choice, files).then(made, failed);
+    } catch (error) {
+      failed(error);
+    }
   };
   const send = () => {
     // Enter again changes nothing: only the button cancels.
@@ -188,6 +215,8 @@ export function StartScreen({
           draft={draft}
           onDraft={setDraft}
           files={files}
+          picked={picked}
+          onPickPath={pick}
           uploads={uploads}
           onRemoveFile={(item) => setFiles((prev) => prev.filter((file) => file.path !== item))}
           onDismissUpload={dismiss}
@@ -247,7 +276,7 @@ export function WorkspaceStart({
   /** The workspace's bots and sessions, for `@`. */
   agents: readonly Session[];
   /** A new session in the worktree at `path`, with `text` as its first message, in what the chips say. */
-  onAsk: (text: string, choice: AgentChoice, path: string, files: AttachedFile[]) => void;
+  onAsk: (text: string, choice: AgentChoice, path: string, files: AttachedFile[]) => Asked;
 }) {
   const link = useWorkspaceLink(workspaceId);
   const machine = link?.name ?? "This Mac";
@@ -256,6 +285,7 @@ export function WorkspaceStart({
   const place = places.find((item) => item.path === defaultPath);
   return (
     <StartScreen
+      workspaceId={workspaceId}
       title="What are we working on?"
       cwd={defaultPath}
       facts={
