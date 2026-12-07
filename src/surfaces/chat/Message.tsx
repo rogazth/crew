@@ -7,6 +7,7 @@ import { agentRuns, splitAgentNote, type AgentRef } from "../../lib/agentMention
 import { splitCrewLinks } from "../../lib/crewRefs";
 import { looksLikePath, splitMentions } from "../../lib/mentions";
 import { attachedFrom, imageMime } from "../../lib/attachments";
+import { BubbleText } from "./BubbleText";
 import { CrewRef, Mention } from "./Mention";
 import { mentionKind } from "./mentionTarget";
 import { AttachmentStrip, Lightbox } from "./Attachments";
@@ -46,9 +47,7 @@ export const UserMessage = memo(function UserMessage({ block }: { block: Block }
       {body ? (
         <div className="crew-md-row is-user">
           <div className="crew-bubble" data-bubble>
-            <p className="whitespace-pre-wrap">
-              <MentionText text={body} agents={agents} />
-            </p>
+            <MentionText text={body} agents={agents} />
           </div>
           <MessageActions text={body} at={block.at} side="end" className="crew-copy-aside" />
         </div>
@@ -86,7 +85,8 @@ function Letter({ block, from }: { block: Block; from: BotRef }) {
  * `[@Name](crew:id)` links become pills that open that session or that folder, with the name it has now.
  * Messages from before wrote `@name` (`#name` earlier) with a note of ids under it: those runs of the
  * agents `agents` names are pills too. `@path` runs that read as paths become pills that open the file, an
- * image in the viewer. The rest is the text as typed.
+ * image in the viewer. Lists and inline code look as the composer showed them (`BubbleText`); the rest is
+ * the text as typed.
  */
 function MentionText({ text, agents }: { text: string; agents: AgentRef[] }) {
   const { openPath, openFolder, openSession, resolvePath, files } = useChatActions();
@@ -97,40 +97,43 @@ function MentionText({ text, agents }: { text: string; agents: AgentRef[] }) {
     openPath(path);
   };
   const paths = { has: (token: string) => looksLikePath(token, files) };
-  const parts: ReactNode[] = [];
-  const plain = (key: string, text: string) => {
-    for (const [index, segment] of splitMentions(text, paths).entries())
-      parts.push(
-        segment.kind === "mention" ? (
-          <FileRef key={`${key}:${index}`} path={segment.path} onOpen={open} />
-        ) : (
-          <span key={`${key}:${index}`}>{segment.text}</span>
-        ),
-      );
-  };
-  const noted = (key: string, text: string) => {
-    let at = 0;
-    for (const run of agentRuns(text, agents, "@#")) {
-      if (run.from > at) plain(`${key}:${at}`, text.slice(at, run.from));
-      const agent = run.agent;
-      parts.push(
-        <Mention
-          key={`${key}:${run.from}`}
-          target={{ id: agent.id, name: agent.name, kind: mentionKind(agent.kind), provider: agent.provider }}
-          onOpen={() => (agent.kind === "worktree" ? openFolder(agent.id) : openSession(agent.id))}
-        />,
-      );
-      at = run.to;
+  const inline = (text: string, prefix: string): ReactNode[] => {
+    const parts: ReactNode[] = [];
+    const plain = (key: string, text: string) => {
+      for (const [index, segment] of splitMentions(text, paths).entries())
+        parts.push(
+          segment.kind === "mention" ? (
+            <FileRef key={`${key}:${index}`} path={segment.path} onOpen={open} />
+          ) : (
+            <span key={`${key}:${index}`}>{segment.text}</span>
+          ),
+        );
+    };
+    const noted = (key: string, text: string) => {
+      let at = 0;
+      for (const run of agentRuns(text, agents, "@#")) {
+        if (run.from > at) plain(`${key}:${at}`, text.slice(at, run.from));
+        const agent = run.agent;
+        parts.push(
+          <Mention
+            key={`${key}:${run.from}`}
+            target={{ id: agent.id, name: agent.name, kind: mentionKind(agent.kind), provider: agent.provider }}
+            onOpen={() => (agent.kind === "worktree" ? openFolder(agent.id) : openSession(agent.id))}
+          />,
+        );
+        at = run.to;
+      }
+      if (at < text.length) plain(`${key}:${at}`, text.slice(at));
+    };
+    for (const [index, piece] of splitCrewLinks(text).entries()) {
+      if (piece.kind === "ref") parts.push(<CrewRef key={`${prefix}:${index}`} id={piece.id} name={piece.name} />);
+      else noted(`${prefix}:${index}`, piece.text);
     }
-    if (at < text.length) plain(`${key}:${at}`, text.slice(at));
+    return parts;
   };
-  for (const [index, piece] of splitCrewLinks(text).entries()) {
-    if (piece.kind === "ref") parts.push(<CrewRef key={index} id={piece.id} name={piece.name} />);
-    else noted(String(index), piece.text);
-  }
   return (
     <>
-      {parts}
+      <BubbleText text={text} inline={inline} />
       {image && <Lightbox images={[attachedFrom(image)]} index={0} onIndex={() => {}} onClose={() => setImage(null)} />}
     </>
   );

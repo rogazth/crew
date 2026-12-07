@@ -15,7 +15,7 @@ import {
 } from "@codemirror/view";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { fileTypeIconElement } from "../../chrome/fileIconSprite";
-import { listItemAt, listLines, listStart, renumber, type TextEdit } from "../../lib/composerFormat";
+import { listColumns, listItemAt, listLines, listStart, renumber, type TextEdit } from "../../lib/composerFormat";
 import type { AgentIcon } from "../../hooks/useAgentIcons";
 import { agentRuns } from "../../lib/agentMentions";
 import { linkRuns } from "../../lib/composerLinks";
@@ -248,9 +248,6 @@ class MarkerWidget extends WidgetType {
   }
 }
 
-/** A list's marker column: room for its widest number, and a bullet's or a single digit's 1.5em at least. */
-const markWidth = (chars: number) => (chars > 0 ? `${chars}ch + 0.9em` : "1.5em");
-
 /**
  * What the draft's markdown looks like: list markers as bullets, and inline code as a pill whose ticks are
  * hidden, as Slack does. `atomic` is the part the caret steps over whole: the markers and the ticks, not
@@ -267,12 +264,11 @@ function markdownDecorations(view: EditorView): { all: DecorationSet; atomic: De
       if (item) {
         const box = /\[[ xX]\]/.exec(item.gap)?.[0] ?? "";
         const mark = Decoration.replace({ widget: new MarkerWidget(item.label, box, item.depth) }).range(line.from, item.contentStart);
-        // Each list it is nested in moves it in by that list's column and gap, so it starts under their text.
-        const pad = item.outer.map((chars) => `${markWidth(chars)} + 0.25em`).join(" + ") || "0px";
+        const { pad, mark: column } = listColumns(item);
         ranges.push(
           Decoration.line({
             class: "cm-li",
-            attributes: { style: `--li-pad: calc(${pad}); --li-mark: calc(${markWidth(item.chars)})` },
+            attributes: { style: `--li-pad: ${pad}; --li-mark: ${column}` },
           }).range(line.from),
           mark,
         );
