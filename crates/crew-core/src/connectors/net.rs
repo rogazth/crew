@@ -180,13 +180,8 @@ impl Resolve for GuardedResolver {
 pub async fn get_json(url: &str) -> Result<Option<Value>, String> {
     let mut url = check_url(url)?;
     for _ in 0..=MAX_REDIRECTS {
-        let res = CLIENT
-            .get(url.clone())
-            .header(ACCEPT, "application/json")
-            .timeout(OAUTH_TIMEOUT)
-            .send()
-            .await
-            .map_err(describe)?;
+        let res =
+            CLIENT.get(url.clone()).header(ACCEPT, "application/json").timeout(OAUTH_TIMEOUT).send().await.map_err(describe)?;
         if res.status().is_redirection() {
             let next = res.headers().get(LOCATION).and_then(|v| v.to_str().ok()).and_then(|l| url.join(l).ok());
             match next {

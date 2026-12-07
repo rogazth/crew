@@ -432,7 +432,14 @@ fn migration_drops_what_the_user_never_approved() {
             conn.execute_batch(MIGRATION_V50)?;
             conn.execute_batch(MIGRATION_V50)?;
             conn.prepare("SELECT id, command, proposed_json, requested_by FROM processes ORDER BY id")?
-                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, Option<String>>(3)?)))?
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })
         .unwrap();

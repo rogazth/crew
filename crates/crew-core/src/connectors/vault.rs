@@ -181,7 +181,9 @@ impl FileVault {
 impl Backing for File {
     fn read(&self) -> Result<FileBody, String> {
         match std::fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| format!("{} is not a vault Crew can read", self.path.display())),
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|_| format!("{} is not a vault Crew can read", self.path.display()))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(FileBody { version: 1, grants: HashMap::new() }),
             Err(e) => Err(format!("Couldn't read the vault: {e}")),
         }
@@ -241,7 +243,8 @@ impl Backing for Keychain {
             body.grants.entry(account).or_insert(grant);
         }
         self.write(&body)?;
-        std::fs::remove_file(&self.legacy).map_err(|e| format!("Couldn't remove {} after moving it into the keychain: {e}", self.legacy.display()))?;
+        std::fs::remove_file(&self.legacy)
+            .map_err(|e| format!("Couldn't remove {} after moving it into the keychain: {e}", self.legacy.display()))?;
         Ok(body)
     }
 

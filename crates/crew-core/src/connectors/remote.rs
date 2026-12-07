@@ -54,9 +54,13 @@ const MAX_PAGES: usize = 50;
 pub enum RemoteError {
     /// 401: the token is not taken (expired, revoked). The header says what
     /// the server wants, for a fresh sign-in.
-    Unauthorized { www_authenticate: Option<String> },
+    Unauthorized {
+        www_authenticate: Option<String>,
+    },
     /// 403 `insufficient_scope`: the account needs a sign-in with more scope.
-    InsufficientScope { scope: Option<String> },
+    InsufficientScope {
+        scope: Option<String>,
+    },
     Http(u16, String),
     Network(String),
     Protocol(String),
@@ -231,7 +235,13 @@ impl RemoteClient {
     }
 
     /// Sends one message; any answer but 2xx is an error here.
-    async fn post(&self, token: &str, negotiated: Option<&Negotiated>, body: &Value, timeout: Duration) -> Result<Response, RemoteError> {
+    async fn post(
+        &self,
+        token: &str,
+        negotiated: Option<&Negotiated>,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<Response, RemoteError> {
         let mut req = net::client()
             .request(Method::POST, self.inner.url.clone())
             .timeout(timeout)
@@ -360,7 +370,8 @@ impl SseParser {
             if line.is_empty() {
                 if !self.data.is_empty() {
                     let name = std::mem::take(&mut self.name);
-                    events.push(Event { name: if name.is_empty() { "message".into() } else { name }, data: self.data.join("\n") });
+                    events
+                        .push(Event { name: if name.is_empty() { "message".into() } else { name }, data: self.data.join("\n") });
                     self.data.clear();
                 }
                 self.name.clear();

@@ -36,7 +36,10 @@ pub fn say(refused: &Refused) -> String {
 /// The rule `id` of the workspace, or why there is none.
 pub fn rule(store: &Store, workspace_id: &str, id: i64) -> Result<rules::Rule, Refused> {
     let all = rules::list(store, Owner::Workspace(workspace_id)).unwrap_or_default();
-    all.iter().find(|rule| rule.id == id).cloned().ok_or_else(|| Refused::Unknown { id, ids: all.iter().map(|rule| rule.id).collect() })
+    all.iter()
+        .find(|rule| rule.id == id)
+        .cloned()
+        .ok_or_else(|| Refused::Unknown { id, ids: all.iter().map(|rule| rule.id).collect() })
 }
 
 /// What a write came to when it did not simply happen.
@@ -71,7 +74,8 @@ fn digest_in(conn: &rusqlite::Connection, workspace_id: &str) -> rusqlite::Resul
         .query_row("SELECT name, description FROM workspaces WHERE id = ?1", [workspace_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let Some((name, description)) = row else { return Ok(String::new()) };
-    let workspace = Workspace { name, id: workspace_id.to_string(), description, rules: rules::read(conn, Owner::Workspace(workspace_id))? };
+    let workspace =
+        Workspace { name, id: workspace_id.to_string(), description, rules: rules::read(conn, Owner::Workspace(workspace_id))? };
     Ok(crate::prompts::workspace_digest(Some(&workspace)))
 }
 
@@ -118,7 +122,8 @@ pub fn apply_description(
 ) -> Result<Wrote, String> {
     let made = moving(store, session_id, workspace_id, |conn| {
         if let Some(expect) = expect {
-            let now: String = conn.query_row("SELECT description FROM workspaces WHERE id = ?1", [workspace_id], |row| row.get(0))?;
+            let now: String =
+                conn.query_row("SELECT description FROM workspaces WHERE id = ?1", [workspace_id], |row| row.get(0))?;
             if now != expect {
                 return Ok(Err(Stop::Stale));
             }

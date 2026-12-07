@@ -239,18 +239,16 @@ pub async fn discover(server_url: &str) -> Result<Discovery, OAuthError> {
     if registration_endpoint.is_none() {
         return Err(OAuthError::Refused(format!("{host} does not let apps register themselves")));
     }
-    let client_auth = client_auth_for(&meta).ok_or_else(|| {
-        OAuthError::Refused(format!("{host} only signs in apps in ways Crew doesn't speak"))
-    })?;
+    let client_auth = client_auth_for(&meta)
+        .ok_or_else(|| OAuthError::Refused(format!("{host} only signs in apps in ways Crew doesn't speak")))?;
     if meta.get("code_challenge_methods_supported").is_some()
         && !strings(&meta["code_challenge_methods_supported"]).iter().any(|m| m == "S256")
     {
         return Err(OAuthError::Refused(format!("{host} does not support PKCE with S256, which Crew requires")));
     }
 
-    let required = |key: &str| {
-        endpoint(&meta, key)?.ok_or_else(|| OAuthError::Protocol(format!("{host}'s sign-in metadata has no {key}")))
-    };
+    let required =
+        |key: &str| endpoint(&meta, key)?.ok_or_else(|| OAuthError::Protocol(format!("{host}'s sign-in metadata has no {key}")));
     Ok(Discovery {
         resource,
         issuer,
@@ -378,9 +376,10 @@ fn client_name(issuer: &str) -> &'static str {
 }
 
 pub async fn register(d: &Discovery, redirect_uri: &str) -> Result<Client, OAuthError> {
-    let endpoint = d.registration_endpoint.as_deref().ok_or_else(|| {
-        OAuthError::Refused(format!("{} does not let Crew register as an app", host_text(&d.issuer)))
-    })?;
+    let endpoint = d
+        .registration_endpoint
+        .as_deref()
+        .ok_or_else(|| OAuthError::Refused(format!("{} does not let Crew register as an app", host_text(&d.issuer))))?;
     let body = json!({
         "client_name": client_name(&d.issuer),
         "redirect_uris": [redirect_uri],

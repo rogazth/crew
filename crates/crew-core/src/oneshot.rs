@@ -132,13 +132,10 @@ pub fn codex_json(binary: &Path, system: &str, prompt: &str, schema: &Value) -> 
 /// code and what it wrote to stdout and stderr. One that is still running after
 /// `limit` is killed and fails.
 fn run(mut command: Command, prompt: &str, who: &str, limit: Duration) -> Result<(i32, String, String), String> {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("{who}: {e}"))?;
-    let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+    let mut child =
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{who}: {e}"))?;
+    let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
         let _ = child.kill();
         return Err(format!("{who}: no pipes"));
     };
@@ -214,7 +211,8 @@ mod tests {
         let (cli, dir) = fake(r#"echo '{"is_error":false,"structured_output":{"operations":[]}}'"#);
         std::env::set_var("CREW_TOKEN", "from-the-daemon");
         std::env::set_var("CREW_SOCKET", "/tmp/daemon.sock");
-        let reply = claude_json(&cli, Some(Path::new("/tmp/account")), "SYSTEM", &"long prompt ".repeat(10_000), &schema()).unwrap();
+        let reply =
+            claude_json(&cli, Some(Path::new("/tmp/account")), "SYSTEM", &"long prompt ".repeat(10_000), &schema()).unwrap();
         std::env::remove_var("CREW_TOKEN");
         std::env::remove_var("CREW_SOCKET");
         assert_eq!(reply.value, json!({ "operations": [] }));
@@ -255,7 +253,10 @@ mod tests {
         let reply = claude_reply(&structured).unwrap();
         assert_eq!(reply.value, json!({ "operations": [1] }));
         let usage = reply.usage.unwrap();
-        assert_eq!((&usage["cost_usd"], &usage["input_tokens"], &usage["output_tokens"]), (&json!(0.001), &json!(2), &json!(310)));
+        assert_eq!(
+            (&usage["cost_usd"], &usage["input_tokens"], &usage["output_tokens"]),
+            (&json!(0.001), &json!(2), &json!(310))
+        );
         assert!(usage.get("service_tier").is_none());
         // Without it, the text, which may be fenced.
         for text in ["{\"operations\":[]}", "```json\n{\"operations\":[]}\n```", "```\n{\"operations\":[]}\n```"] {

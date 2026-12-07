@@ -214,12 +214,7 @@ fn read_tokens(projects: &Path, since: &Since) -> Tally {
 
 /// One reply takes a log line per block, each repeating the whole reply's
 /// usage, and a resumed session copies its history: a reply counts once.
-fn read_tokens_into(
-    projects: &Path,
-    since: &Since,
-    tally: &mut Tally,
-    seen: &mut HashSet<(Option<String>, Option<String>)>,
-) {
+fn read_tokens_into(projects: &Path, since: &Since, tally: &mut Tally, seen: &mut HashSet<(Option<String>, Option<String>)>) {
     for path in jsonl_files(projects, since.from_ms) {
         lines_with(&path, "\"usage\"", |line| {
             let Ok(LogLine { timestamp: Some(at), request_id, message: Some(message) }) = serde_json::from_str(line) else {
