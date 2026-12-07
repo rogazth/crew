@@ -302,6 +302,14 @@ The tool list is paid for in every request of every session, so what it holds is
 
 `crates/crew-core/tests/prompt_snapshots/tools_list_*.txt` and `prompt_budget.json` fix the sizes; `tools_list_opencode` is opencode's first request.
 
+## Drafts
+
+What is being written in a composer is never only in the window's memory (`src/lib/drafts.ts`, `src/hooks/useDraft.ts`). Each composer has a key in this Mac's `app_state`, also for a workspace on another machine: `draft:session:<sessionId>` for a session's, `draft:start:<workspaceId>` for a start screen's, Home's included. The value is `{ text, files, picked?, at }`; an empty draft deletes its key, and whitespace alone is empty. A change lands in memory and in a journal in the window's localStorage as it is made, and in the daemon once the typing pauses (400 ms) or the page is about to go; the journal's copy is removed when the daemon has answered, and at boot one newer than the daemon's is written to it. The stored drafts are read at boot, again every two seconds until one read succeeds, and nothing is written to the daemon before that, so a draft it holds is never overwritten unread: what was typed meanwhile stays in the journal, and when the stored draft arrives the composer keeps both, the stored one first.
+
+Sending does not destroy the words. The composer empties and the message is kept, still stored under the same key, as one on its way, until the daemon has accepted the turn (`send`'s `taken`, `pass`'s answer); refused, it returns to the composer in front of what was written since, and several refused come back oldest first. What the start screen sends becomes the new session's draft on its way the moment the session exists, so a window lost before the first turn finds it in that session's composer. A draft read back loses the attached files that are no longer on disk.
+
+The daemon deletes a session's draft with the session and a start screen's with the workspace. The window does the same for what it deletes or hears deleted, since a session on another machine has its draft here: the key is forgotten for good, a write that was waiting is dropped, and nothing is written under it again. Closing the tab of a session nothing was said in deletes the session, unless its composer holds a draft: then the window keeps it, and lists it in the sidebar.
+
 ## Tracing
 
 A bug seen yesterday is diagnosed from files. `<data>/trace/` holds JSON lines from the daemon and the window: `crewd.ndjson`, `errors.ndjson` (WARN and up, which outlive the main file's rotation) and `app.ndjson`. `crew trace` merges and filters them without the daemon, so it works while `crewd` is stalled or stopped.

@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import { bootChatText } from "./hooks/useChatText";
+import { bootDrafts } from "./hooks/useDraft";
 import { installComposedRangesShim } from "./lib/composedRanges";
 import { installWindowTrace } from "./lib/trace";
 import "./index.css";
@@ -13,6 +14,7 @@ installWindowTrace();
 if (import.meta.env.VITE_CREW_PERF) void import("./lib/perfStats");
 installComposedRangesShim();
 bootChatText();
+bootDrafts();
 
 // DEV ONLY: `?widgets` shows the transcript's widgets alone (src/surfaces/chat/Gallery.tsx).
 const Gallery =

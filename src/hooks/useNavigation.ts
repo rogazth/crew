@@ -2,6 +2,7 @@ import { useCallback, useEffect } from "react";
 import { requestRoute, routeAgent } from "../lib/agentRoute";
 import * as api from "../lib/api";
 import { fileView } from "../lib/browser/files";
+import { sessionDraftKey } from "../lib/drafts";
 import { providerLabel } from "../lib/providers";
 import { fileTabId, newBrowserTab, newFileBrowserTab, newSignInTab, newTerminalTab, processTabId, sessionTabId, stubTabId } from "../lib/tabs";
 import { discardEdits, fileName, unsavedTabs } from "../lib/unsavedEdits";
@@ -9,6 +10,7 @@ import type { Process } from "../lib/processes";
 import type { ProjectFile, Session, StubKind, Tab } from "../lib/types";
 import { trace } from "../lib/trace";
 import type { useConfirmations } from "./useConfirmations";
+import { drafts } from "./useDraft";
 import type { useTabs } from "./useTabs";
 
 type Deps = {
@@ -16,6 +18,8 @@ type Deps = {
   sessions: Session[];
   confirms: ReturnType<typeof useConfirmations>;
   removeSession: (id: string) => Promise<void>;
+  /** A session nothing was said in is kept after all: the sidebar lists it from now on. */
+  listSession: (id: string) => void;
   closePage: () => void;
 };
 
@@ -23,7 +27,7 @@ type Deps = {
  * Everything that brings a tab to the front. Pages stack over the tabs, so each
  * of these leaves the page first.
  */
-export function useNavigation({ tabs, sessions, confirms, removeSession, closePage }: Deps) {
+export function useNavigation({ tabs, sessions, confirms, removeSession, listSession, closePage }: Deps) {
   /** Wraps a tab action so it lands in view instead of behind whatever page is up. */
   const inTabs = useCallback(
     (act: () => void) => () => {
@@ -215,7 +219,11 @@ export function useNavigation({ tabs, sessions, confirms, removeSession, closePa
               .isSessionDisposable(session.id)
               .catch(() => false)
               .then(async (disposable) => {
-                if (!disposable) return tabs.close(tab.id);
+                // One with something written in its composer is kept, however new: its draft is in it, and
+                // the sidebar is now the way back to it.
+                const drafted = drafts.holds(sessionDraftKey(session.id));
+                if (drafted) listSession(session.id);
+                if (!disposable || drafted) return tabs.close(tab.id);
                 tabs.closeForSession(session.id);
                 await removeSession(session.id);
               });
@@ -223,7 +231,7 @@ export function useNavigation({ tabs, sessions, confirms, removeSession, closePa
         },
       );
     },
-    [confirms, removeSession, sessions, tabs],
+    [confirms, listSession, removeSession, sessions, tabs],
   );
 
   const closeTab = useCallback((id: string) => closeTabs([id]), [closeTabs]);

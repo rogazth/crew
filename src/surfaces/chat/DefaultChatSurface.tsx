@@ -22,6 +22,8 @@ export function DefaultChatSurface({
   ready,
   draft,
   files,
+  picked,
+  onPickPath,
   over,
   field,
   onDraft,
@@ -126,6 +128,8 @@ export function DefaultChatSurface({
             session={session}
             draft={draft}
             files={files}
+            {...(picked ? { picked } : {})}
+            {...(onPickPath ? { onPickPath } : {})}
             working={working}
             ready={ready}
             waiting={blocks.some(awaitsUser)}

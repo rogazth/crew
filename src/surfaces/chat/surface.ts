@@ -24,6 +24,9 @@ export type ChatSurfaceProps = {
   focusId: string | null;
   draft: string;
   files: AttachedFile[];
+  /** Paths picked from the `@` menu for this draft, as its text names them, and one more of them. */
+  picked?: readonly string[];
+  onPickPath?: (path: string) => void;
   over: boolean;
   field: RefObject<PromptHandle | null>;
   onDraft: (draft: string) => void;

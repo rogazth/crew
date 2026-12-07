@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import type { AttachedFile } from "../lib/blocks";
-import { carryUnsent, setFirstPrompt, type Unsent } from "../lib/firstPrompt";
+import { setFirstPrompt } from "../lib/firstPrompt";
 import { choiceForNewSession, type AgentChoice, type ProviderId } from "../lib/providers";
 import type { Session } from "../lib/types";
 import { PLACEHOLDER_SESSION_NAME } from "../lib/workspaces";
@@ -29,10 +29,10 @@ export function useLaunch({ worktree, create, markBlank, openSession, showStart 
      * which takes the default's model when it is the default's and its effort
      * and access where they fit. `place` puts it in a worktree other than the
      * one on screen; null is the main checkout. `prompt` is its first message:
-     * it is the first turn of the chat, with `files` attached. `unsent` is
-     * what another session's composer held, left in this one's as a draft.
+     * it is the first turn of the chat, with `files` attached, and files
+     * alone are a message too.
      */
-    async (pick: ProviderId | AgentChoice = defaultAgent, place: string | null = worktree, prompt?: string, files?: AttachedFile[], unsent?: Unsent) => {
+    async (pick: ProviderId | AgentChoice = defaultAgent, place: string | null = worktree, prompt?: string, files?: AttachedFile[]) => {
       const choice = choiceForNewSession(pick, defaultAgent);
       const session = await create("terminal", {
         name: PLACEHOLDER_SESSION_NAME,
@@ -45,9 +45,8 @@ export function useLaunch({ worktree, create, markBlank, openSession, showStart 
         worktree: place,
       });
       if (!session) return;
-      if (prompt) setFirstPrompt(session.id, prompt, files);
+      if (prompt || (files && files.length > 0)) setFirstPrompt(session.id, prompt ?? "", files);
       else markBlank(session.id);
-      if (unsent) carryUnsent(session.id, unsent);
       return session;
     },
     [create, defaultAgent, markBlank, worktree],

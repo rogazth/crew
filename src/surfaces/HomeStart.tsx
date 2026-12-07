@@ -3,15 +3,17 @@ import { machineIcon } from "../chrome/EnvBits";
 import type { AttachedFile } from "../lib/blocks";
 import type { AgentChoice } from "../lib/providers";
 import { Fact, StarterCard as WayCard } from "./chat/SessionIntro";
-import { StartScreen } from "./WorkspaceStart";
+import { StartScreen, type Asked } from "./WorkspaceStart";
 
 type Props = {
+  /** Home's own workspace: what is being written here is kept under it. */
+  workspaceId: string;
   /** No project is open yet: the page greets a new user and shows the way in. */
   firstRun: boolean;
   /** The Home folder, which `@` lists. */
   cwd: string | null;
   /** A new session in home, with `text` as its first message, in what the chips say. */
-  onAsk: (text: string, choice: AgentChoice, files?: AttachedFile[]) => void;
+  onAsk: (text: string, choice: AgentChoice, files?: AttachedFile[]) => Asked;
   onOpenFolder: () => void;
   onNewBot: () => void;
   onOpenBrowser: () => void;
@@ -24,9 +26,10 @@ type Props = {
  * tab it opens is the session's, chat or terminal as Settings say. The chips
  * open on the last pick, and a pick here becomes it.
  */
-export function HomeStart({ firstRun, cwd, onAsk, onOpenFolder, onNewBot, onOpenBrowser }: Props) {
+export function HomeStart({ workspaceId, firstRun, cwd, onAsk, onOpenFolder, onNewBot, onOpenBrowser }: Props) {
   return (
     <StartScreen
+      workspaceId={workspaceId}
       cwd={cwd}
       indexFiles={false}
       rememberPick
