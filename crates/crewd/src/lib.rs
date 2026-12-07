@@ -6290,6 +6290,62 @@ for line in sys.stdin:
         handle.shutdown();
     }
 
+    /// What the window kept of a composer goes when nothing can show it again: a session's draft with
+    /// the session, a workspace's start draft and its sessions' drafts with the workspace.
+    #[tokio::test]
+    async fn a_draft_goes_with_the_session_or_the_workspace_it_was_typed_in() {
+        let dir = test_dir("drafts");
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let mut n = 0;
+        let mut next = || {
+            n += 1;
+            n
+        };
+        let mut workspaces = Vec::new();
+        for name in ["gone", "kept"] {
+            let folder = dir.join(name);
+            std::fs::create_dir_all(&folder).expect("folder");
+            let params = serde_json::json!({ "name": name, "path": folder.to_str().unwrap() });
+            let made = rpc(&mut ws, next(), "workspace_create", params).await;
+            let workspace: proto::Workspace = serde_json::from_value(made.result.expect("ws")).expect("workspace");
+            workspaces.push(workspace.id);
+        }
+        // Two sessions in the workspace that goes, one in the workspace that stays.
+        let mut sessions = Vec::new();
+        for workspace in [&workspaces[0], &workspaces[0], &workspaces[1]] {
+            let params = serde_json::json!({
+                "workspaceId": workspace, "kind": "bot", "name": "A", "provider": "claude",
+                "model": "m", "description": "", "autonomy": "ask"
+            });
+            let made = rpc(&mut ws, next(), "session_create", params).await;
+            let session: proto::Session = serde_json::from_value(made.result.expect("session")).expect("session");
+            sessions.push(session.id);
+        }
+        let start = |workspace: &str| format!("draft:start:{workspace}");
+        let typed = |session: &str| format!("draft:session:{session}");
+        let mut keys: Vec<String> = workspaces.iter().map(|id| start(id)).chain(sessions.iter().map(|id| typed(id))).collect();
+        keys.sort();
+        for key in &keys {
+            let set = rpc(&mut ws, next(), "state_set", serde_json::json!({ "key": key, "value": "typed" })).await;
+            assert!(set.ok, "{}", set.error.unwrap_or_default());
+        }
+
+        let deleted = rpc(&mut ws, next(), "session_delete", serde_json::json!({ "id": sessions[0] })).await;
+        assert!(deleted.ok, "{}", deleted.error.unwrap_or_default());
+        let left = rpc(&mut ws, next(), "state_keys", serde_json::json!({ "prefix": "draft:" })).await;
+        keys.retain(|key| *key != typed(&sessions[0]));
+        assert_eq!(left.result, Some(serde_json::json!(keys)), "only the deleted session's draft goes");
+
+        let removed = rpc(&mut ws, next(), "workspace_delete", serde_json::json!({ "id": workspaces[0] })).await;
+        assert!(removed.ok, "{}", removed.error.unwrap_or_default());
+        let left = rpc(&mut ws, next(), "state_keys", serde_json::json!({ "prefix": "draft:" })).await;
+        let mut kept = vec![typed(&sessions[2]), start(&workspaces[1])];
+        kept.sort();
+        assert_eq!(left.result, Some(serde_json::json!(kept)), "only the removed workspace's drafts go");
+        handle.shutdown();
+    }
+
     #[tokio::test]
     async fn usage_read_answers_with_the_stored_readings_and_no_cli() {
         let dir = test_dir("usage-read");

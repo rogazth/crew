@@ -121,7 +121,9 @@ pub fn set_description(store: &Store, id: &str, description: &str) -> Result<(),
     Ok(())
 }
 
-/// The chrome it kept goes with it: its tab strip, one per worktree, and the worktree it had on screen.
+/// The chrome it kept goes with it: its tab strip, one per worktree, the worktree it had on screen,
+/// and what was typed on its start screen and never sent. The drafts of its sessions go with their
+/// rows (see `session::MIGRATION_V63`).
 pub fn delete(store: &Store, id: String) -> Result<(), String> {
     if store.with(|conn| read_state(conn, HOME_WORKSPACE_KEY))?.as_deref() == Some(id.as_str()) {
         return Err("Home cannot be removed".into());
@@ -133,8 +135,8 @@ pub fn delete(store: &Store, id: String) -> Result<(), String> {
     store.with(|conn| {
         conn.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
         conn.execute(
-            "DELETE FROM app_state WHERE key IN (?1, ?2) OR substr(key, 1, length(?3)) = ?3",
-            params![format!("tabs:{id}"), format!("worktree:{id}"), format!("tabs:{id}@")],
+            "DELETE FROM app_state WHERE key IN (?1, ?2, ?3) OR substr(key, 1, length(?4)) = ?4",
+            params![format!("tabs:{id}"), format!("worktree:{id}"), format!("draft:start:{id}"), format!("tabs:{id}@")],
         )
     })?;
     for folder in folders {
@@ -341,6 +343,48 @@ mod tests {
             assert_eq!(crate::store::get(&store, key.clone()).expect("get"), None, "{key} outlived its workspace");
         }
         for key in keys(&kept.id).into_iter().chain(["tabs:scope".to_string()]) {
+            assert!(crate::store::get(&store, key.clone()).expect("get").is_some(), "{key} went with another workspace");
+        }
+    }
+
+    /// A draft nobody can reach again is not kept: the one on its start screen, and the one in each
+    /// of its sessions' composers. Another workspace's are still its own.
+    #[test]
+    fn a_removed_workspace_takes_its_drafts_and_its_sessions_drafts() {
+        let store = store();
+        let gone = create(&store, "gone".into(), a_folder()).expect("gone");
+        let kept = create(&store, "kept".into(), a_folder()).expect("kept");
+        let session = |workspace: &str, kind: &str| {
+            crate::session::create(
+                &store,
+                workspace.to_string(),
+                kind.into(),
+                "A".into(),
+                "claude".into(),
+                "m".into(),
+                "".into(),
+                "ask".into(),
+            )
+            .expect("session")
+            .id
+        };
+        let drafts = |workspace: &str, sessions: &[String]| -> Vec<String> {
+            std::iter::once(format!("draft:start:{workspace}"))
+                .chain(sessions.iter().map(|id| format!("draft:session:{id}")))
+                .collect()
+        };
+        let lost = drafts(&gone.id, &[session(&gone.id, "terminal"), session(&gone.id, "bot")]);
+        let stays = drafts(&kept.id, &[session(&kept.id, "terminal")]);
+        for key in lost.iter().chain(&stays) {
+            crate::store::set(&store, key.clone(), "typed".into()).expect("set");
+        }
+
+        delete(&store, gone.id.clone()).expect("delete");
+
+        for key in lost {
+            assert_eq!(crate::store::get(&store, key.clone()).expect("get"), None, "{key} outlived its workspace");
+        }
+        for key in stays {
             assert!(crate::store::get(&store, key.clone()).expect("get").is_some(), "{key} went with another workspace");
         }
     }

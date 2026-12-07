@@ -773,7 +773,7 @@ mod tests {
                 // As schema 61 left it.
                 conn.execute_batch(
                     "DROP TABLE routine_reports; ALTER TABLE routines DROP COLUMN notes;
-                     DELETE FROM schema_migrations WHERE version = 62;",
+                     DELETE FROM schema_migrations WHERE version >= 62;",
                 )
             })
             .expect("back to 61");

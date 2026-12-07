@@ -702,6 +702,13 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (62, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 63 {
+        let tx = conn.unchecked_transaction()?;
+        // A session's unsent draft goes with its row (see the constant).
+        tx.execute_batch(crate::session::MIGRATION_V63)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (63, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

@@ -332,6 +332,18 @@ pub const MIGRATION_V38: &str = "
     DELETE FROM app_state WHERE key = 'sessions:view';
     ALTER TABLE sessions DROP COLUMN view;";
 
+/// Migration 63: what the user typed in a session's composer and never sent
+/// (the window keeps it in `app_state` under `draft:session:<id>`) goes with
+/// the session's row. A trigger and not a line beside each DELETE, so it holds
+/// for every way a row goes: deleted by id, swept as a run, or taken by the
+/// foreign key when its workspace or its bot goes. (A terminal with a draft is
+/// not disposable, so the sweep of those never gets here with one.)
+/// It runs in the statement that deletes the row, so in its transaction.
+pub const MIGRATION_V63: &str = "
+    CREATE TRIGGER IF NOT EXISTS sessions_draft_ad AFTER DELETE ON sessions BEGIN
+      DELETE FROM app_state WHERE key = 'draft:session:' || old.id;
+    END;";
+
 /// The sessions of a workspace the sidebar shows.
 pub fn list(store: &Store, workspace_id: String) -> Result<Vec<Session>, String> {
     store.with(|conn| {
@@ -901,7 +913,8 @@ pub fn reorder(store: &Store, ids: Vec<String>) -> Result<(), String> {
     store.with(|conn| set_order(conn, "sessions", &ids))
 }
 
-/// A terminal nobody named and nothing was said in: dropping it loses nothing.
+/// A terminal nobody named, nothing was said in, and nothing is typed in and
+/// waiting to be sent: dropping it loses nothing.
 pub fn is_disposable(store: &Store, id: String) -> Result<bool, String> {
     is_disposable_in(store, id, &ClaudeDirs::from_env())
 }
@@ -911,8 +924,16 @@ fn is_disposable_in(store: &Store, id: String, dirs: &ClaudeDirs) -> Result<bool
     let Ok(cwd) = cwd(store, &session) else {
         return Ok(false);
     };
+    loses_nothing(store, &session, &cwd, dirs)
+}
+
+/// The one answer the window's question and the sweep both go by, so a session
+/// one of them would keep is never one the other drops.
+fn loses_nothing(store: &Store, session: &Session, cwd: &str, dirs: &ClaudeDirs) -> Result<bool, String> {
     let claude = crate::agent_accounts::session_claude_dir(store, &session.id).or_else(|| dirs.claude.clone());
-    Ok(disposable(&session, &cwd, dirs.home.as_deref(), claude.as_deref()) && !has_transcript(store, &session.id)?)
+    Ok(disposable(session, cwd, dirs.home.as_deref(), claude.as_deref())
+        && !has_transcript(store, &session.id)?
+        && !has_draft(store, &session.id)?)
 }
 
 /// Whether anything was said in the session: Crew kept it, or its provider
@@ -930,9 +951,21 @@ fn has_transcript(store: &Store, id: &str) -> Result<bool, String> {
     Ok(store.with(|conn| crate::messages::count(conn, id))? > 0)
 }
 
+/// The `app_state` key, before a session's id, of what the user typed in its
+/// composer and has not sent. The window writes it and takes it away once the
+/// composer is empty; the trigger of migration 63 names the same key.
+const DRAFT_KEY: &str = "draft:session:";
+
+/// Whether the window keeps a draft for the session. The row counts, whatever
+/// is in it: what a draft looks like is the window's to say.
+fn has_draft(store: &Store, id: &str) -> Result<bool, String> {
+    store.with(|conn| conn.prepare_cached("SELECT 1 FROM app_state WHERE key = ?1")?.exists(params![format!("{DRAFT_KEY}{id}")]))
+}
+
 /// Deletes the disposable terminals no tab holds: the ones closed before the
 /// window checked, or left behind by a crash. A tab restored on launch still
-/// needs its row, so those wait for the tab to close.
+/// needs its row, so those wait for the tab to close. One with a draft is not
+/// disposable: the row's deletion would take the draft with it.
 pub fn sweep_disposable(store: &Store) -> Result<usize, String> {
     sweep_disposable_in(store, &ClaudeDirs::from_env())
 }
@@ -960,15 +993,7 @@ fn sweep_disposable_in(store: &Store, dirs: &ClaudeDirs) -> Result<usize, String
     let open: Vec<String> = tabs.iter().flat_map(|raw| tab_sessions(raw)).collect();
     let mut swept = 0;
     for (session, cwd) in terminals {
-        if !open.contains(&session.id)
-            && disposable(
-                &session,
-                &cwd,
-                dirs.home.as_deref(),
-                crate::agent_accounts::session_claude_dir(store, &session.id).or_else(|| dirs.claude.clone()).as_deref(),
-            )
-            && !has_transcript(store, &session.id)?
-        {
+        if !open.contains(&session.id) && loses_nothing(store, &session, &cwd, dirs)? {
             delete(store, session.id)?;
             swept += 1;
         }
@@ -1849,5 +1874,82 @@ mod tests {
         crate::workspace::delete(&store, workspace).expect("delete");
 
         assert!(get(&store, made.id).unwrap().is_none(), "an orphaned session survived");
+    }
+
+    fn draft(store: &Store, id: &str) -> String {
+        let key = format!("draft:session:{id}");
+        crate::store::set(store, key.clone(), "typed".into()).expect("draft");
+        key
+    }
+
+    fn kept(store: &Store, key: &str) -> bool {
+        crate::store::get(store, key.to_string()).expect("get").is_some()
+    }
+
+    /// What was typed and never sent in a session nobody can open again is not
+    /// kept. Another session's draft, and the start screen's, are untouched.
+    #[test]
+    fn a_deleted_session_takes_its_draft_and_no_other() {
+        let (store, workspace) = world();
+        let gone = terminal(&store, &workspace, "Refactor", "claude");
+        let other = terminal(&store, &workspace, "Review", "claude");
+        let (lost, stays) = (draft(&store, &gone.id), draft(&store, &other.id));
+        let start = format!("draft:start:{workspace}");
+        crate::store::set(&store, start.clone(), "typed".into()).expect("start");
+
+        delete(&store, gone.id).expect("delete");
+
+        assert!(!kept(&store, &lost), "the draft outlived its session");
+        assert!(kept(&store, &stays), "another session's draft went too");
+        assert!(kept(&store, &start), "the start screen's draft went too");
+    }
+
+    /// The draft goes however the row does: with the bot it belongs to, or as a
+    /// run that is over or was left behind.
+    #[test]
+    fn a_draft_goes_with_its_session_whichever_way_the_session_goes() {
+        let (store, workspace) = world();
+        let planner = bot(&store, &workspace, "Planner", "ask").expect("bot");
+        let its_run = create_run(&store, &planner, "r1", "routine").expect("run");
+        let lasting = bot(&store, &workspace, "Lasting", "ask").expect("bot");
+        let over = create_run(&store, &lasting, "r2", "routine").expect("run");
+        let left = create_run(&store, &lasting, "r3", "routine").expect("run");
+        let [of_planner, of_its_run, of_lasting, of_over, of_left] =
+            [&planner, &its_run, &lasting, &over, &left].map(|session| draft(&store, &session.id));
+
+        // The bot's row takes its session and its runs through the foreign key.
+        delete(&store, planner.id).expect("delete");
+        assert!(!kept(&store, &of_planner), "the draft outlived its bot");
+        assert!(!kept(&store, &of_its_run), "the draft outlived the run of a bot that is gone");
+
+        delete_run(&store, &over.id).expect("delete run");
+        assert!(!kept(&store, &of_over), "the draft outlived a run that is over");
+        assert!(kept(&store, &of_left));
+        sweep_runs(&store).expect("sweep runs");
+        assert!(!kept(&store, &of_left), "the draft outlived a run left behind");
+        assert!(kept(&store, &of_lasting), "a session still there lost its draft");
+    }
+
+    /// Typed in, a session is not one whose deletion loses nothing: closing its
+    /// tab and starting the daemon again would take the text with the row. The
+    /// draft sent or cleared, it is disposable again.
+    #[test]
+    fn a_session_with_a_draft_is_not_disposable_until_the_draft_is_gone() {
+        let (store, workspace) = world();
+        let typed_in = terminal(&store, &workspace, PLACEHOLDER_NAME, "claude");
+        let untouched = terminal(&store, &workspace, PLACEHOLDER_NAME, "claude");
+        let its_draft = draft(&store, &typed_in.id);
+
+        assert!(!is_disposable(&store, typed_in.id.clone()).unwrap(), "the window was told its draft may go");
+        assert!(is_disposable(&store, untouched.id.clone()).unwrap());
+        assert_eq!(sweep_disposable(&store).unwrap(), 1);
+        assert!(get(&store, untouched.id).unwrap().is_none(), "a session with nothing in it was kept");
+        assert!(get(&store, typed_in.id.clone()).unwrap().is_some(), "the sweep took a session with a draft");
+        assert_eq!(crate::store::get(&store, its_draft.clone()).unwrap().as_deref(), Some("typed"), "the draft was lost");
+
+        crate::store::delete(&store, its_draft).expect("cleared");
+        assert!(is_disposable(&store, typed_in.id.clone()).unwrap());
+        assert_eq!(sweep_disposable(&store).unwrap(), 1);
+        assert!(get(&store, typed_in.id).unwrap().is_none(), "the session outlived its draft");
     }
 }
