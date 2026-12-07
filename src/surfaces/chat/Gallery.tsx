@@ -833,6 +833,26 @@ const EXAMPLES: Example[] = [
       },
     ],
   },
+  {
+    group: "References",
+    title: "Tabs of the user's browser, named both ways",
+    note: "A click brings the tab to the front, or opens it again once closed; one with nothing left to open keeps its name, quieter.",
+    refs: true,
+    blocks: [
+      {
+        id: "rt-0",
+        role: "user",
+        text: "Revisa el checkout en [@Checkout | Shop](crew:browser:ref-shop) y compáralo con [@Stripe Docs](crew:browser:ref-stripe).",
+        at: at(4),
+      },
+      {
+        id: "rt-1",
+        role: "assistant",
+        text: "Dejé listo el browser en [@Checkout | Shop](crew:browser:ref-shop), con el cupón aplicado. Cerraste [@Precios](crew:browser:ref-reopen), pero sigue a un clic; [@Borrador](crew:browser:ref-closed) ya no se puede abrir.",
+        at: at(3),
+      },
+    ],
+  },
   ...AGENT_STARTS,
   ...ORCHESTRATIONS,
 ];
@@ -849,6 +869,13 @@ const REF_AGENTS = [
   ...AGENT_SESSIONS,
 ] as unknown as Session[];
 const REF_TREES = [{ name: "login-fix", path: "/tmp/crew-gallery/login-fix" }];
+/** A tab the References examples name that was closed this run, so it opens again. */
+const REF_CLOSED_TABS = [{ id: "browser:ref-reopen", name: "Precios", url: "https://stripe.com/pricing" }];
+/** The browser tabs the References examples name; `browser:ref-closed` is in neither list. */
+const REF_TABS = [
+  { id: "browser:ref-shop", name: "Checkout | Shop", url: "https://shopify.com/checkout" },
+  { id: "browser:ref-stripe", name: "Stripe Docs", url: "https://stripe.com/docs" },
+];
 
 /**
  * Every open card in an example as the user might have settled it: approvals
@@ -952,7 +979,16 @@ function Widget({ example, settled }: { example: Example; settled: boolean }) {
   const touched = blocks !== initial;
   const actions = use(ChatContext);
   const refActions = useMemo(
-    () => ({ ...actions, agents: example.agents ?? REF_AGENTS, worktrees: REF_TREES, resolvePath: (path: string) => (path.startsWith("/") ? path : null) }),
+    () => ({
+      ...actions,
+      agents: example.agents ?? REF_AGENTS,
+      worktrees: REF_TREES,
+      browserTabs: REF_TABS,
+      closedTabs: REF_CLOSED_TABS,
+      tabs: REF_TABS,
+      openTab: () => undefined,
+      resolvePath: (path: string) => (path.startsWith("/") ? path : null),
+    }),
     [actions, example.agents],
   );
   return (

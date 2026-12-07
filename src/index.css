@@ -1510,6 +1510,16 @@ button.crew-mention:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A browser tab's favicon, and a tab no longer open: its name stays, quieter, and opens nothing. */
+.crew-mention[data-kind="tab"] img.crew-mention-mark {
+  border-radius: 2px;
+}
+.crew-mention[data-gone] {
+  color: var(--color-text-muted);
+}
+.crew-mention[data-gone] .crew-mention-mark {
+  opacity: 0.6;
+}
 
 /* A letter in a pair's thread: grey, built for a long report, its markdown
    the chat's a notch smaller so a report fits the column. The chat owner's

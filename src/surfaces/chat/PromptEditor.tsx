@@ -61,7 +61,7 @@ type Props = {
   roomy?: boolean;
 };
 
-/** A bot, session, subagent or worktree an `@name` chip can stand for (its `kind`), with the icon it wears. */
+/** A bot, session, subagent, worktree or browser tab an `@name` chip can stand for (its `kind`), with the icon it wears. */
 type ChipAgent = { name: string; icon?: AgentIcon | undefined; kind?: string };
 const NO_AGENTS: readonly ChipAgent[] = [];
 
@@ -82,9 +82,10 @@ const ICONS: Record<string, string> = {
   command: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
   worktree:
     '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
 };
 
-const AGENT_KINDS = new Set(["bot", "session", "subagent", "worktree"]);
+const AGENT_KINDS = new Set(["bot", "session", "subagent", "worktree", "tab"]);
 const SVG = (paths: string, className: string) =>
   `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 // Lucide's square-terminal: a session whose CLI has no mark, as the transcript's mention draws it.
@@ -102,6 +103,7 @@ function mentionElement(text: string, kind: string, icon: AgentIcon | undefined)
   chip.dataset.kind = kind;
   if (kind === "bot" && icon?.ink) chip.style.setProperty("--mention-ink", icon.ink);
   if (kind === "worktree") chip.insertAdjacentHTML("beforeend", SVG(ICONS.worktree!, "crew-mention-mark"));
+  else if (kind === "tab" && !icon) chip.insertAdjacentHTML("beforeend", SVG(ICONS.globe!, "crew-mention-mark"));
   else if (icon && !icon.mask) {
     const face = document.createElement("img");
     face.className = kind === "bot" ? "crew-mention-face" : "crew-mention-mark";

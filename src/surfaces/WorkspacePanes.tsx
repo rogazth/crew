@@ -12,6 +12,7 @@ import type { BrowserTabPatch, Pane } from '../lib/tabs';
 import type { ProjectFile, Session, Tab, Workspace } from '../lib/types';
 import { homeFor } from '../lib/client/registry';
 import { homePath, resolvePath } from '../lib/terminalPaths';
+import { tabMentions, type TabMention } from '../lib/tabMentions';
 
 /**
  * A pane with where it runs resolved to a directory: where its session runs,
@@ -21,6 +22,12 @@ export type MountedPane = Pane & { cwd: string };
 
 type Props = {
   tab: Tab | null;
+  /** The strip on screen: the pages in it are what a chat's `@` names and a tab's chip opens. */
+  strip: readonly Tab[];
+  /** Its tabs closed this run, newest first: a chip naming one opens it again. */
+  closedStrip: readonly Tab[];
+  /** Brings a page to the front: open, closed this run, or from its saved stack (`saved`). */
+  onOpenPage: (tabId: string, saved?: { url: string; title: string }) => void;
   /** What the pane shows with no tab open. */
   empty?: ReactNode;
   panes: Pane[];
@@ -67,6 +74,9 @@ type Props = {
 /** Active surface plus the mounted turn chat, terminal and page overlays, of every workspace. */
 export function WorkspacePanes({
   tab,
+  strip,
+  closedStrip,
+  onOpenPage,
   empty,
   panes,
   workspaces,
@@ -121,6 +131,12 @@ export function WorkspacePanes({
     });
   }, [panes, placement, placeOf, workspaces]);
 
+  // A page's title changes as it loads: the list is made again only when what it says changed.
+  const pagesKey = JSON.stringify(tabMentions(strip));
+  const browserTabs = useMemo<TabMention[]>(() => JSON.parse(pagesKey) as TabMention[], [pagesKey]);
+  const closedKey = JSON.stringify(tabMentions(closedStrip));
+  const closedTabs = useMemo<TabMention[]>(() => JSON.parse(closedKey) as TabMention[], [closedKey]);
+
   // Bound to the workspace on screen, which is the only one a click can come
   // from: the panes behind it are hidden, so nothing there can reach these.
   const chat = useMemo<ChatActions>(
@@ -146,6 +162,9 @@ export function WorkspacePanes({
       },
       openSession: onOpenSession,
       openAgent: onOpenSession,
+      browserTabs,
+      closedTabs,
+      openTab: onOpenPage,
       files,
       processes,
       openProcessRun: onOpenProcessRun,
@@ -156,7 +175,7 @@ export function WorkspacePanes({
       startSession: onStartSession,
       openProvider: onOpenProvider,
     }),
-    [cwd, onOpenFile, onOpenFileInBrowser, onOpenFolder, onOpenSession, files, processes, onOpenProcessRun, onOpenConnectors, onOpenUsage, onOpenLogin, onConfirm, onStartSession, onOpenProvider],
+    [cwd, onOpenFile, onOpenFileInBrowser, onOpenFolder, onOpenSession, browserTabs, closedTabs, onOpenPage, files, processes, onOpenProcessRun, onOpenConnectors, onOpenUsage, onOpenLogin, onConfirm, onStartSession, onOpenProvider],
   );
   return (
     // Its own stacking context: a page an agent drives out of sight sits beneath every pane here, and nothing else.

@@ -22,6 +22,7 @@ import {
   pinTab,
   relativeTo,
   reopenTab,
+  bringPage,
   reorderTabs,
   selectTab,
   sessionTabId,
@@ -679,5 +680,31 @@ describe("blank tabs", () => {
 
   it("is titled New tab", () => {
     expect(tabTitle(newBlankTab(null), [])).toBe("New tab");
+  });
+});
+
+describe("bringPage", () => {
+  const page = (id: string, url = `https://${id}.test`): Tab => ({ id: `browser:${id}`, kind: "browser", url, title: id });
+  const strip = () => [page("p"), page("q")].reduce((state, tab) => openTab(state, tab), opened("a"));
+
+  it("selects a page that is open", () => {
+    const state = bringPage(selectTab(strip(), "session:a"), "browser:p");
+    expect(state.activeId).toBe("browser:p");
+    expect(state.tabs).toHaveLength(3);
+  });
+
+  it("brings a page closed this run back where it was, out of the closed tabs", () => {
+    const state = bringPage(closeTab(strip(), "browser:p"), "browser:p");
+    expect(state.tabs.map((tab) => tab.id)).toEqual(["session:a", "browser:p", "browser:q"]);
+    expect(state.activeId).toBe("browser:p");
+    expect(state.closed.some((tab) => tab.id === "browser:p")).toBe(false);
+  });
+
+  it("opens a page known only by its saved stack under the same id, and leaves the strip alone with neither", () => {
+    const state = bringPage(opened("a"), "browser:gone", { url: "https://gone.test/x", title: "Gone" });
+    expect(state.tabs.at(-1)).toEqual({ id: "browser:gone", kind: "browser", url: "https://gone.test/x", title: "Gone" });
+    expect(state.activeId).toBe("browser:gone");
+    const before = opened("a");
+    expect(bringPage(before, "browser:none")).toBe(before);
   });
 });

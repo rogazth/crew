@@ -1,11 +1,13 @@
 import type { Peer } from "./Beat";
 
-/** Who a mention names. `id` is a session's id, or a worktree's path; a name a note gave has none. */
+/** Who a mention names. `id` is a session's id, a worktree's path or a browser tab's id; a name a note gave has none. */
 export type MentionTarget = {
   id?: string | undefined;
   name: string;
-  kind: "bot" | "session" | "subagent" | "worktree";
+  kind: "bot" | "session" | "subagent" | "worktree" | "tab";
   provider?: string | undefined;
+  /** A tab's page, for its favicon. */
+  url?: string | undefined;
 };
 
 /** A session's kind as a mention draws it: a child session or a subagent is a subagent. */

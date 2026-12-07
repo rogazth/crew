@@ -15,6 +15,7 @@ import { WorkSegment, type PanelScope } from "./Panel";
 import { useChatActions } from "./context";
 import type { PromptHandle } from "./PromptEditor";
 import { PromptWell } from "./PromptWell";
+import type { TabMention } from "../../lib/tabMentions";
 import { AgentsClip, type AgentsLine, SubAgentsSegment, ContextRing, QuotaSegment, SendButton, SessionRemoteSegment, useQuota, WorktreeSegment } from "./ComposerParts";
 import { useWhere } from "./where";
 import { AgentPagesSegment } from "../browser/AgentPages";
@@ -71,6 +72,7 @@ const choiceOf = (session: Session): AgentChoice => ({
 const NO_ENTRIES: CommandEntry[] = [];
 const NO_AGENTS: readonly Session[] = [];
 const NO_TREES: readonly TreeMention[] = [];
+const NO_TABS: readonly TabMention[] = [];
 
 /** A control well in the chrome's dialect: hairline, radius 16, plus and model left, send right. */
 /** While the agent answers, reloading would take the process out from under it. */
@@ -108,7 +110,7 @@ export function Composer({
     apply: (edit) => field.current?.apply(edit),
     coordsAt: (at: number) => field.current?.coordsAt(at) ?? null,
   }));
-  const { files: projectFiles, agents = NO_AGENTS, worktrees = NO_TREES, confirm, resolvePath } = useChatActions();
+  const { files: projectFiles, agents = NO_AGENTS, worktrees = NO_TREES, tabs = NO_TABS, confirm, resolvePath } = useChatActions();
   // A file still uploading is something to send: the message waits for it, and goes when it lands.
   const uploading = uploads.some((upload) => upload.error === undefined);
   const canSend = ready && (draft.trim().length > 0 || files.length > 0 || uploading) && (!working || whileWorking !== undefined);
@@ -167,6 +169,7 @@ export function Composer({
         resolvePath={resolvePath}
         agents={agents}
         worktrees={worktrees}
+        tabs={tabs}
         commands={entries}
         onSlash={readCommands}
         onAction={runAction}

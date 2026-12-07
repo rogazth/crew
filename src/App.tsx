@@ -624,6 +624,9 @@ export function App() {
             <PanePlaceContext value={panePick}>
             <WorkspacePanes
               tab={tabs.active}
+              strip={tabs.tabs}
+              closedStrip={tabs.closed}
+              onOpenPage={tabs.openPage}
               empty={
                 isHome ? (
                   <HomeStart

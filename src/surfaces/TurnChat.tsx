@@ -20,10 +20,11 @@ import { markedCalls, turnTray } from "../lib/background";
 import { commandEntryId, conversationsOf, isAgentEntry, type PanelEntry } from "../lib/backgroundPanel";
 import type { ThreadRef } from "../lib/letters";
 import { descendantsOf, queuedLetters, sessionParty, withLetters } from "../lib/letters";
-import { answerAccess, isTheirs, useAccessRequests } from "./browser/useBrowserAccess";
+import { answerAccess, isTheirs, useAccessRequests, useUserAccess } from "./browser/useBrowserAccess";
 import { clearFirstPrompt, forgetUnsent, noteUnsent, peekFirstFiles, peekFirstPrompt, takeCarried } from "../lib/firstPrompt";
 import { linkMentions, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
 import { mentionedFiles, mentionTokens, wasPicked } from "../lib/mentions";
+import { mentionedTabs, rememberTabs, type TabMention } from "../lib/tabMentions";
 import { dispatchOf } from "../lib/slashCommands";
 import { sameQueue, transcriptPending, userQueue, whileWorkingOf } from "../lib/queue";
 import type { AgentChoice } from "../lib/providers";
@@ -59,6 +60,8 @@ type Props = {
   /** A letter the thread opens scrolled to. */
   focusLetter?: string;
 };
+
+const NO_TABS: readonly TabMention[] = [];
 
 /** The pane a thread covers: the outermost chat's, so a thread opened from inside another covers it whole. */
 const PaneContext = createContext<HTMLElement | null>(null);
@@ -174,7 +177,13 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
   );
   const trees = useRepoTrees(cwd);
   const worktrees = useMemo(() => treeMentions(trees), [trees]);
-  const chatActions = useMemo(() => ({ ...actions, openAgent, agents, worktrees }), [actions, openAgent, agents, worktrees]);
+  // The user's pages, for `@`, unless their browser is off for agents: a tab named then is one nobody could use.
+  const [browserAccess] = useUserAccess();
+  const [tabNames, setTabNames] = useState<readonly TabMention[]>(NO_TABS);
+  const knownTabs = rememberTabs(actions.browserTabs ?? NO_TABS, tabNames);
+  if (knownTabs !== tabNames) setTabNames(knownTabs);
+  const tabs = browserAccess === "never" ? NO_TABS : tabNames;
+  const chatActions = useMemo(() => ({ ...actions, openAgent, agents, worktrees, tabs }), [actions, openAgent, agents, worktrees, tabs]);
   const openOutput = useCallback(
     (commandId: string) => {
       closeThread();
@@ -324,8 +333,10 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
       }
       const { command, skills } = dispatchOf(text, menu?.entries ?? []);
       const asked = { mentions, ...(command ? { command } : {}), skills };
-      // The agents and worktrees it names go as links to their ids and paths, which the agent acts on; a command's arguments take none.
-      const sent = command ? text : linkMentions(text, mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents));
+      // The agents, worktrees and tabs it names go as links to their ids and paths, which the agent acts on; a command's arguments take none.
+      const sent = command
+        ? text
+        : linkMentions(text, mentionedAgents(text, agents), mentionedTrees(text, worktrees, agents), mentionedTabs(text, tabs, [...agents, ...worktrees]));
       setDraft("");
       setFiles([]);
       setSent((count) => count + 1);
@@ -335,7 +346,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
       if (working || waiting.length > 0) void pass(session, cwd, sent, attached, mode ?? "queue", asked);
       else void send(session, cwd, sent, attached, asked);
     },
-    [actions, agents, cwd, draft, files, hold, holding, menu, projectFiles, ready, session, uploading, waiting.length, whileWorking, working, worktrees],
+    [actions, agents, cwd, draft, files, hold, holding, menu, projectFiles, ready, session, uploading, waiting.length, whileWorking, working, worktrees, tabs],
   );
 
   // A choice a bot offered, picked: its words go as a message of the user's, steered or queued like one they typed.

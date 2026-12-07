@@ -280,12 +280,13 @@ the user sees a chip.";
 
 /// The `<browser>` block, the same for every reader that has the tools; the terminal's
 /// `initialize` says it too. Only the safety rules: how to drive a tab is in the tools' own descriptions.
-pub const BROWSER_USE: &str = "You have your own browser, in the background, and it works with the app closed: `open_tab` \
-opens there. The user's browser holds their tabs and sign-ins: use it only when they name a tab, their session or their \
-account, taking that tab from `list_tabs`. Never move to it on your own; using it asks the user first, and if they \
-decline, go on without it. When they ask to see a page you have, `show_tab` moves it to their browser. Before you reply, \
-`close_tab` the tabs you opened unless the user asked to keep them, and `release_tab` a user's tab when you are done. If a \
-call fails, read the error and retry rather than switching to another browser.";
+pub const BROWSER_USE: &str =
+    "Your own browser runs in the background, even with the app closed: `open_tab` opens there. The user's browser holds their \
+tabs and sign-ins: use it only when they name a tab, their session or their account, taking tabs from `list_tabs`. \
+Never move to it on your own; it asks the user first, and if they decline, go on without it. A tab of theirs is named \
+`[@Title](crew:<id>)`, by them and by you; never one of yours: `show_tab` it first. Before you reply, `close_tab` the \
+tabs you opened unless asked to keep them or you named them, and `release_tab` a user's tab when done. If a call \
+fails, read the error and retry instead of switching browsers.";
 
 // ---- rendering ---------------------------------------------------------------
 
