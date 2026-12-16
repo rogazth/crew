@@ -2459,6 +2459,22 @@ vaultAddress: string | null,
  */
 online: boolean, offlineSince: number | null, 
 /**
+ * The vault refused this machine's token: it was revoked there, or the vault replaced.
+ */
+refused: boolean, 
+/**
+ * How often the connection to the vault dropped in the last day.
+ */
+dropsToday: number, 
+/**
+ * Why it dropped last: silent, socket_error, close_frame...
+ */
+lastDrop: string | null, 
+/**
+ * The last ping to the vault, round trip.
+ */
+pingMs: number | null, 
+/**
  * Where this vault takes machines besides its own socket (this Mac's tailnet address).
  */
 listening: string | null, 

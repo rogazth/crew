@@ -20,11 +20,11 @@
 //!   the old one gives its grants back to their services and deletes them
 //!   (`vault_retire`), and every account signs in again on the new one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crew_core::connectors::flow::Connectors;
 use crew_core::connectors::machines::{self, InFlight, RateLimit, RelayError, VaultLink};
@@ -35,7 +35,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Calls one machine may make in a minute: there for runaway loops.
@@ -48,6 +48,36 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// and short of the shim's 320 s, so the answer or this error reaches it first.
 const TOOL_ANSWER_TIMEOUT: Duration = Duration::from_secs(315);
 const STATE_LISTEN: &str = "vault:listen";
+
+/// How often a member pings its vault. Nothing else crosses an idle link, and
+/// a link that died quietly (a sleep, a dropped route) is only noticed by
+/// what fails to come back.
+const PING_EVERY: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(15) };
+/// A member hearing nothing from its vault for this long gives the connection up.
+const SILENCE_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(30) };
+/// What a vault allows a member that pings, before it gives the connection up.
+const PEER_SILENCE_LIMIT: Duration = if cfg!(test) { Duration::from_millis(1500) } else { Duration::from_secs(45) };
+/// After this Mac slept, how long the vault has to answer a ping.
+const WAKE_CHECK: Duration = Duration::from_secs(5);
+/// The wait after a first failed try to reach the vault, doubled at each next one...
+const RETRY_FIRST: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(1) };
+/// ...to this at most.
+const RETRY_MOST: Duration = if cfg!(test) { Duration::from_millis(1500) } else { Duration::from_secs(15) };
+/// A connection that lasted this long was healthy: the next try is at once.
+const HEALTHY: Duration = Duration::from_secs(30);
+/// A vault that refused this machine's token is tried again only this often.
+const RETRY_REFUSED: Duration = Duration::from_secs(60);
+/// How long a call waits for a link that dropped a moment ago to come back.
+const WAIT_FOR_LINK: Duration = if cfg!(test) { Duration::from_secs(3) } else { Duration::from_secs(60) };
+/// A link down longer than this is not coming back soon: a call waits less on it.
+const LONG_DROP: Duration = Duration::from_secs(120);
+const WAIT_FOR_LONG_DROP: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(10) };
+/// How long a vault keeps a finished call's answer for a member that lost it on the way.
+const KEEP_ANSWERS: Duration = Duration::from_secs(600);
+/// The most those answers may weigh together.
+const KEEP_ANSWERS_BYTES: usize = 64 << 20;
+/// A ping slower than this is worth a line in the log.
+const SLOW_PING: Duration = Duration::from_secs(1);
 
 /// How a member reaches its vault, kept in `<data>/vault-link.json`.
 #[derive(Serialize, Deserialize, Clone)]
@@ -68,6 +98,10 @@ pub struct VaultHost {
     running: InFlight,
     /// Bumped on every change of the config: machines' connections tell theirs.
     changes: watch::Receiver<u64>,
+    /// This run of the daemon, told to members: an answer it kept exists only in this one.
+    boot: String,
+    /// Calls members sent, by their id: running, or their answer kept a while.
+    calls: Arc<Mutex<Calls>>,
 }
 
 impl VaultHost {
@@ -81,6 +115,8 @@ impl VaultHost {
             limit: RateLimit::new(CALLS_PER_MINUTE),
             running: InFlight::new(CALLS_IN_FLIGHT),
             changes,
+            boot: format!("{:016x}", rand::random::<u64>()),
+            calls: Arc::new(Mutex::new(Calls::default())),
         })
     }
 
@@ -92,7 +128,7 @@ impl VaultHost {
             let host = self.clone();
             tokio::spawn(async move {
                 if let Err(e) = host.listen(addr.clone()).await {
-                    eprintln!("[crewd] vault: couldn't listen for machines on {addr}: {e}");
+                    tracing::warn!(%addr, error = %e, "vault.listen_failed");
                 }
             });
         }
@@ -154,13 +190,17 @@ impl VaultHost {
         let grants = self.connectors.grant_count()? as u32;
         Ok(match link {
             Some(link) => {
-                let (online, offline_since) = link.state();
+                let state = link.snapshot();
                 VaultStatus {
                     holds: false,
                     vault_name: Some(link.config.vault_name.clone()),
                     vault_address: Some(link.config.address.clone()),
-                    online,
-                    offline_since,
+                    online: state.online,
+                    offline_since: state.offline_since,
+                    refused: state.refused,
+                    drops_today: state.drops_in_a_day(),
+                    last_drop: state.last_drop.clone(),
+                    ping_ms: state.ping_ms,
                     listening,
                     machines: Vec::new(),
                     grants,
@@ -172,6 +212,10 @@ impl VaultHost {
                 vault_address: None,
                 online: true,
                 offline_since: None,
+                refused: false,
+                drops_today: 0,
+                last_drop: None,
+                ping_ms: None,
                 listening,
                 machines: machines::machines(&self.store)?,
                 grants,
@@ -184,13 +228,13 @@ impl VaultHost {
             return Err("This machine uses another vault".into());
         }
         let (machine, token) = machines::mint(&self.store, name)?;
-        eprintln!("[crewd] vault: minted a token for {name} ({})", machine.id);
+        tracing::info!(machine = %name, id = %machine.id, "vault.machine_minted");
         Ok(VaultMinted { machine, token })
     }
 
     pub fn revoke(&self, id: &str) -> Result<(), String> {
         machines::revoke(&self.store, id)?;
-        eprintln!("[crewd] vault: revoked machine {id}");
+        tracing::info!(%id, "vault.machine_revoked");
         Ok(())
     }
 
@@ -200,6 +244,10 @@ impl VaultHost {
         let host = self.clone();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
+                // As the daemon's own socket does: a member that slept or left the
+                // tailnet is let go instead of held open.
+                let _ = stream.set_nodelay(true);
+                crate::notice_dead_peer(&stream);
                 let host = host.clone();
                 tokio::spawn(async move { host.serve_listener(stream).await });
             }
@@ -265,7 +313,7 @@ impl VaultHost {
         machines::revoke_all(&self.store)?;
         self.unlisten()?;
         let retired = self.connectors.run(move |c| async move { c.retire_grants(revoke).await }).await?;
-        eprintln!("[crewd] vault: {retired} grants were deleted here ({})", if revoke { "revoked first" } else { "not revoked" });
+        tracing::info!(retired, revoke, "vault.retired");
         Ok(retired)
     }
 
@@ -287,6 +335,7 @@ impl VaultHost {
         let Some(Ok(Message::Text(text))) = source.next().await else { return };
         let Ok(proto::Auth { auth }) = serde_json::from_str::<proto::Auth>(text.as_ref()) else { return };
         let Some(peer) = self.peer_of(&auth) else {
+            tracing::warn!(reason = "wrong_token", "vault.peer.refused");
             let _ = sink.close().await;
             return;
         };
@@ -305,6 +354,8 @@ impl VaultHost {
         if sink.send(Message::Text(hello.into())).await.is_err() {
             return;
         }
+        let began = Instant::now();
+        tracing::info!(machine = %peer.name, "vault.peer.connected");
         let mut changes = self.changes.clone();
         // Each request runs beside the others, so a slow call holds up neither
         // the next call nor the config. Its work is on the connectors' runtime:
@@ -312,28 +363,44 @@ impl VaultHost {
         let this = &*self;
         let peer = &peer;
         let mut running = FuturesUnordered::new();
-        loop {
+        // A member that pings is held to it: silence past the limit is a
+        // member gone without a word. One that never pinged (an older Crew)
+        // is left to the socket's keepalive, as before.
+        let mut pinging = false;
+        let mut heard = Instant::now();
+        let reason = loop {
+            let silence = tokio::time::sleep_until((heard + PEER_SILENCE_LIMIT).into());
             tokio::select! {
                 changed = changes.changed() => {
                     if changed.is_err() || !this.still_known(peer) {
-                        break;
+                        break "revoked";
                     }
-                    let Ok(event) = proto::event("vault-config", Value::Null).and_then(|e| serde_json::to_string(&e)) else { break };
+                    let Ok(event) = proto::event("vault-config", Value::Null).and_then(|e| serde_json::to_string(&e)) else { break "unwritable" };
                     if sink.send(Message::Text(event.into())).await.is_err() {
-                        break;
+                        break "write_failed";
                     }
                 }
                 msg = source.next() => {
-                    let Some(Ok(msg)) = msg else { break };
-                    let Message::Text(text) = msg else {
-                        if matches!(msg, Message::Close(_)) { break; }
-                        continue;
+                    let msg = match msg {
+                        Some(Ok(msg)) => msg,
+                        Some(Err(_)) => break "socket_error",
+                        None => break "socket_closed",
                     };
-                    let Ok(request) = serde_json::from_str::<Request>(text.as_ref()) else { break };
+                    heard = Instant::now();
+                    let text = match msg {
+                        Message::Text(text) => text,
+                        Message::Close(_) => break "close_frame",
+                        Message::Ping(_) => {
+                            pinging = true;
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    let Ok(request) = serde_json::from_str::<Request>(text.as_ref()) else { break "unreadable" };
                     // A token is checked at each request, not only on connecting:
                     // a revoked machine's open connection stops here.
                     if !this.still_known(peer) {
-                        break;
+                        break "revoked";
                     }
                     running.push(async move {
                         match this.peer_call(peer, &request.method, request.params).await {
@@ -343,13 +410,15 @@ impl VaultHost {
                     });
                 }
                 Some(answer) = running.next(), if !running.is_empty() => {
-                    let Ok(text) = serde_json::to_string(&answer) else { break };
+                    let Ok(text) = serde_json::to_string(&answer) else { break "unwritable" };
                     if sink.send(Message::Text(text.into())).await.is_err() {
-                        break;
+                        break "write_failed";
                     }
                 }
+                _ = silence, if pinging => break "silent",
             }
-        }
+        };
+        tracing::info!(machine = %peer.name, reason, up_ms = began.elapsed().as_millis() as u64, pending = running.len(), "vault.peer.closed");
         let _ = sink.close().await;
     }
 
@@ -365,6 +434,7 @@ impl VaultHost {
                 let snap = tokio::task::spawn_blocking(move || machines::snapshot(&store)).await.map_err(|e| e.to_string())??;
                 serde_json::to_value(snap).map_err(|e| e.to_string())
             }
+            "vault_session" => Ok(json!({ "boot": self.boot })),
             "vault_call" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
@@ -373,30 +443,56 @@ impl VaultHost {
                     tool: String,
                     #[serde(default)]
                     arguments: Value,
+                    /// The member's id for the call: sent again after a drop, it
+                    /// finds the call instead of running it twice.
+                    #[serde(default)]
+                    call_id: Option<String>,
+                }
+                let ask: Ask = serde_json::from_value(params).map_err(|e| e.to_string())?;
+                let key = ask.call_id.clone().map(|id| (machine.id.clone(), id));
+                if let Some(found) = key.as_ref().and_then(|key| lock(&self.calls).find(key)) {
+                    tracing::info!(machine = %machine.name, call_id = ?ask.call_id, tool = %ask.tool, "vault.peer.call_resumed");
+                    return found.answer().await;
                 }
                 if !self.limit.allow(&machine.id) {
-                    eprintln!("[crewd] vault: {} made too many calls", machine.name);
+                    tracing::warn!(machine = %machine.name, "vault.peer.too_many_calls");
                     return Err("Too many calls from this machine in a minute; wait a moment and try again.".into());
                 }
                 let Some(counted) = self.running.enter(&machine.id) else {
-                    eprintln!("[crewd] vault: {} has too many calls running", machine.name);
+                    tracing::warn!(machine = %machine.name, "vault.peer.too_many_running");
                     return Err("Too many calls running from this machine; wait for one to end and try again.".into());
                 };
-                let ask: Ask = serde_json::from_value(params).map_err(|e| e.to_string())?;
-                let (account, tool) = (ask.account_id.clone(), ask.tool.clone());
-                // On the connectors' runtime: it finishes even if this connection doesn't.
-                let answer = self
-                    .connectors
-                    .run(move |c| async move {
-                        let _counted = counted;
-                        Ok(c.call_for_machine(&ask.account_id, &ask.tool, ask.arguments).await)
-                    })
-                    .await?;
-                // Never the arguments or the answer: only who called what.
-                let outcome = if answer["isError"] == true { "failed" } else { "ok" };
-                eprintln!("[crewd] vault: {} called {tool} on account {account}: {outcome}", machine.name);
-                let _ = machines::called(&self.store, &machine.id);
-                Ok(answer)
+                let (done, answer) = watch::channel(None);
+                if let Some(key) = &key {
+                    lock(&self.calls).start(key.clone(), answer.clone());
+                }
+                let (connectors, calls, store) = (self.connectors.clone(), self.calls.clone(), self.store.clone());
+                let (machine_id, machine_name) = (machine.id.clone(), machine.name.clone());
+                // The call and its answer's keeping are a task of their own: both
+                // finish when the connection that asked doesn't.
+                tokio::spawn(async move {
+                    let began = Instant::now();
+                    let (account, tool, call_id) = (ask.account_id.clone(), ask.tool.clone(), ask.call_id.clone());
+                    let result = connectors
+                        .run(move |c| async move {
+                            let _counted = counted;
+                            Ok(c.call_for_machine(&ask.account_id, &ask.tool, ask.arguments).await)
+                        })
+                        .await;
+                    // Never the arguments or the answer: only who called what.
+                    let outcome = match &result {
+                        Ok(answer) if answer["isError"] == true => "failed",
+                        Ok(_) => "ok",
+                        Err(_) => "refused",
+                    };
+                    tracing::info!(machine = %machine_name, ?call_id, %tool, %account, outcome, ms = began.elapsed().as_millis() as u64, "vault.peer.call");
+                    let _ = machines::called(&store, &machine_id);
+                    if let Some(key) = key {
+                        lock(&calls).finish(key, &result);
+                    }
+                    let _ = done.send(Some(result));
+                });
+                Found::Running(answer).answer().await
             }
             "vault_tools_refresh" => {
                 #[derive(Deserialize)]
@@ -420,6 +516,86 @@ impl VaultHost {
     }
 }
 
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/* ── Calls kept on the vault ──────────────────────────────────────────── */
+
+type CallAnswer = Option<Result<Value, String>>;
+/// A call, by the machine that sent it and its id for it.
+type CallKey = (String, String);
+
+/// The calls members sent with an id: the running ones, and the answers of the
+/// finished ones for a while, so a member whose connection dropped gets its
+/// answer when it asks again instead of running the call twice. In memory
+/// only: a vault that restarts keeps none, and says so with its new boot.
+#[derive(Default)]
+struct Calls {
+    running: HashMap<CallKey, watch::Receiver<CallAnswer>>,
+    /// The answer, when it came, and what it weighs.
+    done: HashMap<CallKey, (Result<Value, String>, Instant, usize)>,
+    order: VecDeque<CallKey>,
+    bytes: usize,
+}
+
+enum Found {
+    Running(watch::Receiver<CallAnswer>),
+    Done(Result<Value, String>),
+}
+
+impl Found {
+    async fn answer(self) -> Result<Value, String> {
+        match self {
+            Found::Done(answer) => answer,
+            Found::Running(mut rx) => match rx.wait_for(Option::is_some).await {
+                Ok(answer) => answer.clone().unwrap_or_else(|| Err("The call ended without an answer".into())),
+                Err(_) => Err("The call ended without an answer".into()),
+            },
+        }
+    }
+}
+
+impl Calls {
+    fn find(&mut self, key: &CallKey) -> Option<Found> {
+        self.prune();
+        if let Some((answer, _, _)) = self.done.get(key) {
+            return Some(Found::Done(answer.clone()));
+        }
+        self.running.get(key).map(|rx| Found::Running(rx.clone()))
+    }
+
+    fn start(&mut self, key: CallKey, rx: watch::Receiver<CallAnswer>) {
+        self.running.insert(key, rx);
+    }
+
+    fn finish(&mut self, key: CallKey, answer: &Result<Value, String>) {
+        self.running.remove(&key);
+        let size = match answer {
+            Ok(value) => value.to_string().len(),
+            Err(line) => line.len(),
+        };
+        self.bytes += size;
+        self.done.insert(key.clone(), (answer.clone(), Instant::now(), size));
+        self.order.push_back(key);
+        self.prune();
+    }
+
+    /// Drops the oldest answers: past their time, or past the bytes they may weigh.
+    fn prune(&mut self) {
+        while let Some(key) = self.order.front() {
+            let expired = self.done.get(key).is_none_or(|(_, at, _)| at.elapsed() > KEEP_ANSWERS);
+            if !expired && self.bytes <= KEEP_ANSWERS_BYTES {
+                break;
+            }
+            let key = self.order.pop_front().expect("front");
+            if let Some((_, _, size)) = self.done.remove(&key) {
+                self.bytes -= size;
+            }
+        }
+    }
+}
+
 /* ── Calling the vault ────────────────────────────────────────────────── */
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
@@ -428,33 +604,126 @@ type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<T
 struct Peer {
     sink: futures_util::stream::SplitSink<Ws, Message>,
     source: futures_util::stream::SplitStream<Ws>,
+    /// The vault's run, when it says: an older vault keeps no answers to find again.
+    boot: Option<String>,
 }
 
-impl Peer {
-    async fn connect(address: &str, token: &str) -> Result<Self, String> {
-        let url = format!("ws://{address}");
-        let (ws, _) = tokio::time::timeout(CALL_TIMEOUT, tokio_tungstenite::connect_async(url))
-            .await
-            .map_err(|_| format!("{address} didn't answer"))?
-            .map_err(|e| format!("Couldn't reach {address}: {e}"))?;
-        let (mut sink, mut source) = ws.split();
-        sink.send(Message::Text(json!({ "auth": token }).to_string().into())).await.map_err(|e| e.to_string())?;
-        // The hello; a refused token closes instead.
-        match tokio::time::timeout(CALL_TIMEOUT, source.next()).await {
-            Ok(Some(Ok(Message::Text(_)))) => Ok(Peer { sink, source }),
-            _ => Err(format!("{address} refused the token")),
-        }
+/// Why a connection to the vault ended, or never began; the reason goes to the log.
+#[derive(Debug)]
+struct Ended {
+    reason: &'static str,
+    detail: String,
+}
+
+impl Ended {
+    fn new(reason: &'static str, detail: impl Into<String>) -> Self {
+        Ended { reason, detail: detail.into() }
     }
 }
 
+impl Peer {
+    async fn connect(address: &str, token: &str) -> Result<Self, Ended> {
+        let url = format!("ws://{address}");
+        let stream = tokio::time::timeout(CALL_TIMEOUT, TcpStream::connect(address))
+            .await
+            .map_err(|_| Ended::new("unreachable", format!("{address} didn't answer")))?
+            .map_err(|e| Ended::new("unreachable", format!("Couldn't reach {address}: {e}")))?;
+        // A dead route is found by the probes even with nothing to send.
+        let _ = stream.set_nodelay(true);
+        crate::notice_dead_peer(&stream);
+        let (ws, _) = tokio::time::timeout(
+            CALL_TIMEOUT,
+            tokio_tungstenite::client_async(url, tokio_tungstenite::MaybeTlsStream::Plain(stream)),
+        )
+        .await
+        .map_err(|_| Ended::new("unreachable", format!("{address} didn't open the connection")))?
+        .map_err(|e| Ended::new("unreachable", format!("Couldn't open the connection to {address}: {e}")))?;
+        let (mut sink, mut source) = ws.split();
+        let send = |e: tokio_tungstenite::tungstenite::Error| Ended::new("socket_error", e.to_string());
+        sink.send(Message::Text(json!({ "auth": token }).to_string().into())).await.map_err(send)?;
+        // The hello; a refused token is closed with a close frame instead.
+        match tokio::time::timeout(CALL_TIMEOUT, source.next()).await {
+            Ok(Some(Ok(Message::Text(_)))) => {}
+            Ok(Some(Ok(Message::Close(_)))) => {
+                return Err(Ended::new("refused", format!("{address} refused this machine's token")))
+            }
+            Ok(Some(Ok(other))) => return Err(Ended::new("unreadable", format!("{address} said {other:?} instead of hello"))),
+            Ok(Some(Err(e))) => return Err(Ended::new("socket_error", e.to_string())),
+            Ok(None) => return Err(Ended::new("socket_closed", format!("{address} closed before its hello"))),
+            Err(_) => return Err(Ended::new("no_hello", format!("{address} didn't say hello"))),
+        }
+        // Which run of the vault this is: request 0, answered before anything else is asked.
+        let ask = json!({ "id": 0, "method": "vault_session", "params": null }).to_string();
+        sink.send(Message::Text(ask.into())).await.map_err(send)?;
+        let boot = loop {
+            match tokio::time::timeout(CALL_TIMEOUT, source.next()).await {
+                Ok(Some(Ok(Message::Text(text)))) => {
+                    let value: Value = serde_json::from_str(text.as_ref()).unwrap_or_default();
+                    if value["id"] == 0 {
+                        // An older vault answers that it has no such method.
+                        break value["result"]["boot"].as_str().map(str::to_string);
+                    }
+                }
+                Ok(Some(Ok(Message::Close(_)) | Err(_)) | None) => {
+                    return Err(Ended::new("socket_closed", format!("{address} closed before it said which run it is")));
+                }
+                Ok(Some(Ok(_))) => {}
+                Err(_) => return Err(Ended::new("no_hello", format!("{address} didn't say which run it is"))),
+            }
+        };
+        Ok(Peer { sink, source, boot })
+    }
+}
+
+/// What a member knows of its link, for the window and for its calls.
+#[derive(Clone)]
+pub struct LinkState {
+    pub online: bool,
+    pub offline_since: Option<i64>,
+    /// The vault refused this machine's token: it was revoked, or the vault replaced.
+    pub refused: bool,
+    /// The vault's run on the open connection.
+    boot: Option<String>,
+    /// When the connection dropped after it was up, in the last day.
+    drops: VecDeque<i64>,
+    pub last_drop: Option<String>,
+    pub ping_ms: Option<u32>,
+}
+
+impl LinkState {
+    pub fn drops_in_a_day(&self) -> u32 {
+        let since = app_state::now_millis() - 24 * 3600 * 1000;
+        self.drops.iter().filter(|&&t| t >= since).count() as u32
+    }
+}
+
+/// How a request on the link ended.
+enum Sent {
+    Answer(Result<Value, String>),
+    /// No connection to send it on.
+    Unsent,
+    /// Sent, and the connection dropped before its answer.
+    Dropped,
+    /// Sent, and no answer within the time it had.
+    TimedOut,
+}
+
 /// A member's link to its vault: one connection kept open, the config copied
-/// over each time it changes, tool calls sent on it.
+/// over each time it changes, tool calls sent on it. A call that finds the
+/// link down waits a moment for it; one whose connection drops is asked for
+/// again by its id, which the vault answers without running it twice.
 pub struct Link {
     config: LinkConfig,
-    out: Mutex<Option<mpsc::UnboundedSender<String>>>,
+    out: Mutex<Option<mpsc::UnboundedSender<Message>>>,
     waiting: Mutex<HashMap<u32, oneshot::Sender<Value>>>,
     next: AtomicU32,
-    state: Mutex<(bool, Option<i64>)>,
+    state: Mutex<LinkState>,
+    /// Whether the link is up, for calls waiting on it.
+    up: watch::Sender<bool>,
+    /// A call that needs the link: the next try is now, not after the wait.
+    kick: Notify,
+    /// The config last copied, so a reconnection with nothing new changes nothing.
+    copied: Mutex<Option<u64>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -465,127 +734,336 @@ impl Link {
             out: Mutex::new(None),
             waiting: Mutex::new(HashMap::new()),
             next: AtomicU32::new(0),
-            state: Mutex::new((false, Some(app_state::now_millis()))),
+            state: Mutex::new(LinkState {
+                online: false,
+                offline_since: Some(app_state::now_millis()),
+                refused: false,
+                boot: None,
+                drops: VecDeque::new(),
+                last_drop: None,
+                ping_ms: None,
+            }),
+            up: watch::channel(false).0,
+            kick: Notify::new(),
+            copied: Mutex::new(None),
             task: Mutex::new(None),
         });
         let run = link.clone();
         let task = tokio::spawn(async move { run.run(store, connectors).await });
-        *link.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
+        *lock(&link.task) = Some(task);
         link
     }
 
     fn stop(&self) {
-        if let Some(task) = self.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(task) = lock(&self.task).take() {
             task.abort();
         }
-        self.out.lock().unwrap_or_else(|e| e.into_inner()).take();
+        lock(&self.out).take();
         // Whoever waits on an answer that can't come now hears at once.
-        self.waiting.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        lock(&self.waiting).clear();
     }
 
-    fn state(&self) -> (bool, Option<i64>) {
-        *self.state.lock().unwrap_or_else(|e| e.into_inner())
+    pub fn snapshot(&self) -> LinkState {
+        lock(&self.state).clone()
     }
 
-    fn went(&self, online: bool) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.0 != online {
-            *state = (online, (!online).then(app_state::now_millis));
+    fn went_up(&self, boot: Option<String>) {
+        let mut state = lock(&self.state);
+        state.online = true;
+        state.offline_since = None;
+        state.refused = false;
+        state.boot = boot;
+        drop(state);
+        self.up.send_replace(true);
+    }
+
+    fn went_down(&self, was_up: bool, ended: &Ended) {
+        let mut state = lock(&self.state);
+        if state.online || state.offline_since.is_none() {
+            state.offline_since = Some(app_state::now_millis());
         }
-    }
-
-    /// Connects, copies the config, and keeps at it; waits longer each time the vault doesn't answer.
-    async fn run(self: Arc<Self>, store: Store, connectors: Arc<Connectors>) {
-        let mut wait = Duration::from_secs(1);
-        loop {
-            match self.session(&store, &connectors).await {
-                Ok(()) => wait = Duration::from_secs(1),
-                Err(e) => eprintln!("[crewd] vault link: {e}"),
+        state.online = false;
+        state.boot = None;
+        state.refused = ended.reason == "refused";
+        if was_up {
+            let now = app_state::now_millis();
+            state.drops.push_back(now);
+            while state.drops.front().is_some_and(|&t| t < now - 24 * 3600 * 1000) {
+                state.drops.pop_front();
             }
-            self.went(false);
-            self.out.lock().unwrap_or_else(|e| e.into_inner()).take();
-            self.waiting.lock().unwrap_or_else(|e| e.into_inner()).clear();
-            tokio::time::sleep(wait).await;
-            wait = (wait * 2).min(Duration::from_secs(30));
+            state.last_drop = Some(ended.reason.to_string());
         }
+        drop(state);
+        self.up.send_replace(false);
+        lock(&self.out).take();
+        lock(&self.waiting).clear();
     }
 
-    async fn session(self: &Arc<Self>, store: &Store, connectors: &Arc<Connectors>) -> Result<(), String> {
-        let peer = Peer::connect(&self.config.address, &self.config.token).await?;
-        let (mut sink, mut source) = (peer.sink, peer.source);
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        *self.out.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
-        self.went(true);
-        eprintln!("[crewd] vault link: using the vault on {}", self.config.vault_name);
-        let writer = tokio::spawn(async move {
-            while let Some(text) = rx.recv().await {
-                if sink.send(Message::Text(text.into())).await.is_err() {
-                    break;
+    /// Connects, copies the config, and keeps at it. A try after a healthy
+    /// connection is at once; each one that fails waits longer, to `RETRY_MOST`.
+    async fn run(self: Arc<Self>, store: Store, connectors: Arc<Connectors>) {
+        let mut failed: u32 = 0;
+        loop {
+            let began = Instant::now();
+            let (was_up, ended) = self.session(&store, &connectors).await;
+            let up_for = began.elapsed();
+            let pending = lock(&self.waiting).len();
+            self.went_down(was_up, &ended);
+            if was_up {
+                tracing::warn!(vault = %self.config.vault_name, reason = ended.reason, detail = %ended.detail,
+                    up_ms = up_for.as_millis() as u64, pending, "vault.link.closed");
+            } else {
+                tracing::warn!(vault = %self.config.vault_name, reason = ended.reason, detail = %ended.detail, attempt = failed + 1, "vault.link.failed");
+            }
+            failed = if was_up && up_for >= HEALTHY { 0 } else { failed + 1 };
+            let wait = if ended.reason == "refused" { RETRY_REFUSED } else { retry_wait(failed) };
+            if !wait.is_zero() {
+                tracing::debug!(vault = %self.config.vault_name, attempt = failed, in_ms = wait.as_millis() as u64, "vault.link.retry");
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = self.kick.notified() => {}
                 }
             }
-        });
-        let sync = |link: Arc<Link>, store: Store, connectors: Arc<Connectors>| async move {
-            match link.request("vault_config", Value::Null, CALL_TIMEOUT).await {
-                Ok(Ok(value)) => match serde_json::from_value::<machines::Snapshot>(value) {
+        }
+    }
+
+    /// One connection, from its opening to its end: whether it was up, and why it ended.
+    async fn session(self: &Arc<Self>, store: &Store, connectors: &Arc<Connectors>) -> (bool, Ended) {
+        let began = Instant::now();
+        let peer = match Peer::connect(&self.config.address, &self.config.token).await {
+            Ok(peer) => peer,
+            Err(ended) => return (false, ended),
+        };
+        let (mut sink, mut source) = (peer.sink, peer.source);
+        let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+        *lock(&self.out) = Some(tx);
+        tracing::info!(vault = %self.config.vault_name, connect_ms = began.elapsed().as_millis() as u64,
+            boot = ?peer.boot, "vault.link.connected");
+        self.went_up(peer.boot);
+        tokio::spawn(self.clone().sync(store.clone(), connectors.clone()));
+        let mut ping = tokio::time::interval(PING_EVERY);
+        ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ping.tick().await;
+        // The vault must say something, a pong at least, before this.
+        let mut deadline = Instant::now() + SILENCE_LIMIT;
+        let mut pinged: Option<Instant> = None;
+        // The wall clock moves on while this Mac sleeps; the timers here don't.
+        let mut wall = std::time::SystemTime::now();
+        let ended = loop {
+            tokio::select! {
+                out = rx.recv() => {
+                    let Some(msg) = out else { break Ended::new("stopped", "the link was stopped") };
+                    if let Err(e) = sink.send(msg).await {
+                        break Ended::new("write_failed", e.to_string());
+                    }
+                }
+                msg = source.next() => {
+                    let msg = match msg {
+                        Some(Ok(msg)) => msg,
+                        Some(Err(e)) => break Ended::new("socket_error", e.to_string()),
+                        None => break Ended::new("socket_closed", format!("{} closed the connection", self.config.vault_name)),
+                    };
+                    deadline = Instant::now() + SILENCE_LIMIT;
+                    match msg {
+                        Message::Text(text) => self.heard(text.as_ref(), store, connectors),
+                        Message::Pong(_) => {
+                            if let Some(at) = pinged.take() {
+                                let took = at.elapsed();
+                                lock(&self.state).ping_ms = Some(took.as_millis() as u32);
+                                if took > SLOW_PING {
+                                    tracing::info!(vault = %self.config.vault_name, ping_ms = took.as_millis() as u64, "vault.link.slow_ping");
+                                }
+                            }
+                        }
+                        Message::Close(_) => break Ended::new("close_frame", format!("{} closed the connection", self.config.vault_name)),
+                        _ => {}
+                    }
+                }
+                _ = ping.tick() => {
+                    let now = std::time::SystemTime::now();
+                    let slept = now.duration_since(wall).unwrap_or_default() > PING_EVERY * 2 + Duration::from_secs(5);
+                    wall = now;
+                    if slept {
+                        // Whatever the socket thinks, the route may be gone: the vault answers soon or the link starts over.
+                        tracing::info!(vault = %self.config.vault_name, "vault.link.woke");
+                        deadline = deadline.min(Instant::now() + WAKE_CHECK);
+                    }
+                    pinged.get_or_insert_with(Instant::now);
+                    if let Err(e) = sink.send(Message::Ping(Vec::new().into())).await {
+                        break Ended::new("write_failed", e.to_string());
+                    }
+                }
+                _ = tokio::time::sleep_until(deadline.into()) => {
+                    break Ended::new("silent", format!("{} answered nothing for a while", self.config.vault_name));
+                }
+            }
+        };
+        let _ = sink.close().await;
+        (true, ended)
+    }
+
+    /// A frame from the vault: a change of config, or an answer.
+    fn heard(self: &Arc<Self>, text: &str, store: &Store, connectors: &Arc<Connectors>) {
+        let Ok(value) = serde_json::from_str::<Value>(text) else { return };
+        if value["event"].as_str() == Some("vault-config") {
+            tokio::spawn(self.clone().sync(store.clone(), connectors.clone()));
+            return;
+        }
+        if let Some(id) = value["id"].as_u64() {
+            if let Some(waiter) = lock(&self.waiting).remove(&(id as u32)) {
+                let _ = waiter.send(value);
+            }
+        }
+    }
+
+    /// Copies the vault's config, unless it is the one already copied.
+    async fn sync(self: Arc<Self>, store: Store, connectors: Arc<Connectors>) {
+        match self.request("vault_config", Value::Null, CALL_TIMEOUT).await {
+            Sent::Answer(Ok(value)) => {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                value.to_string().hash(&mut hasher);
+                let hash = hasher.finish();
+                if *lock(&self.copied) == Some(hash) {
+                    return;
+                }
+                match serde_json::from_value::<machines::Snapshot>(value) {
                     Ok(snap) => {
                         let done = tokio::task::spawn_blocking(move || machines::import(&store, &snap)).await;
                         if matches!(done, Ok(Ok(()))) {
+                            *lock(&self.copied) = Some(hash);
                             connectors.notify();
                         }
                     }
-                    Err(e) => eprintln!("[crewd] vault link: the config didn't read: {e}"),
-                },
-                Ok(Err(e)) => eprintln!("[crewd] vault link: the vault refused the config: {e}"),
-                Err(_) => {}
-            }
-        };
-        tokio::spawn(sync(self.clone(), store.clone(), connectors.clone()));
-        while let Some(msg) = source.next().await {
-            let Ok(Message::Text(text)) = msg else {
-                if matches!(msg, Ok(Message::Close(_)) | Err(_)) {
-                    break;
-                }
-                continue;
-            };
-            let Ok(value) = serde_json::from_str::<Value>(text.as_ref()) else { continue };
-            if value["event"].as_str() == Some("vault-config") {
-                tokio::spawn(sync(self.clone(), store.clone(), connectors.clone()));
-                continue;
-            }
-            if let Some(id) = value["id"].as_u64() {
-                if let Some(waiter) = self.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&(id as u32)) {
-                    let _ = waiter.send(value);
+                    Err(e) => tracing::warn!(error = %e, "vault.link.config_unreadable"),
                 }
             }
+            Sent::Answer(Err(e)) => tracing::warn!(error = %e, "vault.link.config_refused"),
+            _ => {}
         }
-        writer.abort();
-        Err(format!("{} closed the connection", self.config.vault_name))
     }
 
-    /// A call on the open connection: `Offline` when it could not be sent,
-    /// `Lost` when it was and no answer came, `Ok(Err)` when the vault refused.
-    async fn request(&self, method: &str, params: Value, wait: Duration) -> Result<Result<Value, String>, RelayError> {
+    /// A request on the open connection, waiting `wait` at most for its answer.
+    async fn request(&self, method: &str, params: Value, wait: Duration) -> Sent {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = oneshot::channel();
-        let out = self.out.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or(RelayError::Offline)?;
-        self.waiting.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
-        if out.send(json!({ "id": id, "method": method, "params": params }).to_string()).is_err() {
-            self.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-            return Err(RelayError::Offline);
+        let Some(out) = lock(&self.out).clone() else { return Sent::Unsent };
+        lock(&self.waiting).insert(id, tx);
+        let text = json!({ "id": id, "method": method, "params": params }).to_string();
+        if out.send(Message::Text(text.into())).is_err() {
+            lock(&self.waiting).remove(&id);
+            return Sent::Unsent;
         }
-        let answer = match tokio::time::timeout(wait, rx).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => return Err(RelayError::Lost),
+        match tokio::time::timeout(wait, rx).await {
+            Ok(Ok(answer)) => Sent::Answer(match answer["ok"].as_bool() {
+                Some(true) => Ok(answer["result"].clone()),
+                _ => Err(answer["error"].as_str().unwrap_or("The vault refused").to_string()),
+            }),
+            Ok(Err(_)) => Sent::Dropped,
             Err(_) => {
-                self.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-                return Err(RelayError::Lost);
+                lock(&self.waiting).remove(&id);
+                Sent::TimedOut
+            }
+        }
+    }
+
+    /// Waits for the link to be up, `most` at most, and asks it to try now.
+    async fn wait_up(&self, most: Duration) -> bool {
+        if *self.up.borrow() {
+            return true;
+        }
+        self.kick.notify_one();
+        let mut up = self.up.subscribe();
+        let came = tokio::time::timeout(most, up.wait_for(|up| *up)).await.is_ok_and(|seen| seen.is_ok());
+        came
+    }
+
+    /// How long a call that finds the link down waits for it: a while for a
+    /// drop of a moment, a little for one that has lasted.
+    fn patience(&self) -> Duration {
+        let since = lock(&self.state).offline_since;
+        let down_for = since.map(|t| (app_state::now_millis() - t).max(0) as u64).unwrap_or(0);
+        if Duration::from_millis(down_for) > LONG_DROP {
+            WAIT_FOR_LONG_DROP
+        } else {
+            WAIT_FOR_LINK
+        }
+    }
+
+    fn refused_line(&self) -> String {
+        format!(
+            "{} no longer lets this machine use its accounts. Connect this machine to it again in Settings, Integrations.",
+            self.config.vault_name
+        )
+    }
+
+    /// A tool call on the vault. One that was sent and whose connection
+    /// dropped is sent again by its id once the link is back: the same run of
+    /// the vault answers it without running it twice. A vault that restarted
+    /// in between knows nothing of it, so only a call that changes nothing
+    /// (`repeatable`) is sent once more; any other may have run.
+    async fn call_on_vault(&self, account_id: &str, tool: &str, arguments: Value, repeatable: bool) -> Result<Value, RelayError> {
+        let began = Instant::now();
+        let call_id = format!("{:016x}", rand::random::<u64>());
+        let params = json!({ "accountId": account_id, "tool": tool, "arguments": arguments, "callId": call_id });
+        // The vault's run it was last sent to, once it was sent.
+        let mut sent_to: Option<Option<String>> = None;
+        let mut repeated = false;
+        let mut resumed = 0u32;
+        let outcome = loop {
+            // A vault that refused this machine won't take it back by waiting.
+            if sent_to.is_none() && lock(&self.state).refused {
+                break Err(RelayError::Refused(self.refused_line()));
+            }
+            let left = TOOL_ANSWER_TIMEOUT.saturating_sub(began.elapsed());
+            let wait = if sent_to.is_some() { WAIT_FOR_LINK } else { self.patience() };
+            if !self.wait_up(wait.min(left)).await {
+                if lock(&self.state).refused {
+                    break Err(RelayError::Refused(self.refused_line()));
+                }
+                break Err(if sent_to.is_some() { RelayError::Lost } else { RelayError::Offline });
+            }
+            let boot = lock(&self.state).boot.clone();
+            if let Some(before) = &sent_to {
+                let same_run = before.is_some() && *before == boot;
+                if !same_run {
+                    if !repeatable || repeated {
+                        break Err(RelayError::Lost);
+                    }
+                    repeated = true;
+                }
+                resumed += 1;
+            }
+            let left = TOOL_ANSWER_TIMEOUT.saturating_sub(began.elapsed());
+            match self.request("vault_call", params.clone(), left).await {
+                Sent::Answer(answer) => break answer.map_err(RelayError::Refused),
+                // The link went down between the wait and the send: nothing left.
+                Sent::Unsent => continue,
+                Sent::Dropped => sent_to = Some(boot),
+                Sent::TimedOut => break Err(RelayError::Lost),
             }
         };
-        Ok(match answer["ok"].as_bool() {
-            Some(true) => Ok(answer["result"].clone()),
-            _ => Err(answer["error"].as_str().unwrap_or("The vault refused").to_string()),
-        })
+        let label = match &outcome {
+            Ok(_) => "ok",
+            Err(RelayError::Offline) => "offline",
+            Err(RelayError::Lost) => "lost",
+            Err(RelayError::Refused(_)) => "refused",
+        };
+        tracing::info!(vault = %self.config.vault_name, %call_id, tool, outcome = label, resumed,
+            ms = began.elapsed().as_millis() as u64, "vault.call");
+        outcome
     }
+}
+
+/// How long to wait before the next try, after `failed` tries in a row
+/// failed: at once after a healthy connection, then 1 s, 2 s, 4 s... up
+/// to `RETRY_MOST`, each a fifth more or less so machines don't try together.
+fn retry_wait(failed: u32) -> Duration {
+    if failed == 0 {
+        return Duration::ZERO;
+    }
+    let base = (RETRY_FIRST * (1u32 << (failed - 1).min(4))).min(RETRY_MOST);
+    base.mul_f64(rand::random_range(0.8..1.2))
 }
 
 impl VaultLink for Link {
@@ -594,19 +1072,17 @@ impl VaultLink for Link {
         account_id: &'a str,
         tool: &'a str,
         arguments: Value,
+        repeatable: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, RelayError>> + Send + 'a>> {
-        Box::pin(async move {
-            let params = json!({ "accountId": account_id, "tool": tool, "arguments": arguments });
-            self.request("vault_call", params, TOOL_ANSWER_TIMEOUT).await?.map_err(RelayError::Refused)
-        })
+        Box::pin(self.call_on_vault(account_id, tool, arguments, repeatable))
     }
 
     fn refresh_tools(&self, account_id: &str) {
         // No one waits: the answer finds no waiter and is dropped.
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        if let Some(out) = self.out.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            let _ =
-                out.send(json!({ "id": id, "method": "vault_tools_refresh", "params": { "accountId": account_id } }).to_string());
+        if let Some(out) = lock(&self.out).as_ref() {
+            let text = json!({ "id": id, "method": "vault_tools_refresh", "params": { "accountId": account_id } }).to_string();
+            let _ = out.send(Message::Text(text.into()));
         }
     }
 
@@ -615,6 +1091,55 @@ impl VaultLink for Link {
     }
 
     fn offline_since(&self) -> Option<i64> {
-        self.state().1
+        lock(&self.state).offline_since
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_try_after_a_healthy_connection_is_at_once_and_the_wait_grows_to_its_most() {
+        assert_eq!(retry_wait(0), Duration::ZERO);
+        let first = retry_wait(1);
+        assert!(first >= RETRY_FIRST.mul_f64(0.8) && first <= RETRY_FIRST.mul_f64(1.2), "{first:?}");
+        for failed in 5..40 {
+            let wait = retry_wait(failed);
+            assert!(wait <= RETRY_MOST.mul_f64(1.2) && wait >= RETRY_MOST.mul_f64(0.8), "{failed}: {wait:?}");
+        }
+    }
+
+    fn key(id: &str) -> (String, String) {
+        ("machine".into(), id.into())
+    }
+
+    #[tokio::test]
+    async fn a_call_asked_again_is_found_running_or_answered_and_never_run_twice() {
+        let mut calls = Calls::default();
+        assert!(calls.find(&key("a")).is_none(), "unknown: it never arrived");
+        let (tx, rx) = watch::channel(None);
+        calls.start(key("a"), rx);
+        let Some(Found::Running(rx)) = calls.find(&key("a")) else { panic!("running") };
+        let waiting = tokio::spawn(Found::Running(rx).answer());
+        let answer = Ok(json!({ "content": [] }));
+        calls.finish(key("a"), &answer);
+        tx.send(Some(answer.clone())).unwrap();
+        assert_eq!(waiting.await.unwrap(), answer);
+        let Some(found) = calls.find(&key("a")) else { panic!("kept") };
+        assert_eq!(found.answer().await, answer);
+        assert!(calls.find(&key("b")).is_none());
+    }
+
+    #[test]
+    fn kept_answers_stay_under_their_bytes() {
+        let mut calls = Calls::default();
+        let big = Ok(Value::String("x".repeat(KEEP_ANSWERS_BYTES / 3)));
+        for id in ["a", "b", "c", "d"] {
+            calls.finish(key(id), &big);
+        }
+        assert!(calls.bytes <= KEEP_ANSWERS_BYTES);
+        assert!(calls.find(&key("a")).is_none(), "the oldest went first");
+        assert!(calls.find(&key("d")).is_some());
     }
 }

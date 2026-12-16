@@ -178,12 +178,16 @@ pub enum RelayError {
 
 /// How a machine that is not the vault reaches it (`crewd`'s link).
 pub trait VaultLink: Send + Sync {
-    /// Runs a tool on the vault. Never retried: it may send an email.
+    /// Runs a tool on the vault. A call that may have run is never sent
+    /// twice to be run again: it may send an email. Only a `repeatable` one
+    /// (a tool that says it changes nothing) is, once, when the vault
+    /// restarted before it answered.
     fn call<'a>(
         &'a self,
         account_id: &'a str,
         tool: &'a str,
         arguments: serde_json::Value,
+        repeatable: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, RelayError>> + Send + 'a>>;
     /// Asks the vault to list the account's tools again if its list is old. A
     /// change comes back with the config.
