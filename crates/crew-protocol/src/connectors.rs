@@ -139,6 +139,18 @@ pub struct VaultStatus {
     pub online: bool,
     #[ts(type = "number | null")]
     pub offline_since: Option<i64>,
+    /// The vault refused this machine's token: it was revoked there, or the vault replaced.
+    #[serde(default)]
+    pub refused: bool,
+    /// How often the connection to the vault dropped in the last day.
+    #[serde(default)]
+    pub drops_today: u32,
+    /// Why it dropped last: silent, socket_error, close_frame...
+    #[serde(default)]
+    pub last_drop: Option<String>,
+    /// The last ping to the vault, round trip.
+    #[serde(default)]
+    pub ping_ms: Option<u32>,
     /// Where this vault takes machines besides its own socket (this Mac's tailnet address).
     pub listening: Option<String>,
     /// The machines using this one, when it is the vault.

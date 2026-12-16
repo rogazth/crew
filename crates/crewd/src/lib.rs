@@ -1238,7 +1238,7 @@ const PEER_TIMEOUT: Duration = Duration::from_secs(60);
 /// terminal it watched to that window's credit. Keepalive probes find a peer
 /// that answers nothing, and the user timeout one that leaves what was sent
 /// unacknowledged; either ends the socket, and the terminals run free.
-fn notice_dead_peer(stream: &TcpStream) {
+pub(crate) fn notice_dead_peer(stream: &TcpStream) {
     use std::os::fd::AsRawFd;
     let fd = stream.as_raw_fd();
     let set = |level: libc::c_int, name: libc::c_int, value: libc::c_int| unsafe {
@@ -4602,7 +4602,7 @@ mod tests {
         a.shutdown();
         let lost = tokio::task::spawn_blocking(move || running.join().unwrap()).await.unwrap();
         let line = lost["result"]["content"][0]["text"].as_str().unwrap_or_default();
-        assert!(line.contains("create_page may have run"), "{lost}");
+        assert!(line.contains("during create_page. It may have run"), "{lost}");
         assert_eq!(tool_calls(), 1, "not tried again");
 
         let call_again = call.clone();
@@ -4611,13 +4611,330 @@ mod tests {
             let call_again = call_again.clone();
             let answered = tokio::task::spawn_blocking(move || call_again(serde_json::json!({})).join().unwrap()).await.unwrap();
             offline = answered["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string();
-            if offline.contains("is offline") {
+            if offline.contains("couldn't reach") {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert!(offline.contains("the vault on the Mac is offline since"), "{offline}");
+        assert!(offline.contains("couldn't reach the Mac, where this account is signed in since"), "{offline}");
+        assert!(offline.contains("Nothing was sent"), "{offline}");
         assert_eq!(tool_calls(), 1, "nothing was sent");
+        b.shutdown();
+    }
+
+    /// A road between two machines the test can cut: `cut` drops every open
+    /// connection, `close` refuses new ones until `open`, `mute` keeps the
+    /// connections open and carries nothing, the way a route that died does.
+    struct Road {
+        addr: String,
+        target: Arc<std::sync::Mutex<String>>,
+        conns: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+        open: Arc<std::sync::atomic::AtomicBool>,
+        muted: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Road {
+        async fn to(target: String) -> Road {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap().to_string();
+            let conns: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>> = Default::default();
+            let (open, muted) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+            let target = Arc::new(std::sync::Mutex::new(target));
+            let (c, o, m, t) = (conns.clone(), open.clone(), muted.clone(), target.clone());
+            tokio::spawn(async move {
+                while let Ok((inbound, _)) = listener.accept().await {
+                    if !o.load(Ordering::SeqCst) {
+                        drop(inbound);
+                        continue;
+                    }
+                    let (target, m) = (t.lock().unwrap().clone(), m.clone());
+                    c.lock().unwrap().push(tokio::spawn(async move {
+                        let Ok(outbound) = tokio::net::TcpStream::connect(&target).await else { return };
+                        let (ri, wi) = inbound.into_split();
+                        let (ro, wo) = outbound.into_split();
+                        let pipe = |m: Arc<AtomicBool>| {
+                            move |mut r: tokio::net::tcp::OwnedReadHalf, mut w: tokio::net::tcp::OwnedWriteHalf| async move {
+                                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                                let mut buf = vec![0u8; 65536];
+                                loop {
+                                    let Ok(n) = r.read(&mut buf).await else { return };
+                                    if n == 0 {
+                                        return;
+                                    }
+                                    if m.load(Ordering::SeqCst) {
+                                        continue;
+                                    }
+                                    if w.write_all(&buf[..n]).await.is_err() {
+                                        return;
+                                    }
+                                }
+                            }
+                        };
+                        let (up, down) = (pipe(m.clone()), pipe(m));
+                        tokio::select! {
+                            _ = up(ri, wo) => {}
+                            _ = down(ro, wi) => {}
+                        }
+                    }));
+                }
+            });
+            Road { addr, target, conns, open, muted }
+        }
+        fn retarget(&self, to: String) {
+            *self.target.lock().unwrap() = to;
+        }
+        fn cut(&self) {
+            for conn in self.conns.lock().unwrap().drain(..) {
+                conn.abort();
+            }
+        }
+        fn close(&self) {
+            self.open.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn reopen(&self) {
+            self.open.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn mute(&self, muted: bool) {
+            self.muted.store(muted, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// A vault A with the fake signed in, and B using it through a road the
+    /// test can cut. Returns the call B's sessions make, by tool and arguments.
+    async fn vault_over_a_road(
+        name: &str,
+    ) -> (
+        Handle,
+        Handle,
+        Road,
+        crew_core::connectors::fake_server::FakeServer,
+        impl Fn(&str, Value) -> Value + Clone,
+        Ws,
+        std::path::PathBuf,
+    ) {
+        use crew_core::connectors::{fake_server, net};
+        net::allow_insecure_for_tests();
+        let fake = fake_server::start(fake_server::Options::default()).await;
+        let (dir_a, dir_b) = (test_dir(&format!("{name}-a")), test_dir(&format!("{name}-b")));
+        let a = vault_on_file(&dir_a);
+        let (b, bridge_b) = test_serve_bridged(&dir_b);
+        let mut wa = connect_authed(&a).await;
+        let mut wb = connect_authed(&b).await;
+        let added = rpc(&mut wa, 1, "connector_add", serde_json::json!({ "url": fake.mcp_url, "name": "Fake" })).await;
+        let connector: proto::Connector = serde_json::from_value(added.result.expect("added")).unwrap();
+        let started = rpc(&mut wa, 2, "connector_connect", serde_json::json!({ "connectorId": connector.id })).await;
+        let sign_in: proto::SignIn = serde_json::from_value(started.result.expect("sign in")).unwrap();
+        let answer = net::client().get(&sign_in.auth_url).send().await.expect("authorize");
+        let caught = answer.headers()["location"].to_str().unwrap().to_string();
+        assert!(rpc(&mut wa, 3, "vault_callback", serde_json::json!({ "state": sign_in.state, "url": caught }))
+            .await
+            .error
+            .is_none());
+        let minted = rpc(&mut wa, 4, "vault_mint", serde_json::json!({ "name": "devbox" })).await;
+        let minted: proto::VaultMinted = serde_json::from_value(minted.result.expect("minted")).unwrap();
+        let road = Road::to(a.url().trim_start_matches("ws://").trim_end_matches('/').to_string()).await;
+        let join = serde_json::json!({ "address": road.addr, "token": minted.token, "vaultName": "falcon" });
+        assert!(rpc(&mut wb, 5, "vault_join", join).await.error.is_none());
+        for _ in 0..100 {
+            let list = rpc(&mut wb, 6, "connectors_list", Value::Null).await.result.unwrap_or_default();
+            if list.as_array().is_some_and(|l| !l.is_empty()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let session_id = seed_bot(&mut wb, dir_b.to_str().unwrap()).await;
+        let info = bridge_b.info().expect("info");
+        let token = bridge_b.mint(&session_id);
+        let call = move |tool: &str, arguments: Value| {
+            let payload = serde_json::json!({ "token": token, "method": "tools/call",
+                "params": { "_crewConnector": "fake", "name": tool, "arguments": arguments } });
+            unix_call(&info.socket_path, &payload)
+        };
+        (a, b, road, fake, call, wb, dir_a)
+    }
+
+    /// A daemon whose grants are on a file in `dir`, so another one started
+    /// there after it, the way a restart does, has them.
+    fn vault_on_file(dir: &std::path::Path) -> Handle {
+        let pty = PtyHost::new();
+        let store = Store::open(dir.join("crew.sqlite3")).expect("store");
+        serve(Config {
+            processes: ProcessHost::new(store.clone(), pty.clone(), dir),
+            pty,
+            store,
+            agents: AgentHost::new(),
+            // Its own each time: a daemon stopped in a test may still hold the last one's socket.
+            bridge: Bridge::start(test_dir(&format!("vb{:x}", rand::random::<u32>()))).expect("bridge"),
+            vault: Some(crew_core::connectors::vault::VaultAt { file: dir.join("vault.json"), keychain: None }),
+        })
+        .expect("serve")
+    }
+
+    /// The vault stops and starts again, at a new address the road leads to.
+    async fn restart_vault(a: Handle, dir: &std::path::Path, road: &Road) -> Handle {
+        a.shutdown();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let again = vault_on_file(dir);
+        road.retarget(again.url().trim_start_matches("ws://").trim_end_matches('/').to_string());
+        again
+    }
+
+    fn line(answer: &Value) -> String {
+        answer["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string()
+    }
+
+    async fn status_of(ws: &mut Ws) -> proto::VaultStatus {
+        serde_json::from_value(rpc(ws, 50, "vault_status", Value::Null).await.result.unwrap()).unwrap()
+    }
+
+    /// A call whose connection drops while it runs is found again on the
+    /// same vault once the link is back: it answers, and ran once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_call_cut_off_while_it_runs_is_answered_after_the_link_comes_back_and_runs_once() {
+        let (a, b, road, fake, call, _wb, _) = vault_over_a_road("resume").await;
+        let tool_calls = || fake.requests().iter().filter(|r| r.body.contains("tools/call")).count();
+        let c = call.clone();
+        let running = std::thread::spawn(move || c("create_page", serde_json::json!({ "delayMs": 1500 })));
+        for _ in 0..100 {
+            if tool_calls() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(tool_calls(), 1, "the call reached the service");
+        road.cut();
+        let answered = tokio::task::spawn_blocking(move || running.join().unwrap()).await.unwrap();
+        assert_eq!(answered["result"]["structuredContent"]["arguments"]["delayMs"], 1500, "{answered}");
+        assert_eq!(tool_calls(), 1, "it ran once");
+        a.shutdown();
+        b.shutdown();
+    }
+
+    /// A call that finds the link down waits for it a moment instead of failing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_call_waits_for_a_link_that_dropped_a_moment_ago() {
+        let (a, b, road, _fake, call, mut wb, _) = vault_over_a_road("wait").await;
+        road.close();
+        road.cut();
+        for _ in 0..100 {
+            if !status_of(&mut wb).await.online {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let down = status_of(&mut wb).await;
+        assert!(!down.online && down.drops_today == 1, "{down:?}");
+        let c = call.clone();
+        let waiting = std::thread::spawn(move || c("search", serde_json::json!({ "text": "x" })));
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        road.reopen();
+        let answered = tokio::task::spawn_blocking(move || waiting.join().unwrap()).await.unwrap();
+        assert_eq!(answered["result"]["structuredContent"]["arguments"]["text"], "x", "{answered}");
+        assert!(status_of(&mut wb).await.online);
+        a.shutdown();
+        b.shutdown();
+    }
+
+    /// A route that dies without a word is noticed by the pings, and the link
+    /// starts over on its own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_that_goes_silent_is_given_up_and_comes_back() {
+        let (a, b, road, _fake, call, mut wb, _) = vault_over_a_road("silent").await;
+        road.mute(true);
+        let mut dropped = None;
+        for _ in 0..200 {
+            let status = status_of(&mut wb).await;
+            if !status.online {
+                dropped = Some(status);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let dropped = dropped.expect("the silence was noticed");
+        assert_eq!(dropped.last_drop.as_deref(), Some("silent"), "{dropped:?}");
+        road.mute(false);
+        road.cut();
+        let answered = tokio::task::spawn_blocking(move || call("search", serde_json::json!({ "text": "back" }))).await.unwrap();
+        assert_eq!(answered["result"]["structuredContent"]["arguments"]["text"], "back", "{answered}");
+        let mut status = status_of(&mut wb).await;
+        for _ in 0..100 {
+            if status.ping_ms.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            status = status_of(&mut wb).await;
+        }
+        assert!(status.online && status.ping_ms.is_some() && status.drops_today == 1, "{status:?}");
+        a.shutdown();
+        b.shutdown();
+    }
+
+    /// A machine the vault no longer knows hears so, instead of "offline" forever.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_machine_the_vault_revoked_is_told_to_connect_again() {
+        let (a, b, _road, _fake, call, mut wb, _) = vault_over_a_road("revoked").await;
+        let mut wa = connect_authed(&a).await;
+        let status: proto::VaultStatus =
+            serde_json::from_value(rpc(&mut wa, 60, "vault_status", Value::Null).await.result.unwrap()).unwrap();
+        let id = status.machines[0].id.clone();
+        assert!(rpc(&mut wa, 61, "vault_revoke", serde_json::json!({ "machineId": id })).await.error.is_none());
+        // Its open connection ends at its next request; the next one is refused.
+        let c = call.clone();
+        let _ = tokio::task::spawn_blocking(move || c("search", serde_json::json!({ "text": "x" }))).await.unwrap();
+        let mut refused = None;
+        for _ in 0..200 {
+            let status = status_of(&mut wb).await;
+            if status.refused {
+                refused = Some(status);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let refused = refused.expect("refused");
+        assert!(!refused.online, "{refused:?}");
+        let began = std::time::Instant::now();
+        let answered = tokio::task::spawn_blocking(move || call("search", serde_json::json!({}))).await.unwrap();
+        assert!(line(&answered).contains("no longer lets this machine use its accounts"), "{answered}");
+        assert!(began.elapsed() < Duration::from_secs(1), "said at once");
+        a.shutdown();
+        b.shutdown();
+    }
+
+    /// A vault that restarts while a call runs knows nothing of it: a call
+    /// that changes things says it may have run; one that only reads is sent
+    /// again and answers.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn after_a_vault_restart_only_a_call_that_reads_is_sent_again() {
+        let (a, b, road, fake, call, _wb, dir_a) = vault_over_a_road("restart").await;
+        let tool_calls = || fake.requests().iter().filter(|r| r.body.contains("tools/call")).count();
+        // The fake's `search` says it only reads; `create_page` doesn't.
+        let c = call.clone();
+        let writing = std::thread::spawn(move || c("create_page", serde_json::json!({ "delayMs": 1500 })));
+        for _ in 0..100 {
+            if tool_calls() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let a = restart_vault(a, &dir_a, &road).await;
+        road.cut();
+        let lost = tokio::task::spawn_blocking(move || writing.join().unwrap()).await.unwrap();
+        assert!(line(&lost).contains("during create_page. It may have run"), "{lost}");
+        let c = call.clone();
+        let reading = std::thread::spawn(move || c("search", serde_json::json!({ "text": "r", "delayMs": 1500 })));
+        let before = tool_calls();
+        for _ in 0..100 {
+            if tool_calls() == before + 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let a = restart_vault(a, &dir_a, &road).await;
+        road.cut();
+        let answered = tokio::task::spawn_blocking(move || reading.join().unwrap()).await.unwrap();
+        assert_eq!(answered["result"]["structuredContent"]["arguments"]["text"], "r", "{answered}");
+        a.shutdown();
         b.shutdown();
     }
 

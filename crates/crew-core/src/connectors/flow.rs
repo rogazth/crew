@@ -714,25 +714,36 @@ impl Connectors {
         call.unwrap_or_else(|Unavailable(line)| tool_error(&line))
     }
 
-    /// A call sent to the vault. It is never tried again: once sent, it may
-    /// have run.
+    /// A call sent to the vault. The link waits a moment for a vault that
+    /// dropped, and finds a call again after a drop; what reaches here is the
+    /// rest, told so the model knows whether anything happened.
     async fn forward(&self, link: &dyn VaultLink, account_id: &str, name: &str, arguments: Value) -> Value {
         let label = self.label(account_id);
         let vault = link.vault_name();
         if arguments.to_string().len() > MAX_RELAYED_BYTES {
-            return tool_error(&format!("{label}: the arguments of {name} are too large to send to the vault on {vault}."));
+            return tool_error(&format!("{label}: the arguments of {name} are too large to send to {vault}."));
         }
-        match link.call(account_id, name, arguments).await {
+        let repeatable = self.changes_nothing(account_id, name);
+        match link.call(account_id, name, arguments, repeatable).await {
             Ok(answer) => answer,
             Err(RelayError::Offline) => {
                 let since = link.offline_since().map(|t| format!(" since {}", super::machines::clock(t))).unwrap_or_default();
-                tool_error(&format!("{label}: the vault on {vault} is offline{since}"))
+                tool_error(&format!(
+                    "{label}: couldn't reach {vault}, where this account is signed in{since}. Nothing was sent, so it is safe to try again in a minute."
+                ))
             }
             Err(RelayError::Lost) => tool_error(&format!(
-                "{label}: the connection to the vault on {vault} dropped during this call. {name} may have run; check before trying it again."
+                "{label}: lost the connection to {vault} during {name}. It may have run: check before trying it again."
             )),
             Err(RelayError::Refused(line)) => tool_error(&line),
         }
+    }
+
+    /// Whether the tool says it only reads, in the copy of its definition.
+    fn changes_nothing(&self, account_id: &str, name: &str) -> bool {
+        super::listed_tools(&self.store, account_id).ok().is_some_and(|tools| {
+            tools.iter().any(|t| t["name"] == name && t["annotations"]["readOnlyHint"].as_bool() == Some(true))
+        })
     }
 
     /// A call another machine sent: its answer, unless it is too large to go back.
@@ -1025,6 +1036,7 @@ mod tests {
             account_id: &'a str,
             tool: &'a str,
             arguments: Value,
+            _repeatable: bool,
         ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, RelayError>> + Send + 'a>> {
             Box::pin(async move {
                 let reach = *self.reach.lock().unwrap();
@@ -1090,14 +1102,14 @@ mod tests {
         // The vault away: the call says so at once, and nothing is sent.
         *link.reach.lock().unwrap() = Reach::Offline;
         let answer = machine.block_on(machine.call(&id, "search", json!({ "text": "b" })));
-        assert!(line_of(&answer).contains("the vault on devbox is offline since"), "{answer}");
+        assert!(line_of(&answer).contains("couldn't reach devbox, where this account is signed in since"), "{answer}");
         assert_eq!(answer["isError"], true);
         assert_eq!(tool_calls(&fake), 1);
 
         // The answer lost on its way back: said so, and not tried again.
         *link.reach.lock().unwrap() = Reach::LosesAnswers;
         let answer = machine.block_on(machine.call(&id, "create_page", json!({ "text": "c" })));
-        assert!(line_of(&answer).contains("create_page may have run"), "{answer}");
+        assert!(line_of(&answer).contains("during create_page. It may have run"), "{answer}");
         assert_eq!(tool_calls(&fake), 2, "it ran once");
     }
 
