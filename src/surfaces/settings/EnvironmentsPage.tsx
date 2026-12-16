@@ -27,7 +27,7 @@ import { Alert, AlertActions, Button, Field, IconButton, Overlay, PANEL, ROW, Sw
 import { useEnvLinks } from "../../hooks/useEnvLinks";
 import { useMachineMetrics } from "../../hooks/useMachineMetrics";
 import * as api from "../../lib/api";
-import { LOCAL, envOf, reconnect, refreshRemotes, type EnvLink } from "../../lib/client/registry";
+import { LOCAL, envOf, expectDrop, reconnect, refreshRemotes, type EnvLink } from "../../lib/client/registry";
 import { whereOf } from "../../lib/envText";
 import { openUrl, remotesHost } from "../../lib/host";
 import type { MachineSample } from "../../lib/protocol";
@@ -125,16 +125,29 @@ export function EnvironmentsPage({ workspaces }: Props) {
       .catch((reason: unknown) => toast(`${link.name}: ${message(reason)}`, "danger"));
   const updateNow = (link: EnvLink) =>
     run(link, "Updating", async () => {
-      const warning = (await host?.update(link.id))?.warning ?? null;
-      await refreshRemotes();
-      reconnect(link.id);
+      // The update restarts its crewd: the drop is expected, and the toast below says how it went.
+      const release = expectDrop(link.id, "update");
+      let warning: string | null;
+      try {
+        warning = (await host?.update(link.id))?.warning ?? null;
+        await refreshRemotes();
+        reconnect(link.id);
+      } finally {
+        release();
+      }
       // Updated and running either way; lingering off is said in place of the usual.
       toast(warning ? `${link.name}: ${warning}` : `${link.name} is up to date`, warning ? "danger" : "success");
     });
   const restart = (link: EnvLink) =>
     run(link, "Restarting", async () => {
-      await host?.restart(link.id);
-      reconnect(link.id);
+      // The user asked for it: the drop is said only if it does not come back.
+      const release = expectDrop(link.id, "restart");
+      try {
+        await host?.restart(link.id);
+        reconnect(link.id);
+      } finally {
+        release();
+      }
     });
 
   const noTailscale = tailnet?.state === "missing";
@@ -248,8 +261,15 @@ export function EnvironmentsPage({ workspaces }: Props) {
           workspaces={count(removing.id)}
           onClose={() => setRemoving(null)}
           onRemove={async (wipe) => {
-            const { warning } = await host.remove(removing.id, wipe);
-            await refreshRemotes();
+            // Its crewd stops before it leaves the list; once gone nothing more is said of it.
+            const release = expectDrop(removing.id, "remove");
+            let warning: string | null;
+            try {
+              ({ warning } = await host.remove(removing.id, wipe));
+              await refreshRemotes();
+            } finally {
+              release();
+            }
             readTailnet();
             toast(warning ?? `Removed ${removing.name}.`, warning ? "warning" : "success");
           }}
