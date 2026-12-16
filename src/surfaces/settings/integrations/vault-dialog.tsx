@@ -12,6 +12,7 @@ import { RowAction } from "./bits";
 import { Dialog, DialogFooter, DialogHeader } from "./dialog";
 import { plural, ui } from "./lib";
 import { reload } from "./store";
+import { linkLine } from "../../../lib/vaultLink";
 import { changeVault, needsTailscale, refreshVault, useVault, type Machine } from "./vault";
 
 /** One line on where a machine stands with the vault. */
@@ -24,7 +25,7 @@ function standing(machine: Machine, vaultEnv: string): string {
   }
   if (!status) return "Can’t be reached";
   if (status.holds) return "Not connected";
-  return status.online ? `Connected to ${status.vaultName ?? "the vault"}` : `Can’t reach ${status.vaultName ?? "the vault"}`;
+  return linkLine(status);
 }
 
 /** The confirmation's one line: what changing the vault to `to` signs out. */
