@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
-import { LOCAL, envOf, linkOf, reconnect, refreshRemotes, setFocusEnv, wakeAll, type EnvLink } from "../lib/client/registry";
+import { LOCAL, envOf, expectDrop, linkOf, reconnect, refreshRemotes, setFocusEnv, wakeAll, type EnvLink } from "../lib/client/registry";
 import { dispatchNotification } from "../lib/notifications";
 import type { MachineRoute } from "../lib/browser/machines";
 import { browserHost, remotesHost } from "../lib/host";
@@ -10,6 +10,7 @@ import { newSignInTab, newTerminalTab } from "../lib/tabs";
 import type { Tab, Workspace } from "../lib/types";
 import type { useWorkspaces } from "./useWorkspaces";
 import { remoteAliases, useEnvStates } from "./useEnvLinks";
+import type { RemoteUpdateState } from "../lib/remotes";
 
 type Deps = {
   workspaces: ReturnType<typeof useWorkspaces>;
@@ -111,6 +112,40 @@ export function useEnvironments({ workspaces, active, closePage, openSettings, o
     const host = remotesHost();
     if (!host) return;
     return host.onWake(wakeAll);
+  }, []);
+
+  // An update main runs on its own (or that waited for the sessions) restarts
+  // its crewd: that drop is expected while it is "updating".
+  useEffect(() => {
+    const host = remotesHost();
+    if (!host) return;
+    const holds = new Map<string, () => void>();
+    const take = (states: Record<string, RemoteUpdateState>) => {
+      for (const [id, release] of holds) {
+        if (states[id]?.state === "updating") continue;
+        release();
+        holds.delete(id);
+      }
+      for (const [id, state] of Object.entries(states)) {
+        if (state.state === "updating" && !holds.has(id)) holds.set(id, expectDrop(id, "update"));
+      }
+    };
+    // A first read that lands after a broadcast is older than it.
+    let heard = false;
+    void host.updateStates().then(
+      (states) => {
+        if (!heard) take(states);
+      },
+      () => {},
+    );
+    const off = host.onUpdateStates((states) => {
+      heard = true;
+      take(states);
+    });
+    return () => {
+      off();
+      for (const release of holds.values()) release();
+    };
   }, []);
 
   // An update main ran on its own (or that waited for the sessions): the link

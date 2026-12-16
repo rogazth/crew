@@ -25,7 +25,7 @@ import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { useEnvLinks } from "../../hooks/useEnvLinks";
 import { useProviderJobs } from "../../hooks/useProviderJobs";
 import { refreshProvider, useProviderStatus } from "../../hooks/useProviderStatus";
-import { LOCAL, reconnect, type EnvLink } from "../../lib/client/registry";
+import { LOCAL, expectDrop, reconnect, type EnvLink } from "../../lib/client/registry";
 import { remotesHost } from "../../lib/host";
 import type { ProviderJob, ProviderJobMethod, ProviderStatus } from "../../lib/protocol";
 import { PROVIDERS, type ProviderId } from "../../lib/providers";
@@ -273,10 +273,15 @@ function Unreachable({ link }: { link: EnvLink }) {
     const update = () => {
       setUpdating(true);
       const host = remotesHost();
+      // The update restarts its crewd: the drop is expected, and the toast says how it went.
+      const release = expectDrop(link.id, "update");
       (host ? host.update(link.id) : Promise.reject(new Error("Updating a machine needs the Crew app")))
         .then((result) => toast(result.warning ?? `${link.name} updated`, result.warning ? "info" : "success"))
         .catch((reason: unknown) => toast(errorText(reason), "danger"))
-        .finally(() => setUpdating(false));
+        .finally(() => {
+          release();
+          setUpdating(false);
+        });
     };
     return (
       <Callout

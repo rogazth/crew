@@ -3,6 +3,7 @@ import { dispatchNotification } from "../notifications";
 import type { MachineInfo, RemoteEnv, Workspace } from "../protocol";
 import { isLoopback } from "../remotes";
 import { Connection, EnvDown, type ConnStatus } from "./connection";
+import { DropWatch, dropText, type DropCause } from "./drops";
 import { LOCAL, envForPane, envForPath, routeEnv, type RouteMaps } from "./route";
 
 export { LOCAL, EnvDown };
@@ -52,8 +53,18 @@ const reconnectHooks = new Set<(here: Here) => void>();
 const connectedHooks = new Set<(envId: string) => void>();
 const workspaceWatchers = new Set<() => void>();
 const linkWatchers = new Set<() => void>();
-/** Machines that dropped after being up, so "back online" is said only after a drop. */
-const dropped = new Set<string>();
+/** Says a machine dropped once the drop lasts, and that it is back only after that. */
+const drops = new DropWatch((news) => {
+  const name = rows.get(news.envId)?.name ?? "A machine";
+  void dispatchNotification({
+    source: "connection",
+    title: name,
+    body: dropText(news),
+    key: `${news.envId}:${news.kind === "lost" ? "offline" : "online"}`,
+    // "Back online" replaces the toast that said it was lost.
+    group: `connection:${news.envId}`,
+  });
+});
 
 let localProtocol: number | null = null;
 let focused = LOCAL;
@@ -126,7 +137,18 @@ export function onWorkspacesChanged(listener: () => void): () => void {
 
 /** After the Mac sleeps a socket can look open and be dead: every remote reconnects now. */
 export function wakeAll() {
+  drops.rewind();
   for (const [env, conn] of connections) if (env !== LOCAL) conn.wake();
+}
+
+/**
+ * A restart, update or removal the user asked for takes the machine down on
+ * purpose: its drop is not said until the returned release, and only if it
+ * then stays down past the usual grace.
+ */
+export function expectDrop(envId: string, cause: DropCause): () => void {
+  if (envId === LOCAL) return () => {};
+  return drops.expect(envId, cause);
 }
 
 export function reconnect(envId: string) {
@@ -248,6 +270,7 @@ async function loadRemotes() {
   for (const [id, conn] of connections) {
     if (id === LOCAL || ids.has(id)) continue;
     conn.stop();
+    drops.forget(id);
     connections.delete(id);
     rows.delete(id);
     infos.delete(id);
@@ -269,6 +292,8 @@ async function adoptRemote(row: RemoteEnv, host: NonNullable<ReturnType<typeof r
   const moved = before && (before.host !== row.host || before.port !== row.port);
   if (current && !moved) return;
   current?.stop();
+  // A new address starts over: the new link says its own drops.
+  if (current) drops.forget(row.id);
   const conn = new Connection(
     row.id,
     async () => {
@@ -338,23 +363,7 @@ function wire(conn: Connection) {
   };
   conn.onChange = () => {
     const now = conn.status;
-    if (conn.envId !== LOCAL && now !== before) {
-      const name = rows.get(conn.envId)?.name ?? "A machine";
-      if (now === "offline" && conn.ever && !dropped.has(conn.envId)) {
-        dropped.add(conn.envId);
-        void dispatchNotification({
-          source: "connection",
-          title: name,
-          body: "Lost the connection. Crew keeps trying.",
-          key: `${conn.envId}:offline`,
-          group: `connection:${conn.envId}`,
-        });
-      }
-      if (now === "online" && dropped.delete(conn.envId)) {
-        // Replaces the toast that said it was lost.
-        void dispatchNotification({ source: "connection", title: name, body: "Back online", key: `${conn.envId}:online`, group: `connection:${conn.envId}` });
-      }
-    }
+    if (conn.envId !== LOCAL && now !== before) drops.status(conn.envId, now === "online", conn.ever);
     if (conn.envId !== LOCAL && now === "offline") revive(conn);
     before = now;
     publish();
