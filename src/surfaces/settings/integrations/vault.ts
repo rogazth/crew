@@ -141,42 +141,60 @@ async function join(member: EnvLink, vault: EnvLink, vaultAddress: string) {
   await vaultJoin(member.id, { address: vaultAddress, token: minted.token, vaultName: nameOf(vault) });
 }
 
-let ensuring: Promise<void> | null = null;
-
 /**
  * Every machine online uses the vault: one that holds no sign-ins of
  * its own, or uses another address, joins it. One that holds
  * sign-ins of its own is left as it is: moving them is the person's call.
  */
+async function joinMembers(): Promise<void> {
+  const links = getLinks();
+  const vault = links.find((l) => l.id === getVaultEnv());
+  if (!vault || (vault.id !== LOCAL && vault.status !== "online")) return;
+  const others = links.filter((l) => l.id !== vault.id && direct(l) && (l.id === LOCAL || l.status === "online"));
+  if (others.length === 0) return;
+  const address = await addressOf(vault);
+  if (!address) return;
+  if (vault.id === LOCAL) await vaultListen(LOCAL, address);
+  const retiring = await toRetire();
+  for (const member of others) {
+    // Replaced while it was off. Not revoked: an account may have signed in
+    // on the new vault by now, and Google would sign that out too.
+    if (retiring.includes(member.id)) {
+      await vaultRetire(member.id, false)
+        .then(() => setToRetire(retiring.filter((id) => id !== member.id)))
+        .catch((e) => console.warn(`vault: ${nameOf(member)} didn't delete its sign-ins: ${message(e)}`));
+    }
+    const status = await vaultStatus(member.id).catch(() => null);
+    if (!status) continue;
+    const stray = status.holds ? status.grants === 0 : status.vaultAddress !== address;
+    if (stray) await join(member, vault, address).catch((e) => console.warn(`vault: ${nameOf(member)} didn't join: ${message(e)}`));
+  }
+  // A machine removed from Crew reaches the vault no more.
+  const names = new Set(links.map(nameOf));
+  const known = (await vaultStatus(vault.id).catch(() => null))?.machines ?? [];
+  for (const gone of known.filter((m) => !names.has(m.name))) await vaultRevoke(vault.id, gone.id).catch(() => {});
+}
+
+let ensuring: Promise<void> | null = null;
+let again = false;
+
+/**
+ * Runs `joinMembers` one at a time. A call made during a run goes round once more,
+ * since a machine may have come online after the run read the links. The run is
+ * awaited even when it ends at once (the vault still connecting, as at every start),
+ * so `ensuring` is cleared after it is set and never left holding a finished run.
+ */
 export function ensureMembers(): Promise<void> {
-  ensuring ??= (async () => {
+  if (ensuring) {
+    again = true;
+    return ensuring;
+  }
+  ensuring = (async () => {
     try {
-      const links = getLinks();
-      const vault = links.find((l) => l.id === getVaultEnv());
-      if (!vault || (vault.id !== LOCAL && vault.status !== "online")) return;
-      const others = links.filter((l) => l.id !== vault.id && direct(l) && (l.id === LOCAL || l.status === "online"));
-      if (others.length === 0) return;
-      const address = await addressOf(vault);
-      if (!address) return;
-      if (vault.id === LOCAL) await vaultListen(LOCAL, address);
-      const retiring = await toRetire();
-      for (const member of others) {
-        // Replaced while it was off. Not revoked: an account may have signed in
-        // on the new vault by now, and Google would sign that out too.
-        if (retiring.includes(member.id)) {
-          await vaultRetire(member.id, false)
-            .then(() => setToRetire(retiring.filter((id) => id !== member.id)))
-            .catch((e) => console.warn(`vault: ${nameOf(member)} didn't delete its sign-ins: ${message(e)}`));
-        }
-        const status = await vaultStatus(member.id).catch(() => null);
-        if (!status) continue;
-        const stray = status.holds ? status.grants === 0 : status.vaultAddress !== address;
-        if (stray) await join(member, vault, address).catch((e) => console.warn(`vault: ${nameOf(member)} didn't join: ${message(e)}`));
-      }
-      // A machine removed from Crew reaches the vault no more.
-      const names = new Set(links.map(nameOf));
-      const known = (await vaultStatus(vault.id).catch(() => null))?.machines ?? [];
-      for (const gone of known.filter((m) => !names.has(m.name))) await vaultRevoke(vault.id, gone.id).catch(() => {});
+      do {
+        again = false;
+        await joinMembers();
+      } while (again);
     } finally {
       ensuring = null;
       void refreshVault();
