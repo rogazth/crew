@@ -968,16 +968,13 @@ impl ToolFamily for BrowserTools {
     }
 }
 
-/// Where a workspace's screenshots go: `~/.crew/workspaces/<workspace>/screenshots`,
-/// beside its bots' folders. The work dir, not the data dir: on a Mac the data
-/// dir's path has spaces, and a path with spaces is neither a link nor an image
+/// Where a workspace's screenshots go: `screenshots` in its own folder, beside
+/// its bots' folders (see `placement::own_folder`). Not the data dir: on a Mac
+/// its path has spaces, and a path with spaces is neither a link nor an image
 /// in Markdown.
-pub fn screenshots(workspace_name: &str) -> std::path::PathBuf {
-    crate::bot_folder::workspace_root(&crate::paths::layout().work, workspace_name).join("screenshots")
-}
-
-fn workspace_name(store: &Store, workspace_id: &str) -> Option<String> {
-    store.with(|conn| conn.query_row("SELECT name FROM workspaces WHERE id = ?1", [workspace_id], |row| row.get(0))).ok()
+pub fn screenshots(store: &Store, workspace_id: &str) -> Option<std::path::PathBuf> {
+    let folder = store.with(|conn| crate::placement::own_folder(conn, workspace_id)).ok()??;
+    Some(folder.join("screenshots"))
 }
 
 /// Screenshots older than this are deleted when a new one is saved.
@@ -991,8 +988,7 @@ impl BrowserTools {
         use base64::Engine as _;
         let data = blocks.iter().find(|block| block["type"] == "image")?["data"].as_str()?;
         let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
-        let name = workspace_name(&self.store, workspace_id)?;
-        let dir = screenshots(&name);
+        let dir = screenshots(&self.store, workspace_id)?;
         std::fs::create_dir_all(&dir).ok()?;
         prune(&dir, SCREENSHOT_KEEP);
         let path = dir.join(format!("{}.png", uuid::Uuid::new_v4()));
@@ -1526,7 +1522,7 @@ mod tests {
         // The same PNG, on disk, for a reply to show with `![…](path)`.
         let note = out["content"][1]["text"].as_str().expect("a note with the path");
         let path = note.strip_prefix("Saved to ").expect("path");
-        assert!(path.starts_with(screenshots("Work").to_str().unwrap()), "{note}");
+        assert!(path.starts_with(screenshots(&store, "w1").expect("w1").to_str().unwrap()), "{note}");
         assert_eq!(std::fs::read(path).expect("saved"), b"\x89PNG\r\n\x1a\n");
         // The bare uuid names the same tab.
         let call = json!({ "name": "browser_screenshot", "arguments": { "tab": "a" } });

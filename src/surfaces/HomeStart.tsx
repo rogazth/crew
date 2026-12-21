@@ -10,7 +10,7 @@ type Props = {
   workspaceId: string;
   /** No project is open yet: the page greets a new user and shows the way in. */
   firstRun: boolean;
-  /** The Home folder, which `@` lists. */
+  /** Home's own folder, inside Crew's workspaces like any other: what `@` lists. */
   cwd: string | null;
   /** A new session in home, with `text` as its first message, in what the chips say. */
   onAsk: (text: string, choice: AgentChoice, files?: AttachedFile[]) => Asked;
@@ -21,8 +21,8 @@ type Props = {
 
 /**
  * Home with no tab open, laid out like a new session's first screen: a
- * composer in the middle of the page. What is sent starts a session in home's
- * folder with that message, in the model, effort and access the chips say; the
+ * composer in the middle of the page. What is sent starts a session in Home's
+ * own folder with that message, in the model, effort and access the chips say; the
  * tab it opens is the session's, chat or terminal as Settings say. The chips
  * open on the last pick, and a pick here becomes it.
  */
@@ -31,12 +31,11 @@ export function HomeStart({ workspaceId, firstRun, cwd, onAsk, onOpenFolder, onN
     <StartScreen
       workspaceId={workspaceId}
       cwd={cwd}
-      indexFiles={false}
       rememberPick
       title={firstRun ? "Welcome to Crew" : "What are we working on?"}
       facts={
         <>
-          <Fact icon={HouseIcon} title="Runs in your Home folder">
+          <Fact icon={HouseIcon} title="Runs in Home’s own folder">
             Home
           </Fact>
           <Fact icon={machineIcon(false)}>This Mac</Fact>
@@ -44,7 +43,7 @@ export function HomeStart({ workspaceId, firstRun, cwd, onAsk, onOpenFolder, onN
       }
       ways={
         <>
-          <WayCard icon={FolderPlusIcon} title="Open a project folder" hint="Code, worktrees and services" onClick={onOpenFolder} />
+          <WayCard icon={FolderPlusIcon} title="New workspace" hint="Its repositories, worktrees and services" onClick={onOpenFolder} />
           <WayCard icon={BotIcon} title={firstRun ? "Meet your first bot" : "Make a bot"} hint="A named agent with its own history" onClick={onNewBot} />
           <WayCard icon={GlobeIcon} title="Open a browser tab" hint="Let agents browse, fill forms and capture pages" onClick={onOpenBrowser} />
         </>

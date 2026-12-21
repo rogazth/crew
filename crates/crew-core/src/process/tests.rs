@@ -639,3 +639,18 @@ fn a_run_offers_the_local_address_it_prints_until_it_ends() {
     let stopped = f.host.stop(&f.workspace, &process.id, None).unwrap();
     assert_eq!(stopped.main().url, None);
 }
+
+/// A folder written out whole (`pin_cwds`) is not one the user can choose, but
+/// sending the process back with it, as the window does, changes nothing.
+#[test]
+fn a_process_pinned_to_a_folder_can_still_be_edited() {
+    let f = fixture("pinned", fast());
+    let process = f.add("server", "true");
+    f.host.inner.store.with(|conn| pin_cwds(conn, &f.workspace, "/usr")).unwrap();
+    let patch = |cwd: &str| ProcessPatch { name: Some("web".into()), cwd: Some(cwd.into()), ..ProcessPatch::default() };
+
+    let edited = f.host.update(&f.workspace, &process.id, patch("/usr")).unwrap();
+
+    assert_eq!((edited.spec.name.as_str(), edited.spec.cwd.as_str()), ("web", "/usr"));
+    assert!(f.host.update(&f.workspace, &process.id, patch("/etc")).is_err());
+}

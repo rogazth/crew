@@ -166,7 +166,7 @@ export function WorkspaceRail(props: Props) {
 
       <RailButton
         icon={PlusIcon}
-        label="Open workspace"
+        label="New workspace"
         keys={commandKeys("open-workspace")}
         dashed
         onClick={props.onCreate}

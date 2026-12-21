@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import type { Confirm } from "../chrome/ConfirmDialog";
+import { LOCAL, envOf } from "../lib/client/registry";
 import { closePrompt, unsavedCost } from "../lib/confirm";
 import type { Session, Workspace, Worktree } from "../lib/types";
 import { commandsCost, isDirtyRefusal, removalCost, worktreeLabel } from "../lib/worktrees";
@@ -54,10 +55,14 @@ export function useConfirmations({ closeTabsFor, removeSession, removeWorkspace,
     (workspace: Workspace, unsaved: string[]) =>
       setConfirm({
         title: `Remove workspace "${workspace.name}"?`,
-        description: ["Bots and sessions inside it are deleted. Files on disk are untouched.", unsavedCost(unsaved)]
+        description: [
+          "Its bots and sessions are deleted from Crew. Its folder stays where it is, with everything in it, and folders you linked are never touched.",
+          unsavedCost(unsaved),
+        ]
           .filter(Boolean)
           .join(" "),
         action: "Remove",
+        folder: { path: workspace.root || workspace.path, show: envOf(workspace.id) === LOCAL },
         onConfirm: () => removeWorkspace(workspace.id),
       }),
     [removeWorkspace],

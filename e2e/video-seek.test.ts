@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { before, test } from "node:test";
-import { addRemote, launchCrew, MOD, openPalette, pressChord, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, openFolderOn, openPalette, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
 
 /** The ten-second fixture is small enough to load whole, and a whole file seeks anyway: a `free` box keeps it loading. */
 async function largeVideo(): Promise<Buffer> {
@@ -89,18 +89,8 @@ test("a video on another machine seeks", async () => {
   try {
     remote = await addRemote(crew, "devbox");
     const repo = await committedRepo(crew, video);
-    const window = crew.window;
 
-    await pressChord(crew, `${MOD}+o`);
-    const machine = window.getByRole("option", { name: /devbox/ });
-    await machine.waitFor();
-    await waitFor(() => machine.evaluate((row) => /\d+ ms/.test(row.textContent ?? "")), { message: "the machine answers" });
-    await window.keyboard.press(`${MOD}+2`);
-    const field = window.getByLabel("Folder on devbox");
-    await field.waitFor();
-    await field.fill(`${repo}/`);
-    await window.keyboard.press(`${MOD}+Enter`);
-    await workspaceMark(crew, "media").waitFor();
+    await openFolderOn(crew, remote, repo, "media");
 
     await openVideo(crew);
     await assertSeeks(crew, video.length);

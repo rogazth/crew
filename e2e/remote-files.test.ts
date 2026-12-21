@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { addRemote, launchCrew, MOD, openPalette, pressChord, waitFor, workspaceMark, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, openFolderOn, openPalette, waitFor, type RemoteDaemon } from "./harness.ts";
 
 const REPORT = [
   "<!doctype html>",
@@ -24,16 +24,7 @@ test("an HTML report on another machine runs its inline scripts", async () => {
     await writeFile(path.join(api, "report.html"), REPORT);
     const window = crew.window;
 
-    await pressChord(crew, `${MOD}+o`);
-    const machine = window.getByRole("option", { name: /devbox/ });
-    await machine.waitFor();
-    await waitFor(() => machine.evaluate((row) => /\d+ ms/.test(row.textContent ?? "")), { message: "the machine answers" });
-    await window.keyboard.press(`${MOD}+2`);
-    const field = window.getByLabel("Folder on devbox");
-    await field.waitFor();
-    await field.fill(`${api}/`);
-    await window.keyboard.press(`${MOD}+Enter`);
-    await workspaceMark(crew, "api").waitFor();
+    await openFolderOn(crew, remote, api);
 
     await openPalette(crew, "Files");
     const palette = window.getByRole("dialog", { name: "Command palette" });

@@ -1,8 +1,10 @@
-// A workspace's icon on its settings page (WorkspaceSettingsPage.tsx): the face heading it. A press (or a drop)
-// uploads an image, kept by the daemon that holds the workspace, never in the repo; a small × on its corner goes back
-// to the default, the repo's best image, else the initials.
-import { XIcon } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+// A workspace's icon in its dialog (WorkspaceDialog.tsx): the face heading it. A press (or a drop)
+// uploads an image, kept by the daemon that holds the workspace, never in the repo. Once it has one, a press opens
+// FaceMenu instead: change it, or remove it and go back to the default, the repo's best image, else the initials.
+import { Menu } from "@base-ui/react/menu";
+import { ImageIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { PANEL, ROW } from "./kit";
 import { EditableFace } from "./SettingsDialog";
 import { WorkspaceTile } from "./WorkspaceTile";
 import { UPLOAD_TYPES, iconOf, pick, problemOf, refresh, snapshot, subscribe, upload } from "../lib/workspaceIcons";
@@ -17,15 +19,17 @@ export function WorkspaceIconButton({ workspace }: { workspace: Workspace }) {
     void refresh(id);
   }, [id]);
   const choice = iconOf(id)?.choice ?? "auto";
-  const corner =
-    "absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-surface text-icon opacity-0 shadow-[0_0_0_1px_var(--color-hairline),0_1px_3px_oklch(0%_0_0/0.15)] transition-opacity group-hover/icon:opacity-100 hover:text-text focus-visible:opacity-100";
+  const face = useRef<HTMLSpanElement>(null);
+  const [menu, setMenu] = useState(false);
+  const choose = () => chooseImage((file) => void upload(id, file));
   return (
-    <span className="group/icon relative shrink-0">
+    <span ref={face} className="relative shrink-0">
       <EditableFace
-        label="Change icon"
+        label="Change image"
         size="size-12 rounded-[15px]"
         over={over}
-        onClick={() => chooseImage((file) => void upload(id, file))}
+        {...(choice === "auto" ? {} : { expanded: menu })}
+        onClick={() => (choice === "auto" ? choose() : setMenu(true))}
         onDragOver={(event) => {
           event.preventDefault();
           setOver(true);
@@ -40,12 +44,49 @@ export function WorkspaceIconButton({ workspace }: { workspace: Workspace }) {
       >
         <WorkspaceTile workspace={workspace} size="lg" />
       </EditableFace>
-      {choice !== "auto" && (
-        <button type="button" aria-label="Remove icon" title="Remove icon" onClick={() => void pick(id, { choice: "auto" })} className={corner}>
-          <XIcon className="size-3" />
-        </button>
-      )}
+      <FaceMenu anchor={face} open={menu} onOpenChange={setMenu} onChange={choose} onRemove={() => void pick(id, { choice: "auto" })} />
     </span>
+  );
+}
+
+/** What a face with an image offers when pressed: another image, or none, back to the default. */
+export function FaceMenu({
+  anchor,
+  open,
+  onOpenChange,
+  onChange,
+  onRemove,
+}: {
+  anchor: RefObject<HTMLElement | null>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChange: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <Menu.Root open={open} onOpenChange={onOpenChange}>
+      <Menu.Portal>
+        <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={6} className="z-50">
+          <Menu.Popup className={PANEL}>
+            <FaceItem icon={<ImageIcon className="size-4 text-icon" />} onClick={onChange}>
+              Change image…
+            </FaceItem>
+            <FaceItem icon={<Trash2Icon className="size-4 text-icon" />} onClick={onRemove}>
+              Remove image
+            </FaceItem>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+function FaceItem({ icon, onClick, children }: { icon: ReactNode; onClick: () => void; children: ReactNode }) {
+  return (
+    <Menu.Item className={`${ROW} text-[13px]`} onClick={onClick}>
+      {icon}
+      {children}
+    </Menu.Item>
   );
 }
 

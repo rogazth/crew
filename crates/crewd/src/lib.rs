@@ -15,6 +15,7 @@ use crew_core::file_search;
 use crew_core::files;
 use crew_core::mailbox;
 use crew_core::messages;
+use crew_core::placement;
 use crew_core::process::{ProcessEvents, ProcessHost, ProcessPatch, RunRequest};
 use crew_core::process_tools::ProcessTools;
 use crew_core::provider_session;
@@ -35,10 +36,10 @@ use crew_core::worktree;
 use crew_protocol::{
     self as proto, Auth, BotRules, BotRulesSave, DaemonInfo, Id, IdName, IdStatus, Ids, Key, KeyValue, ListProjectFiles, Name,
     NamePath, Names, OptionalId, PathArg, PathBytes, PathContents, PtyAck, PtyAttach, PtyAttached, PtyKill, PtyResize, PtySpawn,
-    PtyWrite, RemoteEnv, Request, RoutineRunNow, RoutineUpsert, SearchQuery, SessionCreate, SessionCreated, SessionId,
-    SessionOptions, SessionUpdate, SessionUpdated, SessionsDeleted, SessionsRetention, TempFile, TranscriptApply, TranscriptTail,
-    TurnAnswer, TurnRespond, TurnStart, TurnStarted, WorkspaceId, WorkspaceProfile, WorkspaceProfileSave, WorktreeAdd,
-    WorktreeRemove,
+    PtyWrite, RemoteEnv, RepoSource, Request, RoutineRunNow, RoutineUpsert, SearchQuery, SessionCreate, SessionCreated,
+    SessionId, SessionOptions, SessionUpdate, SessionUpdated, SessionsDeleted, SessionsRetention, TempFile, TranscriptApply,
+    TranscriptTail, TurnAnswer, TurnRespond, TurnStart, TurnStarted, WorkspaceCreateNew, WorkspaceId, WorkspacePreviewAsk,
+    WorkspaceProfile, WorkspaceProfileSave, WorkspaceRepoAdd, WorkspaceRepoKey, WorktreeAdd, WorktreeRemove,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -1157,6 +1158,31 @@ async fn run(
     hosts.scheduler.set_runtime(tokio::runtime::Handle::current());
     let scheduler = hosts.scheduler.clone();
     tokio::task::spawn_blocking(move || scheduler.arm());
+    // A copy cut short when crewd stopped, marked failed before any request is
+    // taken: a retry that came first would find it still `cloning`. One write.
+    // Then, while requests are taken, each workspace's folder made where it is
+    // missing and its repos' folders checked (see `placement::ensure_all`),
+    // which never touches a copy in progress.
+    let store = hosts.store.clone();
+    let settled = tokio::task::spawn_blocking(move || {
+        // Home in a folder of its own before anything reads its root.
+        if let Err(error) = placement::home_in_own_folder(&store) {
+            tracing::warn!(error = %error, "placement.home_not_moved");
+        }
+        placement::settle_interrupted(&store)
+    })
+    .await;
+    if let Ok(Err(error)) = settled {
+        tracing::warn!(error = %error, "placement.settle_interrupted_failed");
+    }
+    let store = hosts.store.clone();
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = placement::ensure_all(&store) {
+            tracing::warn!(error = %error, "placement.ensure_all_failed");
+        }
+        // GitHub CLI may have moved while crewd was stopped.
+        placement::renew_helpers_if_moved(&store);
+    });
     // A lease nobody renews runs out on its own; this is how the window hears
     // it did, and unpins the tab.
     let leases = hosts.browser.leases().clone();
@@ -1660,6 +1686,11 @@ const HOT_METHODS: &[&str] = &[
     "list_project_files",
     "search_files",
     "workspace_icon_get",
+    "workspace_repo_inspect",
+    "workspace_root_preview",
+    "github_status",
+    "github_repos",
+    "github_search",
     "browser_pages_list",
     "browser_leases_list",
     "browser_ack",
@@ -1889,12 +1920,125 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         }
         "workspace_home" => {
             let store = hosts.store.clone();
-            json(block(move || workspace::home(&store, &machine::home_folder())).await?)
+            json(block(move || workspace::home(&store)).await?)
         }
         "workspace_create" => {
             let NamePath { name, path } = parse(params)?;
             let store = hosts.store.clone();
-            json(block(move || workspace::create(&store, name, path)).await?)
+            let made = block(move || {
+                let made = workspace::create(&store, name, path)?;
+                // The other windows add it to their rail.
+                store.workspace_changed(&made.id);
+                Ok::<_, String>(made)
+            })
+            .await?;
+            json(made)
+        }
+        "workspace_create_new" => {
+            let WorkspaceCreateNew { name, repos } = parse(params)?;
+            let store = hosts.store.clone();
+            let made = block(move || {
+                // Every source checked before anything is made: a typo leaves no half workspace.
+                for source in &repos {
+                    inspect(source)?;
+                }
+                let made = workspace::create_new(&store, name)?;
+                for source in &repos {
+                    match add_repo(&store, &made.id, source) {
+                        Ok(repo) if repo.state == "cloning" => start_clone(store.clone(), made.id.clone(), repo.key),
+                        Ok(_) => {}
+                        // Two sources for one repository: the first stays.
+                        Err(error) => tracing::warn!(workspace_id = %made.id, error = %error, "workspace.repo_skipped"),
+                    }
+                }
+                store.workspace_changed(&made.id);
+                workspace::get(&store, made.id)?.ok_or_else(|| "The workspace was not saved".to_string())
+            })
+            .await?;
+            json(made)
+        }
+        "workspace_root_preview" => {
+            let WorkspacePreviewAsk { name, repos } = parse(params)?;
+            let store = hosts.store.clone();
+            json(block(move || placement::preview(&store, &name, &repos)).await?)
+        }
+        "github_status" => {
+            let crew_protocol::GithubAsk { refresh, .. } = parse(params)?;
+            let store = hosts.store.clone();
+            json(block(move || Ok(renewing(&store, crew_core::github::status(refresh.unwrap_or(false))))).await?)
+        }
+        "github_repos" => {
+            let crew_protocol::GithubAsk { refresh, .. } = parse(params)?;
+            let store = hosts.store.clone();
+            json(
+                block(move || {
+                    let found = crew_core::github::repos(refresh.unwrap_or(false));
+                    renewing(&store, found.status.clone());
+                    Ok(found)
+                })
+                .await?,
+            )
+        }
+        "github_search" => {
+            let crew_protocol::GithubSearchAsk { query, .. } = parse(params)?;
+            json(block(move || crew_core::github::search(&query)).await?)
+        }
+        "workspace_repo_inspect" => {
+            let source: RepoSource = parse(params)?;
+            json(block(move || inspect(&source)).await?)
+        }
+        "workspace_repo_add" => {
+            let WorkspaceRepoAdd { id, source } = parse(params)?;
+            let store = hosts.store.clone();
+            let repo = block(move || {
+                let repo = add_repo(&store, &id, &source)?;
+                if repo.state == "cloning" {
+                    start_clone(store.clone(), id.clone(), repo.key.clone());
+                }
+                store.workspace_changed(&id);
+                Ok(repo)
+            })
+            .await?;
+            json(repo)
+        }
+        "workspace_repo_remove" => {
+            let WorkspaceRepoKey { id, key } = parse(params)?;
+            let store = hosts.store.clone();
+            block(move || {
+                placement::remove(&store, &id, &key)?;
+                store.workspace_changed(&id);
+                Ok(())
+            })
+            .await?;
+            Ok(Value::Null)
+        }
+        "workspace_repo_retry" => {
+            let WorkspaceRepoKey { id, key } = parse(params)?;
+            let store = hosts.store.clone();
+            let repo = block(move || {
+                let repo = placement::retry(&store, &id, &key)?;
+                // A finished copy whose folder came back is taken back, not copied.
+                if repo.state == "cloning" {
+                    start_clone(store.clone(), id.clone(), key);
+                }
+                store.workspace_changed(&id);
+                Ok(repo)
+            })
+            .await?;
+            json(repo)
+        }
+        "workspace_bring_in" => {
+            let crew_protocol::WorkspaceBringIn { id, key } = parse(params)?;
+            let store = hosts.store.clone();
+            let keys = block(move || {
+                let keys = placement::bring_in(&store, &id, key.as_deref())?;
+                for key in &keys {
+                    start_bring_in(store.clone(), id.clone(), key.clone());
+                }
+                Ok(keys)
+            })
+            .await?;
+            json(keys)
         }
         "workspace_rename" => {
             let IdName { id, name } = parse(params)?;
@@ -3258,6 +3402,52 @@ fn release_claude(store: &crew_core::store::Store, turns: &crew_core::turns::Tur
     }
 }
 
+/// What a repo source would be added as: an address to clone or a folder to link, not both.
+fn inspect(source: &RepoSource) -> Result<placement::Inspected, String> {
+    match (source.url.as_deref(), source.path.as_deref()) {
+        (Some(url), None) => placement::inspect_url(url),
+        (None, Some(path)) => placement::inspect_folder(path),
+        _ => Err("Give an address or a folder".into()),
+    }
+}
+
+fn add_repo(store: &Store, workspace_id: &str, source: &RepoSource) -> Result<placement::Repo, String> {
+    match (source.url.as_deref(), source.path.as_deref()) {
+        (Some(url), None) => placement::add_clone(store, workspace_id, url),
+        (None, Some(path)) => placement::import(store, workspace_id, path),
+        _ => Err("Give an address or a folder".into()),
+    }
+}
+
+/// Clones on a thread of its own: git takes as long as it takes, and the
+/// window hears how it went from `workspace-changed`.
+/// `status`, after the clones of github.com that ask an older GitHub CLI
+/// path were pointed at the one it found ready, if that one changed
+/// (`placement::renew_helpers_if_moved`).
+fn renewing(store: &Store, status: crew_protocol::GithubStatus) -> crew_protocol::GithubStatus {
+    if status.state == "ready" {
+        placement::renew_helpers_if_moved(store);
+    }
+    status
+}
+
+fn start_clone(store: Store, workspace_id: String, key: String) {
+    std::thread::spawn(move || {
+        if let Err(error) = placement::clone(&store, &workspace_id, &key) {
+            tracing::warn!(workspace_id = %workspace_id, error = %error, "placement.clone_failed");
+        }
+    });
+}
+
+/// Brings one folder in on a thread of its own, as `start_clone` clones.
+fn start_bring_in(store: Store, workspace_id: String, key: String) {
+    std::thread::spawn(move || {
+        if let Err(error) = placement::bring_in_copy(&store, &workspace_id, &key) {
+            tracing::warn!(workspace_id = %workspace_id, error = %error, "placement.bring_in_failed");
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3389,6 +3579,31 @@ mod tests {
         hub.send(id, Outgoing::Pong(Vec::new()));
         assert!(subscribed(&hub, id));
         drop(reader.join());
+    }
+
+    /// A copy cut short by the last crewd is marked failed before any request
+    /// is taken: a retry sent the moment the window connects finds it so.
+    #[tokio::test]
+    async fn a_copy_cut_short_is_settled_before_the_first_request() {
+        let dir = test_dir("ensure-first");
+        {
+            let store = Store::open(dir.join("crew.sqlite3")).expect("store");
+            let workspace = crew_core::workspace::create_new(&store, "Cut short".into()).expect("workspace");
+            placement::add_clone(&store, &workspace.id, "https://example.invalid/acme/cut.git").expect("clone row");
+        }
+        let store = Store::open(dir.join("crew.sqlite3")).expect("store");
+        let (id, key): (String, String) = store
+            .with(|conn| {
+                conn.query_row("SELECT workspace_id, key FROM placement_repos", [], |row| Ok((row.get(0)?, row.get(1)?)))
+            })
+            .expect("row");
+        drop(store);
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let retry = Request { id: 1, method: "workspace_repo_retry".into(), params: serde_json::json!({ "id": id, "key": key }) };
+        send_json(&mut ws, &retry).await;
+        let answer = wait_response(&mut ws, 1).await;
+        assert!(answer.error.is_none(), "{:?}", answer.error);
     }
 
     #[tokio::test]
@@ -4160,6 +4375,73 @@ mod tests {
         )
         .await;
         assert_eq!(again.result, Some(serde_json::json!("applied")));
+        handle.shutdown();
+    }
+
+    /// A workspace made from a name starts in a folder of its own, clones
+    /// what it was given in the background and links what was already there.
+    /// A source that names nothing makes nothing.
+    #[tokio::test]
+    async fn a_new_workspace_clones_and_links_its_repos_in_its_own_folder() {
+        let dir = test_dir("workspace-new");
+        let git = |cwd: &std::path::Path, args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .expect("git");
+            assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+        };
+        let remote = dir.join("remotes/shop");
+        let mine = dir.join("mine");
+        for folder in [&remote, &mine] {
+            std::fs::create_dir_all(folder).unwrap();
+            git(folder, &["init", "-q"]);
+            std::fs::write(folder.join("README.md"), "hi").unwrap();
+            git(folder, &["add", "."]);
+            git(folder, &["commit", "-qm", "one"]);
+        }
+        let url = format!("file://{}", remote.display());
+        let (handle, _bridge) = test_serve_bridged(&dir);
+        let mut ws = connect_authed(&handle).await;
+
+        let bad = serde_json::json!({ "name": "Shop", "repos": [{ "url": url }, { "path": dir.join("nope") }] });
+        assert!(rpc(&mut ws, 1, "workspace_create_new", bad).await.error.is_some());
+        let listed = rpc(&mut ws, 2, "workspace_list", serde_json::json!({})).await.result.unwrap();
+        assert_eq!(listed.as_array().map(Vec::len), Some(0), "nothing made for a source that is not there");
+
+        let inspected = rpc(&mut ws, 3, "workspace_repo_inspect", serde_json::json!({ "url": url })).await.result.unwrap();
+        assert_eq!(inspected["name"], "shop");
+        assert_eq!(inspected["origin"], "cloned");
+
+        let made = serde_json::json!({ "name": "Shop", "repos": [{ "url": url }, { "path": mine }] });
+        let made: proto::Workspace =
+            serde_json::from_value(rpc(&mut ws, 4, "workspace_create_new", made).await.result.unwrap()).unwrap();
+        assert_eq!(made.path, made.root, "its sessions start in its own folder");
+        let names: Vec<_> = made.repos.iter().map(|repo| (repo.name.as_str(), repo.origin.as_str())).collect();
+        assert_eq!(names, [("shop", "cloned"), ("mine", "imported")]);
+
+        let mut done = None;
+        for n in 0..200 {
+            let listed: Vec<proto::Workspace> =
+                serde_json::from_value(rpc(&mut ws, 10 + n, "workspace_list", serde_json::json!({})).await.result.unwrap())
+                    .unwrap();
+            if listed[0].repos.iter().all(|repo| repo.state != "cloning") {
+                done = Some(listed[0].repos.clone());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let done = done.expect("the clone and the copy finished");
+        assert!(done.iter().all(|repo| repo.state == "ready"), "{done:?}");
+        let root = std::path::Path::new(&made.root);
+        assert!(root.join("repos/shop/README.md").exists());
+        assert!(!root.join("repos/mine").is_symlink() && root.join("repos/mine/README.md").exists(), "a copy of the folder");
+
+        let removed = serde_json::json!({ "id": made.id, "key": made.repos[1].key });
+        assert!(rpc(&mut ws, 300, "workspace_repo_remove", removed).await.error.is_none());
+        assert!(mine.join("README.md").exists(), "the user's folder stays");
         handle.shutdown();
     }
 

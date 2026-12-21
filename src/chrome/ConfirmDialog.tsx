@@ -1,6 +1,10 @@
+import { FolderOpenIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { Alert, AlertActions, Button } from "./kit";
 import { settle } from "../lib/confirm";
+import { showInFiles } from "../lib/filePreview";
+import { filesHost } from "../lib/host";
+import { FolderPath } from "./FolderPath";
 
 export type Confirm = {
   title: string;
@@ -10,6 +14,8 @@ export type Confirm = {
   cancel?: string;
   /** "primary" when confirming loses nothing, only changes something; red otherwise. */
   tone?: "danger" | "primary";
+  /** A folder the action leaves on disk, shown under the text; `show` when it is on this Mac, to open it. */
+  folder?: { path: string; show: boolean };
   /**
    * Awaited with the action busy; the dialog closes once it resolves. A throw
    * keeps it open with the message, and another Confirm resolved asks that
@@ -67,6 +73,7 @@ export function ConfirmDialog({ confirm, onAsk, onClose, children }: Props) {
         go();
       }}
     >
+      {confirm?.folder && <KeptFolder {...confirm.folder} />}
       {children}
       <AlertActions>
         <Button variant="ghost" disabled={pending} onClick={dismiss}>
@@ -77,5 +84,19 @@ export function ConfirmDialog({ confirm, onAsk, onClose, children }: Props) {
         </Button>
       </AlertActions>
     </Alert>
+  );
+}
+
+function KeptFolder({ path, show }: { path: string; show: boolean }) {
+  const files = show ? filesHost() : null;
+  return (
+    <div className="mx-4 mb-2 flex min-h-10 items-center gap-2 rounded-lg bg-card px-3 py-1.5">
+      <FolderPath path={path} className="flex-1" />
+      {files && (
+        <Button size="sm" variant="ghost" icon={FolderOpenIcon} onClick={() => void files.reveal(path)}>
+          {showInFiles()}
+        </Button>
+      )}
+    </div>
   );
 }

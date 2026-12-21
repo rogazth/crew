@@ -1,4 +1,4 @@
-import type { SessionLastEvent } from "./protocol";
+import type { BranchBase, SessionLastEvent, WorkspaceRepo } from "./protocol";
 
 export type Workspace = {
   id: string;
@@ -7,6 +7,12 @@ export type Workspace = {
   createdAt: number;
   /** Home: the window's own workspace in ~/Crew, not a project the user opened. */
   home?: boolean;
+  /** Its own folder on its machine: where a new one's sessions start, and its bots' folders live. */
+  root?: string;
+  /** The repositories it works with; none from a machine whose Crew is older. */
+  repos?: WorkspaceRepo[];
+  /** The repository its branches come from, or why it has none; none from a machine whose Crew is older. */
+  branchBase?: BranchBase;
 };
 
 /**

@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { Process } from "../src/lib/protocol.ts";
 import type { Workspace } from "../src/lib/types.ts";
-import { addRemote, launchCrew, MOD, openServices, pressChord, remoteRequest, waitFor, workspaceMark, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, openFolderOn, openServices, remoteRequest, waitFor, type RemoteDaemon } from "./harness.ts";
 
 const ASK = String.raw`
 process.stdin.setRawMode(true);
@@ -26,16 +26,7 @@ test("a command on another machine shows its output and hears the terminal while
     await writeFile(path.join(api, "ask.cjs"), ASK);
     const window = crew.window;
 
-    await pressChord(crew, `${MOD}+o`);
-    const machine = window.getByRole("option", { name: /devbox/ });
-    await machine.waitFor();
-    await waitFor(() => machine.evaluate((row) => /\d+ ms/.test(row.textContent ?? "")), { message: "the machine answers" });
-    await window.keyboard.press(`${MOD}+2`);
-    const field = window.getByLabel("Folder on devbox");
-    await field.waitFor();
-    await field.fill(`${api}/`);
-    await window.keyboard.press(`${MOD}+Enter`);
-    await workspaceMark(crew, "api").waitFor();
+    await openFolderOn(crew, remote, api);
     const [workspace] = await remoteRequest<Workspace[]>(remote, "workspace_list");
     assert.ok(workspace);
 

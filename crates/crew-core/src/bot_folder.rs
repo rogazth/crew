@@ -1,12 +1,14 @@
 //! A bot's folder: a place of its own, outside any checkout, for anything it
-//! wants to keep. `<work dir>/workspaces/<workspace>/bots/<bot>/`.
+//! wants to keep. `<workspace root>/bots/<bot>/` (see `placement`).
 //!
 //! The path is stored on the bot (`bots.folder`), set the first time a turn
-//! needs it from the names the workspace and the bot have then. Stored, not
+//! needs it from the workspace's folder and the bot's name then. Stored, not
 //! derived: a rename would otherwise move a bot away from what it kept, and
-//! two bots whose names make the same folder (the same name in two workspaces
-//! of the same name) would share it; the second gets `-2`. Crew says nothing
-//! about what goes in it.
+//! two bots whose names make the same folder would share it; the second gets
+//! `-2`. The workspace's folder comes from its slug, fixed when it was made,
+//! so renaming the workspace does not move its next bot either. Folders set
+//! before there were slugs stay where they are. Crew says nothing about what
+//! goes in it.
 
 use std::path::{Path, PathBuf};
 
@@ -23,7 +25,7 @@ pub const MIGRATION_V42: &str = "ALTER TABLE bots ADD COLUMN folder TEXT;";
 /// The bot's folder, made if it is not there. `None` for a session that is no
 /// bot, or a folder that could not be made (the turn goes on without one).
 pub fn ensure(store: &Store, bot_id: &str) -> Option<PathBuf> {
-    let folder = assign(store, bot_id, &crate::paths::layout().work).ok()??;
+    let folder = assign(store, bot_id).ok()??;
     match std::fs::create_dir_all(&folder) {
         Ok(()) => Some(folder),
         Err(error) => {
@@ -33,16 +35,14 @@ pub fn ensure(store: &Store, bot_id: &str) -> Option<PathBuf> {
     }
 }
 
-/// The bot's folder under `work`: the stored one, or a new one stored now.
-fn assign(store: &Store, bot_id: &str, work: &Path) -> Result<Option<PathBuf>, String> {
+/// The bot's folder: the stored one, or a new one stored now.
+fn assign(store: &Store, bot_id: &str) -> Result<Option<PathBuf>, String> {
     store.with(|conn| {
         let tx = conn.unchecked_transaction()?;
         let row: Option<(Option<String>, String, String)> = tx
-            .query_row(
-                "SELECT b.folder, b.name, w.name FROM bots b JOIN workspaces w ON w.id = b.workspace_id WHERE b.id = ?1",
-                params![bot_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
+            .query_row("SELECT b.folder, b.name, b.workspace_id FROM bots b WHERE b.id = ?1", params![bot_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
             .optional()?;
         let Some((stored, bot, workspace)) = row else {
             return Ok(None);
@@ -50,7 +50,10 @@ fn assign(store: &Store, bot_id: &str, work: &Path) -> Result<Option<PathBuf>, S
         if let Some(stored) = stored.filter(|path| !path.is_empty()) {
             return Ok(Some(PathBuf::from(stored)));
         }
-        let base = workspace_root(work, &workspace).join("bots").join(slug(&bot, "bot"));
+        let Some(own) = crate::placement::own_folder(&tx, &workspace)? else {
+            return Ok(None);
+        };
+        let base = own.join("bots").join(slug(&bot, "bot"));
         let taken = |path: &Path| -> rusqlite::Result<bool> {
             tx.prepare_cached("SELECT 1 FROM bots WHERE folder = ?1")?.exists(params![path.to_string_lossy()])
         };
@@ -64,13 +67,6 @@ fn assign(store: &Store, bot_id: &str, work: &Path) -> Result<Option<PathBuf>, S
         tx.commit()?;
         Ok(Some(folder))
     })
-}
-
-/// A workspace's folder under the work dir, from the name it has now:
-/// `<work>/workspaces/<workspace>/`. Its bots' folders and its screenshots go
-/// in it.
-pub fn workspace_root(work: &Path, workspace_name: &str) -> PathBuf {
-    work.join("workspaces").join(slug(workspace_name, "workspace"))
 }
 
 /// The bot's folder as stored, without making one.
@@ -92,20 +88,21 @@ pub fn of_workspace(store: &Store, workspace_id: &str) -> Result<Vec<PathBuf>, S
     })
 }
 
-/// Deletes a folder that was a bot's, with what it held. Only one under the
-/// work dir's `workspaces/`: a path that is not where Crew puts bots' folders
-/// (a stored value gone wrong) is left alone.
+/// Deletes a folder that was a bot's, with what it held. Only one under a
+/// `workspaces/` folder Crew puts bots' folders in (the workspaces dir, or the
+/// work dir's from before it): a path that is not (a stored value gone wrong)
+/// is left alone.
 pub fn remove(folder: &Path) {
-    remove_under(folder, &crate::paths::layout().work);
+    let layout = crate::paths::layout();
+    let roots = [layout.workspaces.clone(), layout.work.join("workspaces")];
+    remove_under(folder, &roots);
 }
 
-fn remove_under(folder: &Path, work: &Path) {
-    let root = work.join("workspaces");
-    let ours = folder.starts_with(&root)
-        && folder != root
-        && !folder.components().any(|part| matches!(part, std::path::Component::ParentDir));
+fn remove_under(folder: &Path, roots: &[PathBuf]) {
+    let plain = !folder.components().any(|part| matches!(part, std::path::Component::ParentDir));
+    let ours = plain && roots.iter().any(|root| folder.starts_with(root) && folder != root);
     if !ours {
-        tracing::warn!(folder = %folder.display(), root = %root.display(), "bot_folder.refused_outside_root");
+        tracing::warn!(folder = %folder.display(), "bot_folder.refused_outside_root");
         return;
     }
     if let Err(error) = std::fs::remove_dir_all(folder) {
@@ -116,7 +113,9 @@ fn remove_under(folder: &Path, work: &Path) {
 }
 
 /// A name as one folder name: lowercase letters and digits, the rest a dash.
-fn slug(name: &str, otherwise: &str) -> String {
+/// At most 60 characters, cut between words when there is one to cut at, so
+/// a long name ends on a whole word ("…-every-region", not "…-every-region-a").
+pub(crate) fn slug(name: &str, otherwise: &str) -> String {
     let mut out = String::new();
     for c in name.trim().chars() {
         if c.is_ascii_alphanumeric() {
@@ -127,11 +126,17 @@ fn slug(name: &str, otherwise: &str) -> String {
     }
     let out = out.trim_matches('-');
     if out.is_empty() {
-        otherwise.to_string()
-    } else {
-        out.chars().take(60).collect()
+        return otherwise.to_string();
     }
+    if out.len() <= SLUG_MAX {
+        return out.to_string();
+    }
+    // ASCII only by now, so bytes are characters. The dash right after the cut counts: a word that ends there is whole.
+    let cut = out[..=SLUG_MAX].rfind('-').filter(|&at| at >= SLUG_MAX / 2).unwrap_or(SLUG_MAX);
+    out[..cut].trim_end_matches('-').to_string()
 }
+
+const SLUG_MAX: usize = 60;
 
 #[cfg(test)]
 mod tests {
@@ -165,31 +170,52 @@ mod tests {
         assert_eq!(slug("¿?", "bot"), "bot");
     }
 
-    /// The folder is set once, from the names then: a rename keeps it, and a
-    /// second bot whose names make the same folder gets one of its own.
+    #[test]
+    fn a_long_name_is_cut_between_words() {
+        let long = "Marketing site for the spring campaign across every region and language we sell in";
+        assert_eq!(slug(long, "workspace"), "marketing-site-for-the-spring-campaign-across-every-region");
+        // A word that ends right at the limit stays whole.
+        let exact = format!("{} tail", "a".repeat(SLUG_MAX));
+        assert_eq!(slug(&exact, "workspace"), "a".repeat(SLUG_MAX));
+        // No dash to cut at: the first 60 letters.
+        assert_eq!(slug(&"b".repeat(90), "workspace"), "b".repeat(SLUG_MAX));
+        // A dash only near the start is not worth losing most of the name for.
+        let early = format!("ab {}", "c".repeat(90));
+        assert_eq!(slug(&early, "workspace").len(), SLUG_MAX);
+    }
+
+    /// The folder is set once: a rename of the bot or of its workspace keeps
+    /// it, a second bot of the same name gets one of its own, and a workspace
+    /// renamed sends its next bot to the same folder it had.
     #[test]
     fn a_bots_folder_is_set_once_and_is_its_own() {
         let dir = temp("bot-folder");
-        let work = dir.join("work");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         for folder in ["a", "b"] {
             std::fs::create_dir_all(dir.join(folder)).unwrap();
         }
-        let one = crate::workspace::create(&store, "Tienda".into(), dir.join("a").to_string_lossy().into()).unwrap().id;
-        let two = crate::workspace::create(&store, "tienda".into(), dir.join("b").to_string_lossy().into()).unwrap().id;
-        let brisa = bot(&store, &one, "Brisa");
-        let other = bot(&store, &two, "brisa");
+        let one = crate::workspace::create(&store, "Tienda".into(), dir.join("a").to_string_lossy().into()).unwrap();
+        let two = crate::workspace::create(&store, "tienda".into(), dir.join("b").to_string_lossy().into()).unwrap();
+        assert_ne!(one.root, two.root, "two workspaces of one name have their own folders");
+        let brisa = bot(&store, &one.id, "Brisa");
+        let other = bot(&store, &two.id, "brisa");
 
-        let folder = assign(&store, &brisa, &work).unwrap().unwrap();
-        assert_eq!(folder, work.join("workspaces/tienda/bots/brisa"));
+        let folder = assign(&store, &brisa).unwrap().unwrap();
+        assert_eq!(folder, PathBuf::from(&one.root).join("bots/brisa"));
         crate::session::rename(&store, brisa.clone(), "Alba".into()).unwrap();
-        assert_eq!(assign(&store, &brisa, &work).unwrap(), Some(folder.clone()));
-        assert_eq!(assign(&store, &other, &work).unwrap(), Some(work.join("workspaces/tienda/bots/brisa-2")));
-        assert_eq!(get(&store, &brisa).unwrap(), Some(folder));
+        assert_eq!(assign(&store, &brisa).unwrap(), Some(folder.clone()));
+        assert_eq!(assign(&store, &other).unwrap(), Some(PathBuf::from(&two.root).join("bots/brisa")));
+        assert_eq!(get(&store, &brisa).unwrap(), Some(folder.clone()));
+        let again = bot(&store, &one.id, "Brisa");
+        assert_eq!(assign(&store, &again).unwrap(), Some(PathBuf::from(&one.root).join("bots/brisa-2")));
+
+        crate::workspace::rename(&store, one.id.clone(), "Mercado".into()).unwrap();
+        let next = bot(&store, &one.id, "Ceci");
+        assert_eq!(assign(&store, &next).unwrap(), Some(PathBuf::from(&one.root).join("bots/ceci")), "the rename moved nothing");
 
         let shell = crate::session::create(
             &store,
-            one,
+            one.id,
             "terminal".into(),
             "shell".into(),
             "claude".into(),
@@ -198,28 +224,35 @@ mod tests {
             "ask".into(),
         )
         .unwrap();
-        assert_eq!(assign(&store, &shell.id, &work).unwrap(), None, "a session is no bot");
+        assert_eq!(assign(&store, &shell.id).unwrap(), None, "a session is no bot");
     }
 
-    /// Deleting a bot, or its workspace, deletes its folder with what it held.
+    /// Deleting a bot deletes its folder with what it held. Deleting its
+    /// workspace keeps it, with the rest of the workspace's folder.
     #[test]
-    fn a_bots_folder_goes_with_it() {
+    fn a_bots_folder_goes_with_it_but_stays_with_its_workspace() {
         let dir = temp("bot-folder-gone");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         let mut made = Vec::new();
         for name in ["Uno", "Dos"] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
-            let workspace = crate::workspace::create(&store, name.into(), dir.join(name).to_string_lossy().into()).unwrap().id;
+            let workspace = crate::workspace::create(
+                &store,
+                format!("{name} {}", uuid::Uuid::new_v4()),
+                dir.join(name).to_string_lossy().into(),
+            )
+            .unwrap()
+            .id;
             let id = bot(&store, &workspace, "Brisa");
             let folder = ensure(&store, &id).expect("a folder");
-            assert!(folder.starts_with(crate::paths::layout().work.join("workspaces")), "{}", folder.display());
+            assert!(folder.starts_with(crate::paths::workspaces()), "{}", folder.display());
             std::fs::write(folder.join("report.md"), "x").unwrap();
             made.push((workspace, id, folder));
         }
         crate::session::delete(&store, made[0].1.clone()).unwrap();
         assert!(!made[0].2.exists());
         crate::workspace::delete(&store, made[1].0.clone()).unwrap();
-        assert!(!made[1].2.exists());
+        assert!(made[1].2.join("report.md").exists(), "the workspace's folder keeps its bots'");
     }
 
     /// A folder goes only from where Crew puts them.
@@ -233,11 +266,12 @@ mod tests {
             std::fs::create_dir_all(folder).unwrap();
             std::fs::write(folder.join("notes.md"), "x").unwrap();
         }
-        remove_under(&theirs, &work);
-        remove_under(&work.join("workspaces"), &work);
-        remove_under(&work.join("workspaces/w/bots/../../.."), &work);
+        let roots = [work.join("workspaces")];
+        remove_under(&theirs, &roots);
+        remove_under(&work.join("workspaces"), &roots);
+        remove_under(&work.join("workspaces/w/bots/../../.."), &roots);
         assert!(theirs.join("notes.md").exists() && work.join("workspaces").exists());
-        remove_under(&ours, &work);
+        remove_under(&ours, &roots);
         assert!(!ours.exists());
     }
 }

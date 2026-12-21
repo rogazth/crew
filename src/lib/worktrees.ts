@@ -32,6 +32,21 @@ export function unlistedWorktrees(sessions: Session[], workspace: Workspace, wor
 }
 
 /**
+ * The repository a workspace's branches come from, or why it has none, as
+ * crewd says (`workspace::branch_base`). A machine whose Crew is older says
+ * nothing: there, as before, the workspace's own folder.
+ */
+export type BranchBase = { path: string; blocked: null } | { path: null; blocked: string };
+
+export function branchBase(workspace: Workspace | null): BranchBase {
+  if (!workspace) return { path: "", blocked: null };
+  const said = workspace.branchBase;
+  if (!said) return { path: workspace.path, blocked: null };
+  if (said.path !== null) return { path: said.path, blocked: null };
+  return { path: null, blocked: said.blocked ?? "There’s no repository to start a branch from." };
+}
+
+/**
  * A workspace's worktrees as git lists them, the main checkout answering to the
  * workspace's own path: git may spell it resolved (/private/…), and sessions
  * with no worktree run in the workspace folder.

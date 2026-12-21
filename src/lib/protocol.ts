@@ -367,6 +367,18 @@ add: Array<string>, edit: Array<RuleEdit>, remove: Array<string>,
 own?: Array<string>, };
 
 /**
+ * The repository a workspace's branches come from, or why it has none:
+ * one of the two is set. Opened on a folder of the user's, it is that
+ * folder; made in a folder of its own, its one ready repository.
+ */
+export type BranchBase = { path: string | null, 
+/**
+ * Why it has none, in words for the person: "Branches across several
+ * repositories are coming soon."
+ */
+blocked: string | null, };
+
+/**
  * Every pending request and grant, as the `browser-access` event and `browser_access_list`.
  */
 export type BrowserAccess = { 
@@ -877,6 +889,44 @@ export type FolderEntry = { name: string, path: string, dir: boolean,
  * git ignores it: shown dimmed, still there to open.
  */
 ignored: boolean, };
+
+/**
+ * `github_status`, `github_repos`: on the machine of `workspace_id` (this
+ * one when none). `refresh` asks again instead of what was found before.
+ */
+export type GithubAsk = { workspaceId?: string, refresh?: boolean, };
+
+/**
+ * An account or organization whose repositories couldn't be listed, and why.
+ */
+export type GithubOwnerFailed = { owner: string, error: string, };
+
+/**
+ * A repository on GitHub: `owner/name`, its line, whether it is private,
+ * when it was last pushed to (RFC 3339), and its address.
+ */
+export type GithubRepo = { fullName: string, description: string | null, private: boolean, pushedAt: string | null, url: string, };
+
+/**
+ * `github_repos`: the person's repositories and their organizations', the
+ * most recently pushed first; those of an owner that failed are missing, and
+ * `failed` says which. `truncated`: the owners with more repositories than
+ * one list holds, whose others only a search finds.
+ */
+export type GithubRepos = { status: GithubStatus, repos: Array<GithubRepo>, failed: Array<GithubOwnerFailed>, truncated: Array<string>, };
+
+/**
+ * `github_search`: repositories on GitHub that match `query`.
+ */
+export type GithubSearchAsk = { workspaceId?: string, query: string, };
+
+/**
+ * Whether GitHub CLI (`gh`) on a machine can list the person's
+ * repositories: `missing` (not installed), `signed-out` (no session for
+ * github.com), `unreachable` (GitHub didn't answer in time), or `ready`,
+ * with the account it is signed in as.
+ */
+export type GithubStatus = { state: string, login: string | null, };
 
 /**
  * What a new bot's first message is written with, beyond what its prompt says.
@@ -1765,6 +1815,20 @@ user: string,
  */
 ssh: string, };
 
+/**
+ * What `workspace_repo_inspect` says a source would be added as.
+ */
+export type RepoInspected = { name: string, 
+/**
+ * `None` for a folder with no remote: its key depends on the machine.
+ */
+key: string | null, origin: string, };
+
+/**
+ * A repository to add: an address to clone, or a folder to copy in.
+ */
+export type RepoSource = { url?: string, path?: string, };
+
 export type Request = { id: number, method: string, params: unknown, };
 
 export type Response = { id: number, ok: boolean, result?: unknown, error?: string, };
@@ -2491,7 +2555,26 @@ export type Workspace = { id: string, name: string, path: string, createdAt: num
 /**
  * Home: the window's own workspace, not a project the user opened.
  */
-home: boolean, };
+home: boolean, 
+/**
+ * Its name as a folder name, fixed when it was made.
+ */
+slug: string, 
+/**
+ * Its own folder on this machine: `path` for Home, and for a workspace
+ * made from a name alone. One opened on a folder of the user's keeps
+ * `path` there, and this folder beside it.
+ */
+root: string, 
+/**
+ * The repositories it works with, in the order they were added.
+ */
+repos: Array<WorkspaceRepo>, 
+/**
+ * The repository its branches come from, or why it has none. Missing
+ * from a machine whose Crew is older: there, `path`.
+ */
+branchBase?: BranchBase, };
 
 /**
  * `workspace_account_set`: the account a workspace's sessions run on (`own`
@@ -2500,10 +2583,21 @@ home: boolean, };
 export type WorkspaceAccountSet = { workspaceId: string, provider: string, accountId?: string, };
 
 /**
+ * `workspace_bring_in`: copy the folders of the user's a workspace still
+ * links to into its own folder; all of them, or `key`'s.
+ */
+export type WorkspaceBringIn = { id: string, key?: string, };
+
+/**
  * A workspace's description or rules changed without its own window writing them (a session did, for the
  * user): a page that shows them reads again. Pushed as `workspace-changed`.
  */
 export type WorkspaceChanged = { workspaceId: string, };
+
+/**
+ * `workspace_create_new`: a workspace in a folder of its own, with its repos.
+ */
+export type WorkspaceCreateNew = { name: string, repos: Array<RepoSource>, };
 
 /**
  * A workspace's icon as the user chose it, and what it shows.
@@ -2560,6 +2654,19 @@ export type WorkspaceIconSet = { id: string, choice: IconChoice, path?: string, 
 export type WorkspaceId = { workspaceId: string, };
 
 /**
+ * Where a new workspace would go, and the folder name each of its repos
+ * would get under `repos/` (`-2`, `-3`, … when two share one); `None` for a
+ * source that can't be added.
+ */
+export type WorkspacePreview = { root: string, names: Array<string | null>, };
+
+/**
+ * `workspace_root_preview`: a workspace's name, and the repos it would be
+ * made with, in the order they would be added.
+ */
+export type WorkspacePreviewAsk = { name: string, repos: Array<RepoSource>, };
+
+/**
  * What the user wrote about a workspace for every session and bot in it:
  * its description and its rules, oldest first.
  */
@@ -2571,6 +2678,61 @@ export type WorkspaceProfile = { description: string, rules: Array<Rule>, };
  * replaces the one there; the rules go by id (`w3`).
  */
 export type WorkspaceProfileSave = { id: string, description?: string, add: Array<string>, edit: Array<RuleEdit>, remove: Array<string>, };
+
+/**
+ * A repository of a workspace.
+ */
+export type WorkspaceRepo = { 
+/**
+ * Which repository it is, the same on every machine: `github.com/acme/shop`,
+ * or for one with no remote, `local:` or `folder:` and where it is.
+ */
+key: string, 
+/**
+ * The keys of its other remotes: a fork's upstream, say.
+ */
+also: Array<string>, 
+/**
+ * Its name in the workspace's `repos/` folder.
+ */
+name: string, 
+/**
+ * Where it is on this machine.
+ */
+path: string, 
+/**
+ * `cloned` (Crew cloned it), `imported` (Crew copied it from a folder of
+ * the user's: `url` is that folder), or, for a folder of the user's a
+ * workspace from before imports still links to: `linked` (a repo),
+ * `local` (a repo with no remote) or `folder` (no repo at all).
+ */
+origin: string, 
+/**
+ * `ready`, `cloning` (a clone or copy under way, or a linked folder being
+ * brought in), `no-access` (the copy failed: see `error`),
+ * `missing` (its folder is gone) or `overlap` (a folder that holds the
+ * workspace's own, `error` = `holds`, or is inside it, `inside`).
+ */
+state: string, 
+/**
+ * The address it was cloned from, without any name or password in it.
+ */
+url: string | null, 
+/**
+ * Why the copy failed, in git's words, credentials taken out. On a
+ * linked folder that is `ready`: why bringing it in failed.
+ */
+error: string | null, };
+
+/**
+ * `workspace_repo_add`: a repository for a workspace that is already made.
+ */
+export type WorkspaceRepoAdd = { id: string, url?: string, path?: string, };
+
+/**
+ * `workspace_repo_remove` and `workspace_repo_retry`.
+ */
+export type WorkspaceRepoKey = { id: string, key: string, };
 
 /**
  * A new worktree of the repo whose main checkout is `path`, on `branch`.

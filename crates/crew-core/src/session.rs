@@ -401,16 +401,51 @@ pub fn has_working_children(store: &Store, parent: &str) -> Result<bool, String>
 }
 
 /// The folder a session works in: its worktree while that folder exists, or
-/// else its workspace's. A worktree removed outside Crew keeps its path on the
-/// row: made again, it is the session's again.
+/// else the folder it started in (`sessions.cwd`, set when it was made), or
+/// else its workspace's own folder. A worktree removed outside Crew keeps its
+/// path on the row: made again, it is the session's again. The folder it
+/// started in is fixed: Claude keeps a conversation by folder, so a session
+/// that moved would not find its own.
 pub fn cwd(store: &Store, session: &Session) -> Result<String, String> {
     if let Some(worktree) = session.worktree.as_deref().filter(|path| Path::new(path).is_dir()) {
         return Ok(worktree.to_string());
+    }
+    let id = session.id.clone();
+    let started: Option<String> = store.with(|conn| {
+        conn.query_row(
+            "SELECT COALESCE(NULLIF(s.cwd, ''), NULLIF(w.root, ''), w.path)
+             FROM sessions s JOIN workspaces w ON w.id = s.workspace_id WHERE s.id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+    })?;
+    if let Some(folder) = started {
+        return Ok(folder);
     }
     crate::workspace::get(store, session.workspace_id.clone())?
         .map(|workspace| workspace.path)
         .ok_or_else(|| "Workspace not found".to_string())
 }
+
+/// Makes `id` start in the folder `from` started in, which its workspace may
+/// have left since: a session told to work where another does.
+pub fn start_where(store: &Store, id: &str, from: &str) -> Result<(), String> {
+    store.with(|conn| {
+        conn.execute(
+            &format!(
+                "UPDATE sessions SET cwd = (SELECT {STARTED_IN} FROM sessions s JOIN workspaces w ON w.id = s.workspace_id
+                                            WHERE s.id = ?2)
+                 WHERE id = ?1 AND workspace_id = (SELECT workspace_id FROM sessions WHERE id = ?2)"
+            ),
+            params![id, from],
+        )
+    })?;
+    Ok(())
+}
+
+/// The SQL for the folder a session row starts in, beside `s` and `w`.
+pub const STARTED_IN: &str = "COALESCE(NULLIF(s.cwd, ''), NULLIF(w.root, ''), w.path)";
 
 /// `cwd` for a row read along with its workspace's folder.
 pub fn folder(worktree: Option<&str>, workspace: String) -> String {
@@ -549,8 +584,9 @@ fn insert(
             "INSERT INTO sessions
                (id, workspace_id, kind, name, provider, model, description,
                 notifications, created_at, updated_at, sort_order, autonomy, worktree,
-                status, bot_id, parent_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                status, bot_id, parent_id, cwd)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                     (SELECT path FROM workspaces WHERE id = ?2))",
             params![
                 session.id,
                 session.workspace_id,
@@ -974,7 +1010,7 @@ fn sweep_disposable_in(store: &Store, dirs: &ClaudeDirs) -> Result<usize, String
     let (terminals, tabs) = store.with(|conn| {
         let terminals = conn
             .prepare(&format!(
-                "SELECT {SESSION_COLUMNS}, w.path FROM {SESSIONS}
+                "SELECT {SESSION_COLUMNS}, {STARTED_IN} FROM {SESSIONS}
                  JOIN workspaces w ON w.id = s.workspace_id
                  WHERE s.kind = 'terminal'"
             ))?
@@ -1139,8 +1175,9 @@ pub fn create_run(store: &Store, owner: &Session, run_id: &str, routine_id: &str
         tx.execute(
             "INSERT INTO sessions
                (id, workspace_id, kind, name, provider, model, description, notifications, created_at,
-                updated_at, sort_order, autonomy, worktree, status, bot_id, effort, service_tier)
-             VALUES (?1, ?2, 'routine', ?3, ?4, ?5, '', 0, ?6, ?6, ?6, ?7, ?8, 'idle', ?9, ?10, ?11)",
+                updated_at, sort_order, autonomy, worktree, status, bot_id, effort, service_tier, cwd)
+             VALUES (?1, ?2, 'routine', ?3, ?4, ?5, '', 0, ?6, ?6, ?6, ?7, ?8, 'idle', ?9, ?10, ?11,
+                     (SELECT cwd FROM sessions WHERE id = ?12))",
             params![
                 id,
                 owner.workspace_id,
@@ -1152,7 +1189,8 @@ pub fn create_run(store: &Store, owner: &Session, run_id: &str, routine_id: &str
                 owner.worktree,
                 bot,
                 owner.effort,
-                owner.service_tier
+                owner.service_tier,
+                owner.id
             ],
         )?;
         // Which routine it is for: what lets a tool of the run find the notes it may write.

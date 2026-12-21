@@ -536,7 +536,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 function remember(env: string, method: string, params: Record<string, unknown>, result: unknown) {
-  if (method === "workspace_create" && isWorkspace(result)) {
+  if ((method === "workspace_create" || method === "workspace_create_new") && isWorkspace(result)) {
     registerWorkspace(env, result);
     if (env !== LOCAL) {
       const list = workspaceCache.get(env) ?? [];

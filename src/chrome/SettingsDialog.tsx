@@ -2,9 +2,10 @@
 // touch under it (useSettingsDialog), headed by the thing's face and name, its few pages as pill tabs under that.
 // And the pieces its pages are built from that a settings page (SettingsSection.tsx) does not already have.
 import { PencilIcon, XIcon } from "lucide-react";
-import { useEffect, useState, type DragEvent, type ReactNode, type RefObject } from "react";
+import { useState, type DragEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Tabs } from "@base-ui/react/tabs";
+import { useModal } from "../hooks/useModal";
 import { IconButton, PillTabs, SURFACE } from "./kit";
 import { Kept } from "./SettingsSection";
 
@@ -51,22 +52,7 @@ export function SettingsDialog<K extends string>({
   footer?: ReactNode;
   renderPage: (page: K) => ReactNode;
 }) {
-  // Modal: the window under it takes no focus and no clicks while it is up, so Tab cannot leave it for
-  // what it covers; once it goes, the focus goes back to what had it. Before the panel takes the focus.
-  useEffect(() => {
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const app = document.querySelector<HTMLElement>("[data-app]");
-    const made = app !== null && !app.inert;
-    if (made) app.inert = true;
-    return () => {
-      if (made) app.inert = false;
-      if (before?.isConnected) before.focus({ preventScroll: true });
-    };
-  }, []);
-  useEffect(() => {
-    const el = panel.current;
-    if (el && !el.contains(document.activeElement)) el.focus();
-  }, [panel]);
+  useModal(panel);
 
   return createPortal(
     <div role="presentation" className={`fixed inset-0 z-50 ${leaving ? "pointer-events-none" : ""}`} onMouseDown={onLeave}>

@@ -81,7 +81,7 @@ export function IntroHead({ session }: { session: Session }) {
           {/* A bot lives outside any worktree: only a plain session can start in one. */}
           {!bot &&
             (pane ? (
-              <WorktreeFact place={pane.place} places={pane.places} onMove={pane.onMove} onCreate={pane.onCreate} />
+              <WorktreeFact place={pane.place} places={pane.places} onMove={pane.onMove} onCreate={pane.onCreate} blocked={pane.blocked} />
             ) : (
               branch && <Fact icon={GitBranchIcon}>{branch}</Fact>
             ))}

@@ -1,6 +1,6 @@
 // A workspace's icon: crewd finds the best image in its repo and the rail
 // wears it; a press on the face heading its settings uploads another (kept in
-// crewd's data dir, never in the repo), and a × on it goes back to the repo's.
+// crewd's data dir, never in the repo), and once there is one, the face's menu removes it, back to the repo's.
 // Each choice is crewd's, so a reload keeps it.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -55,7 +55,7 @@ const railImage = () =>
 
 /** The face heading the workspace's settings: from wherever the window is, open or not. */
 async function openFace() {
-  const face = crew.window.getByRole("button", { name: "Change icon" });
+  const face = crew.window.getByRole("button", { name: "Change image" });
   if (!(await face.isVisible())) {
     await crew.window.getByRole("navigation", { name: "Workspace", exact: true }).getByRole("button", { name: "Settings", exact: true }).click();
   }
@@ -78,11 +78,11 @@ test("the rail wears the repo's best icon", async () => {
   );
   await waitFor(async () => (await railImage()) === found.found[0]!.image, { message: "the rail draws the favicon" });
 
-  await openFace();
-  assert.equal(await crew.window.getByRole("button", { name: "Remove icon" }).count(), 0, "nothing to remove on the default");
+  // On the default a press goes straight to the file picker: there is no menu, so nothing to remove.
+  assert.equal(await (await openFace()).getAttribute("aria-expanded"), null, "nothing to remove on the default");
 });
 
-test("an uploaded image survives a reload, and its × goes back to the repo's", async () => {
+test("an uploaded image survives a reload, and removing it goes back to the repo's", async () => {
   const best = (await icon(true)).found[0]!.image;
   // An image dropped on the face is uploaded.
   await (
@@ -108,9 +108,8 @@ test("an uploaded image survives a reload, and its × goes back to the repo's", 
   await crew.reload();
   await waitFor(async () => (await railImage()) === uploaded.image, { message: "the rail draws the upload after the reload" });
 
-  const face = await openFace();
-  await face.hover();
-  await crew.window.getByRole("button", { name: "Remove icon" }).click();
+  await (await openFace()).click();
+  await crew.window.getByRole("menuitem", { name: "Remove image" }).click();
   await waitFor(async () => (await icon()).choice === "auto", { message: "crewd goes back to the default" });
   await waitFor(async () => (await railImage()) === best, { message: "the rail draws the favicon again" });
 });

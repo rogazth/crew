@@ -450,11 +450,12 @@ impl ProcessHost {
     /// Only the fields `patch` sets change. A running process picks the
     /// change up on its next start or restart.
     pub fn update(&self, workspace_id: &str, process: &str, patch: ProcessPatch) -> Result<Process, String> {
-        if let Some(cwd) = &patch.cwd {
-            relative_cwd(cwd)?;
-        }
         let edits = self.edits();
         let def = self.resolve(workspace_id, process)?;
+        // One it already has (`pin_cwds`) may be sent back as it is.
+        if let Some(cwd) = patch.cwd.as_deref().filter(|cwd| cwd.trim() != def.spec.cwd) {
+            relative_cwd(cwd)?;
+        }
         let next = tidy(patch.apply(&def.spec))?;
         self.ensure_free_name(workspace_id, &next.name, Some(&def.id))?;
         self.write_spec(&def.id, &next)?;
@@ -1173,7 +1174,9 @@ impl ProcessHost {
             return Ok(None);
         };
         let workspace = crate::workspace::get(&self.inner.store, def.workspace_id.clone())?.ok_or("Workspace not found")?;
-        if path == workspace.path.trim_end_matches('/') {
+        // Its main checkout is where a run with no worktree starts (`cwd_of`).
+        let main = workspace.branch_base.path.as_deref().map(|base| base.trim_end_matches('/'));
+        if path == workspace.path.trim_end_matches('/') || Some(path) == main {
             return Ok(None);
         }
         if !check {
@@ -1182,7 +1185,9 @@ impl ProcessHost {
         // Kept as git lists it, which is how sessions and the window have it,
         // whatever spelling of it was asked for.
         let real = |path: &str| std::fs::canonicalize(path).ok();
-        crate::worktree::paths(&workspace.path)
+        // Its worktrees are its repository's: in a workspace with none to branch from, there are none.
+        let base = workspace.branch_base.path.ok_or_else(|| format!("{path} is not a worktree of this workspace"))?;
+        crate::worktree::paths(&base)
             .into_iter()
             .skip(1)
             .find(|tree| tree == path || real(tree).is_some_and(|tree| Some(tree) == real(path)))
@@ -1190,11 +1195,18 @@ impl ProcessHost {
             .ok_or_else(|| format!("{path} is not a worktree of this workspace"))
     }
 
-    /// The folder a run starts in: the definition's `cwd` inside its worktree.
+    /// The folder a run starts in: the definition's `cwd` inside its worktree,
+    /// or with none, inside the checkout its worktrees branch from, so a
+    /// `cwd` means the same folder in both. A workspace with no such checkout
+    /// (no repository, or several) runs it in its own folder.
     fn cwd_of(&self, def: &Def, worktree: Option<&str>) -> Result<String, String> {
         let root = match worktree {
             Some(path) => path.to_string(),
-            None => crate::workspace::get(&self.inner.store, def.workspace_id.clone())?.ok_or("Workspace not found")?.path,
+            None => {
+                let workspace =
+                    crate::workspace::get(&self.inner.store, def.workspace_id.clone())?.ok_or("Workspace not found")?;
+                workspace.branch_base.path.unwrap_or(workspace.path)
+            }
         };
         let path = resolve_cwd(&root, &def.spec.cwd);
         // The PTY falls back to $HOME for a missing folder, which suits a
@@ -1259,6 +1271,20 @@ fn tidy(mut spec: ProcessSpec) -> Result<ProcessSpec, String> {
 fn relative_cwd(cwd: &str) -> Result<(), String> {
     if Path::new(cwd.trim()).is_absolute() {
         return Err("The folder has to be relative to the worktree, e.g. \"server\"; leave it empty for its root".into());
+    }
+    Ok(())
+}
+
+/// Keeps a workspace's processes in the folder they run in when the
+/// workspace's own is about to change from `folder` to one that isn't a copy
+/// of it: a `cwd` inside it is written out whole.
+pub(crate) fn pin_cwds(conn: &rusqlite::Connection, workspace_id: &str, folder: &str) -> rusqlite::Result<()> {
+    let cwds: Vec<(String, String)> = conn
+        .prepare("SELECT id, cwd FROM processes WHERE workspace_id = ?1")?
+        .query_map(params![workspace_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, cwd) in cwds.iter().filter(|(_, cwd)| !Path::new(cwd.trim()).is_absolute()) {
+        conn.execute("UPDATE processes SET cwd = ?2 WHERE id = ?1", params![id, resolve_cwd(folder, cwd).to_string_lossy()])?;
     }
     Ok(())
 }

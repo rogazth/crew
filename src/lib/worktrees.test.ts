@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Session, Workspace, Worktree } from "./types";
 import {
+  branchBase,
   branchError,
   branchSlug,
   isDirtyRefusal,
@@ -107,5 +108,22 @@ describe("naming a worktree", () => {
     expect(worktreeLabel(tree("/wt/feat", "feat/avatars"))).toBe("feat/avatars");
     expect(worktreeLabel(tree("/repo", null, true))).toBe("repo");
     expect(worktreeLabel(tree("/home/agent/worktrees/agent-a1b2/", null))).toBe("agent-a1b2");
+  });
+});
+
+describe("where a workspace's branches come from", () => {
+  it("is what crewd says", () => {
+    expect(branchBase({ ...workspace, branchBase: { path: "/w/shop/repos/shop", blocked: null } })).toEqual({
+      path: "/w/shop/repos/shop",
+      blocked: null,
+    });
+    const blocked = "Branches across several repositories are coming soon.";
+    expect(branchBase({ ...workspace, branchBase: { path: null, blocked } })).toEqual({ path: null, blocked });
+    expect(branchBase({ ...workspace, branchBase: { path: null, blocked: null } }).blocked).toBeTruthy();
+  });
+
+  it("is the workspace's folder on a machine whose Crew doesn't say", () => {
+    expect(branchBase(workspace)).toEqual({ path: "/repo", blocked: null });
+    expect(branchBase(null)).toEqual({ path: "", blocked: null });
   });
 });

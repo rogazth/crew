@@ -52,7 +52,7 @@ export function Surface({
     return (
       <EmptyState
         title="No workspace"
-        action={{ label: "Choose a folder", onClick: onCreateWorkspace }}
+        action={{ label: "New workspace", onClick: onCreateWorkspace }}
       />
     );
   }

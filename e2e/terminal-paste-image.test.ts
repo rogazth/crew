@@ -8,7 +8,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { addRemote, launchCrew, newTabPick, MOD, pressChord, typeInTerminal, waitFor, withSystemClipboard, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, newTabPick, openFolderOn, typeInTerminal, waitFor, withSystemClipboard, type Crew, type RemoteDaemon } from "./harness.ts";
 
 /** A 2×2 PNG, as a clipboard would hold a screenshot. */
 const PNG = Buffer.from(
@@ -53,17 +53,7 @@ test("⌘V pastes a screenshot as a path, here and on another machine", async ()
 
     remote = await addRemote(crew, "devbox");
     const api = await crew.makeRepo("api");
-    const window = crew.window;
-    await pressChord(crew, `${MOD}+o`);
-    const machine = window.getByRole("option", { name: /devbox/ });
-    await machine.waitFor();
-    await waitFor(() => machine.evaluate((row) => /\d+ ms/.test(row.textContent ?? "")), { message: "the machine answers" });
-    await window.keyboard.press(`${MOD}+2`);
-    const field = window.getByLabel("Folder on devbox");
-    await field.waitFor();
-    await field.fill(`${api}/`);
-    await window.keyboard.press(`${MOD}+Enter`);
-    await workspaceMark(crew, "api").waitFor();
+    await openFolderOn(crew, remote, api);
 
     await openShell(crew);
     await pasteImageInto(crew, path.join(crew.root, "remote.png"));

@@ -251,6 +251,7 @@ export function WorkspaceStart({
   defaultPath,
   onPlace,
   onCreateWorktree,
+  branching,
   agents,
   onAsk,
 }: {
@@ -260,8 +261,10 @@ export function WorkspaceStart({
   defaultPath: string;
   /** A worktree picked on the badge, remembered: the next first screen opens on it too. */
   onPlace: (path: string) => void;
-  /** A worktree made on a new branch from the badge's search, then picked. */
-  onCreateWorktree: (branch: string) => Promise<void>;
+  /** A worktree made on a new branch from the badge's search, then picked; absent when none can be made. */
+  onCreateWorktree?: ((branch: string) => Promise<void>) | undefined;
+  /** Why no branch can be made here (`branchBase`), or null. */
+  branching?: string | null;
   /** The workspace's bots and sessions, for `@`. */
   agents: readonly Session[];
   /** A new session in the worktree at `path`, with `text` as its first message, in what the chips say. */
@@ -277,7 +280,7 @@ export function WorkspaceStart({
       cwd={defaultPath}
       facts={
         <>
-          {place && <WorktreeFact place={place} places={places} onMove={onPlace} onCreate={onCreateWorktree} />}
+          {place && <WorktreeFact place={place} places={places} onMove={onPlace} onCreate={onCreateWorktree} blocked={branching} />}
           <Fact icon={machineIcon(link !== null)}>{machine}</Fact>
         </>
       }

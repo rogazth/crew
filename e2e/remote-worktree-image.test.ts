@@ -9,22 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import path from "node:path";
 import { test } from "node:test";
-import {
-  addRemote,
-  launchCrew,
-  MOD,
-  openPalette,
-  pressChord,
-  remoteRequest,
-  startChat,
-  startInWorktree,
-  sessionTab,
-  SSH_USER,
-  waitFor,
-  workspaceMark,
-  worktreeHeader,
-  type RemoteDaemon,
-} from "./harness.ts";
+import { addRemote, launchCrew, openFolderOn, openPalette, remoteRequest, sessionTab, SSH_USER, startChat, startInWorktree, waitFor, worktreeHeader, type RemoteDaemon } from "./harness.ts";
 import type { Session, Workspace } from "../src/lib/types.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nGP4z8DwnwEIGBgY/jMwAAAjBQP9jGqOQwAAAABJRU5ErkJggg==";
@@ -77,16 +62,7 @@ test("images in a remote worktree beside the workspace, and ones a chat there na
     await writeFile(path.join(beside, "public/dot.png"), Buffer.from(PNG, "base64"));
     const page = crew.window;
 
-    await pressChord(crew, `${MOD}+o`);
-    const machine = page.getByRole("option", { name: /devbox/ });
-    await machine.waitFor();
-    await waitFor(() => machine.evaluate((row) => /\d+ ms/.test(row.textContent ?? "")), { message: "the machine answers" });
-    await page.keyboard.press(`${MOD}+2`);
-    const field = page.getByLabel("Folder on devbox");
-    await field.waitFor();
-    await field.fill(`${api}/`);
-    await page.keyboard.press(`${MOD}+Enter`);
-    await workspaceMark(crew, "api").waitFor();
+    await openFolderOn(crew, remote, api);
 
     await worktreeHeader(crew, "feat/pics").waitFor();
     await startInWorktree(crew, "feat/pics");

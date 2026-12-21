@@ -39,7 +39,7 @@ export const COMMANDS = {
   "open-palette": { label: "Command palette", keys: "Mod+K" },
   "go-to-file": { label: "Go to file" },
   "open-actions": { label: "Show all actions" },
-  "open-workspace": { label: "Open workspace", keys: "Mod+O" },
+  "open-workspace": { label: "New workspace", keys: "Mod+O" },
   "switch-workspace": { label: "Switch workspace" },
   // The digits belong to workspaces; the tab strip keeps only the cycling pair.
   // Each level up the ladder takes a harder chord: tabs ⌘⇧, workspaces ⌘⌥.
