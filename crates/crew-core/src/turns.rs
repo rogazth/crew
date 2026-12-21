@@ -6478,7 +6478,7 @@ mod mailbox_tests {
         world
             .host
             .transcripts()
-            .apply(&coder.id, HarnessEvent::MessageSent { text: "Two new mails from Ana.".into(), choices: None });
+            .apply(&coder.id, HarnessEvent::MessageSent { text: "Two new mails from Ana.".into(), choices: None, files: None });
         crate::routine::add_report(store, &routine, "run-1", "Two new mails from Ana.", crate::store::now_millis())
             .expect("report");
 
@@ -6496,7 +6496,10 @@ mod mailbox_tests {
         assert!(!launches(&world)[2]["prompt"].as_str().unwrap().contains("<routine_report"));
 
         // One said while the conversation is cold and cut: it is in the tail, and no note repeats it.
-        world.host.transcripts().apply(&coder.id, HarnessEvent::MessageSent { text: "A third mail.".into(), choices: None });
+        world
+            .host
+            .transcripts()
+            .apply(&coder.id, HarnessEvent::MessageSent { text: "A third mail.".into(), choices: None, files: None });
         crate::routine::add_report(store, &routine, "run-2", "A third mail.", crate::store::now_millis()).expect("report");
         age_episode(&world, &coder.id, 2 * 3_600_000, 80_000);
         turn(&world, &coder, "algo nuevo?");
@@ -7431,7 +7434,7 @@ mod mailbox_tests {
         let probe = bot(&world, &ws, "Probe");
         let transcripts = world.host.transcripts();
         transcripts.append_user(&probe.id, "count the files", false, None, None);
-        transcripts.apply(&probe.id, HarnessEvent::MessageSent { text: "Counting.".into(), choices: None });
+        transcripts.apply(&probe.id, HarnessEvent::MessageSent { text: "Counting.".into(), choices: None, files: None });
         transcripts.apply(&probe.id, HarnessEvent::MessageDelta { text: "NO_REPLY".into() });
         transcripts.apply(&probe.id, HarnessEvent::MessageCompleted {});
         let row = session::get(world.host.test_store(), probe.id.clone()).unwrap().unwrap();

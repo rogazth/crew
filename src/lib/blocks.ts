@@ -135,7 +135,15 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
       return settleStreaming(blocks);
     case "message.sent":
       // Whole at once, after whatever the model had half-said before the call.
-      return [...settleStreaming(blocks), { ...newBlock("assistant", event.text), sent: true, ...(event.choices ? { choices: event.choices } : {}) }];
+      return [
+        ...settleStreaming(blocks),
+        {
+          ...newBlock("assistant", event.text),
+          sent: true,
+          ...(event.choices ? { choices: event.choices } : {}),
+          ...(event.files?.length ? { files: event.files } : {}),
+        },
+      ];
     case "turn.completed": {
       const settled = settleTurn(blocks, "completed");
       const usage = event.usage;

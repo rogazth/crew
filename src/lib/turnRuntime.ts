@@ -383,11 +383,17 @@ function announceVagueAsk(id: string) {
   );
 }
 
+/** What a notification says of files sent without a word: the one's name, or how many. */
+function sentFilesLine(files: readonly { name: string }[] | undefined): string {
+  if (!files?.length) return "";
+  return files.length === 1 ? `Sent ${files[0]!.name}` : `Sent ${files.length} files`;
+}
+
 function onHarness(id: string, event: HarnessEvent) {
   // A bot wrote to the user in the middle of its turn: it is news now, as its answer will be at the end.
   if (event.type === "message.sent") {
     sentOnTheWay.add(id);
-    announce(id, "done", joinBubbles(event.text).trim().split("\n")[0] ?? "Done");
+    announce(id, "done", joinBubbles(event.text).trim().split("\n")[0] || sentFilesLine(event.files) || "Done");
   }
   if (event.type === "approval.requested") {
     cancelVagueAsk(id);

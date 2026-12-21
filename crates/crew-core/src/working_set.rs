@@ -343,12 +343,13 @@ fn parts(block: &Block, latest: bool, number: usize) -> Option<(String, String)>
         // A reply that was only the quiet marker told nobody anything: it is not in the history.
         BlockRole::Assistant if is_quiet(block) => None,
         // A bot's bubbles are cut by a `---` line the history has no use for: they read as paragraphs.
+        // What it sent with a message is named with it, so the user's "that file" has a path behind it.
         BlockRole::Assistant if latest => {
-            let text = clip(&crate::blocks::join_bubbles(&block.text), LATEST_LIMIT);
+            let text = with_files(block, clip(&crate::blocks::join_bubbles(&block.text), LATEST_LIMIT));
             (!text.is_empty()).then(|| ("you".to_string(), with_choices(block, text)))
         }
         BlockRole::Assistant => {
-            let text = first_paragraph(&crate::blocks::join_bubbles(&block.text), number);
+            let text = with_files(block, first_paragraph(&crate::blocks::join_bubbles(&block.text), number));
             (!text.is_empty()).then(|| ("you".to_string(), with_choices(block, text)))
         }
         // A quiet line is kept for its place, not for anyone to read.

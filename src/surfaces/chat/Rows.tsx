@@ -5,6 +5,7 @@ import type { Answers, ApprovalDecision, Block } from "../../lib/blocks";
 import { duration, dayName } from "../../lib/time";
 import { gapBefore, isStepRow, reportAfter, rowBlocks, sameRow, STEP_GAP, type Row } from "../../lib/transcriptRows";
 import { ActivityGroup, Captures, Under } from "./Activity";
+import { SentFiles } from "./SentFiles";
 import { capturesOf } from "../../lib/attachments";
 import { BackgroundMarker } from "./Background";
 import { QueuedGroup, RefusedRow } from "./Letters";
@@ -346,7 +347,12 @@ const RowView = memo(function RowView({ row, className, live, focusId, onApprove
             <SystemLine block={block} signedIn={signedIn} />
           ) : (
             <>
-              <AssistantMessage block={block} bot={bot} />
+              {block.text.trim() ? <AssistantMessage block={block} bot={bot} /> : null}
+              {block.files && block.files.length > 0 ? (
+                <div className={block.text.trim() ? "mt-2" : ""}>
+                  <SentFiles files={block.files} />
+                </div>
+              ) : null}
               {bot && block.choices ? <Choices block={block} /> : null}
             </>
           )}

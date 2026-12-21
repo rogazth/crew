@@ -167,9 +167,10 @@ function CardBody({ name, detail, danger = false }: { name: string; detail: stri
 }
 
 /** Any other file: a short card, its type's icon, its name and its size. */
-function FileCard({ file, onOpen, onRemove }: { file: AttachedFile; onOpen: () => void; onRemove?: () => void }) {
+export function FileCard({ file, onOpen, onRemove }: { file: AttachedFile; onOpen: () => void; onRemove?: () => void }) {
+  // The name, not the path: a sent or attached file lives in a folder of Crew's own that tells the reader nothing.
   return (
-    <span title={file.path} data-file-chip className={`${CARD} max-w-60 min-w-40`}>
+    <span title={file.name} data-file-chip className={`${CARD} max-w-60 min-w-40`}>
       <button type="button" onClick={onOpen} aria-label={`Open ${file.name}`} className={`flex size-full items-center gap-2.5 pl-2 ${onRemove ? "pr-6" : "pr-3"}`}>
         <CardBody name={file.name} detail={detailOf(file)} />
       </button>

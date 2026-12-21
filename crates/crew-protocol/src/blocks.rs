@@ -850,6 +850,12 @@ pub enum HarnessEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         choices: Option<Vec<QuestionOption>>,
+        /// What it sent with it, copied into Crew's keeping when it was sent
+        /// (`send_message`'s `files`, from a bot or a session): the chat opens them after
+        /// the file they came from is gone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        files: Option<Vec<AttachedFile>>,
     },
     #[serde(rename = "reasoning.delta")]
     #[ts(rename = "reasoning.delta")]
