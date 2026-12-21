@@ -257,7 +257,7 @@ function ToolsGroup({ account }: { account: Account }) {
   if (account.tools.length === 0) {
     return (
       <Group title="Tools">
-        <Row label={<span className="text-text-muted">{account.state === "connected" ? "No tools available." : "Sign in to see its tools."}</span>} />
+        <Row label={<span className="text-text-muted">{account.state === "connected" ? "No tools available." : account.waitingFor ? `Its tools come back with ${account.waitingFor}.` : "Sign in to see its tools."}</span>} />
       </Group>
     );
   }

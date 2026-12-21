@@ -80,7 +80,7 @@ function start() {
   void loadVault().then(() => {
     void reload();
     void ensureMembers();
-    watchMembers();
+    watchMembers(() => void reload());
     // The vault back, or reached for the first time: read again what it holds,
     // with every change it sent while the link was down.
     onConnected((envId) => {
@@ -117,11 +117,11 @@ export function useIntegrations(): State {
   );
 }
 
-/** An account that waits on the person: signed out, short of a permission, or refused. A sign-in never finished is not one. */
+/** An account that waits on the person: signed out, short of a permission, or refused. A sign-in never finished is not one, nor is one that waits for a machine. */
 const NEEDS_YOU: ReadonlySet<AccountState> = new Set(["expired", "needs-scope", "failed"]);
 
 /** Whether a connector has an account that needs the person: Settings' Connectors wears a dot. */
-export const accountsNeedYou = (s: State) => s.connectors.some((c) => c.accounts.some((a) => NEEDS_YOU.has(a.state)));
+export const accountsNeedYou = (s: State) => s.connectors.some((c) => c.accounts.some((a) => NEEDS_YOU.has(a.state) && !a.waitingFor));
 
 /** Follows the connectors, loading them the first time, for a view that reads only a part of them. */
 export function subscribeConnectors(listener: () => void): () => void {

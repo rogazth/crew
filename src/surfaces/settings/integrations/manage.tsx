@@ -6,7 +6,7 @@ import { useState } from "react";
 import { ConfirmDialog, type Confirm } from "../../../chrome/ConfirmDialog";
 import type { MenuAction } from "../../../lib/menu";
 import { AccountName, Dot, RowAction, RowMenu } from "./bits";
-import { ACCOUNT_PROBLEM, ACCOUNT_TONE, ui, workspacesLine } from "./lib";
+import { problemOf, toneOf, ui, workspacesLine } from "./lib";
 import { listJoin } from "./servers";
 import { actions, cancelFlow, flowLine, siblingsOf, signingIn, useIntegrations, waitsInBrowser, type Account } from "./store";
 
@@ -16,7 +16,7 @@ export function AccountRow({ account }: { account: Account }) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const flow = signingIn(s, account.id);
   const busy = !!flow;
-  const tone = ACCOUNT_TONE[account.state];
+  const tone = toneOf(account);
   // A grant that ran out, or one short of scope, signs in again; a server that couldn't be reached is tried again.
   const fix =
     account.state === "expired" || account.state === "needs-scope" || account.state === "pending"
@@ -24,7 +24,7 @@ export function AccountRow({ account }: { account: Account }) {
       : account.state === "failed"
         ? { label: "Try now", run: () => void actions.refresh(account.id) }
         : null;
-  const problem = account.state === "failed" ? (account.error ?? ACCOUNT_PROBLEM.failed) : ACCOUNT_PROBLEM[account.state];
+  const problem = account.state === "failed" ? (account.error ?? problemOf(account)) : problemOf(account);
   // A Google account other apps share stays signed in for them, which removing it says.
   const siblings = siblingsOf(s, account);
   // Named after who signed in, the account doesn't say it twice.

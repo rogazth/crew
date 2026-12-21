@@ -13,6 +13,9 @@ import type {
   BuiltinConnector,
   VaultJoin,
   VaultMinted,
+  VaultMoveOpened,
+  VaultMoveSealed,
+  VaultMoveSettled,
   VaultStatus,
   BackgroundList,
   BackgroundOutput,
@@ -607,13 +610,36 @@ export const vaultRevoke = (envId: string, machineId: string): Promise<null> => 
 export const vaultListen = (envId: string, address: string): Promise<null> => client.request("vault_listen", { address }, envId);
 export const vaultJoin = (envId: string, join: VaultJoin): Promise<null> => client.request("vault_join", join, envId);
 export const vaultLeave = (envId: string): Promise<null> => client.request("vault_leave", {}, envId);
-/** A move: the new vault's key, the old vault's handoff for it, the new one pulls. */
 /** The vault's config, for a new vault to start from. It holds no grant. */
 export const vaultConfig = (envId: string): Promise<unknown> => client.request("vault_config", {}, envId);
-/** `envId` becomes the vault. No token comes with it: every account signs in again there. */
+/** `envId` becomes the vault with nothing signed in: every account signs in again there. */
 export const vaultStart = (envId: string, config: unknown): Promise<null> => client.request("vault_start", { config }, envId);
 /** `envId` is no longer the vault: it deletes its grants, given back to their services first with `revoke`. */
 export const vaultRetire = (envId: string, revoke: boolean): Promise<{ grants: number }> => client.request("vault_retire", { revoke }, envId);
+
+/*
+ * The accounts going from one vault to the next (vault_move_*). The window only
+ * carries them, sealed to a key of the new one: it can't read them.
+ */
+
+/** The new vault's key for one move, and the accounts it is signed in to already. */
+export const vaultMoveOpen = (envId: string): Promise<VaultMoveOpened> => client.request("vault_move_open", {}, envId);
+/** The old vault stops using its accounts and seals them, but for those in `skip`. */
+export const vaultMoveSeal = (envId: string, move: { key: string; to: string; skip: string[] }): Promise<VaultMoveSealed> =>
+  client.request("vault_move_seal", move, envId);
+/** The new vault stores them. `late`: it is the vault already, and they were on hold. */
+export const vaultMoveLand = (envId: string, move: { key: string; bundle: string; from: string; late: boolean }): Promise<VaultMoveSettled> =>
+  client.request("vault_move_land", move, envId);
+/** Whether the accounts sealed to `key` landed. If not, they no longer can. */
+export const vaultMoveSettle = (envId: string, key: string): Promise<VaultMoveSettled> => client.request("vault_move_settle", { key }, envId);
+/** They landed, and `receipt` proves it: the old vault deletes its own. */
+export const vaultMoveDone = (envId: string, receipt: string): Promise<null> => client.request("vault_move_done", { receipt }, envId);
+/** They didn't land: the old vault uses its accounts again. */
+export const vaultMoveAbort = (envId: string, key: string): Promise<null> => client.request("vault_move_abort", { key }, envId);
+/** `envId` becomes the vault while `from`, the old one, is off: its accounts wait for it. */
+export const vaultMoveWait = (envId: string, move: { config: unknown; from: string }): Promise<null> => client.request("vault_move_wait", move, envId);
+/** `from` isn't coming back: the accounts that waited for it ask for a sign-in. */
+export const vaultMoveForget = (envId: string, from: string): Promise<null> => client.request("vault_move_forget", { from }, envId);
 
 /*
  * The servers each provider CLI already has, on one machine: every call goes

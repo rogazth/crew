@@ -699,6 +699,10 @@ identity: string | null, state: AccountState,
  */
 error: string | null, 
 /**
+ * The machine its sign-in stayed on, while the vault waits for it to come back on.
+ */
+waitingFor?: string, 
+/**
  * The workspaces it's for; `None` is every one, those added later too.
  * A workspace no account of a connector is for doesn't get it.
  */
@@ -2546,6 +2550,47 @@ lastCall: number | null, };
 export type VaultMinted = { machine: VaultMachine, token: string, };
 
 /**
+ * A machine ready to receive the accounts of one move.
+ */
+export type VaultMoveOpened = { 
+/**
+ * What the old vault seals the accounts to. Good for one move, two minutes.
+ */
+key: string, 
+/**
+ * The accounts signed in here already: they need nothing from the old vault.
+ */
+held: Array<string>, };
+
+/**
+ * The old vault's accounts, sealed: only the machine that made the key opens them.
+ */
+export type VaultMoveSealed = { bundle: string, };
+
+/**
+ * How a move ended on the machine that received it. `landed: false` is final:
+ * the key is spent, and nothing sealed to it can be stored any more.
+ */
+export type VaultMoveSettled = { landed: boolean, 
+/**
+ * Proof for the old vault that its accounts are stored.
+ */
+receipt: string | null, };
+
+/**
+ * A vault whose accounts are on their way to another machine.
+ */
+export type VaultMoving = { 
+/**
+ * The new vault's key for this move, which names it.
+ */
+key: string, 
+/**
+ * The new vault's machine, as the window named it.
+ */
+to: string, since: number, };
+
+/**
  * Where this daemon's connectors' grants are: here, or on another machine
  * it uses.
  */
@@ -2593,7 +2638,12 @@ machines: Array<VaultMachine>,
 /**
  * How many grants this daemon keeps.
  */
-grants: number, };
+grants: number, 
+/**
+ * The move this vault gave its accounts to and hasn't seen the end of:
+ * it uses none of them until then.
+ */
+moving?: VaultMoving, };
 
 export type Workspace = { id: string, name: string, path: string, createdAt: number, 
 /**

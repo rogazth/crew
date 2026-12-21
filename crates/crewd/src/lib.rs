@@ -3143,6 +3143,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let Retire { revoke } = parse(params)?;
             json(serde_json::json!({ "grants": hosts.vault.retire(revoke).await? }))
         }
+        _ if method.starts_with("vault_move_") => central::moving::dispatch(hosts, method, params).await,
         "builtin_list" => json(connectors::builtin::Builtin::all().map(|b| b.listing()).collect::<Vec<_>>()),
         "connector_add" => {
             hosts.vault.owns_config()?;
@@ -4704,8 +4705,9 @@ mod tests {
 
     /// Two daemons, the way two machines would be: the second sends its calls
     /// to the first, its sessions calling a connector the first signed in; then
-    /// the second becomes the vault, no token crosses, and the first gives its
-    /// grants back and keeps nothing.
+    /// the second becomes the vault with everything signed out: no token
+    /// crosses, and the first gives its grants back and keeps nothing. How the
+    /// accounts go along instead is in `central::moving`.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_machine_calls_through_the_vault_and_then_becomes_it_without_a_token() {
         use crew_core::connectors::{fake_server, net};
@@ -4845,13 +4847,18 @@ mod tests {
         }
         assert!(!answered, "a revoked machine's connection answers nothing more");
 
-        // No method hands a grant to another machine.
-        for gone in ["vault_handoff", "vault_move_open", "vault_move_pull", "vault_move_empty"] {
-            let refused = rpc(&mut wa, 100, gone, serde_json::json!({ "publicKey": "x" })).await;
-            assert!(refused.error.is_some(), "{gone} is gone");
+        // The accounts move only when the window carries them: a machine that
+        // calls its vault can't ask for them, nor say that they arrived.
+        for (id, own) in ["open", "seal", "land", "settle", "done", "abort"].into_iter().enumerate() {
+            let asked = serde_json::json!({ "key": "x", "to": "x", "from": "x", "bundle": "x", "receipt": "x" });
+            let refused = rpc(&mut peer, 100 + id as u32, &format!("vault_move_{own}"), asked).await;
+            assert!(refused.error.is_some_and(|e| e.contains("not for this connection")), "vault_move_{own}");
         }
+        // The user can: the machine that will be the vault answers a key, and no account's token.
+        let opened = rpc(&mut wb, 110, "vault_move_open", Value::Null).await.result.expect("a key");
+        assert!(opened["key"].as_str().is_some_and(|key| !key.is_empty()) && opened["held"] == serde_json::json!([]), "{opened}");
 
-        // B becomes the vault from A's config, with no grant; A gives its back.
+        // Giving the accounts up instead: B becomes the vault from A's config, with no grant; A gives its back.
         let config = rpc(&mut wa, 10, "vault_config", Value::Null).await.result.expect("config");
         assert!(!config.to_string().contains(&access_token), "the config holds no token");
         assert!(rpc(&mut wb, 11, "vault_start", serde_json::json!({ "config": config })).await.error.is_none());

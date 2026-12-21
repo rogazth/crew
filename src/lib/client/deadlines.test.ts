@@ -20,6 +20,11 @@ const DAEMON_MAY_TAKE: Record<string, number> = {
   connector_remove: 240 * SECOND,
   // Ten accounts signed out one after another.
   vault_retire: 600 * SECOND,
+  // The calls under way, then ten accounts' refreshes (flow/moving.rs).
+  vault_move_seal: 230 * SECOND,
+  vault_move_land: 600 * SECOND,
+  vault_move_settle: 600 * SECOND,
+  vault_move_wait: 600 * SECOND,
   // The first question, where it signs in, and the registration: eight requests.
   connector_connect: 240 * SECOND,
   // OpenCode's server starting (opencode_server.rs).

@@ -137,6 +137,13 @@ export const ACCOUNT_PROBLEM: Partial<Record<AccountState, string>> = {
   pending: "Sign in required",
 };
 
+/** Its machine is off and still has the sign-in: it comes back by itself, so it's no problem to fix. */
+export const onHoldLine = (machine: string) => `On hold: waiting for ${machine}`;
+
+/** What's off with this account, in a line. */
+export const problemOf = (account: Account) => (account.waitingFor ? onHoldLine(account.waitingFor) : ACCOUNT_PROBLEM[account.state]);
+export const toneOf = (account: Account): Tone => (account.waitingFor ? "neutral" : ACCOUNT_TONE[account.state]);
+
 export const TONE_TEXT: Record<Tone, string> = {
   success: "text-success",
   warning: "text-warning",
