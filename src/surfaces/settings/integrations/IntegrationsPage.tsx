@@ -1,11 +1,9 @@
 // The Connectors page: Crew's connectors (the tiles), each signed in to once
-// per account through the vault on this Mac, and the servers each provider
+// per account through the vault (Central, picked in Machines), and the servers each provider
 // CLI already has on one machine (the chips, clis.tsx). A click opens a
 // connector's page (detail.tsx) with its accounts, the workspaces each is
 // for and its tools, or a server's, with its copy in each CLI. Browse swaps the page for
-// the registry; installing signs in at once, in a sheet over it. A vault on
-// another machine and duplicates come with later phases
-// (docs/plans/2026-10-23-integrations.md).
+// the registry; installing signs in at once, in a sheet over it (docs/plans/2026-10-23-integrations.md).
 import { useEffect } from "react";
 import { Button } from "../../../chrome/kit";
 import type { Session, Workspace } from "../../../lib/types";
@@ -18,7 +16,6 @@ import { FromProviders } from "./clis";
 import { FromProject, type OpenSignIn } from "./project";
 import { Installed } from "./sections";
 import { BuiltInDialog, BuiltinSummaryDialog } from "./builtin";
-import { VaultDialog } from "./vault-dialog";
 import { AccountWorkspacesDialog, AddAccountDialog } from "./workspaces";
 import { setWorkspaces, useIntegrations, type Source } from "./store";
 
@@ -80,8 +77,6 @@ function Sheets({ sheet }: { sheet: Sheet }) {
       return <BuiltinSummaryDialog key={sheet.builtin.id} builtin={sheet.builtin} />;
     case "built-in":
       return <BuiltInDialog />;
-    case "vault":
-      return <VaultDialog />;
     case "add-account":
       return <AddAccountDialog key={sheet.connectorId} connectorId={sheet.connectorId} />;
     case "account-workspaces":

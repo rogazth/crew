@@ -66,7 +66,7 @@ test("removing a workspace whose machine is off keeps its tabs and what was type
     const alert = page.getByRole("alertdialog");
     await alert.getByText('Remove workspace "api"?').waitFor();
     await alert.getByRole("button", { name: "Remove" }).click();
-    await alert.getByText(/not connected|offline|unreachable|answer|connection/i).waitFor({ timeout: 20_000 });
+    await alert.getByText(/That machine is off|not connected|unreachable|answer|connection/i).waitFor({ timeout: 20_000 });
     await alert.getByRole("button", { name: "Cancel" }).click();
     await alert.waitFor({ state: "detached" });
     await page.keyboard.press("Escape");

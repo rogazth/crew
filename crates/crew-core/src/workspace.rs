@@ -31,6 +31,16 @@ pub struct Workspace {
     pub branch_base: crew_protocol::BranchBase,
 }
 
+/// A workspace of the list every machine shares, with no folder on this one
+/// (`central_registry::prepare`).
+pub(crate) const NOT_HERE_YET: &str =
+    "This workspace has no folder on this machine yet. It gets one with its first session here.";
+
+/// Whether `id` is one of those.
+pub fn not_here_yet(store: &Store, id: &str) -> Result<bool, String> {
+    store.with(|conn| conn.prepare_cached("SELECT 1 FROM workspaces WHERE id = ?1 AND path = ''")?.exists([id]))
+}
+
 /// The repository a workspace's branches come from, or why it has none.
 /// Opened on a folder of the user's, it is that folder. Starting in a folder
 /// of its own (made from a name, Home, or one whose folders were brought in),
@@ -38,6 +48,9 @@ pub struct Workspace {
 /// none, or several, there is no branch to make yet.
 fn base_of(workspace: &Workspace) -> crew_protocol::BranchBase {
     let blocked = |why: &str| crew_protocol::BranchBase { path: None, blocked: Some(why.to_string()) };
+    if workspace.path.is_empty() {
+        return blocked(NOT_HERE_YET);
+    }
     if workspace.root.is_empty() || workspace.path != workspace.root {
         return crew_protocol::BranchBase { path: Some(workspace.path.clone()), blocked: None };
     }
@@ -171,6 +184,10 @@ fn insert_in(store: &Store, name: String, path: String, kind: Kind, workspaces: 
         return Err("Workspace name is required".into());
     }
     let made = store.with_tx(|conn| {
+        // Home is each machine's to make: it joins the shared one later.
+        if read_state(conn, HOME_WORKSPACE_KEY).map_err(|e| e.to_string())?.is_some() {
+            crate::central_registry::may_edit(conn)?;
+        }
         if kind != Kind::New {
             let existing: Option<String> = conn
                 .query_row("SELECT name FROM workspaces WHERE path = ?1", params![path], |row| row.get(0))
@@ -237,8 +254,10 @@ pub fn rename(store: &Store, id: String, name: String) -> Result<(), String> {
     if name.is_empty() {
         return Err("Workspace name is required".into());
     }
-    store.with(|conn| conn.execute("UPDATE workspaces SET name = ?2 WHERE id = ?1", params![id, name]))?;
-    Ok(())
+    store.with_tx(|conn| {
+        crate::central_registry::may_edit(conn)?;
+        conn.execute("UPDATE workspaces SET name = ?2 WHERE id = ?1", params![id, name]).map(drop).map_err(|e| e.to_string())
+    })
 }
 
 /// What the user wrote about the workspace for every session and bot that
@@ -256,12 +275,21 @@ pub fn description(store: &Store, id: &str) -> Result<String, String> {
 }
 
 pub fn set_description(store: &Store, id: &str, description: &str) -> Result<(), String> {
-    store.with(|conn| conn.execute("UPDATE workspaces SET description = ?2 WHERE id = ?1", params![id, description.trim()]))?;
-    Ok(())
+    store.with_tx(|conn| {
+        crate::central_registry::may_edit(conn)?;
+        conn.execute("UPDATE workspaces SET description = ?2 WHERE id = ?1", params![id, description.trim()])
+            .map(drop)
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Why `delete` would refuse `id`, asked before anything it runs is stopped. Home is the only workspace kept.
 pub fn check_removable(store: &Store, id: &str) -> Result<(), String> {
+    check_not_home(store, id)?;
+    store.with_tx(crate::central_registry::may_edit)
+}
+
+fn check_not_home(store: &Store, id: &str) -> Result<(), String> {
     if store.with(|conn| read_state(conn, HOME_WORKSPACE_KEY))?.as_deref() == Some(id) {
         return Err("Home cannot be removed".into());
     }
@@ -276,6 +304,12 @@ pub fn check_removable(store: &Store, id: &str) -> Result<(), String> {
 /// scratch files, its bots' folders and screenshots. A folder it linked was never its to touch.
 pub fn delete(store: &Store, id: String) -> Result<(), String> {
     check_removable(store, &id)?;
+    forget(store, id)
+}
+
+/// `delete`, for one the list every machine shares no longer has.
+pub fn forget(store: &Store, id: String) -> Result<(), String> {
+    check_not_home(store, &id)?;
     store.with(|conn| {
         conn.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
         conn.execute(
@@ -313,8 +347,11 @@ pub fn resolve(store: &Store, id_or_path: &str) -> Result<Option<String>, String
         return Ok(None);
     }
     let path = canonical(path);
-    let mut roots: Vec<(std::path::PathBuf, String)> =
-        list(store)?.into_iter().map(|workspace| (canonical(std::path::Path::new(&workspace.path)), workspace.id)).collect();
+    let mut roots: Vec<(std::path::PathBuf, String)> = list(store)?
+        .into_iter()
+        .filter(|workspace| !workspace.path.is_empty())
+        .map(|workspace| (canonical(std::path::Path::new(&workspace.path)), workspace.id))
+        .collect();
     for session in crate::session::list_all(store)? {
         if let Some(worktree) = session.worktree {
             roots.push((canonical(std::path::Path::new(&worktree)), session.workspace_id));

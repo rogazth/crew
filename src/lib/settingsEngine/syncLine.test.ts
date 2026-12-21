@@ -9,7 +9,7 @@ test("says nothing with no other machine", () => {
 });
 
 test("names who is waited on, and leaves out who is not", () => {
-  expect(syncLine([machine("falcon-heavy", "synced"), machine("devbox", "offline")])).toBe("Waiting for devbox to come online.");
+  expect(syncLine([machine("falcon-heavy", "synced"), machine("devbox", "offline")])).toBe("Waiting for devbox to turn on.");
 });
 
 test("a failure outranks waiting", () => {

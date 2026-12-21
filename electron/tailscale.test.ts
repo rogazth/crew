@@ -69,7 +69,7 @@ describe("devicesFrom", () => {
 
   it("disables other operating systems, offline machines, and relays", () => {
     expect(rows.find((row) => row.host === "phone")?.reason).toBe("iOS isn't supported");
-    expect(rows.find((row) => row.host === "down")?.reason).toBe("Offline");
+    expect(rows.find((row) => row.host === "down")?.reason).toBe("Off");
     expect(rows.find((row) => row.host === "far")).toMatchObject({ relay: true, reason: null, online: true });
   });
 

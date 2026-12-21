@@ -197,10 +197,10 @@ impl Backing for File {
     fn read(&self) -> Result<FileBody, String> {
         match std::fs::read(&self.path) {
             Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|_| format!("{} is not a vault Crew can read", self.path.display()))
+                serde_json::from_slice(&bytes).map_err(|_| format!("Crew can't read the accounts in {}", self.path.display()))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(FileBody { version: 1, grants: HashMap::new() }),
-            Err(e) => Err(format!("Couldn't read the vault: {e}")),
+            Err(e) => Err(format!("Couldn't read your accounts: {e}")),
         }
     }
 
@@ -216,7 +216,7 @@ impl Backing for File {
         if written.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
-        written.map_err(|e| format!("Couldn't write the vault: {e}"))
+        written.map_err(|e| format!("Couldn't save your accounts: {e}"))
     }
 }
 
@@ -238,9 +238,9 @@ impl Keychain {
         // errSecItemNotFound: nothing kept yet.
         const NOT_FOUND: i32 = -25300;
         match get_generic_password(KEYCHAIN_SERVICE, &self.account) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "The keychain's vault is not one Crew can read".to_string()),
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "Crew can't read the accounts in the keychain".to_string()),
             Err(e) if e.code() == NOT_FOUND => Ok(FileBody { version: 1, grants: HashMap::new() }),
-            Err(e) => Err(format!("Couldn't read the vault from the keychain: {e}")),
+            Err(e) => Err(format!("Couldn't read your accounts from the keychain: {e}")),
         }
     }
 }
@@ -266,7 +266,7 @@ impl Backing for Keychain {
     fn write(&self, body: &FileBody) -> Result<(), String> {
         let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
         security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, &self.account, &bytes)
-            .map_err(|e| format!("Couldn't write the vault to the keychain: {e}"))
+            .map_err(|e| format!("Couldn't save your accounts to the keychain: {e}"))
     }
 }
 

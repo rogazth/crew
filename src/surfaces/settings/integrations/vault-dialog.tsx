@@ -1,27 +1,24 @@
-// Where the sign-ins are kept: one machine, picked from the others. Change stays
+// Which machine is Central, picked from the others in Settings › Machines. Change stays
 // off until another is picked, and asks first. The accounts move along; those of a
 // machine that is off are on hold until it is back.
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { CheckIcon, ChevronDownIcon, LaptopIcon, LockIcon, ServerIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { ConfirmDialog, type Confirm } from "../../../chrome/ConfirmDialog";
-import { Button, PANEL, ROW } from "../../../chrome/kit";
+import { DialogFooter, DialogHeader } from "../../../chrome/DialogParts";
+import { Button, Overlay, PANEL, ROW } from "../../../chrome/kit";
 import { LOCAL } from "../../../lib/client/route";
-import { openSettingsSection, requestAddRemote } from "../../../lib/remoteUi";
-import { RowAction } from "./bits";
-import { Dialog, DialogFooter, DialogHeader } from "./dialog";
-import { plural, ui } from "./lib";
-import { useIntegrations } from "./store";
 import { linkLine } from "../../../lib/vaultLink";
-import { changeVault, finishMove, needsTailscale, refreshVault, unfinishedLine, useVault, type Machine } from "./vault";
+import { plural } from "./lib";
+import { changeVault, needsTailscale, refreshVault, useVault, type Machine } from "./vault";
 
 /** One line on where a machine stands with the vault. */
 function standing(machine: Machine, vaultEnv: string): string {
-  if (!machine.online) return "Offline";
+  if (!machine.online) return "Off";
   const status = machine.status;
   if (machine.envId === vaultEnv) {
     const using = status?.machines.length ?? 0;
-    return using > 0 ? `${plural(using, "machine")} connected` : "";
+    return using > 0 ? `Your Central, ${plural(using, "machine")} connected` : "Your Central";
   }
   if (!status) return "Can’t be reached";
   if (status.holds) return "Not connected";
@@ -59,7 +56,7 @@ function MachinePicker({ machines, vaultEnv, value, onChange }: { machines: Mach
   return (
     <BaseSelect.Root value={value} onValueChange={(next) => next !== null && onChange(next)}>
       <BaseSelect.Trigger
-        aria-label="Vault"
+        aria-label="Central"
         className="flex min-h-14 w-full items-center gap-3 rounded-xl bg-card px-3 py-2 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/50 data-popup-open:bg-hover"
       >
         {current && <MachineLine machine={current} vaultEnv={vaultEnv} />}
@@ -88,37 +85,8 @@ function MachinePicker({ machines, vaultEnv, value, onChange }: { machines: Mach
   );
 }
 
-/** A small line under the picker, on something that hasn't ended. */
-function Notice({ children, action }: { children: ReactNode; action?: ReactNode }) {
-  return (
-    <div role="status" className="mt-2.5 flex items-start gap-2 px-1 text-[12px] leading-[18px] text-text-muted">
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</span>
-      {action}
-    </div>
-  );
-}
-
-/** A change of vault cut half way: what it waits for, and another try. */
-function Unfinished({ line }: { line: string }) {
-  const [trying, setTrying] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const retry = async () => {
-    setTrying(true);
-    setFailed(false);
-    await finishMove().catch(() => setFailed(true));
-    setTrying(false);
-  };
-  return (
-    <Notice action={trying ? <span className="crew-shimmer shrink-0">Trying…</span> : <RowAction label="Try again" onClick={() => void retry()} />}>
-      {line}
-      {failed && !trying && " Still no answer."}
-    </Notice>
-  );
-}
-
-export function VaultDialog() {
+export function VaultDialog({ onClose }: { onClose: () => void }) {
   const v = useVault();
-  const { connectors } = useIntegrations();
   const [picked, setPicked] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   useEffect(() => void refreshVault(), []);
@@ -129,68 +97,43 @@ export function VaultDialog() {
     if (!target) return;
     const name = target.envId === LOCAL ? "this Mac" : target.name;
     setConfirm({
-      title: `Use ${name} as your vault?`,
+      title: `Use ${name} as Central?`,
       description: costOf(target, vault),
       // Without the machine's name, which can be longer than the dialog.
-      action: "Change vault",
+      action: "Change Central",
       // It only takes something away where accounts are removed or signed out.
       tone: vault && !(target.status?.holds && target.status.grants > 0) ? "primary" : "danger",
       onConfirm: async () => {
         await changeVault(target.envId);
-        ui.close();
+        onClose();
       },
     });
   };
-  const waiting = [...new Set(connectors.flatMap((c) => c.accounts.flatMap((a) => a.waitingFor ?? [])))];
-  // The only machine there is: nothing to pick or change, only one to add.
-  const alone = v.machines.length === 1 ? v.machines[0] : undefined;
   return (
-    <Dialog label="Vault">
+    <Overlay onClose={onClose} width="w-[460px]" label="Change Central">
       <DialogHeader
+        onClose={onClose}
         mark={
-          <span className="grid size-10 place-items-center rounded-[26%] bg-card">
+          <span className="grid size-10 shrink-0 place-items-center rounded-[26%] bg-card">
             <LockIcon className="size-5 text-icon" />
           </span>
         }
-        title="Vault"
-        subtitle="Stores your accounts. Your other machines use it."
+        title="Change Central"
+        subtitle="Pick a machine that stays on. Your accounts move there."
+        wrap
       />
       <div className="px-4 pb-5">
-        {alone ? (
-          <div className="flex flex-col items-start gap-1.5">
-            <div className="flex min-h-14 w-full items-center gap-3 rounded-xl bg-card px-3 py-2">
-              <MachineLine machine={alone} vaultEnv={v.vaultEnv} />
-            </div>
-            <RowAction
-              label="Add a machine"
-              onClick={() => {
-                requestAddRemote();
-                openSettingsSection("environments");
-              }}
-            />
-          </div>
-        ) : (
-          <MachinePicker machines={v.machines} vaultEnv={v.vaultEnv} value={selected} onChange={setPicked} />
-        )}
-        {v.unfinished ? (
-          <Unfinished line={unfinishedLine(v.unfinished)} />
-        ) : (
-          waiting.map((name) => (
-            <Notice key={name}>Accounts from {name} are on hold until it’s back on. To use one now, sign in to it again.</Notice>
-          ))
-        )}
+        <MachinePicker machines={v.machines} vaultEnv={v.vaultEnv} value={selected} onChange={setPicked} />
       </div>
-      {!alone && (
-        <DialogFooter start={target?.envId === LOCAL && <span className="min-w-0 truncate text-[12px] text-text-muted">Other machines need this Mac awake</span>}>
-          <Button variant="ghost" onClick={ui.close}>
-            Cancel
-          </Button>
-          <Button variant="primary" disabled={!target || !!v.busy} onClick={change}>
-            Change
-          </Button>
-        </DialogFooter>
-      )}
+      <DialogFooter start={target?.envId === LOCAL && <span className="min-w-0 truncate text-[12px] text-text-muted">Other machines need this Mac awake</span>}>
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="primary" disabled={!target || !!v.busy} onClick={change}>
+          Change
+        </Button>
+      </DialogFooter>
       <ConfirmDialog confirm={confirm} onAsk={setConfirm} onClose={() => setConfirm(null)} />
-    </Dialog>
+    </Overlay>
   );
 }

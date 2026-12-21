@@ -13,11 +13,11 @@
 //!   between machines ever carries an access or refresh token, not even when
 //!   the vault changes: every account signs in again on the new one.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
-use crew_protocol::{Connector, NodeStatus, VaultMachine};
-use rusqlite::{params, OptionalExtension};
+use crew_protocol::{Connector, ConnectorAccount, NodeStatus, VaultMachine};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -94,6 +94,15 @@ pub fn machines(store: &Store) -> Result<Vec<VaultMachine>, String> {
     })
 }
 
+/// The name of each machine that said who it is, by its id.
+pub fn names(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    conn.prepare(
+        "SELECT node_id, name FROM vault_machines WHERE token_hash IS NOT NULL AND node_id IS NOT NULL ORDER BY created_at",
+    )?
+    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect()
+}
+
 pub fn revoke(store: &Store, id: &str) -> Result<(), String> {
     store.with(|conn| conn.execute("DELETE FROM vault_machines WHERE id = ?1 AND token_hash IS NOT NULL", [id]).map(drop))
 }
@@ -133,51 +142,105 @@ pub struct Report {
     pub version: String,
     #[serde(default)]
     pub caps: Vec<String>,
+    /// The computer and folder it runs from (`host`). None when it can't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Registered {
-    /// Known by its id from now on; `acked` is the last of its changes kept here.
-    Known { acked: i64 },
+    /// Known by its id from now on; `acked` is the last of its changes kept
+    /// here. `replaced` when it had another row, now gone with its token.
+    Known { acked: i64, replaced: bool },
     /// Another machine here has that id: this one's data folder is a copy.
     Taken,
+    /// Another machine uses this very token: the data folder was copied with
+    /// its connection in it. Nothing was written down.
+    Copy,
+}
+
+/// The computer and the folder this daemon keeps its data in, hashed. A copy of
+/// the folder says another one, so it is worked out each time and never saved.
+pub fn host(store: &Store) -> Option<String> {
+    let folder = store.with(|conn| Ok(conn.path().map(std::path::PathBuf::from))).ok()??;
+    let folder = folder.parent()?.canonicalize().ok()?;
+    Some(hash(&format!("{} {}", computer()?, folder.display())))
+}
+
+/// The computer's own id, from its system.
+#[cfg(target_os = "macos")]
+fn computer() -> Option<String> {
+    let mut id = [0u8; 16];
+    let wait = libc::timespec { tv_sec: 1, tv_nsec: 0 };
+    // SAFETY: it writes the 16 bytes `id` has, and only reads `wait`.
+    let failed = unsafe { libc::gethostuuid(id.as_mut_ptr(), &wait) };
+    (failed == 0).then(|| uuid::Uuid::from_bytes(id).to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn computer() -> Option<String> {
+    let id = std::fs::read_to_string("/etc/machine-id").ok()?;
+    let id = id.trim();
+    // "uninitialized" is what an image nobody started yet holds.
+    (id.len() == 32).then(|| id.to_string())
 }
 
 /// Writes down who the machine `id` says it is. The first to say a node id
-/// keeps it. A machine that changed its id starts over.
+/// keeps it, unless the same computer says it again from the same folder: it
+/// was added again, and its old row goes. A machine that changed its id
+/// starts over.
 pub fn register(store: &Store, id: &str, report: &Report) -> Result<Registered, String> {
     // These come from another machine: nothing of any size is kept.
     if uuid::Uuid::parse_str(&report.node).is_err() {
         return Err("That is not a machine's id".into());
     }
-    if report.version.len() > 64 || report.caps.len() > 64 || report.caps.iter().any(|cap| cap.len() > 64) {
+    if report.version.len() > 64
+        || report.caps.len() > 64
+        || report.caps.iter().any(|cap| cap.len() > 64)
+        || report.host.as_ref().is_some_and(|host| host.len() > 64)
+    {
         return Err("That says too much about the machine".into());
     }
     let caps = serde_json::to_string(&report.caps).map_err(|e| e.to_string())?;
     store.with_tx(|conn| {
-        let taken = conn
-            .query_row("SELECT 1 FROM vault_machines WHERE node_id = ?1 AND id <> ?2", params![report.node, id], |_| Ok(()))
+        let own: Option<String> = conn
+            .query_row("SELECT host FROM vault_machines WHERE id = ?1", [id], |row| row.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or("This machine is no longer known here")?;
+        // Whether or not the first is connected now: they would take turns otherwise.
+        if own.is_some() && report.host.is_some() && own != report.host {
+            return Ok(Registered::Copy);
+        }
+        let other: Option<(String, Option<String>, i64)> = conn
+            .query_row(
+                "SELECT id, host, acked_seq FROM vault_machines WHERE node_id = ?1 AND id <> ?2",
+                params![report.node, id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
             .optional()
             .map_err(|e| e.to_string())?;
-        if taken.is_some() {
-            return Ok(Registered::Taken);
+        let replaced = other.is_some();
+        if let Some((other, host, acked)) = other {
+            if host.is_none() || host != report.host {
+                return Ok(Registered::Taken);
+            }
+            conn.execute("DELETE FROM vault_machines WHERE id = ?1", [&other]).map_err(|e| e.to_string())?;
+            conn.execute("UPDATE vault_machines SET node_id = ?2, acked_seq = ?3 WHERE id = ?1", params![id, report.node, acked])
+                .map_err(|e| e.to_string())?;
         }
-        let known = conn
-            .execute(
-                "UPDATE vault_machines
-                    SET acked_seq = CASE WHEN node_id = ?2 THEN acked_seq ELSE 0 END,
-                        node_id = ?2, version = ?3, caps = ?4, last_seen = ?5
-                  WHERE id = ?1",
-                params![id, report.node, report.version, caps, now_millis()],
-            )
-            .map_err(|e| e.to_string())?;
-        if known == 0 {
-            return Err("This machine is no longer known here".into());
-        }
+        conn.execute(
+            "UPDATE vault_machines
+                SET acked_seq = CASE WHEN node_id = ?2 THEN acked_seq ELSE 0 END,
+                    node_id = ?2, version = ?3, caps = ?4, last_seen = ?5, host = COALESCE(?6, host)
+              WHERE id = ?1",
+            params![id, report.node, report.version, caps, now_millis(), report.host],
+        )
+        .map_err(|e| e.to_string())?;
         let acked = conn
             .query_row("SELECT acked_seq FROM vault_machines WHERE id = ?1", [id], |row| row.get(0))
             .map_err(|e| e.to_string())?;
-        Ok(Registered::Known { acked })
+        Ok(Registered::Known { acked, replaced })
     })
 }
 
@@ -352,16 +415,28 @@ pub struct Snapshot {
     pub connectors: Vec<Connector>,
     /// Each account's tools as the server listed them, for the shim.
     pub tools_raw: HashMap<String, String>,
+    /// The accounts the person removed, for a vault that has to tell them from
+    /// ones it never heard of.
+    #[serde(default)]
+    pub removed: BTreeSet<String>,
 }
 
 pub fn snapshot(store: &Store) -> Result<Snapshot, String> {
-    let connectors = super::list(store)?;
-    let tools_raw = store.with(|conn| {
-        conn.prepare("SELECT account_id, tools_raw FROM connector_tools_raw")?
+    let mut connectors = super::list(store)?;
+    let (tools_raw, removed) = store.with(|conn| {
+        // Each machine has its own id for some: they are said by the one all know.
+        for account in connectors.iter_mut().flat_map(|c| &mut c.accounts) {
+            for id in account.workspaces.iter_mut().flatten() {
+                *id = crate::central_registry::global_id(conn, id)?;
+            }
+        }
+        let tools_raw = conn
+            .prepare("SELECT account_id, tools_raw FROM connector_tools_raw")?
             .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<HashMap<_, _>>>()
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        Ok((tools_raw, super::removed(conn)?))
     })?;
-    Ok(Snapshot { connectors, tools_raw })
+    Ok(Snapshot { connectors, tools_raw, removed })
 }
 
 /// Replaces this machine's copy of the config with the vault's.
@@ -370,33 +445,90 @@ pub fn import(store: &Store, snap: &Snapshot) -> Result<(), String> {
         let tx = conn.unchecked_transaction()?;
         tx.execute("DELETE FROM connectors", [])?;
         for c in &snap.connectors {
-            tx.execute(
-                "INSERT INTO connectors (id, name, registry_name, url, icon_url, description, publisher, refused, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![c.id, c.name, c.registry_name, c.url, c.icon_url, c.description, c.publisher, c.refused, c.created_at],
-            )?;
+            insert_connector(&tx, c)?;
             for a in &c.accounts {
-                tx.execute(
-                    "INSERT INTO connector_accounts (id, connector_id, label, identity, state, error, tools_json, tools_off_json, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![
-                        a.id,
-                        c.id,
-                        a.label,
-                        a.identity,
-                        super::state_text(a.state),
-                        a.error,
-                        serde_json::to_string(&a.tools).unwrap_or_default(),
-                        serde_json::to_string(&a.tools_off).unwrap_or_default(),
-                        a.created_at
-                    ],
-                )?;
-                super::write_workspaces(&tx, &a.id, a.workspaces.as_deref())?;
-                if let Some(raw) = snap.tools_raw.get(&a.id) {
-                    tx.execute("INSERT INTO connector_tools_raw (account_id, tools_raw) VALUES (?1, ?2)", params![a.id, raw])?;
-                }
+                insert_account(&tx, &c.id, a, snap.tools_raw.get(&a.id))?;
             }
         }
+        super::keep_removed(&tx, snap.removed.iter().cloned())?;
+        tx.commit()
+    })
+}
+
+fn insert_connector(conn: &Connection, c: &Connector) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO connectors (id, name, registry_name, url, icon_url, description, publisher, refused, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![c.id, c.name, c.registry_name, c.url, c.icon_url, c.description, c.publisher, c.refused, c.created_at],
+    )
+    .map(drop)
+}
+
+/// An account as another machine has it, its workspaces by the ids this one gives them.
+fn insert_account(
+    conn: &Connection,
+    connector_id: &str,
+    a: &ConnectorAccount,
+    tools_raw: Option<&String>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO connector_accounts (id, connector_id, label, identity, state, error, tools_json, tools_off_json, created_at, waits_on, waits_name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            a.id,
+            connector_id,
+            a.label,
+            a.identity,
+            super::state_text(a.state),
+            a.error,
+            serde_json::to_string(&a.tools).unwrap_or_default(),
+            serde_json::to_string(&a.tools_off).unwrap_or_default(),
+            a.created_at,
+            a.waiting_on,
+            a.waiting_for
+        ],
+    )?;
+    let here = a.workspaces.as_ref().map(|all| all.iter().map(|id| crate::central_registry::local_id(conn, id)).collect());
+    let here: Option<rusqlite::Result<Vec<String>>> = here;
+    super::write_workspaces(conn, &a.id, here.transpose()?.as_deref())?;
+    if let Some(raw) = tools_raw {
+        conn.execute("INSERT INTO connector_tools_raw (account_id, tools_raw) VALUES (?1, ?2)", params![a.id, raw])?;
+    }
+    Ok(())
+}
+
+/// Adds to this machine's config the accounts in `ids` it doesn't have, as
+/// `snap` has them, each to the connector of its service, which comes along
+/// where there is none. They wait for `from`, called `name`, until what became
+/// of their sign-ins is settled. One removed here is left out, and those `snap`
+/// says were removed are remembered. Done again, it adds nothing.
+pub(super) fn add_missing(store: &Store, snap: &Snapshot, ids: &[String], from: &str, name: &str) -> Result<(), String> {
+    store.with(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let removed = super::removed(&tx)?;
+        for c in &snap.connectors {
+            for a in c.accounts.iter().filter(|a| ids.contains(&a.id) && !removed.contains(&a.id)) {
+                if tx.prepare("SELECT 1 FROM connector_accounts WHERE id = ?1")?.exists([&a.id])? {
+                    continue;
+                }
+                let here: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM connectors WHERE id = ?1 OR url = ?2 ORDER BY id = ?1 DESC",
+                        [&c.id, &c.url],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if here.is_none() {
+                    insert_connector(&tx, c)?;
+                }
+                let mut a = a.clone();
+                if a.waiting_on.is_none() {
+                    (a.waiting_on, a.waiting_for) = (Some(from.to_string()), Some(name.to_string()));
+                }
+                insert_account(&tx, here.as_ref().unwrap_or(&c.id), &a, snap.tools_raw.get(&a.id))?;
+            }
+        }
+        super::keep_removed(&tx, snap.removed.iter().cloned())?;
         tx.commit()
     })
 }
@@ -424,8 +556,12 @@ mod tests {
         assert!(machine_of(&s, &token).unwrap().is_none());
     }
 
+    fn known(acked: i64) -> Registered {
+        Registered::Known { acked, replaced: false }
+    }
+
     fn report(node: &str) -> Report {
-        Report { node: node.into(), version: "0.13.0".into(), caps: vec!["central-v1".into()] }
+        Report { node: node.into(), version: "0.13.0".into(), caps: vec!["central-v1".into()], host: None }
     }
 
     #[test]
@@ -434,8 +570,8 @@ mod tests {
         let (mac, _) = mint(&s, "mac").unwrap();
         let (copy, _) = mint(&s, "copy").unwrap();
         let node = uuid::Uuid::new_v4().to_string();
-        assert_eq!(register(&s, &mac.id, &report(&node)).unwrap(), Registered::Known { acked: 0 });
-        assert_eq!(register(&s, &mac.id, &report(&node)).unwrap(), Registered::Known { acked: 0 }, "again, as it reconnects");
+        assert_eq!(register(&s, &mac.id, &report(&node)).unwrap(), known(0));
+        assert_eq!(register(&s, &mac.id, &report(&node)).unwrap(), known(0), "again, as it reconnects");
         assert_eq!(register(&s, &copy.id, &report(&node)).unwrap(), Registered::Taken);
         assert_eq!(status(&s, &copy.id, true).unwrap().unwrap().node, None, "the copy took nothing");
         assert_eq!(status(&s, &mac.id, true).unwrap().unwrap().node, Some(node.clone()), "the first keeps it");
@@ -443,10 +579,59 @@ mod tests {
         // Added again under a new token, its old one revoked: the same machine.
         revoke(&s, &mac.id).unwrap();
         let (again, _) = mint(&s, "mac").unwrap();
-        assert_eq!(register(&s, &again.id, &report(&node)).unwrap(), Registered::Known { acked: 0 });
+        assert_eq!(register(&s, &again.id, &report(&node)).unwrap(), known(0));
 
         assert!(register(&s, "gone", &report(&uuid::Uuid::new_v4().to_string())).is_err());
         assert!(register(&s, &again.id, &report("not an id")).is_err());
+    }
+
+    fn on(host: &str, node: &str) -> Report {
+        Report { host: Some(host.into()), ..report(node) }
+    }
+
+    #[test]
+    fn a_machine_added_again_under_another_name_takes_its_old_place() {
+        let s = store();
+        let node = uuid::Uuid::new_v4().to_string();
+        let (old, old_token) = mint(&s, "mac").unwrap();
+        assert_eq!(register(&s, &old.id, &on("a", &node)).unwrap(), known(0));
+        s.with(|c| c.execute("UPDATE vault_machines SET acked_seq = 7", [])).unwrap();
+
+        // The data folder on another computer, or on one that can't say which it is, is a copy.
+        let (copy, _) = mint(&s, "copy").unwrap();
+        assert_eq!(register(&s, &copy.id, &on("b", &node)).unwrap(), Registered::Taken);
+        assert_eq!(register(&s, &copy.id, &report(&node)).unwrap(), Registered::Taken);
+        assert!(machine_of(&s, &old_token).unwrap().is_some());
+
+        let (again, _) = mint(&s, "studio").unwrap();
+        assert_eq!(register(&s, &again.id, &on("a", &node)).unwrap(), Registered::Known { acked: 7, replaced: true });
+        assert!(machine_of(&s, &old_token).unwrap().is_none(), "its old token went with its old row");
+        assert_eq!(status(&s, &again.id, true).unwrap().unwrap().node, Some(node.clone()));
+        assert_eq!(register(&s, &again.id, &on("a", &node)).unwrap(), known(7));
+    }
+
+    #[test]
+    fn a_token_serves_the_computer_that_used_it_first() {
+        let s = store();
+        let node = uuid::Uuid::new_v4().to_string();
+        let (mac, _) = mint(&s, "mac").unwrap();
+        assert_eq!(register(&s, &mac.id, &report(&node)).unwrap(), known(0), "it can't tell which computer it is");
+        assert_eq!(register(&s, &mac.id, &on("a", &node)).unwrap(), known(0));
+        assert_eq!(register(&s, &mac.id, &on("b", &node)).unwrap(), Registered::Copy);
+        let renewed = uuid::Uuid::new_v4().to_string();
+        assert_eq!(register(&s, &mac.id, &on("b", &renewed)).unwrap(), Registered::Copy, "nor with an id of its own");
+        assert_eq!(status(&s, &mac.id, true).unwrap().unwrap().node, Some(node.clone()), "nothing was written");
+        assert_eq!(register(&s, &mac.id, &on("a", &node)).unwrap(), known(0));
+    }
+
+    #[test]
+    fn a_copied_folder_says_another_host() {
+        let (one, two) = (store(), store());
+        assert!(host(&one).is_none_or(|host| host.len() == 64));
+        assert_eq!(host(&one), host(&one));
+        #[cfg(target_os = "macos")]
+        assert_ne!(host(&one), host(&two));
+        let _ = two;
     }
 
     #[test]
@@ -456,8 +641,8 @@ mod tests {
         let (one, two) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
         register(&s, &mac.id, &report(&one)).unwrap();
         s.with(|c| c.execute("UPDATE vault_machines SET acked_seq = 7", [])).unwrap();
-        assert_eq!(register(&s, &mac.id, &report(&one)).unwrap(), Registered::Known { acked: 7 });
-        assert_eq!(register(&s, &mac.id, &report(&two)).unwrap(), Registered::Known { acked: 0 });
+        assert_eq!(register(&s, &mac.id, &report(&one)).unwrap(), known(7));
+        assert_eq!(register(&s, &mac.id, &report(&two)).unwrap(), known(0));
     }
 
     #[test]

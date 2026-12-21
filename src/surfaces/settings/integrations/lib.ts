@@ -4,6 +4,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { BuiltinConnector, RegistryServer } from "../../../lib/protocol";
 import { actions, builtinOf, connectorOf, useIntegrations, type Account, type AccountState, type Place, type Source, type State } from "./store";
+import { awaitedBy, useVault, waitedFor } from "./vault";
 
 /* ── The page's own state ───────────────────────────────────────────── */
 
@@ -17,8 +18,6 @@ export type Sheet =
   | { kind: "builtin-summary"; builtin: BuiltinConnector }
   /** What a built-in connector is, from its summary or page (builtin.tsx). */
   | { kind: "built-in" }
-  /** Where the sign-ins are kept, and changing it (vault-dialog.tsx). */
-  | { kind: "vault" }
   /** A new account's workspaces, before its sign-in (workspaces.tsx). */
   | { kind: "add-account"; connectorId: string }
   /** An account's workspaces, from its ⋯ (workspaces.tsx). */
@@ -140,9 +139,21 @@ export const ACCOUNT_PROBLEM: Partial<Record<AccountState, string>> = {
 /** Its machine is off and still has the sign-in: it comes back by itself, so it's no problem to fix. */
 export const onHoldLine = (machine: string) => `On hold: waiting for ${machine}`;
 
+/** The machine every account waits for while they move to another Central and the move hasn't ended; null otherwise. */
+export function useOnHold(): string | null {
+  const { unfinished, busy } = useVault();
+  return unfinished && !busy ? awaitedBy(unfinished) : null;
+}
+
+/** The machine this account waits for: the one that has its sign-in, or the one `hold` names for all of them. */
+export const waitsOn = (account: Account, hold: string | null) => waitedFor(account) ?? hold;
+
 /** What's off with this account, in a line. */
-export const problemOf = (account: Account) => (account.waitingFor ? onHoldLine(account.waitingFor) : ACCOUNT_PROBLEM[account.state]);
-export const toneOf = (account: Account): Tone => (account.waitingFor ? "neutral" : ACCOUNT_TONE[account.state]);
+export function problemOf(account: Account, hold: string | null): string | undefined {
+  const machine = waitsOn(account, hold);
+  return machine ? onHoldLine(machine) : ACCOUNT_PROBLEM[account.state];
+}
+export const toneOf = (account: Account, hold: string | null): Tone => (waitsOn(account, hold) ? "neutral" : ACCOUNT_TONE[account.state]);
 
 export const TONE_TEXT: Record<Tone, string> = {
   success: "text-success",

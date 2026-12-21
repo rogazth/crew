@@ -121,6 +121,9 @@ pub struct Hello {
 /// In `Hello::caps`: it knows the machines that connect to it by their id
 /// (`central_register`).
 pub const CAP_CENTRAL: &str = "central-v1";
+/// In `Hello::caps`: it keeps the list of workspaces for the machines that
+/// connect to it (`central_registry`), or follows one.
+pub const CAP_REGISTRY: &str = "registry-v1";
 
 /// `node-status`: a machine that uses this one connected, said who it is, or went.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -137,6 +140,77 @@ pub struct NodeStatus {
     /// When this machine last heard from it, by this machine's clock.
     #[ts(type = "number | null")]
     pub last_seen: Option<i64>,
+}
+
+/// `central_status`: who keeps the list of workspaces, and which machines
+/// have each one's folder. A machine that isn't Central answers with its copy
+/// of the list, also while Central is off.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct CentralStatus {
+    /// The machine answering.
+    pub node: String,
+    /// The one that keeps the list. None: this machine's workspaces are its own.
+    pub central: Option<CentralMachine>,
+    pub machines: Vec<CentralMachine>,
+    pub placements: Vec<CentralPlacement>,
+}
+
+/// A machine, by the id it gave itself (`Hello::node`) and the name it has on Central.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct CentralMachine {
+    pub node: String,
+    pub name: String,
+}
+
+/// A workspace that has its folder on a machine.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct CentralPlacement {
+    pub workspace_id: String,
+    pub node: String,
+    pub root: String,
+}
+
+/// A repository of a workspace no machine has yet: where each one gets it.
+/// `central_sources` makes them on the machine whose folders the person picked,
+/// and `central_workspace_create` takes them on Central.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct CentralRepo {
+    pub key: String,
+    pub name: String,
+    pub url: Option<String>,
+    /// The one machine it is on, when it has no address to clone it from.
+    pub local_only: Option<String>,
+    pub folder_node: Option<String>,
+    pub folder_path: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct CentralSources {
+    pub repos: Vec<RepoSource>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct CentralWorkspaceCreate {
+    pub name: String,
+    #[serde(default)]
+    pub repos: Vec<CentralRepo>,
+}
+
+/// `central-registry`: the list of workspaces, or where their folders are, changed.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct CentralRegistry {
+    #[ts(type = "number")]
+    pub rev: i64,
 }
 
 /// The machine a daemon runs on, for Settings' health line.

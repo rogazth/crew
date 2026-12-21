@@ -6,7 +6,7 @@ import { useState } from "react";
 import { ConfirmDialog, type Confirm } from "../../../chrome/ConfirmDialog";
 import type { MenuAction } from "../../../lib/menu";
 import { AccountName, Dot, RowAction, RowMenu } from "./bits";
-import { problemOf, toneOf, ui, workspacesLine } from "./lib";
+import { problemOf, toneOf, ui, useOnHold, workspacesLine } from "./lib";
 import { listJoin } from "./servers";
 import { actions, cancelFlow, flowLine, siblingsOf, signingIn, useIntegrations, waitsInBrowser, type Account } from "./store";
 
@@ -16,7 +16,8 @@ export function AccountRow({ account }: { account: Account }) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const flow = signingIn(s, account.id);
   const busy = !!flow;
-  const tone = toneOf(account);
+  const hold = useOnHold();
+  const tone = toneOf(account, hold);
   // A grant that ran out, or one short of scope, signs in again; a server that couldn't be reached is tried again.
   const fix =
     account.state === "expired" || account.state === "needs-scope" || account.state === "pending"
@@ -24,7 +25,7 @@ export function AccountRow({ account }: { account: Account }) {
       : account.state === "failed"
         ? { label: "Try now", run: () => void actions.refresh(account.id) }
         : null;
-  const problem = account.state === "failed" ? (account.error ?? problemOf(account)) : problemOf(account);
+  const problem = account.state === "failed" && !hold ? (account.error ?? problemOf(account, hold)) : problemOf(account, hold);
   // A Google account other apps share stays signed in for them, which removing it says.
   const siblings = siblingsOf(s, account);
   // Named after who signed in, the account doesn't say it twice.
@@ -55,13 +56,13 @@ export function AccountRow({ account }: { account: Account }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <AccountName account={account} edit={rename} />
         {line && (
-          <span className={`flex min-w-0 items-center gap-1.5 text-[12px] text-text-muted`} title={account.error ?? undefined}>
+          <span className={`flex min-w-0 items-center gap-1.5 text-[12px] text-text-muted`} title={(hold ? null : account.error) ?? undefined}>
             {!busy && tone !== "success" && <Dot tone={tone} />}
             <span className={`truncate ${busy ? "crew-shimmer" : ""}`}>{line}</span>
           </span>
         )}
       </div>
-      {fix && !busy && <RowAction label={fix.label} onClick={fix.run} />}
+      {fix && !busy && !hold && <RowAction label={fix.label} onClick={fix.run} />}
       {flow && waitsInBrowser(flow) && <RowAction label="Cancel" onClick={() => cancelFlow(flow.id)} />}
       <RowMenu label={`More for ${account.label}`} actions={menu} onPick={pick} />
       <ConfirmDialog confirm={confirm} onAsk={setConfirm} onClose={() => setConfirm(null)} />

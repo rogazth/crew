@@ -5,13 +5,16 @@
 import { ChevronDownIcon, LoaderCircleIcon, LockIcon } from "lucide-react";
 import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "../../../chrome/kit";
-import { TONE_BG, TONE_SOFT, TONE_TEXT, accountsLine, openConnector, problemOf, toneOf, ui, useUi, type Tone } from "./lib";
+import { TONE_BG, TONE_SOFT, TONE_TEXT, accountsLine, openConnector, problemOf, toneOf, ui, useOnHold, useUi, waitsOn, type Tone } from "./lib";
 import { brandOf, brandOfServer, type Brand } from "./brand";
 import { ServiceMark } from "./mark";
 import { useRegistry } from "./registry";
 import { flowLine, refusalOf, useIntegrations, type Account } from "./store";
-import { machineName, useVault } from "./vault";
+import { machineName, sentence, useVault } from "./vault";
+import { useEnvStates } from "../../../hooks/useEnvLinks";
 import { LOCAL } from "../../../lib/client/route";
+import { requestSection } from "../route";
+import { requestJump } from "../ui";
 
 /* ── The tile ───────────────────────────────────────────────────────── */
 
@@ -196,47 +199,48 @@ export function TileSection({
 
 /** The card speaks for its worst account: what needs you, then what waits for a machine, then what never finished. */
 const RANK = ["expired", "needs-scope", "failed", "on-hold", "pending", "connected"] as const;
-const standingOf = (account: Account) => (account.waitingFor ? "on-hold" : account.state);
+const standingOf = (account: Account, hold: string | null) => (waitsOn(account, hold) ? "on-hold" : account.state);
 
 /** Crew's connectors as tiles, each with its status, problems first; the fix is on its page. */
 export function Installed() {
   const s = useIntegrations();
   const u = useUi();
+  const hold = useOnHold();
   const shown = s.connectors.filter((c) => !u.hidden.includes(c.id));
-  const worstOf = (accounts: Account[]) => RANK.find((state) => accounts.some((a) => standingOf(a) === state)) ?? "connected";
+  const worstOf = (accounts: Account[]) => RANK.find((state) => accounts.some((a) => standingOf(a, hold) === state)) ?? "connected";
   const connectors = [...shown].sort((a, b) => RANK.indexOf(worstOf(a.accounts)) - RANK.indexOf(worstOf(b.accounts)));
   if (s.loaded && s.connectors.length === 0) {
     if (!s.error)
       return (
         <section className="flex flex-col gap-2.5">
-          <SectionTitle title="Installed" action={<VaultLine />} />
+          <SectionTitle title="Installed" />
           <Empty />
         </section>
       );
     return (
       <section className="flex flex-col gap-2.5">
-        <SectionTitle title="Installed" action={<VaultLine />} />
+        <SectionTitle title="Installed" action={<CentralLine />} />
         <p className="px-1 text-[12.5px] text-danger">Couldn’t read the connectors: {s.error}</p>
       </section>
     );
   }
   if (connectors.length === 0) return null;
   return (
-    <TileSection title="Installed" count={connectors.length} action={<VaultLine />} fold={Infinity}>
+    <TileSection title="Installed" count={connectors.length} action={<CentralLine />} fold={Infinity}>
       {connectors.map((connector) => {
         const mine = connector.accounts;
         const running = s.flows.find((f) => f.connectorId === connector.id && f.stage !== "done" && f.stage !== "failed");
         const busy = !!running;
         const worst = mine.length === 0 ? "pending" : worstOf(mine);
-        const bad = mine.filter((a) => standingOf(a) === worst);
-        const word = bad[0] && problemOf(bad[0]);
+        const bad = mine.filter((a) => standingOf(a, hold) === worst);
+        const word = bad[0] && problemOf(bad[0], hold);
         // With several accounts, say which one: "Work: Needs authentication".
         const account = word && (mine.length > 1 && bad.length < mine.length ? `${bad.map((a) => a.label).join(", ")}: ${word}` : word);
         return (
           <Tile
             key={connector.id}
             marks={[brandOf(connector)]}
-            tone={busy ? "info" : bad[0] ? toneOf(bad[0]) : "neutral"}
+            tone={busy ? "info" : bad[0] ? toneOf(bad[0], hold) : "neutral"}
             title={connector.name}
             subtitle={busy ? flowLine(running) : (account ?? accountsLine(mine))}
             subtitleTone={busy ? "info" : undefined}
@@ -249,21 +253,30 @@ export function Installed() {
 }
 
 /**
- * Where the sign-ins are kept: one quiet line at the end of Installed's
- * title, which opens the machines and the vault among them.
+ * Which machine keeps the accounts, at the end of Installed's title, and the way to Machines, where that is
+ * changed. With this Mac alone there is nothing to tell.
  */
-function VaultLine() {
-  const { vaultEnv, unfinished, busy } = useVault();
-  const where = vaultEnv === LOCAL ? "This Mac" : machineName(vaultEnv);
-  const stuck = unfinished && !busy;
+function CentralLine() {
+  const { vaultEnv } = useVault();
+  const hold = useOnHold();
+  const links = useEnvStates();
+  if (links.length < 2 && !hold) return null;
+  const central = links.find((l) => l.id === vaultEnv);
+  const where = machineName(vaultEnv);
+  const off = !!central && central.id !== LOCAL && central.status === "offline";
+  const text = hold ? "Accounts paused: move not finished" : off ? `Accounts paused: ${sentence(where)} is off` : `Accounts kept on ${where}`;
   return (
     <button
       type="button"
-      onClick={() => ui.open({ kind: "vault" })}
-      className={`-mr-1 flex h-7 max-w-[60%] shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[12.5px] font-medium outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/50 ${stuck ? "text-warning" : "text-text-muted hover:text-text"}`}
+      title={text}
+      onClick={() => {
+        requestJump("central");
+        requestSection("environments");
+      }}
+      className={`-mr-1 flex h-7 max-w-[70%] shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[12.5px] font-medium outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/50 ${hold || off ? "text-warning" : "text-text-muted hover:text-text"}`}
     >
       <LockIcon className="size-3.5 shrink-0" />
-      <span className="truncate">{stuck ? "Vault: move not finished" : `Vault: ${where}`}</span>
+      <span className="truncate">{text}</span>
     </button>
   );
 }

@@ -32,13 +32,14 @@ use crew_core::connectors::machines::{self, InFlight, RateLimit, RelayError, Vau
 use crew_core::store::{self as app_state, Store};
 use crew_protocol::{self as proto, Request, VaultMachine, VaultMinted, VaultStatus};
 use futures_util::stream::FuturesUnordered;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::central::registry::{self, Registry};
 use crate::central::{self, Central};
 
 /// Calls one machine may make in a minute: there for runaway loops.
@@ -46,7 +47,7 @@ const CALLS_PER_MINUTE: usize = 600;
 /// Calls one machine may have running at once.
 const CALLS_IN_FLIGHT: usize = 32;
 /// A short request to the vault that takes longer than this is the vault being away.
-const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a machine waits for a tool's answer: past a remote call's 300 s,
 /// and short of the shim's 320 s, so the answer or this error reaches it first.
 const TOOL_ANSWER_TIMEOUT: Duration = Duration::from_secs(315);
@@ -60,6 +61,8 @@ const PING_EVERY: Duration = if cfg!(test) { Duration::from_millis(300) } else {
 const SILENCE_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(30) };
 /// What a vault allows a member that pings, before it gives the connection up.
 const PEER_SILENCE_LIMIT: Duration = if cfg!(test) { Duration::from_millis(1500) } else { Duration::from_secs(45) };
+/// How long a member's socket may take to close: a dead network never says it did.
+const CLOSE_TIMEOUT: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(5) };
 /// After this Mac slept, how long the vault has to answer a ping.
 const WAKE_CHECK: Duration = Duration::from_secs(5);
 /// The wait after a first failed try to reach the vault, doubled at each next one...
@@ -138,14 +141,23 @@ impl VaultHost {
         &self.connectors
     }
 
+    /// This machine's link to its Central, on any machine but Central.
+    pub(crate) fn link(&self) -> Option<Arc<Link>> {
+        lock(&self.link).clone()
+    }
+
     /// At the daemon's start: the link it kept, or the listener it had.
     pub fn resume(self: &Arc<Self>) {
+        self.watch_workspaces();
         self.resume_move();
         if let Some(config) = self.read_link() {
             self.start_link(config);
             return;
         }
         self.central.register_self();
+        if let Err(e) = self.connectors.end_waits_signed_in() {
+            tracing::warn!(error = %e, "vault.waits_unread");
+        }
         // This machine holds the grants: a sign-in the last run began never lands.
         match self.connectors.forget_unfinished_sign_ins() {
             Ok(0) => {}
@@ -196,7 +208,7 @@ impl VaultHost {
     }
 
     fn start_link(self: &Arc<Self>, config: LinkConfig) {
-        let link = Link::start(config, self.store.clone(), self.connectors.clone());
+        let link = Link::start(config, self.store.clone(), self.connectors.clone(), self.central.registry.clone());
         self.connectors.set_link(Some(link.clone() as Arc<dyn VaultLink>));
         if let Some(old) = self.link.lock().unwrap_or_else(|e| e.into_inner()).replace(link) {
             old.stop();
@@ -233,6 +245,7 @@ impl VaultHost {
                     machines: Vec::new(),
                     grants,
                     moving: None,
+                    waiting_on: None,
                 }
             }
             None => VaultStatus {
@@ -249,13 +262,14 @@ impl VaultHost {
                 machines: machines::machines(&self.store)?,
                 grants,
                 moving: self.connectors.moving()?,
+                waiting_on: self.connectors.waits_for()?,
             },
         })
     }
 
     pub fn mint(&self, name: &str) -> Result<VaultMinted, String> {
         if self.link.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-            return Err("This machine uses another vault".into());
+            return Err("This machine's Central is another one".into());
         }
         let (machine, token) = machines::mint(&self.store, name)?;
         tracing::info!(machine = %name, id = %machine.id, "vault.machine_minted");
@@ -308,6 +322,7 @@ impl VaultHost {
         machines::forget_self(&self.store)?;
         self.central.cut_revoked();
         self.start_link(config);
+        self.connectors.stop_all_waiting()?;
         self.connectors.forget_leaving()
     }
 
@@ -315,6 +330,7 @@ impl VaultHost {
     pub fn leave(&self) -> Result<(), String> {
         self.write_link(None)?;
         self.stop_link();
+        self.leave_list();
         // A vault its accounts left is free to be one again.
         if self.connectors.may_let_go().is_ok() {
             self.connectors.forget_leaving()?;
@@ -328,9 +344,7 @@ impl VaultHost {
     /// a grant no call ever uses, since every call runs on the vault.
     pub fn owns_config(&self) -> Result<(), String> {
         match self.link.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            Some(link) => {
-                Err(format!("This machine uses the vault on {}: its connectors are changed there.", link.config.vault_name))
-            }
+            Some(link) => Err(format!("This machine's Central is {}: its connectors are changed there.", link.config.vault_name)),
             None => Ok(()),
         }
     }
@@ -348,6 +362,13 @@ impl VaultHost {
         machines::snapshot(&self.store)
     }
 
+    /// No machine reaches this one for its calls any more.
+    pub(crate) fn stop_serving(&self) -> Result<(), String> {
+        machines::revoke_all(&self.store)?;
+        self.central.cut_revoked();
+        self.unlisten()
+    }
+
     /// This machine is no longer the vault: no machine reaches it for calls, and
     /// its grants are deleted, given back to their services first with `revoke`.
     /// That ends a move too: given back, no machine can use them.
@@ -355,9 +376,7 @@ impl VaultHost {
         if !revoke {
             self.connectors.may_let_go()?;
         }
-        machines::revoke_all(&self.store)?;
-        self.central.cut_revoked();
-        self.unlisten()?;
+        self.stop_serving()?;
         let retired = self.connectors.run(move |c| async move { c.retire_grants(revoke).await }).await?;
         if revoke {
             self.connectors.forget_leaving()?;
@@ -399,13 +418,14 @@ impl VaultHost {
     {
         let hello = proto::event("hello", central::hello(&self.store, &self.boot));
         let Ok(hello) = hello.and_then(|event| serde_json::to_string(&event)) else { return };
-        if sink.send(Message::Text(hello.into())).await.is_err() {
+        if !sent(&mut sink, hello).await {
             return;
         }
         let began = Instant::now();
         tracing::info!(machine = %peer.name, "vault.peer.connected");
         let mut changes = self.changes.clone();
         let mut revocations = self.central.revocations();
+        let mut list = self.central.registry.revisions();
         // Revoked since its token was read, it goes at once.
         revocations.mark_changed();
         let mut seat = self.central.arrive(&peer);
@@ -428,7 +448,7 @@ impl VaultHost {
                         break "revoked";
                     }
                     let Ok(event) = proto::event("vault-config", Value::Null).and_then(|e| serde_json::to_string(&e)) else { break "unwritable" };
-                    if sink.send(Message::Text(event.into())).await.is_err() {
+                    if !sent(&mut sink, event).await {
                         break "write_failed";
                     }
                 }
@@ -436,6 +456,14 @@ impl VaultHost {
                 Ok(()) = revocations.changed() => {
                     if !this.still_known(peer) {
                         break "revoked";
+                    }
+                }
+                Ok(()) = list.changed() => {
+                    let rev = *list.borrow_and_update();
+                    let event = proto::event(central::registry::EVENT, proto::CentralRegistry { rev });
+                    let Ok(event) = event.and_then(|e| serde_json::to_string(&e)) else { break "unwritable" };
+                    if !sent(&mut sink, event).await {
+                        break "write_failed";
                     }
                 }
                 msg = source.next() => {
@@ -463,22 +491,28 @@ impl VaultHost {
                     }
                     running.push(async move {
                         match this.peer_call(peer, &request.method, request.params).await {
-                            Ok(value) => proto::ok(request.id, value),
-                            Err(error) => proto::err(request.id, error),
+                            // Another machine's token: told so, it is let go.
+                            Ok(value) => (request.method == "central_register" && value["copy"] == true, proto::ok(request.id, value)),
+                            Err(error) => (false, proto::err(request.id, error)),
                         }
                     });
                 }
-                Some(answer) = running.next(), if !running.is_empty() => {
+                Some((copy, answer)) = running.next(), if !running.is_empty() => {
                     let Ok(text) = serde_json::to_string(&answer) else { break "unwritable" };
-                    if sink.send(Message::Text(text.into())).await.is_err() {
+                    if !sent(&mut sink, text).await {
                         break "write_failed";
+                    }
+                    if copy {
+                        break "copy";
                     }
                 }
                 _ = silence, if pinging => break "silent",
             }
         };
         tracing::info!(machine = %peer.name, reason, up_ms = began.elapsed().as_millis() as u64, pending = running.len(), "vault.peer.closed");
-        let _ = sink.close().await;
+        // It is gone already: a goodbye the network doesn't take can't keep it online.
+        drop(seat);
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, sink.close()).await;
     }
 
     fn still_known(&self, machine: &VaultMachine) -> bool {
@@ -576,6 +610,13 @@ impl VaultHost {
     }
 }
 
+/// Whether a member took `text`. Nothing it says is read meanwhile, so it gets
+/// what its silence would: once the socket's buffer is full, a dead network
+/// takes nothing and gives no error.
+async fn sent<S: futures_util::Sink<Message> + Unpin>(sink: &mut S, text: String) -> bool {
+    matches!(tokio::time::timeout(PEER_SILENCE_LIMIT, sink.send(Message::Text(text.into()))).await, Ok(Ok(())))
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -668,6 +709,8 @@ struct Peer {
     boot: Option<String>,
     /// Whether it asks who this machine is (`central_register`); an older one doesn't.
     central: bool,
+    /// Whether it keeps the list of workspaces for the machines that use it.
+    registry: bool,
 }
 
 /// Why a connection to the vault ended, or never began; the reason goes to the log.
@@ -680,6 +723,15 @@ struct Ended {
 impl Ended {
     fn new(reason: &'static str, detail: impl Into<String>) -> Self {
         Ended { reason, detail: detail.into() }
+    }
+
+    fn copy(config: &LinkConfig) -> Self {
+        Ended::new("copy", format!("another computer uses this machine's token for {}", config.vault_name))
+    }
+
+    /// Trying again soon changes nothing: this machine has to be connected again.
+    fn is_refusal(&self) -> bool {
+        matches!(self.reason, "refused" | "copy")
     }
 }
 
@@ -704,8 +756,11 @@ impl Peer {
         let send = |e: tokio_tungstenite::tungstenite::Error| Ended::new("socket_error", e.to_string());
         sink.send(Message::Text(json!({ "auth": token }).to_string().into())).await.map_err(send)?;
         // The hello; a refused token is closed with a close frame instead.
-        let central = match tokio::time::timeout(CALL_TIMEOUT, source.next()).await {
-            Ok(Some(Ok(Message::Text(text)))) => central::answers_register(text.as_ref()),
+        let (central, registry) = match tokio::time::timeout(CALL_TIMEOUT, source.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                let can = |cap| central::says_it_can(text.as_ref(), cap);
+                (can(proto::CAP_CENTRAL), can(proto::CAP_REGISTRY))
+            }
             Ok(Some(Ok(Message::Close(_)))) => {
                 return Err(Ended::new("refused", format!("{address} refused this machine's token")))
             }
@@ -733,7 +788,7 @@ impl Peer {
                 Err(_) => return Err(Ended::new("no_hello", format!("{address} didn't say which run it is"))),
             }
         };
-        Ok(Peer { sink, source, boot, central })
+        Ok(Peer { sink, source, boot, central, registry })
     }
 }
 
@@ -760,7 +815,7 @@ impl LinkState {
 }
 
 /// How a request on the link ended.
-enum Sent {
+pub(crate) enum Sent {
     Answer(Result<Value, String>),
     /// No connection to send it on.
     Unsent,
@@ -768,6 +823,17 @@ enum Sent {
     Dropped,
     /// Sent, and no answer within the time it had.
     TimedOut,
+}
+
+/// What came of saying who this machine is.
+#[derive(Debug, PartialEq, Eq)]
+enum Introduced {
+    /// The vault knows this machine by its id.
+    Known,
+    /// It doesn't, for this connection at least.
+    Unknown,
+    /// Another machine uses this one's token: the data folder is a copy of its.
+    Copy,
 }
 
 /// A member's link to its vault: one connection kept open, the config copied
@@ -792,10 +858,13 @@ pub struct Link {
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Stopped for good (the vault changed or was left): no call waits on it.
     stopped: AtomicBool,
+    registry: Arc<Registry>,
+    /// Whether Central, on this connection, knows this machine and keeps the list with it.
+    listed: AtomicBool,
 }
 
 impl Link {
-    fn start(config: LinkConfig, store: Store, connectors: Arc<Connectors>) -> Arc<Link> {
+    fn start(config: LinkConfig, store: Store, connectors: Arc<Connectors>, registry: Arc<Registry>) -> Arc<Link> {
         let link = Arc::new(Link {
             config,
             out: Mutex::new(None),
@@ -816,6 +885,8 @@ impl Link {
             syncing: tokio::sync::Mutex::new(()),
             task: Mutex::new(None),
             stopped: AtomicBool::new(false),
+            registry,
+            listed: AtomicBool::new(false),
         });
         let run = link.clone();
         let task = tokio::spawn(async move { run.run(store, connectors).await });
@@ -845,6 +916,14 @@ impl Link {
         self.up.send_replace(false);
     }
 
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn is_listed(&self) -> bool {
+        self.listed.load(Ordering::SeqCst)
+    }
+
     pub fn snapshot(&self) -> LinkState {
         lock(&self.state).clone()
     }
@@ -866,8 +945,10 @@ impl Link {
         }
         state.online = false;
         state.boot = None;
-        state.refused = ended.reason == "refused";
-        if was_up {
+        state.refused = ended.is_refusal();
+        if state.refused {
+            state.last_drop = Some(ended.reason.to_string());
+        } else if was_up {
             let now = app_state::now_millis();
             state.drops.push_back(now);
             while state.drops.front().is_some_and(|&t| t < now - 24 * 3600 * 1000) {
@@ -898,7 +979,7 @@ impl Link {
                 tracing::warn!(vault = %self.config.vault_name, reason = ended.reason, detail = %ended.detail, attempt = failed + 1, "vault.link.failed");
             }
             failed = if was_up && up_for >= HEALTHY { 0 } else { failed + 1 };
-            let wait = if ended.reason == "refused" { RETRY_REFUSED } else { retry_wait(failed) };
+            let wait = if ended.is_refusal() { RETRY_REFUSED } else { retry_wait(failed) };
             if !wait.is_zero() {
                 tracing::debug!(vault = %self.config.vault_name, attempt = failed, in_ms = wait.as_millis() as u64, "vault.link.retry");
                 tokio::select! {
@@ -921,10 +1002,10 @@ impl Link {
         *lock(&self.out) = Some(tx);
         tracing::info!(vault = %self.config.vault_name, connect_ms = began.elapsed().as_millis() as u64,
             boot = ?peer.boot, "vault.link.connected");
+        self.listed.store(false, Ordering::SeqCst);
         self.went_up(peer.boot);
-        if peer.central {
-            tokio::spawn(self.clone().introduce(store.clone()));
-        }
+        let mut introduced = !peer.central;
+        let mut introduce = std::pin::pin!(self.introduce(store));
         tokio::spawn(self.clone().sync(store.clone(), connectors.clone()));
         let mut ping = tokio::time::interval(PING_EVERY);
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -934,8 +1015,18 @@ impl Link {
         let mut pinged: Option<Instant> = None;
         // The wall clock moves on while this Mac sleeps; the timers here don't.
         let mut wall = std::time::SystemTime::now();
-        let ended = loop {
+        let mut ended = loop {
             tokio::select! {
+                came = &mut introduce, if !introduced => {
+                    introduced = true;
+                    if came == Introduced::Copy {
+                        break Ended::copy(&self.config);
+                    }
+                    if came == Introduced::Known && peer.registry {
+                        self.listed.store(true, Ordering::SeqCst);
+                        tokio::spawn(self.registry.clone().follow(self.clone(), true));
+                    }
+                }
                 out = rx.recv() => {
                     let Some(msg) = out else { break Ended::new("stopped", "the link was stopped") };
                     if let Err(e) = sink.send(msg).await {
@@ -983,6 +1074,10 @@ impl Link {
                 }
             }
         };
+        // The vault lets a copy go right after telling it, and that can be seen first.
+        if !introduced && introduce.now_or_never() == Some(Introduced::Copy) {
+            ended = Ended::copy(&self.config);
+        }
         let _ = sink.close().await;
         (true, ended)
     }
@@ -992,6 +1087,12 @@ impl Link {
         let Ok(value) = serde_json::from_str::<Value>(text) else { return };
         if value["event"].as_str() == Some("vault-config") {
             tokio::spawn(self.clone().sync(store.clone(), connectors.clone()));
+            return;
+        }
+        if value["event"].as_str() == Some(registry::EVENT) {
+            if self.is_listed() {
+                tokio::spawn(self.registry.clone().follow(self.clone(), false));
+            }
             return;
         }
         if let Some(id) = value["id"].as_u64() {
@@ -1004,26 +1105,39 @@ impl Link {
     /// Says who this machine is. One whose data folder was copied from another
     /// machine shares its id, and takes a new one: once per connection, so a
     /// vault that always refuses doesn't keep it changing.
-    async fn introduce(self: Arc<Self>, store: Store) {
+    async fn introduce(&self, store: &Store) -> Introduced {
         for renewed in [false, true] {
-            let report = match central::report(&store) {
+            let report = match central::report(store) {
                 Ok(report) => report,
-                Err(error) => return tracing::warn!(%error, "vault.link.no_node_id"),
+                Err(error) => {
+                    tracing::warn!(%error, "vault.link.no_node_id");
+                    break;
+                }
             };
             match self.request("central_register", json!(report), CALL_TIMEOUT).await {
                 Sent::Answer(Ok(answer)) if answer["renew"] == true && !renewed => {
                     match store.with(|conn| crew_core::placement::renew_node_id(conn, &report.node)) {
                         Ok(node) => tracing::info!(old = %report.node, %node, "vault.link.node_id_renewed"),
-                        Err(error) => return tracing::warn!(%error, "vault.link.node_id_kept"),
+                        Err(error) => {
+                            tracing::warn!(%error, "vault.link.node_id_kept");
+                            break;
+                        }
                     }
                 }
                 Sent::Answer(Ok(answer)) if answer["renew"] == true => {
-                    return tracing::warn!(node = %report.node, "vault.link.node_id_refused");
+                    tracing::warn!(node = %report.node, "vault.link.node_id_refused");
+                    break;
                 }
-                Sent::Answer(Err(error)) => return tracing::warn!(%error, "vault.link.register_refused"),
-                _ => return,
+                Sent::Answer(Ok(answer)) if answer["copy"] == true => return Introduced::Copy,
+                Sent::Answer(Ok(_)) => return Introduced::Known,
+                Sent::Answer(Err(error)) => {
+                    tracing::warn!(%error, "vault.link.register_refused");
+                    break;
+                }
+                _ => break,
             }
         }
+        Introduced::Unknown
     }
 
     /// Copies the vault's config, unless it is the one already copied.
@@ -1055,7 +1169,7 @@ impl Link {
     }
 
     /// A request on the open connection, waiting `wait` at most for its answer.
-    async fn request(&self, method: &str, params: Value, wait: Duration) -> Sent {
+    pub(crate) async fn request(&self, method: &str, params: Value, wait: Duration) -> Sent {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = oneshot::channel();
         let Some(out) = lock(&self.out).clone() else { return Sent::Unsent };
@@ -1068,7 +1182,7 @@ impl Link {
         match tokio::time::timeout(wait, rx).await {
             Ok(Ok(answer)) => Sent::Answer(match answer["ok"].as_bool() {
                 Some(true) => Ok(answer["result"].clone()),
-                _ => Err(answer["error"].as_str().unwrap_or("The vault refused").to_string()),
+                _ => Err(answer["error"].as_str().unwrap_or("Central refused").to_string()),
             }),
             Ok(Err(_)) => Sent::Dropped,
             Err(_) => {
@@ -1106,8 +1220,15 @@ impl Link {
     }
 
     fn refused_line(&self) -> String {
+        if lock(&self.state).last_drop.as_deref() == Some("copy") {
+            return format!(
+                "Another computer already uses this machine's connection to {}. Connect this machine to it again in \
+                 Settings › Machines, so it gets a connection of its own.",
+                self.config.vault_name
+            );
+        }
         format!(
-            "{} no longer lets this machine use its accounts. Connect this machine to it again in Settings, Integrations.",
+            "{} no longer lets this machine use its accounts. Connect this machine to it again in Settings › Machines.",
             self.config.vault_name
         )
     }
@@ -1293,7 +1414,7 @@ mod tests {
         let connectors = Connectors::new(store.clone(), grants, Arc::new(|| {})).unwrap();
         let (address, mut asked, say) = fake_vault().await;
         let config = LinkConfig { address, token: "t".into(), vault_name: "vault".into() };
-        let link = Link::start(config, store, connectors);
+        let link = Link::start(config, store.clone(), connectors, Registry::new(store));
         let first = tokio::time::timeout(Duration::from_secs(5), asked.recv()).await.unwrap().unwrap();
         assert_eq!(first["method"], "vault_config");
         // The config changes while the first copy is still on its way.

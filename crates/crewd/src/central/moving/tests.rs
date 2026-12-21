@@ -385,12 +385,12 @@ async fn a_vault_that_was_off_brings_its_accounts_when_it_is_back() {
     let config = old.ask("vault_config", Value::Null).await.unwrap();
     old.turn_off();
 
-    new.ask("vault_move_wait", json!({ "config": config, "from": "studio" })).await.unwrap();
+    new.ask("vault_move_wait", json!({ "config": config, "from": "studio", "name": "studio" })).await.unwrap();
     assert!(new.status().await.holds);
     for account in [&waits, &again] {
         let account = new.account(&account.id).await;
         assert_eq!(account.waiting_for.as_deref(), Some("studio"));
-        assert_eq!(account.error.as_deref(), Some("On hold: waiting for studio"));
+        assert_eq!(account.waiting_on.as_deref(), Some("studio"));
     }
     let held = new.call(&waits, json!({ "text": "x" })).await;
     assert!(told(&held).contains("on hold") && told(&held).contains("studio"), "{held}");
@@ -422,7 +422,7 @@ async fn a_machine_that_isnt_coming_back_is_no_longer_waited_for() {
     let account = old.add(&fake, "One").await;
     let config = old.ask("vault_config", Value::Null).await.unwrap();
     old.turn_off();
-    new.ask("vault_move_wait", json!({ "config": config, "from": "studio" })).await.unwrap();
+    new.ask("vault_move_wait", json!({ "config": config, "from": "studio", "name": "studio" })).await.unwrap();
     new.ask("vault_move_forget", json!({ "from": "studio" })).await.unwrap();
     let now = new.account(&account.id).await;
     assert_eq!((now.state, now.waiting_for), (AccountState::Expired, None));
@@ -454,4 +454,132 @@ async fn a_move_given_up_before_its_box_left_freezes_nothing() {
     assert!(old.status().await.moving.is_none());
     assert!(worked(&old.call(&account, json!({ "text": "x" })).await));
     assert!(old.ask("vault_move_seal", json!({ "key": opened.key, "to": "cloud" })).await.is_err(), "a late one seals nothing");
+}
+
+/// Both machines stop after each step of the way there and of the way back,
+/// and no window joined the old one to the new in between.
+#[tokio::test(flavor = "multi_thread")]
+async fn restarts_all_the_way_there_and_back_lose_nothing() {
+    let fake = service().await;
+    let (mut a, mut b) = (Machine::new("studio").await, Machine::new("cloud").await);
+    let account = a.add(&fake, "One").await;
+    for there in [true, false] {
+        let (old, new) = if there { (&mut a, &mut b) } else { (&mut b, &mut a) };
+        // Stopped with the box out: its key is gone, so nothing lands and the old one goes on.
+        let (key, bundle) = seal(old, new, false).await;
+        old.restart().await;
+        new.restart().await;
+        assert!(land(old, new, &key, &bundle, false).await.is_err());
+        let settled: VaultMoveSettled = new.get("vault_move_settle", json!({ "key": key })).await;
+        assert!(!settled.landed);
+        old.ask("vault_move_abort", json!({ "key": key })).await.unwrap();
+        assert!(worked(&old.call(&account, json!({ "text": "still here" })).await));
+
+        let (key, bundle) = seal(old, new, false).await;
+        old.restart().await;
+        let receipt = land(old, new, &key, &bundle, false).await.unwrap();
+        new.restart().await;
+        old.restart().await;
+        assert_eq!((old.grants().len(), new.grants().len()), (1, 1), "the old one keeps its copy, frozen, until told");
+        assert!(told(&old.call(&account, json!({ "text": "x" })).await).contains("moving to"));
+        old.ask("vault_move_done", json!({ "receipt": receipt })).await.unwrap();
+        old.restart().await;
+        new.restart().await;
+        assert!(old.grants().is_empty() && new.grants().len() == 1);
+        assert!(worked(&new.call(&account, json!({ "text": "after" })).await));
+    }
+    assert_eq!(revocations(&fake), 0);
+}
+
+/// The daemon stopped with the grants on its disk and before the line that
+/// says they landed: they are the old vault's, and no one gives them back.
+#[tokio::test(flavor = "multi_thread")]
+async fn grants_that_never_landed_are_deleted_and_not_given_back() {
+    let fake = service().await;
+    let (mut old, mut new) = (Machine::new("studio").await, Machine::new("cloud").await);
+    let account = old.add(&fake, "One").await;
+    let token = old.refresh_token(&account.id);
+    let grant = FileVault::new(old.vault_file()).get(&account.id).unwrap().unwrap();
+    new.turn_off();
+    FileVault::new(new.vault_file()).put(&format!("arriving:{}", account.id), &grant).unwrap();
+    new.turn_on().await;
+    assert!(new.grants().is_empty(), "swept at its start: {:?}", new.grants());
+    new.ask("vault_start", json!({ "config": null })).await.unwrap();
+    assert!(new.grants().is_empty());
+    assert!(!fake.is_revoked(&token));
+    assert!(worked(&old.call(&account, json!({ "text": "x" })).await));
+}
+
+/// The window asks again to take the place of a machine that is off: its
+/// answer was lost, or the daemon stopped on the way.
+#[tokio::test(flavor = "multi_thread")]
+async fn taking_the_place_of_a_machine_that_is_off_can_be_asked_again() {
+    let (fake, other) = (service().await, service().await);
+    let (mut old, mut new) = (Machine::new("studio").await, Machine::new("cloud").await);
+    let waits = old.add(&fake, "One").await;
+    let again = old.add(&other, "Two").await;
+    let config = old.ask("vault_config", Value::Null).await.unwrap();
+    old.turn_off();
+
+    // Written down, and stopped before it did any of it.
+    new.turn_off();
+    let line = json!({ "from": "a1", "name": "studio", "config": config, "ready": false }).to_string();
+    crew_core::store::set(&Store::open(new.dir.join("crew.sqlite3")).unwrap(), "vault:waiting".into(), line).unwrap();
+    new.turn_on().await;
+    for _ in 0..250 {
+        if new.status().await.waiting_on.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(new.status().await.waiting_on.as_deref(), Some("a1"));
+    assert_eq!(new.account(&waits.id).await.waiting_on.as_deref(), Some("a1"));
+
+    // Asked again, it leaves alone what was signed in since.
+    new.sign_in(json!({ "connectorId": again.connector_id, "accountId": again.id })).await;
+    let fresh = new.refresh_token(&again.id);
+    new.ask("account_rename", json!({ "accountId": waits.id, "label": "Work" })).await.unwrap();
+    new.ask("vault_move_wait", json!({ "config": config, "from": "a1", "name": "studio" })).await.unwrap();
+    assert_eq!(new.refresh_token(&again.id), fresh);
+    assert_eq!(new.account(&again.id).await.waiting_on, None);
+    let held = new.account(&waits.id).await;
+    assert_eq!(held.label, "Work", "the config of then isn't taken again");
+    assert_eq!((held.waiting_on.as_deref(), held.waiting_for.as_deref()), (Some("a1"), Some("studio")));
+    assert_eq!(revocations(&fake) + revocations(&other), 0);
+}
+
+/// The old vault got an account after the last copy of its config the new one
+/// has, and went off: the new one can't say it is missing, and still gets it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_added_before_the_old_vault_went_off_isnt_lost() {
+    let (fake, other, third) = (service().await, service().await, service().await);
+    let (mut old, mut new) = (Machine::new("studio").await, Machine::new("cloud").await);
+    let known = old.add(&fake, "One").await;
+    let gone = old.add(&third, "Three").await;
+    let config = old.ask("vault_config", Value::Null).await.unwrap();
+    let unheard = old.add(&other, "Two").await;
+    old.turn_off();
+
+    new.ask("vault_move_wait", json!({ "config": config, "from": "studio", "name": "studio" })).await.unwrap();
+    new.ask("connector_remove", json!({ "connectorId": gone.connector_id })).await.unwrap();
+    new.restart().await;
+    old.turn_on().await;
+    move_all(&mut old, &mut new, true).await;
+    new.restart().await;
+
+    // The old one uses the new one from here, and deletes what it had left.
+    let minted = new.ask("vault_mint", json!({ "name": "studio" })).await.unwrap();
+    let address = new.on.as_ref().unwrap().0.url().trim_start_matches("ws://").trim_end_matches('/').to_string();
+    old.ask("vault_join", json!({ "address": address, "token": minted["token"], "vaultName": "cloud" })).await.unwrap();
+    assert!(old.grants().is_empty());
+    for account in [&known, &unheard] {
+        let now = new.account(&account.id).await;
+        assert_eq!((now.state, now.waiting_on), (AccountState::Connected, None));
+        assert!(worked(&new.call(account, json!({ "text": "after" })).await));
+    }
+    assert!(worked(&old.call(&unheard, json!({ "text": "through the new vault" })).await));
+    let list: Vec<Connector> = new.get("connectors_list", Value::Null).await;
+    assert!(list.iter().all(|c| c.id != gone.connector_id), "removed there, it doesn't come back");
+    assert_eq!(new.grants().len(), 2);
+    assert_eq!(revocations(&fake) + revocations(&other), 0);
 }

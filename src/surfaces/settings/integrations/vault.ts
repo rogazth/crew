@@ -30,10 +30,10 @@ import {
   vaultStart,
   vaultStatus,
 } from "../../../lib/api";
-import { getLinks, remotesLoaded, subscribeLinks, type EnvLink } from "../../../lib/client/registry";
+import { getLinks, remotesLoaded, remotesRead, subscribeLinks, type EnvLink } from "../../../lib/client/registry";
 import { LOCAL } from "../../../lib/client/route";
 import { remotesHost } from "../../../lib/host";
-import type { VaultStatus } from "../../../lib/protocol";
+import type { ConnectorAccount, VaultStatus } from "../../../lib/protocol";
 import { DEFAULT_PORT, isLoopback } from "../../../lib/remotes";
 
 /** This Mac's preference: the machine that is the vault. */
@@ -45,8 +45,6 @@ const MOVE_STATE = "integrations:vault-move";
 
 type Retiring = {
   id: string;
-  /** As the accounts that wait for it know it. */
-  name: string;
   /** The new vault has its accounts: this proves it, and the old one deletes them. */
   receipt?: string | undefined;
   /** The key of a move that ended with nothing landed, which it doesn't know yet. */
@@ -57,6 +55,7 @@ type Move = {
   key: string;
   from: string;
   to: string;
+  /** What they were called then, for once they aren't in Crew any more. */
   fromName: string;
   toName: string;
   /** The old vault was off when it was replaced, and is back with the accounts on hold. */
@@ -65,8 +64,9 @@ type Move = {
   spent?: boolean | undefined;
 };
 
+/** `none` where nothing was kept. One that couldn't be read throws: it may hold a move. */
 async function readState<T>(key: string, none: T): Promise<T> {
-  const kept = await stateGet(key).catch(() => null);
+  const kept = await stateGet(key);
   try {
     return kept ? (JSON.parse(kept) as T) : none;
   } catch {
@@ -78,7 +78,7 @@ async function toRetire(): Promise<Retiring[]> {
   const list = await readState<unknown>(RETIRE_STATE, []);
   if (!Array.isArray(list)) return [];
   // Before the accounts moved, the list held ids alone.
-  return list.flatMap((entry: string | Retiring) => (typeof entry === "string" ? { id: entry, name: machineName(entry) } : entry?.id ? entry : []));
+  return list.flatMap((entry: string | Retiring) => (typeof entry === "string" ? { id: entry } : entry?.id ? entry : []));
 }
 
 /** Keeps `entry` in place of what the list had of that machine. */
@@ -108,6 +108,8 @@ export type Machine = {
 };
 
 type State = {
+  /** Which machine is the vault has been read: until then `vaultEnv` is a guess. */
+  known: boolean;
   vaultEnv: string;
   machines: Machine[];
   busy: string | null;
@@ -116,7 +118,7 @@ type State = {
   unfinished: Move | null;
 };
 
-let state: State = { vaultEnv: LOCAL, machines: [], busy: null, error: null, unfinished: null };
+let state: State = { known: false, vaultEnv: LOCAL, machines: [], busy: null, error: null, unfinished: null };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -135,10 +137,14 @@ export function useVault(): State {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const nameOf = (link: EnvLink) => (link.id === LOCAL ? "this Mac" : link.name);
-export const machineName = (envId: string) => {
+export const machineName = (envId: string, then = envId) => {
   const link = getLinks().find((l) => l.id === envId);
-  return link ? nameOf(link) : envId;
+  return link ? nameOf(link) : then;
 };
+
+/** What the machine an account waits for is called: now, or when it was replaced if it isn't in Crew any more. */
+export const waitedFor = (account: Pick<ConnectorAccount, "waitingOn" | "waitingFor">): string | null =>
+  account.waitingOn ? machineName(account.waitingOn, account.waitingFor) : null;
 
 /** This Mac's tailnet address, where the machines reach it when it is the vault. */
 async function macAddress(): Promise<string | null> {
@@ -182,17 +188,28 @@ export async function refreshVault(): Promise<void> {
   set({ machines });
 }
 
+/** What `loadVault` found wasn't the whole of it: a read failed, and it is asked again before anything is done with it. */
+let unsure = false;
+
 /**
  * The vault this Mac remembers; a machine that was removed gives it back to this Mac.
  * Read once the address book is: before that the links hold this Mac alone, and a
- * vault elsewhere would look removed, sending every sign-in to this Mac.
+ * vault elsewhere would look removed, sending every sign-in to this Mac. While the
+ * address book can't be read, the vault is the one remembered, reachable or not.
  */
 export async function loadVault(): Promise<string> {
-  const [kept] = await Promise.all([stateGet(VAULT_STATE).catch(() => null), remotesLoaded()]);
-  const env = kept && (kept === LOCAL || getLinks().some((l) => l.id === kept)) ? kept : LOCAL;
+  let failed = false;
+  const unread = () => {
+    failed = true;
+    return null;
+  };
+  const [kept] = await Promise.all([stateGet(VAULT_STATE).catch(unread), remotesLoaded()]);
+  const read = remotesRead();
+  const env = kept && (!read || kept === LOCAL || getLinks().some((l) => l.id === kept)) ? kept : LOCAL;
   setVaultEnv(env);
-  const move = await readState<Move | null>(MOVE_STATE, null);
-  set({ vaultEnv: env, unfinished: move && !move.late ? move : null });
+  const move = await readState<Move | null>(MOVE_STATE, null).catch(unread);
+  unsure = failed || !read;
+  set({ known: true, vaultEnv: env, unfinished: move && !move.late ? move : null });
   return env;
 }
 
@@ -225,7 +242,7 @@ async function vaultIs(to: string) {
 
 /** The accounts are on the new vault: the old one deletes its own, now or when it can be told. */
 async function landed(move: Move, receipt: string) {
-  await retire({ id: move.from, name: move.fromName, receipt });
+  await retire({ id: move.from, receipt });
   if (!move.late) await vaultIs(move.to);
   await keepMove(null);
   await vaultMoveDone(move.from, receipt)
@@ -236,9 +253,12 @@ async function landed(move: Move, receipt: string) {
 /**
  * Ends a move cut half way, by what the new vault says: whether the accounts are
  * there. Throws, with the move still open, while a machine it needs doesn't answer:
- * guessing could leave two machines using one account.
+ * guessing could leave two machines using one account. So does an address book that
+ * couldn't be read: a machine missing from it wasn't removed.
  */
 async function settleMove(move: Move): Promise<boolean> {
+  if (!remotesRead()) await remotesLoaded();
+  if (!remotesRead() && !(linkOf(move.from) && linkOf(move.to))) throw new Error(unreadLine);
   const from = linkOf(move.from);
   if (!linkOf(move.to) && !move.spent) return giveUp(move, from);
   if (!move.spent) {
@@ -248,7 +268,15 @@ async function settleMove(move: Move): Promise<boolean> {
       return true;
     }
     move = { ...move, spent: true };
-    await keepMove(move);
+    if (!move.late) await keepMove(move);
+  }
+  if (move.late) {
+    // The vault works without them, and may be another by the time the old one is back: that one
+    // hears it then (`letGo`), so its key stays with it on the list and not with the move under way.
+    await retire({ id: move.from, spent: move.key });
+    await keepMove(null);
+    if (from) await vaultMoveAbort(from.id, move.key).catch((e) => console.warn(`vault: ${move.fromName} still has to hear it: ${message(e)}`));
+    return false;
   }
   if (from) {
     await vaultMoveAbort(from.id, move.key).catch((e) => {
@@ -275,34 +303,44 @@ async function giveUp(move: Move, from: EnvLink | undefined): Promise<boolean> {
   return false;
 }
 
-/** Takes the accounts from one machine to another: whole, or not at all. */
-async function carry(from: EnvLink, to: EnvLink, late: string | null) {
+/** Takes the accounts from one machine to another: whole, or not at all. `late`: `to` took the place of `from` already. */
+async function carry(from: EnvLink, to: EnvLink, late: boolean) {
+  // One is kept at a time: written over, the key that thaws its old vault would be lost.
+  const open = await readState<Move | null>(MOVE_STATE, null);
+  if (open) {
+    await settleMove(open).catch((cause) => {
+      throw new Error(unfinishedLine(open), { cause });
+    });
+  }
   const { key, held } = await vaultMoveOpen(to.id).catch((e) => {
     throw tooOld(e) ? new Error(updateLine(nameOf(to))) : e;
   });
-  const move: Move = { key, from: from.id, to: to.id, fromName: late ?? nameOf(from), toName: nameOf(to), late: late !== null };
+  const move: Move = { key, from: from.id, to: to.id, fromName: nameOf(from), toName: nameOf(to), late };
   await keepMove(move);
   try {
-    const { bundle } = await vaultMoveSeal(from.id, { key, to: move.toName, skip: late === null ? [] : held });
-    const { receipt } = await vaultMoveLand(to.id, { key, bundle, from: move.fromName, late: move.late });
+    const { bundle } = await vaultMoveSeal(from.id, { key, to: move.toName, skip: late ? held : [] });
+    const { receipt } = await vaultMoveLand(to.id, { key, bundle, from: move.from, late });
     if (!receipt) throw new Error(`${move.toName} didn’t confirm it has the accounts.`);
     await landed(move, receipt);
   } catch (error) {
     // The answer may be what was lost, not the accounts.
     const there = await settleMove(move).catch(() => null);
-    if (there === null) throw new Error(unfinishedLine(move), { cause: error });
+    if (there === null) throw new Error(unfinishedLine(state.unfinished ?? move), { cause: error });
     if (!there) throw tooOld(error) ? new Error(updateLine(move.fromName)) : error;
   }
 }
 
+/** The machine a move that hasn't ended waits for. */
+export const awaitedBy = (move: Move) => (move.spent ? machineName(move.from, move.fromName) : machineName(move.to, move.toName));
+
 /** What a move that hasn't ended needs. */
-export const unfinishedLine = (move: Move) => {
-  const waits = move.spent ? move.fromName : move.toName;
-  return `${sentence(waits)} stopped answering before your accounts finished moving. They’re paused until it’s back.`;
-};
+export const unfinishedLine = (move: Move) =>
+  `${sentence(awaitedBy(move))} stopped answering before your accounts finished moving. They’re paused until it’s back.`;
+
+const unreadLine = "Couldn’t read your list of machines. Try again.";
 
 /** A machine's name at the start of a sentence: its own is written as the person wrote it. */
-const sentence = (name: string) => (name === "this Mac" ? "This Mac" : name);
+export const sentence = (name: string) => (name === "this Mac" ? "This Mac" : name);
 
 /** Finishes a change of vault that was cut half way. */
 export async function finishMove(): Promise<void> {
@@ -334,8 +372,8 @@ async function letGo(old: Retiring, member: EnvLink, vault: EnvLink) {
       await vaultMoveAbort(member.id, status.moving.key);
     }
     // Leaves the list with its receipt, or stays on it for the next pass.
-    if (status.holds && status.grants > 0) return carry(member, vault, old.name);
-    await vaultMoveForget(vault.id, old.name);
+    if (status.holds && status.grants > 0) return carry(member, vault, true);
+    await vaultMoveForget(vault.id, old.id);
   }
   await retired(member.id);
 }
@@ -383,7 +421,14 @@ export function ensureMembers(): Promise<void> {
 
 /** One pass of `ensureMembers`; it stops where the vault moved, or began to, since it read it. */
 async function ensurePass() {
-  const open = await readState<Move | null>(MOVE_STATE, null);
+  if (unsure) {
+    const before = getVaultEnv();
+    if ((await loadVault()) !== before) onMove();
+    if (unsure) return;
+  }
+  const kept = await Promise.all([readState<Move | null>(MOVE_STATE, null), toRetire()]).catch(() => null);
+  if (!kept) return;
+  const [open] = kept;
   // Until it ends, which machine has the accounts isn't known.
   if (open && !(await settleMove(open).then(() => true, () => false)) && !open.late) return;
   const links = getLinks();
@@ -396,7 +441,9 @@ async function ensurePass() {
   const address = await addressOf(vault);
   if (!address) return;
   if (vault.id === LOCAL) await vaultListen(LOCAL, address);
-  const retiring = await toRetire();
+  // Read again: a move that just ended leaves its old vault on it.
+  const retiring = await toRetire().catch(() => null);
+  if (!retiring) return;
   for (const member of others) {
     if (moved()) return;
     const old = retiring.find((r) => r.id === member.id);
@@ -412,10 +459,10 @@ async function ensurePass() {
     const stray = status.holds ? status.grants === 0 : status.vaultAddress !== address;
     if (stray) await join(member, vault, address).catch((e) => console.warn(`vault: ${nameOf(member)} didn't join: ${message(e)}`));
   }
-  // A machine removed from Crew reaches the vault no more.
-  if (moved()) return;
+  // A machine removed from Crew reaches the vault no more. Only the whole address book says it was.
+  if (moved() || !remotesRead()) return;
   for (const gone of retiring.filter((r) => !links.some((l) => l.id === r.id))) {
-    await vaultMoveForget(vault.id, gone.name)
+    await vaultMoveForget(vault.id, gone.id)
       .then(() => retired(gone.id))
       .catch(() => {});
   }
@@ -436,7 +483,7 @@ export function watchMembers(onMoved: () => void) {
       .filter((l) => l.status === "online")
       .map((l) => l.id)
       .join(",");
-    if (now === online) return;
+    if (now === online && !(unsure && remotesRead())) return;
     online = now;
     void ensureMembers();
   });
@@ -447,7 +494,9 @@ async function replaceOff(from: EnvLink, to: EnvLink, spent: string | undefined)
   const own = await vaultStatus(to.id);
   // A machine that used the old vault has a copy of its config. One that never did takes another's.
   let config: unknown = null;
-  if (own.holds) {
+  // Asked before, and only the answer was lost: it took the place already.
+  const took = own.waitingOn === from.id;
+  if (own.holds && !took) {
     for (const other of getLinks().filter((l) => l.id !== to.id && l.id !== from.id && isOn(l))) {
       const status = await vaultStatus(other.id).catch(() => null);
       if (status && !status.holds) config = await vaultConfig(other.id).catch(() => null);
@@ -455,11 +504,14 @@ async function replaceOff(from: EnvLink, to: EnvLink, spent: string | undefined)
     }
     if (!config) throw new Error(`${sentence(nameOf(to))} doesn’t know your connectors yet. Turn on ${nameOf(from)}, then try again.`);
   }
-  await retire({ id: from.id, name: nameOf(from), spent });
-  await vaultMoveWait(to.id, { config, from: nameOf(from) }).catch(async (e) => {
-    await retired(from.id);
-    throw tooOld(e) ? new Error(updateLine(nameOf(to))) : e;
-  });
+  await retire({ id: from.id, spent });
+  if (!took) {
+    await vaultMoveWait(to.id, { config, from: from.id, name: nameOf(from) }).catch(async (e) => {
+      if ((await vaultStatus(to.id).catch(() => null))?.waitingOn === from.id) return;
+      await retired(from.id);
+      throw tooOld(e) ? new Error(updateLine(nameOf(to))) : e;
+    });
+  }
   await vaultIs(to.id);
 }
 
@@ -469,18 +521,25 @@ async function replaceOff(from: EnvLink, to: EnvLink, spent: string | undefined)
  * other machine joins `to`.
  */
 export async function changeVault(to: string): Promise<void> {
-  const links = getLinks();
-  const target = links.find((l) => l.id === to);
-  if (!target) throw new Error("That machine is gone.");
   set({ busy: to, error: null });
   changing = true;
   try {
     // A pass joining machines to the old vault ends first, where it stands.
     await ensuring?.catch(() => {});
-    if (!direct(target)) throw new Error(`${nameOf(target)} needs Tailscale to be your vault.`);
+    // With the vault missing from the links, `to` would start with nothing while the vault still has the accounts.
+    if (!remotesRead()) await remotesLoaded();
+    if (unsure) await loadVault();
+    if (unsure || !remotesRead()) throw new Error(unreadLine);
+    const links = getLinks();
+    const target = links.find((l) => l.id === to);
+    if (!target) throw new Error("That machine is gone.");
+    if (!direct(target)) throw new Error(`${nameOf(target)} needs Tailscale to be your Central.`);
     const address = await addressOf(target);
     const others = links.filter((l) => l.id !== to && direct(l));
     if (!address && others.length > 0) throw new Error(`The other machines can’t reach ${nameOf(target)}: it has no Tailscale address.`);
+    // A late move stops no change, but its end may free the machine picked here.
+    const late = await readState<Move | null>(MOVE_STATE, null);
+    if (late?.late) await settleMove(late).catch(() => {});
     let spent: string | undefined;
     const open = state.unfinished;
     if (open) {
@@ -490,7 +549,6 @@ export async function changeVault(to: string): Promise<void> {
         // Nothing landed, and the old vault went off before it heard: it is replaced as any that is off.
         if (!now?.spent || (old && isOn(old))) throw new Error(unfinishedLine(now ?? open));
         spent = open.key;
-        await keepMove(null);
       });
     }
     const from = linkOf(getVaultEnv());
@@ -501,10 +559,12 @@ export async function changeVault(to: string): Promise<void> {
       else if (old?.spent) await vaultMoveAbort(to, old.spent);
       if (from && !isOn(from)) {
         await replaceOff(from, target, spent);
+        // Kept until here: if `to` can't take the place, the old vault is still to hear that nothing landed.
+        if (spent) await keepMove(null);
       } else {
         const holds = from && (await vaultStatus(from.id)).holds;
         if (holds) {
-          await carry(from, target, null);
+          await carry(from, target, false);
         } else {
           // Nothing to take along. A target that is a vault already stays as it is.
           const own = await vaultStatus(to);

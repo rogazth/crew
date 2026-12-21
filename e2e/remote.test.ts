@@ -2,7 +2,7 @@
 // stands in for a Linux box on the tailnet. ⌘O picks it and makes a workspace
 // there, its repository copied in by the machine; the rail badges the workspace, a session runs there, and the machine going
 // away and coming back is told on the rail without touching this Mac's
-// workspace. Settings › Environments lists it, and its menu closes on a click
+// workspace. Settings › Machines lists it, and its menu closes on a click
 // outside. Hovering a mark says which machine the workspace is on and whether it
 // answers.
 import assert from "node:assert/strict";
@@ -106,9 +106,9 @@ test("a workspace on another machine opens from ⌘O, runs a session there, and 
     await workspaceMark(crew, "api").click();
     await window.locator("[data-machine-banner]").waitFor({ state: "detached" });
 
-    // Settings › Environments lists it; its menu closes on a click outside.
+    // Settings › Machines lists it; its menu closes on a click outside.
     await pressChord(crew, `${MOD}+,`);
-    await window.getByText("Environments", { exact: true }).first().click();
+    await window.getByRole("button", { name: "Machines", exact: true }).click();
     const actions = window.getByRole("button", { name: "More for devbox" });
     await actions.click();
     const reconnect = window.getByRole("menuitem", { name: "Reconnect" });

@@ -1,4 +1,4 @@
-// How a machine that uses another's vault stands with it, in a line for the vault dialog.
+// How a machine that uses another's vault stands with it, in a line for Settings › Machines.
 import type { VaultStatus } from "./protocol";
 
 /** A drop shorter than this reads as reconnecting, not as a machine that can't be reached. */
@@ -6,10 +6,14 @@ const RECONNECTING_MS = 20_000;
 /** From this many drops in a day, the line says the connection is unsteady. */
 const UNSTEADY_DROPS = 3;
 
+/** Whether there is nothing to say about how a machine reaches the vault. */
+export const linkWell = (status: VaultStatus) => status.online && !status.refused && status.dropsToday < UNSTEADY_DROPS;
+
 /** Where a machine that uses another's vault stands with it. */
 export function linkLine(status: VaultStatus, now = Date.now()): string {
-  const vault = status.vaultName ?? "the vault";
-  if (status.refused) return `${vault} no longer accepts this machine. Connect it again.`;
+  const vault = status.vaultName ?? "Central";
+  if (status.refused && status.lastDrop === "copy") return `Another computer is using this machine’s connection to ${vault}. Connect it again.`;
+  if (status.refused) return `${vault} no longer accepts this machine.`;
   if (!status.online) {
     const since = status.offlineSince;
     if (since !== null && now - since < RECONNECTING_MS) return `Reconnecting to ${vault}…`;

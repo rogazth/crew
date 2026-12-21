@@ -118,7 +118,7 @@ export function useIntegrations(): State {
 const NEEDS_YOU: ReadonlySet<AccountState> = new Set(["expired", "needs-scope", "failed"]);
 
 /** Whether a connector has an account that needs the person: Settings' Connectors wears a dot. */
-export const accountsNeedYou = (s: State) => s.connectors.some((c) => c.accounts.some((a) => NEEDS_YOU.has(a.state) && !a.waitingFor));
+export const accountsNeedYou = (s: State) => s.connectors.some((c) => c.accounts.some((a) => NEEDS_YOU.has(a.state) && !a.waitingOn));
 
 /** Follows the connectors, loading them the first time, for a view that reads only a part of them. */
 export function subscribeConnectors(listener: () => void): () => void {

@@ -13,11 +13,12 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 pub(crate) mod moving;
+pub(crate) mod registry;
 #[cfg(test)]
 mod tests;
 
 /// What this build can do, told in every hello.
-const CAPS: &[&str] = &[proto::CAP_CENTRAL];
+const CAPS: &[&str] = &[proto::CAP_CENTRAL, proto::CAP_REGISTRY];
 /// How often a connected machine's `last_seen` is written: it says something
 /// at every ping, and a write for each would be a disk sync for nothing.
 const SEEN_EVERY: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(60) };
@@ -33,10 +34,10 @@ pub fn hello(store: &Store, boot: &str) -> proto::Hello {
     }
 }
 
-/// Whether what a daemon said first says it answers `central_register`.
-pub fn answers_register(hello: &str) -> bool {
+/// Whether what a daemon said first says it can do `cap`.
+pub fn says_it_can(hello: &str, cap: &str) -> bool {
     let hello: Value = serde_json::from_str(hello).unwrap_or_default();
-    hello["payload"]["caps"].as_array().is_some_and(|caps| caps.iter().any(|cap| cap == proto::CAP_CENTRAL))
+    hello["payload"]["caps"].as_array().is_some_and(|caps| caps.iter().any(|said| said == cap))
 }
 
 /// What this machine says of itself to Central, with `central_register`.
@@ -45,6 +46,7 @@ pub fn report(store: &Store) -> Result<Report, String> {
         node: store.with(placement::node_id)?,
         version: env!("CARGO_PKG_VERSION").to_string(),
         caps: CAPS.iter().map(|cap| cap.to_string()).collect(),
+        host: machines::host(store),
     })
 }
 
@@ -58,6 +60,8 @@ pub struct Central {
     listener: OnceLock<Listener>,
     /// Bumped when a machine may have been revoked: each connection checks its own.
     revoked: watch::Sender<()>,
+    /// The list of workspaces every machine has.
+    pub(crate) registry: Arc<registry::Registry>,
 }
 
 struct Online {
@@ -68,7 +72,8 @@ struct Online {
 
 impl Central {
     pub fn new(store: Store) -> Arc<Self> {
-        Arc::new(Central { store, online: Mutex::default(), listener: OnceLock::new(), revoked: watch::channel(()).0 })
+        let registry = registry::Registry::new(store.clone());
+        Arc::new(Central { store, online: Mutex::default(), listener: OnceLock::new(), revoked: watch::channel(()).0, registry })
     }
 
     /// Who hears `node-status`.
@@ -119,8 +124,11 @@ impl Central {
             "central_register" => {
                 let report: Report = serde_json::from_value(params).map_err(|e| e.to_string())?;
                 match machines::register(&self.store, &machine.id, &report)? {
-                    Registered::Known { acked } => {
+                    Registered::Known { acked, replaced } => {
                         tracing::info!(machine = %machine.name, node = %report.node, version = %report.version, "central.registered");
+                        if replaced {
+                            self.cut_revoked();
+                        }
                         self.introduced(&machine.id);
                         Ok(json!({ "acked": acked }))
                     }
@@ -128,9 +136,13 @@ impl Central {
                         tracing::warn!(machine = %machine.name, node = %report.node, "central.node_id_taken");
                         Ok(json!({ "renew": true }))
                     }
+                    Registered::Copy => {
+                        tracing::warn!(machine = %machine.name, node = %report.node, "central.token_copied");
+                        Ok(json!({ "copy": true }))
+                    }
                 }
             }
-            other => Err(format!("{other} is not for this connection")),
+            other => self.registry.peer_call(machine, other, params).await,
         }
     }
 

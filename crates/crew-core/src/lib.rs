@@ -13,6 +13,7 @@ pub mod browser_leases;
 pub mod browser_relay;
 pub mod browser_tools;
 pub mod caller;
+pub mod central_registry;
 pub mod child_env;
 pub mod child_stop;
 pub mod claude_title;

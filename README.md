@@ -8,7 +8,7 @@ Everything runs on your machine. A Rust daemon holds the bots, the transcripts, 
 
 The app ships for macOS (arm64). Linux is supported in two places: as a remote machine, and as a place to develop and test the app itself. There is no Linux or Windows release of the app.
 
-A workspace can also live on another Linux machine on your Tailscale network. Settings › Environments installs `crewd` there over SSH, and ⌘O opens a folder on it. The window stays on this Mac and talks to that daemon directly. Agent CLIs have to be logged in on the machine that runs them. Ubuntu, with Tailscale, is the supported remote. Windows is not.
+A workspace can also live on another Linux machine on your Tailscale network. Settings › Machines installs `crewd` there over SSH, and ⌘O opens a folder on it. The window stays on this Mac and talks to that daemon directly. Agent CLIs have to be logged in on the machine that runs them. Ubuntu, with Tailscale, is the supported remote. Windows is not.
 
 ## Install and run
 
@@ -64,7 +64,7 @@ The bundle is signed with a Developer ID and notarized by `scripts/sign-mac.cjs`
 
 ## The `crew` command
 
-The app bundle ships a CLI. A Linux machine added under Environments gets it too, as `~/.crew/bin/crew` beside `crewd`.
+The app bundle ships a CLI. A Linux machine added under Machines gets it too, as `~/.crew/bin/crew` beside `crewd`.
 
 ```bash
 crew status                        # is Crew running, and who does it take you for

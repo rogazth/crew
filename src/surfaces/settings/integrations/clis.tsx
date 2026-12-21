@@ -142,7 +142,7 @@ export function MachineRow({ envId, title, servers, busy }: { envId: string; tit
         {!allOff && rows.some((r) => r.status.problem) && <span className="absolute -right-[3px] -bottom-[3px] size-2 rounded-full bg-warning ring-2 ring-card" />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col" title={speaking?.server.error ?? undefined}>
-        <span className={`font-medium ${allOff ? "text-text-muted" : ""}`}>{online ? name : `${name} (offline)`}</span>
+        <span className={`font-medium ${allOff ? "text-text-muted" : ""}`}>{online ? name : `${name} (off)`}</span>
         <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-text-muted">
           <span className={`truncate ${speaking?.status.working ? "crew-shimmer" : ""}`}>{line}</span>
         </span>

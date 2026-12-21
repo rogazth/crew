@@ -202,6 +202,10 @@ pub fn grant_key(identity: &str) -> String {
     format!("google:{}", identity.trim().to_lowercase())
 }
 
+pub fn is_grant_key(key: &str) -> bool {
+    key.starts_with("google:")
+}
+
 /// The scopes two answers granted, together, each once.
 pub fn scope_union(a: Option<&str>, b: Option<&str>) -> Option<String> {
     let mut all: Vec<&str> = Vec::new();

@@ -52,6 +52,7 @@ import type {
   McpSignIn,
   McpStatus,
   MessagePage,
+  NodeStatus,
   PageSnapshot,
   Process,
   ProcessSpec,
@@ -606,6 +607,11 @@ export const toolSet = (tool: ToolSet): Promise<null> => client.request("tool_se
 /* The vault between machines (vault_*): each call to the machine named. */
 
 export const vaultStatus = (envId: string): Promise<VaultStatus> => client.request("vault_status", {}, envId);
+/** The machines that use `envId` as their Central, each on or off and since when; none on a machine that isn't one. */
+export const centralNodes = (envId: string): Promise<NodeStatus[]> => client.request("central_nodes", {}, envId);
+/** One of those machines connected, said who it is, or went. */
+export const onNodeStatus = (listener: (status: NodeStatus, envId: string) => void): (() => void) =>
+  client.on("node-status", (payload, env) => listener(payload as NodeStatus, env ?? LOCAL));
 /** A lease token for a machine, from the vault; shown once. */
 export const vaultMint = (envId: string, name: string): Promise<VaultMinted> => client.request("vault_mint", { name }, envId);
 export const vaultRevoke = (envId: string, machineId: string): Promise<null> => client.request("vault_revoke", { machineId }, envId);
@@ -630,7 +636,7 @@ export const vaultMoveOpen = (envId: string): Promise<VaultMoveOpened> => client
 /** The old vault stops using its accounts and seals them, but for those in `skip`. */
 export const vaultMoveSeal = (envId: string, move: { key: string; to: string; skip: string[] }): Promise<VaultMoveSealed> =>
   client.request("vault_move_seal", move, envId);
-/** The new vault stores them. `late`: it is the vault already, and they were on hold. */
+/** The new vault stores them. `from` is the old one's id. `late`: it is the vault already, and they were on hold. */
 export const vaultMoveLand = (envId: string, move: { key: string; bundle: string; from: string; late: boolean }): Promise<VaultMoveSettled> =>
   client.request("vault_move_land", move, envId);
 /** Whether the accounts sealed to `key` landed. If not, they no longer can. */
@@ -639,9 +645,9 @@ export const vaultMoveSettle = (envId: string, key: string): Promise<VaultMoveSe
 export const vaultMoveDone = (envId: string, receipt: string): Promise<null> => client.request("vault_move_done", { receipt }, envId);
 /** They didn't land: the old vault uses its accounts again. */
 export const vaultMoveAbort = (envId: string, key: string): Promise<null> => client.request("vault_move_abort", { key }, envId);
-/** `envId` becomes the vault while `from`, the old one, is off: its accounts wait for it. */
-export const vaultMoveWait = (envId: string, move: { config: unknown; from: string }): Promise<null> => client.request("vault_move_wait", move, envId);
-/** `from` isn't coming back: the accounts that waited for it ask for a sign-in. */
+/** `envId` becomes the vault while `from`, the old one's id, is off: its accounts wait for it. Asked again, it changes nothing. */
+export const vaultMoveWait = (envId: string, move: { config: unknown; from: string; name: string }): Promise<null> => client.request("vault_move_wait", move, envId);
+/** The machine of id `from` isn't coming back: the accounts that waited for it ask for a sign-in. */
 export const vaultMoveForget = (envId: string, from: string): Promise<null> => client.request("vault_move_forget", { from }, envId);
 
 /*

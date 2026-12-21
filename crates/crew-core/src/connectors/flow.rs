@@ -373,17 +373,30 @@ impl Connectors {
             return self.land_builtin(builtin, flow, &tokens).await;
         }
         let grant = grant_from(&flow.discovery, &flow.client, &tokens, None);
-        self.not_frozen()?;
-        self.vault.put(&flow.account_id, &grant)?;
+        let identity = oauth::identity(&flow.discovery, &tokens).await;
+        // Only one being added: an account that signed in before does it again
+        // whoever else is there. The new grant is dropped, not given back: many
+        // services end every grant a person gave Crew, the other account's too.
+        let adding = super::account(&self.store, &flow.account_id)?.is_some_and(|a| a.state == AccountState::Pending);
+        if let (true, Some(identity)) = (adding, &identity) {
+            self.not_added_yet(&flow.account_id, identity)?;
+        }
+        {
+            // Under the grant's lock: a move sealing the accounts reads this one
+            // before or after, never in between, and nothing refreshes over it.
+            let lock = self.refresh_lock(&flow.account_id);
+            let _held = lock.lock().await;
+            self.not_frozen()?;
+            self.vault.put(&flow.account_id, &grant)?;
+        }
         // Removed while the code was redeemed: the grant goes with it.
         if super::account(&self.store, &flow.account_id)?.is_none() {
             revoke_at_service(&flow.account_id, &grant).await;
             let _ = self.vault.delete(&flow.account_id);
             return Err("That account was removed while it signed in.".into());
         }
-        let identity = oauth::identity(&flow.discovery, &tokens).await;
         super::set_identity(&self.store, &flow.account_id, identity.as_deref())?;
-        super::set_state(&self.store, &flow.account_id, AccountState::Connected, None)?;
+        super::settle(&self.store, &flow.account_id, AccountState::Connected, None)?;
         self.remotes.lock().unwrap_or_else(|e| e.into_inner()).remove(&flow.account_id);
         // A sign-in that landed is connected even when the listing fails;
         // the account then shows why. A slow server isn't waited on long:
@@ -398,23 +411,29 @@ impl Connectors {
         super::account(&self.store, &flow.account_id)?.ok_or_else(|| "The account is gone".into())
     }
 
-    /// A built-in's sign-in landed: the grant joins the one its Google
-    /// account has, if any, and the app's tools are its own list.
-    async fn land_builtin(&self, builtin: Builtin, flow: &PendingFlow, tokens: &Tokens) -> Result<ConnectorAccount, String> {
-        let Some(identity) = oauth::identity(&flow.discovery, tokens).await else {
-            return Err("Google didn't say which account signed in. Try again.".into());
-        };
-        let connector = super::connector_of(&self.store, &flow.account_id)?.ok_or("The connector is gone")?;
+    /// Refuses an identity that another account of the same connector has.
+    fn not_added_yet(&self, account_id: &str, identity: &str) -> Result<(), String> {
+        let connector = super::connector_of(&self.store, account_id)?.ok_or("The connector is gone")?;
         let taken = connector
             .accounts
             .iter()
-            .any(|a| a.id != flow.account_id && a.identity.as_deref().is_some_and(|other| other.eq_ignore_ascii_case(&identity)));
+            .any(|a| a.id != account_id && a.identity.as_deref().is_some_and(|other| other.eq_ignore_ascii_case(identity)));
         if taken {
             return Err(format!(
                 "{identity} is already added to {}. To add another account, try again and choose a different one.",
                 connector.name
             ));
         }
+        Ok(())
+    }
+
+    /// A built-in's sign-in landed: the grant joins the one its Google
+    /// account has, if any, and the app's tools are its own list.
+    async fn land_builtin(&self, builtin: Builtin, flow: &PendingFlow, tokens: &Tokens) -> Result<ConnectorAccount, String> {
+        let Some(identity) = oauth::identity(&flow.discovery, tokens).await else {
+            return Err("Google didn't say which account signed in. Try again.".into());
+        };
+        self.not_added_yet(&flow.account_id, &identity)?;
         let key = google::grant_key(&identity);
         let lock = self.refresh_lock(&key);
         let _held = lock.lock().await;
@@ -425,9 +444,11 @@ impl Connectors {
         self.vault.put(&key, &grant)?;
         drop(_held);
         super::set_identity(&self.store, &flow.account_id, Some(&identity))?;
-        super::set_state(&self.store, &flow.account_id, AccountState::Connected, None)?;
+        super::settle(&self.store, &flow.account_id, AccountState::Connected, None)?;
         super::set_tools(&self.store, &flow.account_id, &builtin.tool_defs())?;
         // Another app of the same account may have waited on this consent.
+        self.end_waits_signed_in()?;
+        self.check_google_scopes();
         self.changed();
         super::account(&self.store, &flow.account_id)?.ok_or_else(|| "The account is gone".into())
     }
@@ -512,7 +533,10 @@ impl Connectors {
     /* ── Changing the vault ───────────────────────────────────────────── */
 
     pub fn grant_count(&self) -> Result<usize, String> {
-        Ok(moving::in_use(self.vault.all()?.keys()))
+        if self.all_gone()? {
+            return Ok(0);
+        }
+        Ok(self.vault.all()?.keys().filter(|key| !moving::is_aside(key)).count())
     }
 
     /// This machine becomes the vault with no account signed in, for when the
@@ -522,11 +546,12 @@ impl Connectors {
         self.set_link(None);
         // Any it held of its own would be left behind by the config over them.
         self.retire_grants(true).await?;
+        self.stop_all_waiting()?;
         if let Some(config) = &config {
             super::machines::import(&self.store, config)?;
         }
         for account in super::list(&self.store)?.into_iter().flat_map(|c| c.accounts) {
-            super::set_state(&self.store, &account.id, AccountState::Expired, Some("The vault changed; sign in again"))?;
+            super::settle(&self.store, &account.id, AccountState::Expired, Some("Central changed; sign in again"))?;
         }
         self.changed();
         Ok(())
@@ -538,6 +563,8 @@ impl Connectors {
     /// now: Google revokes a whole account's access to a client, so it would
     /// sign out the new vault too.
     pub async fn retire_grants(&self, revoke: bool) -> Result<usize, String> {
+        // What a finished move left here may be of a Google account the new vault signed in to since.
+        let revoke = revoke && !self.all_gone()?;
         let keys: Vec<String> = self.vault.all()?.into_keys().collect();
         let mut retired = 0;
         for key in keys {
@@ -545,7 +572,8 @@ impl Connectors {
             let lock = self.refresh_lock(&key);
             let _held = lock.lock().await;
             let Some(grant) = self.vault.get(&key)? else { continue };
-            if revoke {
+            // One kept aside is another machine's: given back, it would sign that one out.
+            if revoke && !moving::is_aside(&key) {
                 revoke_at_service(&key, &grant).await;
             }
             self.vault.delete(&key)?;
@@ -675,12 +703,12 @@ impl Connectors {
             return held;
         }
         self.mark(account_id, AccountState::Expired, Some("Its sign-in ran out"));
-        Unavailable(format!("{} needs a sign-in again: Settings › Integrations › Sign in.", self.label(account_id)))
+        Unavailable(format!("{} needs a sign-in again: Settings › Connectors › Sign in.", self.label(account_id)))
     }
 
     fn mark(&self, account_id: &str, state: AccountState, error: Option<&str>) {
         let before = super::account(&self.store, account_id).ok().flatten();
-        if before.as_ref().is_some_and(|a| a.state != state || a.error.as_deref() != error) {
+        if before.as_ref().is_some_and(|a| (a.state != state || a.error.as_deref() != error) && !self.on_hold(a)) {
             let _ = super::set_state(&self.store, account_id, state, error);
             self.changed();
         }
@@ -734,7 +762,7 @@ impl Connectors {
             Err(RemoteError::Unauthorized { .. }) => Err(self.expired(account_id)),
             Err(RemoteError::InsufficientScope { .. }) => {
                 self.mark(account_id, AccountState::NeedsScope, Some("The service asks for more access"));
-                Err(Unavailable(format!("{} needs a sign-in again: Settings › Integrations › Sign in.", self.label(account_id))))
+                Err(Unavailable(format!("{} needs a sign-in again: Settings › Connectors › Sign in.", self.label(account_id))))
             }
             Err(e) => {
                 let line = e.to_string();
@@ -922,7 +950,7 @@ impl Connectors {
         if !google::covers(scope.as_deref(), app) {
             self.mark(account_id, AccountState::NeedsScope, Some("Google hasn't allowed this app for the account yet"));
             return Err(Unavailable(format!(
-                "{} needs a sign-in again: Settings › Integrations › Sign in.",
+                "{} needs a sign-in again: Settings › Connectors › Sign in.",
                 self.label(account_id)
             )));
         }
@@ -1354,6 +1382,23 @@ mod tests {
         assert!(!fake.is_revoked(&refresh));
     }
 
+    /// A copy kept aside by a landing that failed is still the old vault's.
+    #[test]
+    fn a_grant_kept_aside_is_deleted_and_never_given_back() {
+        let (c, vault, fake, id) = signed_in(Options::default());
+        let grant = vault.get(&id).unwrap().unwrap();
+        vault
+            .change(&mut |grants| {
+                let grant = grants.remove(&id).unwrap();
+                grants.insert(format!("arriving:{id}"), grant);
+            })
+            .unwrap();
+        assert_eq!(c.grant_count().unwrap(), 0, "it isn't one to use");
+        c.block_on(c.start_empty(None)).unwrap();
+        assert!(vault.all().unwrap().is_empty());
+        assert!(!fake.is_revoked(&grant.refresh_token.unwrap()));
+    }
+
     #[test]
     fn a_refresh_running_as_a_vault_retires_doesnt_bring_its_grant_back() {
         let (c, vault, _fake, id) = signed_in(Options::default());
@@ -1551,6 +1596,74 @@ mod tests {
         assert_eq!(accounts(&c, &connector_id).len(), 1);
     }
 
+    /// Notion and the like: adding the account that is there already says so,
+    /// and leaves the one there as it was.
+    #[test]
+    fn adding_an_account_twice_says_it_is_there() {
+        let (c, vault, fake, id) = signed_in(Options::default());
+        let (first, own) = (c.account(&id).unwrap(), vault.get(&id).unwrap().unwrap());
+        assert_eq!(first.identity.as_deref(), Some("ada@example.com"));
+
+        fake.set_user(Some("Ada@Example.com"));
+        let refused = come_back(&c, &add_account_sign_in(&c, &first.connector_id)).unwrap_err();
+        assert_eq!(
+            refused,
+            "Ada@Example.com is already added to Fake. To add another account, try again and choose a different one."
+        );
+        assert_eq!(accounts(&c, &first.connector_id).len(), 1);
+        assert_eq!(vault.all().unwrap().into_values().collect::<Vec<_>>(), vec![own.clone()], "the one there keeps its grant");
+        assert!(!fake.requests().iter().any(|r| r.path == "/revoke"), "giving the new one back may end the other");
+
+        // The same account again is a sign-in, not another account.
+        assert_eq!(come_back(&c, &sign_in_again(&c, &first)).unwrap().id, id);
+        assert_ne!(vault.get(&id).unwrap().unwrap(), own);
+        fake.set_user(Some("grace@example.com"));
+        come_back(&c, &add_account_sign_in(&c, &first.connector_id)).unwrap();
+        // A service that doesn't say who signed in stops no one.
+        fake.set_user(None);
+        come_back(&c, &add_account_sign_in(&c, &first.connector_id)).unwrap();
+        come_back(&c, &add_account_sign_in(&c, &first.connector_id)).unwrap();
+        assert_eq!(accounts(&c, &first.connector_id).len(), 4);
+    }
+
+    /// A sign-in that lands while the accounts are being sealed waits its turn,
+    /// and is refused once they left: kept here, it would be a second owner.
+    #[test]
+    fn a_sign_in_never_lands_behind_a_move() {
+        let (c, vault, fake, id) = signed_in(Options::default());
+        let own = vault.get(&id).unwrap().unwrap();
+        let sign_in = sign_in_again(&c, &c.account(&id).unwrap());
+        let exchanges = token_requests(&fake);
+        c.block_on(async {
+            let lock = c.refresh_lock(&id);
+            let held = lock.lock().await;
+            let landing = tokio::spawn({
+                let c = c.clone();
+                async move {
+                    let answer = net::client().get(&sign_in.auth_url).send().await.unwrap();
+                    let caught = answer.headers()["location"].to_str().unwrap().to_string();
+                    c.callback(&sign_in.state, &caught).await
+                }
+            });
+            while token_requests(&fake) == exchanges {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            let sealing = tokio::spawn({
+                let c = c.clone();
+                let key = crate::connectors::seal::Opener::new().public();
+                async move { c.move_seal(&key, "cloud", &[]).await }
+            });
+            while c.not_frozen().is_ok() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert_eq!(vault.get(&id).unwrap().as_ref(), Some(&own), "nothing is kept without the grant's lock");
+            drop(held);
+            assert!(landing.await.unwrap().unwrap_err().contains("moving to cloud"));
+            sealing.await.unwrap().unwrap();
+        });
+        assert_eq!(vault.get(&id).unwrap().unwrap(), own, "what stays is what went");
+    }
+
     fn sign_in_again(c: &Arc<Connectors>, account: &ConnectorAccount) -> SignIn {
         c.block_on(c.connect(ConnectorConnect {
             connector_id: account.connector_id.clone(),
@@ -1574,8 +1687,9 @@ mod tests {
     /// out, or its tab closing, no longer touches the account.
     #[test]
     fn an_old_sign_in_leaves_the_account_a_later_one_connected() {
-        let (c, vault, _fake, id) = signed_in(Options::default());
+        let (c, vault, fake, id) = signed_in(Options::default());
         let connector_id = c.account(&id).unwrap().connector_id;
+        fake.set_user(Some("grace@example.com"));
         let first = add_account_sign_in(&c, &connector_id);
         let waiting = c.flows.lock().unwrap()[&first.state].clone();
         let second = sign_in_again(&c, &c.account(&first.account_id).unwrap());
@@ -1636,6 +1750,7 @@ mod tests {
     fn a_sign_in_answers_before_a_slow_server_lists_its_tools() {
         let (c, _vault, fake, id) = signed_in(Options::default());
         let connector_id = c.account(&id).unwrap().connector_id;
+        fake.set_user(Some("grace@example.com"));
         fake.set_list_delay(Duration::from_millis(1500));
         let sign_in = add_account_sign_in(&c, &connector_id);
         let began = std::time::Instant::now();

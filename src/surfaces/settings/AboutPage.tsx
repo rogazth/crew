@@ -20,6 +20,7 @@ import { CrewGlyph } from "../../chrome/CrewGlyph";
 import { DialogHeader } from "../../chrome/DialogParts";
 import { Button, Overlay } from "../../chrome/kit";
 import { useAppInfo, useReleases, useUpdateActions, useUpdateState } from "../../hooks/useUpdate";
+import { useCentralHereLine } from "../../hooks/useCentral";
 import { useNow } from "../../hooks/useNow";
 import type { AppInfo } from "../../lib/appInfo";
 import { openLicenses, openUrl } from "../../lib/host";
@@ -112,6 +113,7 @@ function UpdateCard() {
   const { check, download, restart, skip, cancel } = useUpdateActions();
   const info = useAppInfo();
   const now = useNow(30_000);
+  const central = useCentralHereLine();
   const checked = state.checkedAt === null ? null : `checked ${ago(state.checkedAt, now)}`;
   const current = info?.version ?? "";
 
@@ -163,7 +165,7 @@ function UpdateCard() {
     case "ready":
       tile = <Tile tone="accent" icon={RotateCwIcon} solid />;
       title = `Crew ${state.offer.version} is ready`;
-      line = "Restart to install, or it installs when you quit.";
+      line = ["Restart to install, or it installs when you quit.", central].filter(Boolean).join(" ");
       notes = state.offer.notes;
       action = (
         <Button variant="primary" icon={RotateCwIcon} onClick={restart}>

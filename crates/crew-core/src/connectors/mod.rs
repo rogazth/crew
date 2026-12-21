@@ -26,12 +26,24 @@ pub mod remote;
 pub mod seal;
 pub mod vault;
 
+use std::collections::BTreeSet;
+
 use crew_protocol::{AccountState, Connector, ConnectorAccount, ConnectorTool};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::session::Session;
-use crate::store::{now_millis, Store};
+use crate::store::{now_millis, read_state, write_state, Store};
+
+/// The machine an account's sign-in is on while that machine is off, and its name.
+pub(crate) fn migrate_v68(conn: &Connection) -> rusqlite::Result<()> {
+    for column in ["waits_on", "waits_name"] {
+        if !crate::store::has_column(conn, "connector_accounts", column)? {
+            conn.execute_batch(&format!("ALTER TABLE connector_accounts ADD COLUMN {column} TEXT;"))?;
+        }
+    }
+    Ok(())
+}
 
 pub const MIGRATION_V46: &str = r#"
 CREATE TABLE IF NOT EXISTS connectors (
@@ -227,8 +239,42 @@ pub fn connector_of(store: &Store, account_id: &str) -> Result<Option<Connector>
     }
 }
 
+/// The accounts the person removed, by their ids, which are never used again.
+/// Another machine that was off may still have one: this tells it from one
+/// that was added there and this machine never heard of.
+const STATE_REMOVED: &str = "vault:removed";
+
+pub(crate) fn removed(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
+    Ok(read_state(conn, STATE_REMOVED)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+}
+
+/// Adds to the removed ones, but for those this machine has.
+pub(crate) fn keep_removed(conn: &Connection, ids: impl IntoIterator<Item = String>) -> rusqlite::Result<()> {
+    let before = removed(conn)?;
+    let mut all = before.clone();
+    all.extend(ids);
+    let mut here = conn.prepare("SELECT 1 FROM connector_accounts WHERE id = ?1")?;
+    let mut kept = BTreeSet::new();
+    for id in all {
+        if !here.exists([&id])? {
+            kept.insert(id);
+        }
+    }
+    if kept != before {
+        write_state(conn, STATE_REMOVED, Some(&serde_json::to_string(&kept).unwrap_or_default()))?;
+    }
+    Ok(())
+}
+
+/// Removed by the person: no copy of the config from before brings it back.
 pub fn remove_account(store: &Store, id: &str) -> Result<(), String> {
-    store.with(|conn| conn.execute("DELETE FROM connector_accounts WHERE id = ?1", [id]).map(drop))
+    store.with(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        if tx.execute("DELETE FROM connector_accounts WHERE id = ?1", [id])? > 0 {
+            keep_removed(&tx, [id.to_string()])?;
+        }
+        tx.commit()
+    })
 }
 
 /// Forgets an account that never signed in, in one step with the check, so one
@@ -361,37 +407,49 @@ pub fn set_tool(store: &Store, id: &str, tool: &str, on: bool) -> Result<(), Str
     })
 }
 
-/// An account's error while its sign-in is on a machine that is off. It is the
-/// error itself, so it travels in the config, and an older Crew shows it as is.
-const ON_HOLD: &str = "On hold: waiting for ";
-
-pub fn on_hold(machine: &str) -> String {
-    format!("{ON_HOLD}{machine}")
+/// Its sign-in is on `machine`, called `name`, which is off. Only a sign-in, or
+/// the machine's return, ends it (`settle`): what a call or a listing finds out
+/// meanwhile says nothing about it.
+pub fn hold(store: &Store, id: &str, machine: &str, name: &str) -> Result<(), String> {
+    store.with(|conn| {
+        conn.execute(
+            "UPDATE connector_accounts SET state = ?2, error = ?3, waits_on = ?4, waits_name = ?5 WHERE id = ?1",
+            params![id, state_text(AccountState::Expired), format!("On hold: waiting for {name}"), machine, name],
+        )
+        .map(drop)
+    })
 }
 
-fn waiting_for(error: Option<&str>) -> Option<String> {
-    error?.strip_prefix(ON_HOLD).map(String::from)
+/// `set_state` for an account that waits for no machine from here on.
+pub fn settle(store: &Store, id: &str, state: AccountState, error: Option<&str>) -> Result<(), String> {
+    store.with(|conn| {
+        conn.execute(
+            "UPDATE connector_accounts SET state = ?2, error = ?3, waits_on = NULL, waits_name = NULL WHERE id = ?1",
+            params![id, state_text(state), error],
+        )
+        .map(drop)
+    })
 }
 
 fn read_account(conn: &Connection, id: &str) -> rusqlite::Result<Option<ConnectorAccount>> {
     let row = conn
         .query_row(
-            "SELECT id, connector_id, label, identity, state, error, tools_json, tools_off_json, created_at
+            "SELECT id, connector_id, label, identity, state, error, tools_json, tools_off_json, created_at, waits_on, waits_name
              FROM connector_accounts WHERE id = ?1",
             [id],
             |row| {
                 let state: String = row.get(4)?;
                 let tools: String = row.get(6)?;
                 let off: String = row.get(7)?;
-                let error: Option<String> = row.get(5)?;
                 Ok(ConnectorAccount {
                     id: row.get(0)?,
                     connector_id: row.get(1)?,
                     label: row.get(2)?,
                     identity: row.get(3)?,
                     state: parse_state(&state),
-                    waiting_for: waiting_for(error.as_deref()),
-                    error,
+                    error: row.get(5)?,
+                    waiting_on: row.get(9)?,
+                    waiting_for: row.get(10)?,
                     workspaces: None,
                     tools: serde_json::from_str(&tools).unwrap_or_default(),
                     tools_off: serde_json::from_str(&off).unwrap_or_default(),
