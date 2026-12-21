@@ -91,7 +91,8 @@ const FULL_PAGE_MAX = 16_384;
 /** A guest that is not being drawn never answers a screenshot; this long is enough for one that is. */
 const SCREENSHOT_MS = 8000;
 
-type TabState = { pageId: number; snapshot: number; uids: Map<string, UidTarget> };
+/** The last snapshot of a tab: its uids name nodes of that `document` alone. */
+type TabState = { pageId: number; document: string | undefined; uids: Map<string, UidTarget> };
 
 const text = (body: string): Content[] => [{ type: "text", text: body }];
 
@@ -130,6 +131,12 @@ function nodeError(error: unknown, label: string): Error {
 /** Why a page stayed where it was, as the agent that asked it to leave reads it. */
 export const UNSAVED =
   "The page has unsaved changes, and this tab is the user's, so Crew did not leave it. Ask them to save or discard the changes, or open another tab.";
+
+/**
+ * Text as it is compared: a page draws it in capitals or breaks it in lines for
+ * its looks, and whoever waits for it read it another way.
+ */
+const plain = (body: string) => body.replace(/\s+/g, " ").trim().toLowerCase();
 
 /** What a call that was stopped rejects with: the lease went, or crewd took the call back. */
 export class Aborted extends Error {}
@@ -241,16 +248,22 @@ export function createAgentTools(driver: Driver) {
     return work();
   }
 
-  function target(tab: string, page: Page, uid: string): UidTarget {
+  /** The loader of the page's document, which a navigation changes and a route inside the page does not. */
+  async function documentOf(page: Page): Promise<string | undefined> {
+    const { frameTree } = await page.send<{ frameTree?: { frame?: { loaderId?: string } } }>("Page.getFrameTree");
+    return frameTree?.frame?.loaderId;
+  }
+
+  async function target(tab: string, page: Page, uid: string): Promise<UidTarget> {
     const state = tabs.get(tab);
-    const parsed = parseUid(uid);
     if (!uid.trim()) throw new Error("uid is required: take a browser_snapshot and pass one of its uids.");
-    if (!parsed) throw new Error(`"${uid}" is not a uid. They look like 3_12 and come from browser_snapshot.`);
-    if (!state || state.pageId !== page.id || parsed.snapshot !== state.snapshot) {
-      throw new Error(`uid ${uid} is from an older snapshot of this tab. Take a new snapshot.`);
+    if (!parseUid(uid)) throw new Error(`"${uid}" is not a uid. They look like 3_12 and come from browser_snapshot.`);
+    const found = state?.pageId === page.id ? state.uids.get(uid.trim()) : undefined;
+    if (!state || !found) throw new Error(`There is no uid ${uid} in the last snapshot. Take a new snapshot.`);
+    // In another document the same number is another element, or none.
+    if ((await documentOf(page)) !== state.document) {
+      throw new Error(`${found.label} was on the page before this one. Take a new snapshot.`);
     }
-    const found = state.uids.get(uid.trim());
-    if (!found) throw new Error(`There is no uid ${uid} in the last snapshot. Take a new snapshot.`);
     return found;
   }
 
@@ -287,15 +300,18 @@ export function createAgentTools(driver: Driver) {
   }
 
   async function snapshot(tab: string, page: Page): Promise<Content[]> {
+    const document = await documentOf(page);
     const { nodes } = await page.send<{ nodes: AXNode[] }>("Accessibility.getFullAXTree");
     snapshots += 1;
-    const { text: body, uids } = formatAxTree(nodes, snapshots);
-    tabs.set(tab, { pageId: page.id, snapshot: snapshots, uids });
+    const last = tabs.get(tab);
+    const before = last?.pageId === page.id && last.document === document ? last.uids : undefined;
+    const { text: body, uids } = formatAxTree(nodes, snapshots, before);
+    tabs.set(tab, { pageId: page.id, document, uids });
     return text(body || "The page is empty.");
   }
 
   async function click(tab: string, page: Page, args: Record<string, unknown>): Promise<Content[]> {
-    const node = target(tab, page, str(args, "uid"));
+    const node = await target(tab, page, str(args, "uid"));
     const at = await center(page, node);
     await drive(page, async () => {
       await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
@@ -306,14 +322,14 @@ export function createAgentTools(driver: Driver) {
   }
 
   async function hover(tab: string, page: Page, args: Record<string, unknown>): Promise<Content[]> {
-    const node = target(tab, page, str(args, "uid"));
+    const node = await target(tab, page, str(args, "uid"));
     const at = await center(page, node);
     await drive(page, () => page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at }));
     return text(`Hovering over ${node.label}.`);
   }
 
   async function fill(tab: string, page: Page, args: Record<string, unknown>): Promise<Content[]> {
-    const node = target(tab, page, str(args, "uid"));
+    const node = await target(tab, page, str(args, "uid"));
     const value = typeof args.value === "string" ? args.value : String(args.value ?? "");
     let objectId: string;
     try {
@@ -421,17 +437,25 @@ export function createAgentTools(driver: Driver) {
     );
   }
 
+  /** Until the text is on the page or, with `gone`, until it no longer is. */
   async function waitFor(page: Page, args: Record<string, unknown>): Promise<Content[]> {
     const wanted = str(args, "text");
+    const gone = args.gone === true;
+    const sought = plain(wanted);
     const seconds = typeof args.timeout_s === "number" ? args.timeout_s : 10;
     const deadline = driver.now() + seconds * 1000;
     for (;;) {
       const { result } = await page.send<{ result: { value?: unknown } }>("Runtime.evaluate", {
-        expression: "document.body ? document.body.innerText : ''",
+        expression: "document.body ? document.body.innerText : null",
         returnByValue: true,
       });
-      if (typeof result.value === "string" && result.value.includes(wanted)) return text(`"${wanted}" is on the page.`);
-      if (driver.now() >= deadline) throw new Error(`"${wanted}" did not appear within ${seconds} s.`);
+      // A page between two documents has no body, which is not the text having gone.
+      if (typeof result.value === "string" && plain(result.value).includes(sought) !== gone) {
+        return text(gone ? `"${wanted}" is no longer on the page.` : `"${wanted}" is on the page.`);
+      }
+      if (driver.now() >= deadline) {
+        throw new Error(`"${wanted}" ${gone ? "did not go away" : "did not appear"} within ${seconds} s.`);
+      }
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
   }

@@ -11,6 +11,10 @@
 //!
 //! Out-of-process iframes (another site's) have trees of their own; each is
 //! placed under its `<iframe>` node, and its uids remember the frame's session.
+//!
+//! An element keeps its uid from one snapshot of the page to the next, so what
+//! an agent read before an action still names it after, and two snapshots can
+//! be compared line by line.
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,6 +35,8 @@ pub struct UidTarget {
     pub session: String,
     /// A same-site frame of that session it is in; `None` for the session's main frame.
     pub frame: Option<String>,
+    /// The document of the session it is in ([`FrameTree::document`]).
+    pub document: String,
     pub backend_id: i64,
     /// `button "Place order"`, for messages.
     pub label: String,
@@ -47,13 +53,15 @@ pub struct FrameTree {
     pub session: String,
     /// A same-site frame of the session; `None` for its main frame.
     pub frame: Option<String>,
+    /// The loader of the session's document: node ids mean something only within it.
+    pub document: String,
     pub nodes: Vec<Value>,
     /// The tree (an index into the list) and the `<iframe>` node in it that
     /// shows this frame; `None` for the page's own tree.
     pub owner: Option<(usize, i64)>,
 }
 
-/// "3_7": the snapshot it came from, then the node's place in it.
+/// "3_7": the snapshot the node first showed up in, then its place among that one's new nodes.
 pub fn parse_uid(uid: &str) -> Option<(u64, u64)> {
     let (snapshot, index) = uid.trim().split_once('_')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -147,6 +155,8 @@ struct Walker<'a> {
     trees: &'a [FrameTree],
     by_id: Vec<HashMap<&'a str, &'a Value>>,
     snapshot: u64,
+    /// The uids of the last snapshot, by document and node.
+    before: HashMap<(&'a str, i64), &'a str>,
     lines: Vec<String>,
     uids: HashMap<String, UidTarget>,
     skipped: usize,
@@ -207,10 +217,14 @@ impl<'a> Walker<'a> {
             } else {
                 let mut parts = Vec::new();
                 if let Some(backend_id) = node["backendDOMNodeId"].as_i64() {
-                    let uid = format!("{}_{}", self.snapshot, self.uids.len());
+                    let document = self.trees[tree].document.as_str();
+                    // Two nodes of the tree may stand for one element: the first keeps its uid.
+                    let kept = self.before.get(&(document, backend_id)).filter(|uid| !self.uids.contains_key(**uid));
+                    let uid = kept.map_or_else(|| format!("{}_{}", self.snapshot, self.uids.len()), |uid| uid.to_string());
                     let label = if text.is_empty() { role.clone() } else { format!("{role} \"{}\"", clean(text)) };
                     let (session, frame) = (self.trees[tree].session.clone(), self.trees[tree].frame.clone());
-                    self.uids.insert(uid.clone(), UidTarget { session, frame, backend_id, label });
+                    self.uids
+                        .insert(uid.clone(), UidTarget { session, frame, document: document.to_string(), backend_id, label });
                     parts.push(format!("uid={uid}"));
                 }
                 parts.push(if role.is_empty() { "unknown".into() } else { role.clone() });
@@ -254,10 +268,19 @@ fn root_of<'a>(by_id: &HashMap<&str, &'a Value>, nodes: &'a [Value]) -> Option<&
 }
 
 /// The page's tree (the first) with every frame's tree under its `<iframe>`.
-pub fn format(trees: &[FrameTree], snapshot: u64) -> Snapshot {
+/// `before` are the uids of the tab's last snapshot, which its elements keep.
+pub fn format(trees: &[FrameTree], snapshot: u64, before: &HashMap<String, UidTarget>) -> Snapshot {
     let by_id: Vec<HashMap<&str, &Value>> =
         trees.iter().map(|tree| tree.nodes.iter().filter_map(|node| Some((node["nodeId"].as_str()?, node))).collect()).collect();
-    let mut walker = Walker { trees, by_id, snapshot, lines: Vec::new(), uids: HashMap::new(), skipped: 0 };
+    let mut walker = Walker {
+        trees,
+        by_id,
+        snapshot,
+        before: before.iter().map(|(uid, node)| ((node.document.as_str(), node.backend_id), uid.as_str())).collect(),
+        lines: Vec::new(),
+        uids: HashMap::new(),
+        skipped: 0,
+    };
     if let Some(root) = trees.first().and_then(|tree| root_of(&walker.by_id[0], &tree.nodes)) {
         walker.walk(0, root, 0, "", &HashSet::new());
     }
@@ -279,7 +302,7 @@ mod unit {
     fn checkout() -> Vec<FrameTree> {
         let nodes: Vec<Value> =
             serde_json::from_str(include_str!("../../../../electron/browser/fixtures/checkout-ax.json")).unwrap();
-        vec![FrameTree { session: "page".into(), frame: None, nodes, owner: None }]
+        vec![FrameTree { session: "page".into(), frame: None, document: "page-1".into(), nodes, owner: None }]
     }
 
     /// Word for word what `ax-snapshot.test.ts` expects of the same fixture.
@@ -306,18 +329,42 @@ mod unit {
       uid=1_18 strong
         uid=1_19 StaticText "$42.00"
     uid=1_20 image "Logo""#;
-        assert_eq!(format(&checkout(), 1).text, expected);
+        assert_eq!(format(&checkout(), 1, &HashMap::new()).text, expected);
     }
 
     #[test]
     fn uids_are_stable_for_the_same_tree_and_carry_their_node() {
-        let first = format(&checkout(), 7);
-        let again = format(&checkout(), 7);
+        let first = format(&checkout(), 7, &HashMap::new());
+        let again = format(&checkout(), 7, &HashMap::new());
         assert_eq!(first.uids, again.uids);
         let (uid, target) = first.uids.iter().find(|(_, target)| target.label == "button \"Place order\"").unwrap();
         assert!(uid.starts_with("7_"), "{uid}");
         assert_eq!(target.backend_id, 39);
         assert_eq!(parse_uid(uid), Some((7, uid[2..].parse().unwrap())));
+    }
+
+    /// What an agent read before an action names the same things after it.
+    #[test]
+    fn an_element_keeps_its_uid_while_its_document_lives() {
+        let first = format(&checkout(), 1, &HashMap::new());
+        let mut changed = checkout();
+        let button = changed[0].nodes.iter_mut().find(|node| node["name"]["value"] == "Place order").unwrap();
+        button["name"]["value"] = json!("Placing order");
+        // The checkbox went and something else came in its place.
+        let gone = changed[0].nodes.iter_mut().find(|node| node["role"]["value"] == "checkbox").unwrap();
+        gone["backendDOMNodeId"] = json!(9001);
+        let after = format(&changed, 2, &first.uids);
+        assert!(after.text.contains("uid=1_14 button \"Placing order\""), "{}", after.text);
+        assert!(after.text.contains("uid=2_13 checkbox"), "{}", after.text);
+        assert!(!after.uids.contains_key("1_13"));
+        let same = after.text.lines().filter(|line| first.text.lines().any(|before| before == *line)).count();
+        assert_eq!(same, 19, "{}", after.text);
+
+        // Another document's nodes may repeat the numbers of this one's.
+        let mut next = checkout();
+        next[0].document = "page-2".into();
+        let next = format(&next, 3, &after.uids);
+        assert!(next.uids.keys().all(|uid| uid.starts_with("3_")), "{}", next.text);
     }
 
     #[test]
@@ -330,7 +377,11 @@ mod unit {
             nodes.push(json!({ "nodeId": format!("n{i}"), "parentId": "r", "ignored": false, "role": { "value": "link" },
                                "name": { "value": format!("Post {i}") }, "backendDOMNodeId": i + 10 }));
         }
-        let shot = format(&[FrameTree { session: "p".into(), frame: None, nodes, owner: None }], 1);
+        let shot = format(
+            &[FrameTree { session: "p".into(), frame: None, document: "p-1".into(), nodes, owner: None }],
+            1,
+            &HashMap::new(),
+        );
         assert_eq!(shot.text.lines().count(), 2001);
         assert!(shot.text.contains("… 501 more nodes not shown"));
         assert_eq!(shot.uids.len(), 1999);
@@ -342,7 +393,12 @@ mod unit {
             json!({ "nodeId": "1", "ignored": false, "role": { "value": "button" }, "name": { "value": "Say\n\"hi\"" }, "backendDOMNodeId": 2 }),
         ];
         assert_eq!(
-            format(&[FrameTree { session: "p".into(), frame: None, nodes, owner: None }], 1).text,
+            format(
+                &[FrameTree { session: "p".into(), frame: None, document: "p-1".into(), nodes, owner: None }],
+                1,
+                &HashMap::new()
+            )
+            .text,
             r#"uid=1_0 button "Say \"hi\"""#
         );
     }
@@ -359,17 +415,23 @@ mod unit {
             json!({ "nodeId": "2", "parentId": "1", "ignored": false, "role": { "value": "textbox" }, "name": { "value": "Card number" }, "backendDOMNodeId": 5 }),
         ];
         let trees = [
-            FrameTree { session: "page".into(), frame: None, nodes: page, owner: None },
-            FrameTree { session: "card".into(), frame: None, nodes: card, owner: Some((0, 40)) },
+            FrameTree { session: "page".into(), frame: None, document: "page-1".into(), nodes: page, owner: None },
+            FrameTree { session: "card".into(), frame: None, document: "card-1".into(), nodes: card, owner: Some((0, 40)) },
         ];
-        let shot = format(&trees, 2);
+        let shot = format(&trees, 2, &HashMap::new());
         assert_eq!(
             shot.text,
             "uid=2_0 RootWebArea \"Pay\"\n  uid=2_1 Iframe\n    uid=2_2 RootWebArea \"card\"\n      uid=2_3 textbox \"Card number\"\n  uid=2_4 button \"Pay now\""
         );
         assert_eq!(
             shot.uids["2_3"],
-            UidTarget { session: "card".into(), frame: None, backend_id: 5, label: "textbox \"Card number\"".into() }
+            UidTarget {
+                session: "card".into(),
+                frame: None,
+                document: "card-1".into(),
+                backend_id: 5,
+                label: "textbox \"Card number\"".into()
+            }
         );
         assert_eq!(shot.uids["2_4"].session, "page");
     }

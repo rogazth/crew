@@ -717,6 +717,12 @@ fn evaluate_isolated(conn: &Connection, session: &str, expression: &str) -> Resu
     evaluate_isolated_in(conn, session, None, expression)
 }
 
+/// The loader of the session's document, which a navigation changes and a route inside the page does not.
+pub(crate) fn document(conn: &Connection, session: &str) -> Option<String> {
+    let tree = conn.send_timeout(Some(session), "Page.getFrameTree", json!({}), Duration::from_secs(10)).ok()?;
+    tree["frameTree"]["frame"]["loaderId"].as_str().map(String::from)
+}
+
 /// The same-site frames under a session's main frame, at any depth, as (frame, parent frame).
 /// Out-of-process ones are listed too; their own sessions read them.
 pub(crate) fn child_frames(conn: &Connection, session: &str) -> Vec<(String, String)> {
