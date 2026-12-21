@@ -1,6 +1,7 @@
 import { useCallback, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useCommands } from "../../hooks/useCommands";
 import type { AttachedFile } from "../../lib/blocks";
+import { envOfSession } from "../../lib/client/registry";
 import { toAccess, type AgentChoice, type Effort, type ProviderId } from "../../lib/providers";
 import type { TreeMention } from "../../lib/agentMentions";
 import type { CommandEntry } from "../../lib/protocol";
@@ -153,6 +154,7 @@ export function Composer({
       <PromptWell
         ref={field}
         session={session.id}
+        envId={envOfSession(session.id)}
         draft={draft}
         onDraft={onDraft}
         files={files}

@@ -26,24 +26,24 @@ function baseName(file: File, pasted: boolean): string {
   return file.name.replace(/[^\w.\- ]+/g, "-").replace(/\s+/g, "-");
 }
 
-async function freePath(dir: string, name: string): Promise<string> {
+async function freePath(dir: string, name: string, envId: string): Promise<string> {
   const dot = name.lastIndexOf(".");
   const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
   for (let n = 0; n < 100; n++) {
     const path = `${dir}/${n ? `${stem}-${n}` : stem}${extension}`;
-    if (!(await api.pathExists(path))) return path;
+    if (!(await api.pathExists(path, envId))) return path;
   }
   throw new Error(`No free name for ${name}`);
 }
 
 async function insertImages(view: EditorView, files: File[], at: number, pasted: boolean) {
-  const note = view.state.facet(noteHost).path;
+  const { path: note, envId } = view.state.facet(noteHost);
   const dir = `${dirname(note)}/${FOLDER}`;
   const links: string[] = [];
   for (const file of files) {
     try {
-      const path = await freePath(dir, baseName(file, pasted));
-      await api.createFile(path, file);
+      const path = await freePath(dir, baseName(file, pasted), envId);
+      await api.createFile(path, file, envId);
       links.push(`![](${FOLDER}/${encodeURI(path.slice(dir.length + 1))})`);
     } catch (error) {
       console.error("Could not save the image", error);

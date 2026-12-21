@@ -30,7 +30,7 @@ import { CrewRef } from "./Mention";
 import { Blockquote } from "./Alert";
 import { CodeBlock } from "./CodeBlock";
 import { LinkHoverCard } from "./LinkHoverCard";
-import { useChatActions } from "./context";
+import { useChatActions, useChatEnv } from "./context";
 import { SiteIcon } from "./SiteIcon";
 import { MessageActions } from "./MessageActions";
 import { MessageDirs, useFileOnDisk } from "./useFileOnDisk";
@@ -171,7 +171,7 @@ type ImgProps = ComponentProps<"img"> & { node?: unknown };
 function MarkdownImage({ src, alt }: ImgProps) {
   const path = typeof src === "string" ? localPath(src) : null;
   const { ref, file } = useFileOnDisk(path ?? "");
-  const data = useImageSrc(file ?? "");
+  const data = useImageSrc(file ?? "", useChatEnv());
   const [gallery, setGallery] = useState<{ images: AttachedFile[]; index: number } | null>(null);
   const label = alt || file?.split("/").pop() || "image";
   if (!path || file === null) return <span>{alt || src}</span>;

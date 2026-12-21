@@ -163,7 +163,8 @@ export function TabBar({
   onDropFiles,
 }: Props) {
   const bar = useRef<HTMLDivElement>(null);
-  const dropping = useFileDrop(bar, onDropFiles);
+    // A tab reads its path on the workspace's machine, where this Mac's files are not.
+  const dropping = useFileDrop(bar, onDropFiles, undefined, { localOnly: true });
   const [menu, setMenu] = useState<Menu | null>(null);
   // The shell's close is remade with every tab and session; the pills get one
   // that is not, so a tab opened does not redraw every pill in the strip.

@@ -12,13 +12,14 @@ export function useMentionMenu(
   cursor: number,
   projectFiles: ProjectFile[],
   resolvePath: (path: string) => string | null,
+  envId: string,
 ) {
   const mention = mentionAt(draft, cursor);
   const root = useMemo(() => resolvePath("./")?.replace(/\/+$/, "") ?? "", [resolvePath]);
   const indexed = useMemo<MentionChoice[]>(() => [...projectFiles, ...foldersOf(projectFiles, root)], [projectFiles, root]);
   // The folder being typed into is read from disk, once per folder: the index leaves out large folders git ignores.
   const typedFolder = mention ? mentionFolder(mention.query) : null;
-  const listing = useFolderListing(typedFolder?.folder ?? null, resolvePath);
+  const listing = useFolderListing(typedFolder?.folder ?? null, resolvePath, envId);
   const results = useMemo(() => {
     if (!mention || !typedFolder) return [];
     const listed = listing ? folderChoices(listing, typedFolder.folder, typedFolder.rest) : [];
@@ -28,20 +29,24 @@ export function useMentionMenu(
 }
 
 /** What `folder` (relative to the session's) holds, read when it is first typed; null until it is read. */
-function useFolderListing(folder: string | null, resolvePath: (path: string) => string | null): FolderEntry[] | null {
+function useFolderListing(
+  folder: string | null,
+  resolvePath: (path: string) => string | null,
+  envId: string,
+): FolderEntry[] | null {
   const [listing, setListing] = useState<{ folder: string; entries: FolderEntry[] } | null>(null);
   useEffect(() => {
     if (folder === null) return;
     const path = resolvePath(folder || "./")?.replace(/\/+$/, "");
     if (!path) return;
     let live = true;
-    listFolder(path).then(
+    listFolder(path, envId).then(
       (entries) => live && setListing({ folder, entries }),
       () => live && setListing({ folder, entries: [] }),
     );
     return () => {
       live = false;
     };
-  }, [folder, resolvePath]);
+  }, [folder, resolvePath, envId]);
   return listing && listing.folder === folder ? listing.entries : null;
 }

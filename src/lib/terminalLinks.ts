@@ -1,18 +1,20 @@
 import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
 import * as api from "./api";
 import { homeFor } from "./client/registry";
+import { fileKey, type FileKey } from "./fileKey";
 import { findPaths, homePath, resolvePath, type PathHit } from "./terminalPaths";
 
 export { openLink } from "./external";
 
-const known = new Map<string, boolean>();
+const known = new Map<FileKey, boolean>();
 
-async function isFile(path: string): Promise<boolean> {
-  const cached = known.get(path);
+async function isFile(path: string, envId: string): Promise<boolean> {
+  const key = fileKey(envId, path);
+  const cached = known.get(key);
   if (cached !== undefined) return cached;
-  const found = await api.pathIsFile(path).catch(() => false);
+  const found = await api.pathIsFile(path, envId).catch(() => false);
   if (known.size > 500) known.clear();
-  known.set(path, found);
+  known.set(key, found);
   return found;
 }
 
@@ -25,6 +27,7 @@ async function isFile(path: string): Promise<boolean> {
 export function filePathProvider(
   term: Terminal,
   cwd: string,
+  envId: string,
   open: (path: string) => void,
 ): ILinkProvider {
   return {
@@ -37,8 +40,8 @@ export function filePathProvider(
       }
       void Promise.all(
         hits.map(async (hit) => {
-          const path = resolvePath(hit.path, cwd, homeFor(cwd) ?? homePath());
-          return (await isFile(path)) ? toLink(hit, lineNumber, () => open(path)) : null;
+          const path = resolvePath(hit.path, cwd, homeFor(envId) ?? homePath());
+          return (await isFile(path, envId)) ? toLink(hit, lineNumber, () => open(path)) : null;
         }),
       ).then((links) => {
         const found = links.filter((link): link is ILink => link !== null);

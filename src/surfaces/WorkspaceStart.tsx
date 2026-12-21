@@ -17,7 +17,7 @@ import { WorktreeFact, type Place } from "./chat/panePlace";
 import { pickFiles } from "../lib/api";
 import { attachedFrom } from "../lib/attachments";
 import type { AttachedFile } from "../lib/blocks";
-import { envOf, focusEnv } from "../lib/client/registry";
+import { envOf } from "../lib/client/registry";
 import { FIRST, sessionDraftKey, startDraftKey } from "../lib/drafts";
 import { LOCAL } from "../lib/client/route";
 import { fileJobs, pickedJobs } from "../lib/uploadJobs";
@@ -96,7 +96,7 @@ export function StartScreen({
   const { text: draft, files, picked, setText: setDraft, setFiles, pick } = useDraft(draftKey, envOf(workspaceId));
   const field = useRef<PromptHandle>(null);
   // The same menus as a session's composer: `@` reads the folder and names the workspace's others, `/` offers what exists before a session does.
-  const projectFiles = useProjectFiles(indexFiles ? cwd : null);
+  const projectFiles = useProjectFiles(indexFiles ? cwd : null, envOf(workspaceId));
   const resolvePath = useCallback(
     (path: string) => {
       if (!cwd) return null;
@@ -107,7 +107,7 @@ export function StartScreen({
     [cwd],
   );
   // Home is no repo: only a project has worktrees to name.
-  const trees = useRepoTrees(indexFiles ? (cwd ?? "") : "");
+  const trees = useRepoTrees(indexFiles ? (cwd ?? "") : "", envOf(workspaceId));
   const worktrees = useMemo(() => treeMentions(trees), [trees]);
   const fitted = fitChoice(choice);
   const canFast = fastChoice(fitted.provider, fitted.model).available;
@@ -127,15 +127,15 @@ export function StartScreen({
   const [armed, setArmed] = useState(false);
   const { uploads, start: startUploads, dismiss: dismissUpload, busy: uploading } = useUploads({ onDone: addPaths, onFail: () => setArmed(false) });
 
-  // A file the machine in front cannot read from this Mac's disk goes to its temp dir first.
+  // A file the workspace's machine cannot read from this Mac's disk goes to its temp dir first.
   const attach = async () => {
     const paths = await pickFiles();
-    const env = focusEnv();
+    const env = envOf(workspaceId);
     if (env === LOCAL) return addPaths(paths);
     startUploads(await pickedJobs(paths, env));
   };
   const pasted = (list: File[]) => {
-    startUploads(fileJobs(list, focusEnv()));
+    startUploads(fileJobs(list, envOf(workspaceId)));
   };
   const canSend = draft.trim().length > 0 || files.length > 0 || uploading;
   const deliver = () => {
@@ -196,6 +196,7 @@ export function StartScreen({
       <div className="ds-composer-wrap relative mx-auto w-full max-w-chat shrink-0 px-6 py-1">
         <PromptWell
           ref={field}
+          envId={envOf(workspaceId)}
           draft={draft}
           onDraft={setDraft}
           files={files}

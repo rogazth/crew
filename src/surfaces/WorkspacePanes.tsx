@@ -10,7 +10,7 @@ import type { Process } from '../lib/processes';
 import type { ProviderId } from '../lib/providers';
 import type { BrowserTabPatch, Pane } from '../lib/tabs';
 import type { ProjectFile, Session, Tab, Workspace } from '../lib/types';
-import { homeFor } from '../lib/client/registry';
+import { envOf, homeFor, LOCAL } from '../lib/client/registry';
 import { homePath, resolvePath } from '../lib/terminalPaths';
 import { tabMentions, type TabMention } from '../lib/tabMentions';
 
@@ -137,6 +137,10 @@ export function WorkspacePanes({
   const closedKey = JSON.stringify(tabMentions(closedStrip));
   const closedTabs = useMemo<TabMention[]>(() => JSON.parse(closedKey) as TabMention[], [closedKey]);
 
+  const shown = panes.find((pane) => pane.visible);
+  // A strip of one worktree is keyed `<workspace>@<path>`.
+  const envId = shown ? envOf(shown.workspaceId.split('@')[0]!) : LOCAL;
+
   // Bound to the workspace on screen, which is the only one a click can come
   // from: the panes behind it are hidden, so nothing there can reach these.
   const chat = useMemo<ChatActions>(
@@ -144,7 +148,7 @@ export function WorkspacePanes({
       openPath: (path) => {
         if (!cwd) return;
         // `~` is the home of the machine the chat runs on, which may not be this Mac.
-        const absolute = resolvePath(path, cwd, homeFor(cwd) ?? homePath());
+        const absolute = resolvePath(path, cwd, homeFor(envId) ?? homePath());
         const relative = absolute.startsWith(`${cwd}/`) ? absolute.slice(cwd.length + 1) : absolute;
         // An HTML file the chat names is one it built to be seen: it opens rendered.
         if (/\.html?$/i.test(absolute)) onOpenFileInBrowser({ path: absolute, relative });
@@ -152,11 +156,11 @@ export function WorkspacePanes({
       },
       openFolder: (path) => {
         if (!cwd) return;
-        onOpenFolder(resolvePath(path, cwd, homeFor(cwd) ?? homePath()).replace(/\/+$/, ''));
+        onOpenFolder(resolvePath(path, cwd, homeFor(envId) ?? homePath()).replace(/\/+$/, ''));
       },
       resolvePath: (path) => {
         if (!cwd) return null;
-        const home = homeFor(cwd) ?? homePath();
+        const home = homeFor(envId) ?? homePath();
         if (path.startsWith("~/") && !home) return null;
         return resolvePath(path, cwd, home);
       },
@@ -175,7 +179,7 @@ export function WorkspacePanes({
       startSession: onStartSession,
       openProvider: onOpenProvider,
     }),
-    [cwd, onOpenFile, onOpenFileInBrowser, onOpenFolder, onOpenSession, browserTabs, closedTabs, onOpenPage, files, processes, onOpenProcessRun, onOpenConnectors, onOpenUsage, onOpenLogin, onConfirm, onStartSession, onOpenProvider],
+    [cwd, envId, onOpenFile, onOpenFileInBrowser, onOpenFolder, onOpenSession, browserTabs, closedTabs, onOpenPage, files, processes, onOpenProcessRun, onOpenConnectors, onOpenUsage, onOpenLogin, onConfirm, onStartSession, onOpenProvider],
   );
   return (
     // Its own stacking context: a page an agent drives out of sight sits beneath every pane here, and nothing else.
@@ -183,6 +187,7 @@ export function WorkspacePanes({
       <DiffsPool>
         <Surface
           tab={tab}
+          envId={envId}
           empty={empty}
           sessions={sessions}
           hasWorkspace={hasWorkspace}

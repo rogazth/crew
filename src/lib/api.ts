@@ -148,19 +148,19 @@ export const githubSearch = (query: string, workspaceId?: string, envId?: string
 /** Tries a clone or a copy that failed again. */
 export const retryRepo = (id: string, key: string): Promise<WorkspaceRepo> => client.request("workspace_repo_retry", { id, key });
 
-export const listWorktrees = (path: string): Promise<Worktree[]> =>
-  client.request("worktree_list", { path });
+export const listWorktrees = (path: string, envId: string): Promise<Worktree[]> =>
+  client.request("worktree_list", { path }, envId);
 
 /** A new worktree for `branch`, beside the repo in crew's folder; the branch is made if it does not exist. */
-export const addWorktree = (path: string, branch: string): Promise<Worktree> =>
-  client.request("worktree_add", { path, branch });
+export const addWorktree = (path: string, branch: string, envId: string): Promise<Worktree> =>
+  client.request("worktree_add", { path, branch }, envId);
 
 /**
  * Refuses the main checkout, and uncommitted work or a lock unless forced. Its sessions go with it.
  * `repo` is the workspace's checkout, where git runs when the worktree's own folder is gone.
  */
-export const removeWorktree = (repo: string, path: string, force: boolean): Promise<void> =>
-  client.request("worktree_remove", { path, repo, force });
+export const removeWorktree = (repo: string, path: string, force: boolean, envId: string): Promise<void> =>
+  client.request("worktree_remove", { path, repo, force }, envId);
 
 export const renameWorkspace = (id: string, name: string): Promise<void> =>
   client.request("workspace_rename", { id, name });
@@ -441,29 +441,31 @@ export async function reorderWorkspaces(ids: string[]): Promise<void> {
   if (localIds.length > 0) await client.request("workspace_reorder", { ids: localIds });
 }
 
-export const listProjectFiles = (cwd: string): Promise<ProjectFile[]> =>
-  client.request("list_project_files", { cwd });
+export const listProjectFiles = (cwd: string, envId: string): Promise<ProjectFile[]> =>
+  client.request("list_project_files", { cwd }, envId);
 
 /** One folder for the explorer: everything on disk, with what git ignores marked. */
-export const listFolder = (path: string): Promise<FolderEntry[]> => client.request("list_folder", { path });
+export const listFolder = (path: string, envId: string): Promise<FolderEntry[]> =>
+  client.request("list_folder", { path }, envId);
 
 /** A newer search in the same folder cancels this one, which answers with what it had. */
-export const searchFiles = (request: SearchFiles): Promise<FileSearchResult> =>
-  client.request("search_files", request);
+export const searchFiles = (request: SearchFiles, envId: string): Promise<FileSearchResult> =>
+  client.request("search_files", request, envId);
 
 /** Blocks whose text matches, from the daemon's full-text index. */
 export const searchMessages = (query: SearchQuery): Promise<SearchHit[]> => client.request("messages_search", query);
 
-export const readTextFile = (path: string): Promise<string> =>
-  client.request("read_text_file", { path });
+export const readTextFile = (path: string, envId: string): Promise<string> =>
+  client.request("read_text_file", { path }, envId);
 
-export const writeTextFile = (path: string, contents: string): Promise<void> =>
-  client.request("write_text_file", { path, contents });
+export const writeTextFile = (path: string, contents: string, envId: string): Promise<void> =>
+  client.request("write_text_file", { path, contents }, envId);
 
-export const pathExists = (path: string): Promise<boolean> => client.request("path_exists", { path });
+export const pathExists = (path: string, envId: string): Promise<boolean> =>
+  client.request("path_exists", { path }, envId);
 
 /** True only for a file: a directory, or nothing at all, is false. */
-export const pathIsFile = (path: string): Promise<boolean> => client.request("path_is_file", { path });
+export const pathIsFile = (path: string, envId: string): Promise<boolean> => client.request("path_is_file", { path }, envId);
 
 /** The subset of `names` found on the user's PATH. */
 export const installedBinaries = (names: string[]): Promise<string[]> =>
@@ -473,8 +475,8 @@ export const installedBinaries = (names: string[]): Promise<string[]> =>
 export const listedModels = (provider: string): Promise<ListedModel[]> =>
   client.request("agent_models", { provider });
 
-export const readFileBase64 = (path: string): Promise<{ mime: string; data: string }> =>
-  client.request("read_file_base64", { path });
+export const readFileBase64 = (path: string, envId: string): Promise<{ mime: string; data: string }> =>
+  client.request("read_file_base64", { path }, envId);
 
 /** Clipboard and drops have no path yet. On a remote workspace the bytes land on that machine. */
 export async function writeTempFile(
@@ -496,8 +498,8 @@ export async function writeTempFile(
 }
 
 /** A new file at `path`, parent folders included. Fails rather than overwrite. */
-export async function createFile(path: string, file: File): Promise<void> {
-  return client.request("create_file_base64", { path, base64Contents: await base64OfFile(file) });
+export async function createFile(path: string, file: File, envId: string): Promise<void> {
+  return client.request("create_file_base64", { path, base64Contents: await base64OfFile(file) }, envId);
 }
 
 /** A committed main-frame navigation. The daemon drops anything that is not http(s). */

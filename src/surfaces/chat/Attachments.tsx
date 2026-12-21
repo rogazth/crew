@@ -9,6 +9,7 @@ import type { AttachedFile } from "../../lib/blocks";
 import { ActionMenu } from "../../chrome/ActionMenu";
 import { filesHost } from "../../lib/host";
 import type { MenuEntry, MenuPoint } from "../../lib/menu";
+import { useChatEnv } from "./context";
 import { FilePreview } from "./FilePreview";
 import { bytesOf, downloadBytes } from "../../lib/filePreview";
 
@@ -140,7 +141,7 @@ function detailOf(file: AttachedFile): string {
 
 /** An image: a square of the image itself. */
 function ImageCard({ file, onOpen, onRemove }: { file: AttachedFile; onOpen: () => void; onRemove?: () => void }) {
-  const src = useImageSrc(file.path);
+  const src = useImageSrc(file.path, useChatEnv());
   return (
     <span title={file.name} data-file-chip className={`${CARD} w-14`}>
       <button type="button" onClick={onOpen} aria-label={`Open ${file.name}`} className="grid size-full place-items-center">
@@ -224,7 +225,7 @@ function UploadCard({ upload, onDismiss }: { upload: Upload; onDismiss?: () => v
  * then would move everything under it, and cut short a panel opening onto it.
  */
 function Thumbnail({ file, onOpen }: { file: AttachedFile; onOpen: () => void }) {
-  const src = useImageSrc(file.path);
+  const src = useImageSrc(file.path, useChatEnv());
   return (
     <button
       type="button"
@@ -327,7 +328,7 @@ export function Lightbox({
   returnFocus?: () => HTMLElement | null;
 }) {
   const file = images[index]!;
-  const loaded = useImageSrc(file.path);
+  const loaded = useImageSrc(file.path, useChatEnv());
   // Moving to another image keeps the last one up until the next has loaded: the switch is a cut, never a blank.
   const [held, setHeld] = useState<string | null>(null);
   if (loaded && loaded !== held) setHeld(loaded);

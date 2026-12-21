@@ -6,6 +6,7 @@
 // shows here as it does there.
 import { useEffect, useSyncExternalStore } from "react";
 import { useWorkspaceLink } from "../../hooks/useEnvLinks";
+import { envOf } from "../../lib/client/registry";
 import { readTrees, readWorkspaces, subscribePlaces, mainBranchOf, treeKnown, treesSnapshot, watchPlaces, workspacesKnown } from "../../lib/placeStore";
 import type { Session, Worktree } from "../../lib/types";
 import { useChatActions } from "./context";
@@ -36,20 +37,21 @@ export function useWhere(session: Pick<Session, "workspaceId">): Where {
 /** Where a folder is, before any session runs in it: a workspace's first screen. */
 export function useWhereAt(root: string, workspaceId: string): Where {
   const link = useWorkspaceLink(workspaceId);
+  const envId = envOf(workspaceId);
   // Redrawn only when what it shows changes, not on every answer the store gets for some other folder.
   useSyncExternalStore(subscribePlaces, () => whereKey(root, workspaceId));
-  const tree = root ? treeKnown(root) : undefined;
+  const tree = root ? treeKnown(root, envId) : undefined;
   const list = workspacesKnown();
 
   useEffect(() => {
-    if (root && treeKnown(root) === undefined) void readTrees(root);
+    if (root && treeKnown(root, envId) === undefined) void readTrees(root, envId);
     if (workspacesKnown() === null) void readWorkspaces();
-    return watchPlaces(root || null);
-  }, [root]);
+    return watchPlaces(root || null, envId);
+  }, [root, envId]);
 
   const workspace = list?.find((one) => one.id === workspaceId);
   const name = workspace?.name;
-  const base = root ? mainBranchOf(root) : null;
+  const base = root ? mainBranchOf(root, envId) : null;
   return {
     ...(name ? { workspace: name } : {}),
     ...(base ? { base } : {}),
@@ -64,7 +66,8 @@ export function useWhereAt(root: string, workspaceId: string): Where {
 /** What `useWhereAt` reads from the store, as one string that changes when it does. */
 function whereKey(root: string, workspaceId: string): string {
   const workspace = workspacesKnown()?.find((one) => one.id === workspaceId);
-  return JSON.stringify([root ? treeKnown(root) : undefined, workspace?.name, workspace?.home, root ? mainBranchOf(root) : null]);
+  const envId = envOf(workspaceId);
+  return JSON.stringify([root ? treeKnown(root, envId) : undefined, workspace?.name, workspace?.home, root ? mainBranchOf(root, envId) : null]);
 }
 
 /** The branch a session works on, when it is a branch worth naming. */
@@ -73,13 +76,13 @@ export function branchOf(where: Where): string | null {
 }
 
 /** Every checkout of the repository `root` is in, kept as fresh as `useWhere` keeps its own: what `#` can name. */
-export function useRepoTrees(root: string): readonly Worktree[] {
+export function useRepoTrees(root: string, envId: string): readonly Worktree[] {
   const key = trim(root);
   // Every mounted chat reads this: a list that stays the same object keeps them from redrawing whenever any repository is read.
-  const trees = useSyncExternalStore(subscribePlaces, () => treesSnapshot(key));
+  const trees = useSyncExternalStore(subscribePlaces, () => treesSnapshot(key, envId));
   useEffect(() => {
-    if (key && treeKnown(key) === undefined) void readTrees(key);
-    return watchPlaces(key || null);
-  }, [key]);
+    if (key && treeKnown(key, envId) === undefined) void readTrees(key, envId);
+    return watchPlaces(key || null, envId);
+  }, [key, envId]);
   return trees;
 }

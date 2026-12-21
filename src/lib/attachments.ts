@@ -1,5 +1,6 @@
 import { readFileBase64 } from "./api";
 import type { AttachedFile, Block } from "./blocks";
+import { fileKey } from "./fileKey";
 
 /** What Claude's image blocks accept; anything else travels as a path. */
 const INLINE_IMAGE: Record<string, string> = {
@@ -33,35 +34,20 @@ export function attachedFrom(path: string, size?: number): AttachedFile {
   };
 }
 
-export type InlineImage = { path: string; mediaType: string; data: string };
-
-/** Base64 for the images the provider will get inline; unreadable ones fall back to the path. */
-export async function loadInlineImages(files: AttachedFile[]): Promise<InlineImage[]> {
-  const images = await Promise.all(
-    files.map(async (file) => {
-      const mediaType = isImage(file) ? imageMime(file.name) : null;
-      if (!mediaType) return null;
-      try {
-        const { data } = await readFileBase64(file.path);
-        return { path: file.path, mediaType, data };
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return images.filter((image): image is InlineImage => image !== null);
-}
-
 const MAX_CACHED = 64;
 const cache = new Map<string, Promise<string>>();
 
-/** A `data:` URL for the thumbnail and the lightbox; the last 64 stay warm. */
-export function imageSrc(path: string): Promise<string> {
-  let pending = cache.get(path);
+/**
+ * A `data:` URL for the thumbnail and the lightbox; the last 64 stay warm.
+ * `envId` is the machine the file is on: two can have the same path.
+ */
+export function imageSrc(path: string, envId: string): Promise<string> {
+  const key = fileKey(envId, path);
+  let pending = cache.get(key);
   if (!pending) {
-    pending = readFileBase64(path).then(({ mime, data }) => `data:${mime};base64,${data}`);
-    pending.catch(() => cache.delete(path));
-    cache.set(path, pending);
+    pending = readFileBase64(path, envId).then(({ mime, data }) => `data:${mime};base64,${data}`);
+    pending.catch(() => cache.delete(key));
+    cache.set(key, pending);
     if (cache.size > MAX_CACHED) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);

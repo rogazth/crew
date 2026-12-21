@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { firstFile, firstKnown } from "../../lib/fileProbe";
-import { useChatActions } from "./context";
+import { useChatActions, useChatEnv } from "./context";
 
 /** The folders the message being drawn names: where a bare file name is looked for after the session's folder. */
 export const MessageDirs = createContext<readonly string[]>([]);
@@ -45,6 +45,7 @@ function observe(el: Element, watcher: Watcher): () => void {
  */
 export function useFileOnDisk(path: string) {
   const { resolvePath } = useChatActions();
+  const env = useChatEnv();
   const dirs = useContext(MessageDirs);
   const touched = useContext(ChatFiles);
   const candidates = useMemo(() => {
@@ -65,10 +66,10 @@ export function useFileOnDisk(path: string) {
     }
     return [...new Set(list)];
   }, [path, dirs, touched, resolvePath]);
-  const key = candidates.join("\n");
+  const key = [env, ...candidates].join("\n");
   const [found, setFound] = useState<{ key: string; file: string | null } | null>(null);
   const ref = useRef<HTMLElement>(null);
-  const known = found?.key === key ? found.file : firstKnown(candidates);
+  const known = found?.key === key ? found.file : firstKnown(candidates, env);
 
   useEffect(() => {
     const el = ref.current;
@@ -79,7 +80,7 @@ export function useFileOnDisk(path: string) {
       if (!visible || asked) return;
       asked = true;
       stop();
-      void firstFile(candidates).then((file) => {
+      void firstFile(candidates, env).then((file) => {
         if (live) setFound({ key, file });
       });
     });
@@ -87,7 +88,7 @@ export function useFileOnDisk(path: string) {
       live = false;
       stop();
     };
-    // `key` stands for `candidates`.
+    // `key` stands for `candidates` and `env`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, known]);
 

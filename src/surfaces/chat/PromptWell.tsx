@@ -20,6 +20,7 @@ import { nextEffort } from "../../lib/sessionOptions";
 import { completeSlash, opensMessage, removeSlash, slashAt, slashRows, type SlashRow } from "../../lib/slashCommands";
 import type { ProjectFile, Session } from "../../lib/types";
 import { AttachmentStrip } from "./Attachments";
+import { ChatEnvContext } from "./context";
 import { AttachMenu } from "./ComposerParts";
 import { AgentPicker, MentionPicker, TabPicker, TreePicker } from "./MentionPicker";
 import { mentionKind } from "./mentionTarget";
@@ -50,6 +51,8 @@ type Props = {
   /** What `@` offers: the folder's files, and the workspace's bots, sessions, worktrees and the user's browser tabs. */
   projectFiles: ProjectFile[];
   resolvePath: (path: string) => string | null;
+  /** The machine those files are on. */
+  envId: string;
   agents: readonly Session[];
   worktrees: readonly TreeMention[];
   tabs?: readonly TabMention[];
@@ -100,6 +103,7 @@ export function PromptWell({
   onPasteFiles,
   projectFiles,
   resolvePath,
+  envId,
   agents,
   worktrees,
   tabs = NO_TABS,
@@ -133,7 +137,7 @@ export function PromptWell({
   // The caret is what decides whether an `@` is being typed; it moves without the text changing.
   const [cursor, setCursor] = useState(0);
   const [active, setActive] = useState(0);
-  const { mention, indexed, results } = useMentionMenu(draft, cursor, projectFiles, resolvePath);
+  const { mention, indexed, results } = useMentionMenu(draft, cursor, projectFiles, resolvePath, envId);
   const [picked, setPicked] = useState<readonly string[]>([]);
   const known = useMemo(() => new Set([...indexed.map((file) => file.relative), ...picked, ...kept]), [indexed, picked, kept]);
   // The picks of a draft from before this window are remembered again, so the message that names them sends them.
@@ -518,7 +522,9 @@ export function PromptWell({
       )}
       {(files.length > 0 || uploads.length > 0) && (
         <div className="px-1.5">
-          <AttachmentStrip files={files} onRemove={onRemoveFile} uploads={uploads} onDismissUpload={onDismissUpload} />
+          <ChatEnvContext value={envId}>
+            <AttachmentStrip files={files} onRemove={onRemoveFile} uploads={uploads} onDismissUpload={onDismissUpload} />
+          </ChatEnvContext>
         </div>
       )}
       <div className="ds-composer-text">

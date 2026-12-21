@@ -9,7 +9,7 @@ import { confirmCopy, iconLine, settledLine } from "../../lib/confirmCopy";
 import { subscribePlaces, workspacesKnown } from "../../lib/placeStore";
 import type { BlockConfirm, ConfirmKind } from "../../lib/protocol";
 import { StepLine } from "./StepLine";
-import { useChatSession } from "./context";
+import { useChatEnv, useChatSession } from "./context";
 
 const ICONS: Record<ConfirmKind, typeof BrainIcon> = {
   description: FileTextIcon,
@@ -29,6 +29,7 @@ const ICONS: Record<ConfirmKind, typeof BrainIcon> = {
 export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block: Block; marked: string | null }) {
   const confirm = block.confirm;
   const session = useChatSession();
+  const image = useImageSrc(confirm?.image ?? "", useChatEnv());
   const [busy, setBusy] = useState(false);
   if (!confirm) return null;
   const found = marked === block.id ? " crew-found" : "";
@@ -46,6 +47,8 @@ export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block:
   }
 
   const copy = confirmCopy(confirm);
+  // The image is being read, or cannot be: nobody says yes to one they have not seen.
+  const unread = confirm.image !== undefined && image === null;
   const answer = (apply: boolean) => {
     if (!session || busy) return;
     setBusy(true);
@@ -63,12 +66,12 @@ export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block:
           <Button className="h-7 px-2.5" disabled={busy} onClick={() => answer(false)}>
             {copy.keep}
           </Button>
-          <Button variant="primary" className="h-7 px-2.5" disabled={busy} onClick={() => answer(true)}>
+          <Button variant="primary" className="h-7 px-2.5" disabled={busy || unread} onClick={() => answer(true)}>
             {copy.make}
           </Button>
         </span>
       </div>
-      {confirm.kind === "workspaceIcon" ? <IconChange confirm={confirm} workspaceId={session?.workspaceId} /> : <TextChange confirm={confirm} />}
+      {confirm.kind === "workspaceIcon" ? <IconChange confirm={confirm} image={image} unread={unread} workspaceId={session?.workspaceId} /> : <TextChange confirm={confirm} />}
     </div>
   );
 });
@@ -89,11 +92,19 @@ function TextChange({ confirm }: { confirm: BlockConfirm }) {
 const GROUND = "block shrink-0 rounded-[15px] bg-canvas";
 
 /** The icon the workspace has now and the one proposed, both as the rail draws them. */
-function IconChange({ confirm, workspaceId }: { confirm: BlockConfirm; workspaceId: string | undefined }) {
+function IconChange({
+  confirm,
+  image,
+  unread,
+  workspaceId,
+}: {
+  confirm: BlockConfirm;
+  image: string | null;
+  /** Its image is not here: initials in its place would propose something else. */
+  unread: boolean;
+  workspaceId: string | undefined;
+}) {
   const workspace = useSyncExternalStore(subscribePlaces, () => workspacesKnown()?.find((one) => one.id === workspaceId));
-  const image = useImageSrc(confirm.image ?? "");
-  // The file is being read, or cannot be: initials here would propose something else.
-  const unread = confirm.image !== undefined && image === null;
   const line = iconLine(confirm);
   return (
     <div className="flex items-center gap-3">

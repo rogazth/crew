@@ -5,6 +5,7 @@ import { normalizeThemeColors } from "@pierre/theming/color";
 import { CodeView, EditProvider } from "@pierre/diffs/react";
 import { useDarkScheme } from "../../hooks/useDarkScheme";
 import { editorSessions } from "../../lib/editorSessions";
+import { fileKey } from "../../lib/fileKey";
 import { onReveal, pendingReveal, type Reveal } from "../../lib/reveal";
 import { onDiscard } from "../../lib/unsavedEdits";
 import {
@@ -16,6 +17,8 @@ import {
 
 type Props = {
   path: string;
+  /** The machine the file is on. */
+  envId: string;
   name: string;
   /** The text to start from: the disk's, or edits kept from before the tab went away. */
   loaded: string;
@@ -40,12 +43,13 @@ const OPTIONS = {
  */
 const sessions = editorSessions<Editor<unknown>>(20);
 // A close that discards a file's edits takes its undo history with them.
-onDiscard((path) => sessions.drop(path));
+onDiscard((key) => sessions.drop(key));
 
-export function CodeEditor({ path, name, loaded, onChange }: Props) {
-  // Mounts show one file at a time (the Surface is keyed by path), so a file's
+export function CodeEditor({ path, envId, name, loaded, onChange }: Props) {
+  const key = fileKey(envId, path);
+  // Mounts show one file at a time (the Surface is keyed by it), so a file's
   // Editor is never attached twice.
-  const [editor] = useState(() => sessions.take(path, loaded, () => new Editor({ persistState: true })));
+  const [editor] = useState(() => sessions.take(key, loaded, () => new Editor({ persistState: true })));
 
   const host = useRef<HTMLDivElement>(null);
   const dark = useDarkScheme();
@@ -71,14 +75,14 @@ export function CodeEditor({ path, name, loaded, onChange }: Props) {
         if (tries > 0) frame = requestAnimationFrame(() => reveal(at, tries - 1));
       }
     };
-    const waiting = pendingReveal(path);
+    const waiting = pendingReveal(key);
     if (waiting) frame = requestAnimationFrame(() => reveal(waiting));
-    const off = onReveal(path, reveal);
+    const off = onReveal(key, reveal);
     return () => {
       cancelAnimationFrame(frame);
       off();
     };
-  }, [editor, path]);
+  }, [editor, key]);
 
   // From the theme itself, not the painted lines: those still wear the last
   // theme for a frame or two after a switch, and a read then sticks.
@@ -106,14 +110,14 @@ export function CodeEditor({ path, name, loaded, onChange }: Props) {
   const items = useMemo(
     () => [
       {
-        id: path,
+        id: key,
         type: "file" as const,
         // The library's own cap counts lines; this one is the characters FileEditor labels "plain text".
-        file: { name, contents: loaded, cacheKey: path, ...(loaded.length > TOKENIZE_MAX_LENGTH && { lang: "text" as const }) },
+        file: { name, contents: loaded, cacheKey: key, ...(loaded.length > TOKENIZE_MAX_LENGTH && { lang: "text" as const }) },
         edit: true,
       },
     ],
-    [loaded, name, path],
+    [loaded, name, key],
   );
 
   // The `overflow-auto` is on the root itself: the library listens for `scroll`
@@ -136,7 +140,7 @@ export function CodeEditor({ path, name, loaded, onChange }: Props) {
           onItemEditChange={(_item, file) => {
             const contents = file.contents;
             last.current = contents;
-            sessions.edited(path, editor, contents);
+            sessions.edited(key, editor, contents);
             onChange(contents);
           }}
         />

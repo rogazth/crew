@@ -2,6 +2,7 @@ import type { Completion, CompletionContext, CompletionResult } from "@codemirro
 // react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- only reached through the lazy MarkdownEditor
 import { Facet, type EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { LOCAL } from "../client/route";
 import type { ProjectFile } from "../types";
 
 /**
@@ -10,13 +11,15 @@ import type { ProjectFile } from "../types";
  */
 export type NoteHost = {
   path: string;
+  /** The machine the note is on. */
+  envId: string;
   files: ProjectFile[];
   /** Opens an absolute path; `heading` scrolls a note to that heading once open. */
   open: (path: string, heading?: string) => void;
 };
 
 export const noteHost = Facet.define<NoteHost, NoteHost>({
-  combine: (values) => values[0] ?? { path: "", files: [], open: () => undefined },
+  combine: (values) => values[0] ?? { path: "", envId: LOCAL, files: [], open: () => undefined },
 });
 
 export type WikiTarget = { file: string; heading: string | null };
@@ -102,7 +105,7 @@ export function newNotePath(file: string, from: string): string {
 }
 
 /** Opens a link's target, or creates the note first when nothing matches. */
-export function followWikiLink(state: EditorState, target: string, create: (path: string) => Promise<void>) {
+export function followWikiLink(state: EditorState, target: string, create: (path: string, envId: string) => Promise<void>) {
   const host = state.facet(noteHost);
   const { file, heading } = splitTarget(target);
   if (!file) {
@@ -115,7 +118,7 @@ export function followWikiLink(state: EditorState, target: string, create: (path
     return;
   }
   const path = newNotePath(file, host.path);
-  void create(path).then(() => host.open(path));
+  void create(path, host.envId).then(() => host.open(path));
 }
 
 export type Heading = { level: number; text: string; from: number };
@@ -167,7 +170,7 @@ function closeLink(text: string) {
  * `[[` completes notes and files from the workspace index; `[[note#` the
  * headings of that note, and `[[#` those of this one.
  */
-export function makeWikiLinkCompletions(read: (path: string) => Promise<string>) {
+export function makeWikiLinkCompletions(read: (path: string, envId: string) => Promise<string>) {
   return async (context: CompletionContext): Promise<CompletionResult | null> => {
     const match = context.matchBefore(/\[\[[^[\]|\n]*$/);
     if (!match) return null;
@@ -181,7 +184,7 @@ export function makeWikiLinkCompletions(read: (path: string) => Promise<string>)
       if (file && !target) return null;
       let text: string;
       try {
-        text = target ? await read(target.path) : context.state.doc.toString();
+        text = target ? await read(target.path, host.envId) : context.state.doc.toString();
       } catch {
         return null;
       }

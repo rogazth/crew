@@ -8,7 +8,7 @@ import { isWebUrl, sameDocument } from "../../lib/browser/url";
 import { openingSrc } from "../../lib/browser/opening";
 import { FILES_PARTITION, isFileUrl, previewRoot, servedRoot } from "../../lib/browser/files";
 import { createGuest, type Guest } from "../../lib/browser/webview";
-import { envOfPath } from "../../lib/client/registry";
+import { envOf } from "../../lib/client/registry";
 import { browserHost, filesHost } from "../../lib/host";
 import type { BrowserTabPatch } from "../../lib/tabs";
 import type { AddressBarHandle } from "./AddressBar";
@@ -78,10 +78,10 @@ const fileName = (relative: string) => relative.split("/").pop() || relative;
 const FILE_NOT_FOUND = -6;
 
 /** The URL that serves the file this run, or null when it lies nowhere the scheme serves. */
-async function fileSource(file: { path: string; relative: string }): Promise<string | null> {
+async function fileSource(file: { path: string; relative: string }, envId: string): Promise<string | null> {
   const host = filesHost();
   if (!host) return null;
-  return host.url(previewRoot(file.path, file.relative), file.path, envOfPath(file.path)).catch(() => null);
+  return host.url(previewRoot(file.path, file.relative), file.path, envId).catch(() => null);
 }
 
 /** A restored tab asks main to rebuild its stack; a new one just loads its URL. */
@@ -235,7 +235,7 @@ export function useGuest(options: Options): RefObject<PageGuest | null> {
     void (async () => {
       if (file) {
         // The previews' session takes only its own scheme, so the guest is born at the file.
-        const src = await fileSource(file);
+        const src = await fileSource(file, envOf(latest.current.workspaceId.split("@")[0]!));
         if (cancelled) return;
         if (!src) {
           update({

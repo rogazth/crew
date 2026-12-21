@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button } from "../chrome/kit";
-import { isLocalPath } from "../lib/client/registry";
+import { LOCAL } from "../lib/client/route";
 import { describeFileError } from "../lib/fileError";
 import { OPEN_IN_DEFAULT_APP, showInFiles } from "../lib/filePreview";
 import { filesHost } from "../lib/host";
@@ -8,13 +8,13 @@ import { filesHost } from "../lib/host";
 /**
  * Stands in for a file Crew couldn't open as text: a folder, a binary, one that
  * is gone. Says which in words, and hands it to Finder or the app macOS picks
- * when that can help.
+ * when that can help and the file is on this Mac.
  */
-export function FileNotice({ path, relative, error }: { path: string; relative: string; error: string }) {
+export function FileNotice({ path, relative, envId, error }: { path: string; relative: string; envId: string; error: string }) {
   const host = filesHost();
+  const local = host !== null && envId === LOCAL;
   const [failure, setFailure] = useState<string | null>(null);
-  const { icon: Glyph, title, detail, openable } = describeFileError(error, relative.split("/").pop() || relative);
-  const local = host && isLocalPath(path);
+  const { icon: Glyph, title, detail, openable } = describeFileError(error, relative.split("/").pop() || relative, local);
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 bg-canvas px-6 text-center">
       <span className="flex size-11 items-center justify-center rounded-xl border border-border bg-sidebar text-text-muted">

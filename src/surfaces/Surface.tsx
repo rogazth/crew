@@ -7,6 +7,7 @@ import type { Confirm } from "../chrome/ConfirmDialog";
 import { commandKeys } from "../lib/commands";
 import { preloadWhenIdle } from "../lib/preloadable";
 import type { ProjectFile, Session, Tab } from "../lib/types";
+import { fileKey } from "../lib/fileKey";
 
 export type ProcessTabOf = Extract<Tab, { kind: "process" }>;
 
@@ -14,6 +15,8 @@ const FileView = fileView.Component;
 
 type Props = {
   tab: Tab | null;
+  /** The machine of the workspace on screen. */
+  envId: string;
   /** What shows with no tab open, in place of the hint to open one. */
   empty?: ReactNode;
   sessions: Session[];
@@ -33,6 +36,7 @@ type Props = {
 /** Routes the active tab to whatever fills the pane. Turn chats and terminals stay mounted in their overlays. */
 export function Surface({
   tab,
+  envId,
   empty,
   sessions,
   hasWorkspace,
@@ -78,9 +82,10 @@ export function Surface({
     return (
       <Suspense fallback={null}>
         <FileView
-          key={tab.path}
+          key={fileKey(envId, tab.path)}
           path={tab.path}
           relative={tab.relative}
+          envId={envId}
           files={files}
           onOpenPath={onOpenPath}
           onOpenInBrowser={onOpenInBrowser}

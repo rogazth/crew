@@ -142,11 +142,12 @@ class ImageWidget extends WidgetType {
   constructor(
     readonly src: string,
     readonly alt: string,
+    readonly envId: string,
   ) {
     super();
   }
   eq(other: ImageWidget) {
-    return other.src === this.src && other.alt === this.alt;
+    return other.src === this.src && other.alt === this.alt && other.envId === this.envId;
   }
   toDOM(view: EditorView) {
     const img = document.createElement("img");
@@ -162,7 +163,7 @@ class ImageWidget extends WidgetType {
     };
     img.addEventListener("error", broken);
     if (/^(?:https?:|data:)/i.test(this.src)) img.src = this.src;
-    else imageSrc(this.src).then((url) => (img.src = url), broken);
+    else imageSrc(this.src, this.envId).then((url) => (img.src = url), broken);
     return img;
   }
   ignoreEvent() {
@@ -329,7 +330,7 @@ export function previewDecorations(
           const alt = marks.length >= 2 ? doc.sliceString(marks[0]!.to, marks[1]!.from) : "";
           const raw = doc.sliceString(url.from, url.to);
           const src = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : resolvePath(host.path, imagePath(raw));
-          replace(ref.from, ref.to, Decoration.replace({ widget: new ImageWidget(src, alt) }));
+          replace(ref.from, ref.to, Decoration.replace({ widget: new ImageWidget(src, alt, host.envId) }));
           return false;
         }
 
@@ -344,7 +345,7 @@ export function previewDecorations(
           const missing = file !== "" && !found;
           if (ref.name === "WikiEmbed" && found && IMAGE.test(found.name)) {
             if (!shown(ref.from, ref.to)) {
-              const widget = new ImageWidget(found.path, alias ? doc.sliceString(alias.from, alias.to) : found.name);
+              const widget = new ImageWidget(found.path, alias ? doc.sliceString(alias.from, alias.to) : found.name, host.envId);
               replace(ref.from, ref.to, Decoration.replace({ widget }));
             }
             return false;

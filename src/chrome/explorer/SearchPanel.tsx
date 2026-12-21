@@ -4,6 +4,7 @@ import { FileTypeIcon } from "../FileTypeIcon";
 import { TextInput } from "../kit";
 import { useVirtualRows } from "../../hooks/useVirtualRows";
 import * as api from "../../lib/api";
+import { fileKey } from "../../lib/fileKey";
 import type { FileMatches, FileSearchResult, LineMatch } from "../../lib/protocol";
 import { requestReveal } from "../../lib/reveal";
 import { previewRuns } from "../../lib/searchPreview";
@@ -11,6 +12,8 @@ import type { ProjectFile } from "../../lib/types";
 
 type Props = {
   root: string;
+  /** The machine `root` is on. */
+  envId: string;
   /** A new token puts the keyboard in the box; `query` fills it, as a selection does in VS Code. */
   focus: { token: number; query?: string } | null;
   onOpenFile: (file: ProjectFile) => void;
@@ -21,7 +24,7 @@ type Props = {
   children?: ReactNode;
 };
 
-type Answer = { key: string } & ({ result: FileSearchResult; error: null } | { result: null; error: string });
+type Answer = { key: string; envId: string } & ({ result: FileSearchResult; error: null } | { result: null; error: string });
 
 type Row = { kind: "file"; file: FileMatches } | { kind: "line"; file: FileMatches; line: LineMatch };
 
@@ -32,7 +35,7 @@ const DEBOUNCE_MS = 150;
 const count = new Intl.NumberFormat();
 
 /** Text in the workspace's files, VS Code's ⌘⇧F: the daemon searches, this lists what it found. */
-export function SearchPanel({ root, focus, onOpenFile, visible, onClose, children }: Props) {
+export function SearchPanel({ root, envId, focus, onOpenFile, visible, onClose, children }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   // Mounted by the shortcut itself when the explorer was closed: the token is new, and so is the text.
@@ -66,30 +69,31 @@ export function SearchPanel({ root, focus, onOpenFile, visible, onClose, childre
     () => ({ cwd: root, query: text, caseSensitive, wholeWord, regex, include, exclude }),
     [root, text, caseSensitive, wholeWord, regex, include, exclude],
   );
-  const key = JSON.stringify(request);
+  const key = JSON.stringify([envId, request]);
   useEffect(() => {
     const ticket = latest.current + 1;
     latest.current = ticket;
     if (request.query === "") return;
     const timer = window.setTimeout(() => {
       api
-        .searchFiles(request)
+        .searchFiles(request, envId)
         .then((result) => {
           if (latest.current !== ticket || result.cancelled) return;
-          setAnswer({ key: JSON.stringify(request), result, error: null });
+          setAnswer({ key: JSON.stringify([envId, request]), envId, result, error: null });
           setCollapsed(new Set());
           setCursor(-1);
         })
         .catch((error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
-          if (latest.current === ticket) setAnswer({ key: JSON.stringify(request), result: null, error: message });
+          if (latest.current === ticket) setAnswer({ key: JSON.stringify([envId, request]), envId, result: null, error: message });
         });
     }, DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [request]);
+  }, [request, envId]);
 
   // An empty box shows nothing; a new query keeps the last answer up until its own lands.
-  const shown = text === "" ? null : answer;
+  // Another machine's matches are not this one's, even under the same folder.
+  const shown = text === "" || answer?.envId !== envId ? null : answer;
   const searching = text !== "" && answer?.key !== key;
   const rows = useMemo<Row[]>(
     () =>
@@ -120,7 +124,7 @@ export function SearchPanel({ root, focus, onOpenFile, visible, onClose, childre
       return;
     }
     const [from, to] = row.line.ranges[0] ?? [0, 0];
-    requestReveal(row.file.path, { line: row.line.line, from, to });
+    requestReveal(fileKey(envId, row.file.path), { line: row.line.line, from, to });
     const name = row.file.relative.split("/").pop() ?? row.file.relative;
     onOpenFile({ path: row.file.path, relative: row.file.relative, name });
   }

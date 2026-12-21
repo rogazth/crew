@@ -9,6 +9,8 @@ type Target = {
   onDrop: (paths: string[]) => void;
   /** A remote workspace's drop, before it has a path there: the target uploads it, and can show how far. */
   onUpload?: (files: File[]) => boolean;
+  /** Takes this Mac's files only, so nothing from a workspace on another machine. */
+  localOnly?: boolean;
   onOver: (over: boolean) => void;
 };
 
@@ -25,6 +27,7 @@ function under(position: { x: number; y: number }): Target | null {
     const el = target.el();
     // Background tabs keep their DOM to keep their process; offsetParent tells them apart.
     if (!el?.offsetParent) continue;
+    if (target.localOnly && focusEnv() !== LOCAL) continue;
     const rect = el.getBoundingClientRect();
     if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) found = target;
   }

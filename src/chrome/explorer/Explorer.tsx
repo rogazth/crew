@@ -11,6 +11,8 @@ import type { ProjectFile } from "../../lib/types";
 type Props = {
   /** The worktree on screen. */
   root: string;
+  /** The machine it is on. */
+  envId: string;
   width: number;
   onResize: (width: number) => void;
   focus: ExplorerFocus | null;
@@ -30,8 +32,8 @@ const MAX_WIDTH = 640;
  * it shows the tree; with text, what the files say. The tree stays mounted
  * under a search, so it is as it was left once the box is cleared.
  */
-export function Explorer({ root, width, onResize, focus, active, onOpenFile, places = [], onRoot }: Props) {
-  const tree = useFileTree(root, true);
+export function Explorer({ root, envId, width, onResize, focus, active, onOpenFile, places = [], onRoot }: Props) {
+  const tree = useFileTree(root, envId, true);
   const here = places.find((item) => item.path === root);
   // Hidden until asked for: by the button, or by ⌘⇧F, whose token is new each time.
   const [searching, setSearching] = useState(focus?.mode === "search");
@@ -103,9 +105,10 @@ export function Explorer({ root, width, onResize, focus, active, onOpenFile, pla
         <HeaderButton icon={CollapseAllIcon} label="Collapse folders" onClick={tree.collapseAll} />
       </div>
 
-      <SearchPanel visible={searching} onClose={() => setSearching(false)} root={root} focus={focus?.mode === "search" ? focus : null} onOpenFile={onOpenFile}>
+      <SearchPanel visible={searching} onClose={() => setSearching(false)} root={root} envId={envId} focus={focus?.mode === "search" ? focus : null} onOpenFile={onOpenFile}>
         <FileTree
           root={root}
+          envId={envId}
           active={active}
           live
           focusToken={focus?.mode === "files" ? focus.token : 0}

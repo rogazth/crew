@@ -8,9 +8,9 @@ import { openLink } from "../external";
 import { followWikiLink, noteHost, resolvePath } from "./wikilinks";
 
 /** A new note for a link that named nothing; an existing file is never touched. */
-async function createNote(path: string): Promise<void> {
-  if (await api.pathExists(path)) return;
-  await api.writeTextFile(path, "");
+async function createNote(path: string, envId: string): Promise<void> {
+  if (await api.pathExists(path, envId)) return;
+  await api.writeTextFile(path, "", envId);
 }
 
 const EXTERNAL = /^[a-z][a-z0-9+.-]*:/i;

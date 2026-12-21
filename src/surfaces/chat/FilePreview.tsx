@@ -8,7 +8,7 @@ import { readFileBase64 } from "../../lib/api";
 import { formatBytes } from "../../lib/attachments";
 import type { AttachedFile } from "../../lib/blocks";
 import { opensAsProgram } from "../../lib/browser/files";
-import { isLocalPath } from "../../lib/client/registry";
+import { LOCAL } from "../../lib/client/registry";
 import {
   bytesOf,
   downloadBytes,
@@ -20,6 +20,7 @@ import {
   textOf,
 } from "../../lib/filePreview";
 import { filesHost, openUrl } from "../../lib/host";
+import { useChatEnv } from "./context";
 import { Markdown } from "./Markdown";
 
 /** Past this many rows a table shows the first ones and says it left the rest out. */
@@ -62,6 +63,7 @@ export function FilePreview({
   returnFocus?: () => HTMLElement | null;
 }) {
   const kind = previewKind(file.name);
+  const env = useChatEnv();
   const [load, setLoad] = useState<Load>(kind === "none" ? { state: "unsupported" } : { state: "loading" });
   // A drawing that fails (a damaged PDF, a .docx that isn't one) falls back the same way a read does.
   const [broken, setBroken] = useState(false);
@@ -75,20 +77,20 @@ export function FilePreview({
   useEffect(() => {
     if (kind === "none") return;
     let cancelled = false;
-    readFileBase64(file.path).then(
+    readFileBase64(file.path, env).then(
       ({ data }) => !cancelled && setLoad({ state: "ready", bytes: bytesOf(data) }),
       (error: unknown) => !cancelled && setLoad(failureOf(error)),
     );
     return () => {
       cancelled = true;
     };
-  }, [file.path, kind]);
+  }, [env, file.path, kind]);
 
   const readsAsText = kind === "markdown" || kind === "table" || kind === "text";
   const text = useMemo(() => (load.state === "ready" && readsAsText ? textOf(load.bytes) : null), [load, readsAsText]);
 
   const host = filesHost();
-  const local = !!host && isLocalPath(file.path);
+  const local = !!host && env === LOCAL;
   // An app or a script is never opened from here: its folder is.
   const openExternally =
     local && !opensAsProgram(file.path)
@@ -96,7 +98,7 @@ export function FilePreview({
       : undefined;
   const reveal = local ? () => void host.reveal(file.path) : undefined;
   const save = () =>
-    void (async () => (load.state === "ready" ? load.bytes : bytesOf((await readFileBase64(file.path)).data)))().then(
+    void (async () => (load.state === "ready" ? load.bytes : bytesOf((await readFileBase64(file.path, env)).data)))().then(
       (bytes) => downloadBytes(bytes, file.name),
       (error: unknown) => setNotice(`Couldn't save a copy. ${failureOf(error).reason}`),
     );

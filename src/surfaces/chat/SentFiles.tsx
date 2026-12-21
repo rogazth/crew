@@ -3,6 +3,7 @@ import { useImageSrc } from "../../hooks/useImageSrc";
 import { isImage } from "../../lib/attachments";
 import type { AttachedFile } from "../../lib/blocks";
 import { FileCard, Lightbox } from "./Attachments";
+import { useChatEnv } from "./context";
 import { FilePreview } from "./FilePreview";
 
 /**
@@ -42,7 +43,7 @@ export function SentFiles({ files }: { files: AttachedFile[] }) {
 }
 
 function SentImage({ file, onOpen }: { file: AttachedFile; onOpen: () => void }) {
-  const src = useImageSrc(file.path);
+  const src = useImageSrc(file.path, useChatEnv());
   return (
     <button type="button" title={file.name} aria-label={`Open ${file.name}`} data-file-chip className="crew-md-image" onClick={onOpen}>
       {src && <img src={src} alt={file.name} draggable={false} />}

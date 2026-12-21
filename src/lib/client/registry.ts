@@ -4,7 +4,7 @@ import type { MachineInfo, RemoteEnv, Workspace } from "../protocol";
 import { isLoopback, movedTo } from "../remotes";
 import { Connection, EnvDown, type ConnStatus } from "./connection";
 import { DropWatch, dropText, type DropCause } from "./drops";
-import { LOCAL, envForPane, envForPath, routeEnv, type RouteMaps } from "./route";
+import { LOCAL, envForPane, routeEnv, type RouteMaps } from "./route";
 
 export { LOCAL, EnvDown };
 export type { ConnStatus };
@@ -97,22 +97,9 @@ export function envOfSession(sessionId: string): string {
   return envForPane(sessionId, { session: sessionEnv, workspace: workspaceEnv, process: processEnv }) ?? LOCAL;
 }
 
-/**
- * The machine a file is on: the one whose workspace or worktree holds it, or
- * else the one on screen, which is where a path outside them came from.
- */
-export function envOfPath(path: string): string {
-  return envForPath(path, pathEnv) ?? focused;
-}
-
-export function isLocalPath(path: string): boolean {
-  return (envForPath(path, pathEnv) ?? LOCAL) === LOCAL;
-}
-
-/** The remote daemon's home when `path` lives on one, for `~` in its terminal. */
-export function homeFor(path: string): string | null {
-  const env = envOfPath(path);
-  if (env && env !== LOCAL) return infos.get(env)?.home ?? null;
+/** A remote daemon's home, for `~` in its terminal; null for this Mac. */
+export function homeFor(env: string): string | null {
+  if (env !== LOCAL) return infos.get(env)?.home ?? null;
   return null;
 }
 

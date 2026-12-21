@@ -3,13 +3,15 @@ import { ChevronRightIcon, LoaderIcon } from "lucide-react";
 import { FileTypeIcon } from "../FileTypeIcon";
 import { useFileTree } from "../../hooks/useFileTree";
 import { useVirtualRows } from "../../hooks/useVirtualRows";
-import { isLocalPath } from "../../lib/client/registry";
+import { LOCAL } from "../../lib/client/route";
 import { relativeTo, type TreeRow } from "../../lib/fileTree";
 import { filesHost } from "../../lib/host";
 import type { ProjectFile } from "../../lib/types";
 
 type Props = {
   root: string;
+  /** The machine `root` is on. */
+  envId: string;
   /** The file on screen: marked, and its folders opened to show it. */
   active: string | null;
   /** On screen: the folders shown are listed again every few seconds. */
@@ -24,7 +26,7 @@ const ROW = 28;
 const INDENT = 12;
 
 /** The workspace's folders, opened a level at a time, like VS Code's. */
-export function FileTree({ root, active, live, focusToken, tree, onOpenFile }: Props) {
+export function FileTree({ root, envId, active, live, focusToken, tree, onOpenFile }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const { rows, loaded, error, toggle, reveal, shown } = tree;
   const { start, end, total, scrollToIndex } = useVirtualRows(scroller, rows.length, ROW);
@@ -68,7 +70,7 @@ export function FileTree({ root, active, live, focusToken, tree, onOpenFile }: P
 
   // Out of the window as Finder drags it: Slack, Mail or a folder take the file itself.
   const host = filesHost();
-  const draggable = host !== null && isLocalPath(root);
+  const draggable = host !== null && envId === LOCAL;
   function onDragStart(event: DragEvent<HTMLDivElement>, row: TreeRow) {
     event.preventDefault();
     host?.drag(row.entry.path);

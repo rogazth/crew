@@ -27,10 +27,13 @@ import { makeWikiLinkCompletions, noteHost, type NoteHost } from "../../lib/mark
 import type { ProjectFile } from "../../lib/types";
 import { onReveal, pendingReveal, type Reveal } from "../../lib/reveal";
 import { onDiscard } from "../../lib/unsavedEdits";
+import { fileKey, type FileKey } from "../../lib/fileKey";
 import { Outline } from "./Outline";
 
 type Props = {
   path: string;
+  /** The machine the note is on, where its links and images are too. */
+  envId: string;
   /** The text to start from: the disk's, or edits kept from before the tab went away. */
   loaded: string;
   onChange: (contents: string) => void;
@@ -342,12 +345,12 @@ type Kept = { json: unknown; doc: string; scroll: StateEffect<unknown>; top: num
  * undo history and scroll for when it comes back — whole while it comes back to
  * the same text, and only its place in the note once the disk replaced that.
  */
-const kept = new Map<string, Kept>();
+const kept = new Map<FileKey, Kept>();
 // A close that discards a note's edits takes its undo history and place with them.
-onDiscard((path) => kept.delete(path));
+onDiscard((key) => kept.delete(key));
 
 /** A heading to scroll to once a note opens, set by a link that named one. */
-const pendingHeading = new Map<string, string>();
+const pendingHeading = new Map<FileKey, string>();
 
 function scrollToHeading(view: EditorView, heading: string, select: boolean) {
   const found = findHeading(outlineOf(view.state), heading);
@@ -385,7 +388,7 @@ function activeHeading(view: EditorView, items: OutlineItem[]): number | null {
   return active ?? items[0]?.from ?? null;
 }
 
-export function MarkdownEditor({ path, loaded, onChange, files, onOpenPath, outline, mode }: Props) {
+export function MarkdownEditor({ path, envId, loaded, onChange, files, onOpenPath, outline, mode }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [hostCompartment] = useState(() => new Compartment());
@@ -393,7 +396,7 @@ export function MarkdownEditor({ path, loaded, onChange, files, onOpenPath, outl
   const modeRef = useRef(mode);
   const [tableMenu, setTableMenu] = useState<TableMenu | null>(null);
   const onChangeRef = useRef(onChange);
-  const hostValue = useRef<NoteHost>({ path, files, open: () => undefined });
+  const hostValue = useRef<NoteHost>({ path, envId, files, open: () => undefined });
   const [items, setItems] = useState<OutlineItem[]>([]);
   const itemsRef = useRef(items);
   const [active, setActive] = useState<number | null>(null);
@@ -419,6 +422,7 @@ export function MarkdownEditor({ path, loaded, onChange, files, onOpenPath, outl
   useEffect(() => {
     hostValue.current = {
       path,
+      envId,
       files,
       open: (target, heading) => {
         const view = viewRef.current;
@@ -426,12 +430,12 @@ export function MarkdownEditor({ path, loaded, onChange, files, onOpenPath, outl
           if (view && heading) scrollToHeading(view, heading, false);
           return;
         }
-        if (heading) pendingHeading.set(target, heading);
+        if (heading) pendingHeading.set(fileKey(envId, target), heading);
         onOpenPath(target);
       },
     };
     viewRef.current?.dispatch({ effects: hostCompartment.reconfigure(noteHost.of(hostValue.current)) });
-  }, [path, files, onOpenPath, hostCompartment]);
+  }, [path, envId, files, onOpenPath, hostCompartment]);
 
   useEffect(() => {
     let outlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -475,8 +479,9 @@ export function MarkdownEditor({ path, loaded, onChange, files, onOpenPath, outl
       }),
     ];
 
-    const previous = kept.get(path);
-    kept.delete(path);
+    const key = fileKey(envId, path);
+    const previous = kept.get(key);
+    kept.delete(key);
     const restore = previous?.doc === loaded ? previous : undefined;
     const state = restore
       ? EditorState.fromJSON(restore.json, { extensions }, { history: historyField })
@@ -496,19 +501,19 @@ export function MarkdownEditor({ path, loaded, onChange, files, onOpenPath, outl
     }
     // Forgotten a frame later, not now: a remount in the same tick (StrictMode)
     // restores the scroll it had, which would bury the heading.
-    const heading = pendingHeading.get(path);
-    const consumed = heading ? requestAnimationFrame(() => pendingHeading.delete(path)) : 0;
+    const heading = pendingHeading.get(key);
+    const consumed = heading ? requestAnimationFrame(() => pendingHeading.delete(key)) : 0;
     if (heading) scrollToHeading(view, heading, false);
-    const waiting = pendingReveal(path);
+    const waiting = pendingReveal(key);
     if (waiting) revealIn(view, waiting);
-    const offReveal = onReveal(path, (at) => revealIn(view, at));
+    const offReveal = onReveal(key, (at) => revealIn(view, at));
     setItems(outlineOf(view.state));
 
     const offScheme = onSchemeChange(() => view.dispatch({ effects: refreshPreview.of(null) }));
     // Discarded as its tab closes: the unmount that follows keeps nothing.
     let discarded = false;
     const offDiscard = onDiscard((gone) => {
-      if (gone === path) discarded = true;
+      if (gone === key) discarded = true;
     });
 
     // Read while the pane is on screen: by the time it unmounts, it has no layout to ask.
@@ -535,7 +540,7 @@ export function MarkdownEditor({ path, loaded, onChange, files, onOpenPath, outl
       offDiscard();
       offReveal();
       if (!discarded) {
-        kept.set(path, {
+        kept.set(key, {
           json: view.state.toJSON({ history: historyField }),
           doc: view.state.doc.toString(),
           scroll: view.scrollSnapshot(),
@@ -546,7 +551,7 @@ export function MarkdownEditor({ path, loaded, onChange, files, onOpenPath, outl
       viewRef.current = null;
       view.destroy();
     };
-  }, [path, loaded, hostCompartment, modeCompartment]);
+  }, [path, envId, loaded, hostCompartment, modeCompartment]);
 
   useCommands({
     "insert-table":

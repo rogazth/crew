@@ -1,3 +1,4 @@
+import { fileKey, type FileKey } from "./fileKey";
 import { isDirty, type TextFile } from "./textFile";
 import type { Tab } from "./types";
 
@@ -7,35 +8,35 @@ import type { Tab } from "./types";
  * a close that discards them drops them here and from every editor that keeps
  * a copy of its own (document, undo history, place in the file).
  */
-const held = new Map<string, TextFile>();
-const listeners = new Set<(path: string) => void>();
+const held = new Map<FileKey, TextFile>();
+const listeners = new Set<(key: FileKey) => void>();
 
 export type FileTab = Extract<Tab, { kind: "file" }>;
 
-/** The edits `path` holds against the disk, if any. */
-export const unsavedEdits = (path: string): TextFile | undefined => held.get(path);
+/** The edits a file holds against its disk, if any. */
+export const unsavedEdits = (key: FileKey): TextFile | undefined => held.get(key);
 
-/** What the editor of `path` holds now; a file with nothing unsaved is forgotten. */
-export function holdEdits(path: string, file: TextFile): void {
-  if (isDirty(file)) held.set(path, file);
-  else held.delete(path);
+/** What the file's editor holds now; a file with nothing unsaved is forgotten. */
+export function holdEdits(key: FileKey, file: TextFile): void {
+  if (isDirty(file)) held.set(key, file);
+  else held.delete(key);
 }
 
-/** A close gave `path`'s edits up: the file opens again as the disk has it. */
-export function discardEdits(path: string): void {
-  held.delete(path);
-  for (const listener of listeners) listener(path);
+/** A close gave the file's edits up: it opens again as the disk has it. */
+export function discardEdits(key: FileKey): void {
+  held.delete(key);
+  for (const listener of listeners) listener(key);
 }
 
-/** Called with each path whose edits are discarded. Returns the unsubscribe. */
-export function onDiscard(listener: (path: string) => void): () => void {
+/** Called with each file whose edits are discarded. Returns the unsubscribe. */
+export function onDiscard(listener: (key: FileKey) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-/** The file tabs among `tabs` that closing would lose edits of. */
-export function unsavedTabs(tabs: Tab[]): FileTab[] {
-  return tabs.filter((tab): tab is FileTab => tab.kind === "file" && held.has(tab.path));
+/** The file tabs among `tabs`, a strip of a workspace on `envId`, that closing would lose edits of. */
+export function unsavedTabs(tabs: Tab[], envId: string): FileTab[] {
+  return tabs.filter((tab): tab is FileTab => tab.kind === "file" && held.has(fileKey(envId, tab.path)));
 }
 
 /** How a prompt names a file: the last part of its path. */

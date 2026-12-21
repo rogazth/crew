@@ -1419,13 +1419,18 @@ export type RemoteDaemon = {
  * other machines need to reach a vault: 127.1 is loopback by a name Crew
  * doesn't take for one.
  */
-export async function addRemote(crew: Crew, name = "devbox", opts: { latencyMs?: number; direct?: boolean } = {}): Promise<RemoteDaemon> {
+export async function addRemote(
+  crew: Crew,
+  name = "devbox",
+  opts: { latencyMs?: number; direct?: boolean; env?: Record<string, string> } = {},
+): Promise<RemoteDaemon> {
   // The machine is reached through an ssh tunnel, as a real one without Tailscale is.
   if (!opts.direct) await enableSsh(crew);
   const dataDir = path.join(crew.root, `remote-${name}`);
   await mkdir(dataDir, { recursive: true });
   const port = await freePort();
   const env = sandboxEnv(crew.home, path.join(crew.root, "config"));
+  Object.assign(env, opts.env);
   let child: ChildProcess | null = null;
   const start = async () => {
     // A spec killed on a timeout never reaches stop(): the daemon goes with it.
