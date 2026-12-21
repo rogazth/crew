@@ -45,7 +45,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tracing::Instrument;
 
@@ -96,6 +96,8 @@ struct Hosts {
     provider_logins: crew_core::provider_login::ProviderLogins,
     /// What each workspace's repo offered as its icon when last looked at.
     icons: Arc<workspace_icon::Looks>,
+    /// The `turn_start`s being answered now, so a repeat of one gets the same answer.
+    sends: Sends,
     /// The repos whose worktrees a window listed, watched for changes made outside it.
     worktrees: Arc<worktree_watch::WorktreeWatch>,
 }
@@ -1045,6 +1047,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         provider_jobs,
         provider_logins,
         icons: Arc::new(workspace_icon::Looks::default()),
+        sends: Sends::default(),
         worktrees: {
             let changed = hub.clone();
             Arc::new(worktree_watch::WorktreeWatch::new(move |path| {
@@ -1866,6 +1869,67 @@ async fn apply_access(hosts: &Hosts, rows: &[proto::SettingRow]) -> Result<(), S
         hosts.hub.emit("session-updated", SessionUpdated { session: proto_session(row) });
     }
     Ok(())
+}
+
+/// What a send was answered, once it was.
+type SendAnswer = watch::Receiver<Option<Result<TurnStarted, String>>>;
+
+/// The sends with an id that are being answered now, by session and id.
+#[derive(Clone, Default)]
+struct Sends(Arc<Mutex<HashMap<(String, String), SendAnswer>>>);
+
+/// Runs `start` once for its `nonce`, however many times the window asks: a
+/// socket that drops mid-send makes it ask again. A repeat that comes while the
+/// first is still starting waits for its answer, since that one may be refused;
+/// one that comes after it was taken is answered with where the session is now.
+async fn start_once(
+    sends: &Sends,
+    store: &Store,
+    session_id: String,
+    nonce: String,
+    start: impl FnOnce() -> Result<TurnStarted, String> + Send + 'static,
+) -> Result<TurnStarted, String> {
+    let key = (session_id, nonce);
+    let first = {
+        let mut running = sends.0.lock().unwrap();
+        match running.get(&key) {
+            Some(answer) => Err(answer.clone()),
+            None => {
+                let (tell, answer) = watch::channel(None);
+                running.insert(key.clone(), answer);
+                Ok(tell)
+            }
+        }
+    };
+    let tell = match first {
+        Ok(tell) => tell,
+        Err(mut answer) => {
+            let answer = answer.wait_for(Option::is_some).await.ok().and_then(|answer| answer.clone());
+            return answer.unwrap_or_else(|| Err("The message was not sent".into()));
+        }
+    };
+    let result = {
+        let (store, (session_id, nonce)) = (store.clone(), key.clone());
+        block(move || {
+            if !messages::claim_nonce(&store, &session_id, &nonce)? {
+                let working =
+                    session::get(&store, session_id)?.is_some_and(|row| row.status == "working" || row.status == "needs-input");
+                return Ok(TurnStarted { working, delivery: None, letter_id: None });
+            }
+            let started = start();
+            if started.is_err() {
+                // The send was refused, so the id must not count as spent: the
+                // retry has to run, not be answered with the turn that never was.
+                let _ = messages::release_nonce(&store, &session_id, &nonce);
+            }
+            started
+        })
+        .await
+    };
+    // Off the list first: whoever asks from here on finds the id spent, or free again.
+    sends.0.lock().unwrap().remove(&key);
+    tell.send_replace(Some(result.clone()));
+    result
 }
 
 fn json(value: impl serde::Serialize) -> Result<Value, String> {
@@ -2778,39 +2842,14 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "agent_fast_mode" => json(block(|| Ok::<_, String>(provider_session::claude_fast_mode())).await?),
         "turn_start" => {
             let p: TurnStart = parse(params)?;
-            if let Some(nonce) = p.nonce.clone() {
-                let store = hosts.store.clone();
-                let session_id = p.session_id.clone();
-                let accepted = block(move || {
-                    let fresh = messages::claim_nonce(&store, &session_id, &nonce)?;
-                    if fresh {
-                        return Ok(None);
-                    }
-                    // A retry of a send that already landed. Answer with the
-                    // state the first one produced instead of running it twice.
-                    let working = session::get(&store, session_id)?
-                        .is_some_and(|row| row.status == "working" || row.status == "needs-input");
-                    Ok(Some(TurnStarted { working, delivery: None, letter_id: None }))
-                })
-                .await?;
-                if let Some(started) = accepted {
-                    return json(started);
-                }
-            }
             let turns = hosts.turns.clone();
-            let store = hosts.store.clone();
-            let claimed = p.nonce.clone().map(|nonce| (p.session_id.clone(), nonce));
+            let nonce = p.nonce.clone().map(|nonce| (p.session_id.clone(), nonce));
             // The window's own: a letter id is the daemon's to give.
-            let started = block(move || turns.start_by_user(p)).await;
-            if started.is_err() {
-                // The send was refused, so the id must not count as spent: the
-                // retry has to run, not be answered with the turn that never was.
-                if let Some((session_id, nonce)) = claimed {
-                    let store = store.clone();
-                    let _ = block(move || messages::release_nonce(&store, &session_id, &nonce)).await;
-                }
-            }
-            json(started?)
+            let start = move || turns.start_by_user(p);
+            json(match nonce {
+                Some((session_id, nonce)) => start_once(&hosts.sends, &hosts.store, session_id, nonce, start).await?,
+                None => block(start).await?,
+            })
         }
         "background_list" => {
             let SessionId { session_id } = parse(params)?;
@@ -6681,6 +6720,68 @@ for line in sys.stdin:
         send_json(&mut ws, &Request { id: 4, method: "turn_start".into(), params: send }).await;
         let retry = wait_response(&mut ws, 4).await;
         assert!(!retry.ok, "the retry was answered with success ({:?}) although no turn ever ran", retry.result);
+    }
+
+    /// The window asks again when the socket drops under a send, which may be
+    /// while the first is still starting: told it went, it would drop the words
+    /// of a message that is then refused.
+    #[tokio::test]
+    async fn a_repeat_of_a_send_still_starting_gets_its_answer() {
+        let dir = test_dir("nonce-race");
+        let store = Store::open(dir.join("crew.sqlite3")).expect("store");
+        let made = workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace");
+        let session = session::create(
+            &store,
+            made.id,
+            "terminal".into(),
+            "x".into(),
+            "claude".into(),
+            "m".into(),
+            "".into(),
+            "full".into(),
+        )
+        .expect("session")
+        .id;
+        let sends = Sends::default();
+        let started = |working| TurnStarted { working, delivery: None, letter_id: None };
+        let race = |nonce: &'static str, answer: Result<TurnStarted, String>| {
+            let (sends, store, session) = (sends.clone(), store.clone(), session.clone());
+            async move {
+                let (began, begun) = oneshot::channel::<()>();
+                let (go, wait) = std_mpsc::channel::<()>();
+                let first = tokio::spawn({
+                    let (sends, store, session) = (sends.clone(), store.clone(), session.clone());
+                    async move {
+                        start_once(&sends, &store, session, nonce.into(), move || {
+                            let _ = began.send(());
+                            let _ = wait.recv();
+                            answer
+                        })
+                        .await
+                    }
+                });
+                begun.await.expect("the first is starting");
+                let second =
+                    tokio::spawn(
+                        async move { start_once(&sends, &store, session, nonce.into(), || panic!("it ran twice")).await },
+                    );
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert!(!second.is_finished(), "the repeat was answered before the first");
+                go.send(()).unwrap();
+                (first.await.unwrap(), second.await.unwrap())
+            }
+        };
+
+        let (first, second) = race("refused", Err("No".into())).await;
+        assert_eq!((first.unwrap_err(), second.unwrap_err()), ("No".to_string(), "No".to_string()));
+        // Refused, its id is free: pressing Enter again runs.
+        assert!(start_once(&sends, &store, session.clone(), "refused".into(), move || Ok(started(true))).await.unwrap().working);
+
+        let (first, second) = race("taken", Ok(started(true))).await;
+        assert!(first.unwrap().working && second.unwrap().working);
+        // Taken, a later repeat does not run it again.
+        assert!(!start_once(&sends, &store, session.clone(), "taken".into(), || panic!("it ran twice")).await.unwrap().working);
+        assert!(sends.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

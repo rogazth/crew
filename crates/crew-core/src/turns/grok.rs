@@ -795,7 +795,7 @@ impl TurnHost {
         self.transcripts.apply(session_id, HarnessEvent::QuestionRequested { request_id: ui_id, questions: shown });
         self.child_asks(session_id, asked);
         let answers = match rx.recv().unwrap_or(QuestionReply::Cancelled) {
-            QuestionReply::Cancelled => {
+            QuestionReply::Cancelled | QuestionReply::Dropped => {
                 self.transcripts.apply(session_id, HarnessEvent::QuestionResolved { request_id: ui_id, answers: None });
                 self.grok_reply(session_id, &rpc_id, questions_response(&questions, None));
                 return;

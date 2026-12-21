@@ -505,3 +505,20 @@ describe("the status the sidebar sees", () => {
     off();
   });
 });
+
+describe("answering a card", () => {
+  // The card was settled while the socket was down: the daemon says nothing waits, and the chat is read again.
+  it.each([
+    ["an approval", () => runtime.respond(bot, 3, "allow"), "turn_respond"],
+    ["a question", () => runtime.answer(bot, 3, null), "turn_answer"],
+  ])("reads the chat again when the daemon refuses %s", async (_what, act, method) => {
+    request.mockImplementation((called: string) =>
+      called === method
+        ? Promise.reject(new Error("No approval is waiting"))
+        : Promise.resolve(called === "session_get" ? { ...bot, status: "idle" } : { blocks: [], seq: 0, working: false, status: "idle" }),
+    );
+    act();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith("transcript_tail", expect.objectContaining({ sessionId: bot.id })));
+    expect(request).toHaveBeenCalledWith("session_get", expect.anything());
+  });
+});

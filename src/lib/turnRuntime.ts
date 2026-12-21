@@ -341,11 +341,21 @@ export async function stop(session: Session): Promise<void> {
 }
 
 export function respond(session: Session, requestId: number, decision: ApprovalDecision): void {
-  void api.turnRespond(session.id, requestId, decision);
+  api.turnRespond(session.id, requestId, decision).catch(() => catchUpOnCard(session.id));
 }
 
 export function answer(session: Session, requestId: number, answers: Answers | null): void {
-  void api.turnAnswer(session.id, requestId, answers);
+  api.turnAnswer(session.id, requestId, answers).catch(() => catchUpOnCard(session.id));
+}
+
+/**
+ * The daemon would not take the answer: the card was settled while an event that said so was lost
+ * (a reconnect), or never reached. The chat and its status are read again, so the card shows how it
+ * stands instead of keeping buttons that do nothing.
+ */
+function catchUpOnCard(id: string) {
+  void transcript.reload(id);
+  void resync(id);
 }
 
 /** Session deleted: kill whatever it was running and drop its transcript cache. */
