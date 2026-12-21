@@ -207,7 +207,7 @@ export function Composer({
         {agentsLine && !centered && <SubAgentsSegment line={agentsLine} />}
         <AgentPagesSegment session={session} agents={agentsLine?.agents} />
         <span className="flex-1" />
-        <QuotaSegment provider={session.provider} />
+        <QuotaSegment provider={session.provider} workspaceId={session.workspaceId} />
       </div>
     </div>
   );

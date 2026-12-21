@@ -256,3 +256,54 @@ export function paceOf(window: Window): Pace | null {
   const expected = (elapsed / window.length) * 100;
   return { expected, reserve: expected - window.used, runsOutIn: runsOutIn(window) };
 }
+
+/** The account a workspace runs on, as its machine's account list says; Claude's only, for now. */
+export type Picked = {
+  /** What Crew calls it: "Main", "Work". */
+  name: string;
+  /** Who it is signed in as; null when the CLI did not say. */
+  email: string | null;
+  signedIn: boolean | null;
+  /** The machine has more than one account of this provider, so its name tells them apart. */
+  several: boolean;
+};
+
+/** What a workspace spends on one provider: the account it runs on and that account's reading. */
+export type Seat = {
+  provider: string;
+  name: string;
+  /** The account as the person knows it: its name when there are several, else who it is signed in as. */
+  account: string | null;
+  /** Who it is signed in as, beside a name that does not say. */
+  detail: string | null;
+  reading: Reading | null;
+  /** Why there is no reading: the account is signed out, or it has not been read yet. */
+  missing: "signed-out" | "unread" | null;
+};
+
+const sameAccount = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+/**
+ * The seat of `provider` for a workspace on a machine whose snapshot is
+ * `machine`. With the account it picked (`picked`), that account's reading,
+ * wherever it was read, or none yet; without one, the account the machine read
+ * last. A machine never read falls back on the provider's newest reading.
+ */
+export function seatOf(provider: string, readings: Reading[], machine: PlanUsage[] | null, picked: Picked | null): Seat | null {
+  const seat = { provider, name: providerName(provider) };
+  if (picked && (picked.email || picked.signedIn === false)) {
+    const account = picked.several ? picked.name : (picked.email ?? picked.name);
+    const detail = picked.several ? picked.email : null;
+    if (picked.signedIn === false) return { ...seat, account, detail: null, reading: null, missing: "signed-out" };
+    const reading = readings.find((item) => item.provider === provider && sameAccount(item.account, picked.email)) ?? null;
+    return { ...seat, account, detail, reading, missing: reading ? null : "unread" };
+  }
+  let reading: Reading | undefined;
+  if (machine) {
+    const last = machine.filter((item) => item.provider === provider).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    reading = last && readings.find((item) => accountKey(item) === accountKey(last));
+  } else {
+    reading = ofProvider(readings, provider);
+  }
+  return reading ? { ...seat, account: reading.account, detail: null, reading, missing: null } : null;
+}

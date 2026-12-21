@@ -4,16 +4,17 @@
 // providers have a ring on the rail, and the alerts.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as api from "./api";
-import { getLinks, subscribeLinks } from "./client/registry";
+import { accountOf, useAgentAccounts } from "./agentAccounts";
+import { envOf, getLinks, onWorkspacesChanged, subscribeLinks } from "./client/registry";
 import { notify } from "./host";
 import { notificationPrefs } from "./notificationPrefs";
 import { defineSetting } from "./settingsEngine/define";
 import { hasSetting, peekSetting, saveSetting, setSetting, useSetting } from "./settingsEngine/store";
 import type { UsageSnapshot } from "./protocol";
-import { crossings, hasWindows, mergeSnapshots, peak, type Crossing, type Look, type Reading, type Window } from "./usageData";
+import { crossings, hasWindows, mergeSnapshots, peak, seatOf, type Crossing, type Look, type Picked, type Reading, type Seat, type Window } from "./usageData";
 
 export { paceOf, runsOutIn } from "./usageData";
-export type { Pace, Reading, Window } from "./usageData";
+export type { Pace, Reading, Seat, Window } from "./usageData";
 
 /** How the rail shows it: one ring per provider, outermost first, like the Watch; or one ring with the tightest limit. */
 export const INDICATOR: "rings" | "single" = "rings";
@@ -52,6 +53,29 @@ export function useReadings(): Reading[] {
 
 export function currentReadings(): Reading[] {
   return readings;
+}
+
+/** The providers whose account a workspace picks; the others have one per machine. */
+const PICKED = ["claude"];
+
+/**
+ * What workspace `workspaceId` spends on each of `providers`, in that order:
+ * the account it runs on, on its own machine, and that account's reading.
+ * Without a workspace, each provider's newest reading.
+ */
+export function useSeats(workspaceId: string | null, providers: string[]): Seat[] {
+  const env = useSyncExternalStore(onWorkspacesChanged, () => (workspaceId ? envOf(workspaceId) : null));
+  const list = useReadings();
+  const machine = useSyncExternalStore(subscribe, () => (env ? (slices.get(env) ?? null) : null));
+  const { accounts } = useAgentAccounts(env && providers.some((id) => PICKED.includes(id)) ? env : null);
+  return providers.flatMap((provider) => {
+    const account = workspaceId && PICKED.includes(provider) ? accountOf(accounts, workspaceId) : undefined;
+    const picked: Picked | null = account
+      ? { name: account.name, email: account.status?.email ?? null, signedIn: account.status?.signedIn ?? null, several: (accounts?.length ?? 0) > 1 }
+      : null;
+    const seat = seatOf(provider, list, machine?.readings ?? null, picked);
+    return seat ? [seat] : [];
+  });
 }
 
 /** The limit closest to running out, across every provider. */

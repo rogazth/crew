@@ -1,7 +1,7 @@
-// The providers' plan usage at the rail's foot: a ring per chosen provider (or
-// one with the tightest limit), and a card with what is left of each chosen
-// provider's windows, when each resets, and whether it is spent ahead of or
-// behind an even pace.
+// The providers' plan usage at the rail's foot, for the workspace on screen: a
+// ring per chosen provider (or one with the tightest limit), and a card with the
+// account the workspace runs on for each, what is left of its windows, when
+// each resets, and whether it is spent ahead of or behind an even pace.
 // Mounting it also keeps the usage store fed.
 import { Popover } from "@base-ui/react/popover";
 import { ArrowRightIcon, GaugeIcon, RefreshCwIcon } from "lucide-react";
@@ -17,29 +17,30 @@ import {
   useFreshness,
   useNow,
   useReadings,
+  useSeats,
   useUsageSync,
   colorOf,
-  inOrder,
   peak,
   shownInOrder,
   useRings,
   type RingConfig,
   type Reading,
+  type Seat,
 } from "../lib/usage";
 import { hasWindows, ofProvider } from "../lib/usageData";
 import { Tokens } from "./UsageTokens";
 import { WindowRow } from "./UsageWindow";
 
-export function UsageButton({ onOpenSettings }: { onOpenSettings: () => void }) {
+/** `workspaceId` is the workspace on screen: each provider shows the account it runs on. */
+export function UsageButton({ workspaceId, onOpenSettings }: { workspaceId: string | null; onOpenSettings: () => void }) {
   useUsageSync();
   const rings = useRings();
   const fresh = useFreshness();
-  const all = useReadings();
   const now = useNow();
-  const chosen = shownInOrder(rings);
-  const readings = inOrder(rings, all).filter((reading) => chosen.includes(reading.provider));
+  const seats = useSeats(workspaceId, shownInOrder(rings));
+  const readings = seats.flatMap((seat) => (seat.reading ? [seat.reading] : []));
   const top = tightest(readings);
-  if (readings.length === 0) return null;
+  if (seats.length === 0) return null;
   const level = tone(top?.window.used ?? 0);
   const label = top
     ? `Usage: ${top.reading.name} ${top.window.label.toLowerCase()} at ${top.window.used}%`
@@ -53,7 +54,7 @@ export function UsageButton({ onOpenSettings }: { onOpenSettings: () => void }) 
         data-tauri-drag-region="false"
         className="grid size-9 shrink-0 place-items-center rounded-xl text-icon outline-none transition-colors hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-focus/50 data-popup-open:bg-selected"
       >
-        {INDICATOR === "rings" || !top ? <Rings config={rings} /> : <Ring value={top.window.used / 100} level={level} />}
+        {INDICATOR === "rings" || !top ? <Rings config={rings} readings={readings} /> : <Ring value={top.window.used / 100} level={level} />}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="right" align="end" sideOffset={12} className="z-50">
@@ -69,11 +70,8 @@ export function UsageButton({ onOpenSettings }: { onOpenSettings: () => void }) 
               />
             </div>
             <div className="flex flex-col divide-y divide-hairline px-2">
-              {readings.map((reading) => (
-                <ProviderUsage
-                  key={`${reading.provider}|${reading.account ?? ""}`}
-                  reading={reading}
-                />
+              {seats.map((seat) => (
+                <ProviderUsage key={seat.provider} seat={seat} />
               ))}
             </div>
             <Popover.Close
@@ -90,23 +88,39 @@ export function UsageButton({ onOpenSettings }: { onOpenSettings: () => void }) 
   );
 }
 
-function ProviderUsage({ reading }: { reading: Reading }) {
-  if (!hasWindows(reading) && reading.tokens === null) {
+const MISSING = { "signed-out": "Not signed in", unread: "Not read yet" } as const;
+
+/** The provider, its plan, and the account at the right: the name and, when the name does not say, who it is. */
+function SeatHeader({ seat, plan }: { seat: Seat; plan: string | null }) {
+  const who = [seat.account, seat.detail].filter(Boolean).join(", ");
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <ProviderIcon provider={seat.provider} className="size-4 shrink-0" />
+      <span className="shrink-0 text-[12.5px] font-medium">{seat.name}</span>
+      {plan && <span className="shrink-0 text-[11.5px] text-text-muted capitalize">{plan}</span>}
+      {seat.account && (
+        <span title={who} className="ml-auto flex min-w-0 items-baseline gap-1.5 text-[11.5px]">
+          <span className="truncate text-text-muted">{seat.account}</span>
+          {seat.detail && <span className="truncate text-text-muted opacity-70">{seat.detail}</span>}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ProviderUsage({ seat }: { seat: Seat }) {
+  const reading = seat.reading;
+  if (!reading || (!hasWindows(reading) && reading.tokens === null)) {
     return (
-      <div className="flex items-center gap-2 px-2 py-2.5 opacity-55">
-        <ProviderIcon provider={reading.provider} className="size-4" />
-        <span className="text-[12.5px] font-medium">{reading.name}</span>
-        <span className="ml-auto truncate text-[11.5px] text-text-muted">{reading.plan ?? "Doesn't report usage"}</span>
+      <div className="flex flex-col gap-1 px-2 py-2.5">
+        <SeatHeader seat={seat} plan={reading?.plan ?? null} />
+        <span className="pl-6 text-[11.5px] text-text-muted">{seat.missing ? MISSING[seat.missing] : "Doesn't report usage"}</span>
       </div>
     );
   }
   return (
     <div className="flex flex-col gap-3 px-2 py-2.5">
-      <div className="flex items-center gap-2">
-        <ProviderIcon provider={reading.provider} className="size-4" />
-        <span className="text-[12.5px] font-medium">{reading.name}</span>
-        {reading.plan && <span className="truncate text-[11.5px] text-text-muted capitalize">{reading.plan}</span>}
-      </div>
+      <SeatHeader seat={seat} plan={reading.plan} />
       {reading.windows.map((window) => (
         <WindowRow key={window.id} window={window} />
       ))}
@@ -145,8 +159,9 @@ function Ring({ value, level }: { value: number; level: keyof typeof STROKE }) {
  * One ring per provider that reports usage, outermost first, each filled to
  * that provider's tightest window. Past 90% a ring turns red, whatever its colour.
  */
-export function Rings({ config }: { config: RingConfig }) {
-  const readings = useReadings();
+export function Rings({ config, readings: only }: { config: RingConfig; /** The readings to draw; each provider's newest without. */ readings?: Reading[] }) {
+  const all = useReadings();
+  const readings = only ?? all;
   const rings = shownInOrder(config).flatMap((id) => {
     const reading = ofProvider(readings, id);
     return reading && hasWindows(reading) ? [{ id, color: colorOf(config, id), used: peak(reading) }] : [];

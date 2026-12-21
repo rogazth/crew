@@ -175,7 +175,7 @@ export function WorkspaceRail(props: Props) {
       <div className="flex-1" />
 
       <RailUpdate />
-      <UsageButton onOpenSettings={props.onOpenUsage} />
+      <UsageButton workspaceId={props.activeId || null} onOpenSettings={props.onOpenUsage} />
 
       {/* The foot sits under a short rule, apart from the marks. */}
       <span aria-hidden className="h-px w-5 shrink-0 bg-border-strong" />
