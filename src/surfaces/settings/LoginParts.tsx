@@ -5,11 +5,11 @@
 // (Codex, Grok), says why it failed (Try again) and that it signed in. The one
 // dialog is for the code Claude's page may give to paste back here.
 import { CheckCircle2Icon, CircleAlertIcon, LoaderCircleIcon, XIcon, type LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Button, IconButton, Overlay, TextInput } from "../../chrome/kit";
 import { ProviderIcon } from "../../chrome/ProviderIcon";
 import { waitingHint, type SignIn } from "../../hooks/useSignIn";
-import { sendCode } from "../../lib/agentAccounts";
+import { sendCode, typeCode } from "../../lib/agentAccounts";
 import type { ProviderId } from "../../lib/providers";
 import { errorText } from "../../lib/remotes";
 import { DialogGroup, DialogHeader } from "./integrations/dialog";
@@ -93,12 +93,14 @@ export function Mark({ provider, icon: Icon }: { provider?: ProviderId; icon?: L
 
 /**
  * The code Claude's page gives, to paste back, once its page was opened here.
- * Closing it leaves the sign-in waiting; it goes once the sign-in is over.
+ * Closing it leaves the sign-in waiting; it goes once the sign-in is over. A
+ * code the CLI refuses but asks again for says why under it, ready for the
+ * next; one that ends the sign-in says why on the card.
  */
 export function PasteCodeDialog({ signIn }: { signIn: SignIn }) {
   const { login, pasting } = signIn;
-  const [code, setCode] = useState("");
   if (!pasting || login?.phase !== "waiting") return null;
+  const { code } = login;
   const name = PROVIDER_META[login.provider as ProviderId]?.name ?? login.provider;
   const send = () => {
     if (!code.trim() || login.sending) return;
@@ -119,7 +121,7 @@ export function PasteCodeDialog({ signIn }: { signIn: SignIn }) {
             placeholder="Paste the code"
             aria-label="Sign-in code"
             disabled={login.sending}
-            onChange={(event) => setCode(event.target.value)}
+            onChange={(event) => typeCode(signIn.envId, signIn.accountId, event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== "Enter") return;
               event.preventDefault();
@@ -131,6 +133,11 @@ export function PasteCodeDialog({ signIn }: { signIn: SignIn }) {
             Send
           </Button>
         </div>
+        {login.codeError && (
+          <p role="alert" data-code-error className="-mt-1 pb-3 text-[12px] leading-4 text-danger">
+            {login.codeError}
+          </p>
+        )}
       </DialogGroup>
     </Overlay>
   );

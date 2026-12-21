@@ -87,22 +87,58 @@ test("a login picks up every chat it stopped, and leaves the others alone", asyn
   });
   await shot("chat-2-waiting");
 
-  // The page opened again by hand ends on a code to paste: the one dialog. A wrong one fails on the card.
-  await card().getByRole("button", { name: "Reopen" }).click();
+  // The page opened again by hand ends on a code to paste: the one dialog.
   const paste = crew.window.getByRole("dialog", { name: "Paste the sign-in code" });
-  await paste.getByRole("textbox", { name: "Sign-in code" }).waitFor();
+  const field = paste.getByRole("textbox", { name: "Sign-in code" });
+  const refused = paste.getByRole("alert");
+  const send = async (code: string) => {
+    await field.fill(code);
+    await paste.getByRole("button", { name: "Send" }).click();
+  };
+  await card().getByRole("button", { name: "Reopen" }).click();
+  await field.waitFor();
   await new Promise((done) => setTimeout(done, 300));
   await shoot("paste-claude-code");
-  await paste.getByRole("textbox", { name: "Sign-in code" }).fill("bad");
-  await paste.getByRole("button", { name: "Send" }).click();
+
+  // A code cut short: the CLI says why and asks again, and the dialog says so in seconds, ready for the next.
+  await send("bad");
+  await refused.getByText("That doesn't look like the full code.", { exact: false }).waitFor({ timeout: 8_000 });
+  assert.equal(await field.isEnabled(), true, "the code can be typed again");
+  await shoot("paste-claude-code-refused");
+
+  // Closed and opened again, it is as it was: not stuck checking.
+  await paste.getByRole("button", { name: "Close" }).click();
   await paste.waitFor({ state: "detached" });
-  await card().getByText("OAuth error: Invalid code").waitFor();
+  await card().getByRole("button", { name: "Reopen" }).click();
+  await refused.waitFor();
+  assert.equal(await field.isEnabled(), true);
+  assert.equal(await field.inputValue(), "bad", "what was typed is kept");
+
+  // Given up on halfway, a new sign-in starts clean.
+  await paste.getByRole("button", { name: "Close" }).click();
+  await card().getByRole("button", { name: "Cancel" }).click();
+  await card().getByRole("button", { name: "Sign in" }).click();
+  await card().getByText("Finish signing in in your browser").waitFor();
+  await card().getByRole("button", { name: "Reopen" }).click();
+  await field.waitFor();
+  assert.equal(await field.isEnabled(), true);
+  assert.equal(await field.inputValue(), "");
+  assert.equal(await refused.count(), 0);
+
+  // A wrong code ends the CLI's login: the card says why, with what it said.
+  await send("bad#1");
+  await paste.waitFor({ state: "detached" });
+  await card().getByText("Couldn't log in: That code wasn't accepted.", { exact: false }).waitFor();
   await shot("chat-3-failed");
 
-  // Again, and the browser comes back this time.
+  // Again: a code cut short, then the right one.
   await card().getByRole("button", { name: "Try again" }).click();
   await card().getByText("Finish signing in in your browser").waitFor();
-  await writeFile(path.join(crew.home, "fake-claude-approve"), "");
+  await card().getByRole("button", { name: "Reopen" }).click();
+  await send("half");
+  await refused.waitFor();
+  await send("good#1");
+  await paste.waitFor({ state: "detached" });
   assert.equal(await tabs.count(), before, "the sign-in opened a tab");
 
   for (const [session, asked] of [

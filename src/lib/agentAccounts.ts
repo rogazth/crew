@@ -136,7 +136,16 @@ export type Login = {
   phase: "opening" | "waiting" | "failed" | "done";
   flow: ProviderLoginFlow | null;
   error: string | null;
+  /** A code pasted back (Claude's) is being checked; never longer than the machine takes to answer. */
   sending: boolean;
+  /** The code last typed or sent, kept for its dialog opened again. */
+  code: string;
+  /** Why the CLI refused that code while it still waits for another. */
+  codeError: string | null;
+  /** Its page was opened here (by hand); kept with it, not with the card, so every card agrees. */
+  opened: boolean;
+  /** The dialog for Claude's code is up. */
+  pasting: boolean;
 };
 
 const logins = new Map<string, Login>();
@@ -163,17 +172,23 @@ function subscribeLogins(watch: () => void) {
  */
 const DONE_SHOWN_MS = { chat: 10_000, settings: 3_000 };
 
+/** How long a code the machine took waits for the event saying how its sign-in ended, before it is taken as over. */
+const CODE_ENDED_MS = 10_000;
+
 /** How a sign-in ended, on the card that started it: signed in a moment, or why it failed. */
 function listen() {
   if (listening) return;
   listening = true;
   api.onProviderLogin((event, envId) => {
+    // Whoever it is signed in as now shows, even for a sign-in given up on here as it ended.
+    if (event.phase !== "cancelled") {
+      if (event.provider === "claude") void loadAccounts(envId, "claude", true);
+      void refreshProvider(envId, event.provider);
+    }
     const prefix = `${envId}\n`;
     const found = [...logins].find(([key, login]) => key.startsWith(prefix) && login.flow?.loginId === event.loginId);
     if (!found) return;
     const [key, login] = found;
-    if (event.provider === "claude") void loadAccounts(envId, "claude", true);
-    void refreshProvider(envId, event.provider);
     if (event.phase === "done" && key === loginKey(envId, "claude", NEW_ACCOUNT)) {
       // Its card gives way to the account's own.
       putLogin(key, null);
@@ -188,7 +203,7 @@ function listen() {
         login.sessionId ? DONE_SHOWN_MS.chat : DONE_SHOWN_MS.settings,
       );
     } else if (event.phase === "failed") {
-      putLogin(key, { ...login, phase: "failed", error: event.error ?? "Sign-in failed", sending: false });
+      putLogin(key, { ...login, phase: "failed", error: event.error ?? "Sign-in failed", sending: false, pasting: false });
     } else putLogin(key, null);
   });
 }
@@ -212,7 +227,18 @@ export async function startLogin(envId: string, accountId: string, provider = "c
   const key = loginKey(envId, provider, accountId);
   const before = logins.get(key);
   if (before?.flow && before.phase !== "failed") void api.providerLoginCancel(envId, before.flow.loginId);
-  const started: Login = { provider, ...(sessionId && { sessionId }), phase: "opening", flow: null, error: null, sending: false };
+  const started: Login = {
+    provider,
+    ...(sessionId && { sessionId }),
+    phase: "opening",
+    flow: null,
+    error: null,
+    sending: false,
+    code: "",
+    codeError: null,
+    opened: false,
+    pasting: false,
+  };
   putLogin(key, started);
   // Given up on, or started again, while it was opening: the machine still started this one.
   const stale = () => logins.get(key) !== started;
@@ -239,20 +265,64 @@ export async function cancelLogin(envId: string, accountId: string, provider = "
   if (login?.flow && login.phase !== "failed") await api.providerLoginCancel(envId, login.flow.loginId);
 }
 
-/** Hands Claude's sign-in the code its page showed; its end arrives as the event. */
+/** Changes the sign-in `key` holds, if it is still flow `loginId`'s and waiting. */
+function update(key: string, loginId: string, change: (login: Login) => Partial<Login>) {
+  const login = logins.get(key);
+  if (login?.flow?.loginId === loginId && login.phase === "waiting") putLogin(key, { ...login, ...change(login) });
+}
+
+/**
+ * Hands Claude's sign-in the code its page showed. The machine answers once
+ * the CLI took it (its end then arrives as the event) or refused it and asks
+ * for another, which its dialog then says, ready for the next.
+ */
 export async function sendCode(envId: string, accountId: string, code: string) {
   const key = loginKey(envId, "claude", accountId);
   const login = logins.get(key);
-  if (!login?.flow) return;
-  putLogin(key, { ...login, sending: true });
+  if (!login?.flow || login.phase !== "waiting" || login.sending) return;
+  const { loginId } = login.flow;
+  putLogin(key, { ...login, sending: true, code, codeError: null });
   try {
-    await api.providerLoginCode(envId, login.flow.loginId, code);
+    await api.providerLoginCode(envId, loginId, code);
   } catch (reason) {
-    putLogin(key, { ...login, sending: false });
-    throw reason;
+    update(key, loginId, () => ({ sending: false, codeError: reason instanceof Error ? reason.message : String(reason) }));
+    return;
   }
+  // The CLI ended: its event says how. Should it not come (the machine dropped
+  // meanwhile), the sign-in is over all the same, not left checking.
+  setTimeout(() => update(key, loginId, () => ({ phase: "failed", error: "That sign-in is over", sending: false, pasting: false })), CODE_ENDED_MS);
 }
 
+/** Keeps what is typed in the code's dialog with the sign-in, for the dialog opened again. */
+export function typeCode(envId: string, accountId: string, code: string) {
+  const key = loginKey(envId, "claude", accountId);
+  const loginId = logins.get(key)?.flow?.loginId;
+  if (loginId) update(key, loginId, () => ({ code }));
+}
+
+/**
+ * Opens sign-in `accountId`'s page here again; Claude's ends on a code to
+ * paste back, whose dialog comes up with it.
+ */
+export function openLoginPage(envId: string, accountId: string, provider = "claude") {
+  const key = loginKey(envId, provider, accountId);
+  const flow = logins.get(key)?.flow;
+  if (!flow) return;
+  update(key, flow.loginId, () => ({ opened: true, ...(flow.takesCode && { pasting: true }) }));
+  return openUrl(flow.verificationUrl);
+}
+
+/** Closes the code's dialog; the sign-in still waits, and a code being checked still comes back to it. */
+export function closePaste(envId: string, accountId: string, provider = "claude") {
+  const key = loginKey(envId, provider, accountId);
+  const loginId = logins.get(key)?.flow?.loginId;
+  if (loginId) update(key, loginId, () => ({ pasting: false }));
+}
+
+/** The sign-in account `accountId` of `provider` runs on machine `envId`, if any. */
+export const currentLogin = (envId: string, accountId: string, provider = "claude"): Login | null =>
+  logins.get(loginKey(envId, provider, accountId)) ?? null;
+
 export function useLogin(envId: string, accountId: string, provider = "claude"): Login | null {
-  return useSyncExternalStore(subscribeLogins, () => logins.get(loginKey(envId, provider, accountId)) ?? null);
+  return useSyncExternalStore(subscribeLogins, () => currentLogin(envId, accountId, provider));
 }

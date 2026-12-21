@@ -24,7 +24,9 @@
 // login does, before any work. `claude auth login` prints its sign-in link as
 // 2.1's does and waits: $HOME/fake-claude-approve appearing (the browser came
 // back) or a code on stdin (pasted from the page) signs in, removes the file
-// and exits 0; the code `bad` fails as a wrong one does.
+// and exits 0. As 2.1.351's does, a code with no `#` in it is refused on
+// stderr and asked for again, and one starting `bad#` fails as a wrong one
+// does, ending the login.
 //
 // Every launch appends its argv, cwd, pid and CLAUDE_CONFIG_DIR as one JSON
 // line to $HOME/fake-claude.log.
@@ -62,18 +64,33 @@ if (argv[0] === "auth" && argv[1] === "login") {
       process.stdout.write("\nLogin successful.\n");
       process.exit(0);
     };
+    // The login cancelled kills the CLI it runs in: this goes with it.
+    const parent = process.ppid;
     setInterval(() => {
       if (fs.existsSync(approve)) signedIn();
+      try {
+        process.kill(parent, 0);
+      } catch {
+        process.exit(1);
+      }
     }, 100);
     let typed = "";
     process.stdin.on("data", (chunk) => {
       typed += chunk;
-      if (!typed.includes("\n")) return;
-      if (typed.trim() === "bad") {
-        process.stderr.write("OAuth error: Invalid code\n");
-        process.exit(1);
+      while (typed.includes("\n")) {
+        const at = typed.indexOf("\n");
+        const code = typed.slice(0, at).trim();
+        typed = typed.slice(at + 1);
+        if (!code.includes("#")) {
+          process.stderr.write("That doesn't look like the full code. Copy all of it, including the # in the middle.\n");
+          continue;
+        }
+        if (code.startsWith("bad#")) {
+          process.stderr.write("Couldn't log in: That code wasn't accepted. Sign in again to get a new code.\n");
+          process.exit(1);
+        }
+        signedIn();
       }
-      signedIn();
     });
   };
   const { spawnSync: run } = process.getBuiltinModule("node:child_process");
