@@ -182,6 +182,12 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [place]);
+  // Nor does a rename stay open there: its row kept what was typed as it went (RenameRow).
+  const [shownPlace, setShownPlace] = useState(place);
+  if (shownPlace !== place) {
+    setShownPlace(place);
+    setRenaming(null);
+  }
   const filtering = query.trim().length > 0;
   const activeId = props.activeSessionId;
   const main = props.worktrees.find((tree) => tree.main)?.path ?? props.workspace.path;

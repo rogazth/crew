@@ -116,6 +116,8 @@ type ChatAnswer = {
   named: { id: string; score: number }[];
   /** What was last said in each one found only by name, for its second line. */
   last: Map<string, string>;
+  /** The messages could not be searched: only names answered. */
+  failed: boolean;
 };
 
 /** The last thing said in a page of a transcript, on one line, its markdown marks dropped. */
@@ -146,7 +148,8 @@ function useChatSearch(query: string, enabled: boolean, sessions: Session[]): [C
           })
           .sort((a, b) => b.score - a.score)
           .slice(0, NAME_LIMIT);
-        const hits = await api.searchMessages({ query, sessionIds: [], limit: HIT_LIMIT, sort: "relevance" }).catch(() => []);
+        const searched = await api.searchMessages({ query, sessionIds: [], limit: HIT_LIMIT, sort: "relevance" }).catch(() => null);
+        const hits = searched ?? [];
         const spoken = new Set(hits.filter((hit) => SAID.has(hit.role)).map((hit) => hit.sessionId));
         const nameOnly = named.filter((entry) => !spoken.has(entry.id));
         const last = new Map(
@@ -157,7 +160,7 @@ function useChatSearch(query: string, enabled: boolean, sessions: Session[]): [C
             }),
           ),
         );
-        if (live) setAnswer({ query, hits, named, last });
+        if (live) setAnswer({ query, hits, named, last, failed: searched === null });
       })();
     }, DEBOUNCE_MS);
     return () => {
@@ -321,6 +324,17 @@ export function CommandPalette(props: Props) {
     return items(suggested.slice(0, SUGGESTED));
   }, [activeWorkspaceId, found, props, query, recentCommands, rememberCommand, shown, workspaces]);
 
+  // Chats still on screen for an earlier query: an Enter waits for the answer to what is typed, on the row it was on.
+  const stale = shown === "chats" && query !== "" && found?.query !== query;
+  const pressed = useRef<number | null>(null);
+  useEffect(() => {
+    const at = pressed.current;
+    if (at === null || stale) return;
+    pressed.current = null;
+    const row = rows[at] ?? rows[0];
+    if (row) (row.kind === "chat" ? row.row : row.item).run();
+  }, [rows, stale]);
+
   useEffect(() => {
     list.current?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
@@ -330,6 +344,7 @@ export function CommandPalette(props: Props) {
   }, [rows]);
 
   function switchTo(next: PaletteMode) {
+    pressed.current = null;
     setMode(next);
     setRaw("");
     forgetAnswer();
@@ -346,14 +361,20 @@ export function CommandPalette(props: Props) {
     }
     if (event.key === "ArrowDown" || (event.ctrlKey && event.key === "n")) {
       event.preventDefault();
+      pressed.current = null;
       return setCursor((c) => Math.min(c + 1, rows.length - 1));
     }
     if (event.key === "ArrowUp" || (event.ctrlKey && event.key === "p")) {
       event.preventDefault();
+      pressed.current = null;
       return setCursor((c) => Math.max(c - 1, 0));
     }
     if (event.key === "Enter") {
       event.preventDefault();
+      if (stale) {
+        pressed.current = cursor;
+        return;
+      }
       const row = rows[cursor];
       if (row) (row.kind === "chat" ? row.row : row.item).run();
     }
@@ -391,6 +412,7 @@ export function CommandPalette(props: Props) {
             aria-label="Search"
             spellCheck={false}
             onChange={(event) => {
+              pressed.current = null;
               setRaw(event.target.value);
               setCursor(0);
               // Emptied, the last answer goes: the next word typed starts from the suggestions, not from it.
@@ -406,6 +428,11 @@ export function CommandPalette(props: Props) {
         </Tabs.Root>
         {/* What scrolls fades at its edges instead of meeting a line. */}
         <div ref={list} onScroll={(event) => scrollShadow(event.currentTarget)} className="crew-scroll-shadow max-h-[56vh] overflow-y-auto px-1.5 pt-1.5 pb-2 [--fade-size:24px]">
+          {found?.failed && shown === "chats" && (
+            <p role="alert" data-error className="px-2.5 py-1.5 text-[12px] text-danger">
+              Could not search messages
+            </p>
+          )}
           {rows.map((row, index) => {
             const group = groupOf(row);
             const header = group && group !== groupOf(rows[index - 1]) ? group : null;
@@ -432,7 +459,7 @@ export function CommandPalette(props: Props) {
               </div>
             );
           })}
-          {rows.length === 0 && <ListNote>{query ? "No matches" : EMPTY[shown]}</ListNote>}
+          {rows.length === 0 && !(found?.failed && shown === "chats") && <ListNote>{query ? "No matches" : EMPTY[shown]}</ListNote>}
         </div>
       </div>
     </div>

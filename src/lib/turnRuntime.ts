@@ -358,10 +358,8 @@ function catchUpOnCard(id: string) {
   void resync(id);
 }
 
-/** Session deleted: kill whatever it was running and drop its transcript cache. */
-export async function dispose(id: string): Promise<void> {
-  const busy = transcript.read(id).working || statuses.get(id) === "working" || statuses.get(id) === "needs-input";
-  if (busy) await api.turnStop(id).catch(() => undefined);
+/** The daemon deleted the session, and stopped what it ran as it did: drop what this window holds of it. */
+export function dispose(id: string): void {
   transcript.forget(id);
   statuses.delete(id);
   seenDone.delete(id);
