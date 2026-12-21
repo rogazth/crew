@@ -39,7 +39,7 @@ const Markdown = lazy(() => import("./Markdown").then((m) => ({ default: m.Markd
  */
 export const UserMessage = memo(function UserMessage({ block }: { block: Block }) {
   if (block.fromBot) return <Letter block={block} from={block.fromBot} />;
-  // One still queued is drawn with the rest of the queue, under one label (`QueuedGroup`).
+  // One still queued is drawn with the rest of the queue, dimmed (`QueuedGroup`).
   // A message from before the links carries a note of ids for the agent; the bubble shows what you wrote.
   const { body, agents } = splitAgentNote(block.text ?? "");
   return (

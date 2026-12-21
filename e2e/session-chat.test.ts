@@ -378,6 +378,11 @@ function bubble(text: string) {
   return crew.window.locator("[data-bubble]:visible", { hasText: text });
 }
 
+/** The person's message the agent has not read yet: drawn dimmed, with no word to say so. */
+function dimmed(text: string) {
+  return crew.window.locator("[data-bubble].opacity-60:visible", { hasText: text });
+}
+
 /** What waits for the next turn, at the transcript's foot. A steer is not among them: the running turn has it. */
 function queuedBubbles() {
   return crew.window.locator("[data-queued-bubble]:visible");
@@ -427,21 +432,45 @@ test("a message sent while a turn works is steered into it: its bubble shows at 
   await idle(session);
 });
 
-test("a steer the turn has not read yet waits at the transcript's foot, and becomes its bubble once it is read", async () => {
+test("a steer the turn has not read yet waits dimmed at the transcript's foot, and becomes its bubble once it is read", async () => {
   const { session, cwd } = await workingChat(8);
   // The fake reads a message that starts with "late " three seconds after it came.
   await sendWhileWorking("late check the logs", "steer");
-  const pinned = crew.window.getByText("Queued", { exact: true }).filter({ visible: true });
-  await pinned.waitFor();
-  await bubble("late check the logs").waitFor();
-  // Taken into the turn: it does not wait.
+  const pending = dimmed("late check the logs");
+  await pending.waitFor();
+  // Unread, it waits under the turn's working line: the turn is not at it yet.
+  const line = () => crew.window.getByText(/^Working/).filter({ visible: true }).first().boundingBox();
+  const [early, unread] = [await line(), await pending.boundingBox()];
+  assert.ok(early && unread && unread.y > early.y + early.height, "the unread message is not under Working");
+  // Only the dimming says it is not read yet: no word beside it.
+  assert.equal(await crew.window.getByText("Queued", { exact: true }).filter({ visible: true }).count(), 0);
+  // Taken into the turn: it does not wait for the next one.
   assert.equal(await queuedBubbles().count(), 0);
   assert.deepEqual(await heard(cwd, session), ["work 8"]);
-  await pinned.waitFor({ state: "detached" });
+  await pending.waitFor({ state: "detached" });
   await bubble("late check the logs").waitFor();
   assert.deepEqual(await heard(cwd, session), ["work 8", "late check the logs"]);
+  // Read, it is a message like the rest, and the turn goes on under it.
+  const taken = await bubble("late check the logs").boundingBox();
+  const working = await line();
+  assert.ok(taken && working && working.y > taken.y + taken.height, "Working is not under the message it took");
   await said("Also: late check the logs").waitFor();
   await idle(session);
+});
+
+test("a steer the turn ends without reading goes by itself as the next turn, answered once", async () => {
+  const { session, cwd } = await workingChat(2);
+  // Read three seconds after it came: the turn is over by then.
+  await sendWhileWorking("late look at this too", "steer");
+  await dimmed("late look at this too").waitFor();
+  await said("Reply 2: late look at this too").waitFor();
+  assert.deepEqual(await heard(cwd, session), ["work 2", "late look at this too"]);
+  await idle(session);
+  assert.equal(await bubble("late look at this too").count(), 1, "the message shows twice");
+  assert.equal(await dimmed("late look at this too").count(), 0, "the message still looks unread");
+  assert.equal(await replies(/^Reply 2/).count(), 1, "the message was answered twice");
+  assert.equal(await queuedBubbles().count(), 0);
+  assert.equal((await launchesOf(session)).length, 1);
 });
 
 test("⌘↵ while a turn works queues the message: its bubble waits, and it goes as the next turn", async () => {

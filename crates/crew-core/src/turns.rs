@@ -138,6 +138,14 @@ const CACHE_TTL_ENV: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
 const COMPACT_WINDOW_ENV: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 
 const BACKGROUND_GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 600 });
+/// How long after a completed turn the CLI has to start a turn of its own on
+/// the steers it left unread. Claude starts it at once, its `init` a few tens
+/// of milliseconds after the `result`.
+const STEER_GRACE: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 5000 });
+/// How many times a CLI that keeps the steers a turn left unread is asked
+/// again to let go of them, a [`STEER_GRACE`] apart; after that they stay its
+/// own, till it starts a turn on them or ends.
+const TAKE_BACK_TRIES: u32 = 3;
 /// How long a session's process stays up with no turn on it before it is let
 /// go. A process holds its CLI and its MCP servers in memory; the next message
 /// resumes the conversation by its provider id, so letting go costs only the
@@ -564,6 +572,14 @@ struct InFlightTool {
     partial_json: String,
 }
 
+/// The steers a turn left unread, taken back from its process by
+/// [`TurnHost::take_unread`], and whether that process has work running.
+struct Unread {
+    epoch: u64,
+    steers: Vec<Steer>,
+    working: bool,
+}
+
 /// A message written into a running Claude turn, not yet read by it.
 struct Steer {
     /// Exactly what was written, to know its echo.
@@ -592,6 +608,32 @@ pub(crate) struct Extra {
     text: String,
     from: crew_protocol::BotRef,
     kind: Option<crew_protocol::LetterKind>,
+}
+
+/// The steers a replayed user message is, by their place in `steers`, in the
+/// order it replays them: the whole message one steer, or, as Claude replays
+/// steers that came close together, a text block each. A replay that is not
+/// all steers is none: it is the turn's own message.
+fn echoed_steers(steers: &[Steer], rec: &Map<String, Value>) -> Vec<usize> {
+    let Some(echo) = crate::providers::claude::replayed_text(rec) else {
+        return Vec::new();
+    };
+    if let Some(at) = steers.iter().position(|steer| steer.sent.trim() == echo) {
+        return vec![at];
+    }
+    let parts = crate::providers::claude::replayed_parts(rec);
+    let mut found: Vec<usize> = Vec::new();
+    for part in &parts {
+        let hit = steers.iter().enumerate().position(|(at, steer)| !found.contains(&at) && steer.sent.trim() == part.as_str());
+        if let Some(at) = hit {
+            found.push(at);
+        }
+    }
+    if found.len() == parts.len() && parts.len() > 1 {
+        found
+    } else {
+        Vec::new()
+    }
 }
 
 impl Steer {
@@ -738,6 +780,12 @@ struct ClaudeLive {
     /// is not the outcome of the turn, which ended when it was stopped, nor of
     /// the next one. Its background work is still heard.
     mute: bool,
+    /// A turn the CLI began while muted, whose `result` is still to come:
+    /// what lifts a mute no stop armed (see [`TurnHost::take_unread`]).
+    muted_init: bool,
+    /// The `interrupt` that takes back unread steers, still to be answered:
+    /// its answer, read in line order, lifts the mute it set.
+    flush_call: Option<String>,
     active: bool,
     turn_tx: Option<oneshot::Sender<TurnOutcome>>,
     emitted_assistant: String,
@@ -781,6 +829,8 @@ impl ClaudeLive {
             subagents: Subagents::default(),
             cancelled: false,
             mute: false,
+            muted_init: false,
+            flush_call: None,
             active: false,
             turn_tx: None,
             emitted_assistant: String::new(),
@@ -802,6 +852,7 @@ impl ClaudeLive {
         self.tools_by_id.clear();
         self.cancelled = false;
         self.mute = false;
+        self.muted_init = false;
         self.held = false;
         self.self_started = self_started;
         self.active = true;
@@ -1626,6 +1677,20 @@ impl TurnHost {
             Some("queue") => SendMode::Queue,
             Some(other) => return Err(format!("mode is auto, steer or queue, not \"{other}\"")),
         };
+        // Steers the last turn ended without reading, still held while the CLI
+        // might start its own turn on them, go back in the box ahead of this
+        // message: they go first, in the same turn as it or before it. A CLI
+        // asked to let go of them answers on its own thread, and this message
+        // waits in the box behind them meanwhile.
+        if let Some(taken) = self.take_unread(&session.id, None) {
+            if taken.working {
+                let host = self.clone();
+                let id = session.id.clone();
+                thread::spawn(move || host.settle_unread(&id, taken, 0, true));
+            } else {
+                self.settle_unread(&session.id, taken, 0, false);
+            }
+        }
         if !self.is_running(&session.id) && mailbox::waiting_count(&self.store, &session.id)? == 0 {
             let started = if drive == Some(Driven::Bot) {
                 self.start_user_turn(params.clone()).map(|started| TurnStarted { delivery: Some("started".into()), ..started })
@@ -2582,6 +2647,18 @@ impl TurnHost {
     /// ask that outlived its process must not reach the next one, whose
     /// control ids start over and whose `initialize` would take its answer.
     fn claude_control_on(&self, session_id: &str, epoch: Option<u64>, request: Value) -> Result<Value, String> {
+        self.claude_control_marked(session_id, epoch, request, |_, _| {})
+    }
+
+    /// [`TurnHost::claude_control_on`], with `mark` given the process and the
+    /// request's id as it is sent.
+    fn claude_control_marked(
+        &self,
+        session_id: &str,
+        epoch: Option<u64>,
+        request: Value,
+        mark: impl FnOnce(&mut ClaudeLive, &str),
+    ) -> Result<Value, String> {
         let timeout = control_timeout(&request);
         let (tx, rx) = mpsc::channel();
         let id = {
@@ -2595,6 +2672,7 @@ impl TurnHost {
             let id = format!("ctrl-{}", live.next_control);
             live.next_control += 1;
             live.calls.insert(id.clone(), tx);
+            mark(live, &id);
             id
         };
         let forget = || {
@@ -2797,8 +2875,14 @@ impl TurnHost {
                     // it still held go back in the box. One that never came
                     // up is the launch's to report.
                     drop(map);
-                    self.detach(session_id);
+                    let returned = self.detach(session_id);
                     self.close_tray(session_id);
+                    // Steers a completed turn left with it go as the next
+                    // turn, unless the daemon is going: no CLI is launched
+                    // on its way out, and they wait in the box.
+                    if returned && !self.agents.closing() {
+                        self.drain_mailbox(session_id);
+                    }
                 }
             }
             Live::Codex(row) => {
@@ -2988,17 +3072,21 @@ impl TurnHost {
     /// Forget a session's process. The steers a Claude process still held,
     /// which no turn will read now, go back in the box under the ids they were
     /// written with.
-    fn detach(&self, session_id: &str) {
+    /// Returns whether any went back.
+    fn detach(&self, session_id: &str) -> bool {
         let gone = self.lock().remove(session_id);
         self.idle.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
         match gone {
             Some(Live::Claude(mut live)) => {
-                for steer in std::mem::take(&mut live.steers) {
+                let steers = std::mem::take(&mut live.steers);
+                let any = !steers.is_empty();
+                for steer in steers {
                     steer.put_back(&self.store, session_id);
                 }
+                any
             }
             Some(Live::Opencode(live)) => self.opencode_forget(*live, session_id),
-            _ => {}
+            _ => false,
         }
     }
 
@@ -3027,10 +3115,12 @@ impl TurnHost {
 
     /// Let go of a session's process: kill it, drop its entry, and close the
     /// tray, since what it ran in the background went with it.
-    pub fn release(&self, session_id: &str) {
+    /// Returns whether steers it held went back in the box.
+    pub fn release(&self, session_id: &str) -> bool {
         self.agents.kill(session_id);
-        self.detach(session_id);
+        let returned = self.detach(session_id);
         self.close_tray(session_id);
+        returned
     }
 
     /// Whether a session's process stays up past [`RELEASE_AFTER`]: its
@@ -3056,7 +3146,11 @@ impl TurnHost {
             if !due || self.is_running(&id) || self.idle_since(&id) != Some(since) {
                 continue;
             }
-            self.release(&id);
+            // Steers a completed turn left with it go as the next turn, but
+            // not on the daemon's way out.
+            if self.release(&id) && !self.agents.closing() {
+                self.drain_mailbox(&id);
+            }
             released.push(id);
         }
         released
@@ -4101,16 +4195,22 @@ impl TurnHost {
     ///
     /// A steer the turn ended before reading is not lost. After a result the
     /// CLI still holds it, and starts a turn of its own on it, whose echo puts
-    /// it in the transcript: it stays the process's. A stop took it back from
+    /// it in the transcript: it stays the process's. A CLI that starts none
+    /// within [`STEER_GRACE`] has let it go, and it is sent again
+    /// ([`TurnHost::resend_unread`]). A stop took it back from
     /// the CLI (`cancel_queued`) and a failure leaves nobody to start that
     /// turn: then it waits in the box, and the end of this turn hands it over
     /// as the next one, or leaves it to the user after a stop.
     fn claude_turn_ended(&self, session: &crate::session::Session, outcome: &TurnOutcome) {
         let session_id = session.id.as_str();
+        let mut watch = None;
         let unread = match self.lock().get_mut(session_id) {
             Some(Live::Claude(live)) => {
                 drop_pending(live);
                 if matches!(outcome, TurnOutcome::Completed) {
+                    if !live.steers.is_empty() {
+                        watch = Some((live.epoch, live.turn));
+                    }
                     Vec::new()
                 } else {
                     std::mem::take(&mut live.steers)
@@ -4122,6 +4222,139 @@ impl TurnHost {
             steer.put_back(&self.store, session_id);
         }
         self.park(session, matches!(outcome, TurnOutcome::Completed | TurnOutcome::Stopped));
+        if let Some((epoch, turn)) = watch {
+            let host = self.clone();
+            let id = session_id.to_string();
+            self.after(STEER_GRACE, move || host.resend_unread(&id, epoch, turn, 0));
+        }
+    }
+
+    /// The steers a completed turn left unread, still held [`STEER_GRACE`]
+    /// after it with no turn of the CLI's begun on them: the CLI let them go,
+    /// and they are sent as the next turn. Its own thread: taking them back
+    /// may wait on the CLI's answer. `tries` counts the times the CLI kept
+    /// them before.
+    fn resend_unread(&self, session_id: &str, epoch: u64, turn: u64, tries: u32) {
+        let host = self.clone();
+        let id = session_id.to_string();
+        thread::spawn(move || {
+            if host.agents.closing() {
+                return;
+            }
+            if let Some(taken) = host.take_unread(&id, Some((epoch, turn))) {
+                host.settle_unread(&id, taken, tries, true);
+            }
+        });
+    }
+
+    /// Take back the steers a completed turn left unread on its process, to
+    /// put them in the box as they were, ahead of anything sent since. `at` is
+    /// the process and turn that left them, or `None` for whichever did (a
+    /// message of the user's is on its way in). [`TurnHost::settle_unread`]
+    /// finishes it.
+    ///
+    /// Sent again to a CLI that still holds them, they would be read twice,
+    /// so the CLI is let go of them first. A process with nothing in the
+    /// background goes, and the next turn launches one that resumes the
+    /// conversation. One with work running keeps it: it is asked to drop what
+    /// it holds (`interrupt` with `cancel_queued`, which an idle CLI answers
+    /// with no `result` and which spares its tasks), and only a CLI that says
+    /// it holds nothing more (`still_queued` empty, which Claude Code 2.1.337
+    /// always reports) has them sent again; one that does not answer, or still
+    /// holds some, keeps them, and is given another [`STEER_GRACE`] to start
+    /// its own turn on them.
+    ///
+    /// All of it under the session's claim in `running`, taken here with the
+    /// checks as [`TurnHost::adopt_claude_turn`] takes it: a turn begun a
+    /// moment before (its message not written yet) is not run over, and one
+    /// sent meanwhile waits in the box. Muted from the same moment, till the
+    /// interrupt's answer: a turn the CLI began before it read the interrupt
+    /// is cut by it, and is not heard; one it begins after is adopted.
+    fn take_unread(&self, session_id: &str, at: Option<(u64, u64)>) -> Option<Unread> {
+        let working = self.background.read(session_id, |board| !board.running().is_empty()).unwrap_or(true);
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.lock();
+        let Some(Live::Claude(live)) = map.get_mut(session_id) else {
+            return None;
+        };
+        let stale = at.is_some_and(|(epoch, turn)| live.epoch != epoch || live.turn != turn);
+        if stale || running.contains(session_id) || live.active || live.mute || live.steers.is_empty() {
+            return None;
+        }
+        live.mute = true;
+        live.muted_init = false;
+        running.insert(session_id.to_string());
+        Some(Unread { epoch: live.epoch, steers: std::mem::take(&mut live.steers), working })
+    }
+
+    /// The end of [`TurnHost::take_unread`]: the CLI let go of the steers, or
+    /// the process goes, and they are put back in the box; or the CLI keeps
+    /// them, and they are its own again, watched another [`STEER_GRACE`] (at
+    /// most [`TAKE_BACK_TRIES`] times). Then the claim goes: to a turn the CLI
+    /// began meanwhile, which is the session's now, and with `drain` the box
+    /// is handed over, whatever became of the steers, so nothing sent during
+    /// the claim is left in it.
+    fn settle_unread(&self, session_id: &str, taken: Unread, tries: u32, drain: bool) {
+        let Unread { epoch, steers, working } = taken;
+        let mut unread = Some(steers);
+        if working {
+            let answer = self.claude_control_marked(
+                session_id,
+                Some(epoch),
+                json!({ "subtype": "interrupt", "cancel_queued": true }),
+                |live, id| live.flush_call = Some(id.to_string()),
+            );
+            let let_go = answer
+                .as_ref()
+                .is_ok_and(|answer| answer.get("still_queued").and_then(Value::as_array).is_some_and(Vec::is_empty));
+            let mut watch = None;
+            if let Some(Live::Claude(live)) = self.lock().get_mut(session_id) {
+                if live.epoch == epoch {
+                    // Not answered: the mute is lifted here. A turn the CLI
+                    // began meanwhile lifts it at its `result`.
+                    if live.flush_call.take().is_some() && !live.muted_init {
+                        live.mute = false;
+                    }
+                    if !let_go {
+                        let mut held = unread.take().unwrap_or_default();
+                        held.append(&mut live.steers);
+                        live.steers = held;
+                        // A turn that runs on them now watches them at its end.
+                        if !live.active && tries + 1 < TAKE_BACK_TRIES {
+                            watch = Some(live.turn);
+                        }
+                    }
+                }
+            }
+            tracing::info!(session_id, let_go, error = answer.err().as_deref(), "claude.steer.take_back");
+            if let Some(turn) = watch {
+                let host = self.clone();
+                let id = session_id.to_string();
+                self.after(STEER_GRACE, move || host.resend_unread(&id, epoch, turn, tries + 1));
+            }
+        } else {
+            self.release(session_id);
+        }
+        let unread = unread.unwrap_or_default();
+        if !unread.is_empty() {
+            tracing::info!(session_id, steers = unread.len(), relaunch = !working, "claude.steer.resend");
+        }
+        for steer in unread {
+            steer.put_back(&self.store, session_id);
+        }
+        let adopted = {
+            let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+            running.remove(session_id);
+            self.claim_unclaimed(&mut running, session_id)
+        };
+        if let Some(rx) = adopted {
+            if let Ok(Some(row)) = session::get(&self.store, session_id.to_string()) {
+                self.watch_adopted(&row, rx);
+            }
+        }
+        if drain && !self.agents.closing() {
+            self.drain_mailbox(session_id);
+        }
     }
 
     /// Take a turn the CLI started by itself as one nobody sent: the session
@@ -4924,7 +5157,17 @@ impl TurnHost {
         // starts nothing and the turn's own lines go on.
         if let Some((id, result)) = parse_control_response(&rec) {
             let waiter = match self.lock().get_mut(session_id) {
-                Some(Live::Claude(live)) => live.calls.remove(&id),
+                Some(Live::Claude(live)) => {
+                    // Lines after this answer are a turn the CLI began after
+                    // it let go of the steers: heard, and adopted.
+                    if live.flush_call.as_deref() == Some(id.as_str()) {
+                        live.flush_call = None;
+                        if !live.muted_init {
+                            live.mute = false;
+                        }
+                    }
+                    live.calls.remove(&id)
+                }
                 _ => None,
             };
             if let Some(waiter) = waiter {
@@ -4944,6 +5187,22 @@ impl TurnHost {
         let fast_reason = string_field(Some(&rec), "fast_mode_disabled_reason");
         if fast_state.is_some() || fast_reason.is_some() {
             crate::provider_session::note_claude_fast_mode(fast_state.as_deref(), fast_reason.as_deref());
+        }
+
+        // A steer echoed with no turn running: the CLI took it into a turn of
+        // its own, whose `init` came before the turn that left it unread had
+        // settled, or never came. That turn is the CLI's, as one it starts on
+        // `init` is: the steer is read in it, and its reply answers it.
+        if string_field(Some(&rec), "type").as_deref() == Some("user") {
+            let adopt = match self.lock().get(session_id) {
+                Some(Live::Claude(live)) if !live.active && !live.mute && !echoed_steers(&live.steers, &rec).is_empty() => {
+                    Some(live.epoch)
+                }
+                _ => None,
+            };
+            if let Some(epoch) = adopt {
+                self.adopt_claude_turn(session_id, epoch);
+            }
         }
 
         let mut events = Vec::new();
@@ -5011,7 +5270,11 @@ impl TurnHost {
                 // work, which the interrupt spared, is heard.
                 if type_name.as_deref() == Some("result") {
                     live.mute = false;
+                    live.muted_init = false;
                     live.cancelled = false;
+                }
+                if type_name.as_deref() == Some("system") && subtype.as_deref() == Some("init") {
+                    live.muted_init = true;
                 }
                 if !tasks {
                     return;
@@ -5229,33 +5492,8 @@ impl TurnHost {
                 // here, where the model read it, whether in the turn it was
                 // written into or in the one the CLI starts by itself on a
                 // steer a turn left unread.
-                if let Some(echo) = crate::providers::claude::replayed_text(&rec).filter(|_| live.active) {
-                    // Steers that came close together are replayed as one
-                    // message, a text block each: each block is its steer.
-                    let whole = live.steers.iter().position(|steer| steer.sent.trim() == echo);
-                    let matched: Vec<usize> = match whole {
-                        Some(at) => vec![at],
-                        None => {
-                            let parts = crate::providers::claude::replayed_parts(&rec);
-                            let mut found: Vec<usize> = Vec::new();
-                            for part in &parts {
-                                let hit = live
-                                    .steers
-                                    .iter()
-                                    .enumerate()
-                                    .position(|(at, steer)| !found.contains(&at) && steer.sent.trim() == part.as_str());
-                                if let Some(at) = hit {
-                                    found.push(at);
-                                }
-                            }
-                            // Only a replay that is all steers: one that is not is the turn's own message.
-                            if found.len() == parts.len() && parts.len() > 1 {
-                                found
-                            } else {
-                                Vec::new()
-                            }
-                        }
-                    };
+                if live.active && crate::providers::claude::replayed_text(&rec).is_some() {
+                    let matched = echoed_steers(&live.steers, &rec);
                     if !matched.is_empty() {
                         // Taken in the order they were replayed in; the rest stay, in theirs.
                         let mut slots: Vec<Option<Steer>> = std::mem::take(&mut live.steers).into_iter().map(Some).collect();
@@ -5763,6 +6001,16 @@ impl TurnHost {
 
     pub(crate) fn test_agents(&self) -> &AgentHost {
         &self.agents
+    }
+
+    /// Claims a session in `running` as a turn begins, or lets it go, with no turn.
+    pub(crate) fn test_claim(&self, session_id: &str, on: bool) {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if on {
+            running.insert(session_id.to_string());
+        } else {
+            running.remove(session_id);
+        }
     }
 
     pub(crate) fn test_store(&self) -> &crate::store::Store {
