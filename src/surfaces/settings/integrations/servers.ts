@@ -4,6 +4,7 @@
 // is providers.ts, the components clis.tsx.
 import type { ProviderInventory, ProviderServer, RegistryServer } from "../../../lib/protocol";
 import type { ProviderId } from "../../../lib/providers";
+import { CONTINUE_SIGN_IN } from "../../../lib/signInPage";
 import { PROVIDER_META } from "../providerMeta";
 import { brandOfServer as brandOfRegistry, serverName, type Brand } from "./brand";
 import type { Tone } from "./lib";
@@ -55,7 +56,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export type Group = { key: string; name: string; servers: Server[]; registry: RegistryServer | undefined };
 
 /** What a copy is doing in this window: a sign-in under way, a new try, or a removal. */
-export type Busy = "signing-in" | "starting" | "checking" | "removing" | null;
+/** "in-browser": signing in on a page in the person's browser, which they may want out of. */
+export type Busy = "signing-in" | "in-browser" | "starting" | "checking" | "removing" | null;
 
 /**
  * Every server on the machine, grouped by name: what needs the person first,
@@ -159,7 +161,7 @@ function whereOf(servers: Server[]): string {
  */
 export function groupStatus(group: Group, busy: (server: Server) => Busy): { tone: Tone | undefined; text: string } {
   const on = group.servers.filter((x) => !isOff(x));
-  if (group.servers.some((x) => busy(x) === "signing-in")) return { tone: "info", text: "Signing in…" };
+  if (group.servers.some((x) => busy(x) === "signing-in" || busy(x) === "in-browser")) return { tone: "info", text: "Signing in…" };
   if (on.some((x) => x.state === "pending" || busy(x) === "starting")) return { tone: "info", text: `Starting in ${whereOf(group.servers)}…` };
   if (on.length === 0) return { tone: undefined, text: `Off in ${whereOf(group.servers)}` };
   const failed = on.find((x) => x.state === "failed");
@@ -202,6 +204,7 @@ export type Fix = "sign-in" | "claude.ai" | "retry" | null;
 export function rowStatus(server: Server, busy: Busy): { text: string; working: boolean; problem: boolean; fix: Fix } {
   const cli = providerName(server.provider);
   if (busy === "signing-in") return { text: "Signing in…", working: true, problem: false, fix: null };
+  if (busy === "in-browser") return { text: CONTINUE_SIGN_IN, working: true, problem: false, fix: null };
   if (busy === "checking") return { text: "Checking…", working: true, problem: false, fix: null };
   if (busy === "removing") return { text: "Removing…", working: true, problem: false, fix: null };
   if (server.offInCrew) return { text: perSpawn(server.provider) ? "Off" : "Off, also outside the app", working: false, problem: false, fix: null };

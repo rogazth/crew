@@ -9,7 +9,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { launchCrew, MOD, openConnectorSettings, pressChord, waitFor, workspaceMark, type Crew } from "./harness.ts";
+import { approvingSignIns, launchCrew, MOD, openConnectorSettings, pressChord, waitFor, workspaceMark, type Crew } from "./harness.ts";
 import type { Connector } from "../src/lib/protocol.ts";
 
 const FAKE = path.join(fileURLToPath(new URL("..", import.meta.url)), "target/debug/examples/fake_connector");
@@ -47,11 +47,13 @@ test("a workspace adds an account it doesn't use, takes one out, and a draft wai
   const add = page.getByRole("dialog", { name: "Add an account to Fake" });
   await add.getByRole("radio", { name: /^Specific workspaces/ }).click();
   await add.getByRole("checkbox", { name: /^site/ }).click();
-  await add.getByRole("button", { name: "Sign in" }).click();
-  const account = await waitFor(async () => {
-    const a = await accountOfFake();
-    return a?.state === "connected" ? a : undefined;
-  }, { message: "the sign-in lands" });
+  const account = await approvingSignIns(crew, async () => {
+    await add.getByRole("button", { name: "Sign in" }).click();
+    return waitFor(async () => {
+      const a = await accountOfFake();
+      return a?.state === "connected" ? a : undefined;
+    }, { message: "the sign-in lands" });
+  });
 
   // app doesn't use it: its dialog says so, and "Add connector" brings it in.
   await workspaceMark(crew, "app").click();

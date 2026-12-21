@@ -112,6 +112,8 @@ export function MachineRow({ envId, title, servers, busy }: { envId: string; tit
   const removable = servers.filter((x) => x.canRemove);
   const kept = servers.filter((x) => !x.canRemove);
   const removing = servers.some((x) => busy(x) === "removing");
+  // A sign-in waiting in the person's browser: they can give up on it from here.
+  const away = servers.find((x) => busy(x) === "in-browser");
   const menu: Omit<MenuAction, "hotkey">[] = [
     {
       id: "remove",
@@ -146,6 +148,7 @@ export function MachineRow({ envId, title, servers, busy }: { envId: string; tit
         </span>
       </span>
       {fix && online && <RowAction label={fix.label} onClick={fix.run} />}
+      {away && <RowAction label="Cancel" onClick={() => serverActions.cancelSignIn(envId, away)} />}
       <RowMenu label={`More for ${name}`} actions={menu} onPick={pick} />
       <ConfirmDialog confirm={confirm} onAsk={setConfirm} onClose={() => setConfirm(null)} />
     </div>

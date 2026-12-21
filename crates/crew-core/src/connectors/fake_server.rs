@@ -40,11 +40,20 @@ pub struct Options {
     /// naming the account, and the scopes granted kept per grant across
     /// sign-ins that ask for more (`include_granted_scopes`).
     pub google: Option<String>,
+    /// Say the sign-in takes `prompt=select_account`.
+    pub account_picker: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { access_ttl: Duration::from_secs(3600), sse: false, refuse_dcr: false, confidential: false, google: None }
+        Options {
+            access_ttl: Duration::from_secs(3600),
+            sse: false,
+            refuse_dcr: false,
+            confidential: false,
+            google: None,
+            account_picker: false,
+        }
     }
 }
 
@@ -262,6 +271,9 @@ fn handle(state: &mut State, req: &Recorded) -> Reply {
                 "token_endpoint_auth_methods_supported": ["none"],
                 "authorization_response_iss_parameter_supported": true,
             });
+            if state.opts.account_picker {
+                meta["prompt_values_supported"] = json!(["select_account"]);
+            }
             if state.opts.refuse_dcr {
                 meta.as_object_mut().map(|m| m.remove("registration_endpoint"));
             }

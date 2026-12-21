@@ -4801,6 +4801,32 @@ time.sleep(600)
         w.settle(&mine.id);
     }
 
+    /// From the providers' page there is no session: opencode's own listener
+    /// takes the redirect, and its attempt says how the sign-in went.
+    #[test]
+    fn an_opencode_sign_in_from_the_providers_page_is_followed_to_its_end() {
+        let w = world();
+        let url = |state: &str| {
+            format!("https://auth.example/authorize?state={state}&redirect_uri=http%3A%2F%2F127.0.0.1%3A1%2Fcallback")
+        };
+        opencode_servers(
+            &w,
+            json!([
+                { "name": "sentry", "status": "needs_auth", "error": "requires a login", "integrationID": "mcp_sentry", "completes": true, "url": url("oc-sentry-1") },
+                { "name": "linear", "status": "needs_auth", "error": "requires a login", "integrationID": "mcp_linear", "fails": "access_denied", "url": url("oc-linear-1") }
+            ]),
+        );
+        for (name, error) in [("sentry", None), ("linear", Some("access_denied"))] {
+            let crew_protocol::ProviderSignIn::Browser { state, .. } =
+                w.turns.provider_server_sign_in("opencode", name).expect("a page")
+            else {
+                panic!("not a page")
+            };
+            until("the sign-in ends", || !w.turns.provider_servers().status(&state).waiting);
+            assert_eq!(w.turns.provider_servers().status(&state).error.as_deref(), error, "{name}");
+        }
+    }
+
     /// Reconnect has opencode connect the server again, and answers the list
     /// as it stands after; a server that fails again says so, and one that is
     /// not listed is an error.

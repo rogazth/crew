@@ -51,7 +51,7 @@ vi.mock("./client/registry", () => ({
     return () => {};
   },
 }));
-vi.mock("./signInWindow", () => ({
+vi.mock("./signInPage", () => ({
   CONTINUE_SIGN_IN: "Continue on the sign-in page",
   abortSignIn: () => {},
   catchRedirect: () => {
@@ -88,7 +88,7 @@ const account = (id: string, connectorId: string, patch: Partial<ConnectorAccoun
 const connector = (id: string, accounts: ConnectorAccount[] = []): Connector =>
   ({ id, name: id, registryName: null, url: `https://${id}.example`, iconUrl: null, description: "", publisher: "", refused: null, builtin: null, accounts }) as unknown as Connector;
 
-const signIn = (accountId: string): SignIn => ({ state: `state-${accountId}`, authUrl: "https://auth", redirectUri: "https://back", accountId, incognito: false });
+const signIn = (accountId: string): SignIn => ({ state: `state-${accountId}`, authUrl: "https://auth", redirectUri: "https://back", accountId });
 
 let accounts = 0;
 api.connectorConnect.mockImplementation(async ({ connectorId }: { connectorId: string }) => {

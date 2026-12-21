@@ -1445,8 +1445,9 @@ impl TurnHost {
     /// page to open. opencode's own callback takes the browser's redirect and
     /// stores the token, and the server connects; its status change reaches
     /// the windows as an event. A sign-in that ends in a code the user copies
-    /// back is not taken here.
-    pub(super) fn opencode_mcp_login(&self, cwd: &str, name: &str) -> Result<String, String> {
+    /// back is not taken here. With the page comes the attempt's route, which
+    /// says how it went.
+    pub(super) fn opencode_mcp_login(&self, cwd: &str, name: &str) -> Result<(String, String), String> {
         let conn = self.opencode_conn(None)?;
         let client = conn.client();
         let listed = ok(client.get_json_in("/api/mcp", cwd), "list its MCP servers")?;
@@ -1461,9 +1462,29 @@ impl TurnHost {
             "start the sign-in",
         )?;
         match crate::providers::opencode::sign_in_attempt(&started) {
-            Some((url, mode)) if mode == "auto" => Ok(url),
+            Some((url, mode)) if mode == "auto" => {
+                let attempt = started.pointer("/data/attemptID").and_then(Value::as_str).unwrap_or_default();
+                let attempt = crate::providers::opencode::path_segment(attempt);
+                Ok((url, format!("/api/integration/{path}/connect/oauth/{attempt}")))
+            }
             Some(_) => Err(format!("opencode finishes {name}'s sign-in with a code from its page, which Crew does not take. Run `opencode mcp auth {name}` in a terminal.")),
             None => Err("opencode gave no page to sign in on.".into()),
+        }
+    }
+
+    /// How a started sign-in went, once it has; nothing while it waits, or
+    /// when opencode cannot be asked.
+    pub(super) fn opencode_mcp_login_ended(&self, cwd: &str, attempt: &str) -> Option<Result<(), String>> {
+        let conn = self.opencode_conn(None).ok()?;
+        let reply = ok(conn.client().get_json_in(attempt, cwd), "read the sign-in").ok()?;
+        let text = |key: &str| reply.pointer(key).and_then(Value::as_str);
+        match text("/data/status")? {
+            "complete" => Some(Ok(())),
+            "failed" => {
+                Some(Err(text("/data/message").map_or_else(|| "The sign-in did not finish.".into(), crate::mcp_status::clip)))
+            }
+            "expired" => Some(Err("The sign-in took too long. Try again.".into())),
+            _ => None,
         }
     }
 
@@ -2023,8 +2044,13 @@ class Handler(BaseHTTPRequestHandler):
                     row["status"] = "connected"
                     emit("mcp.status.changed", {"server": row["name"]}, directory=directory)
                 threading.Thread(target=finish, daemon=True).start()
-            url = "https://auth.example/authorize?server=" + row["name"]
+            url = row.get("url", "https://auth.example/authorize?server=" + row["name"])
             return self.reply(200, {"location": {"directory": directory}, "data": {"attemptID": hexid("con_"), "url": url, "instructions": "Authorize " + row["name"] + " in your browser.", "mode": mode, "time": {"created": now(), "expires": now() + 600000}}})
+        if len(parts) == 6 and parts[:2] == ["api", "integration"] and parts[3:5] == ["connect", "oauth"] and method == "GET":
+            row = mcp_by_integration(unquote(parts[2]))
+            if not row: return self.reply(404, {"_tag": "IntegrationNotFoundError", "integrationID": parts[2], "message": "Integration not found"})
+            status = "complete" if row["status"] == "connected" else "failed" if row.get("fails") else "pending"
+            return self.reply(200, {"location": {"directory": directory}, "data": {"attemptID": parts[5], "status": status, "message": row.get("fails")}})
         if path == "/api/location/reload":
             emit("location.shutdown", {})
             return self.reply(204)

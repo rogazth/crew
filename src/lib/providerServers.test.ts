@@ -94,6 +94,7 @@ describe("groupStatus", () => {
 
   it("says a sign-in first, then a start", () => {
     expect(groupStatus(context7!, (x) => (x.provider === "codex" ? "signing-in" : null)).text).toBe("Signing in…");
+    expect(groupStatus(context7!, (x) => (x.provider === "codex" ? "in-browser" : null)).text).toBe("Signing in…");
     expect(groupStatus(context7!, (x) => (x.provider === "codex" ? "starting" : null)).tone).toBe("info");
   });
 
@@ -126,6 +127,8 @@ describe("rowStatus", () => {
   it("goes from authenticating to starting to where it's set up", () => {
     const figma = server("claude", "plugin:figma:figma", "needs_auth", { scope: "plugin" });
     expect(rowStatus(figma, "signing-in")).toMatchObject({ text: "Signing in…", working: true, fix: null });
+    // Its page is in the person's browser: the row says where to go on.
+    expect(rowStatus(figma, "in-browser")).toMatchObject({ text: "Continue on the sign-in page", working: true, fix: null });
     expect(rowStatus(figma, "starting")).toMatchObject({ text: "Starting…", working: true });
     expect(rowStatus({ ...figma, state: "pending" }, null)).toMatchObject({ text: "Starting…", working: true });
     expect(rowStatus({ ...figma, state: "connected", tools: 11 }, null)).toMatchObject({ text: "From a plugin, 11 tools", working: false, fix: null });

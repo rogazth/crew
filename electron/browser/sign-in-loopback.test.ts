@@ -27,9 +27,9 @@ async function held(port: number): Promise<boolean> {
 }
 
 /** One request with whatever Host it says, since fetch won't let a test forge it. */
-function ask(port: number, path: string, options: { host?: string; method?: string } = {}): Promise<{ status: number; body: string }> {
+function ask(port: number, path: string, options: { host?: string; method?: string; address?: string } = {}): Promise<{ status: number; body: string }> {
   return new Promise((done, fail) => {
-    const req = request({ host: "127.0.0.1", port, path, method: options.method ?? "GET", headers: { Host: options.host ?? `127.0.0.1:${port}` } }, (res) => {
+    const req = request({ host: options.address ?? "127.0.0.1", port, path, method: options.method ?? "GET", headers: { Host: options.host ?? `127.0.0.1:${port}` } }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => (body += chunk));
@@ -54,7 +54,7 @@ describe("LoopbackSignIns", () => {
     port = await freePort();
     redirectUri = `http://127.0.0.1:${port}/callback`;
     open = vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined);
-    signIns = new LoopbackSignIns({ port, open });
+    signIns = new LoopbackSignIns({ redirectUri, open });
   });
 
   afterEach(async () => {
@@ -71,7 +71,7 @@ describe("LoopbackSignIns", () => {
     expect(await held(port)).toBe(true);
     const answer = await ask(port, `/callback?code=abc&state=${STATE}`);
     expect(answer.status).toBe(200);
-    expect(answer.body).toContain("Go back to Crew");
+    expect(answer.body).toContain("Back to Crew");
     await expect(outcome).resolves.toEqual({ kind: "caught", url: `${redirectUri}?code=abc&state=${STATE}` });
     await vi.waitFor(async () => expect(await held(port)).toBe(false));
   });
@@ -176,7 +176,7 @@ describe("LoopbackSignIns", () => {
   });
 
   it("gives up after its time, and closes the port", async () => {
-    signIns = new LoopbackSignIns({ port, open, ttlMs: 20 });
+    signIns = new LoopbackSignIns({ redirectUri, open, ttlMs: 20 });
     await expect(start()).resolves.toMatchObject({ kind: "failed", message: expect.stringContaining("too long") });
     await vi.waitFor(async () => expect(await held(port)).toBe(false));
   });
@@ -197,6 +197,19 @@ describe("LoopbackSignIns", () => {
     await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
     await ask(port, `/callback?code=c&state=${OTHER}`);
     await expect(again).resolves.toMatchObject({ kind: "caught" });
+  });
+
+  it("answers on both loopback addresses when the CLI names localhost", async () => {
+    const local = `http://localhost:${port}/callback`;
+    signIns = new LoopbackSignIns({ redirectUri: local, open });
+    for (const address of ["127.0.0.1", "::1"]) {
+      const outcome = signIns.start({ state: STATE, authUrl: AUTH, redirectUri: local });
+      await vi.waitFor(() => expect(open).toHaveBeenCalled());
+      expect((await ask(port, `/callback?code=c&state=${STATE}`, { address })).status).toBe(404);
+      expect((await ask(port, `/callback?code=c&state=${STATE}`, { address, host: `localhost:${port}` })).status).toBe(200);
+      await expect(outcome).resolves.toEqual({ kind: "caught", url: `${local}?code=c&state=${STATE}` });
+      open.mockClear();
+    }
   });
 
   it("never logs the code", async () => {

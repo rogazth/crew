@@ -30,8 +30,9 @@
 // each request is appended to $HOME/fake-codex-rpc.log as {method, params}.
 // It also signs in: `account/read` says who, signed out while
 // $HOME/fake-codex-signed-out exists (a turn then fails as a revoked login
-// does), and `account/login/start` with a device code completes once
-// $HOME/fake-codex-approve exists.
+// does), and `account/login/start` completes once $HOME/fake-codex-approve
+// exists: with a browser page, unless $HOME/fake-codex-port-busy exists, or
+// with a device code.
 "use strict";
 const { spawnSync } = process.getBuiltinModule("node:child_process");
 const { randomUUID } = process.getBuiltinModule("node:crypto");
@@ -163,7 +164,15 @@ function appServer() {
       }
       case "account/login/start": {
         const loginId = randomUUID();
-        send({ id, result: { type: "chatgptDeviceCode", loginId, userCode: "FAKE-CODEX", verificationUrl: "https://auth.openai.com/codex/device" } });
+        if (params.type === "chatgpt" && fs.existsSync(path.join(HOME, "fake-codex-port-busy"))) {
+          return send({ id, error: { code: -32603, message: "failed to start login server: port 1455 is in use" } });
+        }
+        const authUrl = "https://auth.openai.com/oauth/authorize?state=fake&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback";
+        const result =
+          params.type === "chatgpt"
+            ? { type: "chatgpt", loginId, authUrl }
+            : { type: "chatgptDeviceCode", loginId, userCode: "FAKE-CODEX", verificationUrl: "https://auth.openai.com/codex/device" };
+        send({ id, result });
         const timer = setInterval(() => {
           if (!fs.existsSync(path.join(HOME, "fake-codex-approve"))) return;
           clearInterval(timer);

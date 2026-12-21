@@ -12,12 +12,13 @@ import { Dialog, DialogFooter, DialogGroup, DialogHeader, DialogRow } from "./di
 import { hostOf, ui } from "./lib";
 import { brandOf, brandOfServer, type Brand } from "./brand";
 import { ServiceMark } from "./mark";
-import { accountOfFlow, actions, cancelFlow, connectorOf, familyIdentities, useIntegrations, waitsInBrowser, type FlowStage, type Source } from "./store";
+import { accountOfFlow, actions, cancelFlow, connectorOf, familyIdentities, useIntegrations, type FlowStage, type Source } from "./store";
+import { CONTINUE_SIGN_IN } from "../../../lib/signInPage";
 import { InstallWorkspacesDialog } from "./workspaces";
 
 const STAGE: Record<Exclude<FlowStage, "done" | "failed">, string> = {
   opening: "Opening sign-in…",
-  waiting: "Signing in…",
+  waiting: CONTINUE_SIGN_IN,
   redeeming: "Finishing sign-in…",
 };
 
@@ -98,7 +99,6 @@ function Connecting({ source }: { source: Source }) {
   const why = error ?? flow?.error;
   // Closed mid-way, the sign-in goes on, and its tile shows it. Failed, nothing lands: stay where the install began.
   const close = () => (!made ? ui.close() : stage === "failed" ? ui.drop(made.connectorId) : ui.land(made.connectorId));
-  const inBrowser = stage === "waiting" && waitsInBrowser(flow);
   // Given up on, nothing lands: the store takes back a connector installed for it.
   const cancel = () => {
     if (!made) return;
@@ -134,7 +134,7 @@ function Connecting({ source }: { source: Source }) {
 
       {(stage === "opening" || stage === "waiting" || stage === "redeeming") && (
         <DialogGroup>
-          <DialogRow icon={<Glyph icon={GlobeIcon} tone="text-info" />} title={<span className="crew-shimmer">{inBrowser ? "Continue in your browser" : STAGE[stage]}</span>} />
+          <DialogRow icon={<Glyph icon={GlobeIcon} tone="text-info" />} title={<span className="crew-shimmer">{STAGE[stage]}</span>} />
         </DialogGroup>
       )}
 
@@ -145,7 +145,7 @@ function Connecting({ source }: { source: Source }) {
       )}
 
       <DialogFooter>
-        {inBrowser && (
+        {stage === "waiting" && (
           <Button variant="ghost" onClick={cancel}>
             Cancel sign-in
           </Button>

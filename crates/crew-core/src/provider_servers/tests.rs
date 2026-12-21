@@ -462,6 +462,138 @@ fn codexs_sign_in_requests_the_caught_redirect_from_its_own_listener() {
     servers.callback(&state, &format!("{redirect_uri}?code=good&state=cx-1")).expect("signed in");
 }
 
+/// Claude as it is with a server that refuses Crew's redirect: it listens
+/// itself, closes once it has the redirect, then exchanges the code.
+const LISTENING_CLAUDE: &str = r#"#!/usr/bin/env python3
+import json, sys, socket, threading, time
+status = ["needs-auth"]
+listener = socket.socket()
+listener.bind(("127.0.0.1", 0))
+listener.listen(8)
+port = listener.getsockname()[1]
+def serve():
+    # A look at whether it listens sends nothing.
+    while True:
+        conn, _ = listener.accept()
+        conn.settimeout(1)
+        try:
+            request = conn.recv(4096).decode(errors="replace")
+        except OSError:
+            request = ""
+        if request.startswith("GET /callback"):
+            break
+        conn.close()
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+    conn.close()
+    listener.close()
+    if "code=good" in request:
+        time.sleep(0.3)
+        status[0] = "connected"
+for line in sys.stdin:
+    rec = json.loads(line)
+    if rec.get("type") != "control_request":
+        continue
+    req, rid = rec["request"], rec["request_id"]
+    def ok(body):
+        print(json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": body}}), flush=True)
+    sub = req["subtype"]
+    if sub == "mcp_status":
+        ok({"mcpServers": [{"name": "lin", "status": status[0], "scope": "user", "config": {"type": "http", "url": "https://mcp.linear.app/mcp"}}]})
+    elif sub == "mcp_authenticate":
+        threading.Thread(target=serve, daemon=True).start()
+        url = "https://linear.app/oauth/authorize?state=st-2&redirect_uri=http%3A%2F%2Flocalhost%3A" + str(port) + "%2Fcallback"
+        ok({"authUrl": url, "state": "st-2", "requiresUserAction": True, "callbackExpected": True, "redirectScheme": "localhost"})
+    else:
+        ok({})
+"#;
+
+/// Waits for a sign-in to stop waiting, and gives why it failed.
+fn ended(servers: &ProviderServers, state: &str) -> Option<String> {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = servers.status(state);
+        if !status.waiting {
+            return status.error;
+        }
+        assert!(Instant::now() < until, "the sign-in never ended");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The browser's redirect to a listener on this machine, as the browser sends it.
+fn browser_returns(redirect_uri: &str, query: &str) {
+    loopback_get(&format!("{redirect_uri}?{query}").replace("localhost", "127.0.0.1")).unwrap();
+}
+
+#[test]
+fn a_claude_sign_in_its_own_listener_takes_is_followed_to_its_end() {
+    let store = store();
+    let dir = temp_dir();
+    let servers = host(&store, &dir, &[("claude", LISTENING_CLAUDE)]);
+    let ProviderSignIn::Browser { state, redirect_uri, .. } = servers.sign_in("claude", "lin").unwrap() else {
+        panic!("not a page")
+    };
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(servers.status(&state).waiting, "looking at its port takes nothing from it");
+    browser_returns(&redirect_uri, "code=good&state=st-2");
+    assert_eq!(ended(&servers, &state), None);
+
+    // Turned down on the page: it closes and never connects.
+    let ProviderSignIn::Browser { state, redirect_uri, .. } = servers.sign_in("claude", "lin").unwrap() else {
+        panic!("not a page")
+    };
+    browser_returns(&redirect_uri, "error=access_denied&state=st-2");
+    assert_eq!(ended(&servers, &state).as_deref(), Some("The sign-in did not finish. Try again."));
+
+    // Cancelled: its process ends, and its listener with it.
+    let ProviderSignIn::Browser { state, redirect_uri, .. } = servers.sign_in("claude", "lin").unwrap() else {
+        panic!("not a page")
+    };
+    servers.cancel(&state);
+    let until = Instant::now() + Duration::from_secs(5);
+    while loopback_get(&redirect_uri.replace("localhost", "127.0.0.1")).is_ok() {
+        assert!(Instant::now() < until, "the listener outlived its sign-in");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_codex_sign_in_its_own_listener_takes_is_followed_to_its_end() {
+    let store = store();
+    let dir = temp_dir();
+    let servers = host(&store, &dir, &[("codex", FAKE_CODEX)]);
+    for (query, error) in [("code=good&state=cx-1", None), ("code=bad&state=cx-1", Some("bad code"))] {
+        let ProviderSignIn::Browser { state, redirect_uri, .. } = servers.sign_in("codex", "lin").unwrap() else {
+            panic!("not a page")
+        };
+        assert!(servers.status(&state).waiting);
+        browser_returns(&redirect_uri, query);
+        assert_eq!(ended(&servers, &state).as_deref(), error);
+    }
+}
+
+#[test]
+fn a_loopback_sign_in_ends_as_its_cli_says_or_when_cancelled() {
+    let store = store();
+    let servers = host(&store, &temp_dir(), &[]);
+    let url = "https://auth.example/authorize?state=oc-12345678&redirect_uri=http%3A%2F%2F127.0.0.1%3A1%2Fcallback";
+    let said = Arc::new(Mutex::new(None::<Result<(), String>>));
+    let hears = said.clone();
+    let ended_with = move || hears.lock().unwrap().clone();
+    let ProviderSignIn::Browser { state, .. } = servers.loopback_flow("opencode", url.into(), ended_with).unwrap() else {
+        panic!("not a page")
+    };
+    assert!(servers.status(&state).waiting);
+    *said.lock().unwrap() = Some(Err("access_denied".into()));
+    assert_eq!(ended(&servers, &state).as_deref(), Some("access_denied"));
+
+    *said.lock().unwrap() = None;
+    let hears = said.clone();
+    servers.loopback_flow("opencode", url.into(), move || hears.lock().unwrap().clone()).unwrap();
+    servers.cancel(&state);
+    assert!(!servers.status(&state).waiting);
+}
+
 const FAKE_GROK: &str = r#"#!/usr/bin/env python3
 import json, os, sys
 state = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "grok-off")

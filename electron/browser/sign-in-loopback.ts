@@ -1,13 +1,13 @@
 /**
- * The sign-ins that happen in the person's own browser (Google's: it refuses
- * an embedded user agent, see `opensInSystemBrowser`). Crew opens the page in
- * the default browser and listens on the flow's loopback redirect URI, on
- * 127.0.0.1 alone, only while such a flow is pending.
+ * Sign-ins in the person's own browser. Crew opens the page in the default
+ * browser and listens on the flow's loopback redirect URI, on loopback alone,
+ * only while such a flow is pending.
  *
- * One listener serves every pending flow, each known by its state, so a second
- * Google app started meanwhile doesn't cancel the first. A request that isn't
- * a pending flow's redirect gets a plain 404 and changes nothing: any page the
- * person has open can reach this port, so it must not be able to end a flow.
+ * One listener serves every pending flow of a redirect URI's address, each
+ * known by its state, so a second sign-in started meanwhile doesn't cancel the
+ * first. A request that isn't a pending flow's redirect gets a plain 404 and
+ * changes nothing: any page the person has open can reach this port, so it
+ * must not be able to end a flow.
  *
  * The URL holds the authorization code: it goes to the flow's caller and
  * nowhere else, never to a log. No Electron here, so tests run it for real.
@@ -15,7 +15,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { SignInOutcome } from "../../src/lib/browser/bridge";
-import { loopbackDecision, type PendingFlow } from "./sign-in-flows";
+import { caughtState, type PendingFlow } from "./sign-in-flows";
 
 /** As long as the daemon keeps the flow (`FLOW_TTL_MS` in flow.rs): past it, the code could not be redeemed. */
 const SIGN_IN_TTL_MS = 15 * 60 * 1000;
@@ -31,15 +31,16 @@ const BACK_TO_CREW = `<!doctype html>
   h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
   p { margin: 0; opacity: .7; }
 </style>
-<h1>Go back to Crew</h1>
-<p>Crew has the answer from your sign-in. You can close this tab.</p>
+<h1>Back to Crew</h1>
+<p>Crew is finishing your sign-in. You can close this page.</p>
 </html>
 `;
 
 type Pending = PendingFlow & { finish: (outcome: SignInOutcome) => void; timer: ReturnType<typeof setTimeout> };
 
 export type LoopbackOptions = {
-  port: number;
+  /** Where the flows come back: any of them, as their address is one. */
+  redirectUri: string;
   /** Shows the page in the person's browser. */
   open: (url: string) => Promise<void>;
   ttlMs?: number;
@@ -47,10 +48,14 @@ export type LoopbackOptions = {
 
 export class LoopbackSignIns {
   private readonly port: number;
+  /** What a redirect's `Host` says. */
+  private readonly authority: string;
+  /** What `localhost` may mean to the browser, or the one address the URI names. */
+  private readonly addresses: string[];
   private readonly open: (url: string) => Promise<void>;
   private readonly ttlMs: number;
   private readonly pending = new Map<string, Pending>();
-  private server: Server | null = null;
+  private servers: Server[] = [];
   private listening: Promise<void> | null = null;
   /** The last listener going away: the next one waits for the port. */
   private closing: Promise<void> = Promise.resolve();
@@ -58,7 +63,10 @@ export class LoopbackSignIns {
   private answering = 0;
 
   constructor(options: LoopbackOptions) {
-    this.port = options.port;
+    const url = new URL(options.redirectUri);
+    this.port = Number(url.port);
+    this.authority = url.host;
+    this.addresses = url.hostname === "localhost" ? ["127.0.0.1", "::1"] : [url.hostname === "[::1]" ? "::1" : "127.0.0.1"];
     this.open = options.open;
     this.ttlMs = options.ttlMs ?? SIGN_IN_TTL_MS;
   }
@@ -107,26 +115,41 @@ export class LoopbackSignIns {
   }
 
   private listen(): Promise<void> {
-    this.listening ??= this.closing.then(
-      () =>
-        new Promise<void>((resolve) => {
-          const server = createServer((req, res) => this.answer(req, res));
-          server.on("error", (error: NodeJS.ErrnoException) => {
-            this.broke(server, error);
-            resolve();
-          });
-          server.listen(this.port, "127.0.0.1", () => {
-            this.server = server;
-            resolve();
-          });
-        }),
-    );
+    this.listening ??= this.closing.then(() => this.bindAll());
     return this.listening;
   }
 
+  private async bindAll(): Promise<void> {
+    const servers: Server[] = [];
+    for (const address of this.addresses) {
+      try {
+        servers.push(await this.bind(address));
+      } catch (error) {
+        const failed = error as NodeJS.ErrnoException;
+        // A machine without IPv6: the browser can only reach the other one.
+        if (address === "::1" && this.addresses.length > 1 && failed.code === "EADDRNOTAVAIL") continue;
+        for (const server of servers) server.close();
+        return this.broke(failed);
+      }
+    }
+    this.servers = servers;
+  }
+
+  private bind(address: string): Promise<Server> {
+    return new Promise((resolve, reject) => {
+      const server = createServer((req, res) => this.answer(req, res));
+      server.once("error", reject);
+      server.listen(this.port, address, () => {
+        server.off("error", reject);
+        server.on("error", (error: NodeJS.ErrnoException) => this.broke(error));
+        resolve(server);
+      });
+    });
+  }
+
   /** The port can't be had, or stopped working: every flow waiting on it ends, and says why. */
-  private broke(server: Server, error: NodeJS.ErrnoException): void {
-    if (this.server === server) this.server = null;
+  private broke(error: NodeJS.ErrnoException): void {
+    for (const server of this.servers.splice(0)) server.close();
     this.listening = null;
     const message =
       error.code === "EADDRINUSE"
@@ -137,18 +160,23 @@ export class LoopbackSignIns {
 
   /** Lets the port go once no flow needs it. A listener still coming up is checked again by `begin`. */
   private closeIfIdle(): void {
-    const server = this.server;
-    if (!server || this.pending.size > 0 || this.answering > 0) return;
-    this.server = null;
+    if (this.servers.length === 0 || this.pending.size > 0 || this.answering > 0) return;
+    const servers = this.servers.splice(0);
     this.listening = null;
-    this.closing = new Promise((resolve) => server.close(() => resolve()));
-    // A browser's idle connections would otherwise hold the port.
-    server.closeAllConnections();
+    this.closing = Promise.all(
+      servers.map((server) => {
+        const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+        // A browser's idle connections would otherwise hold the port.
+        server.closeAllConnections();
+        return closed;
+      }),
+    ).then(() => {});
   }
 
   private answer(req: IncomingMessage, res: ServerResponse): void {
-    const decision = loopbackDecision(this.urlOf(req), this.pending);
-    if (decision.action !== "catch") {
+    const url = this.urlOf(req);
+    const state = caughtState(url, this.pending);
+    if (state === null) {
       reply(res, 404, "text/plain; charset=utf-8", "Not found.\n");
       return;
     }
@@ -158,19 +186,18 @@ export class LoopbackSignIns {
       this.closeIfIdle();
     });
     reply(res, 200, "text/html; charset=utf-8", BACK_TO_CREW);
-    this.settle(decision.state, { kind: "caught", url: decision.url });
+    this.settle(state, { kind: "caught", url });
   }
 
   /**
    * The URL a request asked for, or "" when it can't be a redirect. The Host
-   * must be this very address: a site that rebinds its own name to 127.0.0.1
+   * must be this very address: a site that rebinds its own name to loopback
    * reaches the port too, but under its name.
    */
   private urlOf(req: IncomingMessage): string {
-    const authority = `127.0.0.1:${this.port}`;
-    if (req.method !== "GET" || req.headers.host !== authority) return "";
+    if (req.method !== "GET" || req.headers.host !== this.authority) return "";
     try {
-      return new URL(req.url ?? "/", `http://${authority}`).href;
+      return new URL(req.url ?? "/", `http://${this.authority}`).href;
     } catch {
       return "";
     }

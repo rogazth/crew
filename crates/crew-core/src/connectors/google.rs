@@ -169,6 +169,8 @@ pub fn discovery(app: App, at: &Endpoints, client: &Client) -> Discovery {
         // Google sends `iss` with its answer; it is checked when it comes.
         iss_parameter_supported: false,
         client_auth: client.auth,
+        // Its own `authorize_url` asks.
+        select_account: false,
     }
 }
 

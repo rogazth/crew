@@ -282,8 +282,8 @@ pub struct ConnectorConnect {
     pub workspaces: Option<Vec<String>>,
 }
 
-/// What the window opens for a sign-in. The tab catches the navigation to
-/// `redirect_uri`, closes itself and hands the URL to `vault_callback`.
+/// What the window opens for a sign-in, in the person's browser. Crew hears
+/// the redirect to `redirect_uri` and hands its URL to `vault_callback`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
@@ -292,9 +292,6 @@ pub struct SignIn {
     pub auth_url: String,
     pub redirect_uri: String,
     pub account_id: String,
-    /// Another account of a connector already signed in: open it where the
-    /// signed-in one does not answer for it.
-    pub incognito: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]

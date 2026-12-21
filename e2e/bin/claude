@@ -66,6 +66,14 @@ if (argv[0] === "auth" && argv[1] === "login") {
       process.stdout.write("\nLogin successful.\n");
       process.exit(0);
     };
+    // With the browser on this machine it hands BROWSER the page whose redirect its own listener takes, and
+    // $HOME/fake-claude-approve stands for that redirect. $HOME/fake-claude-no-browser is a CLI that doesn't.
+    // Only Crew's stand-in is run, never a BROWSER of the developer's own.
+    if (process.env.BROWSER?.includes("/sign-in/") && !fs.existsSync(require("node:path").join(require("node:path").dirname(approve), "fake-claude-no-browser"))) {
+      require("node:child_process").spawnSync(process.env.BROWSER, [
+        "https://claude.com/cai/oauth/authorize?state=fake&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback",
+      ]);
+    }
     // The login cancelled kills the CLI it runs in: this goes with it.
     const parent = process.ppid;
     setInterval(() => {

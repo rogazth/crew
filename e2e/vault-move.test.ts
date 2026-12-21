@@ -10,7 +10,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { addRemote, launchCrew, openConnectorSettings, remoteRequest, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, approvingSignIns, launchCrew, openConnectorSettings, remoteRequest, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
 import type { Connector, VaultStatus } from "../src/lib/protocol.ts";
 
 const FAKE = path.join(fileURLToPath(new URL("..", import.meta.url)), "target/debug/examples/fake_connector");
@@ -75,8 +75,10 @@ before(async () => {
   for (const name of NAMES) {
     await crew.window.getByRole("button", { name: new RegExp(`^${name}`) }).click();
     await crew.window.getByRole("button", { name: "Add an account" }).click();
-    await crew.window.getByRole("dialog", { name: `Add an account to ${name}` }).getByRole("button", { name: "Sign in" }).click();
-    await waitFor(async () => statesOf(await crew.request<Connector[]>("connectors_list"))[name] === "connected", { message: `${name} signs in` });
+    await approvingSignIns(crew, async () => {
+      await crew.window.getByRole("dialog", { name: `Add an account to ${name}` }).getByRole("button", { name: "Sign in" }).click();
+      await waitFor(async () => statesOf(await crew.request<Connector[]>("connectors_list"))[name] === "connected", { message: `${name} signs in` });
+    });
     await installed();
   }
 });
