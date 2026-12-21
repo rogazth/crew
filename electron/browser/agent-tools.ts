@@ -44,6 +44,8 @@ export interface Page {
   back(): boolean;
   forward(): boolean;
   reload(): void;
+  /** Whether the page was asked to leave and stayed, for its unsaved changes, since this was last asked. */
+  takeStayed?(): boolean;
   /** Resolves once the page stops loading, or at the timeout. */
   waitForLoad(timeoutMs: number): Promise<void>;
   /** Whether a main-frame navigation starts within `ms`. */
@@ -125,6 +127,10 @@ function nodeError(error: unknown, label: string): Error {
   return new Error(message);
 }
 
+/** Why a page stayed where it was, as the agent that asked it to leave reads it. */
+export const UNSAVED =
+  "The page has unsaved changes, and this tab is the user's, so Crew did not leave it. Ask them to save or discard the changes, or open another tab.";
+
 /** What a call that was stopped rejects with: the lease went, or crewd took the call back. */
 export class Aborted extends Error {}
 
@@ -192,6 +198,7 @@ function guarded(page: Page, signal: AbortSignal): Page {
       check();
       page.reload();
     },
+    ...(page.takeStayed ? { takeStayed: () => page.takeStayed?.() ?? false } : {}),
     waitForLoad: (ms) => abortable(page.waitForLoad(ms), signal),
     navigates: (ms) => abortable(page.navigates(ms), signal),
     consoleLog: () => page.consoleLog(),
@@ -199,6 +206,8 @@ function guarded(page: Page, signal: AbortSignal): Page {
     ...(page.shieldFocus ? { shieldFocus: () => (check(), page.shieldFocus?.()) } : {}),
   };
 }
+
+const stayed = (page: Page) => new Error(`${UNSAVED} Still at ${page.url()}`);
 
 export function createAgentTools(driver: Driver) {
   const queues = new Map<string, Promise<unknown>>();
@@ -454,6 +463,7 @@ export function createAgentTools(driver: Driver) {
       // A failure arrives as the rejection; its message is Chromium's error name.
       const loading = page.loadURL(url).catch((error: unknown) => {
         if (error instanceof Aborted) throw error;
+        if (page.takeStayed?.()) throw stayed(page);
         throw new Error(`Could not load ${url}: ${error instanceof Error ? error.message : String(error)}`);
       });
       // loadURL settles when the page finishes, which some never do.
@@ -471,6 +481,7 @@ export function createAgentTools(driver: Driver) {
       throw new Error("Give a url, or an action: back, forward or reload.");
     }
     await page.waitForLoad(LOAD_WAIT_MS);
+    if (page.takeStayed?.()) throw stayed(page);
     return text(`Now at ${page.url()} — "${page.title()}"`);
   }
 
@@ -512,6 +523,12 @@ export function createAgentTools(driver: Driver) {
     }
     const page = guarded(await abortable(driver.page(tab, call.page), signal), signal);
     checkDeadline(call);
+    const result = await act(tab, tool, page, args);
+    // A click or a script can ask the page to leave too: what it did stands, and the page is where it was.
+    return page.takeStayed?.() ? [...result, ...text(stayed(page).message)] : result;
+  }
+
+  async function act(tab: string, tool: string, page: Page, args: Record<string, unknown>): Promise<Content[]> {
     switch (tool) {
       case "browser_navigate":
         return navigate(page, args);

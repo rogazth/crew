@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
-import { answer, ask, dropHost, dropPrompts, parseAnswer } from "./prompts";
+import { describe, expect, it, vi } from "vitest";
+import { answer, ask, dropHost, dropPrompts, parseAnswer, PROMPT_TTL_MS } from "./prompts";
 
 class Host extends EventEmitter {
   sent: [string, unknown][] = [];
@@ -44,6 +44,24 @@ describe("prompts", () => {
     const pending = ask({ host: host as never, pageId: 5 }, request);
     dropHost(host as never);
     expect(await pending).toBeNull();
+  });
+
+  it("answers no to a question left open too long, and takes it off the window", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = new Host();
+      const pending = ask({ host: host as never, pageId: 11 }, request);
+      vi.advanceTimersByTime(PROMPT_TTL_MS - 1);
+      const early = await Promise.race([pending, Promise.resolve("open")]);
+      expect(early).toBe("open");
+      vi.advanceTimersByTime(1);
+      expect(await pending).toBeNull();
+      expect(host.sent).toContainEqual(["browser:prompt-gone", idOf(host)]);
+      // A late answer finds nothing to answer.
+      answer(host as never, idOf(host), { open: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refuses more than a handful of open questions from one page", async () => {

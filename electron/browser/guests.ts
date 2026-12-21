@@ -85,7 +85,12 @@ const pendingRestores = new Map<string, { snapshot: NavSnapshot; machine: string
  * attach order for one window, so a queue pairs them.
  */
 const attachQueues = new WeakMap<WebContents, Attach[]>();
-type Attach = { partition: string; token: string | null };
+export type Attach = { partition: string; token: string | null; at: number };
+/**
+ * A will-attach whose did-attach has not come by now never will (the webview
+ * left the page first), and must not be paired with the next one.
+ */
+export const ATTACH_TTL_MS = 5000;
 
 /** The pages' session and the incognito one, each set up the first time a page needs it. */
 const pageSessions = new Map<string, Session>();
@@ -470,6 +475,16 @@ export function installBrowser(win: BrowserWindow): void {
     dropHost(host);
     forgetHost(host);
   });
+  // A reload or a crash takes the window's webviews and its question cards
+  // with it: nothing it had asked or was attaching will be answered.
+  const restarted = () => {
+    dropHost(host);
+    attachQueues.delete(host);
+  };
+  host.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) restarted();
+  });
+  host.on("render-process-gone", restarted);
   host.on("will-attach-webview", (event, prefs, params) => {
     const decision = attachDecision(params);
     if (!decision.allow) {
@@ -485,18 +500,38 @@ export function installBrowser(win: BrowserWindow): void {
     if (token && pendingRestores.has(token)) {
       // restore() only works on a webContents that has never loaded anything.
       params.src = "";
-      attachQueue(host).push({ partition, token });
+      attachQueue(host).push({ partition, token, at: Date.now() });
     } else {
       if (token) params.src = "about:blank";
-      attachQueue(host).push({ partition, token: null });
+      attachQueue(host).push({ partition, token: null, at: Date.now() });
     }
   });
   host.on("did-attach-webview", (_event, guest) => {
-    const attach = attachQueue(host).shift();
+    const attach = pairAttach(attachQueue(host), partitionOf(guest.session), Date.now());
     if (!attach) return;
     register(host, guest, attach.partition);
     if (attach.token) restore(guest, attach.token);
   });
+}
+
+/** The page partition whose session this is, when exactly one is. */
+function partitionOf(ses: Session | undefined): string | null {
+  const found = [...pageSessions].filter(([, page]) => page === ses);
+  return found.length === 1 ? (found[0]?.[0] ?? null) : null;
+}
+
+/**
+ * The will-attach a guest that just attached came from. They come in order,
+ * so whatever is ahead of it was left behind by a webview that never attached:
+ * an entry of another partition than the guest's, or one past its time with a
+ * newer one behind it. A guest with no entry left still gets its own
+ * partition's guards.
+ */
+export function pairAttach(queue: Attach[], partition: string | null, now: number): Attach | null {
+  const stale = (entry: Attach) =>
+    (partition !== null && entry.partition !== partition) || (now - entry.at > ATTACH_TTL_MS && queue.length > 1);
+  while (queue.length > 0 && stale(queue[0] as Attach)) queue.shift();
+  return queue.shift() ?? (partition === null ? null : { partition, token: null, at: now });
 }
 
 function restore(guest: WebContents, token: string): void {

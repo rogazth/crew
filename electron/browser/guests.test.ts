@@ -215,6 +215,53 @@ describe("attaching", () => {
   });
 });
 
+describe("pairing attaches", () => {
+  it("forgets the attaches a window was making when it reloads", () => {
+    guests.prepareRestore("t3", SNAPSHOT, null);
+    willAttach({ ...PAGE, src: "about:blank#crew-restore=t3" });
+    host.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "app://crew/" });
+    willAttach({ ...PAGE, src: "https://plain.com" });
+    expect(didAttach().navigationHistory.restore).not.toHaveBeenCalled();
+  });
+
+  it("forgets them when the window's renderer goes, and answers its open questions no", async () => {
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const guest = didAttach();
+    guests.noticeOnPage(guest.id, "https://a.com", "hi");
+    guests.prepareRestore("t4", SNAPSHOT, null);
+    willAttach({ ...PAGE, src: "about:blank#crew-restore=t4" });
+    host.emit("render-process-gone", {}, { reason: "crashed" });
+    willAttach({ ...PAGE, src: "https://plain.com" });
+    expect(didAttach().navigationHistory.restore).not.toHaveBeenCalled();
+  });
+
+  it("skips an attach that never came past its time, when a newer one waits behind it", () => {
+    vi.useFakeTimers();
+    try {
+      guests.prepareRestore("t5", SNAPSHOT, null);
+      willAttach({ ...PAGE, src: "about:blank#crew-restore=t5" });
+      vi.advanceTimersByTime(guests.ATTACH_TTL_MS + 1);
+      willAttach({ ...PAGE, src: "https://plain.com" });
+      expect(didAttach().navigationHistory.restore).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pairs a guest with an attach of its own partition", () => {
+    const at = 1_000;
+    const queue = [
+      { partition: "crew-incognito", token: "left", at },
+      { partition: "persist:crew-browser", token: "mine", at },
+    ];
+    const mine = queue[1];
+    expect(guests.pairAttach(queue, "persist:crew-browser", at)).toBe(mine);
+    expect(queue).toEqual([]);
+    expect(guests.pairAttach([], "persist:crew-browser", at)).toEqual({ partition: "persist:crew-browser", token: null, at });
+    expect(guests.pairAttach([], null, at)).toBeNull();
+  });
+});
+
 describe("the registry", () => {
   it("answers only the window that embeds a guest, and forgets it once destroyed", () => {
     willAttach({ ...PAGE, src: "https://a.com" });

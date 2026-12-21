@@ -66,7 +66,7 @@ type Options = {
   localPages: () => Promise<BrowserHostPage[]>;
   /** Whether a tab id is in use on this Mac (a strip's, or a live guest's). */
   taken: (tab: string, pages: readonly BrowserHostPage[]) => boolean;
-  onLeases: (machine: string, tabs: ReadonlySet<string>) => void;
+  onLeases: (machine: string, tabs: ReadonlySet<string>, inControl: ReadonlySet<string>) => void;
   shrink?: (result: Content[]) => Content[];
   /** A machine just registered: tell it whether the user is here. */
   onReady?: (link: HostLink) => void;
@@ -125,7 +125,7 @@ export function startRemoteHosts(options: Options) {
       tools: options.tools,
       hello: options.hello,
       backoff: remoteBackoff,
-      onLeases: (tabs) => options.onLeases(machine.id, tabs),
+      onLeases: (tabs, inControl) => options.onLeases(machine.id, tabs, inControl),
       gate: async (call) => {
         const check = () => gateCall(call, entry.scope, (tab) => options.taken(tab, lastPages) || taken(tab, entry));
         const first = check();
@@ -161,7 +161,7 @@ export function startRemoteHosts(options: Options) {
       entry.link.stop();
       if (entry.timer) clearTimeout(entry.timer);
       entries.delete(id);
-      options.onLeases(id, new Set());
+      options.onLeases(id, new Set(), new Set());
     }
     for (const [id, machine] of wanted) if (!entries.has(id)) entries.set(id, open(machine));
   };
