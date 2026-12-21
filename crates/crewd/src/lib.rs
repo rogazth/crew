@@ -1820,7 +1820,11 @@ async fn attach_pty(hosts: &Hosts, hub: &Arc<Hub>, client_id: u64, req_id: u32, 
     let result = block(move || {
         host.attach(&id, from, |attached, stream_id, tail| {
             hub_c.watch_pty(client_id, stream_id);
-            let value = match serde_json::to_value(PtyAttached { start: attached.start, emitted: attached.emitted }) {
+            let value = match serde_json::to_value(PtyAttached {
+                start: attached.start,
+                emitted: attached.emitted,
+                stream: Some(stream_id),
+            }) {
                 Ok(value) => value,
                 Err(error) => {
                     hub_c.send(client_id, Outgoing::Text(encode(&proto::err(req_id, error.to_string()))));

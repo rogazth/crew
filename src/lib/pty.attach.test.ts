@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const request = vi.fn();
 const openStream = vi.fn();
+const writeStream = vi.fn();
 const reconnects: Array<(here?: (id: string) => boolean) => void> = [];
 
 vi.mock("./client", () => ({
@@ -13,7 +14,7 @@ vi.mock("./client", () => ({
       return () => {};
     },
     openStream,
-    writeStream: vi.fn(),
+    writeStream,
   },
 }));
 
@@ -59,6 +60,70 @@ describe("pty", () => {
       { id: "t", from: 0 },
       { id: "t", from: 0 },
     ]);
+    off();
+  });
+});
+
+describe("pty after its machine's Crew restarted", () => {
+  const gone = new Error("Terminal is not running");
+  const answer = (attach: (params: { from: number }) => Promise<unknown>) =>
+    request.mockImplementation((method: string, params: { from: number }) =>
+      method === "pty_attach" ? attach(params) : Promise.resolve(null),
+    );
+  const reconnect = async () => {
+    reconnects[0]?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  const writes = () => request.mock.calls.filter(([method]) => method === "pty_write").length;
+
+  beforeEach(() => {
+    request.mockReset();
+    openStream.mockReset();
+    openStream.mockReturnValue(() => {});
+    writeStream.mockReset();
+    answer(({ from }) => Promise.resolve({ start: from, emitted: from }));
+  });
+
+  it("forgets the stream of a terminal it lost and says so", async () => {
+    const onGone = vi.fn();
+    const off = pty.subscribePty("lost", () => {}, () => {}, undefined, onGone);
+    await pty.attachPty("lost", 7);
+    answer(() => Promise.reject(gone));
+    await reconnect();
+    expect(onGone).toHaveBeenCalledOnce();
+    void pty.writePty("lost", "a");
+    expect([writeStream.mock.calls.length, writes()]).toEqual([0, 1]);
+    off();
+  });
+
+  it("writes by name until the daemon has answered for the terminal", async () => {
+    const off = pty.subscribePty("slow", () => {}, () => {});
+    await pty.attachPty("slow", 7);
+    answer(() => new Promise(() => {}));
+    await reconnect();
+    void pty.writePty("slow", "a");
+    expect([writeStream.mock.calls.length, writes()]).toEqual([0, 1]);
+    off();
+  });
+
+  it("keeps a terminal whose machine is down again", async () => {
+    const onGone = vi.fn();
+    const off = pty.subscribePty("down", () => {}, () => {}, undefined, onGone);
+    await pty.attachPty("down", 7);
+    answer(() => Promise.reject(new Error("devbox is not reachable")));
+    await reconnect();
+    expect(onGone).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("moves to the stream another window started it on", async () => {
+    const off = pty.subscribePty("theirs", () => {}, () => {});
+    await pty.attachPty("theirs", 7);
+    answer(({ from }) => Promise.resolve({ start: from, emitted: from, stream: 9 }));
+    await reconnect();
+    void pty.writePty("theirs", "a");
+    expect(openStream.mock.calls.at(-1)?.[0]).toBe(9);
+    expect(writeStream.mock.calls.at(-1)?.[0]).toBe(9);
     off();
   });
 });

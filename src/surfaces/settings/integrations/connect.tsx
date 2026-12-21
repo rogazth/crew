@@ -12,9 +12,10 @@ import { Dialog, DialogFooter, DialogGroup, DialogHeader, DialogRow } from "./di
 import { hostOf, ui } from "./lib";
 import { brandOf, brandOfServer, type Brand } from "./brand";
 import { ServiceMark } from "./mark";
-import { accountOfFlow, actions, cancelFlow, connectorOf, familyIdentities, useIntegrations, type FlowStage, type Source } from "./store";
+import { accountOfFlow, actions, cancelFlow, connectorOf, familyIdentities, getState, subscribeConnectors, useIntegrations, type FlowStage, type Source } from "./store";
 import { CONTINUE_SIGN_IN } from "../../../lib/signInPage";
 import { InstallWorkspacesDialog } from "./workspaces";
+import { showFailure } from "../../../hooks/useSessions";
 
 const STAGE: Record<Exclude<FlowStage, "done" | "failed">, string> = {
   opening: "Opening sign-in…",
@@ -86,6 +87,21 @@ function ChooseAccount({ source, identities }: { source: Source & { kind: "built
   );
 }
 
+/** For a sign-in whose sheet was closed: nothing else says why it failed. */
+function announceFailure(flowId: number, name: string) {
+  const find = () => getState().flows.find((f) => f.id === flowId);
+  if (find()?.stage === "failed") return;
+  let stop: (() => void) | null = null;
+  const watch = () => {
+    const flow = find();
+    if (flow && flow.stage !== "done" && flow.stage !== "failed") return;
+    stop?.();
+    if (flow?.stage === "failed") showFailure(`Couldn’t sign in to ${name}`, flow.error);
+  };
+  stop = subscribeConnectors(watch);
+  watch();
+}
+
 function Connecting({ source }: { source: Source }) {
   const s = useIntegrations();
   const [made, setMade] = useState<{ connectorId: string; flowId: number } | null>(null);
@@ -99,9 +115,23 @@ function Connecting({ source }: { source: Source }) {
   const why = error ?? flow?.error;
   // Closed mid-way, the sign-in goes on, and its tile shows it. Failed, nothing lands: stay where the install began.
   const close = () => (!made ? ui.close() : stage === "failed" ? ui.drop(made.connectorId) : ui.land(made.connectorId));
+  // The sheet can close (Escape, the backdrop) while the daemon is still answering.
+  const shown = useRef(true);
+  const followed = useRef<{ connectorId: string; flowId: number } | null>(null);
+  const name = brandOfSource(source).name;
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+      if (!followed.current) return;
+      ui.show(followed.current.connectorId);
+      announceFailure(followed.current.flowId, name);
+    };
+  }, [name]);
   // Given up on, nothing lands: the store takes back a connector installed for it.
   const cancel = () => {
     if (!made) return;
+    followed.current = null;
     cancelFlow(made.flowId);
     ui.drop(made.connectorId);
   };
@@ -109,10 +139,13 @@ function Connecting({ source }: { source: Source }) {
     setError(null);
     try {
       const next = await actions.installAndConnect(source);
+      if (!shown.current) return announceFailure(next.flowId, name);
       if (next.installed) ui.hide(next.connectorId);
-      setMade({ connectorId: next.connectorId, flowId: next.flowId });
+      followed.current = { connectorId: next.connectorId, flowId: next.flowId };
+      setMade(followed.current);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      if (shown.current) setError(failure instanceof Error ? failure.message : String(failure));
+      else showFailure(`Couldn’t install ${name}`, failure);
     }
   };
   // Install already asked: the sign-in opens with the sheet, once (StrictMode mounts twice).

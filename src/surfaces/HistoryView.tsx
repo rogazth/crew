@@ -28,6 +28,7 @@ export function HistoryView({ onOpen, onConfirm }: Props) {
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<HistoryEntry[] | null>(null);
   const [more, setMore] = useState(false);
+  const [failed, setFailed] = useState<"list" | "older" | null>(null);
   // Bumped to read the list again after a clear.
   const [reload, setReload] = useState(0);
   // Answers can land out of order; only the newest request may paint.
@@ -43,9 +44,13 @@ export function HistoryView({ onOpen, onConfirm }: Props) {
           if (latest.current !== ticket) return;
           setRows(found.slice(0, PAGE));
           setMore(found.length > PAGE);
+          setFailed(null);
         })
         .catch(() => {
-          if (latest.current === ticket) setRows([]);
+          if (latest.current !== ticket) return;
+          setRows([]);
+          setMore(false);
+          setFailed("list");
         });
     }, text ? DEBOUNCE_MS : 0);
     return () => window.clearTimeout(timer);
@@ -61,8 +66,11 @@ export function HistoryView({ onOpen, onConfirm }: Props) {
         if (latest.current !== ticket) return;
         setRows((shown) => [...(shown ?? []), ...found.slice(0, PAGE)]);
         setMore(found.length > PAGE);
+        setFailed(null);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (latest.current === ticket) setFailed("older");
+      });
   }
 
   function forget(entry: HistoryEntry) {
@@ -81,7 +89,8 @@ export function HistoryView({ onOpen, onConfirm }: Props) {
       description: `${what} Open tabs stay.`,
       action: "Clear",
       onConfirm: async () => {
-        await api.browserHistoryClear(clearSince(range)).catch(() => {});
+        // A failure is for the confirmation to show: it stays open.
+        await api.browserHistoryClear(clearSince(range));
         setReload((n) => n + 1);
       },
     });
@@ -125,7 +134,14 @@ export function HistoryView({ onOpen, onConfirm }: Props) {
           />
         </label>
 
-        {days === null ? null : days.length === 0 ? (
+        {days === null ? null : failed === "list" ? (
+          <div data-error role="alert" className="flex flex-col items-center gap-3 py-16">
+            <p className="text-[13px] text-danger">Couldn’t load your history.</p>
+            <Button variant="secondary" size="sm" onClick={() => setReload((n) => n + 1)}>
+              Try again
+            </Button>
+          </div>
+        ) : days.length === 0 ? (
           <Blank searching={text !== ""} text={text} />
         ) : (
           <div className="flex flex-col gap-5">
@@ -139,6 +155,11 @@ export function HistoryView({ onOpen, onConfirm }: Props) {
                 ))}
               </section>
             ))}
+            {failed === "older" && (
+              <p data-error role="alert" className="self-center text-[12px] text-danger">
+                Couldn’t load older pages. Try again.
+              </p>
+            )}
             {more && (
               <Button variant="secondary" size="sm" className="self-center" onClick={loadMore}>
                 Show older

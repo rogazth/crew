@@ -60,6 +60,9 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
   // Only a context whose saved tabs have been read may be written back: one
   // seeded early would otherwise overwrite them before they are read.
   const restoredIds = useRef(new Set<string>());
+  /** Contexts whose saved tabs could not be read, to ask for again. */
+  const unread = useRef(new Set<string>());
+  const [failedReads, setFailedReads] = useState(0);
 
   /** Reads a context's saved strip, once, and merges in whatever was opened there before it arrived. */
   const restore = useCallback((id: string) => {
@@ -68,7 +71,6 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     void migrateLegacyTabs()
       .then(() => api.stateGet(`tabs:${id}`))
       .then(parseTabs)
-      .catch(() => NO_TABS)
       .then(async (saved) => ((await safeStart()) ? offPages(saved) : saved))
       // A tab opened into this context before its saved ones arrived joins them.
       .then((restored) => {
@@ -80,8 +82,24 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
           const tabs = [...restored.tabs, ...early.tabs.filter((tab) => !known.has(tab.id))];
           return { ...prev, [id]: withRecent({ ...restored, tabs, activeId: early.activeId ?? restored.activeId }) };
         });
+      })
+      // Taken as empty, the next change would be written over the saved tabs.
+      .catch(() => {
+        asked.current.delete(id);
+        unread.current.add(id);
+        setFailedReads((count) => count + 1);
       });
   }, []);
+
+  useEffect(() => {
+    if (!failedReads) return;
+    const timer = setTimeout(() => {
+      const ids = [...unread.current];
+      unread.current.clear();
+      ids.forEach(restore);
+    }, Math.min(500 * 2 ** (failedReads - 1), 10_000));
+    return () => clearTimeout(timer);
+  }, [failedReads, restore]);
 
   useEffect(() => {
     if (workspaceId) restore(workspaceId);
@@ -291,6 +309,7 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     }
     for (const key of asked.current) if (gone(key)) asked.current.delete(key);
     for (const key of restoredIds.current) if (gone(key)) restoredIds.current.delete(key);
+    for (const key of unread.current) if (gone(key)) unread.current.delete(key);
     for (const key of Object.keys(saved.current)) if (gone(key)) delete saved.current[key];
     void api.stateDelete(`tabs:${id}`).catch(() => {});
     setRegistry((prev) => {
@@ -306,7 +325,7 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
   const strips = useCallback(async (ids: string[]) => {
     await migrateLegacyTabs();
     const stored = await Promise.all(
-      ids.map((id) => api.stateGet(`tabs:${id}`).then(parseTabs).catch(() => NO_TABS)),
+      ids.map((id) => api.stateGet(`tabs:${id}`).then(parseTabs)),
     );
     return Object.fromEntries(ids.map((id, at) => [id, live.current[id] ?? stored[at]!]));
   }, []);
