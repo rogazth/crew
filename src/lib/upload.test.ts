@@ -194,7 +194,7 @@ describe("upload", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     await failed;
     expect(uploadPiece).toHaveBeenCalledTimes(5);
-    expect(request.mock.calls.map((call) => call[0])).toEqual(["upload_begin"]);
+    expect(request.mock.calls.map((call) => call[0])).toEqual(["upload_begin", "upload_abort"]);
   });
 
   it("begins and finishes again when the link drops under them", async () => {
@@ -225,7 +225,7 @@ describe("upload", () => {
     pieces[0]?.reject(new Error("Something else"));
     await tick();
     expect(uploadPiece).toHaveBeenCalledTimes(2);
-    expect(request.mock.calls.map((call) => call[0])).toEqual(["upload_begin"]);
+    expect(request.mock.calls.map((call) => call[0])).toEqual(["upload_begin", "upload_abort"]);
   });
 
   it("stops at once when cancelled, without waiting for the pieces in flight", async () => {
@@ -240,19 +240,30 @@ describe("upload", () => {
     for (const piece of pieces) piece.resolve(null);
     await tick();
     expect(uploadPiece).toHaveBeenCalledTimes(2);
-    expect(request.mock.calls.map((call) => call[0])).toEqual(["upload_begin"]);
+    expect(request.mock.calls.map((call) => call[0])).toEqual(["upload_begin", "upload_abort"]);
   });
 
   it("stops at once when cancelled while it begins", async () => {
-    request.mockImplementation(() => new Promise(() => {}));
+    request.mockImplementation(async (method: string) => (method === "upload_begin" ? new Promise(() => {}) : null));
     const controller = new AbortController();
     const sending = upload(memory(CHUNK * 3), "devbox", "bin", undefined, controller.signal);
     const cancelled = expect(sending).rejects.toThrow("Cancelled");
     await tick();
     controller.abort(new Error("Cancelled"));
     await cancelled;
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.map((call) => call[0])).toEqual(["upload_begin", "upload_abort"]);
     expect(uploadPiece).not.toHaveBeenCalled();
+  });
+
+  it("tells the machine to drop what arrived of the upload it gives up on, and says why it failed even if that fails too", async () => {
+    request.mockImplementation(async (method: string) => {
+      if (method === "upload_abort") throw new Error("Unknown method: upload_abort");
+      return null;
+    });
+    uploadPiece.mockRejectedValue(new Error("Disk full"));
+    await expect(upload(memory(10), "devbox", "txt")).rejects.toThrow("Disk full");
+    const [begin, abort] = request.mock.calls as Array<[string, { id: string }, string]>;
+    expect(abort).toEqual(["upload_abort", { id: begin?.[1].id }, "devbox"]);
   });
 
   it("sends nothing when it is cancelled before it starts", async () => {
@@ -262,7 +273,7 @@ describe("upload", () => {
   });
 
   it("stops when the machine refuses to begin for another reason", async () => {
-    request.mockRejectedValueOnce(new Error("File is too large to upload"));
+    request.mockResolvedValue(null).mockRejectedValueOnce(new Error("File is too large to upload"));
     await expect(upload(memory(10), "devbox", "txt")).rejects.toThrow("too large");
     expect(uploadPiece).not.toHaveBeenCalled();
   });
@@ -309,6 +320,7 @@ describe("upload to a machine older than upload_begin", () => {
     });
     const file = new File([new Uint8Array(CHUNK * 2)], "banner.psd");
     await expect(upload(fileSource(file), "devbox", "psd")).rejects.toThrow("Unknown method: upload_chunk");
+    expect(request.mock.calls.map((call) => call[0])).not.toContain("upload_abort");
     expect(chunks()).toHaveLength(1);
   });
 

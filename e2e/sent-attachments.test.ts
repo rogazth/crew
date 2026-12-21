@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { composerOf, installFakeCodex, installFakeOpencode, launchCrew, newSession, waitFor, type Crew } from "./harness.ts";
+import { composerOf, installFakeCodex, installFakeOpencode, launchCrew, newSession, sessionTab, waitFor, type Crew } from "./harness.ts";
 
 // An 8×8 red PNG: what a screenshot on the clipboard is to the composer.
 const PNG =
@@ -125,3 +125,32 @@ test("a message sent while its file uploads waits for it, and the next one waits
   assert.ok(at("first, with the report") < at("second, after it"), `sent in order: ${JSON.stringify(order)}`);
 });
 
+
+test("closing a chat whose message waits for its file leaves both in the draft", async () => {
+  const [workspace] = crew.workspaces;
+  assert.ok(workspace);
+  const session = await newSession(crew, workspace.id);
+  const field = composerOf(crew, session);
+  await field.evaluate((element) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(96 * 1024 * 1024)], "report.pdf", { type: "application/pdf" }));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+  });
+  await field.fill("read the report");
+  await field.press("Enter");
+  await crew.window.locator("[data-queued-bubble]").filter({ hasText: "read the report" }).waitFor();
+  const tab = sessionTab(crew, session);
+  await tab.hover();
+  await tab.getByRole("button", { name: /^Close/ }).click();
+  await tab.waitFor({ state: "detached" });
+
+  // The upload goes on, and lands in what the chat opens with next time.
+  await waitFor(
+    async () => {
+      const raw = await crew.request<string | null>("state_get", { key: `draft:session:${session.id}` });
+      const draft = JSON.parse(raw ?? "{}") as { text?: string; files?: unknown[] };
+      return draft.text === "read the report" && draft.files?.length === 1;
+    },
+    { timeout: 60_000, message: "the words and the file are in the draft" },
+  );
+});

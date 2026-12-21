@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { UploadJob } from "../lib/uploadJobs";
 
 /** A file on its way to another machine, shown as a chip until it has a path there. */
 export type Upload = {
@@ -9,14 +10,6 @@ export type Upload = {
   error?: string;
   /** An object URL for an image the clipboard or a drop handed over: what its tile shows before it has a path. */
   preview?: string;
-};
-
-export type UploadJob = {
-  name: string;
-  size: number;
-  /** The bytes themselves, when they are an image here: the tile draws it while it travels. */
-  file?: File;
-  run: (onProgress: (sent: number) => void, signal: AbortSignal) => Promise<string>;
 };
 
 let next = 1;

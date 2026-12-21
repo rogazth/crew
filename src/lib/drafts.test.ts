@@ -708,6 +708,19 @@ describe("files of a draft read back", () => {
     expect(drafts.read(KEY).files).toEqual([file("/remote/a.png")]);
   });
 
+  it("looks again for a file nobody could answer for", async () => {
+    const { drafts } = setup({ journal: { [KEY]: stored("offline", 5, [file("/remote/a.png"), file("/remote/b.png")]) } });
+    await drafts.checkFiles(KEY, async (path) => {
+      if (path.endsWith("a.png")) throw new Error("That machine is offline");
+      return true;
+    });
+    const exists = vi.fn(async (path: string) => !path.endsWith("a.png"));
+    await drafts.checkFiles(KEY, exists);
+    expect(drafts.read(KEY).files).toEqual([file("/remote/b.png")]);
+    await drafts.checkFiles(KEY, exists);
+    expect(exists).toHaveBeenCalledTimes(2);
+  });
+
   it("does not look for the files of a draft written in this window", async () => {
     const { drafts } = setup();
     drafts.write(KEY, { files: [file("/tmp/just-attached.png")] });

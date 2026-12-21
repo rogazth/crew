@@ -66,13 +66,15 @@ export function useHeldSends<T>({ addPaths, restore, dropped, deliver, ready }: 
     latest.current = { addPaths, restore, dropped, deliver };
   });
   // A chat that closes takes its held messages with it: they go back to the composer rather than nowhere.
-  useEffect(
-    () => () => {
+  // Their uploads still running are the composer's again too: what lands later goes to its draft.
+  useEffect(() => {
+    const owned = owners.current;
+    return () => {
       for (const message of heldNow.current) latest.current.restore(message.draft, message.files, message.payload);
       heldNow.current = [];
-    },
-    [],
-  );
+      owned.clear();
+    };
+  }, []);
 
   const onDone = useCallback((paths: string[], upload: number) => {
     const owner = owners.current.get(upload);

@@ -570,6 +570,31 @@ pub fn finish_upload(id: &str, extension: &str, size: u64) -> Result<String, Str
     }
 }
 
+/// Lets go of an upload that will not finish. One already gone, or finished, is left as it is.
+pub fn abort_upload(id: &str) -> Result<(), String> {
+    match std::fs::remove_file(part_path(&upload_id(id)?)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// How long an upload may go without a piece before what arrived is dropped: a
+/// window gives up on one within seconds of losing the link, and a machine that
+/// slept through the night may still say so itself.
+pub const PART_KEEP: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+
+/// Deletes the uploads no piece arrived for in `older_than`, whose window never
+/// said it gave up (it closed, or its link was down). Returns how many went.
+pub fn sweep_uploads(older_than: std::time::Duration) -> usize {
+    let Some(cutoff) = std::time::SystemTime::now().checked_sub(older_than) else { return 0 };
+    let files = std::fs::read_dir(crate::paths::tmp("files")).into_iter().flatten().flatten();
+    files
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "part"))
+        .filter(|entry| entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|changed| changed < cutoff))
+        .filter(|entry| std::fs::remove_file(entry.path()).is_ok())
+        .count()
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct FileRangeBytes {
     pub size: u64,
@@ -706,6 +731,38 @@ mod tests {
         let path = super::finish_upload(&id, "txt", 0).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_upload_given_up_leaves_nothing_and_a_finished_one_stays() {
+        let id = upload();
+        super::write_piece(&id, 0, b"half").unwrap();
+        super::abort_upload(&id).unwrap();
+        assert!(!super::part_path(&id).exists());
+        assert_eq!(super::write_piece(&id, 4, b"late").unwrap_err(), "Upload was not started");
+        super::abort_upload(&id).unwrap();
+
+        let id = upload();
+        let path = super::finish_upload(&id, "txt", 0).unwrap();
+        super::abort_upload(&id).unwrap();
+        assert!(std::path::Path::new(&path).exists());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_upload_with_no_piece_in_hours_goes_and_one_under_way_stays() {
+        let (idle, going) = (upload(), upload());
+        let finished = super::finish_upload(&upload(), "txt", 0).unwrap();
+        let hours_ago = std::time::SystemTime::now() - super::PART_KEEP - std::time::Duration::from_secs(60);
+        for path in [super::part_path(&idle), std::path::PathBuf::from(&finished)] {
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(hours_ago).unwrap();
+        }
+        assert!(super::sweep_uploads(super::PART_KEEP) >= 1);
+        assert!(!super::part_path(&idle).exists());
+        assert!(super::part_path(&going).exists());
+        assert!(std::path::Path::new(&finished).exists(), "only what never finished goes");
+        let _ = std::fs::remove_file(super::part_path(&going));
+        let _ = std::fs::remove_file(&finished);
     }
 
     #[test]

@@ -120,6 +120,22 @@ describe("Connection", () => {
     conn.stop();
   });
 
+  it("says the machine is down, and why, to a request whose own attempt to connect fails", async () => {
+    const conn = new Connection("vps", endpoint, true);
+    const calls = [conn.request("write_temp_file", {}), conn.uploadPiece("up", 0, new Uint8Array([1]))];
+    const failed = Promise.all(
+      calls.map(async (call) => {
+        const error = await call.catch((reason: unknown) => reason);
+        expect(error).toBeInstanceOf(EnvDown);
+        expect((error as Error).message).toContain("Could not reach");
+      }),
+    );
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    latest().onerror?.();
+    await failed;
+    conn.stop();
+  });
+
   it("drops to connecting when a live socket closes, and reconnects", async () => {
     const conn = new Connection("vps", endpoint, true);
     const back = vi.fn();
