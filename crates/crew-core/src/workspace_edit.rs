@@ -1,4 +1,4 @@
-//! Writing to the workspace's description and rules from a session: what the
+//! Writing to the workspace's description, rules and icon from a session: what the
 //! tool, a confirmed card and an unattended change all do, so the three say the
 //! same thing (`memory.rs` is the bot's own).
 //!
@@ -17,6 +17,7 @@ use crate::prompts::Workspace;
 use crate::rules::{self, Change, Done, Owner, Refused};
 use crate::store::Store;
 use crate::transcript::TranscriptHub;
+use crate::workspace_icon::{self, Proposed};
 
 /// What a refusal says, in the workspace's words (`Refused::say` is the bot's).
 pub fn say(refused: &Refused) -> String {
@@ -203,6 +204,39 @@ pub fn write_rule(
     change: Change,
 ) -> Result<Applied, String> {
     tell(transcripts, session_id, apply_rule(store, session_id, workspace_id, change, None)?.made()?)
+}
+
+/// Makes `icon` the workspace's, if the one it has is still `expect` when given. Quiet, like [`apply_description`].
+/// No prompt says the icon, so there is nothing for the session to know.
+pub fn apply_icon(
+    store: &Store,
+    session_id: &str,
+    workspace_id: &str,
+    icon: &Proposed,
+    expect: Option<&str>,
+) -> Result<Wrote, String> {
+    if expect.is_some_and(|expect| workspace_icon::current(store, workspace_id).as_deref() != Ok(expect)) {
+        return Ok(Wrote::Stale);
+    }
+    workspace_icon::apply(store, workspace_id, icon)?;
+    store.workspace_changed(workspace_id);
+    store.session_changed(session_id);
+    Ok(Wrote::Applied(Applied {
+        answer: "Workspace icon changed".into(),
+        note: Some("Workspace icon changed".into()),
+        label: String::new(),
+    }))
+}
+
+/// [`apply_icon`] with nothing to check, and the chat says what it did.
+pub fn write_icon(
+    store: &Store,
+    transcripts: &TranscriptHub,
+    session_id: &str,
+    workspace_id: &str,
+    icon: &Proposed,
+) -> Result<Applied, String> {
+    tell(transcripts, session_id, apply_icon(store, session_id, workspace_id, icon, None)?.made()?)
 }
 
 fn tell(transcripts: &TranscriptHub, session_id: &str, applied: Applied) -> Result<Applied, String> {

@@ -136,8 +136,7 @@ pub fn choose(store: &Store, id: &str, choice: Choice, path: Option<&str>) -> Re
     let path = match choice {
         Choice::Repo => {
             let path = path.map(str::trim).filter(|path| safe_relative(path)).ok_or("Pick an image in the repo")?;
-            let root = root_of(store, id)?;
-            if repo_image(&root, path).is_none() {
+            if places(store, id)?.find(path).and_then(|file| read_image(&file)).is_none() {
                 return Err(format!("{path} is no longer an image in the repo"));
             }
             path.to_string()
@@ -156,13 +155,8 @@ pub fn choose(store: &Store, id: &str, choice: Choice, path: Option<&str>) -> Re
 /// Keeps an uploaded image in the data dir, in place of the one before, and
 /// chooses it.
 pub fn upload(store: &Store, id: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
-    let ext = ext_of_mime(mime).ok_or("Use a PNG, SVG, WebP, JPEG or ICO image")?;
-    if bytes.len() > MAX_UPLOAD {
-        return Err("The image is over 2 MB".into());
-    }
-    if !looks_like(bytes, ext) {
-        return Err(format!("That file is not a {} image", ext.to_uppercase()));
-    }
+    let ext = ext_of_mime(mime).ok_or(NOT_A_KIND)?;
+    check(bytes, ext)?;
     kept(store, id)?;
     let dir = icons_dir(store)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -177,6 +171,20 @@ pub fn upload(store: &Store, id: &str, mime: &str, bytes: &[u8]) -> Result<(), S
     forget_uploads_but(store, id, Some(ext));
     store
         .with(|conn| conn.execute("UPDATE workspaces SET icon = 'upload', icon_upload = ?2 WHERE id = ?1", params![id, name]))?;
+    Ok(())
+}
+
+const NOT_A_KIND: &str = "Use a PNG, SVG, WebP, JPEG or ICO image";
+const TOO_BIG: &str = "The image is over 2 MB";
+
+/// Whether these bytes may be kept as an image of the kind `ext` says.
+fn check(bytes: &[u8], ext: &str) -> Result<(), String> {
+    if bytes.len() > MAX_UPLOAD {
+        return Err(TOO_BIG.into());
+    }
+    if !looks_like(bytes, ext) {
+        return Err(format!("That file is not a {} image", ext.to_uppercase()));
+    }
     Ok(())
 }
 
@@ -221,7 +229,7 @@ pub fn shown(store: &Store, id: &str, root: &Path, found: &[Found]) -> Result<Op
     Ok(match kept.choice {
         Choice::Initials => None,
         Choice::Upload => upload_file(store, id).or_else(best),
-        Choice::Repo => Some(root.join(&kept.path)).filter(|path| inside(root, path)).or_else(best),
+        Choice::Repo => places(store, id)?.find(&kept.path).or_else(best),
         Choice::Auto => best(),
     })
 }
@@ -231,14 +239,61 @@ pub fn wants_repo(kept: &Kept) -> bool {
     matches!(kept.choice, Choice::Auto | Choice::Repo)
 }
 
-/// The workspace's folder, as its row keeps it.
-fn root_of(store: &Store, id: &str) -> Result<PathBuf, String> {
-    store
-        .with(|conn| {
-            conn.query_row("SELECT path FROM workspaces WHERE id = ?1", params![id], |row| row.get::<_, String>(0)).optional()
-        })?
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("No workspace {id}"))
+/// Where a workspace's files are: the folder its sessions start in, its own
+/// folder, and its repositories, which a link in `repos/` may lead out to.
+struct Places {
+    path: PathBuf,
+    root: PathBuf,
+    /// Each repository's name in `repos/` and where it is.
+    repos: Vec<(String, PathBuf)>,
+}
+
+/// What of the workspace's own folder comes and goes: an icon read there is kept as a copy.
+const PASSING: &[&str] = &["worktrees", "scratch", "bots"];
+
+fn places(store: &Store, id: &str) -> Result<Places, String> {
+    let row = crate::workspace::get(store, id.to_string())?.ok_or_else(|| format!("No workspace {id}"))?;
+    Ok(Places {
+        path: PathBuf::from(row.path),
+        root: PathBuf::from(row.root),
+        repos: row.repos.into_iter().map(|repo| (repo.name, PathBuf::from(repo.path))).collect(),
+    })
+}
+
+impl Places {
+    /// Whether `file` is in the workspace once its links are followed.
+    fn hold(&self, file: &Path) -> bool {
+        [&self.path, &self.root].into_iter().chain(self.repos.iter().map(|(_, path)| path)).any(|place| inside(place, file))
+    }
+
+    /// The file a kept path names: in the folder the sessions start in, else in the workspace's own.
+    fn find(&self, relative: &str) -> Option<PathBuf> {
+        if !safe_relative(relative) {
+            return None;
+        }
+        [&self.path, &self.root]
+            .into_iter()
+            .filter(|place| !place.as_os_str().is_empty())
+            .map(|place| place.join(relative))
+            .find(|file| self.hold(file))
+    }
+
+    /// The path that names `file` (its links followed) in the workspace for good; none when it is somewhere that
+    /// comes and goes, or nowhere a path of the workspace reaches.
+    fn name(&self, file: &Path) -> Option<String> {
+        let under = |place: &Path| {
+            let relative = file.strip_prefix(place.canonicalize().ok()?).ok()?;
+            Some(relative.to_string_lossy().into_owned())
+        };
+        if under(&self.root).is_some_and(|name| PASSING.iter().any(|folder| name.starts_with(&format!("{folder}/")))) {
+            return None;
+        }
+        [under(&self.path), under(&self.root)]
+            .into_iter()
+            .flatten()
+            .chain(self.repos.iter().filter_map(|(name, path)| Some(format!("repos/{name}/{}", under(path)?))))
+            .find(|name| self.find(name).and_then(|found| found.canonicalize().ok()).as_deref() == Some(file))
+    }
 }
 
 /// One of the repo's images by its path relative to the workspace: still in
@@ -311,9 +366,16 @@ fn ext_of(path: &str) -> String {
 }
 
 /// An image read for the window: its bytes and what they are.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Image {
     bytes: Vec<u8>,
     mime: &'static str,
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Image({}, {} bytes)", self.mime, self.bytes.len())
+    }
 }
 
 impl Image {
@@ -338,6 +400,160 @@ pub fn read_image(path: &Path) -> Option<Image> {
     let bytes = std::fs::read(path).ok()?;
     let ext = ext_of(&path.to_string_lossy());
     looks_like(&bytes, &ext).then(|| Image { bytes, mime: mime_of_ext(&ext) })
+}
+
+/* ── What an agent proposes ──────────────────────────────────────────── */
+
+/// An icon an agent asks for, with the image it comes to, read when it asked:
+/// that image is what the user sees, and what is applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proposed {
+    pub choice: Choice,
+    /// What says where the image comes from: for `Repo`, the path the row keeps; for `Auto`, the file found; for
+    /// `Upload`, the file's name. Empty with no image.
+    pub label: String,
+    /// None when the workspace would show its initials.
+    pub image: Option<Image>,
+}
+
+impl Proposed {
+    pub fn initials() -> Proposed {
+        Proposed { choice: Choice::Initials, label: String::new(), image: None }
+    }
+
+    /// The best image the workspace offers now, or its initials with none.
+    pub fn auto(store: &Store, id: &str) -> Result<Proposed, String> {
+        let (label, image) = best(store, id)?.unzip();
+        Ok(Proposed { choice: Choice::Auto, label: label.unwrap_or_default(), image })
+    }
+
+    /// An image of the workspace's: `file`, absolute or relative to `cwd` or to the workspace. One of a worktree, the
+    /// session's own (`worktree`) included, is kept as a copy: the worktree does not last.
+    pub fn repo(store: &Store, id: &str, cwd: &Path, worktree: Option<&Path>, file: &str) -> Result<Proposed, String> {
+        let places = places(store, id)?;
+        let found = [cwd, &places.path, &places.root]
+            .into_iter()
+            .filter(|place| !place.as_os_str().is_empty())
+            .find_map(|place| place.join(file).canonicalize().ok().filter(|path| path.is_file()))
+            .ok_or_else(|| format!("No file at {file}"))?;
+        if !places.hold(&found) && !worktree.is_some_and(|worktree| inside(worktree, &found)) {
+            return Err(format!("{file} is not in this workspace. For an image from elsewhere, use from \"upload\" with file."));
+        }
+        let image = image_of(&found)?;
+        Ok(match places.name(&found) {
+            Some(path) => Proposed { choice: Choice::Repo, label: path, image: Some(image) },
+            None => Proposed { choice: Choice::Upload, label: name_of(&found), image: Some(image) },
+        })
+    }
+
+    /// An image from anywhere on this machine: `file`, absolute or relative to `cwd`.
+    pub fn upload(cwd: &Path, file: &str) -> Result<Proposed, String> {
+        let path = cwd.join(file);
+        if !path.is_file() {
+            return Err(format!("No file at {file}"));
+        }
+        Ok(Proposed { choice: Choice::Upload, label: name_of(&path), image: Some(image_of(&path)?) })
+    }
+
+    /// What the workspace shows today said the same way as [`current`].
+    pub fn says(&self) -> String {
+        say(self.choice, &self.label, self.image.as_ref())
+    }
+}
+
+/// What the workspace has now, to tell whether it moved between an agent's request and the user's answer.
+pub fn current(store: &Store, id: &str) -> Result<String, String> {
+    let kept = kept(store, id)?;
+    let image = if kept.choice == Choice::Upload { upload_file(store, id).and_then(|path| read_image(&path)) } else { None };
+    Ok(say(kept.choice, &kept.path, image.as_ref()))
+}
+
+fn say(choice: Choice, path: &str, image: Option<&Image>) -> String {
+    match choice {
+        Choice::Repo => format!("repo:{path}"),
+        Choice::Upload => format!("upload:{}", image.map(Image::stamp).unwrap_or_default()),
+        Choice::Auto | Choice::Initials => choice.as_str().into(),
+    }
+}
+
+/// Makes the proposal the workspace's icon. What the user saw is what stays: when the file it names, or the best the
+/// workspace offers, is another image by now, the one they saw is kept as an upload.
+pub fn apply(store: &Store, id: &str, proposed: &Proposed) -> Result<(), String> {
+    let now = match proposed.choice {
+        Choice::Initials => None,
+        Choice::Upload => None,
+        Choice::Repo => places(store, id)?.find(&proposed.label).and_then(|file| read_image(&file)),
+        Choice::Auto => best(store, id)?.map(|(_, image)| image),
+    };
+    match &proposed.image {
+        Some(image) if now.as_ref() != Some(image) => upload(store, id, image.mime, &image.bytes),
+        None if now.is_some() => choose(store, id, Choice::Initials, None),
+        _ => choose(store, id, proposed.choice, Some(&proposed.label)),
+    }
+}
+
+/// The image `auto` shows, and the file it is.
+fn best(store: &Store, id: &str) -> Result<Option<(String, Image)>, String> {
+    let root = places(store, id)?.path;
+    let first = detect(&root).into_iter().find(|found| inside(&root, &root.join(&found.path)));
+    Ok(first.and_then(|found| Some((read_image(&root.join(&found.path))?, found.path))).map(|(image, path)| (path, image)))
+}
+
+/// The image in a file an agent names, or why it cannot be the icon. Its size is read before it is.
+fn image_of(path: &Path) -> Result<Image, String> {
+    let ext = ext_of(&path.to_string_lossy());
+    if !KINDS.contains(&ext.as_str()) {
+        return Err(NOT_A_KIND.into());
+    }
+    if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_UPLOAD as u64 {
+        return Err(TOO_BIG.into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    check(&bytes, &ext)?;
+    Ok(Image { bytes, mime: mime_of_ext(&ext) })
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Where the images of the cards that wait are copied: the agent may change or delete its file meanwhile.
+fn proposed_dir(store: &Store) -> Result<PathBuf, String> {
+    icons_dir(store).map(|dir| dir.join("proposed"))
+}
+
+/// The copy a card shows, by the name its row keeps.
+pub fn proposed_file(store: &Store, name: &str) -> Option<PathBuf> {
+    proposed_dir(store).ok().map(|dir| dir.join(name))
+}
+
+impl Image {
+    /// The name its copy has: its stamp, so the same image is one file.
+    pub fn file_name(&self) -> String {
+        format!("{}.{}", self.stamp(), ext_of_mime(self.mime).unwrap_or("png"))
+    }
+}
+
+/// Copies the image a card is about to show.
+pub fn keep_proposed(store: &Store, image: &Image) -> Result<(), String> {
+    let dir = proposed_dir(store)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(image.file_name()), &image.bytes).map_err(|e| e.to_string())
+}
+
+/// The image a card showed, while it is still the one that was copied.
+pub fn read_proposed(store: &Store, name: &str) -> Option<Image> {
+    read_image(&proposed_file(store, name)?).filter(|image| image.file_name() == name)
+}
+
+/// Removes the copies no card waits on: the ones answered, replaced, or whose session went.
+pub fn sweep_proposed(store: &Store, waiting: &[String]) {
+    let Some(entries) = proposed_dir(store).ok().and_then(|dir| std::fs::read_dir(dir).ok()) else { return };
+    for entry in entries.flatten() {
+        if !waiting.iter().any(|name| *name == entry.file_name().to_string_lossy()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /* ── What the repo offers ────────────────────────────────────────────── */
@@ -806,6 +1022,103 @@ mod tests {
         workspace::delete(&store, ws.id.clone()).expect("delete");
         assert!(!data.join("workspace-icons").join(format!("{}.svg", ws.id)).exists(), "it goes with the workspace");
         let _ = std::fs::remove_dir_all(data);
+        let _ = std::fs::remove_dir_all(repo);
+    }
+
+    fn link(at: &Path, to: &Path) {
+        std::os::unix::fs::symlink(to, at).unwrap();
+    }
+
+    /// Its folder is where the sessions start, with its repositories in `repos/`.
+    #[test]
+    fn a_file_of_the_workspace_is_found_with_no_repo_one_or_several_and_never_outside() {
+        let store = Store::open(temp("crew-icon-places").join("crew.sqlite3")).expect("store");
+        let ws = workspace::create_new(&store, format!("icons {}", uuid::Uuid::new_v4())).expect("workspace");
+        let root = PathBuf::from(&ws.root);
+        let repo = |cwd: &Path, file: &str| Proposed::repo(&store, &ws.id, cwd, None, file);
+        // No repository: a file of the workspace's own folder.
+        write(&root, "logo.png", &png(16, 16));
+        assert_eq!(repo(&root, "logo.png").unwrap().label, "logo.png");
+
+        // Two, one inside it and one linked from a folder of the user's.
+        write(&root, "repos/shop/public/logo.png", &png(32, 32));
+        let linked = temp("crew-icon-linked");
+        write(&linked, "art/logo.svg", &svg("0 0 8 8"));
+        let row = crate::placement::link(&store, &ws.id, &linked.to_string_lossy()).expect("link");
+        let shop = repo(&root, "repos/shop/public/logo.png").unwrap();
+        assert_eq!((shop.choice, shop.label.as_str()), (Choice::Repo, "repos/shop/public/logo.png"));
+        assert_eq!(repo(&root.join("repos/shop"), "public/logo.png").unwrap(), shop, "from where the session is");
+        let through = format!("repos/{}/art/logo.svg", row.name);
+        for file in [through.clone(), linked.join("art/logo.svg").to_string_lossy().into_owned()] {
+            let art = repo(&root, &file).unwrap();
+            assert_eq!((art.choice, &art.label), (Choice::Repo, &through), "{file}");
+            apply(&store, &ws.id, &art).unwrap();
+            let shown = shown(&store, &ws.id, &root, &[]).unwrap().expect("an icon");
+            assert_eq!(read_image(&shown), art.image);
+            assert_eq!(current(&store, &ws.id).unwrap(), art.says());
+        }
+
+        // A worktree goes one day: what is read there stays as a copy.
+        write(&root, "worktrees/idea/logo.png", &png(48, 48));
+        assert_eq!(repo(&root, "worktrees/idea/logo.png").unwrap().choice, Choice::Upload);
+        let worktree = temp("crew-icon-worktree");
+        write(&worktree, "logo.png", &png(48, 48));
+        let own = Proposed::repo(&store, &ws.id, &worktree, Some(&worktree), "logo.png").unwrap();
+        assert_eq!((own.choice, own.label.as_str()), (Choice::Upload, "logo.png"));
+
+        // Out of the workspace, by its path, by `..` or by a link.
+        let outside = temp("crew-icon-out");
+        write(&outside, "secret.png", &png(16, 16));
+        link(&root.join("shortcut.png"), &outside.join("secret.png"));
+        link(&root.join("folder"), &outside);
+        let up = format!("../../../../../../../../../../../..{}/secret.png", outside.canonicalize().unwrap().display());
+        for file in [&outside.join("secret.png").to_string_lossy(), "shortcut.png", "folder/secret.png", up.as_str()] {
+            let refused = repo(&root, file).unwrap_err();
+            assert!(refused.contains("is not in this workspace"), "{file}: {refused}");
+        }
+        for file in ["shortcut.png", "folder/secret.png"] {
+            assert!(choose(&store, &ws.id, Choice::Repo, Some(file)).is_err(), "{file}");
+        }
+        assert_eq!(repo(&root, "gone.png").unwrap_err(), "No file at gone.png");
+        assert!(repo(&root, "repos").unwrap_err().starts_with("No file at"));
+        for dir in [&root, &linked, &worktree, &outside] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn a_proposal_refuses_what_the_window_refuses() {
+        let dir = temp("crew-icon-refuse");
+        write(&dir, "notes.txt", b"text");
+        write(&dir, "fake.png", b"plain text");
+        write(&dir, "huge.png", &[png(16, 16), vec![0; MAX_UPLOAD]].concat());
+        let refuse = |file: &str| Proposed::upload(&dir, file).unwrap_err();
+        assert_eq!(refuse("notes.txt"), "Use a PNG, SVG, WebP, JPEG or ICO image");
+        assert_eq!(refuse("fake.png"), "That file is not a PNG image");
+        assert_eq!(refuse("huge.png"), "The image is over 2 MB");
+        assert_eq!(refuse("gone.png"), "No file at gone.png");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_was_seen_stays_when_the_best_image_is_another_by_then() {
+        let repo = temp("crew-icon-auto");
+        let store = Store::open(temp("crew-icon-auto-data").join("crew.sqlite3")).expect("store");
+        let ws = workspace::create(&store, "app".into(), repo.to_string_lossy().into_owned()).expect("workspace").id;
+        let none = Proposed::auto(&store, &ws).unwrap();
+        assert_eq!((none.label.as_str(), &none.image), ("", &None), "it would show the initials");
+        write(&repo, "favicon.png", &png(32, 32));
+        apply(&store, &ws, &none).unwrap();
+        assert_eq!(kept(&store, &ws).unwrap().choice, Choice::Initials);
+
+        let small = Proposed::auto(&store, &ws).unwrap();
+        assert_eq!(small.label, "favicon.png");
+        apply(&store, &ws, &small).unwrap();
+        assert_eq!(kept(&store, &ws).unwrap().choice, Choice::Auto, "still the best: it follows the repo");
+        write(&repo, "logo.png", &png(512, 512));
+        apply(&store, &ws, &small).unwrap();
+        assert_eq!(read_image(&upload_file(&store, &ws).unwrap()), small.image);
+        assert_eq!(kept(&store, &ws).unwrap().choice, Choice::Upload);
         let _ = std::fs::remove_dir_all(repo);
     }
 }

@@ -27,10 +27,15 @@ export function WorkspaceTile({ workspace, size = "md", current = true }: { work
       </span>
     );
   }
-  const look = current ? (faceUrl ? "" : "bg-accent text-inverse") : `rounded-full! ${faceUrl ? "" : "bg-fill text-text"}`;
+  return <FaceTile name={workspace.name} image={faceUrl} size={size} current={current} />;
+}
+
+/** The tile with a given image, kept as the workspace's icon or not yet; its initials with none. */
+export function FaceTile({ name, image, size = "md", current = true }: { name: string; image: string | null; size?: keyof typeof SIZES; current?: boolean }) {
+  const look = current ? (image ? "" : "bg-accent text-inverse") : `rounded-full! ${image ? "" : "bg-fill text-text"}`;
   return (
     <span aria-hidden className={`grid shrink-0 place-items-center overflow-hidden font-semibold ${SIZES[size]} ${look}`}>
-      {faceUrl ? <img src={faceUrl} alt="" draggable={false} className="size-full object-contain" /> : workspaceMark(workspace.name)}
+      {image ? <img src={image} alt="" draggable={false} className="size-full object-contain" /> : workspaceMark(name)}
     </span>
   );
 }

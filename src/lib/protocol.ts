@@ -306,7 +306,7 @@ export type BlockApproval = { requestId: number, name: string, input?: Record<st
  */
 export type BlockConfirm = { id: string, kind: ConfirmKind, 
 /**
- * `set`, `add`, `edit` or `remove`.
+ * `set`, `add`, `edit` or `remove`; for an icon, where it comes from: `auto`, `repo`, `upload` or `initials`.
  */
 action: string, 
 /**
@@ -320,7 +320,11 @@ body?: string,
 /**
  * The text it would replace, as it was when the agent asked.
  */
-before?: string, state: ConfirmState, };
+before?: string, 
+/**
+ * Where the proposed icon is, a copy kept while the card waits. None when it would show the initials.
+ */
+image?: string, state: ConfirmState, };
 
 export type BlockQuestion = { requestId: number, questions: Array<Question>, answers?: { [key in string]: string }, dismissed?: boolean, };
 
@@ -644,7 +648,7 @@ sessionId: string, confirmId: string, apply: boolean, };
 /**
  * What a change an agent asked for, and waits on the user to confirm, is about.
  */
-export type ConfirmKind = "description" | "memory" | "workspaceDescription" | "workspaceRules";
+export type ConfirmKind = "description" | "memory" | "workspaceDescription" | "workspaceRules" | "workspaceIcon";
 
 /**
  * Where a confirmation stands. Only `pending` waits; the rest are how it ended.

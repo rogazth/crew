@@ -34,6 +34,7 @@ use crate::session;
 use crate::store::{now_millis, Store};
 use crate::transcript::TranscriptHub;
 use crate::workspace_edit;
+use crate::workspace_icon::{self, Proposed};
 
 pub const MIGRATION_V58: &str = "
 CREATE TABLE IF NOT EXISTS confirmations (
@@ -72,6 +73,8 @@ pub enum Proposal {
     WorkspaceRuleEdit { id: i64, body: String },
     /// Rule `id` of the workspace's, dropped.
     WorkspaceRuleRemove { id: i64 },
+    /// The workspace's icon, with the image it comes to.
+    WorkspaceIcon(Proposed),
 }
 
 /// The request as it is stored and shown, whatever it is about.
@@ -110,7 +113,7 @@ pub enum Asked {
 /// sees in the turn that asked.
 pub fn pending_answer(kind: ConfirmKind) -> serde_json::Value {
     let note = match kind {
-        ConfirmKind::Description | ConfirmKind::WorkspaceDescription => "Not applied yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose.",
+        ConfirmKind::Description | ConfirmKind::WorkspaceDescription | ConfirmKind::WorkspaceIcon => "Not applied yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose.",
         // What a bot says next is "done, saved" unless it is told plainly that it is not.
         ConfirmKind::Memory | ConfirmKind::WorkspaceRules => "Not saved yet: the user has a card in the chat to confirm it. Tell them in one line; you will be told what they chose.",
     };
@@ -143,6 +146,7 @@ fn kind_str(kind: ConfirmKind) -> &'static str {
         ConfirmKind::Memory => "memory",
         ConfirmKind::WorkspaceDescription => "workspace_description",
         ConfirmKind::WorkspaceRules => "workspace_rules",
+        ConfirmKind::WorkspaceIcon => "workspace_icon",
     }
 }
 
@@ -151,6 +155,7 @@ fn kind_from(raw: &str) -> ConfirmKind {
         "memory" => ConfirmKind::Memory,
         "workspace_description" => ConfirmKind::WorkspaceDescription,
         "workspace_rules" => ConfirmKind::WorkspaceRules,
+        "workspace_icon" => ConfirmKind::WorkspaceIcon,
         _ => ConfirmKind::Description,
     }
 }
@@ -201,18 +206,39 @@ pub fn pending_cards(store: &Store, session_id: &str) -> Result<Vec<crew_protoco
         .map(|row| {
             let mut block = crate::blocks::new_block(crew_protocol::BlockRole::System, requested_text(&row.request));
             block.kind = Some(NoteKind::Note);
-            block.confirm = Some(BlockConfirm {
-                id: row.id,
-                kind: row.request.kind,
-                action: row.request.action,
-                target: row.request.target,
-                body: row.request.body,
-                before: row.request.before,
-                state: ConfirmState::Pending,
-            });
+            block.confirm = Some(card(store, row.id, &row.request));
             block
         })
         .collect())
+}
+
+/// A request as the window draws it while it waits. An icon's `target` is the copy of the image it proposes.
+fn card(store: &Store, id: String, request: &Request) -> BlockConfirm {
+    let copy = request.target.as_deref().filter(|_| request.kind == ConfirmKind::WorkspaceIcon);
+    BlockConfirm {
+        id,
+        kind: request.kind,
+        action: request.action.clone(),
+        target: request.target.clone(),
+        body: request.body.clone(),
+        before: request.before.clone(),
+        image: copy.and_then(|name| workspace_icon::proposed_file(store, name)).map(|path| path.to_string_lossy().into_owned()),
+        state: ConfirmState::Pending,
+    }
+}
+
+/// Drops the copies of proposed icons no card waits on any more.
+fn sweep_icons(store: &Store) {
+    let waiting = store.with(|conn| {
+        conn.prepare_cached(
+            "SELECT target FROM confirmations WHERE state = 'pending' AND kind = 'workspace_icon' AND target IS NOT NULL",
+        )?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+    });
+    if let Ok(waiting) = waiting {
+        workspace_icon::sweep_proposed(store, &waiting);
+    }
 }
 
 impl Proposal {
@@ -235,6 +261,13 @@ impl Proposal {
             Proposal::WorkspaceRuleAdd { body } => workspace("add", None, Some(body)),
             Proposal::WorkspaceRuleEdit { id, body } => workspace("edit", Some(*id), Some(body)),
             Proposal::WorkspaceRuleRemove { id } => workspace("remove", Some(*id), None),
+            Proposal::WorkspaceIcon(icon) => Request {
+                kind: ConfirmKind::WorkspaceIcon,
+                action: icon.choice.as_str().into(),
+                target: icon.image.as_ref().map(workspace_icon::Image::file_name),
+                body: Some(icon.label.clone()).filter(|label| !label.is_empty()),
+                before,
+            },
         }
     }
 
@@ -249,6 +282,7 @@ impl Proposal {
                     .map_err(|refused| crate::workspace_edit::say(&refused))?
                     .body,
             )),
+            Proposal::WorkspaceIcon(_) => Ok(Some(workspace_icon::current(store, &workspace()?)?)),
         }
     }
 }
@@ -281,7 +315,11 @@ pub fn ask(store: &Store, transcripts: &TranscriptHub, caller: &Caller, proposal
         return apply_now(store, transcripts, &session.id, &proposal).map(Asked::Applied);
     }
     let before = proposal.current(store, &session.id)?;
-    request(store, transcripts, &session.id, proposal.request(before)).map(Asked::Pending)
+    let icon = match &proposal {
+        Proposal::WorkspaceIcon(icon) => icon.image.as_ref(),
+        _ => None,
+    };
+    request_with(store, transcripts, &session.id, proposal.request(before), icon).map(Asked::Pending)
 }
 
 /// A change made unattended. What it answers is what the tool says to the agent.
@@ -298,12 +336,17 @@ fn apply_now(store: &Store, transcripts: &TranscriptHub, session_id: &str, propo
             workspace_rule(store, transcripts, session_id, rules::Change::Edit { id: *id, body: body.clone() })
         }
         Proposal::WorkspaceRuleRemove { id } => workspace_rule(store, transcripts, session_id, rules::Change::Remove(*id)),
+        Proposal::WorkspaceIcon(icon) => {
+            workspace_edit::write_icon(store, transcripts, session_id, &workspace_of(store, session_id)?, icon)
+                .map(|done| done.answer)
+        }
     }
 }
 
 /// What an earlier build left waiting on the user for an agent's own description or memory: those
 /// are made at once now, so each is answered as applied (or stale, if what it was about changed
-/// since). Run once at startup; a no-op when none is there.
+/// since). Run once at startup; a no-op when none is there. The copies of icons whose session went are
+/// dropped then too.
 pub fn settle_own(store: &Store, transcripts: &TranscriptHub) {
     let ids: Vec<String> = store
         .with(|conn| {
@@ -317,6 +360,8 @@ pub fn settle_own(store: &Store, transcripts: &TranscriptHub) {
             tracing::warn!(confirm_id = %id, error = %crate::trace::error_text(&error), "confirmations.settle_failed");
         }
     }
+    let _guard = locked();
+    sweep_icons(store);
 }
 
 fn workspace_rule(store: &Store, transcripts: &TranscriptHub, session_id: &str, change: rules::Change) -> Result<String, String> {
@@ -326,7 +371,21 @@ fn workspace_rule(store: &Store, transcripts: &TranscriptHub, session_id: &str, 
 /// The part of `ask` that does not depend on what is asked: the row, the
 /// replacement, the card and the announcement. Returns the card's id.
 pub fn request(store: &Store, transcripts: &TranscriptHub, session_id: &str, request: Request) -> Result<String, String> {
+    request_with(store, transcripts, session_id, request, None)
+}
+
+/// [`request`], with the image of an icon, copied before anything says it waits.
+fn request_with(
+    store: &Store,
+    transcripts: &TranscriptHub,
+    session_id: &str,
+    request: Request,
+    icon: Option<&workspace_icon::Image>,
+) -> Result<String, String> {
     let guard = locked();
+    if let Some(icon) = icon {
+        workspace_icon::keep_proposed(store, icon)?;
+    }
     // The same thing asked again while it waits is the card already there: its id comes back.
     if let Some(same) = pending(store, session_id)?.into_iter().find(|row| row.request == request) {
         return Ok(same.id);
@@ -338,7 +397,10 @@ pub fn request(store: &Store, transcripts: &TranscriptHub, session_id: &str, req
     } else {
         pending(store, session_id)?
             .into_iter()
-            .filter(|row| row.request.kind == request.kind && row.request.action != "add" && row.request.target == request.target)
+            .filter(|row| {
+                let same = row.request.target == request.target || request.kind == ConfirmKind::WorkspaceIcon;
+                row.request.kind == request.kind && row.request.action != "add" && same
+            })
             .collect()
     };
     store.with(|conn| {
@@ -357,6 +419,7 @@ pub fn request(store: &Store, transcripts: &TranscriptHub, session_id: &str, req
         )?;
         tx.commit()
     })?;
+    sweep_icons(store);
     drop(guard);
     for old in replaced {
         let state = ConfirmState::Replaced;
@@ -365,15 +428,7 @@ pub fn request(store: &Store, transcripts: &TranscriptHub, session_id: &str, req
             HarnessEvent::ConfirmResolved { confirm_id: old.id.clone(), state, text: resolved_text(&old.request, state) },
         );
     }
-    let card = BlockConfirm {
-        id: id.clone(),
-        kind: request.kind,
-        action: request.action.clone(),
-        target: request.target.clone(),
-        body: request.body.clone(),
-        before: request.before.clone(),
-        state: ConfirmState::Pending,
-    };
+    let card = card(store, id.clone(), &request);
     transcripts.apply(
         session_id,
         HarnessEvent::SystemMessage {
@@ -437,6 +492,9 @@ fn decide(
     if changed == 0 {
         // Another window answered between the read and the write.
         return Ok(get(store, id)?.map(|row| row.state).unwrap_or(state));
+    }
+    if row.request.kind == ConfirmKind::WorkspaceIcon {
+        sweep_icons(store);
     }
     resolve_card(transcripts, &row, state);
     // What was applied is not told again as a change: `set_description` and `memory::apply`
@@ -512,6 +570,22 @@ fn revalidate_and_apply(store: &Store, row: &Row) -> Result<(ConfirmState, Optio
             let change = if action == "edit" { rules::Change::Edit { id, body } } else { rules::Change::Remove(id) };
             let before = row.request.before.clone().unwrap_or_default();
             Ok(match workspace_edit::apply_rule(store, &row.session_id, &workspace, change, Some(&before))? {
+                workspace_edit::Wrote::Applied(_) => (ConfirmState::Applied, None),
+                workspace_edit::Wrote::Stale => (ConfirmState::Stale, None),
+            })
+        }
+        (ConfirmKind::WorkspaceIcon, action) => {
+            let image = match &row.request.target {
+                // Without the copy there is no saying what the user saw.
+                Some(name) => match workspace_icon::read_proposed(store, name) {
+                    Some(image) => Some(image),
+                    None => return Ok((ConfirmState::Stale, None)),
+                },
+                None => None,
+            };
+            let icon = Proposed { choice: workspace_icon::Choice::parse(action), label: body, image };
+            let workspace = workspace_of(store, &row.session_id)?;
+            Ok(match workspace_edit::apply_icon(store, &row.session_id, &workspace, &icon, row.request.before.as_deref())? {
                 workspace_edit::Wrote::Applied(_) => (ConfirmState::Applied, None),
                 workspace_edit::Wrote::Stale => (ConfirmState::Stale, None),
             })
@@ -599,6 +673,9 @@ pub fn render(outcomes: &[Outcome]) -> String {
                     };
                     ("applied", format!("The user confirmed {}. {done}", asked(&outcome.request)))
                 }
+                (ConfirmState::Applied, ConfirmKind::WorkspaceIcon) => {
+                    ("applied", "The user confirmed the workspace's new icon. It is in place.".to_string())
+                }
                 (ConfirmState::Stale, _) => (
                     "stale",
                     format!(
@@ -636,6 +713,7 @@ fn asked(request: &Request) -> String {
         (ConfirmKind::WorkspaceRules, _) => {
             format!("removing {} from the workspace's rules", request.target.as_deref().unwrap_or("a workspace rule"))
         }
+        (ConfirmKind::WorkspaceIcon, _) => format!("changing the workspace's icon to {}", icon_named(request)),
     }
 }
 
@@ -646,6 +724,16 @@ fn changed(request: &Request) -> String {
         ConfirmKind::Memory => request.target.clone().unwrap_or_else(|| "your memory".into()),
         ConfirmKind::WorkspaceDescription => "the workspace's description".into(),
         ConfirmKind::WorkspaceRules => request.target.clone().unwrap_or_else(|| "the workspace's rules".into()),
+        ConfirmKind::WorkspaceIcon => "the workspace's icon".into(),
+    }
+}
+
+/// The icon asked for, in words.
+fn icon_named(request: &Request) -> String {
+    match (request.action.as_str(), request.body.as_deref()) {
+        ("auto", Some(label)) => format!("the best image in it ({label})"),
+        (_, Some(label)) => label.into(),
+        _ => "its initials".into(),
     }
 }
 
@@ -678,6 +766,7 @@ fn requested_text(request: &Request) -> String {
             format!("change workspace rule {} to {}", request.target.as_deref().unwrap_or("?"), quoted(request.body.as_deref()))
         }
         (ConfirmKind::WorkspaceRules, _) => format!("remove workspace rule {}", request.target.as_deref().unwrap_or("?")),
+        (ConfirmKind::WorkspaceIcon, _) => format!("change the workspace's icon to {}", icon_named(request)),
     };
     format!("Waiting for the user to confirm: {what}")
 }
@@ -698,6 +787,7 @@ fn resolved_text(request: &Request, state: ConfirmState) -> String {
             (ConfirmKind::WorkspaceRules, _) => {
                 format!("Removed from the workspace rules: {}", quoted(request.before.as_deref()))
             }
+            (ConfirmKind::WorkspaceIcon, _) => "Workspace icon changed".into(),
         },
         ConfirmState::Declined => {
             let what = requested_text(request);
@@ -719,6 +809,7 @@ fn banner(request: &Request) -> String {
         (ConfirmKind::WorkspaceRules, "add") => "Wants to save a rule for the whole workspace".into(),
         (ConfirmKind::WorkspaceRules, "edit") => "Wants to change a workspace rule".into(),
         (ConfirmKind::WorkspaceRules, _) => "Wants to remove a workspace rule".into(),
+        (ConfirmKind::WorkspaceIcon, _) => "Wants to change the workspace's icon".into(),
     }
 }
 

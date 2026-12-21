@@ -15,6 +15,7 @@ export function confirmCopy(confirm: BlockConfirm): ConfirmCopy {
   if (confirm.kind === "description") return { title: "Wants to change its description", keep: "Keep as is", make: "Change" };
   // What the workspace says is for everyone in it, and the title says so: it is where the user can tell it went to the wrong place.
   if (confirm.kind === "workspaceDescription") return { title: "Wants to change the workspace's description", keep: "Keep as is", make: "Change" };
+  if (confirm.kind === "workspaceIcon") return { title: "Wants to change the workspace's icon", keep: "Keep as is", make: "Change" };
   if (confirm.kind === "workspaceRules") {
     switch (confirm.action) {
       case "edit":
@@ -35,6 +36,12 @@ export function confirmCopy(confirm: BlockConfirm): ConfirmCopy {
   }
 }
 
+/** What the proposed icon is, said beside it: where the image comes from, or that there is none. */
+export function iconLine(confirm: BlockConfirm): string {
+  if (!confirm.image) return confirm.action === "initials" ? "Its initials, with no image" : "Its initials, as no image was found";
+  return confirm.body ?? "";
+}
+
 const clip = (text: string | undefined, max = 120) => {
   const flat = (text ?? "").replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
@@ -49,6 +56,7 @@ export function settledLine(confirm: BlockConfirm): string {
     case "applied":
       if (confirm.kind === "description") return "Description changed";
       if (confirm.kind === "workspaceDescription") return `Workspace description changed: ${body}`;
+      if (confirm.kind === "workspaceIcon") return confirm.image ? "Workspace icon changed" : "Workspace icon back to its initials";
       if (confirm.kind === "workspaceRules") {
         if (confirm.action === "edit") return `Workspace rule changed: ${body}`;
         if (confirm.action === "remove") return `Removed from the workspace rules: ${clip(confirm.before)}`;
@@ -58,7 +66,7 @@ export function settledLine(confirm: BlockConfirm): string {
       if (confirm.action === "remove") return `Forgotten: ${clip(confirm.before)}`;
       return `Saved to memory: ${body}`;
     case "declined":
-      if (confirm.kind === "description" || confirm.kind === "workspaceDescription") return "Kept as is";
+      if (confirm.kind === "description" || confirm.kind === "workspaceDescription" || confirm.kind === "workspaceIcon") return "Kept as is";
       if (confirm.kind === "workspaceRules") return confirm.action === "remove" ? "Kept in the workspace rules" : `Not saved: ${body}`;
       return confirm.action === "remove" ? "Kept in memory" : `Not saved: ${body}`;
     case "stale":

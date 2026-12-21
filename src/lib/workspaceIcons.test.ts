@@ -19,7 +19,7 @@ vi.mock("./api", () => ({
   },
 }));
 
-const { choose, iconOf, imageOf, mimeOf, pick, problemOf, refresh, resetWorkspaceIcons, sameIcon, snapshot, splitDataUrl } = await import(
+const { changed, choose, iconOf, imageOf, mimeOf, pick, problemOf, refresh, resetWorkspaceIcons, sameIcon, snapshot, splitDataUrl } = await import(
   "./workspaceIcons"
 );
 
@@ -89,6 +89,20 @@ describe("workspaceIcons", () => {
     await refresh("w");
     expect(iconOf("w")?.found.map((file) => file.path)).toEqual(["public/logo.png"]);
     expect(iconOf("w")?.uploaded).toBe("data:y");
+  });
+
+  it("asks anew when the workspace changes, and drops an answer older than the change", async () => {
+    let finish = () => undefined as void;
+    slow = new Promise<void>((resolve) => (finish = resolve));
+    const old = refresh("w", { look: true });
+    slow = null;
+    answer = icon({ image: "data:image/png;base64,BBB", stamp: "bbb" });
+    await changed("w");
+    expect(asked).toHaveLength(2);
+    expect(imageOf("w")).toBe("data:image/png;base64,BBB");
+    finish();
+    await old;
+    expect(imageOf("w")).toBe("data:image/png;base64,BBB");
   });
 
   it("takes the daemon's answer to a choice", async () => {

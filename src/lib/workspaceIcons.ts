@@ -22,6 +22,8 @@ const problems = new Map<string, string>();
  * back after the choice did.
  */
 const choicesSent = new Map<string, number>();
+/** How many times the daemon said each workspace changed: an answer to a question asked before the latest is as old. */
+const changes = new Map<string, number>();
 let version = 0;
 const listeners = new Set<() => void>();
 
@@ -59,18 +61,28 @@ export function refresh(workspaceId: string, opts: { look?: boolean; choices?: b
   const pending = asking.get(key);
   if (pending) return pending;
   const sent = choicesSent.get(workspaceId) ?? 0;
+  const seen = changes.get(workspaceId) ?? 0;
   // The image drawn now is not sent again: the rail asks each time the window comes back.
   const have = opts.choices ? undefined : (icons.get(workspaceId)?.stamp ?? undefined);
   const ask = api
     .getWorkspaceIcon(workspaceId, { ...opts, ...(have !== undefined && { have }) })
     .then((icon) => {
-      if ((choicesSent.get(workspaceId) ?? 0) === sent) keep(workspaceId, icon, opts.choices ?? false);
+      if ((choicesSent.get(workspaceId) ?? 0) === sent && (changes.get(workspaceId) ?? 0) === seen) keep(workspaceId, icon, opts.choices ?? false);
       return icon;
     })
     .catch(() => null)
-    .finally(() => asking.delete(key));
+    .finally(() => {
+      if (asking.get(key) === ask) asking.delete(key);
+    });
   asking.set(key, ask);
   return ask;
+}
+
+/** The daemon says the workspace changed, perhaps its icon: asked anew, waiting on no question already out. */
+export function changed(workspaceId: string): Promise<WorkspaceIcon | null> {
+  changes.set(workspaceId, (changes.get(workspaceId) ?? 0) + 1);
+  for (const key of asking.keys()) if (key.startsWith(`${workspaceId}:`)) asking.delete(key);
+  return refresh(workspaceId, { look: true });
 }
 
 /** Keeps the user's choice through the daemon, and what it answers with. */
@@ -176,5 +188,6 @@ export function resetWorkspaceIcons() {
   asking.clear();
   problems.clear();
   choicesSent.clear();
+  changes.clear();
   version = 0;
 }

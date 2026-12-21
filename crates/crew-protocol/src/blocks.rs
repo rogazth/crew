@@ -613,6 +613,8 @@ pub enum ConfirmKind {
     WorkspaceDescription,
     /// A rule of the workspace's, for everyone who works in it.
     WorkspaceRules,
+    /// The workspace's icon.
+    WorkspaceIcon,
 }
 
 /// Where a confirmation stands. Only `pending` waits; the rest are how it ended.
@@ -640,7 +642,7 @@ pub enum ConfirmState {
 pub struct BlockConfirm {
     pub id: String,
     pub kind: ConfirmKind,
-    /// `set`, `add`, `edit` or `remove`.
+    /// `set`, `add`, `edit` or `remove`; for an icon, where it comes from: `auto`, `repo`, `upload` or `initials`.
     pub action: String,
     /// The entry an `edit` or `remove` is about, as the agent names it ("m3").
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -654,6 +656,10 @@ pub struct BlockConfirm {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub before: Option<String>,
+    /// Where the proposed icon is, a copy kept while the card waits. None when it would show the initials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image: Option<String>,
     pub state: ConfirmState,
 }
 

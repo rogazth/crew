@@ -79,6 +79,8 @@ export const ChatContext = createContext<ChatActions>({
 export type ChatSession = {
   id: string;
   provider: string;
+  /** Where it runs: a card about the workspace's icon draws the one it has now. */
+  workspaceId?: string;
   /** A bot's chat: what it writes is drawn as bubbles, and `---` cuts them. */
   bot?: boolean;
   /** Its `NO_REPLY` is no reply: a bot's, or a session of the user's that a letter woke with nothing to say. A subagent's is its result. */
