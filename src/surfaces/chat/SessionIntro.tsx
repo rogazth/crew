@@ -1,20 +1,13 @@
 // A new session's first screen and Home, as one
 // family: who it is above the composer, ways in below it.
-import {
-  BookOpenIcon,
-  FlaskConicalIcon,
-  GitBranchIcon,
-  GitCommitHorizontalIcon,
-  GitPullRequestIcon,
-  type LucideIcon as Icon,
-} from "lucide-react";
+import { GitBranchIcon, type LucideIcon as Icon } from "lucide-react";
 import type { ReactNode } from "react";
 import { BotAvatar } from "../../chrome/BotAvatar";
 import { CrewGlyph } from "../../chrome/CrewGlyph";
 import { machineIcon } from "../../chrome/EnvBits";
 import type { Session } from "../../lib/types";
 import { usePanePlace, WorktreeFact } from "./panePlace";
-import { branchOf, useWhere, type Where } from "./where";
+import { branchOf, useWhere } from "./where";
 import { PAGE_TITLE } from "../../chrome/kit";
 
 /** A fact about where or how something runs: a filled pill, never an outline. */
@@ -37,20 +30,6 @@ export function StarterCard({ icon: Glyph, title, hint, onClick }: { icon: Icon;
         <span className="text-[12px] leading-4 text-text-muted">{hint}</span>
       </span>
     </button>
-  );
-}
-
-/** The keys a first message needs, under the ways in. */
-export function KeyHints({ keys }: { keys: [string, string][] }) {
-  return (
-    <div className="ds-keys">
-      {keys.map(([key, label]) => (
-        <span key={label}>
-          <kbd>{key}</kbd>
-          {label}
-        </span>
-      ))}
-    </div>
   );
 }
 
@@ -113,79 +92,11 @@ export function IntroHead({ session }: { session: Session }) {
   );
 }
 
-type Starter = { icon: Icon; title: string; hint: string; text: string };
-
-/** Code starters need a git checkout to talk about: not a bot, not Home, not a folder outside git, and not before git has answered. */
-function startersFor(kind: Session["kind"] | undefined, where: Where): Starter[] {
-  if (kind === "bot" || where.home || !where.tree) return [];
-  const branch = branchOf(where);
-  const base = where.base ?? "the default branch";
-  const onBranch = branch && !where.tree.main;
-  return [
-    onBranch
-      ? {
-          icon: GitPullRequestIcon,
-          title: `Review the diff on ${branch}`,
-          hint: where.base ? `Changes against ${where.base}, and risks` : "Changes against the default branch, and risks",
-          text: `Review the diff on ${branch} against ${base}. Flag bugs, risky changes and anything untested.`,
-        }
-      : {
-          icon: GitCommitHorizontalIcon,
-          title: "Review the last commit",
-          hint: "Bugs and loose ends",
-          text: "Review the last commit for bugs, risky changes and anything left untested.",
-        },
-    {
-      icon: FlaskConicalIcon,
-      title: "Run the tests and fix failures",
-      hint: "Run them, fix what fails",
-      text: "Find how this project runs its tests, run them, and fix whatever fails. Tell me what you changed.",
-    },
-    {
-      icon: BookOpenIcon,
-      title: "Explain this codebase",
-      hint: "Layout and where to start",
-      text: "Explain this codebase: what it does, how it's laid out, and where I should start reading.",
-    },
-  ];
-}
-
-/** The keys both first screens teach. */
-const INTRO_KEYS: [string, string][] = [
-  ["↵", "send"],
-  ["⇧↵", "new line"],
-  ["@", "mention"],
-  ["/", "run a command"],
-  ["⇧Tab", "step the effort"],
-];
-
-/** Under the composer, on every first screen: three ways in, then the keys. Only the ways differ. */
+/** Under the composer, on a first screen that has ways in (Home's): a row of them. */
 export function IntroWaysFrame({ children }: { children?: ReactNode }) {
   return (
     <div className="mx-auto flex w-full max-w-chat flex-col gap-6 px-6 pt-2 pb-8">
       {children ? <div className="grid grid-cols-3 gap-2 px-1">{children}</div> : null}
-      <KeyHints keys={INTRO_KEYS} />
     </div>
-  );
-}
-
-/** The code starters for a folder, which a workspace's first screen shows as a session's does. */
-export function Starters({ where, onPick }: { where: Where; onPick: (text: string) => void }) {
-  return startersFor(undefined, where).map((starter) => (
-    <StarterCard key={starter.title} icon={starter.icon} title={starter.title} hint={starter.hint} onClick={() => onPick(starter.text)} />
-  ));
-}
-
-/** Ways in under the composer: starters and the keys. */
-export function IntroWays({ session, onPick }: { session: Session; onPick: (text: string) => void }) {
-  const where = useWhere(session);
-  const starters = startersFor(session.kind, where);
-  return (
-    <IntroWaysFrame>
-      {starters.length > 0 &&
-        starters.map((starter) => (
-          <StarterCard key={starter.title} icon={starter.icon} title={starter.title} hint={starter.hint} onClick={() => onPick(starter.text)} />
-        ))}
-    </IntroWaysFrame>
   );
 }

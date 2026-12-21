@@ -1,8 +1,7 @@
 import { useCallback, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useCommands } from "../../hooks/useCommands";
 import type { AttachedFile } from "../../lib/blocks";
-import { composerHints } from "../../lib/composerHints";
-import { effortsOf, fitChoice, toAccess, type AgentChoice, type Effort, type ProviderId } from "../../lib/providers";
+import { toAccess, type AgentChoice, type Effort, type ProviderId } from "../../lib/providers";
 import type { TreeMention } from "../../lib/agentMentions";
 import type { CommandEntry } from "../../lib/protocol";
 import { refreshCommands } from "../../lib/slashCommands";
@@ -16,8 +15,7 @@ import { useChatActions } from "./context";
 import type { PromptHandle } from "./PromptEditor";
 import { PromptWell } from "./PromptWell";
 import type { TabMention } from "../../lib/tabMentions";
-import { AgentsClip, type AgentsLine, SubAgentsSegment, ContextRing, QuotaSegment, SendButton, SessionRemoteSegment, useQuota, WorktreeSegment } from "./ComposerParts";
-import { useWhere } from "./where";
+import { AgentsClip, type AgentsLine, SubAgentsSegment, ContextRing, QuotaSegment, SendButton, SessionRemoteSegment, WorktreeSegment } from "./ComposerParts";
 import { AgentPagesSegment } from "../browser/AgentPages";
 
 type Props = {
@@ -138,13 +136,6 @@ export function Composer({
   const sendAs = (wait: boolean) => onSend(working ? (wait ? "queue" : whileWorking) : undefined);
   // The one round button: Stop while a turn runs and there is nothing to send, Send as soon as there is.
   const stopping = working && draft.trim().length === 0 && files.length === 0 && !uploading;
-  const current = fitChoice(choiceOf(session));
-  const stepsEffort = !!onOptions && effortsOf(current.provider, current.model).length > 1;
-  const hints = composerHints({ working, escBack, stepsEffort });
-  // The keys are the first to go: with every indicator on, the line has no room for them.
-  const quota = useQuota(session.provider);
-  const remote = useWhere(session).remote;
-  const crowded = [(work?.entries.length ?? 0) > 0, !!quota, remote].filter(Boolean).length >= 2;
   // A long name leaves the placeholder rather than crowd it.
   const shortName = session.name.length > 24 ? "" : ` ${session.name}`;
 
@@ -217,16 +208,6 @@ export function Composer({
         <AgentPagesSegment session={session} agents={agentsLine?.agents} />
         <span className="flex-1" />
         <QuotaSegment provider={session.provider} />
-        {!centered && !crowded && (
-          <span className="ds-hints" data-key-hints data-shown>
-            {hints.map(({ key, does }) => (
-              <span key={key}>
-                <kbd>{key}</kbd>
-                {does}
-              </span>
-            ))}
-          </span>
-        )}
       </div>
     </div>
   );
