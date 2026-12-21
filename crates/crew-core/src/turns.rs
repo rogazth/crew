@@ -552,12 +552,19 @@ fn trace_turn_end(outcome: &TurnOutcome, started: Instant) {
 enum QuestionReply {
     Answers(Answers),
     Dismiss,
+    /// The CLI took the question back.
     Cancelled,
+    /// Crew let it go unanswered: the turn it belonged to was stopped or
+    /// ended, or the CLI is gone. Nobody chose to dismiss it.
+    Dropped,
 }
 
 struct PendingApproval {
     request_id: String,
-    tx: Sender<ApprovalResolution>,
+    /// The user's decision, `Cancelled` when the CLI took the request back,
+    /// or `None` when Crew let it go undecided: the turn it belonged to was
+    /// stopped or ended, or the CLI is gone. Nobody chose to deny it.
+    tx: Sender<Option<ApprovalResolution>>,
 }
 
 struct PendingQuestion {
@@ -787,6 +794,10 @@ struct ClaudeLive {
     /// its answer, read in line order, lifts the mute it set.
     flush_call: Option<String>,
     active: bool,
+    /// Whether the running turn has heard anything of the model's: what the
+    /// CLI says by itself as it reads a message (its `init`, the message's
+    /// echo) and its background work do not count.
+    saw_output: bool,
     turn_tx: Option<oneshot::Sender<TurnOutcome>>,
     emitted_assistant: String,
     /// The id of the assistant message whose usage was last read: the CLI
@@ -832,6 +843,7 @@ impl ClaudeLive {
             muted_init: false,
             flush_call: None,
             active: false,
+            saw_output: false,
             turn_tx: None,
             emitted_assistant: String::new(),
             context_message: String::new(),
@@ -856,6 +868,7 @@ impl ClaudeLive {
         self.held = false;
         self.self_started = self_started;
         self.active = true;
+        self.saw_output = false;
         self.turn_tx = turn_tx;
         self.emitted_assistant.clear();
     }
@@ -2711,11 +2724,11 @@ impl TurnHost {
                 match map.get_mut(session_id) {
                     Some(Live::Claude(live)) => match live.approvals.remove(&request_id) {
                         Some(pending) => {
-                            let _ = pending.tx.send(match decision {
+                            let _ = pending.tx.send(Some(match decision {
                                 ApprovalDecision::Allow => ApprovalResolution::Allow,
                                 ApprovalDecision::Always => ApprovalResolution::Always,
                                 ApprovalDecision::Deny => ApprovalResolution::Deny,
-                            });
+                            }));
                             true
                         }
                         None => false,
@@ -3008,6 +3021,10 @@ impl TurnHost {
                         if row.active {
                             drop_pending(row);
                             row.end_turn(TurnOutcome::Stopped);
+                        } else if let Some(tx) = row.init_tx.take() {
+                            // Still starting: the launch waiting on its first
+                            // word gives up now, not at `INIT_TIMEOUT`.
+                            let _ = tx.send(false);
                         }
                     }
                     Live::Codex(row) => {
@@ -4547,6 +4564,10 @@ impl TurnHost {
         if let Err(error) = self.agents.write(&session_id, &serde_json::to_string(&message).unwrap_or_default()) {
             return TurnOutcome::Failed(error);
         }
+        // A CLI that read the message and never says a word is stuck, not
+        // working: a long tool call is silent too, but only after the model
+        // asked for it.
+        self.watch_for_silence(&session_id);
         self.ask_claude_title(session, params);
         self.block_on(turn_rx).unwrap_or(TurnOutcome::Failed("The reply stopped before it finished.".into()))
     }
@@ -5043,6 +5064,11 @@ impl TurnHost {
             live.init_tx = None;
             live.init_id = None;
         }
+        // Stopped while it started: a process half up is not one to keep.
+        if self.stop_requested(&session_id) {
+            self.agents.kill(&session_id);
+            return Err("cancelled".into());
+        }
         match init {
             // Up: how large its window is, for a meter before the first answer.
             Ok(Ok(true)) => {
@@ -5081,27 +5107,43 @@ impl TurnHost {
     fn watch_for_silence(&self, session_id: &str) {
         let host = self.clone();
         let id = session_id.to_string();
-        self.after(FIRST_OUTPUT_TIMEOUT, move || {
-            let silent = {
-                let map = host.lock();
-                match map.get(&id) {
-                    Some(Live::Codex(live)) => live.active && !live.saw_output && !live.cancelled,
-                    Some(Live::Grok(live)) => live.active && !live.saw_output && !live.cancelled,
-                    Some(Live::Opencode(live)) => live.active && !live.saw_output && !live.cancelled,
-                    _ => false,
+        // Claude's process outlives its turns: only the turn armed for is judged.
+        let claude_turn = match self.lock().get(session_id) {
+            Some(Live::Claude(live)) => Some((live.epoch, live.turn)),
+            _ => None,
+        };
+        self.after(FIRST_OUTPUT_TIMEOUT, move || host.abort_if_silent(&id, claude_turn));
+    }
+
+    /// The end of [`TurnHost::watch_for_silence`]: a turn that has heard
+    /// nothing yet fails, and a Claude CLI that hangs is let go with it.
+    fn abort_if_silent(&self, id: &str, claude_turn: Option<(u64, u64)>) {
+        let silent = {
+            let map = self.lock();
+            match map.get(id) {
+                Some(Live::Claude(live)) => {
+                    claude_turn == Some((live.epoch, live.turn))
+                        && live.active
+                        && !live.saw_output
+                        && !live.cancelled
+                        && !live.mute
                 }
-            };
-            if silent {
-                tracing::warn!(session_id = %id, waited_s = FIRST_OUTPUT_TIMEOUT.as_secs(), reason = "silent", "turn.aborted");
-                host.signal(
-                    &id,
-                    TurnOutcome::Failed(format!(
-                        "No answer in {}s. The CLI started and said nothing.",
-                        FIRST_OUTPUT_TIMEOUT.as_secs()
-                    )),
-                );
+                Some(Live::Codex(live)) => live.active && !live.saw_output && !live.cancelled,
+                Some(Live::Grok(live)) => live.active && !live.saw_output && !live.cancelled,
+                Some(Live::Opencode(live)) => live.active && !live.saw_output && !live.cancelled,
+                _ => false,
             }
-        });
+        };
+        if silent {
+            tracing::warn!(session_id = %id, waited_s = FIRST_OUTPUT_TIMEOUT.as_secs(), reason = "silent", "turn.aborted");
+            self.signal(
+                id,
+                TurnOutcome::Failed(format!(
+                    "No answer in {}s. The CLI started and said nothing.",
+                    FIRST_OUTPUT_TIMEOUT.as_secs()
+                )),
+            );
+        }
     }
 
     fn handle_line(&self, session_id: &str, line: &str) {
@@ -5143,6 +5185,13 @@ impl TurnHost {
         if string_field(Some(&rec), "type").as_deref() == Some("keep_alive") {
             return;
         }
+        if claude_speaks(&rec) {
+            if let Some(Live::Claude(live)) = self.lock().get_mut(session_id) {
+                if live.active && !live.mute {
+                    live.saw_output = true;
+                }
+            }
+        }
         // A turn spent some of the plan: Claude is asked for it again.
         if string_field(Some(&rec), "type").as_deref() == Some("rate_limit_event") {
             self.usage.claude_turn_ended();
@@ -5152,7 +5201,7 @@ impl TurnHost {
             if let Some(Live::Claude(live)) = map.get_mut(session_id) {
                 live.approvals.retain(|_, pending| {
                     if pending.request_id == cancel_id {
-                        let _ = pending.tx.send(ApprovalResolution::Cancelled);
+                        let _ = pending.tx.send(Some(ApprovalResolution::Cancelled));
                         false
                     } else {
                         true
@@ -5658,6 +5707,19 @@ impl TurnHost {
         thread::spawn(move || host.claude_control_wait(session_id, control));
     }
 
+    /// A card was answered and the turn goes on: the session is `working`
+    /// again, unless the turn was stopped or the CLI is gone meanwhile, whose
+    /// end said the last word on the status.
+    fn turn_goes_on(&self, session_id: &str) {
+        let goes_on = matches!(
+            self.lock().get(session_id),
+            Some(Live::Claude(live)) if !live.cancelled && !live.mute
+        );
+        if goes_on {
+            self.transcripts.set_status(session_id, "working", None);
+        }
+    }
+
     fn claude_control_wait(&self, session_id: String, control: ClaudeControlRequest) {
         let questions = parse_questions(&control.input);
         let tool_name = control.tool_name.clone().unwrap_or_else(|| "tool".into());
@@ -5728,14 +5790,27 @@ impl TurnHost {
             let asked = json!({ "request_id": ui_id, "kind": "question", "questions": questions });
             self.transcripts.apply(&session_id, HarnessEvent::QuestionRequested { request_id: ui_id, questions });
             self.child_asks(&session_id, asked);
-            let reply = rx.recv().unwrap_or(QuestionReply::Dismiss);
+            let reply = rx.recv().unwrap_or(QuestionReply::Dropped);
             match reply {
                 QuestionReply::Cancelled => {
                     self.transcripts.apply(&session_id, HarnessEvent::QuestionResolved { request_id: ui_id, answers: None });
                 }
+                QuestionReply::Dropped => {
+                    self.transcripts.apply(&session_id, HarnessEvent::QuestionResolved { request_id: ui_id, answers: None });
+                    // A CLI still waiting on it (work it runs between turns)
+                    // is let go; one interrupted or gone does not read it.
+                    let _ = self.agents.write(
+                        &session_id,
+                        &serde_json::to_string(&build_control_response(
+                            &control.request_id,
+                            to_question_result(&control.input, None),
+                        ))
+                        .unwrap_or_default(),
+                    );
+                }
                 QuestionReply::Dismiss => {
                     self.transcripts.apply(&session_id, HarnessEvent::QuestionResolved { request_id: ui_id, answers: None });
-                    self.transcripts.set_status(&session_id, "working", None);
+                    self.turn_goes_on(&session_id);
                     let _ = self.agents.write(
                         &session_id,
                         &serde_json::to_string(&build_control_response(
@@ -5748,7 +5823,7 @@ impl TurnHost {
                 QuestionReply::Answers(answers) => {
                     self.transcripts
                         .apply(&session_id, HarnessEvent::QuestionResolved { request_id: ui_id, answers: Some(answers.clone()) });
-                    self.transcripts.set_status(&session_id, "working", None);
+                    self.turn_goes_on(&session_id);
                     let _ = self.agents.write(
                         &session_id,
                         &serde_json::to_string(&build_control_response(
@@ -5791,12 +5866,29 @@ impl TurnHost {
             },
         );
         self.child_asks(&session_id, asked);
-        let decision = rx.recv().unwrap_or(ApprovalResolution::Deny);
+        let Some(decision) = rx.recv().ok().flatten() else {
+            // Let go undecided: the card ends cancelled, and a CLI still
+            // waiting on it (work it runs between turns) is told no, as
+            // before; one interrupted or gone does not read it.
+            self.transcripts.apply(
+                &session_id,
+                HarnessEvent::ApprovalResolved { request_id: ui_id, decision: ApprovalResolution::Cancelled },
+            );
+            let _ = self.agents.write(
+                &session_id,
+                &serde_json::to_string(&build_control_response(
+                    &control.request_id,
+                    to_permission_result(ApprovalDecision::Deny, &control.input, &tool_name),
+                ))
+                .unwrap_or_default(),
+            );
+            return;
+        };
         self.transcripts.apply(&session_id, HarnessEvent::ApprovalResolved { request_id: ui_id, decision: decision.clone() });
         if decision == ApprovalResolution::Cancelled {
             return;
         }
-        self.transcripts.set_status(&session_id, "working", None);
+        self.turn_goes_on(&session_id);
         let decided = match decision {
             ApprovalResolution::Allow => ApprovalDecision::Allow,
             ApprovalResolution::Always => ApprovalDecision::Always,
@@ -5939,6 +6031,32 @@ fn claude_assistant(live: &mut ClaudeLive, rec: &Map<String, Value>, events: &mu
     }
 }
 
+/// Whether a line of Claude's is the turn moving: what the CLI says by
+/// itself as it reads a message (its `init`, the message's echo, answers to
+/// Crew's own requests) and what its background work says do not count.
+/// A tool's result comes as a `user` line, but always after the call the
+/// model made, which counted already.
+fn claude_speaks(rec: &Map<String, Value>) -> bool {
+    let kind = string_field(Some(rec), "type");
+    let subtype = string_field(Some(rec), "subtype");
+    match kind.as_deref() {
+        Some("keep_alive" | "control_response" | "control_cancel_request" | "user") | None => false,
+        Some("system") => !matches!(
+            subtype.as_deref(),
+            Some(
+                "init"
+                    | "task_started"
+                    | "task_progress"
+                    | "task_updated"
+                    | "task_notification"
+                    | "background_tasks_changed"
+                    | "commands_changed"
+            )
+        ),
+        Some(_) => true,
+    }
+}
+
 /// Whether background work that ended with `status` wakes the model: the CLI
 /// starts a turn on a task that completed or failed, and on none the user
 /// stopped (measured on 2.1.295: `stop_task` on an idle CLI says
@@ -5947,12 +6065,14 @@ fn wakes_the_model(status: Option<&str>) -> bool {
     !matches!(status, Some("stopped" | "killed"))
 }
 
+/// Let go what the turn still waits on: each card ends cancelled, not as a
+/// choice nobody made, and its waiter leaves the session's status alone.
 fn drop_pending(live: &mut ClaudeLive) {
     for (_, pending) in live.approvals.drain() {
-        let _ = pending.tx.send(ApprovalResolution::Deny);
+        let _ = pending.tx.send(None);
     }
     for (_, pending) in live.questions.drain() {
-        let _ = pending.tx.send(QuestionReply::Dismiss);
+        let _ = pending.tx.send(QuestionReply::Dropped);
     }
 }
 
@@ -5982,12 +6102,12 @@ fn exit_message(provider: &str, code: Option<i32>, stderr: &[String]) -> String 
 }
 
 #[cfg(test)]
-pub(crate) struct Applied(Mutex<Vec<HarnessEvent>>);
+pub(crate) struct Applied(Mutex<Vec<HarnessEvent>>, Mutex<Vec<String>>);
 
 #[cfg(test)]
 impl Default for Applied {
     fn default() -> Self {
-        Self(Mutex::new(Vec::new()))
+        Self(Mutex::new(Vec::new()), Mutex::new(Vec::new()))
     }
 }
 
@@ -5995,6 +6115,11 @@ impl Default for Applied {
 impl Applied {
     pub(crate) fn take(&self) -> Vec<HarnessEvent> {
         std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The statuses said since the last call, in order.
+    pub(crate) fn statuses(&self) -> Vec<String> {
+        std::mem::take(&mut *self.1.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
@@ -6004,7 +6129,9 @@ impl crate::transcript::TranscriptEvents for Applied {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).push(event.clone());
     }
 
-    fn status(&self, _session_id: &str, _status: &str, _provider_session_id: Option<&str>, _updated_at: i64) {}
+    fn status(&self, _session_id: &str, status: &str, _provider_session_id: Option<&str>, _updated_at: i64) {
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).push(status.to_string());
+    }
 }
 
 #[cfg(test)]
@@ -6213,6 +6340,59 @@ mod mailbox_tests {
 
     fn blocks(world: &World, session_id: &str) -> Vec<crew_protocol::Block> {
         world.host.transcripts().window(session_id, Some(500), None).blocks
+    }
+
+    /// Measured: a stop while Claude was still starting waited out
+    /// `INIT_TIMEOUT` (15 s) with the session working, and the process that
+    /// came up was kept. The stop ends the launch at once, and the process
+    /// goes.
+    #[test]
+    fn a_stop_while_claude_starts_ends_the_turn_at_once() {
+        let world = world();
+        let script = world.dir.join("claude-hangs");
+        std::fs::write(&script, "#!/bin/sh\ntouch \"$(dirname \"$0\")/claude-up\"\nexec sleep 60\n").expect("script");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        world.host.override_binary("claude", script.to_string_lossy().into_owned());
+        let ws = workspace(&world);
+        let mine = crate::session::create(
+            world.host.test_store(),
+            ws,
+            "terminal".into(),
+            "Mine".into(),
+            "claude".into(),
+            "".into(),
+            "".into(),
+            "full".into(),
+        )
+        .expect("session");
+        world
+            .host
+            .start(TurnStart {
+                session_id: mine.id.clone(),
+                cwd: world.dir.to_string_lossy().into_owned(),
+                text: "hi".into(),
+                files: None,
+                mentions: None,
+                hidden: None,
+                from_bot: None,
+                sent_at: None,
+                nonce: None,
+                letter_id: None,
+                mode: None,
+                command: None,
+                skills: None,
+            })
+            .expect("start");
+        until(|| {
+            world.dir.join("claude-up").exists()
+                && matches!(world.host.lock().get(&mine.id), Some(Live::Claude(live)) if live.init_tx.is_some())
+        });
+        let began = Instant::now();
+        world.host.stop(&mine.id).expect("stop");
+        until(|| !world.host.is_running(&mine.id));
+        assert!(began.elapsed() < Duration::from_secs(5), "the stop waited {:?}", began.elapsed());
+        until(|| !world.host.test_agents().running().contains(&mine.id));
     }
 
     /// A provider that starts and says nothing must not leave the bot
@@ -7218,6 +7398,106 @@ mod mailbox_tests {
             _ => None,
         }));
         assert_eq!(asked, vec!["Bash".to_string()]);
+    }
+
+    /// Measured: a stop with a card on screen recorded a "denied" nobody
+    /// chose, and the card's waiter put the session back to `working` after
+    /// the turn had ended. A card the turn lets go ends cancelled, and the
+    /// status stays the turn end's.
+    #[test]
+    fn a_stop_with_a_card_waiting_cancels_it_and_leaves_the_status_alone() {
+        let host = TurnHost::test_new();
+        let cap = host.test_capture();
+        host.test_install_claude("s");
+        let approval = json!({ "type": "control_request", "request_id": "c1", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "ls" } } });
+        let question = json!({ "type": "control_request", "request_id": "c2", "request": {
+            "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": { "questions": [
+                { "question": "Which?", "options": [{ "label": "A" }, { "label": "B" }] }] } } });
+        host.handle_claude_line("s", &approval.to_string());
+        host.handle_claude_line("s", &question.to_string());
+        let mut seen = Vec::new();
+        until(|| {
+            seen.extend(cap.take());
+            let asked = |e: &HarnessEvent| {
+                matches!(e, HarnessEvent::ApprovalRequested { .. }) || matches!(e, HarnessEvent::QuestionRequested { .. })
+            };
+            seen.iter().filter(|e| asked(e)).count() == 2
+        });
+        let _ = cap.statuses();
+        host.cancel("s", false, "test");
+        until(|| {
+            seen.extend(cap.take());
+            let resolved = |e: &HarnessEvent| {
+                matches!(e, HarnessEvent::ApprovalResolved { .. }) || matches!(e, HarnessEvent::QuestionResolved { .. })
+            };
+            seen.iter().filter(|e| resolved(e)).count() == 2
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let decisions: Vec<_> = seen
+            .iter()
+            .filter_map(|e| match e {
+                HarnessEvent::ApprovalResolved { decision, .. } => Some(decision.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(decisions, vec![ApprovalResolution::Cancelled]);
+        let statuses = cap.statuses();
+        assert!(!statuses.iter().any(|s| s == "working"), "{statuses:?}");
+    }
+
+    /// A Claude CLI that read the message and never said a word kept the
+    /// session `working` until the user stopped it. The silence watch now
+    /// judges Claude too: its `init` and the message's echo are not words.
+    #[test]
+    fn a_claude_turn_that_hears_nothing_fails_and_one_that_speaks_does_not() {
+        let host = TurnHost::test_new();
+        host.test_install_claude("s");
+        let begin = |host: &TurnHost| {
+            let (tx, rx) = oneshot::channel();
+            let mut map = host.lock();
+            let Some(Live::Claude(live)) = map.get_mut("s") else { unreachable!() };
+            live.begin_turn(Some(tx), false);
+            (rx, (live.epoch, live.turn))
+        };
+        let (mut rx, at) = begin(&host);
+        host.handle_claude_line("s", r#"{"type":"system","subtype":"init"}"#);
+        host.handle_claude_line("s", r#"{"type":"user","message":{"content":[{"type":"text","text":"hi"}]}}"#);
+        host.abort_if_silent("s", Some(at));
+        assert!(matches!(rx.try_recv(), Ok(TurnOutcome::Failed(_))), "a silent turn was left running");
+
+        let (mut rx, at) = begin(&host);
+        host.handle_claude_line(
+            "s",
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"x"}}}"#,
+        );
+        host.abort_if_silent("s", Some(at));
+        assert!(rx.try_recv().is_err(), "a turn that spoke was cut");
+        // A timer armed in a turn before judges nothing of this one.
+        let (mut rx, _) = begin(&host);
+        host.abort_if_silent("s", Some(at));
+        assert!(rx.try_recv().is_err(), "an old timer cut a new turn");
+    }
+
+    /// The safety net: a card answered just as the turn is stopped does not
+    /// put back to `working` a session whose turn is over.
+    #[test]
+    fn a_card_answered_after_a_stop_does_not_bring_back_working() {
+        let host = TurnHost::test_new();
+        let cap = host.test_capture();
+        host.test_install_claude("s");
+        if let Some(Live::Claude(live)) = host.lock().get_mut("s") {
+            live.cancelled = true;
+            live.mute = true;
+        }
+        host.turn_goes_on("s");
+        assert!(cap.statuses().is_empty());
+        if let Some(Live::Claude(live)) = host.lock().get_mut("s") {
+            live.cancelled = false;
+            live.mute = false;
+        }
+        host.turn_goes_on("s");
+        assert_eq!(cap.statuses(), vec!["working".to_string()]);
     }
 
     fn until(mut ready: impl FnMut() -> bool) {
