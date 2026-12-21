@@ -24,6 +24,12 @@ describe("applyUpdated", () => {
     expect(updated).toMatchObject({ cursor: 7, userSeen: 3, lastEvent });
   });
 
+  it("takes when it wakes by itself, and that it no longer does", () => {
+    const limited = applyUpdated(row("a"), row("a", { limitUntil: 9, wakesAt: null }));
+    expect(limited).toMatchObject({ limitUntil: 9, wakesAt: null });
+    expect(applyUpdated(limited, row("a", { limitUntil: null, wakesAt: 12 }))).toMatchObject({ limitUntil: null, wakesAt: 12 });
+  });
+
   it("takes the idle the daemon left once a failed turn was read", () => {
     expect(applyUpdated(row("a", { status: "error" }), row("a", { status: "idle" }))).toMatchObject({ status: "idle" });
   });

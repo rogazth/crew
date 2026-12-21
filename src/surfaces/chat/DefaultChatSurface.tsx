@@ -4,7 +4,7 @@ import { isRetiredProvider } from "../../lib/providers";
 import { ChatFind } from "./ChatFind";
 import { ChatSessionContext, ChoiceContext, QueueContext, type ChoiceScope } from "./context";
 import { Composer } from "./Composer";
-import { PausedRow } from "./ComposerParts";
+import { PausedRow, WakesRow, wakesBySelf } from "./ComposerParts";
 import { RetiredRow } from "./RetiredRow";
 import { IntroHead } from "./SessionIntro";
 import { Transcript } from "./Transcript";
@@ -111,7 +111,7 @@ export function DefaultChatSurface({
             onApprove={onApprove}
             onAnswer={onAnswer}
             sent={sent}
-            foot={session.paused && !retired ? <PausedRow sessionId={session.id} /> : null}
+            foot={retired ? null : session.paused ? <PausedRow sessionId={session.id} /> : !working && wakesBySelf(session) ? <WakesRow session={session} /> : null}
           />
         )}
         {retired ? (

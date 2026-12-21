@@ -37,7 +37,7 @@ fn process_arg() -> Value {
 
 /// `worktree` beside `process` wherever a run is meant.
 fn worktree_arg() -> Value {
-    json!({ "type": "string", "description": "The worktree's path, as list_processes shows it. Omit for the one you work in (the main checkout if you are not in a worktree)." })
+    json!({ "type": "string", "description": "A worktree's path, from list_processes. Defaults to the one you work in." })
 }
 
 fn run_env_arg() -> Value {
@@ -101,7 +101,7 @@ pub fn catalog() -> Vec<Tool> {
     vec![
         Tool {
             name: "list_processes",
-            description: "List this workspace's processes: the dev servers, watchers and workers defined once for the workspace (by the user, or an agent with full autonomy), each run in a terminal of its own with its output logged. A process runs in a worktree, at most once in each: runs lists where it is running or last ran, with its state (starting, running, paused, exited, crashed, stopped), pid, uptime, last exit code, automatic restarts, who started it and its own env; here marks the run in your worktree. log_cursor is where that run's log ends right now: pass it as since to read_logs or wait_for_log to see only what comes after.",
+            description: "List this workspace's processes: the dev servers, watchers and workers defined once for the workspace, each run in a terminal of its own with its output logged. A process runs in a worktree, at most once in each: runs lists where it is running or last ran, with its state (starting, running, paused, exited, crashed, stopped), pid, uptime, last exit code, automatic restarts, who started it and its own env; here marks the run in your worktree. log_cursor is where that run's log ends now: as since in read_logs or wait_for_log, only what comes after.",
             schema: json!({ "type": "object", "properties": {} }),
             audience: Audience::EVERYONE,
             cli: vec![cli("processes", "list").alias(&["ls"]).eg("crew processes list\n  crew processes list --json | jq '.[].name'")],
@@ -127,7 +127,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "save_process",
-            description: "Define a process for this workspace, or change one: a shell command kept running in a terminal of its own, with its output logged, in whichever worktree it is started. Without process, name picks it: an existing one is changed, otherwise one is created (command required). Only the fields you pass change, for every worktree; a running process picks a change up on its next restart. Saving does not start it: control_process does. Check list_processes first: the one you need may be there already. Creating one, or changing its command, cwd or env, needs full autonomy: below it what you save would run as the user's, so it is refused; renaming and auto_restart are open to every autonomy.",
+            description: "Define a process for this workspace, or change one: a shell command kept running in a terminal of its own, with its output logged, in whichever worktree it is started. Without process, name picks it: an existing one is changed, otherwise one is created (command required). Only the fields you pass change, for every worktree; a running process picks a change up on its next restart. Saving does not start it: control_process does. Check list_processes first: it may be there already. Creating one, or changing its command, cwd or env, needs full autonomy.",
             schema: json!({ "type": "object", "properties": save }),
             audience: Audience::EVERYONE,
             cli: vec![
@@ -148,7 +148,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "read_logs",
-            description: "Read a process's output in your worktree (or the one you name) as plain text, colours and escapes stripped. Without since: its last tail lines (200 by default). With since: what was written from that cursor on, up to max_bytes (16 KB by default, 256 KB at most); a cursor short of log_cursor means there is more, so call again. Either way the answer's cursor is where this read ended: pass it back as since and you get only what is new. skipped above zero means log rotation dropped that many bytes after since. With pattern (a regex) it searches the whole log still on disk instead: the latest max_matches matching lines (20 by default), oldest first, each with context lines either side (up to 10); total counts every match. The app's own [crew] lines are never matched.",
+            description: "Read a process's output in your worktree (or the one you name) as plain text, colours and escapes stripped. Without since: its last tail lines (200 by default). With since: what was written from that cursor on, up to max_bytes (16 KB by default). The answer's cursor is where this read ended: pass it back as since for what comes after; short of log_cursor, there is more already. skipped above zero means log rotation dropped that many bytes after since. With pattern it searches the whole log on disk instead: the latest max_matches matching lines (20 by default), oldest first; total counts every match.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -170,15 +170,15 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "wait_for_log",
-            description: "Block until a line of a process's log, in your worktree or the one you name, matches a regex, the process stops or exits, or timeout_s passes (at most 60). Without since it searches the current run from its first line, so a start or restart followed by this sees the whole boot, even a line printed before the call. With since, only what comes after that cursor. Answers with result matched (the line, and the cursor after it), ended (the state and exit code: nothing more is coming) or timed-out. To wait longer than a minute, call again with since set to the cursor it returned.",
+            description: "Block until a line of a process's log, in your worktree or the one you name, matches a regex, the process stops or exits, or timeout_s passes (at most 60). Without since it searches the current run from its first line, so after a start it sees the whole boot. Answers with result matched (the line, and the cursor after it), ended (the state and exit code: nothing more is coming) or timed-out. To wait longer, call again with since at the cursor it returned.",
             schema: json!({
                 "type": "object",
                 "properties": {
                     "process": process_arg(),
                     "worktree": worktree_arg(),
                     "pattern": { "type": "string", "description": "A regex, e.g. \"ready|listening on\"." },
-                    "since": { "type": "integer", "minimum": 0, "description": "A cursor from an earlier call. Omit to search the current run from its start." },
-                    "timeout_s": { "type": "integer", "minimum": 1, "maximum": WAIT_MAX_S, "description": "Seconds to wait, at most 60." }
+                    "since": { "type": "integer", "minimum": 0, "description": "A cursor from an earlier call." },
+                    "timeout_s": { "type": "integer", "minimum": 1, "maximum": WAIT_MAX_S }
                 },
                 "required": ["process", "pattern", "timeout_s"]
             }),

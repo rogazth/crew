@@ -91,6 +91,11 @@ impl TurnHost {
                 decision = Decision::Cut(Cut::Lost);
             }
         }
+        // Work a limit cut goes on in its own conversation, however long the limit held.
+        let resuming = self.resuming.lock().unwrap_or_else(|e| e.into_inner()).remove(&session.id);
+        if let (true, Decision::Cut(Cut::Cold { idle_ms, window_ms, .. })) = (resuming, &decision) {
+            decision = Decision::Carry { idle_ms: *idle_ms, window_ms: *window_ms };
+        }
         let (carried, cut) = match decision {
             Decision::Carry { idle_ms, window_ms } => (episode.map(|episode| (episode, idle_ms, window_ms)), None),
             Decision::Cut(cut) => (None, Some(cut)),

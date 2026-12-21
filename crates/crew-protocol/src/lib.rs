@@ -1335,6 +1335,15 @@ pub struct Session {
     #[serde(default)]
     #[ts(type = "number")]
     pub pending_confirms: i64,
+    /// When it carries on by itself: its plan's 5-hour limit cut its turn.
+    /// Null while none does, so a window drops the time it had.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub limit_until: Option<i64>,
+    /// When it asked to be woken, null when it did not.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub wakes_at: Option<i64>,
 }
 
 /// A session's last event, as a chip reads it. With the status: `working`

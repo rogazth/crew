@@ -559,11 +559,41 @@ test("a session paused after 20 automatic turns says so at the transcript's foot
   await crew.reload();
   const row = crew.window.locator("[data-paused-row]:visible");
   await row.waitFor();
-  assert.match(await row.innerText(), /Paused: agents kept messaging each other/);
+  assert.match(await row.innerText(), /Paused after 20 turns without you/);
   assert.equal(await crew.window.locator("[data-status-line]:visible").getByText(/Paused/).count(), 0, "the line under the prompt does not repeat it");
   await row.getByRole("button", { name: "Resume" }).click();
   await row.waitFor({ state: "detached" });
   assert.equal((await crew.request<{ paused?: boolean }>("session_get", { id: session.id })).paused, false);
+});
+
+test("a turn the plan's 5-hour limit cuts waits for the reset, says until when, and Cancel leaves it to the user", async () => {
+  const [workspace] = crew.workspaces;
+  assert.ok(workspace);
+  const session = await newChat(workspace.id);
+  await send("before the limit");
+  await said("Reply 1: before the limit").waitFor();
+  await idle(session);
+  const limited = path.join(crew.home, "fake-claude-limited");
+  const reset = Math.floor(Date.now() / 1000) + 3600;
+  await writeFile(limited, String(reset));
+  try {
+    await send("cut by the limit");
+    const row = crew.window.locator("[data-wakes-row]:visible");
+    await row.waitFor();
+    assert.match(await row.innerText(), /Paused until .*Carries on by itself/s);
+    await said("Reached the plan's 5-hour limit").waitFor();
+    assert.equal(await said(/hit your 5-hour limit/).count(), 0, "it is not shown as a failure");
+    const held = await crew.request<{ limitUntil?: number | null; status: string }>("session_get", { id: session.id });
+    assert.equal(held.status, "idle");
+    assert.equal(held.limitUntil, (reset + 60) * 1000);
+    await row.getByRole("button", { name: "Cancel" }).click();
+    await row.waitFor({ state: "detached" });
+    assert.equal((await crew.request<{ limitUntil?: number | null }>("session_get", { id: session.id })).limitUntil, null);
+  } finally {
+    await rm(limited, { force: true });
+  }
+  await send("after the limit");
+  await said(/^Reply \d: after the limit$/).waitFor();
 });
 
 test("a session's connectors show under the prompt, a dot says one needs the user, and the sheet lists them over the way to the page", async () => {

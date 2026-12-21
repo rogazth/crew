@@ -69,6 +69,10 @@ export type Session = {
   lastEvent?: SessionLastEvent;
   /** Letters no longer wake it (20 automatic turns in a row); the user's next message resumes it. */
   paused?: boolean;
+  /** When it carries on by itself: its plan's limit cut its turn. Null while none does. */
+  limitUntil?: number | null;
+  /** When it asked to be woken. */
+  wakesAt?: number | null;
   /** Changes it asked for that wait on the user's confirmation in its chat. */
   pendingConfirms?: number;
 };

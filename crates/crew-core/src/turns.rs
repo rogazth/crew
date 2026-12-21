@@ -44,7 +44,9 @@ mod mcp;
 mod naming;
 mod opencode;
 mod opencode_server;
+mod quota;
 mod sign_in;
+mod waking;
 #[cfg(test)]
 pub(crate) use codex::fake_codex;
 use codex::CodexLive;
@@ -527,6 +529,11 @@ type Answers = HashMap<String, String>;
 enum TurnOutcome {
     Completed,
     Failed(String),
+    /// The plan's 5-hour limit cut it: it carries on by itself at `until` ([`waking`]).
+    Limited {
+        until: i64,
+        label: String,
+    },
     Stopped,
 }
 
@@ -540,6 +547,7 @@ fn trace_turn_end(outcome: &TurnOutcome, started: Instant) {
     match outcome {
         TurnOutcome::Completed => tracing::info!(outcome = "completed", duration_ms, "turn.end"),
         TurnOutcome::Stopped => tracing::info!(outcome = "stopped", duration_ms, "turn.end"),
+        TurnOutcome::Limited { until, .. } => tracing::info!(outcome = "limited", until, duration_ms, "turn.end"),
         TurnOutcome::Failed(message) => {
             tracing::warn!(outcome = "failed", duration_ms, error = %crate::trace::error_text(message), "turn.end")
         }
@@ -645,6 +653,10 @@ impl Steer {
     /// id it was written with, and the end of the turn hands it over as the
     /// next one.
     fn put_back(self, store: &crate::store::Store, session_id: &str) {
+        // Said of a turn that is over.
+        if quota::from_crew(&self.from) {
+            return;
+        }
         for extra in &self.rest {
             let _ = mailbox::release(store, &extra.letter);
         }
@@ -661,10 +673,11 @@ impl Steer {
     /// The message as the transcript shows it once the turn has read it: one
     /// block per letter it carried.
     fn read(self) -> Vec<HarnessEvent> {
-        let typed = self.typed;
+        let hidden = quota::from_crew(&self.from);
+        let typed = self.typed || hidden;
         let mut events = vec![HarnessEvent::UserMessage {
             text: self.text,
-            hidden: None,
+            hidden: hidden.then_some(true),
             files: Some(self.files).filter(|files| !files.is_empty()),
             from_bot: (!typed).then_some(self.from),
             letter_id: self.letter,
@@ -994,6 +1007,14 @@ pub struct TurnHost {
     /// at the head of the queue: the end of that stop hands the queue over
     /// instead of holding it.
     sending_now: Arc<Mutex<HashSet<String>>>,
+    /// The short limit each session's last request met, as its provider said it
+    /// (see [`waking`]).
+    limits: Arc<Mutex<HashMap<String, crate::wakes::PlanLimit>>>,
+    /// Bots whose next turn is work a limit cut: it goes on in the same
+    /// conversation, cold as it may be.
+    resuming: Arc<Mutex<HashSet<String>>>,
+    /// How far each session knows its plan's windows to be spent (see [`quota`]).
+    usage_levels: Arc<Mutex<HashMap<quota::LevelKey, u8>>>,
     /// Child turns out of `running` that have not yet written how they ended:
     /// a waiter must not take that gap for a session with nothing to report.
     settling: Arc<Mutex<HashSet<String>>>,
@@ -1070,6 +1091,9 @@ impl TurnHost {
             episode_turns: Arc::new(Mutex::new(HashMap::new())),
             bot_windows: Arc::new(Mutex::new(HashMap::new())),
             sending_now: Arc::new(Mutex::new(HashSet::new())),
+            limits: Arc::new(Mutex::new(HashMap::new())),
+            resuming: Arc::new(Mutex::new(HashSet::new())),
+            usage_levels: Arc::new(Mutex::new(HashMap::new())),
             settling: Arc::new(Mutex::new(HashSet::new())),
             naming: Arc::default(),
             dreaming: Arc::default(),
@@ -1329,6 +1353,9 @@ impl TurnHost {
         if command.is_none() {
             if let Some(said) = self.routines_said(session, carries) {
                 notes = if notes.is_empty() { said } else { format!("{notes}\n\n{said}") };
+            }
+            if let Some(usage) = self.usage_note(session) {
+                notes = if notes.is_empty() { usage } else { format!("{notes}\n\n{usage}") };
             }
         }
         Opening { outcomes: rendered, outcome_ids, notes }
@@ -1868,7 +1895,8 @@ impl TurnHost {
     /// Start a turn. With `letters`, the turn carries them: each goes in the
     /// transcript as its own message, with its own sender, and the model is
     /// handed their envelopes one after the other. They count as delivered
-    /// when this turn ends.
+    /// when this turn ends. A hidden text beside them, what Crew says of the
+    /// turn itself, goes ahead.
     fn begin(&self, mut params: TurnStart, letters: Vec<mailbox::Letter>, by_user: bool) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, params.session_id.clone())?.ok_or_else(|| "Session not found".to_string())?;
         // Every turn starts here, whoever asked: a retired provider's session takes none.
@@ -1889,6 +1917,8 @@ impl TurnHost {
             }
         }
         self.clear_stop(&params.session_id);
+        // It has a turn again, whoever asked: if the limit still holds, this one says so.
+        crate::wakes::clear_limit(&self.store, &params.session_id);
         {
             let greets = session.kind == "bot"
                 && params.hidden == Some(true)
@@ -1952,9 +1982,13 @@ impl TurnHost {
             self.transcripts.apply(&params.session_id, HarnessEvent::SessionNote { message, kind: Some(kind) });
         }
         // Each letter is a block of its own; otherwise the turn's text is one.
-        let appended = letters.len().max(1);
         let hidden = params.hidden.unwrap_or(false);
+        let ahead = (hidden && !letters.is_empty() && !params.text.is_empty()).then(|| std::mem::take(&mut params.text));
+        let appended = letters.len().max(1) + usize::from(ahead.is_some());
         if !letters.is_empty() {
+            if let Some(ahead) = &ahead {
+                self.transcripts.append_user(&params.session_id, ahead, true, None, None);
+            }
             // The transcript keeps each letter as it was written, under the
             // name of whoever wrote it; the envelopes are for the model. What
             // the user typed is their message, not mail, and keeps its files.
@@ -1984,15 +2018,15 @@ impl TurnHost {
                     || (letter.dispatch.as_ref().is_some_and(|dispatch| dispatch.command.is_some())
                         && typed_by_user(&letter.from))
             };
-            params.text = letters
-                .iter()
-                .map(|letter| {
+            params.text = ahead
+                .into_iter()
+                .chain(letters.iter().map(|letter| {
                     if as_typed(letter) {
                         letter.text.clone()
                     } else {
                         mailbox::render(letter, session.parent_id.as_deref(), self.spend_by(&letter.from))
                     }
-                })
+                }))
                 .collect::<Vec<_>>()
                 .join("\n\n");
             // What the batch asks of the provider: a command letter is a batch
@@ -2103,7 +2137,10 @@ impl TurnHost {
         Ok(TurnStarted { working: true, delivery: None, letter_id: None })
     }
 
+    /// Stops what the session does and what it was going to do by itself.
     pub fn stop(&self, session_id: &str) -> Result<(), String> {
+        crate::wakes::clear_limit(&self.store, session_id);
+        crate::wakes::cancel(&self.store, session_id);
         let no_turn = !self.is_running(session_id) && !self.is_settling(session_id);
         self.cancel(session_id, true, "stop");
         if no_turn {
@@ -2755,9 +2792,12 @@ impl TurnHost {
     }
 
     /// Whether letters no longer start a turn in `session_id`: it has had its
-    /// automatic turns, or its last turn failed before reading them.
+    /// automatic turns, its last turn failed before reading them, or it waits
+    /// for its plan's limit to reset.
     fn is_stalled(&self, session_id: &str) -> bool {
-        session::paused(&self.store, session_id) || self.held.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id)
+        session::paused(&self.store, session_id)
+            || self.waits_for_limit(session_id)
+            || self.held.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id)
     }
 
     /// The autonomy a session effectively runs with, for a tool deciding
@@ -3281,6 +3321,7 @@ impl TurnHost {
                 None => break outcome,
             }
         };
+        let outcome = self.limited(&row, outcome);
         trace_turn_end(&outcome, started);
         self.finish_turn(row, outcome, carried);
     }
@@ -3291,6 +3332,7 @@ impl TurnHost {
     /// of the one ending, starts its own watch here.
     fn finish_turn(&self, row: crate::session::Session, outcome: TurnOutcome, carried: Vec<String>) {
         let session_id = row.id.clone();
+        let outcome = self.limited(&row, outcome);
         // A loss this turn did not carry on from (a turn the CLI started by
         // itself) is not the next turn's.
         self.lost.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
@@ -3311,7 +3353,7 @@ impl TurnHost {
         // user or a new letter instead of starting the same turn again.
         let unread = self.carrying.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
         let mut released: Vec<String> = Vec::new();
-        if let (TurnOutcome::Failed(_), Some(unread)) = (&outcome, unread) {
+        if let (TurnOutcome::Failed(_) | TurnOutcome::Limited { .. }, Some(unread)) = (&outcome, unread) {
             for id in unread {
                 let _ = mailbox::release(&self.store, &id);
                 released.push(id);
@@ -3488,6 +3530,14 @@ impl TurnHost {
                 self.transcripts.set_status(&session_id, "error", None);
                 self.transcripts.flush(&session_id);
             }
+            // What waits in the box goes with the turn that carries on.
+            TurnOutcome::Limited { until, label } => {
+                self.transcripts.append_system(&session_id, &format!("Reached the plan's {label} limit"), NoteKind::Note);
+                self.transcripts.set_status(&session_id, "idle", None);
+                self.transcripts.flush(&session_id);
+                crate::wakes::set_limit(&self.store, &session_id, until);
+                return;
+            }
             TurnOutcome::Stopped => {
                 self.transcripts.apply(&session_id, HarnessEvent::SessionEnded { code: None });
                 self.transcripts.append_system(&session_id, "Stopped", NoteKind::Quiet);
@@ -3516,7 +3566,8 @@ impl TurnHost {
                 self.transcripts.apply(&session_id, HarnessEvent::SessionError { message, kind: None });
                 "error"
             }
-            TurnOutcome::Stopped => {
+            // A run waits for no limit (`limited`).
+            TurnOutcome::Stopped | TurnOutcome::Limited { .. } => {
                 self.transcripts.apply(&session_id, HarnessEvent::SessionEnded { code: None });
                 "idle"
             }
@@ -3576,27 +3627,43 @@ impl TurnHost {
     /// command is a batch of its own, and `begin` takes the command and the
     /// skills the batch's letters carry.
     pub fn drain_mailbox(&self, session_id: &str) -> bool {
+        self.hand_over(session_id, None).unwrap_or(false)
+    }
+
+    /// [`TurnHost::drain_mailbox`], and with `ahead` a turn that starts whatever
+    /// the box holds: Crew's own hidden text, then the letters. Those a pause
+    /// holds stay, and so does a command, which is a message of its own. An
+    /// error is that turn not starting.
+    fn hand_over(&self, session_id: &str, ahead: Option<String>) -> Result<bool, String> {
         // Before claiming, so a letter for a busy session stays pending: a
         // wait that reads the same report can then take it back. The turn
         // leaves `running` before its end drains, so one of the two sees it.
         if self.is_running(session_id) {
-            return false;
+            return if ahead.is_some() { Err(ALREADY_RUNNING.into()) } else { Ok(false) };
         }
         let user_wrote = |letters: &[mailbox::Letter]| letters.iter().any(|letter| letter.from.kind.as_deref() == Some("user"));
         // A paused session, or one whose last turn failed before reading its
         // letters, is started by the user alone.
-        if self.is_stalled(session_id) && !mailbox::waiting(&self.store, session_id).is_ok_and(|waiting| user_wrote(&waiting)) {
-            return false;
-        }
-        let letters = match mailbox::claim_batch(&self.store, session_id, mailbox::BATCH_CHARS) {
-            Ok(letters) if !letters.is_empty() => letters,
-            _ => return false,
-        };
+        let stalled =
+            self.is_stalled(session_id) && !mailbox::waiting(&self.store, session_id).is_ok_and(|waiting| user_wrote(&waiting));
         let put_back = |letters: &[mailbox::Letter]| {
             for letter in letters {
                 let _ = mailbox::release(&self.store, &letter.id);
             }
         };
+        let mut letters = if stalled {
+            Vec::new()
+        } else {
+            mailbox::claim_batch(&self.store, session_id, mailbox::BATCH_CHARS).unwrap_or_default()
+        };
+        let command = |letter: &mailbox::Letter| letter.dispatch.as_ref().is_some_and(|dispatch| dispatch.command.is_some());
+        if ahead.is_some() && letters.iter().any(command) {
+            put_back(&letters);
+            letters.clear();
+        }
+        if letters.is_empty() && ahead.is_none() {
+            return Ok(false);
+        }
         let cwd = crate::session::get(&self.store, session_id.to_string())
             .ok()
             .flatten()
@@ -3613,19 +3680,19 @@ impl TurnHost {
             })
             .filter_map(|letter| letter.event_cursor.map(|cursor| (letter.from.id.clone(), cursor)))
             .collect();
-        let first = letters[0].clone();
+        let first = letters.first();
         // What the user attached to the letters goes to the turn as its files.
         let files: Vec<AttachedFile> = letters.iter().flat_map(|letter| letter.files.clone()).collect();
         let started = self.begin(
             TurnStart {
                 session_id: session_id.to_string(),
                 cwd,
-                text: String::new(),
+                hidden: ahead.is_some().then_some(true),
+                text: ahead.unwrap_or_default(),
                 files: Some(files).filter(|files| !files.is_empty()),
                 mentions: None,
-                hidden: None,
-                from_bot: Some(first.from.clone()),
-                sent_at: Some(first.at),
+                from_bot: first.map(|letter| letter.from.clone()),
+                sent_at: first.map(|letter| letter.at),
                 nonce: None,
                 letter_id: None,
                 mode: None,
@@ -3635,12 +3702,12 @@ impl TurnHost {
             letters.clone(),
             false,
         );
-        if started.is_err() {
+        if let Err(error) = started {
             // Something else took the bot between the turn ending and this
             // line. The letters go back at the head of the queue, and that
             // turn's own ending will come back for them.
             put_back(&letters);
-            return false;
+            return Err(error);
         }
         for (child, cursor) in reported {
             let _ = crate::session_events::mark_seen(&self.store, &child, cursor);
@@ -3654,7 +3721,7 @@ impl TurnHost {
         } else if letters.iter().any(|letter| session::counts_toward_pause(&self.store, session_id, &letter.from)) {
             session::set_auto_turns(&self.store, session_id, session::auto_turns(&self.store, session_id) + 1);
         }
-        true
+        Ok(true)
     }
 
     /// The user writes to a session: it is theirs again, however many turns
@@ -3690,7 +3757,7 @@ impl TurnHost {
     /// turn brings them. The notes of changed instructions are told only when it completed: a
     /// turn that failed or was stopped (a relaunch cancelled) may never have handed them over.
     fn settle_handoffs(&self, session_id: &str, outcome: &TurnOutcome) {
-        if matches!(outcome, TurnOutcome::Failed(_)) {
+        if matches!(outcome, TurnOutcome::Failed(_) | TurnOutcome::Limited { .. }) {
             self.confirming.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
         } else {
             self.seal_outcomes(session_id);
@@ -3891,6 +3958,11 @@ impl TurnHost {
             (TurnOutcome::Completed, None) => {
                 self.transcripts.append_system(id, "Turn ended", NoteKind::Quiet);
                 ("turn", "completed".to_string(), "idle")
+            }
+            // Not a subagent's (`limited`): its parent starts its next turn.
+            (TurnOutcome::Limited { .. }, None) => {
+                self.transcripts.append_system(id, "Stopped", NoteKind::Quiet);
+                ("turn", "stopped".to_string(), "idle")
             }
             (TurnOutcome::Failed(message), None) => {
                 self.transcripts.apply(id, HarnessEvent::SessionError { message: message.clone(), kind: None });
@@ -4200,56 +4272,62 @@ impl TurnHost {
                 self.transcripts.set_status(&row.id, "exited", None);
                 continue;
             }
-            let cwd = session::cwd(&self.store, &row).unwrap_or_default();
-            let child = driven(&row) == Some(Driven::Child);
-            let (text, from, hidden, letter) = if conversation_to_resume(&row).is_some() {
-                (carry_on_text(&row, CUT_BY_RESTART), None, Some(true), None)
-            } else if driven(&row) == Some(Driven::Bot) {
-                self.transcripts.set_status(&row.id, "idle", None);
-                self.wake(&row.id);
-                continue;
-            } else {
-                let (blocks, _) = self.transcripts.since(&row.id, 0);
-                match blocks.into_iter().find(|block| block.role == crew_protocol::BlockRole::User) {
-                    Some(first) => (first.text, first.from_bot, None, first.letter_id),
-                    None if child => {
-                        self.transcripts.set_status(&row.id, "error", None);
-                        self.child_event(&row, "error", "Crew restarted before its first turn began", None);
-                        continue;
-                    }
-                    None => {
-                        self.transcripts.set_status(&row.id, "idle", None);
-                        self.wake(&row.id);
-                        continue;
-                    }
+            self.start_again(&row, CUT_BY_RESTART);
+        }
+    }
+
+    /// A turn cut short for `why` carries on in its conversation; a first turn
+    /// that never bound one goes again as it was.
+    fn start_again(&self, row: &crate::session::Session, why: &str) {
+        let cwd = session::cwd(&self.store, row).unwrap_or_default();
+        let child = driven(row) == Some(Driven::Child);
+        let (text, from, hidden, letter) = if conversation_to_resume(row).is_some() {
+            (carry_on_text(row, why), None, Some(true), None)
+        } else if driven(row) == Some(Driven::Bot) {
+            self.transcripts.set_status(&row.id, "idle", None);
+            self.wake(&row.id);
+            return;
+        } else {
+            let (blocks, _) = self.transcripts.since(&row.id, 0);
+            match blocks.into_iter().find(|block| block.role == crew_protocol::BlockRole::User) {
+                Some(first) => (first.text, first.from_bot, None, first.letter_id),
+                None if child => {
+                    self.transcripts.set_status(&row.id, "error", None);
+                    self.child_event(row, "error", "Crew restarted before its first turn began", None);
+                    return;
                 }
-            };
-            // A greeting the restart cut is still the greeting as it carries on.
-            let greeting = row.kind == "bot" && self.transcripts.read(&row.id, is_greeting);
-            let started = self.start(TurnStart {
-                session_id: row.id.clone(),
-                cwd,
-                text,
-                files: None,
-                mentions: None,
-                hidden,
-                from_bot: from,
-                sent_at: None,
-                nonce: None,
-                letter_id: letter,
-                mode: None,
-                command: None,
-                skills: None,
-            });
-            if greeting && started.is_ok() {
-                self.greeting.lock().unwrap_or_else(|e| e.into_inner()).insert(row.id.clone());
+                None => {
+                    self.transcripts.set_status(&row.id, "idle", None);
+                    self.wake(&row.id);
+                    return;
+                }
             }
-            if let Err(error) = started {
-                self.transcripts.apply(&row.id, HarnessEvent::SessionError { message: error.clone(), kind: None });
-                self.transcripts.set_status(&row.id, "error", None);
-                if child {
-                    self.child_event(&row, "error", &error, None);
-                }
+        };
+        // A greeting the restart cut is still the greeting as it carries on.
+        let greeting = row.kind == "bot" && self.transcripts.read(&row.id, is_greeting);
+        let started = self.start(TurnStart {
+            session_id: row.id.clone(),
+            cwd,
+            text,
+            files: None,
+            mentions: None,
+            hidden,
+            from_bot: from,
+            sent_at: None,
+            nonce: None,
+            letter_id: letter,
+            mode: None,
+            command: None,
+            skills: None,
+        });
+        if greeting && started.is_ok() {
+            self.greeting.lock().unwrap_or_else(|e| e.into_inner()).insert(row.id.clone());
+        }
+        if let Err(error) = started {
+            self.transcripts.apply(&row.id, HarnessEvent::SessionError { message: error.clone(), kind: None });
+            self.transcripts.set_status(&row.id, "error", None);
+            if child {
+                self.child_event(row, "error", &error, None);
             }
         }
     }
@@ -4781,6 +4859,9 @@ impl TurnHost {
         kind: Option<&crew_protocol::LetterKind>,
     ) -> String {
         use crew_protocol::LetterKind;
+        if quota::from_crew(from) {
+            return text.to_string();
+        }
         match kind {
             Some(LetterKind::Report) => mailbox::report_envelope(from, text, self.spend_by(from)),
             Some(LetterKind::Question) => mailbox::question_envelope(from, text),
@@ -5235,6 +5316,7 @@ impl TurnHost {
         // A turn spent some of the plan: Claude is asked for it again.
         if string_field(Some(&rec), "type").as_deref() == Some("rate_limit_event") {
             self.usage.claude_turn_ended();
+            self.heard_claude_limit(session_id, &rec);
         }
         if let Some(cancel_id) = parse_control_cancel_id(&rec) {
             let mut map = self.lock();
@@ -8718,6 +8800,212 @@ mod mailbox_tests {
         world.host.transcripts().append_user(&row.id, "hola", false, None, None);
         world.host.settle_turn(&row, TurnOutcome::Failed("boom".into()), false);
         assert_eq!(world.host.transcripts().read(&row.id, |blocks| blocks.last().unwrap().text.clone()), "boom");
+    }
+
+    /// Reads a session's row.
+    fn row_of(world: &World, id: &str) -> crate::session::Session {
+        crate::session::get(world.host.test_store(), id.to_string()).unwrap().unwrap()
+    }
+
+    /// Says `text` to `id` and waits for the turn to end.
+    fn said(world: &World, id: &str, text: &str) {
+        world
+            .host
+            .start(TurnStart {
+                session_id: id.to_string(),
+                cwd: world.dir.to_string_lossy().into_owned(),
+                text: text.into(),
+                files: None,
+                mentions: None,
+                hidden: None,
+                from_bot: None,
+                sent_at: None,
+                nonce: None,
+                letter_id: None,
+                mode: None,
+                command: None,
+                skills: None,
+            })
+            .expect("started");
+        settle(world, id);
+    }
+
+    fn five_hours(world: &World, id: &str, resets_at: i64) {
+        let line = json!({ "type": "rate_limit_event", "rate_limit_info": {
+            "status": "rejected", "resetsAt": resets_at / 1000, "rateLimitType": "five_hour" } });
+        world.host.heard_claude_limit(id, line.as_object().unwrap());
+    }
+
+    const CUT: &str = "You've hit your 5-hour limit";
+
+    /// The 5-hour limit is a wait, not a failure: letters stay in the box and go with the turn that carries on once
+    /// it has reset, which names the subagents that failed meanwhile and leaves them to it.
+    #[test]
+    fn a_turn_the_five_hour_limit_cut_carries_on_when_it_resets() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let row = bot(&world, &ws, "Night");
+        said(&world, &row.id, "work on it");
+        let now = crate::store::now_millis();
+        let reset = (now / 1000 + 3600) * 1000;
+        five_hours(&world, &row.id, reset);
+        world.host.finish_turn(row_of(&world, &row.id), TurnOutcome::Failed(CUT.into()), Vec::new());
+
+        let held = row_of(&world, &row.id);
+        assert_eq!((held.status.as_str(), held.limit_until), ("idle", Some(reset + 60_000)));
+        let last = world.host.transcripts().read(&row.id, |blocks| blocks.last().unwrap().clone());
+        assert_eq!((last.text.as_str(), last.kind), ("Reached the plan's 5-hour limit", Some(NoteKind::Note)), "not an error");
+
+        // A subagent of it that the same limit cut, and a letter from someone else.
+        let kid = crate::session::create_child(
+            store,
+            ws.clone(),
+            "Scout".into(),
+            "opencode".into(),
+            "m".into(),
+            "full".into(),
+            None,
+            Some(row.id.clone()),
+        )
+        .expect("child");
+        five_hours(&world, &kid.id, reset);
+        world.host.finish_turn(kid.clone(), TurnOutcome::Failed(CUT.into()), Vec::new());
+        let failed = row_of(&world, &kid.id);
+        assert_eq!(
+            (failed.status.as_str(), failed.limit_until),
+            ("error", None),
+            "a subagent's next turn is its parent's to start"
+        );
+        let other = bot(&world, &ws, "Other");
+        let from = BotRef::bot(&other.id, "Other");
+        mailbox::enqueue(store, &row.id, &from, "news for you").expect("letter");
+        let before = launches(&world).len();
+        assert!(!world.host.deliver_to(&held), "a letter does not start a turn that would meet the limit again");
+        world.host.wake_due(reset);
+        assert_eq!(launches(&world).len(), before);
+
+        world.host.wake_due(reset + 60_000);
+        settle(&world, &row.id);
+        let ran = launches(&world);
+        assert_eq!(ran.len(), before + 1, "one turn for everything");
+        let prompt = ran.last().unwrap()["prompt"].as_str().unwrap().to_string();
+        let carry = prompt.find("5-hour limit cut your last turn short").expect("why it woke");
+        assert!(carry < prompt.find("news for you").expect("the letter goes with it"), "{prompt}");
+        assert!(prompt.contains(&format!("Scout ({})", kid.id)), "{prompt}");
+        assert_eq!(row_of(&world, &row.id).limit_until, None);
+        assert_eq!(row_of(&world, &kid.id).status, "error", "nobody started the subagent again");
+        assert_eq!(mailbox::waiting_count(store, &row.id).unwrap(), 0);
+    }
+
+    /// A session woken at the time it asked for reads its own note, once, and one that is paused or waits for a
+    /// limit is not woken.
+    #[test]
+    fn a_session_wakes_when_it_asked_to() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let row = bot(&world, &ws, "Later");
+        said(&world, &row.id, "hello");
+        let before = launches(&world).len();
+        let wake = crate::wakes::Wake { at: 5_000, note: "look at the build".into() };
+        crate::wakes::ask(store, &row.id, &wake).unwrap();
+        assert_eq!(row_of(&world, &row.id).wakes_at, Some(5_000));
+
+        crate::session::set_auto_turns(store, &row.id, crate::session::PAUSE_AFTER);
+        world.host.wake_due(5_000);
+        crate::session::set_auto_turns(store, &row.id, 0);
+        crate::wakes::set_limit(store, &row.id, 9_000);
+        world.host.wake_due(5_000);
+        crate::wakes::clear_limit(store, &row.id);
+        assert_eq!((launches(&world).len(), row_of(&world, &row.id).wakes_at), (before, Some(5_000)), "held, not lost");
+
+        world.host.wake_due(5_000);
+        settle(&world, &row.id);
+        let ran = launches(&world);
+        assert_eq!(ran.len(), before + 1);
+        assert!(ran.last().unwrap()["prompt"].as_str().unwrap().contains("Your note: look at the build"));
+        let row = row_of(&world, &row.id);
+        assert_eq!((row.wakes_at, row.auto_turns), (None, 1), "counted, so a session cannot wake itself forever");
+        world.host.wake_due(6_000);
+        assert_eq!(launches(&world).len(), before + 1);
+    }
+
+    /// A plan passing 75% and then 90% is told once each, as the next turn opens; what was spent before the
+    /// session was first looked at is not, nor a window of one model alone.
+    #[test]
+    fn a_session_is_told_as_its_plan_passes_a_level() {
+        let world = world();
+        let ws = workspace(&world);
+        let row = bot(&world, &ws, "Frugal");
+        let spent = |general: f64, scoped: f64| {
+            let window = |id: &str, used: f64| crew_protocol::UsageWindow {
+                id: id.into(),
+                label: "Weekly".into(),
+                used_percent: used,
+                window_minutes: Some(10_080),
+                resets_at: Some(crate::store::now_millis() + 86_400_000),
+            };
+            world.host.usage().record(
+                crew_protocol::PlanUsage {
+                    provider: "opencode".into(),
+                    account: None,
+                    plan: None,
+                    windows: vec![window("seven_day", general), window("seven_day_opus", scoped)],
+                    tokens: None,
+                    cost: None,
+                    updated_at: crate::store::now_millis(),
+                    source: "cli".into(),
+                },
+                false,
+            );
+        };
+        let opened = |text: &str| {
+            said(&world, &row.id, text);
+            let prompt = launches(&world).last().unwrap()["prompt"].as_str().unwrap().to_string();
+            prompt.contains("<usage_update>").then_some(prompt)
+        };
+        spent(76.0, 10.0);
+        assert_eq!(opened("one"), None, "it was so when the session began");
+        spent(80.0, 95.0);
+        assert_eq!(opened("two"), None, "no level passed, but one model's");
+        spent(91.0, 95.0);
+        let told = opened("three").expect("told");
+        assert!(told.contains("Your plan's weekly limit is at 91% and resets at "), "{told}");
+        assert_eq!(told.matches("limit is at").count(), 1, "{told}");
+        assert_eq!(opened("four"), None, "once");
+        spent(3.0, 0.0);
+        assert_eq!(opened("five"), None, "a new week");
+        spent(77.0, 0.0);
+        assert!(opened("six").is_some_and(|told| told.contains("77%")));
+    }
+
+    /// The weekly limit stops a turn as it always did, a stop drops the wait, and the user's message does not wait.
+    #[test]
+    fn only_the_five_hour_limit_waits_and_the_user_can_end_the_wait() {
+        let world = world();
+        let ws = workspace(&world);
+        let row = bot(&world, &ws, "Day");
+        said(&world, &row.id, "hello");
+        let reset = (crate::store::now_millis() / 1000 + 3600) * 1000;
+        let cut = || world.host.finish_turn(row_of(&world, &row.id), TurnOutcome::Failed(CUT.into()), Vec::new());
+
+        cut();
+        assert_eq!((row_of(&world, &row.id).status.as_str(), row_of(&world, &row.id).limit_until), ("error", None));
+
+        five_hours(&world, &row.id, reset);
+        world.host.finish_turn(row_of(&world, &row.id), TurnOutcome::Failed("boom".into()), Vec::new());
+        assert_eq!(row_of(&world, &row.id).status, "error", "a failure that is not the limit's");
+
+        cut();
+        assert!(row_of(&world, &row.id).limit_until.is_some());
+        world.host.stop(&row.id).expect("stopped");
+        assert_eq!(row_of(&world, &row.id).limit_until, None);
+
+        cut();
+        let before = launches(&world).len();
+        said(&world, &row.id, "try anyway");
+        assert_eq!((launches(&world).len(), row_of(&world, &row.id).limit_until), (before + 1, None));
     }
 
     /// A bot with no description, in its first conversation with the user, is asked to write

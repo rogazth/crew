@@ -124,7 +124,7 @@ impl Scheduler {
         self.after(Duration::from_millis(wait), move || scheduler.tick(generation));
     }
 
-    /// The earliest time a tick would act on.
+    /// The earliest time a tick would act on: a routine's, or a session's that wakes by itself.
     ///
     /// Only the rows a tick would actually fire. A disabled row that still
     /// carries a time would otherwise arm a timer that fires nothing, and the
@@ -135,6 +135,7 @@ impl Scheduler {
             .iter()
             .filter(|row| row.routine.enabled)
             .filter_map(|row| row.routine.next_run_at)
+            .chain(crate::wakes::next(&self.store))
             .min()
     }
 
@@ -203,6 +204,8 @@ impl Scheduler {
                     self.fire(row, RunTrigger::Schedule);
                 }
             }
+            self.turns.wake_due(now);
+            self.turns.watch_usage();
         }
         self.arm();
     }

@@ -9,6 +9,7 @@ mod claude;
 pub(crate) mod codex;
 pub(crate) mod grok;
 mod opencode;
+pub(crate) mod pace;
 mod tokens;
 
 use std::collections::HashMap;
@@ -79,6 +80,10 @@ pub struct UsageHost {
     claude_account: Arc<Mutex<Signed>>,
     /// When Claude was last asked after a turn, and whether a turn ended since.
     claude_asked: Arc<Mutex<(Option<Instant>, bool)>>,
+    /// The last hour of readings, for the pace each window is spent at.
+    samples: Arc<Mutex<pace::Samples>>,
+    /// Held by whoever reads plans again on an agent's word, so two that ask at once read them once.
+    reading_again: Arc<Mutex<()>>,
 }
 
 impl UsageHost {
@@ -88,6 +93,8 @@ impl UsageHost {
             listener: Arc::new(Mutex::new(None)),
             claude_account: Arc::new(Mutex::new(HashMap::new())),
             claude_asked: Arc::new(Mutex::new((None, false))),
+            samples: Arc::default(),
+            reading_again: Arc::default(),
         }
     }
 
@@ -131,7 +138,11 @@ impl UsageHost {
     /// Keeps a reading and tells the listener when it differs from what was held. With `merge`, a reading that brings
     /// no windows (Claude could not be asked) keeps the windows held, and when they were heard.
     pub fn record(&self, mut reading: PlanUsage, merge: bool) {
-        match self.write(&mut reading, merge) {
+        let written = self.write(&mut reading, merge);
+        if written.is_ok() {
+            self.samples.lock().unwrap_or_else(|e| e.into_inner()).note(&reading);
+        }
+        match written {
             Ok(true) => self.tell(),
             Ok(false) => {}
             Err(error) => {
@@ -286,6 +297,48 @@ impl UsageHost {
             std::thread::sleep(wait);
             *host.claude_asked.lock().unwrap_or_else(|e| e.into_inner()) = (Some(Instant::now()), false);
             host.ask_claude();
+        });
+    }
+
+    /// Asks Claude again unless it was asked within `age`.
+    pub fn claude_asked_within(&self, age: Duration) {
+        let asked = self.claude_asked.lock().unwrap_or_else(|e| e.into_inner()).0;
+        if asked.is_none_or(|at| at.elapsed() >= age) {
+            self.claude_turn_ended();
+        }
+    }
+
+    /// Whether `window` of `reading` lasts until it resets, in words.
+    pub fn pace(&self, reading: &PlanUsage, window: &crew_protocol::UsageWindow) -> Option<String> {
+        self.samples.lock().unwrap_or_else(|e| e.into_inner()).say(reading, window)
+    }
+
+    /// Who the account in config folder `dir` is signed in as, as last asked: nothing is run.
+    pub fn claude_account_held(&self, dir: Option<&Path>) -> Option<String> {
+        let held = self.claude_account.lock().unwrap_or_else(|e| e.into_inner());
+        held.get(&dir.map(Path::to_path_buf))?.1.as_ref().map(|(account, _)| account.clone())
+    }
+
+    /// Reads the plans of `providers` again, together, those with none held or
+    /// one older than `age`. Takes as long as their CLIs do.
+    pub fn read_again(&self, providers: &[&str], age: Duration) {
+        let _one = self.reading_again.lock().unwrap_or_else(|e| e.into_inner());
+        let held = self.snapshot().map(|snapshot| snapshot.readings).unwrap_or_default();
+        let oldest = now_millis() - age.as_millis() as i64;
+        let fresh = |provider: &str| {
+            let mut mine = held.iter().filter(|reading| reading.provider == provider).peekable();
+            mine.peek().is_some() && mine.all(|reading| reading.updated_at >= oldest)
+        };
+        std::thread::scope(|scope| {
+            for provider in providers.iter().filter(|provider| !fresh(provider)) {
+                match *provider {
+                    "claude" => drop(scope.spawn(|| self.ask_claude())),
+                    "codex" => drop(scope.spawn(|| self.refresh_with("codex", codex::probe))),
+                    "grok" => drop(scope.spawn(|| self.refresh_with("grok", grok::read))),
+                    "opencode" => drop(scope.spawn(|| self.refresh_with("opencode", opencode::read))),
+                    _ => {}
+                }
+            }
         });
     }
 

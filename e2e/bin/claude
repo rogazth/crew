@@ -30,6 +30,9 @@
 // stderr and asked for again, and one starting `bad#` fails as a wrong one
 // does, ending the login.
 //
+// While $HOME/fake-claude-limited exists, every turn fails as one past the
+// plan's 5-hour limit does; the file holds the unix seconds of its reset.
+//
 // Every launch appends its argv, cwd, pid and CLAUDE_CONFIG_DIR as one JSON
 // line to $HOME/fake-claude.log.
 //
@@ -642,6 +645,15 @@ function serve() {
       const why = "Failed to authenticate: OAuth session expired and could not be refreshed";
       current = null;
       emit({ type: "result", subtype: "error_during_execution", is_error: true, result: why, session_id: sessionId, total_cost_usd: 0, usage: {} });
+      next();
+      return;
+    }
+    const limited = path.join(HOME, "fake-claude-limited");
+    if (fs.existsSync(limited)) {
+      const resetsAt = Number(fs.readFileSync(limited, "utf8"));
+      current = null;
+      emit({ type: "rate_limit_event", session_id: sessionId, rate_limit_info: { status: "rejected", resetsAt, rateLimitType: "five_hour", isUsingOverage: false } });
+      emit({ type: "result", subtype: "success", is_error: true, result: "You've hit your 5-hour limit · resets 8:50pm", session_id: sessionId, total_cost_usd: 0, usage: {} });
       next();
       return;
     }

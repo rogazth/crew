@@ -713,6 +713,12 @@ impl SessionTools {
                 target.name,
                 crate::session::PAUSE_AFTER
             )
+        } else if let Some(until) = crate::wakes::limited_until(&self.store, &target.id) {
+            format!(
+                "{} waits for its plan's limit to reset. It carries on by itself at {} and reads this then.",
+                target.name,
+                crate::store::stamp(until)
+            )
         } else if !self.turns.is_running(&target.id) && target.kind != "bot" {
             format!(
                 "{} reads it in a moment, with any letter that comes close behind it: letters that arrive together go as one turn.",
@@ -2511,7 +2517,7 @@ fn start_schema(wait: bool) -> Value {
 /// The session tools. They need no host to be described, so the CLI builds
 /// its commands from the same list the daemon runs.
 pub fn catalog() -> Vec<Tool> {
-    vec![
+    let mut tools = vec![
         Tool {
             name: "list_peers",
             description: "Who here you may need to write to, one row per line: id, name, type (bot; subagent, started with delegate, with its parent; session, one of the user's, with launched_by if another session started it) and status (idle, working, question: waiting on a question you can answer, approval: waiting on one you can decide, waiting_for_user, error, exited). worktree appears when it is not the main checkout; write: false when send_message would not reach it. For your own subagents it also says context_used, what each holds now, and tokens and compactions, all it has spent. By default: the bots, your subagents that have not exited and the sessions that are busy; hidden counts the rest.",
@@ -2582,7 +2588,7 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "start_sessions",
             description: concat!(
-                "Start up to 20 sessions for the user in one call, each what start_session takes, with its own prompt. Each succeeds or fails on its own: sessions in the answer has one item per entry, in order, with ok and, on a failure, the error; a worktree made for an entry that then failed is kept and named in its item. More than 20 is refused whole, before anything starts. ",
+                "Start up to 20 sessions for the user in one call, each what start_session takes, with its own prompt. Each succeeds or fails on its own: the answer has one item per entry, in order; a worktree made for one that then failed is kept and named in its item. ",
                 "For independent jobs that each need a session of their own; for one, start_session."
             ),
             schema: json!({
@@ -2652,15 +2658,15 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "interrupt_session",
             description: concat!(
-                "Stop what a session is doing right now without ending it, as Esc does in its chat: the current turn stops and the session stays, ready for its next message. It works through the provider's own protocol, so what the CLI was in the middle of is cancelled cleanly. ",
-                "text, if given, is delivered as its next message right after, so one call stops and redirects (without it, send_message gives it the next thing). ",
-                "Allowed for whoever send_message reaches: any bot or session in this workspace but yourself, an exited subagent, and none that runs with more autonomy than you have. A session that is not working has nothing to interrupt; text is still delivered. stop_session is the one that ends a subagent."
+                "Stop what a session is doing right now without ending it, as Esc does in its chat: the turn stops and the session stays, ready for its next message. ",
+                "text, if given, is its next message right after, so one call stops and redirects it, working or not. ",
+                "Allowed for whoever send_message reaches. stop_session is the one that ends a subagent."
             ),
             schema: json!({
                 "type": "object",
                 "properties": {
                     "session": json!({ "type": "string", "description": "The id of the session or bot to interrupt, from list_peers." }),
-                    "text": json!({ "type": "string", "description": "What it does next, delivered as its next message. Give it everything it needs; it cannot see your conversation." })
+                    "text": json!({ "type": "string", "description": "What it does next, with everything it needs: it cannot see your conversation." })
                 },
                 "required": ["session"]
             }),
@@ -2671,9 +2677,9 @@ pub fn catalog() -> Vec<Tool> {
             name: "update_session",
             description: concat!(
                 "Rename, change the effort of, or delete a session (a bot is the user's to rename or remove). action: rename (name is the new name; allowed for whoever started the session and whoever send_message reaches); ",
-                "effort (effort is the new level, from its next turn; same reach as rename; there is no action for the model, which stays what it started with). Changing effort can invalidate the prompt cache; it does not on Anthropic models from the 5 family on. ",
+                "effort (the new level, from its next turn; same reach as rename; the model stays what it started with). ",
                 "delete (removes the session, its subagents and their transcripts, and never a worktree; refused while a worktree they work in has uncommitted changes). ",
-                "Delete is only for sessions you started (your subagents, or a session you launched with start_session); the user may delete any."
+                "Delete is only for sessions you started."
             ),
             schema: json!({
                 "type": "object",
@@ -2692,7 +2698,9 @@ pub fn catalog() -> Vec<Tool> {
                 cli("sessions", "delete").sets("action", "delete").pos(&["session"]).eg("crew sessions delete 3f2a…"),
             ],
         },
-    ]
+    ];
+    tools.extend(crate::quota_tools::catalog());
+    tools
 }
 
 /// What `initialize` says of these tools. Only for the user, calling from outside: whoever Crew gives a prompt
@@ -2729,6 +2737,8 @@ impl ToolFamily for SessionTools {
             "stop_session" => self.stop(caller, args)?,
             "interrupt_session" => self.interrupt(caller, args)?,
             "update_session" => self.update(caller, args)?,
+            "usage" => crate::quota_tools::usage(&self.store, &self.turns, caller, args)?,
+            "wake_me" => crate::quota_tools::wake_me(&self.store, caller, args)?,
             _ => return Err(format!("Unknown tool \"{name}\"")),
         };
         Ok(out.into())

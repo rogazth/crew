@@ -5,6 +5,7 @@ import { Menu } from "@base-ui/react/menu";
 import {
   ArrowUpIcon,
   LoaderIcon,
+  AlarmClockIcon,
   AtSignIcon,
   ChevronUpIcon,
   GaugeIcon,
@@ -26,11 +27,12 @@ import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type 
 import { pickerKeyDown } from "../../chrome/promptKeys";
 import { Button, PANEL, ROW } from "../../chrome/kit";
 import { WorkOrb } from "../../chrome/WorkOrb";
-import { sessionResume } from "../../lib/api";
+import { sessionResume, turnStop } from "../../lib/api";
 import { hostOf, type AccessRequest } from "../../lib/browser/access";
 import type { PanelEntry } from "../../lib/backgroundPanel";
 import { tokenCount, useContextMeter } from "../../lib/contextMeter";
 import { providerLabel } from "../../lib/providers";
+import { clock, dayLabel, dayName } from "../../lib/time";
 import type { Session } from "../../lib/types";
 import { span, useSeats, warningFor } from "../../lib/usage";
 import { RAISED } from "../settings/ui";
@@ -372,16 +374,38 @@ export function QuotaSegment({ provider, workspaceId }: { provider: string; work
 }
 
 /**
- * Closes the transcript while letters stopped waking the session after 20
- * turns in a row they started. Resume, or writing, starts the count over.
+ * Closes the transcript while nothing but the user wakes the session: it has
+ * had 20 turns in a row without them. Resume, or writing, starts the count over.
  */
 export function PausedRow({ sessionId }: { sessionId: string }) {
   return (
     <div data-paused-row role="status" title="Messages still arrive but won't start a turn." className={`flex h-10 min-w-0 items-center gap-2.5 rounded-xl pr-1.5 pl-2.5 text-[12.5px] whitespace-nowrap ${RAISED}`}>
       <Disc tone="warning" icon={PauseIcon} size={20} />
-      <span className="min-w-0 truncate font-medium text-text">Paused: agents kept messaging each other</span>
+      <span className="min-w-0 truncate font-medium text-text">Paused after 20 turns without you</span>
       <span className="flex-1" />
       <ActionWord onClick={() => void sessionResume(sessionId).catch(() => {})}>Resume</ActionWord>
+    </div>
+  );
+}
+
+export const wakesBySelf = (session: Session): boolean => Boolean(session.limitUntil || session.wakesAt);
+
+/**
+ * Closes the transcript of a session that goes on by itself later: its plan's
+ * limit cut its turn, or it asked to be woken. Cancel leaves it to the user,
+ * and writing to it does not wait for the time.
+ */
+export function WakesRow({ session }: { session: Session }) {
+  const limited = session.limitUntil ?? null;
+  const at = limited ?? session.wakesAt ?? 0;
+  const when = dayName(at) === "Today" ? clock(at) : dayLabel(at);
+  return (
+    <div data-wakes-row role="status" title={limited ? "It carries on by itself when the limit resets." : "It asked to be woken then."} className={`flex h-10 min-w-0 items-center gap-2.5 rounded-xl pr-1.5 pl-2.5 text-[12.5px] whitespace-nowrap ${RAISED}`}>
+      {limited ? <Disc tone="warning" icon={PauseIcon} size={20} /> : <AlarmClockIcon className="mx-0.5 size-4 shrink-0 text-text-muted" aria-hidden />}
+      <span className="shrink-0 font-medium text-text">{limited ? `Paused until ${when}` : `Wakes at ${when}`}</span>
+      {limited && <span className="min-w-0 truncate text-text-muted">Carries on by itself</span>}
+      <span className="flex-1" />
+      <ActionWord onClick={() => void turnStop(session.id).catch(() => {})}>Cancel</ActionWord>
     </div>
   );
 }
