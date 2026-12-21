@@ -103,7 +103,7 @@ function BotSettings({
   const [page, setPage] = useState<Page>("general");
   // The face picker, opened from the face in the heading, shown at the top of General.
   const [picking, setPicking] = useState(false);
-  const patch = (fields: Partial<BotDraft>) => void sheet.patch(bot, fields);
+  const patch = (fields: Partial<BotDraft>) => sheet.patch(bot, fields);
   const seed = face.seed ?? bot.id;
 
   return (
@@ -176,6 +176,7 @@ function NewBot({ sheet, frame }: { sheet: Sheet; frame: Frame }) {
     face: { seed: dealSeeds(1)[0]! },
   }));
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
   const update = (patch: Partial<BotDraft>) => setDraft((prev) => ({ ...prev, ...patch }));
@@ -186,13 +187,16 @@ function NewBot({ sheet, frame }: { sheet: Sheet; frame: Frame }) {
     // Nothing to name it by: back to the name, nothing said.
     if (!name) return nameField.current?.focus();
     if (saving) return;
+    // Create disables as it spins and would drop the focus out of the dialog, and with it Escape.
+    nameField.current?.focus();
     setSaving(true);
+    setError(null);
     try {
-      // save holds the spinner for MIN_SAVE_MS so the row, the tab and this close land together.
+      // save holds the spinner for MIN_SAVE_MS so the row, the tab and the close land together.
       await sheet.save({ ...draft, name });
-      sheet.close();
-    } catch {
+    } catch (failure) {
       setSaving(false);
+      setError(failure instanceof Error ? failure.message : String(failure));
     }
   }
 
@@ -219,6 +223,11 @@ function NewBot({ sheet, frame }: { sheet: Sheet; frame: Frame }) {
         onLeave={frame.onLeave}
         footer={
           <>
+            {error && (
+              <span data-error role="alert" className="mr-auto min-w-0 text-[12px] break-words text-danger">
+                {error}
+              </span>
+            )}
             <Button variant="ghost" onClick={frame.onLeave}>
               Cancel
             </Button>

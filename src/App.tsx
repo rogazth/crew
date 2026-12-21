@@ -120,6 +120,7 @@ export function App() {
     rename,
     remove,
     forget,
+    onGone: onSessionsGone,
     reorder,
     dropWorkspace: forgetSessions,
   } = useSessions(workspaceId);
@@ -127,6 +128,12 @@ export function App() {
   const listed = useMemo(() => sessions.filter((session) => !blank.has(session.id)), [blank, sessions]);
   const work = useWorkContext(active, sessions, { workspaces: workspaces.workspaces, sessions: all });
   const { tabs, worktrees, current } = work;
+  // The daemon deletes sessions on its own too (their age, their worktree): their tabs go with their rows.
+  const { closeForSession } = tabs;
+  useEffect(() => {
+    const off = onSessionsGone((ids) => ids.forEach(closeForSession));
+    return () => off();
+  }, [onSessionsGone, closeForSession]);
   // A turn that ends may have made or removed a worktree: git is read again then, not only when the window comes back.
   const working = sessions.filter((session) => session.status === "working").length;
   const { reread: rereadTrees } = worktrees;

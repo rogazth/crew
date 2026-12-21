@@ -5,7 +5,7 @@ import { client } from "../lib/client";
 import { onWorkspacesChanged } from "../lib/client/registry";
 import type { Workspace } from "../lib/types";
 import { reloader, type Reloader } from "../lib/reloader";
-import { showToast } from "../lib/toasts";
+import { showFailure } from "./useSessions";
 import { activeAfter, named, resolveActive } from "../lib/workspaces";
 import { trace } from "../lib/trace";
 
@@ -93,12 +93,7 @@ export function useWorkspaces() {
         await api.renameWorkspace(id, name);
       } catch (failure) {
         if (before !== undefined) put((prev) => named(prev, id, before, name));
-        showToast({
-          title: "Could not rename the workspace",
-          body: failure instanceof Error ? failure.message : String(failure),
-          source: "error",
-          target: null,
-        });
+        showFailure("Could not rename the workspace", failure);
       }
       // A list asked for before the answer may still carry the other name.
       list.current?.load();
@@ -146,8 +141,12 @@ export function useWorkspaces() {
     if (home && home.id !== activeId) activate(home.id);
   }, [activate, activeId, home]);
 
+  // The latest drag: only its refusal puts the order back.
+  const drags = useRef(0);
+
   /** `ids` are the projects in their new order; home keeps its place. */
   const reorder = useCallback((ids: string[]) => {
+    const before = latest.current.map((workspace) => workspace.id);
     put((prev) => {
       const map = new Map(prev.map((workspace) => [workspace.id, workspace]));
       const next = [
@@ -158,7 +157,16 @@ export function useWorkspaces() {
       ];
       return next.length === prev.length ? next : prev;
     });
-    void api.reorderWorkspaces(ids);
+    const drag = ++drags.current;
+    api.reorderWorkspaces(ids).catch((failure: unknown) => {
+      showFailure("Could not save the new order", failure);
+      if (drag !== drags.current) return;
+      // One made since has no place in the old order: it stays at the end.
+      const at = (workspace: Workspace) => (before.includes(workspace.id) ? before.indexOf(workspace.id) : before.length);
+      put((prev) => [...prev].sort((a, b) => at(a) - at(b)));
+      // The rail's order may have been written before the refusal: the read says which one holds.
+      list.current?.load();
+    });
   }, [put]);
 
   const active = resolveActive(workspaces, activeId);

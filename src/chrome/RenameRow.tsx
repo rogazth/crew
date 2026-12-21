@@ -13,6 +13,23 @@ export function RenameRow({ initial, onCommit, onCancel, className = "" }: Props
   const [value, setValue] = useState(initial);
   const done = useRef(false);
 
+  // Taken off screen with something typed (another workspace came up): that keeps it, as losing focus does.
+  // A removed field sends React no blur.
+  const latest = useRef({ value, initial, onCommit });
+  useEffect(() => {
+    latest.current = { value, initial, onCommit };
+  });
+  useEffect(
+    () => () => {
+      const { value, initial, onCommit } = latest.current;
+      const name = value.trim();
+      if (done.current || !name || name === initial) return;
+      done.current = true;
+      onCommit(name);
+    },
+    [],
+  );
+
   useEffect(() => {
     const field = ref.current;
     if (!field) return;

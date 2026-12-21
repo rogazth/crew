@@ -6,7 +6,7 @@ import type { Session, Workspace, Worktree } from "../lib/types";
 import { commandsCost, isDirtyRefusal, removalCost, worktreeLabel } from "../lib/worktrees";
 
 type Deps = {
-  /** A deleted session must lose its tabs before the row goes. */
+  /** A deleted session loses its tabs, once crewd has deleted it. */
   closeTabsFor: (sessionId: string) => void;
   removeSession: (id: string) => Promise<void>;
   removeWorkspace: (id: string) => void | Promise<void>;
@@ -26,8 +26,8 @@ export function useConfirmations({ closeTabsFor, removeSession, removeWorkspace,
         description: "Removes its history from this workspace. Can’t be undone.",
         action: "Delete",
         onConfirm: async () => {
-          closeTabsFor(session.id);
           await removeSession(session.id);
+          closeTabsFor(session.id);
         },
       }),
     [closeTabsFor, removeSession],
@@ -37,13 +37,18 @@ export function useConfirmations({ closeTabsFor, removeSession, removeWorkspace,
     (list: Session[]) => {
       const [only] = list;
       if (list.length === 1 && only) return askSession(only);
+      // Confirmed again after a failure, only what is still there is asked for.
+      let left = list;
       setConfirm({
         title: `Delete ${list.length} items?`,
         description: "Removes their history from this workspace. Can’t be undone.",
         action: "Delete",
         onConfirm: async () => {
-          for (const session of list) closeTabsFor(session.id);
-          await Promise.all(list.map((session) => removeSession(session.id)));
+          const results = await Promise.allSettled(left.map((session) => removeSession(session.id)));
+          left.forEach((session, at) => results[at]?.status === "fulfilled" && closeTabsFor(session.id));
+          left = left.filter((_, at) => results[at]?.status === "rejected");
+          const failed = results.find((result) => result.status === "rejected");
+          if (failed) throw failed.reason;
         },
       });
     },
