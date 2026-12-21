@@ -12,11 +12,11 @@ import { useHeldSends } from "../hooks/useHeldSends";
 import { drafts, useDraft } from "../hooks/useDraft";
 import { onAgentRequest, peekAgentRequest, takeAgentRequest } from "../lib/agentRoute";
 import { answer, pass, respond, send, stop } from "../lib/turnRuntime";
-import { mailboxDispose, pickFiles, setSessionOptions, switchSessionProvider, updateSession, writeTempFile } from "../lib/api";
+import { mailboxDispose, pickFiles, setSessionOptions, switchSessionProvider, updateSession } from "../lib/api";
 import { attachedFrom } from "../lib/attachments";
 import { envOfSession, focusEnv } from "../lib/client/registry";
 import { LOCAL } from "../lib/client/route";
-import { extensionFor, pathSource, upload } from "../lib/upload";
+import { fileJobs, pickedJobs } from "../lib/uploadJobs";
 import { markedCalls, turnTray } from "../lib/background";
 import { commandEntryId, conversationsOf, isAgentEntry, type PanelEntry } from "../lib/backgroundPanel";
 import type { ThreadRef } from "../lib/letters";
@@ -273,15 +273,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
   // A file the machine in front cannot read from this Mac's disk goes to its temp dir first, with how far it got.
   const uploadFiles = useCallback(
     (list: File[]) => {
-      const env = focusEnv();
-      startUploads(
-        list.map((file) => ({
-          name: file.name || "pasted file",
-          size: file.size,
-          file,
-          run: (onProgress, signal) => writeTempFile(file, env, onProgress, signal),
-        })),
-      );
+      startUploads(fileJobs(list, focusEnv()));
     },
     [startUploads],
   );
@@ -291,11 +283,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
     const env = focusEnv();
     if (env === LOCAL) return addPaths(paths);
     // The picker names files on this Mac; a remote workspace needs them on its own machine.
-    for (const path of paths) {
-      const source = await pathSource(path).catch(() => null);
-      if (!source) continue;
-      startUploads([{ name: source.name, size: source.size, run: (onProgress, signal) => upload(source, env, extensionFor(source.name), onProgress, signal) }]);
-    }
+    startUploads(await pickedJobs(paths, env));
   }, [addPaths, startUploads]);
 
   const over = useFileDrop(pane, addPaths, uploadFiles);

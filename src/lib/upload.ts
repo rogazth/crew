@@ -94,12 +94,12 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 const dropped = (error: unknown) => error instanceof Error && error.name === "EnvDown";
 
 /** `call` again after the link drops under it, with the same backoff a legacy piece gets. */
-async function retried<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+export async function retried<T>(call: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await abortable(call(), signal);
     } catch (error) {
-      if (signal.aborted || !dropped(error) || attempt >= RETRIES) throw error;
+      if (signal?.aborted || !dropped(error) || attempt >= RETRIES) throw error;
       await sleep(1000 * (attempt + 1), signal);
     }
   }
@@ -329,11 +329,13 @@ export async function upload(
   const stop = new AbortController();
   const cancel = () => stop.abort(signal?.reason);
   signal?.addEventListener("abort", cancel, { once: true });
+  let begun = true;
   try {
     try {
       await retried(() => client.request("upload_begin", { id }, envId), stop.signal);
     } catch (error) {
       if (!stop.signal.aborted && error instanceof Error && error.message.includes("Unknown method: upload_begin")) {
+        begun = false;
         return await uploadInOrder(source, id, envId, extension, onProgress, stop.signal);
       }
       throw error;
@@ -344,6 +346,8 @@ export async function upload(
       stop.signal,
     );
   } catch (error) {
+    // What arrived is no use to anyone. A machine that does not hear this drops it by itself in a few hours.
+    if (begun) void client.request("upload_abort", { id }, envId).catch(() => {});
     throw stop.signal.aborted ? stop.signal.reason : error;
   } finally {
     signal?.removeEventListener("abort", cancel);

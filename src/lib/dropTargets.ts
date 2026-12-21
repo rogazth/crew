@@ -2,6 +2,7 @@ import { writeTempFile } from "./api";
 import { focusEnv } from "./client/registry";
 import { LOCAL } from "./client/route";
 import { onDragDrop } from "./host";
+import { fileRefused } from "./uploadJobs";
 
 type Target = {
   el: () => HTMLElement | null;
@@ -64,11 +65,12 @@ async function deliver(target: Target, files: File[], paths: string[]) {
   if (files.length > 0 && target.onUpload?.(files)) return;
   const results = await Promise.allSettled(files.map((file) => writeTempFile(file)));
   const uploaded: string[] = [];
-  for (const result of results) {
+  results.forEach((result, index) => {
     if (result.status === "fulfilled") uploaded.push(result.value);
-    else console.error("Drop rejected:", result.reason instanceof Error ? result.reason.message : result.reason);
-  }
-  if (uploaded.length > 0) target.onDrop(uploaded);
+    else fileRefused(files[index]?.name ?? "", result.reason);
+  });
+  // What they were dropped on may have closed while they travelled.
+  if (uploaded.length > 0 && targets.has(target)) target.onDrop(uploaded);
 }
 
 export function registerDropTarget(target: Target): () => void {

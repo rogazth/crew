@@ -14,13 +14,13 @@ import { effortsOf, fastChoice, fitChoice, type AgentChoice } from "../lib/provi
 import type { CommandEntry } from "../lib/protocol";
 import type { Session } from "../lib/types";
 import { WorktreeFact, type Place } from "./chat/panePlace";
-import { pickFiles, writeTempFile } from "../lib/api";
+import { pickFiles } from "../lib/api";
 import { attachedFrom } from "../lib/attachments";
 import type { AttachedFile } from "../lib/blocks";
 import { envOf, focusEnv } from "../lib/client/registry";
 import { FIRST, sessionDraftKey, startDraftKey } from "../lib/drafts";
 import { LOCAL } from "../lib/client/route";
-import { extensionFor, pathSource, upload } from "../lib/upload";
+import { fileJobs, pickedJobs } from "../lib/uploadJobs";
 import { SendButton } from "./chat/ComposerParts";
 import type { PromptHandle } from "./chat/PromptEditor";
 import { PromptWell } from "./chat/PromptWell";
@@ -132,15 +132,10 @@ export function StartScreen({
     const paths = await pickFiles();
     const env = focusEnv();
     if (env === LOCAL) return addPaths(paths);
-    for (const item of paths) {
-      const source = await pathSource(item).catch(() => null);
-      if (!source) continue;
-      startUploads([{ name: source.name, size: source.size, run: (onProgress) => upload(source, env, extensionFor(source.name), onProgress) }]);
-    }
+    startUploads(await pickedJobs(paths, env));
   };
   const pasted = (list: File[]) => {
-    const env = focusEnv();
-    startUploads(list.map((file) => ({ name: file.name || "pasted file", size: file.size, file, run: (onProgress) => writeTempFile(file, env, onProgress) })));
+    startUploads(fileJobs(list, focusEnv()));
   };
   const canSend = draft.trim().length > 0 || files.length > 0 || uploading;
   const deliver = () => {

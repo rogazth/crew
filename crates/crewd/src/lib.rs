@@ -1688,6 +1688,7 @@ const HOT_METHODS: &[&str] = &[
     "upload_begin",
     "upload_piece",
     "upload_finish",
+    "upload_abort",
     "read_file_range",
     "path_exists",
     "path_is_file",
@@ -2630,6 +2631,11 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "upload_finish" => {
             let proto::UploadFinish { id, extension, size } = parse(params)?;
             json(block(move || files::finish_upload(&id, &extension, size)).await?)
+        }
+        "upload_abort" => {
+            let Id { id } = parse(params)?;
+            block(move || files::abort_upload(&id)).await?;
+            Ok(Value::Null)
         }
         "read_file_range" => {
             let proto::FileRange { path, offset, length } = parse(params)?;

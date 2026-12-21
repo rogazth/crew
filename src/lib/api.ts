@@ -1,7 +1,7 @@
 import { client } from "./client";
 import { focusEnv, envOf, LOCAL, RAIL_ORDER } from "./client/registry";
 import { open } from "./host";
-import { base64OfFile, CHUNK, extensionFor, fileSource, upload } from "./upload";
+import { base64OfFile, CHUNK, extensionFor, fileSource, retried, upload } from "./upload";
 import type { RoutineRow, ScheduledRoutine } from "./routines";
 import type { LinkPreview } from "./linkPreview";
 import type {
@@ -486,11 +486,8 @@ export async function writeTempFile(
   // A small one is a single call, which a daemon from before pieces still answers.
   if (file.size <= SINGLE_CALL) {
     signal?.throwIfAborted();
-    const path = await client.request<string>(
-      "write_temp_file",
-      { extension, base64Contents: await base64OfFile(file) },
-      envId,
-    );
+    const base64Contents = await base64OfFile(file);
+    const path = await retried(() => client.request<string>("write_temp_file", { extension, base64Contents }, envId), signal);
     onProgress?.(file.size);
     return path;
   }

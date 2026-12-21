@@ -297,6 +297,7 @@ fn run(
     // in the data dir itself.
     crew_core::paths::init(layout(dir, served_workspaces).map_err(Failure::Permanent)?);
     crew_core::paths::sweep_tmp(crew_core::paths::TMP_KEEP);
+    sweep_uploads_every(UPLOAD_SWEEP);
     // The folder terminal sessions' hooks once dropped their records in.
     let _ = std::fs::remove_dir_all(dir.join("claude-bind"));
     // Before anything else is opened: a daemon already serving this data dir
@@ -508,6 +509,17 @@ const LOG_CAP: u64 = 10 * 1024 * 1024;
 const LOG_KEEP: u64 = 1024 * 1024;
 /// Often enough that even a chatty process cannot put much past the cap.
 const LOG_CHECK: Duration = Duration::from_secs(5 * 60);
+
+/// How often the uploads nobody finished are looked for.
+const UPLOAD_SWEEP: Duration = Duration::from_secs(3600);
+
+/// For as long as crewd runs: one that stays up for weeks would keep each until it restarts.
+fn sweep_uploads_every(every: Duration) {
+    let _ = thread::Builder::new().name("crewd-uploads".into()).spawn(move || loop {
+        crew_core::files::sweep_uploads(crew_core::files::PART_KEEP);
+        thread::sleep(every);
+    });
+}
 
 /// Now and then, for as long as crewd runs: a cap checked only at startup
 /// never applies to a daemon that stays up.

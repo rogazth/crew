@@ -162,6 +162,10 @@ export class Connection {
       this.kick();
       return Promise.reject(new EnvDown(this.envId));
     }
+    // An attempt that fails is the machine being down, to whoever was calling it: they try again on that.
+    const failed = (error: unknown): never => {
+      throw error instanceof EnvDown ? error : new EnvDown(this.envId, error);
+    };
     return this.connect().then(() => {
       const ws = this.socket;
       if (!ws || ws.readyState !== WebSocket.OPEN) throw new EnvDown(this.envId);
@@ -177,7 +181,7 @@ export class Connection {
           reject(error instanceof Error ? error : new Error(String(error)));
         }
       });
-    });
+    }, failed);
   }
 
   /**
@@ -621,8 +625,9 @@ export function uploadFrame(requestId: number, upload: string, offset: number, b
 
 /** A remote that is down, distinct from a request the daemon refused. */
 export class EnvDown extends Error {
-  constructor(readonly envId: string) {
-    super("That machine is offline");
+  /** `cause` is why it could not be reached, when an attempt said so: its message is the one shown. */
+  constructor(readonly envId: string, cause?: unknown) {
+    super(cause instanceof Error ? cause.message : "That machine is offline", { cause });
     this.name = "EnvDown";
   }
 }

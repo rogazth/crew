@@ -468,10 +468,12 @@ export function createDrafts({ storage, journal, delay = 400, retry = 2000, now 
       if (!restored.delete(key)) return;
       const { files } = read(key);
       if (files.length === 0) return;
-      const found = await Promise.all(files.map((file) => exists(file.path).catch(() => true)));
-      const gone = new Set(files.filter((_, index) => found[index] === false).map((file) => file.path));
-      if (gone.size === 0) return;
-      const kept = read(key).files.filter((file) => !gone.has(file.path));
+      const found = await Promise.all(files.map((file) => exists(file.path).catch(() => null)));
+      // Nobody could answer for one of them: it stays, and is looked for again next time.
+      if (found.includes(null) && !gone.has(key)) restored.add(key);
+      const missing = new Set(files.filter((_, index) => found[index] === false).map((file) => file.path));
+      if (missing.size === 0) return;
+      const kept = read(key).files.filter((file) => !missing.has(file.path));
       if (kept.length !== read(key).files.length) write(key, { files: kept });
     },
   };
