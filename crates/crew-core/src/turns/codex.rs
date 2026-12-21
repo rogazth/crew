@@ -1373,7 +1373,7 @@ impl TurnHost {
             if let HarnessEvent::UserMessage { letter_id: Some(id), .. } = &event {
                 let _ = mailbox::delivered(&self.store, std::slice::from_ref(id));
             }
-            self.transcripts.apply(session_id, event);
+            self.apply_one(session_id, event);
         }
         // After the parent's own: the call a child's steps nest under is
         // among them.

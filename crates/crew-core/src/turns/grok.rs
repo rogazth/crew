@@ -841,6 +841,18 @@ impl TurnHost {
             self.grok_task_notice(session_id, &done);
             return;
         }
+        if crate::providers::grok::compacted(method, params) {
+            // One replayed by a load is from before: the chat has it. One of
+            // another session is a subagent of grok's own.
+            let of = string_field(as_record(params), "sessionId");
+            let now = matches!(self.lock().get(session_id), Some(Live::Grok(live))
+                if live.load_id.is_none() && (of.is_none() || of == live.acp_session));
+            if now {
+                let message = crate::prompt_state::COMPACTED.into();
+                self.apply_one(session_id, HarnessEvent::SessionNote { message, kind: Some(NoteKind::Note) });
+            }
+            return;
+        }
         // `_x.ai/session/update` repeats `session/update`. Reading both would
         // show every line twice. The notices above are the part that is not
         // a copy of a `session/update`.
@@ -1139,6 +1151,12 @@ def run(rid, sid, text, turn):
         return
     if turn["cancelled"].is_set():
         time.sleep(30)
+    if "COMPACT" in text:
+        # As 1.0.116 says it, on its own channel only; the first is a subagent's of its own.
+        for who in ("another", sid, sid, sid):
+            out({"method": "_x.ai/session/update", "params": {"sessionId": who, "update": {"sessionUpdate": "auto_compact_started", "tokens_used": 207609, "context_window": 256000, "percentage": 81, "reason": "Context window 81% full"}}})
+            out({"method": "_x.ai/session/update", "params": {"sessionId": who, "update": {"sessionUpdate": "auto_compact_completed", "tokens_before": 207609, "tokens_after": 18118, "elapsed_ms": 60045, "summary_preview": None}}})
+        time.sleep(3)
     if "FAIL" in text:
         state["turn"] = None
         out({"id": rid, "error": {"code": -32603, "message": "boom"}})

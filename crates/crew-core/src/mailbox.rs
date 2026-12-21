@@ -38,6 +38,14 @@ pub const QUESTION: &str = "question";
 /// its bot parent may decide, with `send_message` and a `decision`; a parent
 /// that could not do the same itself denies it or asks the user.
 pub const APPROVAL: &str = "approval";
+/// What Crew tells a parent of a subagent still at work: it keeps compacting
+/// (see [`compacting_text`]). It reads as a message, and unlike one it goes
+/// into a running turn.
+pub const NOTICE: &str = "notice";
+
+/// A subagent's parent hears of it each time it has compacted this many more
+/// times in one job. A job that fits compacts once or twice.
+pub const COMPACTIONS_TOLD: u64 = 3;
 
 /// About how much letter text one turn is handed, in characters. A turn always
 /// takes at least one letter, however long; the rest wait for the next turn.
@@ -85,7 +93,7 @@ pub struct Letter {
     pub from: BotRef,
     pub text: String,
     pub at: i64,
-    /// [`MESSAGE`], [`REPORT`], [`QUESTION`] or [`APPROVAL`].
+    /// [`MESSAGE`], [`REPORT`], [`QUESTION`], [`APPROVAL`] or [`NOTICE`].
     pub kind: String,
     /// For a report: the `session_events` cursor of the event it reports, so
     /// handing it over and reading the session some other way can each tell
@@ -340,6 +348,18 @@ pub fn approval_envelope(from: &BotRef, body: &str) -> String {
         )
     };
     tag::block(tag::APPROVAL, &attrs, &format!("{gone}{}{decide}", tag::body(body.trim())))
+}
+
+/// What a parent reads of a subagent that keeps compacting while it works.
+pub fn compacting_text(compactions: u64) -> String {
+    format!(
+        "Crew wrote this, not the subagent. It has compacted its conversation {compactions} times in this job and is \
+         still working. Each time it loses detail and reads files again, so the job may be too big for one subagent, or \
+         it may be going in circles. Look at its latest work with `read_session`. If it moves forward, leave it. If not, \
+         narrow its job with `send_message`, or stop it with `interrupt_session` and hand out what is left in smaller \
+         jobs. You hear again at {}.",
+        compactions + COMPACTIONS_TOLD
+    )
 }
 
 /// What reaches the user of what a subagent waits on, as a line.
@@ -1062,6 +1082,18 @@ pub fn dispose_questions(store: &Store, to_session: &str, from_session: &str) ->
 /// approval letter still waiting to wake the parent has nothing left to ask.
 pub fn dispose_approvals(store: &Store, to_session: &str, from_session: &str) -> Result<usize, String> {
     dispose_kind(store, to_session, from_session, APPROVAL)
+}
+
+/// A child's job ended, or its parent heard it is compacting some other way:
+/// the notice still waiting says nothing new.
+pub fn dispose_notices(store: &Store, to_session: &str, from_session: &str) -> Result<usize, String> {
+    dispose_kind(store, to_session, from_session, NOTICE)
+}
+
+/// Whether a notice from `from_session` still waits in `to_session`'s box.
+pub fn has_notice(store: &Store, to_session: &str, from_session: &str) -> bool {
+    waiting(store, to_session)
+        .is_ok_and(|letters| letters.iter().any(|letter| letter.kind == NOTICE && letter.from.id == from_session))
 }
 
 /// Every question and approval still waiting in a box, at start: what asked

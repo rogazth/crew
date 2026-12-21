@@ -1507,6 +1507,18 @@ impl SessionTools {
                         "note": "It is not working, and has no new result. read_session shows what it did."
                     }))
                 }
+                Some("compacting") => {
+                    // Said here, so the letter does not say it again.
+                    if let Some(me) = caller.session() {
+                        let _ = mailbox::dispose_notices(&self.store, &me.id, &row.id);
+                    }
+                    let compactions = self.turns.spend(&row.id).compactions;
+                    return Ok(json!({
+                        "status": "running",
+                        "compactions": compactions,
+                        "note": mailbox::compacting_text(compactions),
+                    }));
+                }
                 _ => return Ok(self.still_running(caller, &now, timeout)),
             }
         }
@@ -1563,7 +1575,8 @@ impl SessionTools {
     }
 
     /// Block until any of `targets` has an event past its cursor in `since`,
-    /// none of them is working, or `timeout` passes. What it hands back
+    /// keeps compacting (`mailbox::COMPACTIONS_TOLD`), none of them is
+    /// working, or `timeout` passes. What it hands back
     /// counts as seen. Backs `start_session`'s `wait`.
     fn wait_events(
         &self,
@@ -1573,6 +1586,8 @@ impl SessionTools {
         timeout: Duration,
     ) -> Result<Value, String> {
         let deadline = Instant::now() + timeout;
+        let told = |target: &Session| self.turns.spend(&target.id).compactions / mailbox::COMPACTIONS_TOLD;
+        let told_before: Vec<u64> = targets.iter().map(told).collect();
         loop {
             let mark = self.signal.mark();
             let mut news = Vec::new();
@@ -1618,6 +1633,13 @@ impl SessionTools {
                     })).collect::<Vec<_>>(),
                     "cursors": since,
                 }));
+            }
+            // One that keeps compacting may never end its turn: the wait ends to say so, also when
+            // it was already at it as the wait began.
+            let noticed =
+                |target: &Session| caller.session_id().is_some_and(|me| mailbox::has_notice(&self.store, me, &target.id));
+            if targets.iter().zip(&told_before).any(|(target, before)| told(target) > *before || noticed(target)) {
+                return Ok(json!({ "result": "compacting" }));
             }
             if !self.signal.wait(mark, deadline) {
                 return Ok(json!({
@@ -2546,8 +2568,8 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "delegate",
             description: concat!(
-                "Hand one job to a subagent: a CLI (claude, codex, opencode or grok) working on `prompt` in this workspace. It sees nothing of your conversation, so the prompt carries everything. For a helper on your own provider and model, your harness's subagent tool is enough; delegate is for another provider or model, other settings, or a worktree of its own. ",
-                "Its final message is its result and wakes you when its turn ends, so end your turn instead of waiting. Send it what follows from the same job (a fix, an answer); a new job goes to a new subagent, since every request it makes reads its whole conversation again. It never gets more autonomy than you. ",
+                "Hand one job to a subagent: a CLI (claude, codex, opencode or grok) working on `prompt` in this workspace. It sees none of your conversation: the prompt carries everything. On your own provider and model, your harness's subagent tool is enough; this is for another one, other settings, or a worktree of its own. ",
+                "Its final message is its result and wakes you when its turn ends, so end your turn instead of waiting. Send it what follows from the same job (a fix, an answer); a new job goes to a new subagent, since each request rereads its whole conversation. Split a big job: a full context loses detail. It never gets more autonomy than you. ",
                 "A session the user wants to see and talk to is start_session; work for a bot goes by send_message."
             ),
             schema: start_schema(true),
@@ -3135,6 +3157,12 @@ while True:
                     context += json.loads(ran.stdout)["hookSpecificOutput"]["additionalContext"]
         out({"type": "system", "subtype": "status", "status": None, "compact_result": "success", "session_id": sid})
         out({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto", "pre_tokens": 67939, "post_tokens": 14184}, "session_id": sid})
+        # `COMPACT x3 THEN 4`: three times in the turn, which goes on four seconds more.
+        many = re.search(r"COMPACT x(\d+) THEN (\d+)", heard[0])
+        if many:
+            for _ in range(int(many.group(1)) - 1):
+                out({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto"}, "session_id": sid})
+            time.sleep(int(many.group(2)))
     reply = "report: " + " + ".join(([l for l in h.strip().splitlines() if not l.startswith("</")] or [""])[-1] for h in heard)
     if context:
         reply += "\n" + context
@@ -3856,6 +3884,68 @@ while True:
         assert_eq!(launches.len(), 1, "{launches:?}");
         assert_eq!(launches[0]["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"], "5m", "{launches:?}");
         assert_eq!(launches[0]["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], Value::Null, "{launches:?}");
+    }
+
+    /// The notices `from` has left for `to`: how many in all, and how many still wait.
+    fn notices(w: &World, to: &str, from: &str) -> (i64, i64) {
+        w.turns
+            .store()
+            .with(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*), COUNT(*) FILTER (WHERE disposed_at IS NULL AND delivered_at IS NULL)
+                       FROM mailbox WHERE to_session = ?1 AND from_session = ?2 AND kind = 'notice'",
+                    [to, from],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .expect("count")
+    }
+
+    /// A subagent that keeps compacting inside one turn: its parent, idle, is woken with a
+    /// notice while the subagent still works, and the subagent goes on to its result.
+    #[test]
+    fn a_parent_is_woken_when_its_subagent_keeps_compacting() {
+        let w = world();
+        w.turns.set_batch_window(Duration::from_millis(50), Duration::from_millis(500));
+        let bot = claude_bot(&w);
+        let me = Caller::Bot(w.row(&bot.id));
+        let (id, _) = w.claude(&me, "COMPACT x3 THEN 4");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !w.blocks(&bot.id).iter().any(|block| block.text.contains("compacted its conversation 3 times")) {
+            assert!(Instant::now() < deadline, "the parent never heard: {:?}", w.blocks(&bot.id));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(w.turns.is_running(&id), "told while the subagent still works");
+        assert_eq!(notices(&w, &bot.id, &id).0, 1);
+        w.settle(&id);
+        assert!(w.blocks(&id).iter().any(|block| block.text.starts_with("report: COMPACT x3")), "its turn went on");
+    }
+
+    /// A job that compacts once or twice is no news.
+    #[test]
+    fn a_parent_hears_nothing_of_a_subagent_that_compacts_twice() {
+        let w = world();
+        let bot = claude_bot(&w);
+        let me = Caller::Bot(w.row(&bot.id));
+        let (id, _) = w.claude(&me, "COMPACT x2 THEN 0");
+        w.settle(&id);
+        assert_eq!(notices(&w, &bot.id, &id), (0, 0));
+    }
+
+    /// A parent blocked in a wait gets it as the wait's answer, once: the letter goes with it.
+    #[test]
+    fn a_wait_ends_when_the_subagent_keeps_compacting() {
+        let w = world();
+        w.turns.set_batch_window(Duration::from_secs(30), Duration::from_secs(60));
+        let parent = w.session("terminal", "shell", "full");
+        let (id, _) = w.claude(&parent, "COMPACT x6 THEN 4");
+        let out = w.tools.await_turn(&parent, &w.row(&id), Duration::from_secs(20)).expect("wait");
+        assert_eq!(out["status"], "running", "{out}");
+        assert!(out["compactions"].as_u64().is_some_and(|n| n >= 3), "{out}");
+        assert!(out["note"].as_str().is_some_and(|note| note.contains("read_session")), "{out}");
+        assert!(w.turns.is_running(&id));
+        w.settle(&id);
+        assert_eq!(notices(&w, &parent.session().expect("session").id, &id).1, 0, "nothing left to say once it ended");
     }
 
     /// Cold and large, an episode is cut: a new process on a new
@@ -6285,6 +6375,20 @@ time.sleep(600)
             assert_eq!(sent["delivery"], "started", "{sent}");
             (row.id, log)
         }
+    }
+
+    /// Grok says it compacted on a channel of its own: the chat shows it, and its parent hears
+    /// of it as of any other provider's.
+    #[test]
+    fn a_grok_subagent_that_keeps_compacting_is_told_of_too() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, _) = w.grok(&parent, "COMPACT it");
+        let out = w.tools.await_turn(&parent, &w.row(&id), Duration::from_secs(20)).expect("wait");
+        assert_eq!((out["status"].clone(), out["compactions"].clone()), (json!("running"), json!(3)), "{out}");
+        w.settle(&id);
+        let said = w.blocks(&id).iter().filter(|block| block.text == crate::prompt_state::COMPACTED).count();
+        assert_eq!(said, 3, "its own subagent's is not the conversation's");
     }
 
     fn launches_of(log: &std::path::Path) -> Vec<Value> {
