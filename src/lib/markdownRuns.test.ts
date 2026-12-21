@@ -18,6 +18,47 @@ describe("groupRuns", () => {
     ]);
   });
 
+  it("takes an image out of the text however it was written, the words left whole", () => {
+    expect(groupRuns("Here it is:\n![shot](/tmp/a.png)\nLooks right.")).toEqual([
+      { kind: "prose", text: "Here it is:" },
+      { kind: "wide", text: "![shot](/tmp/a.png)" },
+      { kind: "prose", text: "Looks right." },
+    ]);
+    expect(groupRuns("The page ![shot](/tmp/a.png) loads, and the form ![form](/tmp/b.png).")).toEqual([
+      { kind: "prose", text: "The page loads, and the form." },
+      { kind: "wide", text: "![shot](/tmp/a.png)\n![form](/tmp/b.png)" },
+    ]);
+    expect(groupRuns("Before\n![a](/a.png) ![b](/b.png)\n![c](/c.png)\nAfter", { bot: true })).toEqual([
+      { kind: "prose", text: "Before" },
+      { kind: "wide", text: "![a](/a.png)\n![b](/b.png)\n![c](/c.png)" },
+      { kind: "prose", text: "After" },
+    ]);
+  });
+
+  it("leaves no list marker or heading behind an image, and keeps a heading as its caption", () => {
+    expect(groupRuns("1. Home ![home](/a.png)\n2. ![settings](/b.png)\n3. Done")).toEqual([
+      { kind: "prose", text: "1. Home" },
+      { kind: "wide", text: "![home](/a.png)\n![settings](/b.png)" },
+      { kind: "prose", text: "3. Done" },
+    ]);
+    expect(groupRuns("Intro\n\n## Result ![r](/r.png)")).toEqual([
+      { kind: "prose", text: "Intro\n" },
+      { kind: "prose", text: "## Result" },
+      { kind: "wide", text: "![r](/r.png)" },
+    ]);
+  });
+
+  it("keeps an image link whole, and leaves web images, code and escapes in the text", () => {
+    expect(groupRuns("See [![a](/a.png)](https://x.dev) here")).toEqual([
+      { kind: "prose", text: "See here" },
+      { kind: "wide", text: "[![a](/a.png)](https://x.dev)" },
+    ]);
+    expect(kinds("A logo ![logo](https://x.dev/logo.png) here")).toEqual(["prose"]);
+    expect(kinds("Write `![alt](/a.png)` for an image")).toEqual(["prose"]);
+    expect(kinds("Not \\![alt](/a.png) an image")).toEqual(["prose"]);
+    expect(kinds("```md\n![a](/a.png)\n```")).toEqual(["wide"]);
+  });
+
   it("breaks fences, quotes, tables, rules and lone images out", () => {
     const text = [
       "Intro",
