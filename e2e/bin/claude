@@ -18,6 +18,8 @@
 //   /clear        moves the process to a new, empty conversation
 //   <first_message> a new bot's greeting: sends the user a message with three choices, then answers `NO_REPLY`
 //   fanout <ids>  (a line of its own) tells the user it asks them, sends each id a letter, then answers `NO_REPLY`
+//   sendfiles     (the last word) each `send_message` in $HOME/fake-claude-send.json, a tool row apiece with
+//                 Crew's real answer, then answers `NO_REPLY`
 //   anything else a short turn that answers `Reply <n>: <message>`
 //
 // While $HOME/fake-claude-signed-out exists, every turn fails as an expired
@@ -445,6 +447,19 @@ function serve() {
     shot(2);
   }
 
+  /** `sendfiles`: each call in $HOME/fake-claude-send.json made for real over the bridge, shown as the tool row a model's call is. */
+  async function sendFiles() {
+    const calls = JSON.parse(fs.readFileSync(path.join(process.env.HOME, "fake-claude-send.json"), "utf8"));
+    for (const [k, input] of calls.entries()) {
+      const id = `toolu_files${randomUUID().slice(0, 8)}${k}`;
+      emit({ type: "assistant", session_id: sessionId, message: { id: `msg_${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "mcp__crew__send_message", input }] } });
+      const heard = JSON.parse((await sendMessage(process.env, input)).split("\n")[0]);
+      const result = heard.result ?? { content: [{ type: "text", text: heard.error ?? "no answer" }], isError: true };
+      const said = result.content?.[0]?.text ?? "";
+      emit({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: said, is_error: result.isError === true }] } });
+    }
+  }
+
   function crewCalls(sent) {
     let k = 0;
     const call = (name, input, result) => {
@@ -629,6 +644,7 @@ function serve() {
     if (greeting) await greetTheUser(process.env);
     const fanout = /^fanout ((?:\S+ ?)+)$/m.exec(text);
     if (fanout) await fanOut(process.env, fanout[1].trim().split(/\s+/));
+    const sendsFiles = /(^|\s)sendfiles$/.test(text.trim());
     const [command, seconds] = text.trim().split(/\s+/);
     // The reply echoes what it was told, less the tags Crew wraps a turn in: a real
     // model answers the letter, and a tag streamed into the chat only slows its reveal.
@@ -639,7 +655,7 @@ function serve() {
     if (/(^|\s)replyfile$/.test(text.trim()) || /^replyfile$/m.test(text)) reply = fs.readFileSync(path.join(process.env.HOME, "fake-claude-reply.txt"), "utf8");
     if (/(^|\s)quiet$/.test(text.trim()) || /^quiet$/m.test(text)) reply = "NO_REPLY";
     if (/(^|\s)bubbles$/.test(text.trim())) reply = "First idea.\n---\nSecond idea, with a list:\n\n- one\n- two\n---\nThird: is it fine?";
-    if (greeting || fanout) reply = "NO_REPLY";
+    if (greeting || fanout || sendsFiles) reply = "NO_REPLY";
     const id = `msg_${randomUUID().slice(0, 8)}`;
     emit({ type: "stream_event", session_id: sessionId, event: { type: "message_start", message: { id, role: "assistant" } } });
     if (command === "work") {
@@ -671,6 +687,7 @@ function serve() {
       await shots(6000);
       await new Promise((resolve) => setTimeout(resolve, 5000));
     }
+    if (sendsFiles) await sendFiles();
     if (command === "crew") crewCalls();
     if (command === "crewsent") crewCalls(text.trim().split(/\s+/).slice(1));
     // A bot's turn wraps the message in a header, so its `!` is the last line.

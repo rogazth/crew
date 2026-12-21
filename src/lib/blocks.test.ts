@@ -360,3 +360,15 @@ describe("a bot's offer", () => {
     expect(block!.choices).toEqual([{ label: "Mail" }]);
   });
 });
+
+describe("files an agent sends the user", () => {
+  it("ride on the sent message, with or without words", () => {
+    const pdf = { path: "/data/media/files/ab/Q3.pdf", name: "Q3.pdf", kind: "file" as const, size: 2048 };
+    const [said] = applyEvent([], { type: "message.sent", text: "The export", files: [pdf] });
+    expect(said).toMatchObject({ role: "assistant", sent: true, text: "The export", files: [pdf] });
+    const [alone] = applyEvent([], { type: "message.sent", text: "", files: [pdf] });
+    expect(alone).toMatchObject({ text: "", files: [pdf] });
+    const [none] = applyEvent([], { type: "message.sent", text: "hi", files: [] });
+    expect(none!.files).toBeUndefined();
+  });
+});

@@ -946,7 +946,13 @@ kind?: NoteKind, } | { "type": "session.note", message: string, kind?: NoteKind,
  * The line is a confirmation card. A window that does not know the
  * field draws it as the note its `text` is.
  */
-confirm?: BlockConfirm, } | { "type": "confirm.resolved", confirmId: string, state: ConfirmState, text: string, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "message.sent", text: string, choices?: Array<QuestionOption>, } | { "type": "reasoning.delta", text: string, } | { "type": "reply.quiet", } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
+confirm?: BlockConfirm, } | { "type": "confirm.resolved", confirmId: string, state: ConfirmState, text: string, } | { "type": "session.providerBound", providerSessionId: string, } | { "type": "message.delta", text: string, } | { "type": "message.completed", } | { "type": "message.sent", text: string, choices?: Array<QuestionOption>, 
+/**
+ * What it sent with it, copied into Crew's keeping when it was sent
+ * (`send_message`'s `files`, from a bot or a session): the chat opens them after
+ * the file they came from is gone.
+ */
+files?: Array<AttachedFile>, } | { "type": "reasoning.delta", text: string, } | { "type": "reply.quiet", } | { "type": "turn.completed", usage?: TurnUsage, } | { "type": "tool.started", callId: string, name: string, title: string, detail?: ToolDetail, } | { "type": "tool.updated", callId: string, title?: string, status?: ToolStatus, detail?: ToolDetail, } | { "type": "tool.files", callId: string, files: Array<AttachedFile>, } | { "type": "subagent.event", callId: string, event: HarnessEvent, } | { "type": "subagent.updated", callId: string, state?: SubagentState, activity?: string, 
 /**
  * Its report, when it came this way rather than as the call's result.
  */

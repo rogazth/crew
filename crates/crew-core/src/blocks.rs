@@ -123,12 +123,13 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
         HarnessEvent::MessageDelta { text } => append_streaming(blocks, BlockRole::Assistant, text),
         HarnessEvent::ReasoningDelta { text } => append_streaming(blocks, BlockRole::Reasoning, text),
         HarnessEvent::MessageCompleted {} => settle_streaming(blocks),
-        HarnessEvent::MessageSent { text, choices } => {
+        HarnessEvent::MessageSent { text, choices, files } => {
             // Whole at once, after whatever the model had half-said before the call.
             let mut next = settle_streaming(blocks);
             let mut block = new_block(BlockRole::Assistant, text);
             block.sent = Some(true);
             block.choices = choices;
+            block.files = files.filter(|files| !files.is_empty());
             next.push(block);
             next
         }
@@ -778,7 +779,7 @@ mod tests {
         let blocks = run(
             vec![
                 HarnessEvent::MessageDelta { text: "Let me".into() },
-                HarnessEvent::MessageSent { text: "Counting.\n---\nBack soon.".into(), choices: None },
+                HarnessEvent::MessageSent { text: "Counting.\n---\nBack soon.".into(), choices: None, files: None },
                 HarnessEvent::MessageDelta { text: "NO_REPLY".into() },
                 HarnessEvent::TurnCompleted { usage: None },
                 HarnessEvent::ReplyQuiet {},
@@ -798,7 +799,7 @@ mod tests {
         assert_eq!(blocks[2].text, "Counting.\n---\nBack soon.");
         // With nothing after it, even a message that reads as the marker is not hidden by a quiet turn.
         let only = run(
-            vec![HarnessEvent::MessageSent { text: "NO_REPLY".into(), choices: None }, HarnessEvent::ReplyQuiet {}],
+            vec![HarnessEvent::MessageSent { text: "NO_REPLY".into(), choices: None, files: None }, HarnessEvent::ReplyQuiet {}],
             vec![new_block(BlockRole::User, "go")],
         );
         assert_eq!(only.last().unwrap().hidden, None);
@@ -810,8 +811,10 @@ mod tests {
             crew_protocol::QuestionOption { label: "Mail".into(), description: None },
             crew_protocol::QuestionOption { label: "Budget".into(), description: Some("The week".into()) },
         ];
-        let blocks =
-            run(vec![HarnessEvent::MessageSent { text: "Where to?".into(), choices: Some(choices.clone()) }], Vec::new());
+        let blocks = run(
+            vec![HarnessEvent::MessageSent { text: "Where to?".into(), choices: Some(choices.clone()), files: None }],
+            Vec::new(),
+        );
         assert_eq!(blocks[0].choices.as_ref(), Some(&choices));
         assert_eq!(blocks[0].sent, Some(true));
     }

@@ -576,6 +576,11 @@ impl SessionTools {
         if args.get("options").is_some_and(|value| !value.is_null()) {
             return Err("options are for the user: they are drawn under a message in your chat.".into());
         }
+        if args.get("files").is_some_and(|value| !value.is_null()) {
+            return Err(
+                "files are for the user. To a bot or a session, name the paths in text: it reads them where they are.".into()
+            );
+        }
         // A message goes into the running turn unless `steer: false` asks it to wait.
         let asked = args.get("steer").and_then(Value::as_bool);
         let steer = asked.unwrap_or(true);
@@ -760,16 +765,40 @@ impl SessionTools {
                  chat stays quiet when it is NO_REPLY. Nothing is sent to them before then."
                 .into());
         }
+        if args.get("answers").is_some_and(|value| !value.is_null()) || args.get("decision").is_some_and(|value| !value.is_null())
+        {
+            return Err("The user has no question of yours to answer here: send text.".into());
+        }
+        // A session of the user's speaks in its reply; what it hands them to keep goes beside it, the way a bot's does.
+        if let Caller::Terminal(session) = caller {
+            if args.get("options").is_some_and(|value| !value.is_null()) || args.get("files").is_none_or(Value::is_null) {
+                return Err("Only a bot writes to the user with send_message; a session sends them only files, to open or keep. Write the rest in your reply.".into());
+            }
+            let files = sent_files(args.get("files"))?.ok_or("files is empty: give the absolute paths of the files to send.")?;
+            let kept = kept_paths(&files);
+            let caption = text(args.get("text")).unwrap_or_default();
+            self.turns.transcripts().apply(
+                &session.id,
+                crew_protocol::HarnessEvent::MessageSent { text: caption, choices: None, files: Some(files) },
+            );
+            return Ok(json!({
+                "to": TO_USER,
+                "delivery": "sent",
+                "files": kept,
+                "note": "The user has them in the chat now, under what you said so far. Do not list them again in your reply."
+            }));
+        }
         let Caller::Bot(bot) = caller else {
             return Err("Only a bot writes to the user with send_message. Your last message goes to whoever started you; \
                  anything the user must decide goes to them through that."
                 .into());
         };
-        if args.get("answers").is_some_and(|value| !value.is_null()) || args.get("decision").is_some_and(|value| !value.is_null())
-        {
-            return Err("The user has no question of yours to answer here: send text.".into());
-        }
-        let body = text(args.get("text")).ok_or("text is required: what the user should read.")?;
+        let files = sent_files(args.get("files"))?;
+        let body = match text(args.get("text")) {
+            Some(body) => body,
+            None if files.is_some() => String::new(),
+            None => return Err("text is required: what the user should read.".into()),
+        };
         if crate::blocks::is_no_reply(&body) {
             return Err(format!(
                 "{} is how a turn ends with nothing to add, and the last thing you write; it is not a message to send.",
@@ -787,8 +816,13 @@ impl SessionTools {
                 crate::blocks::NO_REPLY
             ),
         };
-        self.turns.transcripts().apply(&bot.id, crew_protocol::HarnessEvent::MessageSent { text: body, choices });
-        Ok(json!({ "to": TO_USER, "delivery": "sent", "note": note }))
+        let kept = files.as_ref().map(|files| kept_paths(files));
+        self.turns.transcripts().apply(&bot.id, crew_protocol::HarnessEvent::MessageSent { text: body, choices, files });
+        let mut out = json!({ "to": TO_USER, "delivery": "sent", "note": note });
+        if let Some(kept) = kept {
+            out["files"] = kept;
+        }
+        Ok(out)
     }
 
     /// `send_message` to a subagent waiting on a question: the answer, through
@@ -2288,8 +2322,8 @@ fn render(block: &Block, position: usize, tools: bool, bot: bool) -> String {
             };
             (who, block.text.trim().to_string())
         }
-        BlockRole::Assistant if bot => ("assistant".into(), crate::blocks::join_bubbles(&block.text)),
-        BlockRole::Assistant => ("assistant".into(), block.text.trim().to_string()),
+        BlockRole::Assistant if bot => ("assistant".into(), sent_with(block, crate::blocks::join_bubbles(&block.text))),
+        BlockRole::Assistant => ("assistant".into(), sent_with(block, block.text.trim().to_string())),
         BlockRole::Reasoning => ("thinking".into(), block.text.trim().to_string()),
         BlockRole::System => ("crew".into(), block.text.trim().to_string()),
         BlockRole::Tool => {
@@ -2341,6 +2375,19 @@ fn render(block: &Block, position: usize, tools: bool, bot: bool) -> String {
     format!("#{position} [{who}] {body}")
 }
 
+/// A message and the files it carried, which a reader of the transcript can open.
+fn sent_with(block: &Block, text: String) -> String {
+    let Some(files) = block.files.as_ref().filter(|files| !files.is_empty()) else {
+        return text;
+    };
+    let paths = files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>().join(", ");
+    if text.is_empty() {
+        format!("(sent files: {paths})")
+    } else {
+        format!("{text} (sent files: {paths})")
+    }
+}
+
 fn tool_output(detail: &crew_protocol::ToolDetail) -> Option<&str> {
     use crew_protocol::ToolDetail;
     match detail {
@@ -2384,6 +2431,47 @@ fn session_arg() -> Value {
 
 fn request_id_property() -> Value {
     json!({ "type": "string", "description": "Makes the call safe to retry: a second call with the same request_id from you returns what the first one made, and starts nothing. Pick one per job (a short unique string) and send it again if the call timed out." })
+}
+
+/// The files a message to the user carries, each copied into Crew's keeping now
+/// (`media::keep`). One that cannot be sends none: the call says which and why.
+fn sent_files(value: Option<&Value>) -> Result<Option<Vec<crew_protocol::AttachedFile>>, String> {
+    let paths: Vec<String> = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(one)) => vec![one.clone()],
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::trim).map(str::to_string).ok_or("files is a list of absolute paths"))
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err("files is a list of absolute paths".into()),
+    };
+    let mut unique: Vec<String> = Vec::new();
+    for path in paths.into_iter().filter(|path| !path.is_empty()) {
+        if !unique.contains(&path) {
+            unique.push(path);
+        }
+    }
+    if unique.is_empty() {
+        return Ok(None);
+    }
+    if unique.len() > crate::media::MAX_SENT_FILES {
+        return Err(format!(
+            "{} files: at most {} go in one message. Send the rest in another, or zip them.",
+            unique.len(),
+            crate::media::MAX_SENT_FILES
+        ));
+    }
+    let (kept, failed): (Vec<_>, Vec<_>) = unique.iter().map(|path| crate::media::keep(path)).partition(Result::is_ok);
+    if !failed.is_empty() {
+        let why: Vec<String> = failed.into_iter().filter_map(Result::err).collect();
+        return Err(format!("Nothing was sent. {}", why.join(" ")));
+    }
+    Ok(Some(kept.into_iter().filter_map(Result::ok).collect()))
+}
+
+/// Where the user's copies are, for an agent that wants to name or send them again.
+fn kept_paths(files: &[crew_protocol::AttachedFile]) -> Value {
+    json!(files.iter().map(|file| json!({ "name": file.name, "path": file.path })).collect::<Vec<_>>())
 }
 
 /// The arguments `delegate` and `start_session` share; `delegate` also waits.
@@ -2443,6 +2531,11 @@ pub fn catalog() -> Vec<Tool> {
                         "type": "array",
                         "items": { "type": "object", "properties": { "label": { "type": "string" }, "description": { "type": "string" } }, "required": ["label"] },
                         "description": "To `user` only: 2 to 5 choices drawn under your message, each {label, description?}. The one they click comes back as their next message."
+                    },
+                    "files": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "To `user`, from a bot or a session of the user's: absolute paths of files to open or keep, up to 10, 100 MB each. Copies are kept; text may be left out."
                     }
                 },
                 "required": ["to"]
@@ -7171,6 +7264,72 @@ time.sleep(600)
         assert!(empty.contains("text is required"), "{empty}");
         let deciding = w.call(&parent, "send_message", json!({ "to": "user", "text": "x", "decision": "allow" }));
         assert!(deciding.is_err());
+    }
+
+    /// A bot or a session of the user's sends the user files with `send_message`'s `files`: each is
+    /// copied into Crew's keeping when it goes, so the chat opens it after the original is gone. One file that
+    /// cannot go sends none, and says why.
+    #[test]
+    fn files_sent_to_the_user_are_kept_and_shown_with_the_message() {
+        let w = world();
+        let dir = std::env::temp_dir().join(format!("crew-sent-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let chart = dir.join("chart.png");
+        std::fs::write(
+            &chart,
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, crate::media::TEST_PNG).unwrap(),
+        )
+        .unwrap();
+        let report = dir.join("report.pdf");
+        std::fs::write(&report, b"%PDF-1.4").unwrap();
+        let bot = w.session("bot", "Home", "full");
+        let id = bot.session_id().expect("id").to_string();
+
+        let sent = w
+            .call(&bot, "send_message", json!({ "to": "user", "files": [chart.to_str().unwrap(), report.to_str().unwrap()] }))
+            .expect("files alone, without text");
+        assert_eq!(sent["files"].as_array().map(Vec::len), Some(2), "{sent}");
+        let block = w.turns.transcripts().read(&id, |blocks| blocks.last().expect("a block").clone());
+        assert_eq!((block.sent, block.text.as_str()), (Some(true), ""));
+        let files = block.files.expect("files");
+        assert_eq!(files[0].kind, Some(crew_protocol::AttachedFileKind::Image));
+        assert_eq!((files[1].name.as_str(), files[1].kind.clone()), ("report.pdf", Some(crew_protocol::AttachedFileKind::File)));
+        assert_ne!(files[1].path, report.to_str().unwrap(), "a copy, not the original");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(std::fs::read(&files[1].path).unwrap(), b"%PDF-1.4", "it outlives the original");
+
+        let reader = w.session("bot", "Reader", "full");
+        let read = w.call(&reader, "read_session", json!({ "session": id })).expect("read");
+        assert!(read["text"].as_str().unwrap().contains(&format!("(sent files: {}", files[0].path)), "{read}");
+
+        let missing = w
+            .call(
+                &bot,
+                "send_message",
+                json!({ "to": "user", "text": "here", "files": [files[1].path.clone(), "/no/such/file.pdf"] }),
+            )
+            .expect_err("a file that is not there");
+        assert!(missing.contains("Nothing was sent") && missing.contains("/no/such/file.pdf: no such file"), "{missing}");
+        let many: Vec<String> = (0..11).map(|n| format!("/tmp/{n}.txt")).collect();
+        assert!(w.call(&bot, "send_message", json!({ "to": "user", "files": many })).unwrap_err().contains("at most 10"));
+        let other = w.session("bot", "Other", "full");
+        let to = other.session_id().expect("id").to_string();
+        let refused = w.call(&bot, "send_message", json!({ "to": to, "text": "hi", "files": [files[1].path.clone()] }));
+        assert!(refused.unwrap_err().contains("files are for the user"));
+        assert_eq!(w.turns.transcripts().len(&id), 1, "nothing refused was written");
+
+        let terminal = w.session("terminal", "Shell", "full");
+        let shell = terminal.session_id().expect("id").to_string();
+        let shared = w
+            .call(&terminal, "send_message", json!({ "to": "user", "text": "The export", "files": [files[1].path.clone()] }))
+            .expect("sent");
+        assert_eq!(shared["delivery"], "sent");
+        let block = w.turns.transcripts().read(&shell, |blocks| blocks.last().expect("a block").clone());
+        assert_eq!((block.text.as_str(), block.sent, block.files.map(|files| files.len())), ("The export", Some(true), Some(1)));
+        let words = w.call(&terminal, "send_message", json!({ "to": "user", "text": "hi", "files": [] })).unwrap_err();
+        assert!(words.contains("files is empty"), "{words}");
+        let picks = json!({ "to": "user", "files": [files[1].path.clone()], "options": ["a", "b"] });
+        assert!(w.call(&terminal, "send_message", picks).unwrap_err().contains("only files"));
     }
 
     /// A `NO_REPLY` nobody marked hidden is skipped by its words, in a bot; and a search shows a
