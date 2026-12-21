@@ -221,7 +221,7 @@ export function Installed() {
   }
   if (connectors.length === 0) return null;
   return (
-    <TileSection title="Installed" count={connectors.length} action={<VaultLine />}>
+    <TileSection title="Installed" count={connectors.length} action={<VaultLine />} fold={Infinity}>
       {connectors.map((connector) => {
         const mine = connector.accounts;
         const running = s.flows.find((f) => f.connectorId === connector.id && f.stage !== "done" && f.stage !== "failed");
