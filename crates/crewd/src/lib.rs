@@ -4870,6 +4870,32 @@ mod tests {
         b.shutdown();
     }
 
+    /// A call running when the machine leaves its vault (or joins another)
+    /// ends at once saying it may have run, instead of trying a link that is
+    /// gone over and over.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_call_running_when_the_link_stops_ends_at_once() {
+        let (a, b, _road, fake, call, mut wb, _) = vault_over_a_road("stopped").await;
+        let tool_calls = || fake.requests().iter().filter(|r| r.body.contains("tools/call")).count();
+        let c = call.clone();
+        let running = std::thread::spawn(move || c("create_page", serde_json::json!({ "delayMs": 5000 })));
+        for _ in 0..100 {
+            if tool_calls() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(tool_calls(), 1, "the call reached the service");
+        assert!(rpc(&mut wb, 70, "vault_leave", Value::Null).await.error.is_none());
+        let ended = tokio::time::timeout(Duration::from_secs(3), tokio::task::spawn_blocking(move || running.join().unwrap()))
+            .await
+            .expect("the call ended when the link stopped")
+            .unwrap();
+        assert!(line(&ended).contains("during create_page. It may have run"), "{ended}");
+        a.shutdown();
+        b.shutdown();
+    }
+
     /// A machine the vault no longer knows hears so, instead of "offline" forever.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_machine_the_vault_revoked_is_told_to_connect_again() {

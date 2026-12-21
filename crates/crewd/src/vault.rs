@@ -22,7 +22,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -124,7 +124,15 @@ impl VaultHost {
     pub fn resume(self: &Arc<Self>) {
         if let Some(config) = self.read_link() {
             self.start_link(config);
-        } else if let Ok(Some(addr)) = app_state::get(&self.store, STATE_LISTEN.into()) {
+            return;
+        }
+        // This machine holds the grants: a sign-in the last run began never lands.
+        match self.connectors.forget_unfinished_sign_ins() {
+            Ok(0) => {}
+            Ok(forgot) => tracing::info!(forgot, "vault.unfinished_sign_ins_forgotten"),
+            Err(e) => tracing::warn!(error = %e, "vault.unfinished_sign_ins_unread"),
+        }
+        if let Ok(Some(addr)) = app_state::get(&self.store, STATE_LISTEN.into()) {
             let host = self.clone();
             tokio::spawn(async move {
                 if let Err(e) = host.listen(addr.clone()).await {
@@ -724,7 +732,12 @@ pub struct Link {
     kick: Notify,
     /// The config last copied, so a reconnection with nothing new changes nothing.
     copied: Mutex<Option<u64>>,
+    /// One copy at a time: each asks after the last one landed, so an older
+    /// config answered late never replaces a newer one.
+    syncing: tokio::sync::Mutex<()>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Stopped for good (the vault changed or was left): no call waits on it.
+    stopped: AtomicBool,
 }
 
 impl Link {
@@ -746,7 +759,9 @@ impl Link {
             up: watch::channel(false).0,
             kick: Notify::new(),
             copied: Mutex::new(None),
+            syncing: tokio::sync::Mutex::new(()),
             task: Mutex::new(None),
+            stopped: AtomicBool::new(false),
         });
         let run = link.clone();
         let task = tokio::spawn(async move { run.run(store, connectors).await });
@@ -754,13 +769,26 @@ impl Link {
         link
     }
 
+    /// Ends the link for good. The task is aborted, so `went_down` won't run:
+    /// the link is marked down here, and a call waiting on it, or about to
+    /// try it again, hears at once instead of trying a link that is gone.
     fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
         if let Some(task) = lock(&self.task).take() {
             task.abort();
         }
+        let mut state = lock(&self.state);
+        if state.online {
+            state.offline_since = Some(app_state::now_millis());
+        }
+        state.online = false;
+        state.boot = None;
+        drop(state);
         lock(&self.out).take();
         // Whoever waits on an answer that can't come now hears at once.
         lock(&self.waiting).clear();
+        // Wakes the calls waiting for the link to come up: it won't.
+        self.up.send_replace(false);
     }
 
     pub fn snapshot(&self) -> LinkState {
@@ -918,6 +946,7 @@ impl Link {
 
     /// Copies the vault's config, unless it is the one already copied.
     async fn sync(self: Arc<Self>, store: Store, connectors: Arc<Connectors>) {
+        let _turn = self.syncing.lock().await;
         match self.request("vault_config", Value::Null, CALL_TIMEOUT).await {
             Sent::Answer(Ok(value)) => {
                 use std::hash::{Hash, Hasher};
@@ -969,13 +998,17 @@ impl Link {
 
     /// Waits for the link to be up, `most` at most, and asks it to try now.
     async fn wait_up(&self, most: Duration) -> bool {
+        let stopped = || self.stopped.load(Ordering::SeqCst);
+        if stopped() {
+            return false;
+        }
         if *self.up.borrow() {
             return true;
         }
         self.kick.notify_one();
         let mut up = self.up.subscribe();
-        let came = tokio::time::timeout(most, up.wait_for(|up| *up)).await.is_ok_and(|seen| seen.is_ok());
-        came
+        let came = tokio::time::timeout(most, up.wait_for(|up| *up || stopped())).await.is_ok_and(|seen| seen.is_ok());
+        came && !stopped()
     }
 
     /// How long a call that finds the link down waits for it: a while for a
@@ -1016,6 +1049,9 @@ impl Link {
                 break Err(RelayError::Refused(self.refused_line()));
             }
             let left = TOOL_ANSWER_TIMEOUT.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                break Err(if sent_to.is_some() { RelayError::Lost } else { RelayError::Offline });
+            }
             let wait = if sent_to.is_some() { WAIT_FOR_LINK } else { self.patience() };
             if !self.wait_up(wait.min(left)).await {
                 if lock(&self.state).refused {
@@ -1037,7 +1073,9 @@ impl Link {
             let left = TOOL_ANSWER_TIMEOUT.saturating_sub(began.elapsed());
             match self.request("vault_call", params.clone(), left).await {
                 Sent::Answer(answer) => break answer.map_err(RelayError::Refused),
-                // The link went down between the wait and the send: nothing left.
+                // The link went down between the wait and the send: nothing
+                // left. `went_down` lowers `up` before it drops the sender, so
+                // the next wait waits; a stopped link ends at the wait.
                 Sent::Unsent => continue,
                 Sent::Dropped => sent_to = Some(boot),
                 Sent::TimedOut => break Err(RelayError::Lost),
@@ -1129,6 +1167,63 @@ mod tests {
         let Some(found) = calls.find(&key("a")) else { panic!("kept") };
         assert_eq!(found.answer().await, answer);
         assert!(calls.find(&key("b")).is_none());
+    }
+
+    /// A vault that says hello and its run, then hands each request it reads to the test.
+    async fn fake_vault() -> (String, mpsc::UnboundedReceiver<Value>, mpsc::UnboundedSender<Message>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (heard, asked) = mpsc::unbounded_channel();
+        let (say, mut said) = mpsc::unbounded_channel::<Message>();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let (mut sink, mut source) = ws.split();
+            let _auth = source.next().await;
+            sink.send(Message::Text(json!({ "hello": true }).to_string().into())).await.unwrap();
+            loop {
+                tokio::select! {
+                    // Every frame is read, pings too, so the link hears its pongs.
+                    Some(Ok(message)) = source.next() => {
+                        let Message::Text(text) = message else { continue };
+                        let value: Value = serde_json::from_str(text.as_ref()).unwrap();
+                        if value["id"] == 0 {
+                            let run = json!({ "id": 0, "ok": true, "result": { "boot": "run" } });
+                            sink.send(Message::Text(run.to_string().into())).await.unwrap();
+                        } else if value["method"].is_string() {
+                            let _ = heard.send(value);
+                        }
+                    }
+                    Some(message) = said.recv() => { let _ = sink.send(message).await; }
+                    else => break,
+                }
+            }
+        });
+        (address, asked, say)
+    }
+
+    #[tokio::test]
+    async fn a_config_change_heard_while_one_is_copied_is_asked_for_after_it() {
+        let dir = std::env::temp_dir().join(format!("crewd-vault-sync-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(dir.join("crew.sqlite3")).unwrap();
+        let grants = Arc::new(crew_core::connectors::vault::MemoryVault::default());
+        let connectors = Connectors::new(store.clone(), grants, Arc::new(|| {})).unwrap();
+        let (address, mut asked, say) = fake_vault().await;
+        let config = LinkConfig { address, token: "t".into(), vault_name: "vault".into() };
+        let link = Link::start(config, store, connectors);
+        let first = tokio::time::timeout(Duration::from_secs(5), asked.recv()).await.unwrap().unwrap();
+        assert_eq!(first["method"], "vault_config");
+        // The config changes while the first copy is still on its way.
+        say.send(Message::Text(json!({ "event": "vault-config", "payload": null }).to_string().into())).unwrap();
+        let early = tokio::time::timeout(Duration::from_millis(300), asked.recv()).await;
+        assert!(early.is_err(), "asked again before the first copy landed: {early:?}");
+        let answer = json!({ "id": first["id"], "ok": false, "error": "not now" });
+        say.send(Message::Text(answer.to_string().into())).unwrap();
+        let second = tokio::time::timeout(Duration::from_secs(5), asked.recv()).await.unwrap().unwrap();
+        assert_eq!(second["method"], "vault_config");
+        link.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

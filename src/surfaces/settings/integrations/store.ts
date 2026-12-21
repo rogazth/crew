@@ -15,11 +15,13 @@ import {
   connectorConnect,
   connectorRemove,
   connectorsList,
+  getVaultEnv,
   onConnectors,
   signInCancel,
   toolSet,
   vaultCallback,
 } from "../../../lib/api";
+import { onConnected } from "../../../lib/client/registry";
 import { opensInSystemBrowser } from "../../../lib/browser/bridge";
 import { abortSignIn, catchRedirect } from "../../../lib/signInWindow";
 import { ensureMembers, loadVault, watchMembers } from "./vault";
@@ -79,6 +81,11 @@ function start() {
     void reload();
     void ensureMembers();
     watchMembers();
+    // The vault back, or reached for the first time: read again what it holds,
+    // with every change it sent while the link was down.
+    onConnected((envId) => {
+      if (envId === getVaultEnv()) void reload();
+    });
   });
 }
 
@@ -166,17 +173,22 @@ function patchAccount(accountId: string, patch: (a: Account) => Account) {
   }));
 }
 
-/** A change shown before the daemon has it: put back, and said, if it refuses. */
-async function optimistic(apply: () => void, call: () => Promise<unknown>, failure: string) {
-  const before = state.connectors;
-  apply();
+/**
+ * A change to an account shown before the daemon has it: put back, and said, if it
+ * refuses. `undo` puts back only what this change touched, and only where it still
+ * shows: a newer change, or the daemon's own word, stays.
+ */
+async function optimistic(accountId: string, apply: (a: Account) => Account, undo: (a: Account) => Account, call: () => Promise<unknown>, failure: string) {
+  patchAccount(accountId, apply);
   try {
     await call();
   } catch (error) {
-    set((s) => ({ ...s, connectors: before }));
+    patchAccount(accountId, undo);
     toast(`${failure}: ${message(error)}`, "danger");
   }
 }
+
+const sameList = (a: string[] | null, b: string[] | null) => JSON.stringify(a) === JSON.stringify(b);
 
 /* ── Sign-ins ─────────────────────────────────────────────────────────── */
 
@@ -292,6 +304,17 @@ export const refusalOf = (registryName: string | null | undefined) => (registryN
 /** Where the vendor explains a known refusal. */
 export const refusalDocsOf = (registryName: string | null | undefined) => (registryName ? KNOWN_REFUSALS[registryName]?.docs : undefined);
 
+const sourceKey = (source: Source) =>
+  source.kind === "registry" ? `registry:${source.server.name}` : source.kind === "builtin" ? `builtin:${source.builtin.id}` : `url:${source.url}`;
+
+type Connecting = { connectorId: string; flowId: number; installed: boolean };
+/** The install and sign-in running for each source: a second click joins it instead of opening another. */
+const connecting = new Map<string, Promise<Connecting>>();
+
+/** A sign-in of the connector still running, other than `flowId`. */
+const otherLive = (s: State, connectorId: string, flowId: number) =>
+  s.flows.some((f) => f.connectorId === connectorId && f.id !== flowId && f.stage !== "done" && f.stage !== "failed");
+
 export const actions = {
   /** Installs a connector, or finds it already installed. */
   async install(source: Source): Promise<Connector> {
@@ -313,33 +336,32 @@ export const actions = {
    * that refuses Crew's sign-in is taken back out, and its reason kept so the
    * sheet and the directory can say it.
    */
-  async installAndConnect(source: Source): Promise<{ connectorId: string; flowId: number; installed: boolean }> {
-    const before = !!installedFrom(state, source);
-    const connector = await actions.install(source);
-    const flowId = signIn(connector.id, null, source.kind === "builtin" ? (source.loginHint ?? null) : null, source.workspaces ?? null);
-    if (!before) {
-      const watch = () => {
+  installAndConnect(source: Source): Promise<Connecting> {
+    const key = sourceKey(source);
+    const live = connecting.get(key);
+    if (live) return live;
+    const begun = connect(source);
+    connecting.set(key, begun);
+    const letGo = () => {
+      if (connecting.get(key) === begun) connecting.delete(key);
+    };
+    begun.then(({ flowId }) => {
+      const ended = () => {
         const flow = state.flows.find((f) => f.id === flowId);
-        if (!flow || flow.stage === "done") return listeners.delete(watch);
-        if (flow.stage !== "failed") return;
-        listeners.delete(watch);
-        const now = state.connectors.find((c) => c.id === connector.id);
-        // Nothing signed in: don't leave an empty connector behind.
-        if (now && !now.accounts.some((a) => a.state !== "pending")) {
-          // Only a refusal the daemon kept on the connector; a failure that may pass leaves Install as it was.
-          if (source.kind === "registry" && now.refused && flow.error) refusals.set(source.server.name, flow.error);
-          void connectorRemove(connector.id).catch(() => {});
-          set((s) => ({ ...s, connectors: s.connectors.filter((c) => c.id !== connector.id) }));
-        }
+        if (flow && flow.stage !== "done" && flow.stage !== "failed") return;
+        listeners.delete(ended);
+        letGo();
       };
-      listeners.add(watch);
-    }
-    return { connectorId: connector.id, flowId, installed: !before };
+      listeners.add(ended);
+      ended();
+    }, letGo);
+    return begun;
   },
 
   /** Another account of an installed connector, for `workspaces` (or every one); it opens where the signed-in one does not answer for it. */
   addAccount(connectorId: string, workspaces: string[] | null): number {
-    return signIn(connectorId, null, null, workspaces);
+    // Its row goes when it fails, so the failure has to say itself.
+    return signIn(connectorId, null, null, workspaces, true);
   },
 
   /** Signs an account in again: expired, short of scope, or never finished. */
@@ -372,8 +394,11 @@ export const actions = {
   },
 
   rename(accountId: string, label: string) {
+    const before = accountOf(state, accountId)?.label ?? label;
     void optimistic(
-      () => patchAccount(accountId, (a) => ({ ...a, label })),
+      accountId,
+      (a) => ({ ...a, label }),
+      (a) => (a.label === label ? { ...a, label: before } : a),
       () => accountRename(accountId, label),
       "Couldn’t rename it",
     );
@@ -381,25 +406,55 @@ export const actions = {
 
   /** Which workspaces an account is for; `null` is every one. */
   setWorkspaces(accountId: string, workspaces: string[] | null) {
+    const before = accountOf(state, accountId)?.workspaces ?? null;
     void optimistic(
-      () => patchAccount(accountId, (a) => ({ ...a, workspaces })),
+      accountId,
+      (a) => ({ ...a, workspaces }),
+      (a) => (sameList(a.workspaces, workspaces) ? { ...a, workspaces: before } : a),
       () => accountWorkspacesSet(accountId, workspaces),
       "Couldn’t change its workspaces",
     );
   },
 
   setTool(accountId: string, tool: string, on: boolean) {
+    const turn = (a: Account, to: boolean) => ({ ...a, toolsOff: to ? a.toolsOff.filter((x) => x !== tool) : [...a.toolsOff.filter((x) => x !== tool), tool] });
     void optimistic(
-      () =>
-        patchAccount(accountId, (a) => ({
-          ...a,
-          toolsOff: on ? a.toolsOff.filter((x) => x !== tool) : [...a.toolsOff.filter((x) => x !== tool), tool],
-        })),
+      accountId,
+      (a) => turn(a, on),
+      // Only this tool, and only while it shows as switched.
+      (a) => (a.toolsOff.includes(tool) === !on ? turn(a, !on) : a),
       () => toolSet({ accountId, tool, on }),
       "Couldn’t switch the tool",
     );
   },
 };
+
+/** Installs a connector, if it is not, and signs in to it: the connect sheet's sign-in, under `installAndConnect`. */
+async function connect(source: Source): Promise<Connecting> {
+  const before = !!installedFrom(state, source);
+  const connector = await actions.install(source);
+  const flowId = signIn(connector.id, null, source.kind === "builtin" ? (source.loginHint ?? null) : null, source.workspaces ?? null);
+  if (!before) {
+    const watch = () => {
+      const flow = state.flows.find((f) => f.id === flowId);
+      if (!flow || flow.stage === "done") return listeners.delete(watch);
+      if (flow.stage !== "failed") return;
+      // Another sign-in of it still running: what it ends in decides.
+      if (otherLive(state, connector.id, flowId)) return;
+      listeners.delete(watch);
+      const now = state.connectors.find((c) => c.id === connector.id);
+      // Nothing signed in: don't leave an empty connector behind.
+      if (now && !now.accounts.some((a) => a.state !== "pending")) {
+        // Only a refusal the daemon kept on the connector; a failure that may pass leaves Install as it was.
+        if (source.kind === "registry" && now.refused && flow.error) refusals.set(source.server.name, flow.error);
+        void connectorRemove(connector.id).catch(() => {});
+        set((s) => ({ ...s, connectors: s.connectors.filter((c) => c.id !== connector.id) }));
+      }
+    };
+    listeners.add(watch);
+  }
+  return { connectorId: connector.id, flowId, installed: !before };
+}
 
 /* ── Reading the model ──────────────────────────────────────────────── */
 

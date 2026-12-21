@@ -230,6 +230,18 @@ pub fn remove_account(store: &Store, id: &str) -> Result<(), String> {
     store.with(|conn| conn.execute("DELETE FROM connector_accounts WHERE id = ?1", [id]).map(drop))
 }
 
+/// Forgets an account that never signed in, in one step with the check, so one
+/// that just did stays. Whether it was removed.
+pub fn remove_pending_account(store: &Store, id: &str) -> Result<bool, String> {
+    store.with(|conn| {
+        conn.execute(
+            "DELETE FROM connector_accounts WHERE id = ?1 AND state = ?2",
+            params![id, state_text(AccountState::Pending)],
+        )
+        .map(|removed| removed > 0)
+    })
+}
+
 pub fn set_state(store: &Store, id: &str, state: AccountState, error: Option<&str>) -> Result<(), String> {
     store.with(|conn| {
         conn.execute("UPDATE connector_accounts SET state = ?2, error = ?3 WHERE id = ?1", params![id, state_text(state), error])

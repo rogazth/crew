@@ -92,6 +92,11 @@ impl FakeServer {
         self.lock().log.last().cloned()
     }
 
+    /// Makes `tools/list` take this long to answer.
+    pub fn set_list_delay(&self, delay: Duration) {
+        self.lock().list_delay = delay;
+    }
+
     /// Switches how `tools/list` answers.
     pub fn set_sse(&self, sse: bool) {
         self.lock().opts.sse = sse;
@@ -153,6 +158,8 @@ struct State {
     scopes: HashMap<u64, Vec<String>>,
     sessions: HashSet<String>,
     log: Vec<Recorded>,
+    /// How long `tools/list` takes to answer, to stand for a slow server.
+    list_delay: Duration,
 }
 
 struct Code {
@@ -179,15 +186,19 @@ fn oauth_error(error: &str) -> Reply {
 
 async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) -> std::io::Result<()> {
     let Some(request) = read_request(&mut stream).await? else { return Ok(()) };
-    let reply = {
+    let (reply, list_delay) = {
         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
         state.log.push(request.clone());
-        handle(&mut state, &request)
+        (handle(&mut state, &request), state.list_delay)
     };
     // A tool call may ask to take its time, to stand for a slow service.
-    let delay = serde_json::from_str::<Value>(&request.body).ok().and_then(|m| m["params"]["arguments"]["delayMs"].as_u64());
+    let message = serde_json::from_str::<Value>(&request.body).ok();
+    let delay = message.as_ref().and_then(|m| m["params"]["arguments"]["delayMs"].as_u64());
     if let Some(ms) = delay {
         tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+    if message.as_ref().is_some_and(|m| m["method"] == "tools/list") {
+        tokio::time::sleep(list_delay).await;
     }
     let mut head = format!("HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n", reply.status, reply.body.len());
     for (k, v) in &reply.headers {
