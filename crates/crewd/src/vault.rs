@@ -2,7 +2,7 @@
 //!
 //! One daemon holds the grants: the vault. Every other one sends it its tool
 //! calls over a socket it opens to the vault, never the other way round. No
-//! token crosses that socket (plan `2026-11-02-vault-calls.md`):
+//! account's token crosses that socket (plan `2026-11-02-vault-calls.md`):
 //!
 //! - **The vault** takes machines' connections on its own socket (`crewd serve`
 //!   on a remote) or, when it is this Mac, on a listener of its own on the
@@ -37,6 +37,8 @@ use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
+
+use crate::central::{self, Central};
 
 /// Calls one machine may make in a minute: there for runaway loops.
 const CALLS_PER_MINUTE: usize = 600;
@@ -102,11 +104,13 @@ pub struct VaultHost {
     boot: String,
     /// Calls members sent, by their id: running, or their answer kept a while.
     calls: Arc<Mutex<Calls>>,
+    central: Arc<Central>,
 }
 
 impl VaultHost {
     pub fn new(store: Store, connectors: Arc<Connectors>, data_dir: Option<PathBuf>, changes: watch::Receiver<u64>) -> Arc<Self> {
         Arc::new(VaultHost {
+            central: Central::new(store.clone()),
             store,
             connectors,
             data_dir,
@@ -125,12 +129,17 @@ impl VaultHost {
         &self.boot
     }
 
+    pub fn central(&self) -> &Central {
+        &self.central
+    }
+
     /// At the daemon's start: the link it kept, or the listener it had.
     pub fn resume(self: &Arc<Self>) {
         if let Some(config) = self.read_link() {
             self.start_link(config);
             return;
         }
+        self.central.register_self();
         // This machine holds the grants: a sign-in the last run began never lands.
         match self.connectors.forget_unfinished_sign_ins() {
             Ok(0) => {}
@@ -247,13 +256,15 @@ impl VaultHost {
 
     pub fn revoke(&self, id: &str) -> Result<(), String> {
         machines::revoke(&self.store, id)?;
+        self.central.cut_revoked();
         tracing::info!(%id, "vault.machine_revoked");
         Ok(())
     }
 
     /// Takes machines on `addr` too (this Mac's tailnet address), and again after a restart.
     pub async fn listen(self: &Arc<Self>, addr: String) -> Result<(), String> {
-        let listener = TcpListener::bind(&addr).await.map_err(|e| format!("Couldn't listen on {addr}: {e}"))?;
+        let at = central::listen_addresses(&addr).await?;
+        let listener = TcpListener::bind(&at[..]).await.map_err(|e| format!("Couldn't listen on {addr}: {e}"))?;
         let host = self.clone();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -285,6 +296,8 @@ impl VaultHost {
         self.write_link(Some(&config))?;
         self.unlisten()?;
         machines::revoke_all(&self.store)?;
+        machines::forget_self(&self.store)?;
+        self.central.cut_revoked();
         self.start_link(config);
         Ok(())
     }
@@ -293,6 +306,7 @@ impl VaultHost {
     pub fn leave(&self) -> Result<(), String> {
         self.write_link(None)?;
         self.stop_link();
+        self.central.register_self();
         Ok(())
     }
 
@@ -324,6 +338,7 @@ impl VaultHost {
     /// its grants are deleted, given back to their services first with `revoke`.
     pub async fn retire(&self, revoke: bool) -> Result<usize, String> {
         machines::revoke_all(&self.store)?;
+        self.central.cut_revoked();
         self.unlisten()?;
         let retired = self.connectors.run(move |c| async move { c.retire_grants(revoke).await }).await?;
         tracing::info!(retired, revoke, "vault.retired");
@@ -361,14 +376,7 @@ impl VaultHost {
         S: futures_util::Sink<Message> + Unpin,
         R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
     {
-        let hello = proto::event(
-            "hello",
-            proto::Hello {
-                protocol: proto::PROTOCOL,
-                version: env!("CARGO_PKG_VERSION").to_string(),
-                boot: Some(self.boot.clone()),
-            },
-        );
+        let hello = proto::event("hello", central::hello(&self.store, &self.boot));
         let Ok(hello) = hello.and_then(|event| serde_json::to_string(&event)) else { return };
         if sink.send(Message::Text(hello.into())).await.is_err() {
             return;
@@ -376,6 +384,10 @@ impl VaultHost {
         let began = Instant::now();
         tracing::info!(machine = %peer.name, "vault.peer.connected");
         let mut changes = self.changes.clone();
+        let mut revocations = self.central.revocations();
+        // Revoked since its token was read, it goes at once.
+        revocations.mark_changed();
+        let mut seat = self.central.arrive(&peer);
         // Each request runs beside the others, so a slow call holds up neither
         // the next call nor the config. Its work is on the connectors' runtime:
         // it finishes even when this connection doesn't.
@@ -399,6 +411,12 @@ impl VaultHost {
                         break "write_failed";
                     }
                 }
+                // Now, not at its next request: it may make none for hours.
+                Ok(()) = revocations.changed() => {
+                    if !this.still_known(peer) {
+                        break "revoked";
+                    }
+                }
                 msg = source.next() => {
                     let msg = match msg {
                         Some(Ok(msg)) => msg,
@@ -406,6 +424,7 @@ impl VaultHost {
                         None => break "socket_closed",
                     };
                     heard = Instant::now();
+                    seat.heard();
                     let text = match msg {
                         Message::Text(text) => text,
                         Message::Close(_) => break "close_frame",
@@ -530,6 +549,7 @@ impl VaultHost {
                 });
                 Ok(Value::Null)
             }
+            central if central.starts_with("central_") => self.central.peer_call(machine, central, params).await,
             other => Err(format!("{other} is not for this connection")),
         }
     }
@@ -625,6 +645,8 @@ struct Peer {
     source: futures_util::stream::SplitStream<Ws>,
     /// The vault's run, when it says: an older vault keeps no answers to find again.
     boot: Option<String>,
+    /// Whether it asks who this machine is (`central_register`); an older one doesn't.
+    central: bool,
 }
 
 /// Why a connection to the vault ended, or never began; the reason goes to the log.
@@ -661,8 +683,8 @@ impl Peer {
         let send = |e: tokio_tungstenite::tungstenite::Error| Ended::new("socket_error", e.to_string());
         sink.send(Message::Text(json!({ "auth": token }).to_string().into())).await.map_err(send)?;
         // The hello; a refused token is closed with a close frame instead.
-        match tokio::time::timeout(CALL_TIMEOUT, source.next()).await {
-            Ok(Some(Ok(Message::Text(_)))) => {}
+        let central = match tokio::time::timeout(CALL_TIMEOUT, source.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => central::answers_register(text.as_ref()),
             Ok(Some(Ok(Message::Close(_)))) => {
                 return Err(Ended::new("refused", format!("{address} refused this machine's token")))
             }
@@ -670,7 +692,7 @@ impl Peer {
             Ok(Some(Err(e))) => return Err(Ended::new("socket_error", e.to_string())),
             Ok(None) => return Err(Ended::new("socket_closed", format!("{address} closed before its hello"))),
             Err(_) => return Err(Ended::new("no_hello", format!("{address} didn't say hello"))),
-        }
+        };
         // Which run of the vault this is: request 0, answered before anything else is asked.
         let ask = json!({ "id": 0, "method": "vault_session", "params": null }).to_string();
         sink.send(Message::Text(ask.into())).await.map_err(send)?;
@@ -690,7 +712,7 @@ impl Peer {
                 Err(_) => return Err(Ended::new("no_hello", format!("{address} didn't say which run it is"))),
             }
         };
-        Ok(Peer { sink, source, boot })
+        Ok(Peer { sink, source, boot, central })
     }
 }
 
@@ -879,6 +901,9 @@ impl Link {
         tracing::info!(vault = %self.config.vault_name, connect_ms = began.elapsed().as_millis() as u64,
             boot = ?peer.boot, "vault.link.connected");
         self.went_up(peer.boot);
+        if peer.central {
+            tokio::spawn(self.clone().introduce(store.clone()));
+        }
         tokio::spawn(self.clone().sync(store.clone(), connectors.clone()));
         let mut ping = tokio::time::interval(PING_EVERY);
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -951,6 +976,31 @@ impl Link {
         if let Some(id) = value["id"].as_u64() {
             if let Some(waiter) = lock(&self.waiting).remove(&(id as u32)) {
                 let _ = waiter.send(value);
+            }
+        }
+    }
+
+    /// Says who this machine is. One whose data folder was copied from another
+    /// machine shares its id, and takes a new one: once per connection, so a
+    /// vault that always refuses doesn't keep it changing.
+    async fn introduce(self: Arc<Self>, store: Store) {
+        for renewed in [false, true] {
+            let report = match central::report(&store) {
+                Ok(report) => report,
+                Err(error) => return tracing::warn!(%error, "vault.link.no_node_id"),
+            };
+            match self.request("central_register", json!(report), CALL_TIMEOUT).await {
+                Sent::Answer(Ok(answer)) if answer["renew"] == true && !renewed => {
+                    match store.with(|conn| crew_core::placement::renew_node_id(conn, &report.node)) {
+                        Ok(node) => tracing::info!(old = %report.node, %node, "vault.link.node_id_renewed"),
+                        Err(error) => return tracing::warn!(%error, "vault.link.node_id_kept"),
+                    }
+                }
+                Sent::Answer(Ok(answer)) if answer["renew"] == true => {
+                    return tracing::warn!(node = %report.node, "vault.link.node_id_refused");
+                }
+                Sent::Answer(Err(error)) => return tracing::warn!(%error, "vault.link.register_refused"),
+                _ => return,
             }
         }
     }

@@ -970,7 +970,15 @@ export type Hello = { protocol: number, version: string,
  * Changes each time the daemon starts. Stream ids start over with it, so
  * a client that finds a new one drops what it queued for the old ones.
  */
-boot?: string, };
+boot?: string, 
+/**
+ * The machine's id, the same across restarts. An older daemon says none.
+ */
+node?: string, 
+/**
+ * What this daemon can do that another build might not (`CAP_CENTRAL`).
+ */
+caps?: Array<string>, };
 
 export type HistoryClear = { 
 /**
@@ -1170,7 +1178,11 @@ opencode?: string,
  * The SOCKS port beside `crewd serve`, for a remote workspace's browser.
  * Absent on the window's own daemon.
  */
-socksPort?: number, };
+socksPort?: number, 
+/**
+ * The machine's id, as in `Hello::node`.
+ */
+nodeId?: string, };
 
 /**
  * `machine_metrics`: the samples the daemon has kept, oldest first.
@@ -1290,6 +1302,23 @@ export type Name = { name: string, };
 export type NamePath = { name: string, path: string, };
 
 export type Names = { names: Array<string>, };
+
+/**
+ * `node-status`: a machine that uses this one connected, said who it is, or went.
+ */
+export type NodeStatus = { 
+/**
+ * Its row here, as in `VaultMachine`.
+ */
+machineId: string, 
+/**
+ * The id it gave itself. None for one on an older Crew.
+ */
+node: string | null, name: string, version: string | null, online: boolean, 
+/**
+ * When this machine last heard from it, by this machine's clock.
+ */
+lastSeen: number | null, };
 
 /**
  * What a system line is for, set by whoever writes it. A block without one is

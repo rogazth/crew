@@ -108,6 +108,35 @@ pub struct Hello {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub boot: Option<String>,
+    /// The machine's id, the same across restarts. An older daemon says none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub node: Option<String>,
+    /// What this daemon can do that another build might not (`CAP_CENTRAL`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub caps: Vec<String>,
+}
+
+/// In `Hello::caps`: it knows the machines that connect to it by their id
+/// (`central_register`).
+pub const CAP_CENTRAL: &str = "central-v1";
+
+/// `node-status`: a machine that uses this one connected, said who it is, or went.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct NodeStatus {
+    /// Its row here, as in `VaultMachine`.
+    pub machine_id: String,
+    /// The id it gave itself. None for one on an older Crew.
+    pub node: Option<String>,
+    pub name: String,
+    pub version: Option<String>,
+    pub online: bool,
+    /// When this machine last heard from it, by this machine's clock.
+    #[ts(type = "number | null")]
+    pub last_seen: Option<i64>,
 }
 
 /// The machine a daemon runs on, for Settings' health line.
@@ -146,6 +175,10 @@ pub struct MachineInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub socks_port: Option<u16>,
+    /// The machine's id, as in `Hello::node`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub node_id: Option<String>,
 }
 
 /// One reading of the machine's load, kept by the daemon so a chart opens with history.
@@ -1824,4 +1857,26 @@ pub struct BrowserToolRun {
     #[serde(default)]
     #[ts(type = "unknown")]
     pub args: Value,
+}
+
+#[cfg(test)]
+mod hello_tests {
+    use super::*;
+
+    #[test]
+    fn a_hello_reads_with_and_without_what_newer_builds_say() {
+        let old: Hello = serde_json::from_str(r#"{"protocol":1,"version":"0.13.0","boot":"b"}"#).unwrap();
+        assert_eq!((old.node, old.caps), (None, vec![]));
+        let new = Hello {
+            protocol: PROTOCOL,
+            version: "0.14.0".into(),
+            boot: None,
+            node: Some("n".into()),
+            caps: vec![CAP_CENTRAL.into()],
+        };
+        let text = serde_json::to_string(&new).unwrap();
+        assert_eq!(text, r#"{"protocol":1,"version":"0.14.0","node":"n","caps":["central-v1"]}"#);
+        let back: Hello = serde_json::from_str(&text).unwrap();
+        assert_eq!((back.node.as_deref(), back.caps), (Some("n"), vec!["central-v1".to_string()]));
+    }
 }
