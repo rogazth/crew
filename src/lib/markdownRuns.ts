@@ -1,9 +1,19 @@
+import { localPath } from "./localLink";
+
 export type Run = { kind: "prose" | "wide"; text: string };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const QUOTE = /^ {0,3}>/;
 const RULE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-const IMAGE_ONLY = /^ {0,3}!\[[^\]]*\]\([^)]*\)\s*$/;
+/**
+ * An image: group 2 is its source. Groups 1 and 3 are a link around it, `[![alt](src)](href)`, which
+ * goes with it when both are there.
+ */
+const IMAGE = /(\[)?!\[[^\]]*\]\(\s*<?([^)\s>]*)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)(\]\([^)]*\))?/g;
+/** Inline code: an image written inside backticks is code, not a picture. */
+const CODE_SPAN = /(`+)(?:[^`]|(?!\1)`)*?\1/g;
+/** What a line can be left with once its images are out and that is no text: a list marker, a heading's hashes, emphasis. */
+const BARE = /^\s*(?:[-*+]|\d{1,9}[.)])?\s*(?:#{1,6})?[\s*_~:|()[\]-]*$/;
 const TABLE_DIVIDER = /^ {0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const HEADING = /^ {0,3}#{1,6}(?:\s|$)/;
 /** A bot's "new bubble": three or more hyphens from column 0 and nothing after them but spaces. */
@@ -25,8 +35,10 @@ function closesFence(line: string, marker: string): boolean {
 
 /**
  * Splits a message into prose runs and the blocks that need the whole column:
- * fences, quotes, tables, rules and lone images, an image's neighbours (blank
- * lines between them or not) going with it into one row. Works on lines rather than
+ * fences, quotes, tables, rules and images, an image's neighbours (blank
+ * lines between them or not) going with it into one row. An image is never left
+ * in a run of prose, wherever the agent wrote it: the line it was on keeps its
+ * words, whole, and the image goes under that line. Works on lines rather than
  * the parser's blocks so a fence inside a list still breaks out. Fences
  * indented four or more spaces stay in the prose, as do lazy quote lines.
  */
@@ -89,13 +101,17 @@ export function groupRuns(text: string, options: RunOptions = {}): Run[] {
     }
     // A run of dashes under a text line is a setext heading, not a rule.
     const afterBlank = i === 0 || lines[i - 1]!.trim() === "";
-    if (afterBlank && IMAGE_ONLY.test(line)) {
-      const images = [line];
+    const found = pullImages(line);
+    if (found) {
+      if (found.rest !== null) prose.push(found.rest);
+      const images = [...found.images];
+      // The images on the lines that follow, blank lines between them or not, join the row while a line is only images.
       let j = i + 1;
       for (let k = j; k < lines.length; k++) {
         if (lines[k]!.trim() === "") continue;
-        if (!IMAGE_ONLY.test(lines[k]!)) break;
-        images.push(lines[k]!);
+        const next = pullImages(lines[k]!);
+        if (!next || next.rest !== null) break;
+        images.push(...next.images);
         j = k + 1;
       }
       flushWide(images.join("\n"));
@@ -112,6 +128,43 @@ export function groupRuns(text: string, options: RunOptions = {}): Run[] {
   }
   flush();
   return runs;
+}
+
+/**
+ * The images a line shows, each as its own markdown, and the line without them: null when nothing
+ * but markers would be left. Only an image the chat can draw (a file on the agent's machine)
+ * leaves the text; a web address stays where it was written. Those in inline code stay too.
+ */
+function pullImages(line: string): { images: string[]; rest: string | null } | null {
+  if (!line.includes("![")) return null;
+  const code = [...line.matchAll(CODE_SPAN)].map((match) => [match.index, match.index + match[0].length] as const);
+  const images: string[] = [];
+  const words: string[] = [];
+  let at = 0;
+  for (const match of line.matchAll(IMAGE)) {
+    const [whole, open, src, link] = match;
+    const linked = open !== undefined && link !== undefined;
+    // A bracket or a `](…)` that makes no link around the image is the text's.
+    const from = match.index + (open && !linked ? 1 : 0);
+    const to = match.index + whole.length - (link && !linked ? link.length : 0);
+    if (line[from - 1] === "\\" || code.some(([start, end]) => from < end && to > start) || !localPath(src)) continue;
+    images.push(line.slice(from, to));
+    words.push(line.slice(at, from));
+    at = to;
+  }
+  if (images.length === 0) return null;
+  words.push(line.slice(at));
+  const rest = words.reduce(joinAround);
+  return { images, rest: BARE.test(rest) ? null : rest };
+}
+
+/** The words either side of an image, one space between them, none before punctuation. */
+function joinAround(before: string, after: string): string {
+  if (after.trim() === "") return before.replace(/[ \t]+$/, "");
+  const left = before.replace(/[ \t]+$/, "");
+  const right = after.replace(/^[ \t]+/, "");
+  if (left.trim() === "") return before.match(/^\s*/)![0] + right;
+  return /^[.,;:!?)\]]/.test(right) || right === "" ? left + right : `${left} ${right}`;
 }
 
 /** A run that is only headings labels the wide block after it; it gets no bubble. */
