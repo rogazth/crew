@@ -32,8 +32,8 @@ use crate::command_sources::acp_commands;
 use crate::providers::grok::{
     build_grok_prompt, build_grok_spawn_args, cancel_params, classify_request, content_text, initialize_params, isolation_env,
     mcp_servers, new_session_id, permission_answer, permission_response, plan_response, prompt_params, questions_response,
-    rpc_error_message, session_missing, session_request, set_config_params, task_done, tool_detail, tool_end, tool_label,
-    tool_name, tool_ready, turn_end, unsupported_error, AcpTool, GrokAsk, GrokQuestion, PromptSignal, TurnEnd,
+    rpc_error_message, session_missing, session_request, set_config_params, takes_rules, task_done, tool_detail, tool_end,
+    tool_label, tool_name, tool_ready, turn_end, unsupported_error, AcpTool, GrokAsk, GrokQuestion, PromptSignal, TurnEnd,
 };
 use crate::providers::{as_record, string_field};
 
@@ -198,8 +198,29 @@ enum Process {
 struct Texts<'a> {
     /// For a conversation that is new, built when it is: Grok may turn out not to have the one
     /// the turn meant to resume, and then the prompt is written again.
-    fresh: Box<dyn Fn() -> String + 'a>,
+    fresh: Box<dyn Fn() -> Fresh + 'a>,
     resumed: String,
+}
+
+/// How a new conversation opens.
+struct Fresh {
+    /// What the session is told of Crew and of who it is: its system prompt's.
+    persona: Option<String>,
+    /// The first message: a bot's tail, then what is asked.
+    text: String,
+    /// The message is a command, which grok reads only when nothing comes before it.
+    command: bool,
+}
+
+impl Fresh {
+    /// The first message for a grok that takes no instructions with the session: they go ahead of it, except
+    /// of a command, which would no longer be one.
+    fn with_persona(self) -> String {
+        match self.persona {
+            Some(persona) if !self.command => crate::providers::assemble(persona, None, &self.text),
+            _ => self.text,
+        }
+    }
 }
 
 impl TurnHost {
@@ -240,31 +261,17 @@ impl TurnHost {
         let model = Some(session.model.as_str()).filter(|model| !model.is_empty()).map(str::to_string);
         let effort = Some(session.effort.as_str()).filter(|effort| !effort.is_empty()).map(str::to_string);
         let files = path_list(&params, &HashSet::new());
+        let alone = build_grok_prompt("", None, &params.text, &files);
+        let command = params.command.as_deref().is_some_and(|name| crate::providers::invokes_at(params.text.trim(), 0, name));
+        let opens =
+            |trail: Option<&str>| Fresh { persona: persona(), text: build_grok_prompt("", trail, &params.text, &files), command };
         let texts = match (carries, &history) {
             // A bot carrying on its session: this turn's header over the
             // message, or, should the provider not have the session any
             // more, the persona and the tail as for a new one.
-            (true, Some(memory)) => Texts {
-                fresh: Box::new(|| {
-                    build_grok_prompt(persona().as_deref().unwrap_or_default(), Some(&memory.trail), &params.text, &files)
-                }),
-                resumed: memory.headed(&self.child_prompt(None, true, &params)),
-            },
-            (true, None) => Texts {
-                fresh: Box::new(|| self.child_prompt(persona().as_deref(), false, &params)),
-                resumed: self.child_prompt(None, true, &params),
-            },
-            (false, _) => {
-                let fresh = || {
-                    build_grok_prompt(
-                        persona().as_deref().unwrap_or_default(),
-                        history.as_ref().map(|memory| memory.trail.as_str()),
-                        &params.text,
-                        &files,
-                    )
-                };
-                Texts { resumed: fresh(), fresh: Box::new(fresh) }
-            }
+            (true, Some(memory)) => Texts { fresh: Box::new(|| opens(Some(&memory.trail))), resumed: memory.headed(&alone) },
+            // Nothing to carry on, or a child or the user's own session, whose conversation has it all.
+            _ => Texts { fresh: Box::new(|| opens(history.as_ref().map(|memory| memory.trail.as_str()))), resumed: alone },
         };
         let process = match kept {
             Some(acp_session) => Ok(Process::Kept(acp_session)),
@@ -370,15 +377,16 @@ impl TurnHost {
             live.cwd = cwd.to_string();
         }
         let began = std::time::Instant::now();
-        self.grok_call(session_id, "initialize", initialize_params(), INIT_TIMEOUT, false).map_err(|error| {
-            crate::trace::connect_failed("grok", session_id, "initialize", &error);
-            self.grok_failure(session_id, "Grok could not start", &error)
-        })?;
+        let initialized =
+            self.grok_call(session_id, "initialize", initialize_params(), INIT_TIMEOUT, false).map_err(|error| {
+                crate::trace::connect_failed("grok", session_id, "initialize", &error);
+                self.grok_failure(session_id, "Grok could not start", &error)
+            })?;
         let mut text = &texts.resumed;
         let fresh;
         let mut acp_session = None;
         if let Some(id) = resume {
-            let (method, params) = session_request(cwd, Some(id), &servers);
+            let (method, params) = session_request(cwd, Some(id), &servers, None);
             match self.grok_call(session_id, method, params, OPEN_TIMEOUT, true) {
                 Ok(_) => acp_session = Some(id.to_string()),
                 Err(_) if self.stop_requested(session_id) => return Err("cancelled".into()),
@@ -399,9 +407,11 @@ impl TurnHost {
         let acp_session = match acp_session {
             Some(id) => id,
             None => {
-                fresh = (texts.fresh)();
+                let opening = (texts.fresh)();
+                let rules = opening.persona.as_deref().filter(|_| takes_rules(&initialized));
+                let (method, params) = session_request(cwd, None, &servers, rules);
+                fresh = if rules.is_some() { opening.text } else { opening.with_persona() };
                 text = &fresh;
-                let (method, params) = session_request(cwd, None, &servers);
                 let created = self
                     .grok_call(session_id, method, params, OPEN_TIMEOUT, false)
                     .map_err(|error| self.grok_failure(session_id, "Grok could not open a conversation", &error))?;
@@ -1191,7 +1201,7 @@ for line in sys.stdin:
     if rid is None:
         continue
     if method == "initialize":
-        out({"id": rid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": False}}}})
+        out({"id": rid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": False}}, "_meta": {"agentVersion": "1.0.70" if os.path.exists(os.path.join(HERE, "old-grok")) else "1.0.116"}}})
     elif method == "session/new":
         sid = str(uuid.uuid4())
         save(sid, [])
@@ -1304,6 +1314,10 @@ mod tests {
         }
 
         fn send(&self, text: &str) {
+            self.send_as(text, None);
+        }
+
+        fn send_as(&self, text: &str, command: Option<&str>) {
             self.host
                 .start(crew_protocol::TurnStart {
                     session_id: self.session.clone(),
@@ -1317,10 +1331,21 @@ mod tests {
                     nonce: None,
                     letter_id: None,
                     mode: None,
-                    command: None,
+                    command: command.map(str::to_string),
                     skills: None,
                 })
                 .expect("start");
+        }
+
+        /// What each new session was asked for with.
+        fn opened(&self) -> Vec<Value> {
+            self.log().into_iter().filter(|line| line["method"] == "session/new").map(|line| line["params"].clone()).collect()
+        }
+
+        /// The text of each message grok got.
+        fn prompted(&self) -> Vec<String> {
+            let prompts = self.log().into_iter().filter(|line| line["method"] == "session/prompt");
+            prompts.map(|line| line["params"]["prompt"][0]["text"].as_str().unwrap_or_default().to_string()).collect()
         }
 
         fn settle(&self) {
@@ -1544,6 +1569,46 @@ mod tests {
         assert!(blocks.iter().any(|block| block.text.contains("report: two")), "the load's replay was shown: {blocks:?}");
     }
 
+    /// Everyone's instructions go in grok's system prompt, with the session it opens: the first message is what was
+    /// asked, a command stays one, and a session carried on is not told again.
+    #[test]
+    fn a_new_conversation_is_told_how_crew_works_in_its_system_prompt() {
+        for (kind, root) in [("terminal", "<session>"), ("bot", "<bot>")] {
+            let k = Kept::new(kind);
+            k.say("one");
+            let rules = k.opened()[0]["_meta"]["rules"].as_str().unwrap_or_default().to_string();
+            assert!(rules.starts_with(root), "{kind}: {rules}");
+            let first = &k.prompted()[0];
+            assert!(first.trim_end().ends_with("one") && !first.contains(root), "{kind}: {first}");
+            k.host.release(&k.session);
+            k.say("two");
+            assert_eq!((k.count("session/new"), k.count("session/load")), (1, 1), "{kind}");
+            assert!(!k.prompted()[1].contains(root), "{kind}: {}", k.prompted()[1]);
+        }
+        let k = Kept::child();
+        k.send_as("/compact", Some("compact"));
+        k.settle();
+        assert_eq!(k.prompted(), ["/compact"]);
+        assert!(k.opened()[0]["_meta"]["rules"].is_string());
+    }
+
+    /// A grok that would drop them in silence gets them ahead of the first message, but not of a command.
+    #[test]
+    fn an_older_grok_is_told_ahead_of_its_first_message() {
+        let k = Kept::child();
+        std::fs::write(std::path::Path::new(&k.cwd).join("old-grok"), "").expect("old");
+        k.say("one");
+        assert!(k.opened()[0].get("_meta").is_none(), "{:?}", k.opened());
+        let first = &k.prompted()[0];
+        assert!(first.starts_with("<session>") && first.ends_with("</session>\n\none"), "{first}");
+
+        let k = Kept::child();
+        std::fs::write(std::path::Path::new(&k.cwd).join("old-grok"), "").expect("old");
+        k.send_as("/compact", Some("compact"));
+        k.settle();
+        assert_eq!(k.prompted(), ["/compact"]);
+    }
+
     /// Grok has not the conversation the saved prompt was written for: the new one begins
     /// with the prompt as it is now.
     #[test]
@@ -1554,11 +1619,7 @@ mod tests {
         change(crate::rules::Change::Add { body: "Never push.".into(), origin: crate::rules::Origin::User });
         k.say("one");
         let told = |k: &Kept| -> Vec<String> {
-            k.log()
-                .iter()
-                .filter(|line| line["method"] == "session/prompt")
-                .map(|line| line["params"]["prompt"].to_string())
-                .collect()
+            k.opened().iter().map(|params| params["_meta"]["rules"].as_str().unwrap_or_default().to_string()).collect()
         };
         assert!(told(&k)[0].contains("Never push."), "{:?}", told(&k));
         change(crate::rules::Change::Remove(1));

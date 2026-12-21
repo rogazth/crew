@@ -62,7 +62,7 @@ function acp() {
     }
     const { id, method, params = {} } = message;
     if (method === undefined || id === undefined) return;
-    if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: false } } } });
+    if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: false } }, _meta: { agentVersion: "1.0.116" } } });
     if (method === "session/new" || method === "session/load") {
       const sessionId = params.sessionId ?? randomUUID();
       const crew = (params.mcpServers ?? []).find((server) => server.name === "crew");
