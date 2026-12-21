@@ -883,7 +883,11 @@ fn the_tools_drive_a_checkout_in_the_own_browser() {
     assert!(shot.contains("Iframe"), "{shot}");
 
     let filled = said(&call("browser_act", json!({ "action": "fill", "uid": phone, "value": "5551234567" })).unwrap());
-    assert_eq!(filled, "Filled textbox \"Phone\" with \"5551234567\"; it shows \"(555) 123-4567\".");
+    let mut lines = filled.lines();
+    assert_eq!(lines.next(), Some("Filled textbox \"Phone\" with \"5551234567\"; it shows \"(555) 123-4567\"."));
+    assert_eq!(lines.next(), Some("Changed on the page:"));
+    assert!(filled.contains(&format!("uid={phone} textbox \"Phone\" value=\"(555) 123-4567\"")), "{filled}");
+    assert!(!filled.contains("Pay now"), "only what changed: {filled}");
     let filled = said(&call("browser_act", json!({ "action": "fill", "uid": card_field, "value": "4111111111111111" })).unwrap());
     assert!(filled.contains("it shows \"4111 1111 1111 1111\""), "{filled}");
     let clicked = said(&call("browser_act", json!({ "action": "click", "uid": pay })).unwrap());
@@ -907,7 +911,32 @@ fn the_tools_drive_a_checkout_in_the_own_browser() {
     let pressed = said(&call("browser_act", json!({ "action": "press", "key": "Tab" })).unwrap());
     assert!(pressed.starts_with("Pressed Tab. Now at"), "{pressed}");
     let stale = call("browser_act", json!({ "action": "click", "uid": "999_0" })).unwrap_err();
-    assert!(stale.contains("older snapshot") || stale.contains("no uid"), "{stale}");
+    assert!(stale.contains("no uid"), "{stale}");
+
+    // Several actions in one call, on the uids of the first snapshot; the last lands on another page.
+    let steps = json!([
+        { "action": "fill", "uid": phone, "value": "" },
+        { "action": "click", "uid": phone },
+        { "action": "type", "text": "5" },
+    ]);
+    let did = said(&call("browser_act", json!({ "steps": steps })).unwrap());
+    assert!(did.starts_with("1. Filled") && did.contains("\n2. Clicked") && did.contains("\n3. Typed 1 characters."), "{did}");
+    assert!(did.contains(&format!("uid={phone} textbox \"Phone\" value=\"")), "{did}");
+    call("browser_navigate", json!({ "action": "reload" })).unwrap();
+    let old = call("browser_act", json!({ "action": "click", "uid": pay })).unwrap_err();
+    assert!(old.starts_with("button \"Pay now\" was on the page before this one.\nAnother page now:\n"), "{old}");
+    let pay = uid_of(old.split_once('\n').unwrap().1, "button \"Pay now\"");
+    call("browser_act", json!({ "action": "click", "uid": pay })).expect("the answer's uids work");
+
+    // The text to go, and what is there when the one awaited never comes.
+    call("browser_evaluate", json!({ "expression": "setTimeout(() => document.body.append('Bye'), 300) && 1" })).unwrap();
+    call("browser_wait_for", json!({ "text": "BYE", "timeout_s": 5 })).unwrap();
+    call("browser_evaluate", json!({ "expression": "setTimeout(() => document.body.lastChild.remove(), 300) && 1" })).unwrap();
+    let gone = call("browser_wait_for", json!({ "text": "Bye", "gone": true, "timeout_s": 5 })).unwrap();
+    assert_eq!(said(&gone), "\"Bye\" is no longer on the page.");
+    let never = call("browser_wait_for", json!({ "text": "Bye", "timeout_s": 1 })).unwrap_err();
+    assert!(never.starts_with("\"Bye\" did not appear within 1 s. On the page now:\nuid="), "{never}");
+    assert!(never.contains("button \"Pay now\""), "{never}");
 
     let listed = said(&call("list_tabs", json!({})).unwrap());
     assert!(listed.contains(&tab) && listed.contains("your own browser, in the background"), "{listed}");
@@ -1284,11 +1313,12 @@ fn same_site_frames_are_read_and_reached_at_any_depth() {
     let filled =
         call("browser_act", json!({ "action": "fill", "uid": uid_of(&shot, "textbox \"Same field\""), "value": "same" }))
             .unwrap();
-    assert_eq!(filled, "Filled textbox \"Same field\" with \"same\".");
+    assert!(filled.starts_with("Filled textbox \"Same field\" with \"same\"."), "{filled}");
+    assert!(filled.contains("textbox \"Same field\" value=\"same\" focused"), "{filled}");
     let filled =
         call("browser_act", json!({ "action": "fill", "uid": uid_of(&shot, "textbox \"Deep field\""), "value": "deep" }))
             .unwrap();
-    assert_eq!(filled, "Filled textbox \"Deep field\" with \"deep\".");
+    assert!(filled.starts_with("Filled textbox \"Deep field\" with \"deep\"."), "{filled}");
     let shot = call("browser_snapshot", json!({})).unwrap();
     assert!(
         shot.contains("textbox \"Deep field\" value=\"deep\"") && shot.contains("textbox \"Same field\" value=\"same\""),

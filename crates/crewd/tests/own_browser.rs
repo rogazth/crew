@@ -254,10 +254,12 @@ fn with_no_window_an_agent_tests_a_checkout_in_its_own_browser() {
 
     let filled =
         daemon.call(&ada, "browser_act", json!({ "action": "fill", "uid": phone, "value": "5551234567" })).expect("phone");
-    assert_eq!(filled, "Filled textbox \"Phone\" with \"5551234567\"; it shows \"(555) 123-4567\".");
+    let mut lines = filled.lines();
+    assert_eq!(lines.next(), Some("Filled textbox \"Phone\" with \"5551234567\"; it shows \"(555) 123-4567\"."));
+    assert_eq!(lines.next(), Some("Changed on the page:"), "{filled}");
     let filled =
         daemon.call(&ada, "browser_act", json!({ "action": "fill", "uid": card, "value": "4111111111111111" })).expect("card");
-    assert!(filled.ends_with("it shows \"4111 1111 1111 1111\"."), "{filled}");
+    assert!(filled.contains("it shows \"4111 1111 1111 1111\".\n"), "{filled}");
     daemon.call(&ada, "browser_act", json!({ "action": "click", "uid": pay })).expect("pay");
     daemon.call(&ada, "browser_wait_for", json!({ "text": "Checkout", "timeout_s": 5 })).expect("wait");
 

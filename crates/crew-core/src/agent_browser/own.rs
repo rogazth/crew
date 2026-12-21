@@ -131,11 +131,8 @@ struct Tab {
     notes_told: AtomicU64,
 }
 
-#[derive(Default)]
-struct Uids {
-    snapshot: u64,
-    uids: HashMap<String, UidTarget>,
-}
+/// The uids of a tab's last snapshot.
+type Uids = HashMap<String, UidTarget>;
 
 struct Running {
     browser: Arc<Browser>,
@@ -951,13 +948,12 @@ impl OwnBrowser {
         match tool {
             "browser_navigate" => self.navigate(tab, args),
             "browser_snapshot" => {
-                let shot = self.snapshot(page)?;
-                uids.snapshot = shot.0;
-                uids.uids = shot.1.uids;
-                Ok(text(if shot.1.text.is_empty() { "The page is empty.".to_string() } else { shot.1.text }))
+                let shot = self.snapshot(page, uids)?;
+                *uids = shot.uids;
+                Ok(text(if shot.text.is_empty() { "The page is empty.".to_string() } else { shot.text }))
             }
             "browser_click" | "browser_hover" => {
-                let node = target(uids, str_arg(args, "uid"))?;
+                let node = target(page, uids, str_arg(args, "uid"))?;
                 let frame = page.frame_of(&node.session).map_err(|e| node_error(&e, &node.label))?;
                 if tool == "browser_hover" {
                     page.hover(frame.as_ref(), node.backend_id).map_err(|e| node_error(&e, &node.label))?;
@@ -1047,7 +1043,7 @@ impl OwnBrowser {
         }
     }
 
-    fn snapshot(&self, page: &Page) -> Result<(u64, snapshot::Snapshot), String> {
+    fn snapshot(&self, page: &Page, before: &Uids) -> Result<snapshot::Snapshot, String> {
         let conn = page_conn(page);
         let mut trees = Vec::new();
         let outside: HashSet<String> = page.frames().into_iter().map(|frame| frame.target_id).collect();
@@ -1076,11 +1072,11 @@ impl OwnBrowser {
             let _ = session_trees(conn, &frame.session, Some((parent_tree, backend)), &outside, &mut trees);
         }
         let number = self.inner.snapshots.fetch_add(1, Ordering::Relaxed) + 1;
-        Ok((number, snapshot::format(&trees, number)))
+        Ok(snapshot::format(&trees, number, before))
     }
 
     fn fill(&self, page: &Page, uids: &Uids, args: &Value) -> Result<Value, String> {
-        let node = target(uids, str_arg(args, "uid"))?;
+        let node = target(page, uids, str_arg(args, "uid"))?;
         let value = match &args["value"] {
             Value::String(value) => value.clone(),
             Value::Null => String::new(),
@@ -1164,7 +1160,14 @@ fn session_trees(
     trees: &mut Vec<FrameTree>,
 ) -> Result<(), String> {
     let main = trees.len();
-    trees.push(FrameTree { session: session.to_string(), frame: None, nodes: ax_nodes(conn, session, None)?, owner });
+    let document = super::page::document(conn, session).unwrap_or_default();
+    trees.push(FrameTree {
+        session: session.to_string(),
+        frame: None,
+        document: document.clone(),
+        nodes: ax_nodes(conn, session, None)?,
+        owner,
+    });
     let mut index: HashMap<String, usize> = HashMap::new();
     for (frame, parent) in super::page::child_frames(conn, session) {
         if outside.contains(&frame) {
@@ -1183,7 +1186,13 @@ fn session_trees(
             }
         };
         index.insert(frame.clone(), trees.len());
-        trees.push(FrameTree { session: session.to_string(), frame: Some(frame), nodes, owner: Some((parent_tree, backend)) });
+        trees.push(FrameTree {
+            session: session.to_string(),
+            frame: Some(frame),
+            document: document.clone(),
+            nodes,
+            owner: Some((parent_tree, backend)),
+        });
     }
     Ok(())
 }
@@ -1208,17 +1217,22 @@ fn call_on(conn: &super::Connection, node: &UidTarget, function: &str, arguments
     Ok(out["result"]["value"].clone())
 }
 
-fn target(uids: &Uids, uid: &str) -> Result<UidTarget, String> {
+fn target(page: &Page, uids: &Uids, uid: &str) -> Result<UidTarget, String> {
     if uid.trim().is_empty() {
         return Err("uid is required: take a browser_snapshot and pass one of its uids.".into());
     }
-    let Some((snapshot, _)) = snapshot::parse_uid(uid) else {
+    if snapshot::parse_uid(uid).is_none() {
         return Err(format!("\"{uid}\" is not a uid. They look like 3_12 and come from browser_snapshot."));
-    };
-    if snapshot != uids.snapshot {
-        return Err(format!("uid {uid} is from an older snapshot of this tab. Take a new snapshot."));
     }
-    uids.uids.get(uid.trim()).cloned().ok_or_else(|| format!("There is no uid {uid} in the last snapshot. Take a new snapshot."))
+    let node = uids
+        .get(uid.trim())
+        .cloned()
+        .ok_or_else(|| format!("There is no uid {uid} in the last snapshot. Take a new snapshot."))?;
+    // In another document the same number is another element, or none.
+    if super::page::document(page_conn(page), &node.session).is_some_and(|now| now != node.document) {
+        return Err(format!("{} was on the page before this one. Take a new snapshot.", node.label));
+    }
+    Ok(node)
 }
 
 /// CDP's own words for a node that went away, turned into what to do about it.
@@ -1234,20 +1248,38 @@ fn node_error(error: &str, label: &str) -> String {
     error.to_string()
 }
 
+/// Text as it is compared: a page draws it in capitals or breaks it in lines for
+/// its looks, and whoever waits for it read it another way.
+fn plain(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Until the text is on the page or, with `gone`, until it no longer is.
 fn wait_for(page: &Page, args: &Value) -> Result<Value, String> {
     let wanted = str_arg(args, "text");
+    let gone = args["gone"] == json!(true);
+    let sought = plain(wanted);
     let seconds = args["timeout_s"].as_u64().unwrap_or(10);
     let until = Instant::now() + Duration::from_secs(seconds);
     loop {
         if page.gone() {
             return Err(super::page::TAB_GONE.into());
         }
-        let bodies = page.evaluate_everywhere("document.body ? document.body.innerText : ''");
-        if bodies.iter().any(|body| body.as_ref().ok().and_then(Value::as_str).is_some_and(|body| body.contains(wanted))) {
+        let bodies = page.evaluate_everywhere("document.body ? document.body.innerText : null");
+        let shown = bodies
+            .iter()
+            .any(|body| body.as_ref().ok().and_then(Value::as_str).is_some_and(|body| plain(body).contains(&sought)));
+        // A page between two documents answers nothing, which is not the text having gone.
+        let read = bodies.first().is_some_and(|body| body.as_ref().is_ok_and(Value::is_string));
+        if shown && !gone {
             return Ok(text(format!("\"{wanted}\" is on the page.")));
         }
+        if gone && read && !shown {
+            return Ok(text(format!("\"{wanted}\" is no longer on the page.")));
+        }
         if Instant::now() >= until {
-            return Err(format!("\"{wanted}\" did not appear within {seconds} s."));
+            let did = if gone { "did not go away" } else { "did not appear" };
+            return Err(format!("\"{wanted}\" {did} within {seconds} s."));
         }
         thread::sleep(Duration::from_millis(250));
     }

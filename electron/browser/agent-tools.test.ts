@@ -90,16 +90,16 @@ describe("agent tools", () => {
     const elsewhere = call("b", "browser_evaluate", { expression: "1+2" });
     await elsewhere;
     // b ran while a's snapshot was still waiting; a's second call has not started.
-    expect(log).toEqual(["a:snapshot:start", "b:evaluate"]);
+    expect([...log].sort()).toEqual(["a:snapshot:start", "b:evaluate"]);
     release();
     await Promise.all([first, second]);
-    expect(log).toEqual(["a:snapshot:start", "b:evaluate", "a:snapshot:end", "a:evaluate"]);
+    expect(log.slice(2)).toEqual(["a:snapshot:end", "a:evaluate"]);
   });
 
   it("a failed call does not stall the tab's queue", async () => {
     const page = fakePage(1, { "Runtime.evaluate": () => ({ result: { type: "number", value: 1 } }) });
     const { call } = setup({ a: page });
-    await expect(call("a", "browser_click", { uid: "9_9" })).rejects.toThrow(/older snapshot/);
+    await expect(call("a", "browser_click", { uid: "9_9" })).rejects.toThrow(/no uid 9_9/);
     await expect(call("a", "browser_evaluate", { expression: "1" })).resolves.toEqual([{ type: "text", text: "1" }]);
   });
 
@@ -130,17 +130,43 @@ describe("agent tools", () => {
     expect(order).toEqual(["shieldFocus", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent"]);
   });
 
-  it("uids die with the next snapshot and with a revived guest", async () => {
-    const page = fakePage(1, { "Accessibility.getFullAXTree": () => TREE, "DOM.getBoxModel": () => BOX });
-    const revived = fakePage(2, { "Accessibility.getFullAXTree": () => TREE, "DOM.getBoxModel": () => BOX });
-    const pages: Record<string, Page> = { a: page };
+  it("an element keeps its uid while its page lives, and loses it with a revived guest or another document", async () => {
+    let loaderId = "one";
+    const answers = {
+      "Accessibility.getFullAXTree": () => TREE,
+      "DOM.getBoxModel": () => BOX,
+      "Page.getFrameTree": () => ({ frameTree: { frame: { loaderId } } }),
+    };
+    const pages: Record<string, Page> = { a: fakePage(1, answers) };
     const { call } = setup(pages);
-    const old = /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
-    await call("a", "browser_snapshot");
-    await expect(call("a", "browser_click", { uid: old })).rejects.toThrow("Take a new snapshot");
-    const fresh = /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
-    pages.a = revived;
-    await expect(call("a", "browser_click", { uid: fresh })).rejects.toThrow("older snapshot");
+    const button = async () => /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
+    const uid = await button();
+    expect(await button()).toBe(uid);
+    expect(textOf(await call("a", "browser_click", { uid }))).toMatch(/^Clicked button "Go"/);
+    // The next document may number another element the same.
+    loaderId = "two";
+    await expect(call("a", "browser_click", { uid })).rejects.toThrow('button "Go" was on the page before this one. Take a new snapshot.');
+    const next = await button();
+    expect(next).not.toBe(uid);
+    pages.a = fakePage(2, answers);
+    await expect(call("a", "browser_click", { uid: next })).rejects.toThrow("Take a new snapshot");
+  });
+
+  it("waits for text to come or to go, however the page draws it", async () => {
+    let body: string | null = "SIGNED\n  IN";
+    const { call, advance } = setup({ a: fakePage(1, { "Runtime.evaluate": () => ({ result: { type: "string", value: body } }) }) });
+    expect(textOf(await call("a", "browser_wait_for", { text: "Signed in" }))).toBe('"Signed in" is on the page.');
+    const failed = expect(call("a", "browser_wait_for", { text: "signed in", gone: true, timeout_s: 1 })).rejects.toThrow(
+      '"signed in" did not go away within 1 s.',
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    advance(2_000);
+    await failed;
+    // Between two documents there is nothing to read, and that is not the text gone.
+    body = null;
+    const gone = call("a", "browser_wait_for", { text: "signed in", gone: true });
+    setTimeout(() => (body = "Bye"), 300);
+    expect(textOf(await gone)).toBe('"signed in" is no longer on the page.');
   });
 
   it("drives the page whatever the person did, telling the window before each input", async () => {

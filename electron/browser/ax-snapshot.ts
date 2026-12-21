@@ -6,6 +6,10 @@
  *     uid=3_7 button "Place order"
  *     uid=3_8 textbox "Email" value="ada@example.com" required
  *
+ * An element keeps its uid from one snapshot of the page to the next, so what
+ * an agent read before an action still names it after, and two snapshots can be
+ * compared line by line.
+ *
  * Pure: it takes `Accessibility.getFullAXTree`'s nodes and gives back the
  * text and the uid → DOM node map the input tools resolve against.
  */
@@ -37,7 +41,7 @@ const TRANSPARENT = new Set(["none", "generic", "presentation", "LabelText", "Li
 /** A field shows its value on its own line; its inner editor would repeat it. */
 const LEAF = new Set(["textbox", "searchbox", "InlineTextBox"]);
 
-/** "3_7": the snapshot it came from, then the node's place in it. */
+/** "3_7": the snapshot the node first showed up in, then its place among that one's new nodes. */
 export function parseUid(uid: string): { snapshot: number; index: number } | null {
   const match = /^(\d+)_(\d+)$/.exec(uid.trim());
   if (!match) return null;
@@ -87,7 +91,13 @@ function attributes(node: AXNode, role: string): string[] {
   return out;
 }
 
-export function formatAxTree(nodes: readonly AXNode[], snapshot: number): AxSnapshot {
+/** `before` are the uids of the last snapshot of the same document, which its elements keep. */
+export function formatAxTree(
+  nodes: readonly AXNode[],
+  snapshot: number,
+  before: ReadonlyMap<string, UidTarget> = new Map(),
+): AxSnapshot {
+  const known = new Map([...before].map(([uid, target]) => [target.backendNodeId, uid]));
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
   const root = nodes.find((node) => !node.parentId || !byId.has(node.parentId));
   const lines: string[] = [];
@@ -128,7 +138,9 @@ export function formatAxTree(nodes: readonly AXNode[], snapshot: number): AxSnap
       } else {
         const parts: string[] = [];
         if (node.backendDOMNodeId !== undefined) {
-          const uid = `${snapshot}_${uids.size}`;
+          const kept = known.get(node.backendDOMNodeId);
+          // Two nodes of the tree may stand for one element: the first keeps its uid.
+          const uid = kept !== undefined && !uids.has(kept) ? kept : `${snapshot}_${uids.size}`;
           const label = text ? `${role} "${clean(text)}"` : role;
           uids.set(uid, { backendNodeId: node.backendDOMNodeId, label });
           parts.push(`uid=${uid}`);

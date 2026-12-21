@@ -70,9 +70,19 @@ test("B1: a tab opened, read, filled, clicked and captured through the relay", a
   const title = text(await tool("browser_evaluate", { expression: "document.title" }));
   assert.equal(title, '"Sent ada@example.com L"');
 
-  // An old uid is refused once the page has been read again.
+  // An element keeps its uid when the page is read again, and several steps go in one call, which says what they changed.
   await tool("browser_snapshot");
-  await assert.rejects(tool("browser_act", { action: "click", uid: uid(/uid=(\S+) button "Send"/) }), /Take a new snapshot/);
+  const did = text(
+    await tool("browser_act", {
+      steps: [
+        { action: "fill", uid: uid(/uid=(\S+) textbox "Email"/), value: "bob@example.com" },
+        { action: "click", uid: uid(/uid=(\S+) button "Send"/) },
+      ],
+    }),
+  );
+  assert.match(did, /^1\. Filled textbox "Email".*\n2\. Clicked button "Send"/);
+  assert.match(did, /Changed on the page:[^]*textbox "Email" value="bob@example\.com"/);
+  assert.equal(text(await tool("browser_evaluate", { expression: "document.title" })), '"Sent bob@example.com L"');
 
   const [shot] = await tool("browser_screenshot");
   assert.equal(shot?.type, "image");

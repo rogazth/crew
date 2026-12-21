@@ -81,4 +81,18 @@ describe("parseUid", () => {
     expect(parseUid("button")).toBeNull();
     expect(parseUid("1_")).toBeNull();
   });
+
+  it("keeps an element's uid from one snapshot to the next, and gives a new one a new uid", () => {
+    const first = formatAxTree(nodes, 1);
+    const changed = nodes.map((node) => {
+      if (node.name?.value === "Place order") return { ...node, name: { value: "Placing order" } };
+      if (node.role?.value === "checkbox") return { ...node, backendDOMNodeId: 9001 };
+      return node;
+    });
+    const after = formatAxTree(changed, 2, first.uids);
+    expect(after.text).toContain('uid=1_14 button "Placing order"');
+    expect(after.text).toContain("uid=2_13 checkbox");
+    const before = new Set(first.text.split("\n"));
+    expect(after.text.split("\n").filter((line) => before.has(line))).toHaveLength(19);
+  });
 });

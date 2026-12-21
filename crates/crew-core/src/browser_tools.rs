@@ -31,6 +31,17 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(55);
 /// `browser_wait_for` waits this long by default, and never longer than the cap.
 const WAIT_DEFAULT_S: u64 = 10;
 const WAIT_MAX_S: u64 = 50;
+/// The most steps one `browser_act` takes.
+const STEPS_MAX: usize = 10;
+/// What each step after the first adds to the call: a click that loads a page waits up to 10 s for it.
+const STEP_TIMEOUT: Duration = Duration::from_secs(12);
+/// Reading the page again once they are done.
+const LOOK_TIMEOUT: Duration = Duration::from_secs(15);
+/// A page that has not changed yet is read once more after this long.
+const LOOK_AGAIN: Duration = Duration::from_millis(400);
+/// How much of the page an action or a wait that failed says back.
+const CHANGES_MAX: usize = 5000;
+const PAGE_MAX: usize = 3000;
 /// A tab `open_tab` made is known before the window has saved its strip.
 const OPENED_GRACE_MS: i64 = 30_000;
 
@@ -56,6 +67,10 @@ pub fn budget(tool: &str, args: &Value) -> Option<Duration> {
     match tool {
         "open_tab" | "browser_navigate" | "show_tab" => Some(LOAD_TIMEOUT),
         "browser_wait_for" => Some(CALL_TIMEOUT + Duration::from_secs(wait_secs(args))),
+        "browser_act" => {
+            let more = steps(args).map_or(0, |steps| steps.len().clamp(1, STEPS_MAX) - 1);
+            Some(CALL_TIMEOUT + STEP_TIMEOUT * more as u32 + LOOK_TIMEOUT)
+        }
         _ if is_browser_tool(tool) => Some(CALL_TIMEOUT),
         _ => None,
     }
@@ -70,6 +85,11 @@ pub fn user_wait(tool: &str) -> Option<Duration> {
 
 fn wait_secs(args: &Value) -> u64 {
     args.get("timeout_s").and_then(Value::as_u64).unwrap_or(WAIT_DEFAULT_S).clamp(1, WAIT_MAX_S)
+}
+
+/// The steps of a `browser_act`, when it gives any: some models send an empty list for an argument they leave out.
+fn steps(args: &Value) -> Option<&Vec<Value>> {
+    args.get("steps").and_then(Value::as_array).filter(|steps| !steps.is_empty())
 }
 
 fn tab_prop() -> Value {
@@ -169,23 +189,29 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "browser_snapshot",
-            description: "Read the page as an accessibility tree: roles, names and values, with a uid on each element you can act on. Take one before browser_act; uids last until the next snapshot of the tab.",
+            description: "Read the page as an accessibility tree: roles, names and values, with a uid on each element you can act on. An element keeps its uid while the page is open.",
             schema: with_tab(json!({}), &[]),
             audience: Audience::EVERYONE,
             cli: vec![cli("tabs", "snapshot").eg("crew tabs snapshot --tab 12")],
         },
         Tool {
             name: "browser_act",
-            description: "Act on the page like a person: click or hover an element (uid from the last snapshot), fill a text field, text area or select with value (replacing what is there), type text key by key into whatever has focus, or press a key or chord (key: Enter, Tab, Escape, ArrowDown, Backspace, Meta+A, Control+Shift+K).",
+            description: "Act on the page like a person: click or hover an element, fill a text field, text area or select with value (replacing what is there), type text key by key into whatever has focus, or press a key or chord (Enter, ArrowDown, Meta+A, Control+Shift+K). It answers what changed on the page, so there is no need for a browser_snapshot after it.",
             schema: with_tab(
                 json!({
                     "action": { "type": "string", "enum": ACTS.map(|(action, _)| action) },
-                    "uid": { "type": "string", "description": "click, hover, fill: the element, from the last snapshot." },
+                    "uid": { "type": "string", "description": "click, hover, fill: the element, from browser_snapshot." },
                     "value": { "type": "string", "description": "fill: the new value." },
                     "text": { "type": "string", "description": "type: what to type." },
-                    "key": { "type": "string", "description": "press: a key or chord." }
+                    "key": { "type": "string", "description": "press: a key or chord." },
+                    "steps": {
+                        "type": "array",
+                        "maxItems": STEPS_MAX,
+                        "items": { "type": "object" },
+                        "description": "Instead of action: several in order, such as a whole form, each an object with action and its fields. It stops at the first that fails."
+                    }
                 }),
-                &["action"],
+                &[],
             ),
             audience: Audience::EVERYONE,
             cli: vec![
@@ -205,10 +231,11 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "browser_wait_for",
-            description: "Wait until some text shows up in the page.",
+            description: "Wait until some text shows up in the page, or with gone until it leaves it.",
             schema: with_tab(
                 json!({
                     "text": { "type": "string" },
+                    "gone": { "type": "boolean" },
                     "timeout_s": { "type": "integer", "minimum": 1, "maximum": WAIT_MAX_S }
                 }),
                 &["text"],
@@ -268,6 +295,8 @@ pub struct BrowserTools {
     /// Tabs of the user's browser a session opened, and whose holder key:
     /// only those a session may close.
     openers: Arc<Mutex<HashMap<String, String>>>,
+    /// What each tab's driver last read of it, by holder key: what an action's answer is compared with.
+    seen: Arc<Mutex<HashMap<String, (String, String)>>>,
     /// Tabs `open_tab` made, until the window's strip has them, and the host each went to.
     opened: Arc<Mutex<HashMap<String, (Located, i64)>>>,
 }
@@ -294,6 +323,7 @@ impl BrowserTools {
             own,
             access: Access::new(),
             openers: Arc::default(),
+            seen: Arc::default(),
             opened: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -365,6 +395,7 @@ impl BrowserTools {
     pub fn session_gone(&self, session_id: &str) {
         self.own.session_gone(session_id);
         lock(&self.openers).retain(|_, opener| opener != session_id);
+        lock(&self.seen).retain(|_, (key, _)| key != session_id);
     }
 
     pub fn relay(&self) -> &BrowserRelay {
@@ -395,7 +426,8 @@ impl BrowserTools {
             "browser_wait_for" => self.wait_for(workspace_id, holder, args),
             "browser_act" => self.act(workspace_id, holder, args),
             "browser_activity" => self.activity(workspace_id, holder, args),
-            "browser_snapshot" | "browser_screenshot" | "browser_evaluate" => self.drive(workspace_id, holder, tool, args),
+            "browser_snapshot" => self.snapshot(workspace_id, holder, args),
+            "browser_screenshot" | "browser_evaluate" => self.drive(workspace_id, holder, tool, args),
             _ => Err(format!("Unknown browser tool \"{tool}\"")),
         }
     }
@@ -701,6 +733,7 @@ impl BrowserTools {
             .map_err(|e| self.user_error(e))?;
         self.tab_closed(&tab);
         lock(&self.openers).remove(&tab);
+        lock(&self.seen).remove(&tab);
         Ok(noted(text(format!("Closed {tab}.")), granted))
     }
 
@@ -734,36 +767,120 @@ impl BrowserTools {
             return Err("text is required".into());
         }
         let mut args = args.clone();
-        args["timeout_s"] = json!(wait_secs(&args));
-        self.drive(workspace_id, holder, "browser_wait_for", &args)
+        let secs = wait_secs(&args);
+        args["timeout_s"] = json!(secs);
+        self.drive(workspace_id, holder, "browser_wait_for", &args).map_err(|error| {
+            // Any other error may be the tab taken from the caller: not theirs to read.
+            if !error.contains(&format!("within {secs} s.")) {
+                return error;
+            }
+            match self.look(workspace_id, holder, &args, LOOK_TIMEOUT) {
+                Some(look) => look.noted(format!("{error} On the page now:\n{}", clipped(&look.page, PAGE_MAX))),
+                None => error,
+            }
+        })
     }
 
     pub fn snapshot(&self, workspace_id: &str, holder: &Holder, args: &Value) -> Result<Value, String> {
-        self.drive(workspace_id, holder, "browser_snapshot", args)
+        let out = self.drive(workspace_id, holder, "browser_snapshot", args)?;
+        self.saw(holder, args, first_text(&out));
+        Ok(out)
     }
 
-    /// `browser_act`: the action's own arguments checked here, then the
-    /// window's call for that action.
+    /// Keeps what `holder` just read of the tab, and gives back what it had read before.
+    fn saw(&self, holder: &Holder, args: &Value, page: &str) -> Option<String> {
+        let tab = self.tab_for(holder, args).ok()?;
+        let last = lock(&self.seen).insert(tab, (holder.key.clone(), page.to_string()));
+        last.filter(|(key, _)| *key == holder.key).map(|(_, page)| page)
+    }
+
+    /// The tab's page, read for an answer.
+    fn look(&self, workspace_id: &str, holder: &Holder, args: &Value, within: Duration) -> Option<Look> {
+        let args = args.get("tab").map_or_else(|| json!({}), |tab| json!({ "tab": tab }));
+        let out = self.drive_within(workspace_id, holder, "browser_snapshot", &args, Some(within)).ok()?;
+        let page = first_text(&out).to_string();
+        let notes = out.as_array().map(|blocks| texts(&json!(blocks[1.min(blocks.len())..]))).unwrap_or_default();
+        Some(Look { before: self.saw(holder, &args, &page), page, notes })
+    }
+
+    /// `browser_act`: one action, or its `steps` in order up to the first that
+    /// fails, and then what changed on the page since the caller last read it.
     pub fn act(&self, workspace_id: &str, holder: &Holder, args: &Value) -> Result<Value, String> {
-        let actions = || ACTS.map(|(action, _)| action).join(", ");
-        let action = arg(args, "action").ok_or_else(|| format!("action is required: one of {}", actions()))?;
-        let (_, call) = ACTS
-            .iter()
-            .find(|(name, _)| *name == action)
-            .ok_or_else(|| format!("action is one of {}, not {action}", actions()))?;
-        // `value` may be empty: filling a field with nothing clears it.
-        let missing: Vec<&str> = act_needs(action)
-            .iter()
-            .copied()
-            .filter(|name| match *name {
-                "value" => args.get("value").and_then(Value::as_str).is_none(),
-                _ => arg(args, name).is_none(),
-            })
-            .collect();
-        if !missing.is_empty() {
-            return Err(format!("{action} needs {}", missing.join(" and ")));
+        let steps: Vec<Value> = match steps(args) {
+            None => vec![args.clone()],
+            Some(_) if arg(args, "action").is_some() => return Err("Give action or steps, not both".into()),
+            Some(steps) if steps.len() > STEPS_MAX => return Err(format!("steps takes up to {STEPS_MAX}")),
+            Some(steps) => steps.clone(),
+        };
+        let many = steps.len() > 1;
+        // All of them before any: half a form is worse than none.
+        let mut calls = Vec::new();
+        for (at, step) in steps.iter().enumerate() {
+            let call = act_call(step).map_err(|e| if many { format!("Step {}: {e}", at + 1) } else { e })?;
+            let mut step = step.clone();
+            match args.get("tab") {
+                Some(tab) => step["tab"] = tab.clone(),
+                None => drop(step.as_object_mut().and_then(|step| step.remove("tab"))),
+            }
+            calls.push((call, step));
         }
-        self.drive(workspace_id, holder, call, args)
+        let mut until = None;
+        let mut done: Vec<String> = Vec::new();
+        let mut failed = None;
+        for (at, (call, step)) in calls.iter().enumerate() {
+            let left = until.map(|until: std::time::Instant| until.saturating_duration_since(std::time::Instant::now()));
+            let out = match left {
+                Some(left) if left.is_zero() => Err("the time of this call ran out.".into()),
+                left => self.drive_within(workspace_id, holder, call, step, left.map(|left| left.min(CALL_TIMEOUT))),
+            };
+            // The first may have waited on the user, out of this call's time.
+            until.get_or_insert_with(|| std::time::Instant::now() + STEP_TIMEOUT * (calls.len() - 1) as u32);
+            match out {
+                Ok(out) => done.push(if many { format!("{}. {}", at + 1, texts(&out)) } else { texts(&out) }),
+                Err(error) => {
+                    failed = Some(if many { format!("Step {} of {} failed: {error}", at + 1, calls.len()) } else { error });
+                    break;
+                }
+            }
+        }
+        let did = done.join("\n");
+        let Some(error) = failed else {
+            let changed = self.changed(workspace_id, holder, args, true);
+            return Ok(text([Some(did), changed].into_iter().flatten().collect::<Vec<_>>().join("\n")));
+        };
+        // What it did before that stands, and so does a page that is no longer the one read.
+        let mut lines = vec![error];
+        if !did.is_empty() {
+            lines.push(format!("Done before it:\n{did}"));
+        }
+        if !did.is_empty() || lines[0].contains(NEW_SNAPSHOT) {
+            if let Some(changed) = self.changed(workspace_id, holder, args, false) {
+                lines[0] = lines[0].replace(NEW_SNAPSHOT, "");
+                lines.push(changed);
+            }
+        }
+        Err(lines.join("\n"))
+    }
+
+    /// What is on the page now that was not when `holder` last read it, or
+    /// `None` when it never did, or the page cannot be read. `patient` gives a
+    /// page that has not changed a moment to.
+    fn changed(&self, workspace_id: &str, holder: &Holder, args: &Value, patient: bool) -> Option<String> {
+        let tab = self.tab_for(holder, args).ok()?;
+        if lock(&self.seen).get(&tab).is_none_or(|(key, _)| *key != holder.key) {
+            return None;
+        }
+        let began = std::time::Instant::now();
+        let mut look = self.look(workspace_id, holder, args, LOOK_TIMEOUT)?;
+        let before = look.before.take()?;
+        if look.page == before && patient {
+            std::thread::sleep(LOOK_AGAIN);
+            let left = LOOK_TIMEOUT.saturating_sub(began.elapsed());
+            if let Some(again) = self.look(workspace_id, holder, args, left) {
+                look = Look { notes: look.noted(again.notes), ..again };
+            }
+        }
+        Some(look.noted(changes(&before, &look.page)))
     }
 
     /// `browser_activity`: the console or the network, by `kind`.
@@ -786,6 +903,18 @@ impl BrowserTools {
     /// Resolves the tab, checks it is the caller's to touch, takes or renews
     /// the lease, and hands the call to the window for as long as its budget.
     fn drive(&self, workspace_id: &str, holder: &Holder, tool: &str, args: &Value) -> Result<Value, String> {
+        self.drive_within(workspace_id, holder, tool, args, None)
+    }
+
+    /// [`Self::drive`] as a part of a longer call, with what is left of its time.
+    fn drive_within(
+        &self,
+        workspace_id: &str,
+        holder: &Holder,
+        tool: &str,
+        args: &Value,
+        within: Option<Duration>,
+    ) -> Result<Value, String> {
         let now = now_millis();
         let tab = self.tab_for(holder, args)?;
         if OwnBrowser::is_tab(&tab) {
@@ -811,7 +940,7 @@ impl BrowserTools {
         };
         // The wait may have outlasted the lease: taken again, and the call's time starts now.
         self.leases.claim(&tab, workspace_id, holder, now_millis())?;
-        let budget = Budget::of(tool, args);
+        let budget = within.map_or_else(|| Budget::of(tool, args), Budget::new);
         self.relay
             .call(host, &tab, tool, args.clone(), Some(page_ref(&page)), budget.left())
             .map(|out| noted(out, granted))
@@ -1025,7 +1154,10 @@ struct Budget {
 
 impl Budget {
     fn of(tool: &str, args: &Value) -> Self {
-        let total = budget(tool, args).unwrap_or(CALL_TIMEOUT);
+        Self::new(budget(tool, args).unwrap_or(CALL_TIMEOUT))
+    }
+
+    fn new(total: Duration) -> Self {
         Self { total, until: std::time::Instant::now() + total }
     }
 
@@ -1037,6 +1169,113 @@ impl Budget {
     fn left(&self) -> Duration {
         self.until.saturating_duration_since(std::time::Instant::now()).max(Duration::from_secs(5))
     }
+}
+
+/// A tab's page, read by Crew to answer a call.
+struct Look {
+    /// What the caller had read of it before.
+    before: Option<String>,
+    page: String,
+    /// What the browser had to say besides, such as a popup that opened late.
+    notes: String,
+}
+
+impl Look {
+    /// `said`, and those notes after it.
+    fn noted(&self, said: String) -> String {
+        [said.as_str(), self.notes.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// How both browsers end an error a fresh snapshot answers.
+const NEW_SNAPSHOT: &str = " Take a new snapshot.";
+
+/// The window's name for one action, once its own arguments are there.
+fn act_call(args: &Value) -> Result<&'static str, String> {
+    let actions = || ACTS.map(|(action, _)| action).join(", ");
+    let action = arg(args, "action").ok_or_else(|| format!("action is required: one of {}", actions()))?;
+    let (_, call) =
+        ACTS.iter().find(|(name, _)| *name == action).ok_or_else(|| format!("action is one of {}, not {action}", actions()))?;
+    // `value` may be empty: filling a field with nothing clears it.
+    let missing: Vec<&str> = act_needs(action)
+        .iter()
+        .copied()
+        .filter(|name| match *name {
+            "value" => args.get("value").and_then(Value::as_str).is_none(),
+            _ => arg(args, name).is_none(),
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("{action} needs {}", missing.join(" and ")));
+    }
+    Ok(call)
+}
+
+/// A snapshot's own text: notes about the page come after it.
+fn first_text(out: &Value) -> &str {
+    out[0]["text"].as_str().unwrap_or_default()
+}
+
+fn texts(out: &Value) -> String {
+    out.as_array().into_iter().flatten().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// As many whole lines as fit in `max` characters, and how many were left out.
+fn clipped(page: &str, max: usize) -> String {
+    let mut size = 0;
+    let kept: Vec<&str> = page
+        .lines()
+        .take_while(|line| {
+            size += line.chars().count() + 1;
+            size <= max
+        })
+        .collect();
+    match page.lines().count() - kept.len() {
+        0 => page.to_string(),
+        left => format!("{}\n… {left} more lines: browser_snapshot reads them.", kept.join("\n")),
+    }
+}
+
+/// A line's uid: "3_7" of `  uid=3_7 button "Go"`.
+fn line_uid(line: &str) -> Option<&str> {
+    line.trim_start().strip_prefix("uid=")?.split(' ').next()
+}
+
+/// How a snapshot marks the element the keyboard goes to.
+const FOCUSED: &str = " focused";
+
+/// What `now` has that `before` did not, as its own lines, uids included, and
+/// what is gone. Another page altogether is given as it is.
+fn changes(before: &str, now: &str) -> String {
+    if before.lines().next().and_then(line_uid) != now.lines().next().and_then(line_uid) {
+        return format!("Another page now:\n{}", clipped(now, CHANGES_MAX));
+    }
+    // Focus moving is told by the element that has it now, not by the one that had it, nor by the page around it.
+    let still = |line: &str| line.trim_start().replacen(FOCUSED, "", 1);
+    let was: std::collections::HashSet<&str> = before.lines().map(str::trim_start).collect();
+    let was_still: std::collections::HashSet<String> = before.lines().map(still).collect();
+    let took_focus = |line: &str| line.contains(FOCUSED) && !line.contains(" RootWebArea") && !was.contains(line.trim_start());
+    let new: Vec<&str> = now.lines().filter(|line| took_focus(line) || !was_still.contains(&still(line))).collect();
+    let uids: std::collections::HashSet<&str> = now.lines().filter_map(line_uid).collect();
+    let gone: Vec<&str> = before
+        .lines()
+        .filter(|line| line_uid(line).is_some_and(|uid| !uids.contains(uid)))
+        .filter_map(|line| line.trim_start().split_once(' ').map(|(_, what)| what))
+        .collect();
+    let mut out = Vec::new();
+    if !new.is_empty() {
+        out.push(format!("Changed on the page:\n{}", clipped(&new.join("\n"), CHANGES_MAX)));
+    }
+    if !gone.is_empty() {
+        const NAMED: usize = 5;
+        let named = gone.iter().take(NAMED).copied().collect::<Vec<_>>().join(", ");
+        let more = if gone.len() > NAMED { format!(" and {} more", gone.len() - NAMED) } else { String::new() };
+        out.push(format!("No longer there: {named}{more}."));
+    }
+    if out.is_empty() {
+        return "Nothing changed on the page.".into();
+    }
+    out.join("\n")
 }
 
 fn no_tab(tab: &str) -> String {
@@ -1461,6 +1700,111 @@ mod tests {
         let refused = tools.activity("w1", &me, &tab(json!({ "kind": "storage" }))).expect_err("refused");
         assert_eq!(refused, "kind is console or network, not storage");
         assert!(seen.try_recv().is_err(), "nothing refused reached the window");
+    }
+
+    /// A window whose page is what `page` holds, and whose actions all work but on uid 1_9.
+    fn with_page(pages: &[&str]) -> (BrowserTools, mpsc::Receiver<Value>) {
+        let store = store();
+        strip(&store, "w1", &["browser:a"]);
+        let pages: Mutex<std::collections::VecDeque<String>> = Mutex::new(pages.iter().map(|page| page.to_string()).collect());
+        answering(store, move |payload| match payload["tool"].as_str().unwrap() {
+            "browser_snapshot" => {
+                let mut pages = pages.lock().unwrap();
+                let page = if pages.len() > 1 { pages.pop_front().unwrap() } else { pages[0].clone() };
+                Ok(json!([{ "type": "text", "text": page }]))
+            }
+            "browser_wait_for" => Err("\"Saved\" did not appear within 1 s.".into()),
+            _ if payload["args"]["uid"] == "1_9" => Err("There is no uid 1_9 in the last snapshot. Take a new snapshot.".into()),
+            tool => Ok(json!([{ "type": "text", "text": format!("Did {tool}.") }])),
+        })
+    }
+
+    const FORM: &str = "uid=1_0 RootWebArea \"Sign up\"\n  uid=1_1 textbox \"Email\"\n  uid=1_2 button \"Send\"";
+
+    #[test]
+    fn an_action_answers_what_changed_since_the_page_was_last_read() {
+        let sent = "uid=1_0 RootWebArea \"Sign up\"\n  uid=1_1 textbox \"Email\" value=\"ada@x.co\"\n  uid=2_2 status \"Sent\"";
+        let next = "uid=3_0 RootWebArea \"Welcome\"\n  uid=3_1 heading \"Hello\"";
+        let (tools, seen) = with_page(&[FORM, sent, sent, sent, next]);
+        let (me, ada) = (Holder::user(), BrowserTools::holder(&session("w1", "auto")));
+        let act = |args: Value| tools.act("w1", &me, &args).map(|out| body(&out).to_string());
+        let press = json!({ "tab": "browser:a", "action": "press", "key": "Enter" });
+        assert_eq!(act(press.clone()).unwrap(), "Did browser_press.", "nobody read the page before it");
+        assert_eq!(seen.try_iter().count(), 1);
+
+        tools.call("w1", &me, "browser_snapshot", &json!({ "tab": "browser:a" })).unwrap();
+        assert_eq!(
+            act(json!({ "tab": "browser:a", "action": "click", "uid": "1_2" })).unwrap(),
+            "Did browser_click.\nChanged on the page:\n  uid=1_1 textbox \"Email\" value=\"ada@x.co\"\n  uid=2_2 status \"Sent\"\nNo longer there: button \"Send\"."
+        );
+        assert_eq!(act(press.clone()).unwrap(), "Did browser_press.\nNothing changed on the page.");
+        assert_eq!(act(press.clone()).unwrap(), format!("Did browser_press.\nAnother page now:\n{next}"));
+
+        // What one caller read is not what another did.
+        tools.release_tab("w1", &me, &json!({ "tab": "browser:a" })).unwrap();
+        let hers = tools.act("w1", &ada, &press).unwrap();
+        assert_eq!(body(&hers), "Did browser_press.");
+    }
+
+    #[test]
+    fn steps_run_in_order_up_to_the_first_that_fails() {
+        let filled = FORM.replace("\"Email\"", "\"Email\" value=\"ada@x.co\"");
+        let (tools, seen) = with_page(&[FORM, &filled]);
+        let me = Holder::user();
+        let act =
+            |steps: Value| tools.act("w1", &me, &json!({ "tab": "browser:a", "steps": steps })).map(|out| body(&out).to_string());
+        let fill = json!({ "action": "fill", "uid": "1_1", "value": "ada@x.co" });
+        let send = json!({ "action": "click", "uid": "1_2" });
+        let lost = json!({ "action": "click", "uid": "1_9" });
+
+        assert_eq!(act(json!([fill, { "action": "click" }])).unwrap_err(), "Step 2: click needs uid");
+        assert_eq!(act(Value::Array(vec![fill.clone(); 11])).unwrap_err(), "steps takes up to 10");
+        let both = json!({ "tab": "browser:a", "action": "click", "uid": "1_2", "steps": [fill] });
+        assert_eq!(tools.act("w1", &me, &both).unwrap_err(), "Give action or steps, not both");
+        assert_eq!(seen.try_iter().count(), 0, "nothing was done");
+
+        assert_eq!(act(json!([fill, send])).unwrap(), "1. Did browser_fill.\n2. Did browser_click.");
+        let calls: Vec<Value> = seen.try_iter().collect();
+        assert_eq!(
+            calls.iter().map(|call| call["tool"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["browser_fill", "browser_click"]
+        );
+
+        tools.snapshot("w1", &me, &json!({ "tab": "browser:a" })).unwrap();
+        assert_eq!(
+            act(json!([fill, lost, send])).unwrap_err(),
+            "Step 2 of 3 failed: There is no uid 1_9 in the last snapshot.\nDone before it:\n1. Did browser_fill.\nChanged on the page:\n  uid=1_1 textbox \"Email\" value=\"ada@x.co\""
+        );
+        let calls: Vec<Value> = seen.try_iter().collect();
+        assert_eq!(calls.iter().filter(|call| call["tool"] == "browser_click").count(), 1, "the third never ran");
+        assert!(budget("browser_act", &json!({ "steps": vec![fill; 10] })).unwrap() < Duration::from_secs(180));
+    }
+
+    #[test]
+    fn a_wait_that_runs_out_says_what_is_on_the_page() {
+        let (tools, _) = with_page(&[FORM]);
+        let wait = json!({ "tab": "browser:a", "text": "Saved", "timeout_s": 1 });
+        let error = tools.wait_for("w1", &Holder::user(), &wait).unwrap_err();
+        assert_eq!(error, format!("\"Saved\" did not appear within 1 s. On the page now:\n{FORM}"));
+    }
+
+    #[test]
+    fn focus_is_told_by_the_element_that_took_it() {
+        let before = "uid=1_0 RootWebArea \"App\" focused\n  uid=1_1 button \"One\" focused\n  uid=1_2 button \"Two\"";
+        let now = "uid=1_0 RootWebArea \"App\"\n  uid=1_1 button \"One\"\n  uid=1_2 button \"Two\" focused";
+        assert_eq!(changes(before, now), "Changed on the page:\n  uid=1_2 button \"Two\" focused");
+        assert_eq!(changes(now, &now.replace(" focused", "")), "Nothing changed on the page.");
+    }
+
+    #[test]
+    fn a_long_answer_is_cut_at_a_whole_line() {
+        let page = (0..100).map(|i| format!("uid=1_{i} link \"Post\"")).collect::<Vec<_>>().join("\n");
+        let cut = clipped(&page, 60);
+        assert_eq!(
+            cut,
+            "uid=1_0 link \"Post\"\nuid=1_1 link \"Post\"\nuid=1_2 link \"Post\"\n… 97 more lines: browser_snapshot reads them."
+        );
+        assert_eq!(clipped(&page, 10_000), page);
     }
 
     #[test]

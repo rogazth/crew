@@ -510,9 +510,16 @@ pub fn crew_label(name: &str, input: &Map<String, Value>) -> Option<String> {
             Some("type") => about("Type", quoted("text")),
             Some("press") => about("Press", short("key")),
             Some(action) => capitalized(action),
-            None => "Act on the page".into(),
+            None => match input.get("steps").and_then(Value::as_array).map_or(0, Vec::len) {
+                0 | 1 => "Act on the page".into(),
+                steps => format!("Act on the page, {steps} steps"),
+            },
         },
         "browser_screenshot" => "Screenshot the page".into(),
+        "browser_wait_for" if input.get("gone") == Some(&Value::Bool(true)) => match quoted("text") {
+            Some(text) => format!("Wait for {text} to go"),
+            None => "Wait for some text to go".into(),
+        },
         "browser_wait_for" => about("Wait for", quoted("text")),
         "browser_activity" => match action.as_deref() {
             Some("console") => "Read the console".into(),
@@ -847,7 +854,13 @@ mod tests {
             ("browser_snapshot", serde_json::json!({}), "Read the page"),
             ("browser_act", serde_json::json!({ "action": "fill", "uid": "1_4", "value": "Groceries" }), "Fill in “Groceries”"),
             ("browser_act", serde_json::json!({ "action": "press", "key": "Enter" }), "Press Enter"),
+            (
+                "browser_act",
+                serde_json::json!({ "steps": [{ "action": "click" }, { "action": "click" }] }),
+                "Act on the page, 2 steps",
+            ),
             ("browser_wait_for", serde_json::json!({ "text": "Saved" }), "Wait for “Saved”"),
+            ("browser_wait_for", serde_json::json!({ "text": "Saving", "gone": true }), "Wait for “Saving” to go"),
             ("browser_screenshot", serde_json::json!({}), "Screenshot the page"),
             ("browser_evaluate", serde_json::json!({ "expression": "document.title" }), "Run document.title on the page"),
             ("create_bot", serde_json::json!({ "name": "Helper" }), "Create bot Helper"),
