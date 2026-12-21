@@ -120,6 +120,11 @@ impl VaultHost {
         })
     }
 
+    /// This run of the daemon, the same for every client: its hello carries it.
+    pub fn boot(&self) -> &str {
+        &self.boot
+    }
+
     /// At the daemon's start: the link it kept, or the listener it had.
     pub fn resume(self: &Arc<Self>) {
         if let Some(config) = self.read_link() {
@@ -356,8 +361,14 @@ impl VaultHost {
         S: futures_util::Sink<Message> + Unpin,
         R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
     {
-        let hello =
-            proto::event("hello", proto::Hello { protocol: proto::PROTOCOL, version: env!("CARGO_PKG_VERSION").to_string() });
+        let hello = proto::event(
+            "hello",
+            proto::Hello {
+                protocol: proto::PROTOCOL,
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                boot: Some(self.boot.clone()),
+            },
+        );
         let Ok(hello) = hello.and_then(|event| serde_json::to_string(&event)) else { return };
         if sink.send(Message::Text(hello.into())).await.is_err() {
             return;

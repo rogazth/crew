@@ -965,7 +965,12 @@ stale?: boolean, };
 /**
  * The daemon's first message after a good `auth`, sent as the `hello` event.
  */
-export type Hello = { protocol: number, version: string, };
+export type Hello = { protocol: number, version: string, 
+/**
+ * Changes each time the daemon starts. Stream ids start over with it, so
+ * a client that finds a new one drops what it queued for the old ones.
+ */
+boot?: string, };
 
 export type HistoryClear = { 
 /**

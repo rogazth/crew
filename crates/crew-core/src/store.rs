@@ -727,6 +727,13 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (64, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 65 {
+        let tx = conn.unchecked_transaction()?;
+        // Machines behind an ssh tunnel all sit at 127.0.0.1: one per ssh destination.
+        tx.execute_batch(crate::remote::MIGRATION_ENDPOINT_BY_SSH)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (65, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

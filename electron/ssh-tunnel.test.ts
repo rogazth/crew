@@ -34,6 +34,8 @@ function fakeSsh(mode: "dies" | "listens", said = "ssh: connect to host atlas po
     const child = new EventEmitter() as EventEmitter & { stderr: EventEmitter & { setEncoding(): void }; kill(): void; pid: number };
     child.stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
     child.pid = 4242;
+    // Running, as a real child reads until it exits.
+    Object.assign(child, { exitCode: null, signalCode: null });
     const exit = (code: number | null) => {
       Object.assign(child, { exitCode: code ?? 0, signalCode: null });
       child.emit("exit", code, null);
@@ -125,5 +127,36 @@ describe("tunnel trace", () => {
     const said = String(named("tunnel.down")[0]?.fields.said);
     expect(said).toBe('secret="…" invalid type: string "…", expected u32');
     expect(said).not.toContain("hunter2");
+  });
+});
+
+describe("an edited machine", () => {
+  beforeEach(() => {
+    lines.length = 0;
+  });
+
+  it("opens its tunnel again to the new destination or user, and keeps it while nothing changed", async () => {
+    const live = fakeSsh("listens");
+    const spawned: string[][] = [];
+    const run = ((command: string, args: string[], opts: unknown) => {
+      spawned.push(args);
+      return (live.run as unknown as (c: string, a: string[], o: unknown) => ChildProcess)(command, args, opts);
+    }) as unknown as typeof spawn;
+    const tunnels = new Tunnels(run);
+    const first = await tunnels.ensure("atlas", target, 17877);
+    await tunnels.ensure("atlas", { ...target }, 17877);
+    expect(spawned).toHaveLength(1);
+
+    const moved = await tunnels.ensure("atlas", { ...target, destination: "atlas-new" }, 17877);
+    expect(spawned).toHaveLength(2);
+    expect(spawned[1]?.at(-1)).toBe("atlas-new");
+    expect(moved.port).not.toBe(first.port);
+    expect(named("tunnel.down")[0]?.fields.dropped).toBe(false);
+
+    await tunnels.ensure("atlas", { ...target, destination: "atlas-new", user: "ada" }, 17877);
+    expect(spawned).toHaveLength(3);
+    expect(spawned[2]).toContain("ada");
+    tunnels.closeAll();
+    live.close();
   });
 });
