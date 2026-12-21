@@ -903,8 +903,8 @@ mod tests {
 
     const TAIL: &str = "<history>\n[user] hola\n[you] hola a ti\n</history>";
 
-    /// The providers that take the persona in the prompt itself. opencode's
-    /// is an instruction entry of its session (`turns/opencode.rs`).
+    /// The providers that take the persona in the prompt itself: a grok from before
+    /// `takes_rules`. opencode's is an instruction entry of its session (`turns/opencode.rs`).
     fn turn_prompts(history: Option<&str>) -> Vec<String> {
         vec![grok::build_grok_prompt(PERSONA, history, "y ahora?", &[])]
     }
@@ -1041,7 +1041,7 @@ mod tests {
         let (method, params) = codex::thread_request(&codex_thread(None, None));
         assert_eq!(method, "thread/start", "{params}");
         assert!(params.get("threadId").is_none(), "{params}");
-        let (method, params) = grok::session_request("/w", None, &serde_json::json!([]));
+        let (method, params) = grok::session_request("/w", None, &serde_json::json!([]), None);
         assert_eq!(method, "session/new", "{params}");
         assert!(params.get("sessionId").is_none(), "{params}");
     }
@@ -1075,10 +1075,10 @@ mod tests {
         assert_eq!(codex["threadId"], "thread-1", "{codex}");
         assert_eq!(codex["model"], "gpt", "a resume without its model runs config.toml's: {codex}");
 
-        let (method, grok) = grok::session_request("/w", Some("grok-1"), &serde_json::json!([]));
+        let (method, grok) = grok::session_request("/w", Some("grok-1"), &serde_json::json!([]), None);
         assert_eq!(method, "session/load", "{grok}");
         assert_eq!(grok["sessionId"], "grok-1", "{grok}");
-        let (method, grok) = grok::session_request("/w", None, &serde_json::json!([]));
+        let (method, grok) = grok::session_request("/w", None, &serde_json::json!([]), None);
         assert_eq!(method, "session/new", "{grok}");
     }
 

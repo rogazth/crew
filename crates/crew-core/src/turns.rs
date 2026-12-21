@@ -4264,18 +4264,6 @@ impl TurnHost {
         self.settling.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id)
     }
 
-    /// The prompt of a turn that carries on the provider's conversation, for a
-    /// CLI that takes it as one document: the persona and the job on the first
-    /// turn, the text alone once its conversation is being carried on, or
-    /// when there is no persona (the user's own session).
-    fn child_prompt(&self, persona: Option<&str>, resumed: bool, params: &TurnStart) -> String {
-        let text = crate::providers::with_files(params.text.trim(), &path_list(params, &HashSet::new()));
-        match persona {
-            Some(persona) if !resumed => crate::providers::assemble(persona.to_string(), None, &text),
-            _ => text,
-        }
-    }
-
     fn run_claude(&self, session: crate::session::Session, params: TurnStart, history: Option<Memory>) -> TurnOutcome {
         let outcome = self.claude_turn(&session, &params, history);
         self.claude_turn_ended(&session, &outcome);

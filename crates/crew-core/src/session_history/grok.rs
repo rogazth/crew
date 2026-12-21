@@ -213,7 +213,7 @@ fn usage_of(update: &Map<String, Value>) -> TurnUsage {
 /// A submitted prompt. `<user_query>` is the wrapper around it. Anything else
 /// that starts with `<` (`<user_info>`, `<git_status>`, a reminder) was injected,
 /// except a text that opens with a tag Crew writes (`<session>`, `<message>`…):
-/// a session of the user's gets its prompt pasted on its first message, and a
+/// a session of the user's on an older grok gets its prompt pasted on its first message, and a
 /// session that then looks empty would be cleared as disposable.
 fn user_prompt(update: &Map<String, Value>) -> Option<String> {
     let text = chunk_text(update)?;

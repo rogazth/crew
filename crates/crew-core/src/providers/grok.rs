@@ -84,8 +84,9 @@ fn permission_flag(autonomy: &Autonomy) -> Option<&'static str> {
     }
 }
 
-/// ACP has no system channel, so a bot's turn is one document: persona, the
-/// tail of the conversation, then what is being asked. Images go as paths:
+/// A turn's message: the tail of the conversation, when a bot's session is new, then what is being asked.
+/// `persona` goes ahead of both only for a grok that cannot take it in its own system prompt
+/// ([`takes_rules`]); it is empty otherwise. Images go as paths:
 /// an `image` content block is accepted and the model does not see it
 /// (measured: a red PNG was called green; `read_file` on the same path was
 /// right).
@@ -105,6 +106,16 @@ pub fn initialize_params() -> Value {
     })
 }
 
+/// The first grok seen to put `session/new`'s `_meta.rules` in the session's system prompt, where a load finds it
+/// again and a compaction does not touch it. 1.0.62 takes the field and says nothing of it, so this asks the version.
+const RULES_SINCE: &str = "1.0.112";
+
+/// Whether the grok that answered `initialize` takes its instructions with the session.
+pub fn takes_rules(initialized: &Value) -> bool {
+    let version = initialized.pointer("/_meta/agentVersion").and_then(Value::as_str).unwrap_or_default();
+    version == RULES_SINCE || crate::provider_status::is_newer(version, RULES_SINCE)
+}
+
 /// Crew's MCP server over stdio. `type` is what grok's `session/new` takes.
 /// Each bound connector account follows it, in the same shape and with the
 /// same env.
@@ -122,12 +133,17 @@ pub fn mcp_servers(mcp: Option<&(String, Vec<String>)>, env: &[(String, String)]
 
 /// `session/new`, or `session/load` of the conversation a child carries on.
 /// The permission mode is the process, so neither request carries a mode in
-/// `_meta`. A load uses the same folder and the same MCP servers.
-pub fn session_request(cwd: &str, resume: Option<&str>, servers: &Value) -> (&'static str, Value) {
-    match resume {
-        Some(id) => ("session/load", json!({ "sessionId": id, "cwd": cwd, "mcpServers": servers })),
-        None => ("session/new", json!({ "cwd": cwd, "mcpServers": servers })),
+/// `_meta`. A load uses the same folder and the same MCP servers. `rules` is what a new session is told in its
+/// system prompt, for a grok that [`takes_rules`]; a load keeps the ones it was opened with.
+pub fn session_request(cwd: &str, resume: Option<&str>, servers: &Value, rules: Option<&str>) -> (&'static str, Value) {
+    if let Some(id) = resume {
+        return ("session/load", json!({ "sessionId": id, "cwd": cwd, "mcpServers": servers }));
     }
+    let mut params = json!({ "cwd": cwd, "mcpServers": servers });
+    if let Some(rules) = rules {
+        params["_meta"] = json!({ "rules": rules });
+    }
+    ("session/new", params)
 }
 
 /// A load failed because the session is not there. An auth failure is not
@@ -956,10 +972,10 @@ mod tests {
         let params = set_config_params("sid", "model", "grok-4.5");
         assert_eq!(params["value"], "grok-4.5");
         assert!(params["value"].as_str().is_some(), "the value is a string, not an object");
-        let (method, created) = session_request("/work", None, &json!([]));
+        let (method, created) = session_request("/work", None, &json!([]), None);
         assert_eq!(method, "session/new");
         assert!(created.get("_meta").is_none(), "permission mode is the process, not session meta");
-        let (method, loaded) = session_request("/work", Some("sid"), &json!([]));
+        let (method, loaded) = session_request("/work", Some("sid"), &json!([]), None);
         assert_eq!(method, "session/load");
         assert_eq!(loaded["mcpServers"], json!([]));
         assert_eq!(loaded["cwd"], "/work");
@@ -968,6 +984,18 @@ mod tests {
         let prompt = prompt_params("sid", "hi", "p1");
         assert_eq!(prompt["_meta"]["promptId"], "p1");
         assert_eq!(cancel_params("sid")["_meta"]["cancelTrigger"], "ctrl_c");
+    }
+
+    #[test]
+    fn a_new_session_takes_its_instructions_from_the_version_that_reads_them() {
+        let (_, created) = session_request("/work", None, &json!([]), Some("Be brief."));
+        assert_eq!(created["_meta"], json!({ "rules": "Be brief." }));
+        let (_, loaded) = session_request("/work", Some("sid"), &json!([]), Some("Be brief."));
+        assert!(loaded.get("_meta").is_none(), "a load keeps the ones it was opened with: {loaded}");
+        for (version, takes) in [("1.0.112", true), ("1.0.116", true), ("1.1.0", true), ("1.0.62", false), ("1.0.111", false)] {
+            assert_eq!(takes_rules(&json!({ "_meta": { "agentVersion": version } })), takes, "{version}");
+        }
+        assert!(!takes_rules(&json!({ "protocolVersion": 1 })), "one that does not say its version");
     }
 
     #[test]
