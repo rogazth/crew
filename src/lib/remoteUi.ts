@@ -2,14 +2,10 @@ import type { SettingsSectionId } from "./settings";
 
 export const LAST_MACHINE = "remote:last";
 
-export function recentKey(envId: string): string {
-  return `remote:recent:${envId}`;
-}
-
 type OpenOn = (envId: string) => void;
 let openOn: OpenOn | null = null;
 
-/** The window's ⌘O picker, started on one machine's folders. */
+/** The new-workspace dialog, for a workspace on that machine. */
 export function setOpenWorkspaceOn(fn: OpenOn | null) {
   openOn = fn;
 }

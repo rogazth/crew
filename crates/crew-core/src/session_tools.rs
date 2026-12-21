@@ -503,7 +503,8 @@ impl SessionTools {
         let total = shown.len();
         let page: Vec<&Session> = shown.into_iter().skip(from).take(limit).collect();
 
-        let folder = crate::workspace::get(&self.store, workspace)?.map(|row| row.path);
+        // The repository its branches come from, where git lists them.
+        let folder = crate::workspace::get(&self.store, workspace)?.and_then(|row| row.branch_base.path);
         let branches: HashMap<String, Option<String>> = match &folder {
             Some(folder) if page.iter().any(|row| row.worktree.is_some()) => {
                 crate::worktree::branches(folder).into_iter().collect()
@@ -1159,6 +1160,10 @@ impl SessionTools {
             row.service_tier.clone(),
             row.autonomy.clone(),
         )?;
+        // Where the caller works, not where its workspace is by now.
+        if let (true, Some(me)) = (stays_here(args.get("worktree")), caller.session_id()) {
+            session::start_where(&self.store, &row.id, me)?;
+        }
         let row = session::get(&self.store, row.id.clone())?.unwrap_or(row);
         (self.on_created)(&row);
         // The prompt is the first letter between the two: the pair's thread
@@ -1498,15 +1503,14 @@ impl SessionTools {
         name: &str,
     ) -> Result<(Option<String>, bool), String> {
         let here = caller.worktree().map(str::to_string);
-        let wanted = text(wanted).unwrap_or_else(|| "current".into());
-        if wanted == "current" {
+        if stays_here(wanted) {
             return Ok((here, false));
         }
+        let wanted = text(wanted).unwrap_or_default();
         let folder = match &here {
             Some(tree) if std::path::Path::new(tree).is_dir() => tree.clone(),
-            _ => crate::workspace::get(&self.store, workspace.to_string())?
-                .map(|row| row.path)
-                .ok_or_else(|| "Workspace not found".to_string())?,
+            // A new branch comes from the workspace's repository, or is refused with why.
+            _ => crate::workspace::branch_base(&self.store, workspace)?,
         };
         if wanted == "new" {
             let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
@@ -2042,7 +2046,8 @@ impl SessionTools {
     fn delete(&self, row: &Session) -> Result<Value, String> {
         let mut all = self.subagents_below(row)?;
         all.push(row.clone());
-        let folder = crate::workspace::get(&self.store, row.workspace_id.clone())?.map(|workspace| workspace.path);
+        let folder =
+            crate::workspace::get(&self.store, row.workspace_id.clone())?.and_then(|workspace| workspace.branch_base.path);
         for one in &all {
             let (Some(tree), Some(folder)) = (one.worktree.as_deref(), folder.as_deref()) else { continue };
             if !std::path::Path::new(tree).is_dir() {
@@ -2345,6 +2350,11 @@ fn tool_output(detail: &crew_protocol::ToolDetail) -> Option<&str> {
         ToolDetail::Output { text } => Some(text.as_str()),
         _ => None,
     }
+}
+
+/// Whether a new session's `worktree` asks for the caller's own folder, as leaving it out does.
+fn stays_here(wanted: Option<&Value>) -> bool {
+    text(wanted).is_none_or(|wanted| wanted == "current")
 }
 
 /// "codex: fix the login test", from the first words of the job.
@@ -7655,6 +7665,93 @@ time.sleep(600)
         w.settle(id);
         let launches = w.launches();
         assert_eq!(launches.len(), 1);
+    }
+
+    /// A session goes on in the folder it started in when its workspace moves
+    /// into its own, and what it starts with `current`, or without saying,
+    /// works there with it: a subagent, and a session it launches.
+    #[test]
+    fn current_is_the_folder_the_caller_works_in_not_where_its_workspace_moved() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let here = w.dir.to_string_lossy().into_owned();
+        let moved = w.dir.join("moved");
+        std::fs::create_dir_all(&moved).unwrap();
+        w.turns
+            .store()
+            .with(|conn| {
+                conn.execute(
+                    "UPDATE workspaces SET path = ?2, root = ?2 WHERE id = ?1",
+                    rusqlite::params![w.workspace, moved.to_string_lossy()],
+                )
+            })
+            .unwrap();
+        let works_in = |tool: &str, args: Value| {
+            let out = w.call(&parent, tool, args).expect(tool);
+            let id = out["id"].as_str().expect("id").to_string();
+            w.settle(&id);
+            session::cwd(w.turns.store(), &w.row(&id)).unwrap()
+        };
+        assert_eq!(works_in("delegate", json!({ "provider": "opencode", "prompt": "x" })), here);
+        assert_eq!(works_in("delegate", json!({ "provider": "opencode", "prompt": "x", "worktree": "current" })), here);
+        assert_eq!(works_in("start_session", json!({ "provider": "opencode", "prompt": "x" })), here);
+        let user = Caller::User { workspace_id: Some(w.workspace.clone()) };
+        let out = w.call(&user, "delegate", json!({ "provider": "opencode", "prompt": "x" })).expect("the user's");
+        let row = w.settle(out["id"].as_str().unwrap());
+        assert_eq!(session::cwd(w.turns.store(), &row).unwrap(), moved.to_string_lossy(), "the user starts where it is now");
+    }
+
+    /// A workspace made from a name has a folder of its own, which is no
+    /// repository: a new branch comes from its one repository, and with none
+    /// the agent is told why there is no branch to make.
+    #[test]
+    fn a_new_worktree_in_a_workspace_of_its_own_comes_from_its_repository() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let folders = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = folders.clone();
+        let trees = w.dir.join("trees");
+        let tools = SessionTools::with_worktrees(
+            w.turns.clone(),
+            Arc::new(|_: &Session| {}),
+            Arc::new(move |folder: &str, branch: &str| {
+                seen.lock().unwrap().push(folder.to_string());
+                let path = trees.join(crate::worktree::slug(branch));
+                std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+                Ok(Worktree {
+                    path: path.to_string_lossy().into_owned(),
+                    branch: Some(branch.to_string()),
+                    main: false,
+                    add: 0,
+                    del: 0,
+                    dirty: 0,
+                    locked: None,
+                })
+            }),
+        );
+        let store = w.turns.store();
+        store
+            .with(|conn| {
+                conn.execute("UPDATE workspaces SET root = path WHERE id = ?1", rusqlite::params![w.workspace])?;
+                conn.execute("DELETE FROM placement_repos WHERE workspace_id = ?1", rusqlite::params![w.workspace])
+            })
+            .expect("made from a name, with no repository");
+        let args = json!({ "provider": "opencode", "prompt": "x", "worktree": "new", "name": "Fix login" });
+        let delegate =
+            |args: &Value| tools.run(&parent, "delegate", &crate::tools::with_effort(&parent, "delegate", args.clone()));
+        let refused = delegate(&args).err().expect("no repository to branch from");
+        assert!(refused.contains("Add one in the workspace’s settings"), "{refused}");
+        assert!(folders.lock().unwrap().is_empty());
+
+        let shop = std::env::temp_dir().join(format!("crew-st-shop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&shop).expect("shop");
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&shop).status().expect("git").success());
+        let repo = crate::placement::link(store, &w.workspace, &shop.to_string_lossy()).expect("linked");
+        assert_eq!(repo.state, "ready");
+        let Ok(ToolOutput::Value(out)) = delegate(&args) else { panic!("a branch of its repository") };
+        assert_eq!(*folders.lock().unwrap(), vec![repo.path.clone()], "made from the repository, not the workspace's folder");
+        w.settle(out["id"].as_str().unwrap());
+        let _ = std::fs::remove_dir_all(&shop);
     }
 
     /// A subagent keeps its conversation: stopped, it takes its parent's

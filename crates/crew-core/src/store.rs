@@ -117,6 +117,16 @@ impl Store {
         f(&conn).map_err(|e| e.to_string())
     }
 
+    /// `with`, in one transaction: committed when `f` succeeds, rolled back
+    /// when it fails with its own message.
+    pub fn with_tx<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let out = f(&tx)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
     /// Who hears what changed: the daemon, which tells the window.
     pub fn set_listener(&self, listener: Listener) {
         *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener);
@@ -707,6 +717,14 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         // A session's unsent draft goes with its row (see the constant).
         tx.execute_batch(crate::session::MIGRATION_V63)?;
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (63, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
+    if current < 64 {
+        let tx = conn.unchecked_transaction()?;
+        // Each workspace's slug and folder of its own, its repos, and the
+        // folder each session started in (see `placement::migrate_v64`).
+        crate::placement::migrate_v64(&tx, &crate::paths::workspaces())?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (64, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
     Ok(())

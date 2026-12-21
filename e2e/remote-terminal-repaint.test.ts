@@ -8,7 +8,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import type { Workspace } from "../src/lib/types.ts";
-import { addRemote, launchCrew, newTabPick, MOD, pressChord, remoteRequest, typeInTerminal, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, MOD, newTabPick, openFolderOn, pressChord, remoteRequest, typeInTerminal, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
 
 // Draws a frame, then rewrites one line in place, padded so the ring wraps
 // within a second. On SIGWINCH it clears and draws the whole frame, as Ink does.
@@ -45,18 +45,8 @@ test("a TUI that draws by difference shows its whole frame after the window relo
     remote = await addRemote(crew, "devbox");
     const api = await crew.makeRepo("api");
     await writeFile(path.join(api, "draw.cjs"), DRAW);
-    const window = crew.window;
 
-    await pressChord(crew, `${MOD}+o`);
-    const machine = window.getByRole("option", { name: /devbox/ });
-    await machine.waitFor();
-    await waitFor(() => machine.evaluate((row) => /\d+ ms/.test(row.textContent ?? "")), { message: "the machine answers" });
-    await window.keyboard.press(`${MOD}+2`);
-    const field = window.getByLabel("Folder on devbox");
-    await field.waitFor();
-    await field.fill(`${api}/`);
-    await window.keyboard.press(`${MOD}+Enter`);
-    await workspaceMark(crew, "api").waitFor();
+    await openFolderOn(crew, remote, api);
     const workspaces = await remoteRequest<Workspace[]>(remote, "workspace_list");
     assert.equal(workspaces.length, 1);
 

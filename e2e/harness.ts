@@ -1441,6 +1441,19 @@ export async function addRemote(crew: Crew, name = "devbox", opts: { latencyMs?:
 }
 
 /** One RPC straight to the remote daemon, the way a second window would. */
+/**
+ * A workspace on `remote` over a folder there, as ones made before workspaces had folders of their own, gone to:
+ * the setup for what runs in a remote folder. Making one from ⌘O is remote.test.ts's own.
+ */
+export async function openFolderOn(crew: Crew, remote: RemoteDaemon, dir: string, name = path.basename(dir)): Promise<Workspace> {
+  const workspace = await remoteRequest<Workspace>(remote, "workspace_create", { name, path: dir });
+  await crew.reload();
+  const mark = workspaceMark(crew, name);
+  await mark.waitFor({ timeout: 15_000 });
+  await mark.click();
+  return workspace;
+}
+
 export function remoteRequest<T>(remote: RemoteDaemon, method: string, params: object = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${remote.port}`);

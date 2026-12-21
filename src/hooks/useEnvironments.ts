@@ -28,56 +28,56 @@ type Deps = {
  */
 export function useEnvironments({ workspaces, active, closePage, openSettings, openTabIn }: Deps) {
   const links = useEnvStates();
-  /** Open, and the machine it starts on: null for the machine list. */
-  const [picker, setPicker] = useState<{ start: string | null } | null>(null);
+  /** ⌘O's machine list is open. */
+  const [picker, setPicker] = useState(false);
+  /** The new-workspace dialog is open, for a workspace on this machine. */
+  const [making, setMaking] = useState<string | null>(null);
   const hasRemotes = links.some((link) => link.id !== LOCAL);
-  const { create: pickLocalFolder, adopt, activate } = workspaces;
+  const { adopt, activate } = workspaces;
 
-  // ⌘O: the native dialog while this Mac is the only machine, the picker once there is another.
+  // ⌘O: the new-workspace dialog while this Mac is the only machine, the picker once there is another.
   const openWorkspace = useCallback(() => {
     closePage();
-    if (hasRemotes) setPicker({ start: null });
-    else void pickLocalFolder();
-  }, [closePage, hasRemotes, pickLocalFolder]);
+    if (hasRemotes) setPicker(true);
+    else setMaking(LOCAL);
+  }, [closePage, hasRemotes]);
 
-  const closePicker = useCallback(() => setPicker(null), []);
+  const closePicker = useCallback(() => setPicker(false), []);
 
-  const openLocal = useCallback(() => {
-    setPicker(null);
-    void pickLocalFolder();
-  }, [pickLocalFolder]);
+  /** The machine is chosen: the new-workspace dialog, for a workspace there. */
+  const makeOn = useCallback((envId: string) => {
+    setPicker(false);
+    setMaking(envId);
+  }, []);
+
+  const closeMaking = useCallback(() => setMaking(null), []);
+
+  const made = useCallback(
+    (workspace: Workspace) => {
+      setMaking(null);
+      closePage();
+      adopt(workspace);
+    },
+    [adopt, closePage],
+  );
 
   const addMachine = useCallback(() => {
-    setPicker(null);
+    setPicker(false);
     requestAddRemote();
     openSettings("environments");
   }, [openSettings]);
 
-  /** Opens `path` on `envId`, or goes to the workspace already open there. */
-  const openOn = useCallback(
-    async (envId: string, path: string, name: string) => {
-      const existing = workspaces.workspaces.find((item) => item.path === path && envOf(item.id) === envId);
-      const workspace = existing ?? (await api.createWorkspace(name, path, envId));
-      setPicker(null);
-      closePage();
-      if (existing) activate(existing.id);
-      else adopt(workspace);
-    },
-    [activate, adopt, closePage, workspaces.workspaces],
-  );
-
   /**
-   * A terminal tab on the machine: in the workspace on its home, or else in
-   * the first workspace it has, or in a new one on its home.
+   * A terminal tab on the machine: in its Home workspace, or else in the
+   * first workspace it has, or in a new one named after it.
    */
   const openTabOn = useCallback(
     async (envId: string, tab: Tab) => {
       const link = linkOf(envId);
-      const home = link?.home;
-      if (!link || link.status !== "online" || !home) throw new Error(`${link?.name ?? "That machine"} is not connected`);
+      if (!link || link.status !== "online") throw new Error(`${link?.name ?? "That machine"} is not connected`);
       const here = workspaces.workspaces.filter((item) => envOf(item.id) === envId);
-      const existing = here.find((item) => item.path === home) ?? here[0];
-      const workspace = existing ?? (await api.createWorkspace(link.name, home, envId));
+      const existing = here.find((item) => item.home) ?? here[0];
+      const workspace = existing ?? (await api.createNewWorkspace(link.name, [], envId));
       closePage();
       openTabIn(workspace.id, tab);
       if (existing) activate(existing.id);
@@ -171,7 +171,7 @@ export function useEnvironments({ workspaces, active, closePage, openSettings, o
   useEffect(() => {
     setOpenWorkspaceOn((envId) => {
       closePage();
-      setPicker({ start: envId });
+      setMaking(envId);
     });
     setSettingsOpener(openSettings);
     // A provider server's login runs on the machine whose CLI uses it.
@@ -195,5 +195,5 @@ export function useEnvironments({ workspaces, active, closePage, openSettings, o
     [links],
   );
 
-  return { links, picker, openWorkspace, closePicker, openLocal, addMachine, openOn, openTerminalOn, remoteOf };
+  return { links, picker, making, openWorkspace, closePicker, makeOn, closeMaking, made, addMachine, openTerminalOn, remoteOf };
 }

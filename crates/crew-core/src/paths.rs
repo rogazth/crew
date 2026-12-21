@@ -6,6 +6,10 @@
 //!   media, and `tmp/` for pastes, uploads and the files a run needs on disk.
 //! - **Work dir**: what the user works in. Worktrees go under it, and the
 //!   Home workspace's folder defaults to it.
+//! - **Workspaces dir**: one folder per workspace, with the repos it cloned
+//!   or links to, its branches, scratch files and bots. Beside the Home
+//!   folder when the launcher named one (`~/Crew/workspaces` in the installed
+//!   app), else in the work dir.
 //!
 //! The launcher that made the data dir says where the work dir is, once, in
 //! `layout.json` beside the database: the installed app keeps `~/.crew` and
@@ -29,6 +33,8 @@ pub struct LayoutFile {
     pub work_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_folder: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspaces_dir: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +42,7 @@ pub struct Layout {
     pub data: PathBuf,
     pub work: PathBuf,
     pub home_folder: PathBuf,
+    pub workspaces: PathBuf,
 }
 
 impl Layout {
@@ -52,10 +59,17 @@ impl Layout {
         Ok(Self::from_file(data, described))
     }
 
-    fn from_file(data: &Path, file: LayoutFile) -> Self {
+    pub fn from_file(data: &Path, file: LayoutFile) -> Self {
         let work = file.work_dir.unwrap_or_else(|| data.join("work"));
+        // A Home folder the launcher named is the user's own place (`~/Crew`),
+        // so the workspaces go beside it; one it did not name stays inside the
+        // work dir with everything else nobody described.
+        let workspaces = file.workspaces_dir.unwrap_or_else(|| match &file.home_folder {
+            Some(home) => home.join("workspaces"),
+            None => work.join("workspaces"),
+        });
         let home_folder = file.home_folder.unwrap_or_else(|| work.join("home"));
-        Self { data: data.to_path_buf(), work, home_folder }
+        Self { data: data.to_path_buf(), work, home_folder, workspaces }
     }
 }
 
@@ -115,6 +129,11 @@ pub fn home_folder() -> PathBuf {
     layout().home_folder.clone()
 }
 
+/// Where each workspace's own folder goes: `<workspaces>/<slug>`.
+pub fn workspaces() -> PathBuf {
+    layout().workspaces.clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +150,7 @@ mod tests {
         let layout = Layout::read(&data).expect("layout");
         assert_eq!(layout.work, data.join("work"));
         assert_eq!(layout.home_folder, data.join("work/home"));
+        assert_eq!(layout.workspaces, data.join("work/workspaces"));
     }
 
     #[test]
@@ -139,6 +159,16 @@ mod tests {
         std::fs::write(data.join(LAYOUT_FILE), r#"{"workDir":"/u/.crew","homeFolder":"/u/Crew"}"#).unwrap();
         let layout = Layout::read(&data).expect("layout");
         assert_eq!((layout.work, layout.home_folder), (PathBuf::from("/u/.crew"), PathBuf::from("/u/Crew")));
+        assert_eq!(layout.workspaces, PathBuf::from("/u/Crew/workspaces"));
+    }
+
+    #[test]
+    fn the_workspaces_follow_the_work_dir_without_a_home_folder_and_can_be_named() {
+        let data = temp();
+        std::fs::write(data.join(LAYOUT_FILE), r#"{"workDir":"/u/.crew-dev"}"#).unwrap();
+        assert_eq!(Layout::read(&data).expect("layout").workspaces, PathBuf::from("/u/.crew-dev/workspaces"));
+        std::fs::write(data.join(LAYOUT_FILE), r#"{"workDir":"/u/.crew","workspacesDir":"/srv/crew"}"#).unwrap();
+        assert_eq!(Layout::read(&data).expect("layout").workspaces, PathBuf::from("/srv/crew"));
     }
 
     #[test]

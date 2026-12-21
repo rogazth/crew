@@ -6937,7 +6937,8 @@ mod mailbox_tests {
         let launch = launches(&world)[0].clone();
         let folder = crate::bot_folder::get(world.host.test_store(), &keeper.id).unwrap().expect("a folder");
         assert!(folder.is_dir(), "{}", folder.display());
-        assert!(folder.ends_with("workspaces/w/bots/keeper"), "{}", folder.display());
+        let root = crate::workspace::get(world.host.test_store(), ws.clone()).unwrap().expect("workspace").root;
+        assert_eq!(folder, std::path::Path::new(&root).join("bots/keeper"), "in its workspace's own folder");
         let system = launch["system"].as_str().unwrap();
         assert!(system.contains(&format!("\nYour folder, for files you want to keep: {}\n", folder.display())), "{system}");
         assert_eq!(launch["env"][crate::bot_folder::ENV], json!(folder.to_string_lossy()), "{launch}");

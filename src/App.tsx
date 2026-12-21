@@ -67,12 +67,13 @@ import { PanePlaceContext } from "./surfaces/chat/panePlace";
 import { WorkspaceStart, focusWorkspaceStart } from "./surfaces/WorkspaceStart";
 import type { AgentChoice, ProviderId } from "./lib/providers";
 import type { NavPlace } from "./chrome/WorkspacePlaces";
-import { WorkspaceSettingsPage } from "./surfaces/WorkspaceSettingsPage";
+import { WorkspaceDialog, type WorkspaceDialogOpen } from "./surfaces/WorkspaceDialog";
 import { focus as focusBlock } from "./lib/transcript";
 import type { Session, Tab } from "./lib/types";
 
 /** Until the workspace's commands have loaded: one list, so the chats do not redraw. */
 const NO_PROCESSES: Process[] = [];
+/** The workspace dialog, making one: the same object each render, so the dialog keeps what it shows. */
 
 /**
  * Pages take over the main area; only settings swaps the sidebar too. They stack over
@@ -274,10 +275,12 @@ export function App() {
   // To the Services list, from the palette or a run's tab; already there, it stays as it is.
   const openServices = useCallback(() => !servicesOpen && showServices(), [servicesOpen, showServices]);
   // The workspace's place the main panel shows, and going to one; a session or a bot picked goes back to the tabs.
-  const navPlace: NavPlace = servicesOpen ? "services" : isRoutines ? "routines" : page.kind === "customize" ? "customize" : "tabs";
+  // Its Settings is a dialog over the page, not a page: the sidebar marks it while it is open.
+  const [editing, setEditing] = useState<WorkspaceDialogOpen | null>(null);
+  const navPlace: NavPlace = editing ? "customize" : servicesOpen ? "services" : isRoutines ? "routines" : "tabs";
   const pickPlace = (place: NavPlace) => {
     if (place === navPlace) return;
-    if (place === "customize") togglePage({ kind: "customize" });
+    if (place === "customize") return active && setEditing({ mode: "edit", workspace: active });
     if (place === "services") togglePage({ kind: "services" });
     if (place === "routines") togglePage({ kind: "routines", draft: null });
   };
@@ -296,6 +299,8 @@ export function App() {
   );
   const sheet = useBotSheet({ create, update, openSession: nav.openSession });
   const envs = useEnvironments({ workspaces, active, closePage, openSettings, openTabIn: nav.openTabIn });
+  // One object per machine, so the open dialog keeps what's typed while the window renders.
+  const making = useMemo<WorkspaceDialogOpen | null>(() => (envs.making ? { mode: "create", envId: envs.making } : null), [envs.making]);
 
   const { activate } = workspaces;
   const openNotified = useNotificationTarget({
@@ -483,7 +488,8 @@ export function App() {
           place: panePlace,
           places: panePlaces,
           onMove: paneMove,
-          onCreate: async (branch: string) => paneMove((await worktrees.create(branch)).path),
+          onCreate: worktrees.branching ? undefined : async (branch: string) => paneMove((await worktrees.create(branch)).path),
+          blocked: worktrees.branching,
         }
       : null;
 
@@ -568,19 +574,6 @@ export function App() {
           onOpenSignIn={nav.openSignIn}
           inset={!sidebarOpen}
           onClose={closePage}
-          renderCustomize={() =>
-            active && (
-              <WorkspaceSettingsPage
-                key={active.id}
-                workspace={active}
-                workspaces={workspaces.workspaces}
-                remote={envs.remoteOf(active)}
-                onRename={(name) => void workspaces.rename(active.id, name)}
-                onRemove={() => confirms.askWorkspace(active, tabs.unsavedIn(active.id))}
-                onManageConnectors={() => openSettings("connectors")}
-              />
-            )
-          }
           renderServices={() =>
             active && (
               <ServicesView
@@ -659,7 +652,8 @@ export function App() {
                     agents={startAgents}
                     defaultPath={work.placeIn ?? active.path}
                     onPlace={setStartIn}
-                    onCreateWorktree={async (branch) => setStartIn((await worktrees.create(branch)).path)}
+                    onCreateWorktree={worktrees.branching ? undefined : async (branch) => setStartIn((await worktrees.create(branch)).path)}
+                    branching={worktrees.branching}
                     onAsk={(text, choice, path, files) => newSession(choice, path === active.path ? null : path, text, files)}
                   />
                 ) : undefined
@@ -737,15 +731,29 @@ export function App() {
       </SlideShell>
 
 
-      {envs.picker && (
-        <MachinePalette
-          start={envs.picker.start}
-          onClose={envs.closePicker}
-          onThisMac={envs.openLocal}
-          onAdd={envs.addMachine}
-          onOpen={envs.openOn}
-        />
-      )}
+      {envs.picker && <MachinePalette onClose={envs.closePicker} onPick={envs.makeOn} onAdd={envs.addMachine} />}
+
+      <WorkspaceDialog
+        open={editing ?? making}
+        workspaces={workspaces.workspaces}
+        remoteOf={envs.remoteOf}
+        onCreated={(workspace, leftovers) => {
+          envs.made(workspace);
+          // Made, but something written after it was refused: the same dialog, now on the workspace, says what.
+          if (leftovers.length) setEditing({ mode: "edit", workspace, section: leftovers[0]!.section, leftovers });
+        }}
+        onClose={() => {
+          setEditing(null);
+          envs.closeMaking();
+        }}
+        onRename={(workspace, name) => void workspaces.rename(workspace.id, name)}
+        onRemove={(workspace) => confirms.askWorkspace(workspace, tabs.unsavedIn(workspace.id))}
+        onManageConnectors={() => {
+          setEditing(null);
+          envs.closeMaking();
+          openSettings("connectors");
+        }}
+      />
 
       {palette && active && (
         <CommandPalette

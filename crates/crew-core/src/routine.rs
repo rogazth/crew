@@ -2,7 +2,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::schedule::{describe_schedule, Schedule};
-use crate::session::{folder, row_to_session, Session, SESSION_COLUMNS, SESSION_COLUMN_COUNT};
+use crate::session::{folder, row_to_session, Session, SESSION_COLUMNS, SESSION_COLUMN_COUNT, STARTED_IN};
 use crate::store::{now_millis, Store};
 
 /// A standing order for one bot. `schedule` and `runs_json` are JSON the UI
@@ -64,7 +64,7 @@ pub fn list_for_session(store: &Store, session_id: String) -> Result<Vec<Routine
 pub fn list(store: &Store) -> Result<Vec<ScheduledRoutine>, String> {
     store.with(|conn| {
         let sql = format!(
-            "SELECT {ROUTINE_COLUMNS}, {SESSION_COLUMNS}, w.path
+            "SELECT {ROUTINE_COLUMNS}, {SESSION_COLUMNS}, {STARTED_IN}
              FROM routines r
              JOIN sessions s ON s.id = r.session_id
              LEFT JOIN bots b ON b.id = s.bot_id
@@ -86,7 +86,7 @@ pub fn list(store: &Store) -> Result<Vec<ScheduledRoutine>, String> {
 pub fn scheduled(store: &Store, id: String) -> Result<Option<ScheduledRoutine>, String> {
     store.with(|conn| {
         let sql = format!(
-            "SELECT {ROUTINE_COLUMNS}, {SESSION_COLUMNS}, w.path
+            "SELECT {ROUTINE_COLUMNS}, {SESSION_COLUMNS}, {STARTED_IN}
              FROM routines r
              JOIN sessions s ON s.id = r.session_id
              LEFT JOIN bots b ON b.id = s.bot_id

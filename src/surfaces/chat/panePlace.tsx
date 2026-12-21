@@ -23,7 +23,9 @@ export const PanePlaceContext = createContext<{
   place: Place;
   places: Place[];
   onMove: (path: string) => void;
-  onCreate: (branch: string) => Promise<void>;
+  /** Absent when no branch can be made here: `blocked` says why. */
+  onCreate?: ((branch: string) => Promise<void>) | undefined;
+  blocked?: string | null | undefined;
 } | null>(null);
 
 export const usePanePlace = (sessionId: string) => {
@@ -55,12 +57,15 @@ export function WorktreeFact({
   places,
   onMove,
   onCreate,
+  blocked,
 }: {
   place: Place;
   places: Place[];
   onMove: (path: string) => void;
   /** Makes the worktree for this branch and starts there; absent, the list only picks. */
-  onCreate?: (branch: string) => Promise<void>;
+  onCreate?: ((branch: string) => Promise<void>) | undefined;
+  /** Why no branch can be made here, shown on the badge when there is nothing to pick either. */
+  blocked?: string | null | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -119,7 +124,7 @@ export function WorktreeFact({
 
   if (!choosable)
     return (
-      <span className="ds-fact" title="The only worktree">
+      <span className="ds-fact" title={blocked ?? "The only worktree"}>
         {mark()}
         <span>{place.label}</span>
       </span>

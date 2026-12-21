@@ -20,9 +20,7 @@ export type Page =
   | { kind: "settings"; section: SettingsSectionId; sessionId?: string }
   | { kind: "routines"; draft: RoutineDraft | null; editId?: string }
   /** The workspace's services; `view`, what covers their list. */
-  | { kind: "services"; view?: ServiceOpen }
-  /** The workspace's settings, the sidebar's Settings. */
-  | { kind: "customize" };
+  | { kind: "services"; view?: ServiceOpen };
 
 type Props = {
   page: Page;
@@ -38,8 +36,6 @@ type Props = {
   onClose: () => void;
   /** What the Services page shows: the shell holds the services. */
   renderServices?: () => ReactNode;
-  /** What the workspace's Settings page shows. */
-  renderCustomize?: () => ReactNode;
 };
 
 /**
@@ -57,7 +53,6 @@ export function Pages({
   inset,
   onClose,
   renderServices,
-  renderCustomize,
 }: Props) {
   const bots = sessions.filter((session) => session.kind === "bot");
   const integrations = useIntegrationsTrail();
@@ -104,7 +99,6 @@ export function Pages({
     );
   }
   if (page.kind === "services" && renderServices) return sheet(<div className="h-full overflow-y-auto">{renderServices()}</div>);
-  if (page.kind === "customize" && renderCustomize) return sheet(renderCustomize());
   return null;
 }
 

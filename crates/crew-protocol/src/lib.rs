@@ -932,6 +932,220 @@ pub struct Workspace {
     /// Home: the window's own workspace, not a project the user opened.
     #[serde(default)]
     pub home: bool,
+    /// Its name as a folder name, fixed when it was made.
+    #[serde(default)]
+    pub slug: String,
+    /// Its own folder on this machine: `path` for Home, and for a workspace
+    /// made from a name alone. One opened on a folder of the user's keeps
+    /// `path` there, and this folder beside it.
+    #[serde(default)]
+    pub root: String,
+    /// The repositories it works with, in the order they were added.
+    #[serde(default)]
+    pub repos: Vec<WorkspaceRepo>,
+    /// The repository its branches come from, or why it has none. Missing
+    /// from a machine whose Crew is older: there, `path`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub branch_base: Option<BranchBase>,
+}
+
+/// The repository a workspace's branches come from, or why it has none:
+/// one of the two is set. Opened on a folder of the user's, it is that
+/// folder; made in a folder of its own, its one ready repository.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct BranchBase {
+    pub path: Option<String>,
+    /// Why it has none, in words for the person: "Branches across several
+    /// repositories are coming soon."
+    pub blocked: Option<String>,
+}
+
+/// A repository of a workspace.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct WorkspaceRepo {
+    /// Which repository it is, the same on every machine: `github.com/acme/shop`,
+    /// or for one with no remote, `local:` or `folder:` and where it is.
+    pub key: String,
+    /// The keys of its other remotes: a fork's upstream, say.
+    pub also: Vec<String>,
+    /// Its name in the workspace's `repos/` folder.
+    pub name: String,
+    /// Where it is on this machine.
+    pub path: String,
+    /// `cloned` (Crew cloned it), `imported` (Crew copied it from a folder of
+    /// the user's: `url` is that folder), or, for a folder of the user's a
+    /// workspace from before imports still links to: `linked` (a repo),
+    /// `local` (a repo with no remote) or `folder` (no repo at all).
+    pub origin: String,
+    /// `ready`, `cloning` (a clone or copy under way, or a linked folder being
+    /// brought in), `no-access` (the copy failed: see `error`),
+    /// `missing` (its folder is gone) or `overlap` (a folder that holds the
+    /// workspace's own, `error` = `holds`, or is inside it, `inside`).
+    pub state: String,
+    /// The address it was cloned from, without any name or password in it.
+    pub url: Option<String>,
+    /// Why the copy failed, in git's words, credentials taken out. On a
+    /// linked folder that is `ready`: why bringing it in failed.
+    pub error: Option<String>,
+}
+
+/// A repository to add: an address to clone, or a folder to copy in.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct RepoSource {
+    #[serde(default)]
+    #[ts(optional)]
+    pub url: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub path: Option<String>,
+}
+
+/// What `workspace_repo_inspect` says a source would be added as.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct RepoInspected {
+    pub name: String,
+    /// `None` for a folder with no remote: its key depends on the machine.
+    pub key: Option<String>,
+    pub origin: String,
+}
+
+/// Whether GitHub CLI (`gh`) on a machine can list the person's
+/// repositories: `missing` (not installed), `signed-out` (no session for
+/// github.com), `unreachable` (GitHub didn't answer in time), or `ready`,
+/// with the account it is signed in as.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct GithubStatus {
+    pub state: String,
+    pub login: Option<String>,
+}
+
+/// `github_status`, `github_repos`: on the machine of `workspace_id` (this
+/// one when none). `refresh` asks again instead of what was found before.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct GithubAsk {
+    #[serde(default)]
+    #[ts(optional)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub refresh: Option<bool>,
+}
+
+/// `github_search`: repositories on GitHub that match `query`.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct GithubSearchAsk {
+    #[serde(default)]
+    #[ts(optional)]
+    pub workspace_id: Option<String>,
+    pub query: String,
+}
+
+/// A repository on GitHub: `owner/name`, its line, whether it is private,
+/// when it was last pushed to (RFC 3339), and its address.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct GithubRepo {
+    pub full_name: String,
+    pub description: Option<String>,
+    pub private: bool,
+    pub pushed_at: Option<String>,
+    pub url: String,
+}
+
+/// An account or organization whose repositories couldn't be listed, and why.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct GithubOwnerFailed {
+    pub owner: String,
+    pub error: String,
+}
+
+/// `github_repos`: the person's repositories and their organizations', the
+/// most recently pushed first; those of an owner that failed are missing, and
+/// `failed` says which. `truncated`: the owners with more repositories than
+/// one list holds, whose others only a search finds.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct GithubRepos {
+    pub status: GithubStatus,
+    pub repos: Vec<GithubRepo>,
+    pub failed: Vec<GithubOwnerFailed>,
+    #[serde(default)]
+    pub truncated: Vec<String>,
+}
+
+/// `workspace_root_preview`: a workspace's name, and the repos it would be
+/// made with, in the order they would be added.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspacePreviewAsk {
+    pub name: String,
+    #[serde(default)]
+    pub repos: Vec<RepoSource>,
+}
+
+/// Where a new workspace would go, and the folder name each of its repos
+/// would get under `repos/` (`-2`, `-3`, … when two share one); `None` for a
+/// source that can't be added.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspacePreview {
+    pub root: String,
+    pub names: Vec<Option<String>>,
+}
+
+/// `workspace_create_new`: a workspace in a folder of its own, with its repos.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspaceCreateNew {
+    pub name: String,
+    #[serde(default)]
+    pub repos: Vec<RepoSource>,
+}
+
+/// `workspace_repo_add`: a repository for a workspace that is already made.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspaceRepoAdd {
+    pub id: String,
+    #[serde(flatten)]
+    pub source: RepoSource,
+}
+
+/// `workspace_repo_remove` and `workspace_repo_retry`.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspaceRepoKey {
+    pub id: String,
+    pub key: String,
+}
+
+/// `workspace_bring_in`: copy the folders of the user's a workspace still
+/// links to into its own folder; all of them, or `key`'s.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspaceBringIn {
+    pub id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]

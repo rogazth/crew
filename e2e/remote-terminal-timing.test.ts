@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import type { Session, Workspace } from "../src/lib/types.ts";
-import { addRemote, launchCrew, newTabPick, MOD, pressChord, typeInTerminal, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, newTabPick, typeInTerminal, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
 
 type Trace = { t: number; kind: "send" | "recv" | "frame"; url: string; id?: number | undefined; method?: string | undefined; ok?: boolean | undefined; stream?: number };
 
@@ -161,21 +161,13 @@ async function firstFrame(crew: Crew, port: number, start: number, label: string
   return report(label, start, events, port);
 }
 
-/** Opens the machine's repo through ⌘O, as a user does. */
-async function openOnMachine(crew: Crew, machine: string, dir: string, name: string): Promise<void> {
-  const window = crew.window;
-  await pressChord(crew, `${MOD}+o`);
-  await window.getByRole("option", { name: new RegExp(machine) }).waitFor();
-  await waitFor(
-    () => window.getByRole("option", { name: new RegExp(machine) }).evaluate((row) => /\d+ ms/.test(row.textContent ?? "")),
-    { message: "the machine answers its heartbeat" },
-  );
-  await window.keyboard.press(`${MOD}+2`);
-  const field = window.getByLabel(`Folder on ${machine}`);
-  await field.waitFor();
-  await field.fill(`${dir}/`);
-  await window.keyboard.press(`${MOD}+Enter`);
-  await workspaceMark(crew, name).waitFor();
+/** A workspace over the machine's folder, as ones made before workspaces had folders of their own; `host` reaches a real one. */
+async function openOnMachine(crew: Crew, remote: RemoteDaemon, dir: string, name: string, host?: string): Promise<void> {
+  await rpc<Workspace>(remote, "workspace_create", { name, path: dir }, host);
+  await crew.reload();
+  const mark = workspaceMark(crew, name);
+  await mark.waitFor({ timeout: 15_000 });
+  await mark.click();
 }
 
 /** The blank tab's Terminal row (a shell tab), timed to the first byte from `dialPort`. */
@@ -233,7 +225,7 @@ for (const latencyMs of [0, 60]) {
     try {
       remote = await addRemote(crew, "devbox", { latencyMs });
       const api = await crew.makeRepo("api");
-      await openOnMachine(crew, "devbox", api, "api");
+      await openOnMachine(crew, remote, api, "api");
       const workspace = await remoteWorkspace(remote, api);
 
       const cold = await newRemoteTerminal(crew, remote, workspace, `⌘T cold, ${latencyMs}ms`);
@@ -299,7 +291,7 @@ test("a terminal on a real machine shows its first bytes quickly", { skip: !real
       token,
     });
     await crew.reload();
-    await openOnMachine(crew, "real", dir, dir.split("/").pop()!);
+    await openOnMachine(crew, direct, dir, dir.split("/").pop()!, host!);
     created = (await rpcAt(host!, direct, "workspace_list")).find((row) => row.path === dir) ?? null;
     const times: Record<string, number> = {};
     // A bash prompt ends in "$ ".
@@ -333,7 +325,7 @@ test("a new terminal on another machine shows its output once", { skip: !process
   try {
     remote = await addRemote(crew, "devbox", { latencyMs: 60 });
     const api = await crew.makeRepo("api");
-    await openOnMachine(crew, "devbox", api, "api");
+    await openOnMachine(crew, remote, api, "api");
     const workspace = await remoteWorkspace(remote, api);
     await crew.window.evaluate(async () => {
       // Served by the dev server, not resolved here: typed by the one method it patches.

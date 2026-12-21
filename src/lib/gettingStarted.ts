@@ -24,7 +24,7 @@ export function parseTour(raw: string | null): TourMemory {
 export function tourSteps(home: Workspace | null, projects: Workspace[], sessions: Session[], memory: TourMemory): Step[] {
   return [
     { id: "ask", label: "Ask anything", done: home !== null && sessions.some((s) => s.workspaceId === home.id) },
-    { id: "folder", label: "Open a project folder", done: projects.length > 0 },
+    { id: "folder", label: "Make a workspace", done: projects.length > 0 },
     { id: "bot", label: "Meet your first bot", done: sessions.some((s) => s.kind === "bot") },
     { id: "browser", label: "Open a browser tab", done: memory.browser },
   ];

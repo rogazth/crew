@@ -1,5 +1,5 @@
-// Home: the workspace with no project. A fresh install lands in it, made with
-// its folder (~/Crew); a message from its start page starts a claude session
+// Home: the workspace a fresh install lands in, made with a folder of its own
+// among the others (~/Crew/workspaces/home); a message from its start page starts a claude session
 // there with that message; projects open under it on the rail, and it cannot
 // be removed.
 import assert from "node:assert/strict";
@@ -32,8 +32,9 @@ const homeMark = () => crew.window.locator("[data-home-mark]");
 
 test("a fresh install lands in home, made with its folder", async () => {
   const made = await home();
-  // The sandbox's data dir has no layout.json, so Home's folder is inside it.
-  assert.equal(made.path, path.join(crew.userData, "work", "home"));
+  // The sandbox's data dir has no layout.json, so the workspaces' folders are inside it, Home's among them.
+  assert.equal(made.path, path.join(crew.userData, "work", "workspaces", "home"));
+  assert.equal(made.root, made.path, "Home's sessions start in its own folder");
   assert.ok(existsSync(made.path), "home's folder was not made");
   await homeMark().and(crew.window.locator('[aria-current="true"]')).waitFor();
   await crew.window.getByRole("heading", { name: "Welcome to Crew" }).waitFor();

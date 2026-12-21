@@ -5,6 +5,11 @@ import { base64OfFile, CHUNK, extensionFor, fileSource, upload } from "./upload"
 import type { RoutineRow, ScheduledRoutine } from "./routines";
 import type { LinkPreview } from "./linkPreview";
 import type {
+  GithubAsk,
+  GithubRepo,
+  GithubRepos,
+  GithubSearchAsk,
+  GithubStatus,
   BuiltinConnector,
   VaultJoin,
   VaultMinted,
@@ -16,6 +21,12 @@ import type {
   ConfirmState,
   WorkspaceProfile,
   WorkspaceProfileSave,
+  RepoInspected,
+  RepoSource,
+  WorkspacePreview,
+  WorkspacePreviewAsk,
+  WorkspaceBringIn,
+  WorkspaceRepo,
   WorkspaceIcon,
   WorkspaceIconSet,
   BrowserLeases,
@@ -83,12 +94,58 @@ export async function pickFiles(): Promise<string[]> {
 
 export const listWorkspaces = (): Promise<Workspace[]> => client.request("workspace_list");
 
-/** Home, on this Mac: made with its folder the first time it is asked for. */
+/** Home, on this Mac: a workspace like any other, made in a folder of its own the first time it is asked for. */
 export const homeWorkspace = (): Promise<Workspace> => client.request("workspace_home");
 
 /** `envId` is the machine the folder is on. Omitted, the folder is on this Mac. */
 export const createWorkspace = (name: string, path: string, envId = "local"): Promise<Workspace> =>
   client.request("workspace_create", { name, path }, envId);
+/**
+ * A workspace in a folder of its own on `envId` (this Mac when omitted), with the repositories to clone or folders
+ * to copy into it.
+ */
+export const createNewWorkspace = (name: string, repos: RepoSource[], envId = "local"): Promise<Workspace> =>
+  client.request("workspace_create_new", { name, repos }, envId);
+
+/** Where a new workspace on `envId` would go, and the name each of `repos` would be saved under there. */
+export const previewWorkspace = (name: string, repos: RepoSource[], envId = "local"): Promise<WorkspacePreview> =>
+  client.request("workspace_root_preview", { name, repos } satisfies WorkspacePreviewAsk, envId);
+
+/** What an address or a folder would be added as, without adding it. */
+export const inspectRepo = (source: RepoSource, envId = "local"): Promise<RepoInspected> =>
+  client.request("workspace_repo_inspect", source, envId);
+
+/**
+ * Copies the folders a workspace from before still links to into it (all, or `key`'s), in the background:
+ * `workspace-changed` says how each went. Returns the keys being copied.
+ */
+export const bringIn = (id: string, key?: string): Promise<string[]> =>
+  client.request("workspace_bring_in", { id, ...(key ? { key } : {}) } satisfies WorkspaceBringIn);
+
+/** An address is cloned and a folder copied in the background: `workspace-changed` says when it is done. */
+export const addRepo = (id: string, source: RepoSource): Promise<WorkspaceRepo> =>
+  client.request("workspace_repo_add", { id, ...source });
+
+/** Takes it out of the workspace; the folder stays on disk. */
+export const removeRepo = (id: string, key: string): Promise<void> => client.request("workspace_repo_remove", { id, key });
+
+/**
+ * Whether GitHub CLI on the workspace's machine can list the person's repositories. With no workspace (one being
+ * made), on `envId`, this Mac when omitted.
+ */
+export const githubStatus = (workspaceId?: string, refresh = false, envId?: string): Promise<GithubStatus> =>
+  client.request("github_status", { ...(workspaceId ? { workspaceId } : {}), refresh } satisfies GithubAsk, workspaceId ? undefined : envId);
+
+/** The person's repositories and their organizations', with the owners that couldn't be listed. */
+export const githubRepos = (workspaceId?: string, refresh = false, envId?: string): Promise<GithubRepos> =>
+  client.request("github_repos", { ...(workspaceId ? { workspaceId } : {}), refresh } satisfies GithubAsk, workspaceId ? undefined : envId);
+
+/** Repositories across GitHub that match `query`. */
+export const githubSearch = (query: string, workspaceId?: string, envId?: string): Promise<GithubRepo[]> =>
+  client.request("github_search", { ...(workspaceId ? { workspaceId } : {}), query } satisfies GithubSearchAsk, workspaceId ? undefined : envId);
+
+/** Tries a clone or a copy that failed again. */
+export const retryRepo = (id: string, key: string): Promise<WorkspaceRepo> => client.request("workspace_repo_retry", { id, key });
 
 export const listWorktrees = (path: string): Promise<Worktree[]> =>
   client.request("worktree_list", { path });

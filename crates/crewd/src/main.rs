@@ -19,7 +19,11 @@ usage: crewd --data-dir <dir>   run the daemon (the Crew app does this)
        crewd --data-dir <dir> --supervised-by launchd
                                 run it as the LaunchAgent `crew daemon install` writes
        crewd serve --listen <host:port> [--data-dir <dir>]
-                                serve another machine's window over the network
+                                serve another machine's window over the network.
+                                Without --data-dir its data is ~/.crew/data and,
+                                unless that folder's layout.json says otherwise
+                                (\"workspacesDir\"), the workspaces' folders go
+                                in ~/Crew/workspaces
 
 Kept for one version, for configs that still name it:
   crewd --mcp                   now `crew mcp`";
@@ -158,6 +162,12 @@ fn start_daemon(args: &[String], served: Option<Supervisor>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // A server started by hand with no data dir is a person's own machine: its
+    // workspaces go where they would look for them, not inside `.crew/data`.
+    let served_workspaces = match (supervisor, flag(args, "--data-dir")) {
+        (Supervisor::Served, None) => std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Crew/workspaces")),
+        _ => None,
+    };
     let dir = match (supervisor, flag(args, "--data-dir")) {
         (_, Some(dir)) => PathBuf::from(dir),
         (Supervisor::Served, None) => match std::env::var_os("HOME") {
@@ -200,7 +210,7 @@ fn start_daemon(args: &[String], served: Option<Supervisor>) -> ExitCode {
         }
     };
     let failed_starts = dir.join(FAILED_STARTS);
-    let failure = match run(&dir, supervisor, listen, owner) {
+    let failure = match run(&dir, supervisor, listen, owner, served_workspaces) {
         Ok(stop) => return stop_code(supervisor, stop),
         Err(failure) => failure,
     };
@@ -225,6 +235,16 @@ fn start_daemon(args: &[String], served: Option<Supervisor>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The environment's layout, with the workspaces of a hand-started server in
+/// `~/Crew/workspaces` when its data dir has no `layout.json` to say where.
+fn layout(dir: &Path, served_workspaces: Option<PathBuf>) -> Result<crew_core::paths::Layout, String> {
+    let mut layout = crew_core::paths::Layout::read(dir)?;
+    if let Some(workspaces) = served_workspaces.filter(|_| !dir.join(crew_core::paths::LAYOUT_FILE).exists()) {
+        layout.workspaces = workspaces;
+    }
+    Ok(layout)
+}
+
 /// Whether Crew's grants go to the login keychain (`connectors::vault`): a
 /// release build on this Mac, not `crewd serve`, not a debug build, which is
 /// ad-hoc signed and would be a new app to the keychain on every rebuild, and
@@ -233,7 +253,13 @@ fn keychain_vault(served: bool) -> bool {
     cfg!(target_os = "macos") && !cfg!(debug_assertions) && !served && std::env::var_os("CREW_SANDBOX").is_none()
 }
 
-fn run(dir: &Path, supervisor: Supervisor, listen: Listen, owner: Option<i32>) -> Result<Stop, Failure> {
+fn run(
+    dir: &Path,
+    supervisor: Supervisor,
+    listen: Listen,
+    owner: Option<i32>,
+    served_workspaces: Option<PathBuf>,
+) -> Result<Stop, Failure> {
     // First, before anything there is to clean up: a SIGTERM during startup
     // (launchd's bootout, the app quitting) is heard, and ends in the same
     // cleanup as any stop, instead of killing crewd half started.
@@ -269,7 +295,7 @@ fn run(dir: &Path, supervisor: Supervisor, listen: Listen, owner: Option<i32>) -
     }
     // Before anything writes a file: where this environment keeps what is not
     // in the data dir itself.
-    crew_core::paths::init(crew_core::paths::Layout::read(dir).map_err(Failure::Permanent)?);
+    crew_core::paths::init(layout(dir, served_workspaces).map_err(Failure::Permanent)?);
     crew_core::paths::sweep_tmp(crew_core::paths::TMP_KEEP);
     // The folder terminal sessions' hooks once dropped their records in.
     let _ = std::fs::remove_dir_all(dir.join("claude-bind"));
@@ -635,6 +661,18 @@ mod tests {
         assert!(!invoked_as_crew(Some("/home/me/.crew/bin/crewd".into())));
         assert!(!invoked_as_crew(None));
         assert_eq!(served_data_dir(Path::new("/home/me/.crew/bin/crewd")), Some(PathBuf::from("/home/me/.crew/data")));
+    }
+
+    #[test]
+    fn a_hand_started_server_keeps_its_workspaces_in_crew_unless_its_layout_says_otherwise() {
+        let dir = std::env::temp_dir().join(format!("crewd-layout-{}-{}", std::process::id(), line!()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wanted = PathBuf::from("/home/me/Crew/workspaces");
+        assert_eq!(layout(&dir, Some(wanted.clone())).unwrap().workspaces, wanted);
+        assert_eq!(layout(&dir, None).unwrap().workspaces, dir.join("work/workspaces"));
+        std::fs::write(dir.join(crew_core::paths::LAYOUT_FILE), r#"{"workspacesDir":"/srv/ws"}"#).unwrap();
+        assert_eq!(layout(&dir, Some(wanted)).unwrap().workspaces, PathBuf::from("/srv/ws"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// It used to be checked only at startup. What launchd holds is an

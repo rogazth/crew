@@ -1,6 +1,6 @@
 // A workspace on another machine: a second crewd (`crewd serve` on loopback)
-// stands in for a Linux box on the tailnet. ⌘O picks it and a folder on it,
-// the rail badges the workspace, a session runs there, and the machine going
+// stands in for a Linux box on the tailnet. ⌘O picks it and makes a workspace
+// there, its repository copied in by the machine; the rail badges the workspace, a session runs there, and the machine going
 // away and coming back is told on the rail without touching this Mac's
 // workspace. Settings › Environments lists it, and its menu closes on a click
 // outside. Hovering a mark says which machine the workspace is on and whether it
@@ -41,7 +41,7 @@ test("a workspace on another machine opens from ⌘O, runs a session there, and 
     const api = await crew.makeRepo("api");
     const window = crew.window;
 
-    // ⌘O lists this Mac and the machine; ⌘2 goes to the machine's folders.
+    // ⌘O lists this Mac and the machine; ⌘2 opens a new workspace on the machine, with no folder to pick.
     await pressChord(crew, `${MOD}+o`);
     const machine = window.getByRole("option", { name: /devbox/ });
     await machine.waitFor();
@@ -49,32 +49,47 @@ test("a workspace on another machine opens from ⌘O, runs a session there, and 
       message: "the machine answers its heartbeat",
     });
     await window.keyboard.press(`${MOD}+2`);
-    const field = window.getByLabel("Folder on devbox");
-    await field.waitFor();
-    await field.fill(`${api}/`);
-    await window.keyboard.press(`${MOD}+Enter`);
+    const dialog = window.getByRole("dialog", { name: "New workspace" });
+    await dialog.waitFor();
+    await dialog.getByText("On devbox", { exact: true }).waitFor();
+    await dialog.getByRole("textbox", { name: "Name" }).fill("api");
 
-    // The workspace lives in the remote's database, not this Mac's, and the rail badges it.
+    // Its repository comes by address, and the machine copies it; a folder of this Mac can't be imported there.
+    await dialog.getByRole("button", { name: "Add repository" }).click();
+    const finder = window.getByRole("group", { name: "Add repository" });
+    const address = finder.getByRole("combobox", { name: "Paste a repository address" });
+    await address.waitFor();
+    assert.equal(await finder.getByText("Import a folder…").count(), 0, "a folder of this Mac is not offered for another machine");
+    await address.fill(`file://${api}`);
+    await address.press("Enter");
+    await finder.waitFor({ state: "detached" });
+    await dialog.getByRole("list", { name: "Repositories" }).getByText("api", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Create workspace" }).click();
+    await dialog.waitFor({ state: "detached" });
+
+    // The workspace lives in the remote's database, not this Mac's, in a folder of its own there, and the rail badges it.
     await workspaceMark(crew, "api").waitFor();
-    const remoteList = await remoteRequest<Workspace[]>(remote, "workspace_list");
+    const remoteList = (await remoteRequest<Workspace[]>(remote, "workspace_list")).filter((row) => !row.home);
     assert.deepEqual(
-      remoteList.map((row) => row.path),
-      [api],
+      remoteList.map((row) => row.name),
+      ["api"],
     );
-    const localList = await crew.request<Workspace[]>("workspace_list");
-    assert.ok(!localList.some((row) => row.path === api), "the Mac's daemon does not hold the remote workspace");
-    await waitFor(async () => (await badge(crew, "api")) === "online", { message: "the rail badges the workspace online" });
     const workspace = remoteList[0]!;
+    assert.equal(workspace.path, workspace.root, "its sessions start in its own folder");
+    await waitFor(() => existsSync(path.join(workspace.root!, "repos/api/.git")), { message: "the machine copies the repository in" });
+    const localList = await crew.request<Workspace[]>("workspace_list");
+    assert.ok(!localList.some((row) => row.name === "api"), "the Mac's daemon does not hold the remote workspace");
+    await waitFor(async () => (await badge(crew, "api")) === "online", { message: "the rail badges the workspace online" });
 
-    // A session in it runs on the machine: its CLI runs in the repo, and a command lands there.
+    // A session in it runs on the machine: its CLI runs in the workspace's folder, and a command lands there.
     const session = await startChat(crew, "!touch made-on-devbox", () =>
       remoteRequest<Session[]>(remote!, "session_list", { workspaceId: workspace.id }),
     );
-    await waitFor(async () => (await crew.claudeLaunches()).some((launch) => launch.cwd === api), {
-      message: "the machine's crewd starts the CLI in the repo",
+    await waitFor(async () => (await crew.claudeLaunches()).some((launch) => launch.cwd === workspace.path), {
+      message: "the machine's crewd starts the CLI in the workspace's folder",
       timeout: 15_000,
     });
-    await waitFor(() => existsSync(path.join(api, "made-on-devbox")), { message: "the message reaches the remote session" });
+    await waitFor(() => existsSync(path.join(workspace.path, "made-on-devbox")), { message: "the message reaches the remote session" });
     assert.equal((await crew.request<Session[]>("session_list", { workspaceId: workspace.id })).length, 0);
     assert.ok(session.id);
 
