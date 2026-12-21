@@ -13,11 +13,17 @@ import { CHANNELS, type PagePrompt, type PromptAnswer } from "../../src/lib/brow
 type Ask<T> = T extends PagePrompt ? Omit<T, "id" | "webContentsId"> : never;
 export type PromptRequest = Ask<PagePrompt>;
 
-type Pending = { host: WebContents; pageId: number; resolve: (answer: PromptAnswer) => void };
+type Pending = { host: WebContents; pageId: number; resolve: (answer: PromptAnswer) => void; timer: ReturnType<typeof setTimeout> };
 
 const pending = new Map<string, Pending>();
 /** A page asks at most this many questions at once; past it, the rest are answered no. */
 const MAX_PER_PAGE = 8;
+/**
+ * A question nobody answers is answered no after this, and taken off the
+ * window: the page's request (a permission, a sign-in) waits on it, and so
+ * would an agent driving the page.
+ */
+export const PROMPT_TTL_MS = 10 * 60_000;
 
 /** Where a page's questions go: the window that embeds it, over the page with this webContents id. */
 export type PromptTarget = { host: WebContents; pageId: number };
@@ -30,7 +36,12 @@ export function ask(target: PromptTarget, request: PromptRequest): Promise<Promp
   if (open >= MAX_PER_PAGE) return Promise.resolve(null);
   const id = randomUUID();
   return new Promise((resolve) => {
-    pending.set(id, { host, pageId, resolve });
+    const timer = setTimeout(() => {
+      if (!pending.delete(id)) return;
+      resolve(null);
+      if (!host.isDestroyed()) host.send(CHANNELS.promptGone, id);
+    }, PROMPT_TTL_MS);
+    pending.set(id, { host, pageId, resolve, timer });
     host.send(CHANNELS.prompt, { ...request, id, webContentsId: pageId } as PagePrompt);
   });
 }
@@ -41,6 +52,7 @@ export function answer(sender: WebContents, id: unknown, value: unknown): void {
   const entry = pending.get(id);
   if (!entry || entry.host !== sender) return;
   pending.delete(id);
+  clearTimeout(entry.timer);
   entry.resolve(parseAnswer(value));
 }
 
@@ -49,16 +61,18 @@ export function dropPrompts(pageId: number): void {
   for (const [id, entry] of pending) {
     if (entry.pageId !== pageId) continue;
     pending.delete(id);
+    clearTimeout(entry.timer);
     entry.resolve(null);
     if (!entry.host.isDestroyed()) entry.host.send(CHANNELS.promptGone, id);
   }
 }
 
-/** A window that closes answers nothing more. */
+/** A window that closes, reloads or crashes answers nothing more: what showed the questions is gone. */
 export function dropHost(host: WebContents): void {
   for (const [id, entry] of pending) {
     if (entry.host !== host) continue;
     pending.delete(id);
+    clearTimeout(entry.timer);
     entry.resolve(null);
   }
 }

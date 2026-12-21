@@ -1,6 +1,6 @@
 import type { WebContents } from "electron";
 import { CHANNELS } from "../../src/lib/browser/bridge";
-import type { Page } from "./agent-tools";
+import { UNSAVED, type Page } from "./agent-tools";
 
 /** Bounded, so a chatty page driven for an hour costs the same as one driven for a minute. */
 const LOG_CAP = 500;
@@ -10,6 +10,22 @@ const LOG_CAP = 500;
  */
 const COMMAND_MS = 15_000;
 const CAPTURE_MS = 5000;
+/** A page let go starts the load it was left for at once; past this it isn't coming. */
+const LEAVE_MS = 1000;
+/** Of a dialog's text, what an error repeats. */
+const DIALOG_TEXT = 200;
+
+export const PAGE_CRASHED = "The page crashed. It works again once it is reloaded in Crew.";
+
+/** What may be done to a tab, asked each time: control and leases change while it is driven. */
+export type TabRules = {
+  /** The person took control of it: what the page asks is theirs to answer. */
+  inControl: () => boolean;
+  /** An agent opened it and only agents have used it: nothing typed there is the person's. */
+  agentsOwn: () => boolean;
+};
+
+const PERSONS: TabRules = { inControl: () => false, agentsOwn: () => false };
 
 type Request = { method: string; url: string; type: string; status?: number; failed?: string };
 
@@ -19,6 +35,14 @@ type Session = {
   requests: Map<string, Request>;
   droppedConsole: number;
   droppedRequests: number;
+  /** Commands waiting on the page, each failed at once by what stops it answering. */
+  waiting: Set<(error: Error) => void>;
+  /** What a dialog left for the person says, while it is open: no command gets past it. */
+  dialog: Error | null;
+  /** The page was asked to leave and has unsaved work, so it stayed. Kept until a call says so. */
+  stayed: boolean;
+  /** The page was asked to leave, and Crew let it go. */
+  left: boolean;
   /** Takes the session's listeners off the debugger. */
   unhook: () => void;
 };
@@ -88,7 +112,7 @@ function networkLines(session: Session): string[] {
  * starts the console and network buffers, so what they hold is what happened
  * since an agent first touched the tab.
  */
-export function cdpPage(guest: WebContents): Page {
+export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
   const existing = sessions.get(guest);
   if (existing && guest.debugger.isAttached()) return existing.page;
 
@@ -100,20 +124,29 @@ export function cdpPage(guest: WebContents): Page {
       throw new Error(`Could not attach to the tab: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  const checkDialog = () => {
+    if (session.dialog) throw session.dialog;
+  };
   const page: Page = {
     id: guest.id,
     send: <T>(method: string, params?: Record<string, unknown>, timeoutMs = COMMAND_MS) =>
       new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`${method} timed out`)), timeoutMs);
+        if (guest.isCrashed()) return reject(new Error(PAGE_CRASHED));
+        if (session.dialog) return reject(session.dialog);
+        const fail = (error: Error) => {
+          clearTimeout(timer);
+          session.waiting.delete(fail);
+          reject(error);
+        };
+        const timer = setTimeout(() => fail(new Error(`${method} timed out`)), timeoutMs);
+        session.waiting.add(fail);
         (guest.debugger.sendCommand(method, params) as Promise<T>).then(
           (value) => {
             clearTimeout(timer);
+            session.waiting.delete(fail);
             resolve(value);
           },
-          (error: unknown) => {
-            clearTimeout(timer);
-            reject(error instanceof Error ? error : new Error(String(error)));
-          },
+          (error: unknown) => fail(error instanceof Error ? error : new Error(String(error))),
         );
       }),
     capture: async () => {
@@ -125,18 +158,40 @@ export function cdpPage(guest: WebContents): Page {
     },
     url: () => guest.getURL(),
     title: () => guest.getTitle(),
-    loadURL: (url) => guest.loadURL(url),
+    loadURL: async (url) => {
+      checkDialog();
+      session.left = false;
+      const leaving = watchLoad(guest);
+      try {
+        await guest.loadURL(url);
+      } catch (error) {
+        // The load that waited on the page's "leave?" is dropped, and another takes its place once it goes.
+        if (!session.left || !(await leaving.landed())) throw leaving.failure() ?? error;
+      } finally {
+        leaving.stop();
+      }
+    },
     back: () => {
+      checkDialog();
       if (!guest.navigationHistory.canGoBack()) return false;
       guest.navigationHistory.goBack();
       return true;
     },
     forward: () => {
+      checkDialog();
       if (!guest.navigationHistory.canGoForward()) return false;
       guest.navigationHistory.goForward();
       return true;
     },
-    reload: () => guest.reload(),
+    reload: () => {
+      checkDialog();
+      guest.reload();
+    },
+    takeStayed: () => {
+      const { stayed } = session;
+      session.stayed = false;
+      return stayed;
+    },
     waitForLoad: (timeoutMs) =>
       new Promise<void>((resolve) => {
         if (!guest.isLoading()) return resolve();
@@ -180,11 +235,28 @@ export function cdpPage(guest: WebContents): Page {
     requests: new Map(),
     droppedConsole: 0,
     droppedRequests: 0,
+    waiting: new Set(),
+    dialog: null,
+    stayed: false,
+    left: false,
     unhook: () => {},
+  };
+  const failWaiting = (error: Error) => {
+    for (const fail of [...session.waiting]) fail(error);
   };
   sessions.set(guest, session);
   const message = (_event: unknown, method: string, params: unknown) => {
-    if (sessions.get(guest) === session) onMessage(session, method, params as Record<string, unknown>);
+    if (sessions.get(guest) !== session) return;
+    if (method === "Page.javascriptDialogOpening") return dialogOpened(guest, session, rules, params as Dialog, failWaiting);
+    if (method === "Page.javascriptDialogClosed") {
+      session.dialog = null;
+      return;
+    }
+    onMessage(session, method, params as Record<string, unknown>);
+  };
+  const gone = () => {
+    session.dialog = null;
+    failWaiting(new Error(PAGE_CRASHED));
   };
   const detached = () => {
     if (sessions.get(guest) === session) sessions.delete(guest);
@@ -197,16 +269,113 @@ export function cdpPage(guest: WebContents): Page {
     guest.debugger.off("message", message);
     guest.debugger.off("detach", detached);
     guest.off("console-message", logged);
+    guest.off("render-process-gone", gone);
   };
   guest.debugger.on("message", message);
   guest.debugger.on("detach", detached);
   guest.on("console-message", logged);
+  guest.on("render-process-gone", gone);
   // The network buffer needs these; each is cheap and only runs while an agent drives the tab.
   // Not Runtime: pages can tell when it is on (see onConsole). The console event already carries what Log would.
   for (const domain of ["Network", "Page"]) {
     void guest.debugger.sendCommand(`${domain}.enable`).catch(() => {});
   }
   return page;
+}
+
+type Dialog = { type?: string; message?: string; url?: string };
+
+/**
+ * A page that shows alert, confirm, prompt or "leave this page?" stops until
+ * someone answers, and every command waits behind it. While the person has
+ * control it is theirs to answer: Electron shows it to them. Otherwise Crew
+ * does: a notice is closed and a question is declined, never confirmed on the
+ * person's behalf. A leave goes ahead only on an agent's own tab; on the
+ * person's it would lose what they typed. What waited fails with what the
+ * dialog said, so the agent knows.
+ */
+function dialogOpened(
+  guest: WebContents,
+  session: Session,
+  rules: TabRules,
+  dialog: Dialog,
+  failWaiting: (error: Error) => void,
+): void {
+  const type = dialog.type ?? "alert";
+  const text = (dialog.message ?? "").replace(/\s+/g, " ").trim();
+  const said = text.length > DIALOG_TEXT ? `${text.slice(0, DIALOG_TEXT)}…` : text;
+  const kind = type === "beforeunload" ? "a leave-page" : type === "alert" ? "an alert" : `a ${type}`;
+  const shown = `${kind} dialog${said ? ` saying "${said}"` : ""}`;
+  if (rules.inControl()) {
+    // Electron asks nothing before a leave: it stays on the page, and no dialog is left open.
+    if (type === "beforeunload") return;
+    session.dialog = new Error(`The page is showing ${shown}. The user has control of this tab, so it waits for their answer.`);
+    return failWaiting(session.dialog);
+  }
+  const accept = type === "alert" || (type === "beforeunload" && rules.agentsOwn());
+  if (type === "beforeunload") {
+    session.left = accept;
+    // A command that waited says it; when none did, the call that asked for the leave does.
+    session.stayed = !accept && session.waiting.size === 0;
+  }
+  void (guest.debugger.sendCommand("Page.handleJavaScriptDialog", { accept }) as Promise<unknown>).catch(() => {});
+  if (type === "beforeunload" && !accept) return failWaiting(new Error(UNSAVED));
+  const answer = type === "alert" ? "Crew closed it" : accept ? "Crew let the page go" : "Crew declined it";
+  failWaiting(new Error(`The page showed ${shown}, and ${answer}.`));
+}
+
+/** Follows the guest's main frame, for a load Electron stopped reporting on. */
+function watchLoad(guest: WebContents): { landed: () => Promise<boolean>; failure: () => Error | null; stop: () => void } {
+  let failure: Error | null = null;
+  let started = false;
+  let landed: boolean | null = null;
+  let changed = () => {};
+  const start = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+    if (!details.isMainFrame || details.isSameDocument) return;
+    started = true;
+    changed();
+  };
+  const navigated = () => {
+    landed = true;
+    changed();
+  };
+  // A page that can't be reached, or a download: the load ends with no page.
+  const ended = () => {
+    if (started) landed ??= false;
+    changed();
+  };
+  const failed = (_event: unknown, _code: number, description: string, _url: string, isMainFrame: boolean) => {
+    if (isMainFrame && started) failure = new Error(description);
+  };
+  guest.on("did-start-navigation", start);
+  guest.on("did-fail-load", failed);
+  guest.on("did-navigate", navigated);
+  guest.on("did-stop-loading", ended);
+  guest.once("destroyed", ended);
+  return {
+    /** Whether a page came up. Waits for as long as one is on its way; the caller has its own limit. */
+    landed: () =>
+      new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          if (!started) resolve(landed ?? false);
+        }, LEAVE_MS);
+        changed = () => {
+          if (landed === null) return;
+          clearTimeout(timer);
+          resolve(landed);
+        };
+        changed();
+      }),
+    /** What Chromium said of the load that took over, when it failed. */
+    failure: () => failure,
+    stop: () => {
+      guest.off("did-fail-load", failed);
+      guest.off("did-start-navigation", start);
+      guest.off("did-navigate", navigated);
+      guest.off("did-stop-loading", ended);
+      guest.off("destroyed", ended);
+    },
+  };
 }
 
 /** Nobody drives the tab any more: the debugger lets go, and its buffers with it. */

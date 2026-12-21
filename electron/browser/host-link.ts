@@ -11,7 +11,10 @@ import type { AgentTools, BrowserCall, Content } from "./agent-tools";
 
 export type DaemonInfo = { url: string; token: string };
 
-type Leases = { seq?: number; leases: { tab: string }[] };
+type Leases = { seq?: number; leases: { tab: string; userControl?: boolean }[] };
+
+/** The tabs agents hold, and those of them the person has control of now. */
+type OnLeases = (tabs: ReadonlySet<string>, inControl: ReadonlySet<string>) => void;
 
 export type Hello = { name: string; acks: boolean };
 
@@ -32,7 +35,7 @@ type Options = {
   info: () => DaemonInfo | null | Promise<DaemonInfo | null>;
   tools: AgentTools;
   hello: Hello;
-  onLeases: (tabs: ReadonlySet<string>) => void;
+  onLeases: OnLeases;
   /** The call as it may run, or why it may not: a remote only drives its own tabs. */
   gate?: (call: BrowserCall) => BrowserCall | string | Promise<BrowserCall | string>;
   /** What the answer becomes before it is sent back (a smaller screenshot for a far machine). */
@@ -53,7 +56,7 @@ const REQUEST_MS = 10_000;
  * one already handed on: the register reply and the events race each other,
  * and a stale list would detach the debugger from a tab an agent now drives.
  */
-export function leaseFeed(onLeases: (tabs: ReadonlySet<string>) => void): (value: unknown) => void {
+export function leaseFeed(onLeases: OnLeases): (value: unknown) => void {
   let newest = Number.NEGATIVE_INFINITY;
   return (value) => {
     const all = value as Leases | null;
@@ -62,7 +65,8 @@ export function leaseFeed(onLeases: (tabs: ReadonlySet<string>) => void): (value
       if (all.seq < newest) return;
       newest = all.seq;
     }
-    onLeases(new Set(all.leases.map((lease) => lease.tab)));
+    const tabs = (leases: Leases["leases"]) => new Set(leases.map((lease) => lease.tab));
+    onLeases(tabs(all.leases), tabs(all.leases.filter((lease) => lease.userControl)));
   };
 }
 
@@ -118,6 +122,13 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
       waiting.delete(id);
     }
   };
+
+  /**
+   * The connection is gone, and with it every lease it held: what its agents
+   * were running on those tabs stops, since no answer would reach them. A new
+   * connection's register reply hands back the leases still held.
+   */
+  const letGo = () => onLeases(new Set(), new Set());
 
   const schedule = () => {
     if (stopped || paused || retry !== undefined) return;
@@ -198,6 +209,7 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
       socket = null;
       registered = false;
       failWaiting("The connection closed");
+      letGo();
       // crewd restarted, or is restarting: main's recovery hands out the new address.
       schedule();
     };
@@ -211,6 +223,7 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
     socket = null;
     registered = false;
     failWaiting("The connection closed");
+    if (ws) letGo();
     ws?.close();
   };
 

@@ -8,12 +8,13 @@
 import type { WebContents } from "electron";
 import { CHANNELS, type CloseTabAnswer, type CloseTabRequest, type MountRequest } from "../../src/lib/browser/bridge";
 import type { Driver, PageRef } from "./agent-tools";
-import { cdpPage, releasePage } from "./cdp-page";
+import { cdpPage, releasePage, type TabRules } from "./cdp-page";
 
 /** A cold tab, or one in a workspace this window has not opened, gets this long to come up. */
 export const MOUNT_TIMEOUT_MS = 15_000;
 /** The window closes a tab at once; past this it has not heard, or cannot. */
 export const CLOSE_TIMEOUT_MS = 5000;
+export const CRASHED = (tab: string) => `The page in ${tab} crashed. It works again once it is reloaded in Crew.`;
 
 let closeIds = 0;
 const closing = new Map<number, (outcome: CloseTabAnswer["outcome"]) => void>();
@@ -79,6 +80,8 @@ function liveGuest(tab: string): WebContents | null {
 /** The tab's guest, asking the window to mount it when there is none. */
 async function guestFor(tab: string, ref: PageRef | undefined, open: boolean): Promise<WebContents> {
   const live = liveGuest(tab);
+  // Every command to a crashed page would wait out its whole timeout.
+  if (live?.isCrashed()) throw new Error(CRASHED(tab));
   if (live) return live;
   const host = window;
   if (!host || host.isDestroyed()) throw new Error("Open Crew's window to use the browser.");
@@ -103,8 +106,12 @@ async function guestFor(tab: string, ref: PageRef | undefined, open: boolean): P
 
 export function tabDriver(): Driver {
   return {
-    page: async (tab, ref) => cdpPage(await guestFor(tab, ref, false)),
-    open: async (tab, ref) => cdpPage(await guestFor(tab, ref, true)),
+    page: async (tab, ref) => cdpPage(await guestFor(tab, ref, false), rulesOf(tab)),
+    open: async (tab, ref) => {
+      const guest = await guestFor(tab, ref, true);
+      agentsOwn.add(tab);
+      return cdpPage(guest, rulesOf(tab));
+    },
     close: closeTab,
     isMac: process.platform === "darwin",
     now: Date.now,
@@ -113,6 +120,15 @@ export function tabDriver(): Driver {
 
 /** The tabs an agent leases right now, as the daemons last said. */
 let held: ReadonlySet<string> = new Set();
+
+/** Those of them the person has control of now. */
+let controlled: ReadonlySet<string> = new Set();
+/** Tabs an agent opened and only agents have used. The person's once they take control, or no agent holds it. */
+const agentsOwn = new Set<string>();
+
+function rulesOf(tab: string): TabRules {
+  return { inControl: () => controlled.has(tab), agentsOwn: () => agentsOwn.has(tab) };
+}
 
 /** Whether an agent holds the tab. */
 export function isHeld(tab: string): boolean {
@@ -125,9 +141,15 @@ export function tabOfGuest(guest: WebContents): string | null {
   return null;
 }
 
-/** Tabs that lost their lease let go of the debugger; the rest keep theirs. Returns the tabs let go. */
-export function releaseUnleased(leased: ReadonlySet<string>): string[] {
+/**
+ * Tabs that lost their lease let go of the debugger; the rest keep theirs.
+ * Returns the tabs let go. `inControl` are the leased ones the person took
+ * control of.
+ */
+export function releaseUnleased(leased: ReadonlySet<string>, inControl: ReadonlySet<string> = new Set()): string[] {
+  for (const tab of agentsOwn) if (inControl.has(tab) || (held.has(tab) && !leased.has(tab))) agentsOwn.delete(tab);
   held = leased;
+  controlled = inControl;
   const released: string[] = [];
   for (const [tab, guest] of tabGuests) {
     if (leased.has(tab)) continue;

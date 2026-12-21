@@ -277,22 +277,33 @@ impl BrowserRelay {
         let deadline = Instant::now() + timeout;
         let ack_timeout = self.inner.ack_timeout.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(ACK_TIMEOUT);
         let mut acked = !hello.acks;
+        let mut gave_up = true;
         let outcome = loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let wait = if acked { left } else { left.min(ack_timeout) };
             match answer.recv_timeout(wait) {
                 Ok(Reply::Ack) => acked = true,
-                Ok(Reply::Done(outcome)) => break outcome,
+                Ok(Reply::Done(outcome)) => {
+                    gave_up = false;
+                    break outcome;
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) if !acked && Instant::now() < deadline => {
                     break Err(format!("{} did not answer (asleep or offline?). Try again once it is back.", self.label(&hello)));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     break Err(format!("The browser did not answer {tool} within {} s.", timeout.as_secs()));
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break Err(self.no_host().into()),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    gave_up = false;
+                    break Err(self.no_host().into());
+                }
             }
         };
-        self.pending().remove(&call_id);
+        // Still ours: no answer and no cancel ended it. The host may yet be at
+        // it, and a click or a typed form it finishes now would land unseen.
+        if self.pending().remove(&call_id).is_some() && gave_up {
+            send(host, "browser-call-cancel", serde_json::json!({ "callId": call_id }));
+        }
         outcome
     }
 
@@ -303,8 +314,6 @@ impl BrowserRelay {
         }
     }
 
-    /// The host's answer. Only the client a call was sent to may answer it,
-    /// so the window's own connection cannot forge a page's contents.
     /// Ends every call waiting on `tab` with `why`, and tells each host
     /// (`browser-call-cancel`) to drop it; a result that comes after is ignored.
     pub fn cancel_tab(&self, tab: &str, why: &str) -> usize {
@@ -323,6 +332,8 @@ impl BrowserRelay {
         cancelled.len()
     }
 
+    /// The host's answer. Only the client a call was sent to may answer it,
+    /// so the window's own connection cannot forge a page's contents.
     pub fn resolve(&self, client: u64, call_id: u64, outcome: Outcome) -> Result<(), String> {
         let mut pending = self.pending();
         match pending.get(&call_id) {
@@ -432,6 +443,51 @@ mod tests {
         assert!(error.contains("did not answer browser_click"), "{error}");
         // A late answer is dropped quietly.
         assert!(relay.resolve(7, 1, Ok(json!(null))).is_ok());
+    }
+
+    /// A call the daemon stopped waiting for is cancelled at the host too:
+    /// a click it ran late would land with no one told.
+    #[test]
+    fn a_call_that_times_out_is_cancelled_at_the_host() {
+        let (relay, events) = relay();
+        relay.register_host(7, Hello::default());
+        relay.call(None, "browser:1", "browser_click", json!({}), None, Duration::from_millis(50)).expect_err("no answer");
+
+        let (_, sent, payload) = events.recv().unwrap();
+        assert_eq!(sent, "browser-call");
+        let call_id = payload["callId"].clone();
+        assert_eq!(events.try_recv(), Ok((7, "browser-call-cancel".into(), json!({ "callId": call_id }))));
+    }
+
+    /// The same when a host that acks goes quiet before it does.
+    #[test]
+    fn a_call_the_host_never_acked_is_cancelled_there() {
+        let (relay, events) = relay();
+        relay.set_ack_timeout(Duration::from_millis(50));
+        relay.register_host(7, Hello { name: String::new(), acks: true });
+        relay.call(None, "browser:1", "browser_snapshot", json!({}), None, Duration::from_secs(10)).expect_err("asleep");
+
+        let kinds: Vec<String> = events.try_iter().map(|(_, event, _)| event).collect();
+        assert_eq!(kinds, ["browser-call", "browser-call-cancel"]);
+    }
+
+    /// An answer is not followed by a cancel.
+    #[test]
+    fn an_answered_call_is_not_cancelled() {
+        let (relay, events) = relay();
+        relay.register_host(7, Hello::default());
+        let host = relay.clone();
+        let (seen, saw) = mpsc::channel();
+        let answering = thread::spawn(move || {
+            let (client, event, payload) = events.recv().unwrap();
+            host.resolve(client, payload["callId"].as_u64().unwrap(), Ok(json!("ok"))).unwrap();
+            seen.send(event).unwrap();
+            thread::sleep(Duration::from_millis(100));
+            seen.send(events.try_iter().map(|(_, event, _)| event).collect::<Vec<_>>().join(",")).unwrap();
+        });
+        relay.call(None, "browser:1", "browser_snapshot", json!({}), None, Duration::from_secs(5)).expect("answered");
+        answering.join().unwrap();
+        assert_eq!(saw.try_iter().collect::<Vec<_>>(), ["browser-call", ""]);
     }
 
     #[test]

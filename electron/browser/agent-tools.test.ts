@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CANCELLED, createAgentTools, STOPPED, type BrowserCall, type Driver, type Page } from "./agent-tools";
+import { CANCELLED, createAgentTools, STOPPED, type BrowserCall, type Driver, type Page, UNSAVED } from "./agent-tools";
 
 type Sent = { method: string; params?: Record<string, unknown> };
 
@@ -289,6 +289,32 @@ describe("agent tools", () => {
     const { call } = setup({ a: page });
     expect(textOf(await call("a", "browser_evaluate", { expression: "({a:[1]})" }))).toBe('{\n  "a": [\n    1\n  ]\n}');
     await expect(call("a", "browser_evaluate", { expression: "boom()" })).rejects.toThrow("ReferenceError: boom is not defined");
+  });
+
+  it("says a page with unsaved changes stayed, instead of where it was sent", async () => {
+    let stays = false;
+    const page = Object.assign(fakePage(1, { "Runtime.evaluate": () => ({ result: { type: "number", value: 1 } }) }), {
+      loadURL: async () => {
+        stays = true;
+        throw new Error("ERR_ABORTED (-3)");
+      },
+      reload: () => {
+        stays = true;
+      },
+      takeStayed: () => {
+        const was = stays;
+        stays = false;
+        return was;
+      },
+    });
+    const { call } = setup({ a: page });
+    const said = `${UNSAVED} Still at http://localhost:5173/`;
+    await expect(call("a", "browser_navigate", { url: "https://example.com/" })).rejects.toThrow(said);
+    await expect(call("a", "browser_navigate", { action: "reload" })).rejects.toThrow(said);
+    // A script that asked the page to leave did run: its answer stands, with the note after it.
+    stays = true;
+    expect(textOf(await call("a", "browser_evaluate", { expression: "go()" }))).toBe(`1\n${said}`);
+    expect(textOf(await call("a", "browser_evaluate", { expression: "go()" }))).toBe("1");
   });
 
   it("a screenshot is an image block", async () => {

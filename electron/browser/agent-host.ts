@@ -62,18 +62,18 @@ type Hosts = {
 export function startBrowserHost({ info, machines, onMachinesChanged }: Hosts): { stop(): void } {
   const hello = { name: macName(), acks: true };
   // Each daemon's own lease list: a tab keeps its debugger while any of them leases it.
-  const leasedBy = new Map<string, ReadonlySet<string>>();
+  const leasedBy = new Map<string, { tabs: ReadonlySet<string>; inControl: ReadonlySet<string> }>();
   let held: ReadonlySet<string> = new Set();
-  const setLeases = (source: string, tabs: ReadonlySet<string>) => {
+  const setLeases = (source: string, tabs: ReadonlySet<string>, inControl: ReadonlySet<string>) => {
     if (tabs.size === 0) leasedBy.delete(source);
-    else leasedBy.set(source, tabs);
-    const all = new Set<string>();
-    for (const set of leasedBy.values()) for (const tab of set) all.add(tab);
+    else leasedBy.set(source, { tabs, inControl });
+    const all = new Set([...leasedBy.values()].flatMap((from) => [...from.tabs]));
+    const controlled = new Set([...leasedBy.values()].flatMap((from) => [...from.inControl]));
     // A lease that went (Stop, take back, expiry, close) stops what its holder still had running there,
     // whether or not the tab has a guest yet: one mounting for a call is stopped too.
     for (const tab of held) if (!all.has(tab)) tools.stopTab(tab);
     held = all;
-    for (const tab of releaseUnleased(all)) tools.forgetTab(tab);
+    for (const tab of releaseUnleased(all, controlled)) tools.forgetTab(tab);
   };
   const focused = () => BrowserWindow.getFocusedWindow() !== null;
   const tellFocus = (link: HostLink) => {
@@ -85,7 +85,7 @@ export function startBrowserHost({ info, machines, onMachinesChanged }: Hosts): 
     info,
     tools,
     hello,
-    onLeases: (tabs) => setLeases("local", tabs),
+    onLeases: (tabs, inControl) => setLeases("local", tabs, inControl),
     onReady: () => {
       tellFocus(local);
       remotes?.pagesChanged();
@@ -100,7 +100,7 @@ export function startBrowserHost({ info, machines, onMachinesChanged }: Hosts): 
     machines,
     localPages: () => local.request<BrowserHostPage[]>("browser_pages_list"),
     taken: (tab, pages) => hasGuest(tab) || pages.some((page) => page.pageId === tab),
-    onLeases: (machine, tabs) => setLeases(machine, tabs),
+    onLeases: setLeases,
     shrink: smallerImages,
     onReady: tellFocus,
   });
