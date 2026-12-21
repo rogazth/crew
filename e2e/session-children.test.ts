@@ -10,7 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Session } from "../src/lib/types.ts";
-import { installFakeOpencode, launchCrew, newSession, sendInChat, stripTabIds, waitFor, type Crew } from "./harness.ts";
+import { clickBanner, installFakeOpencode, keepBanner, launchCrew, newSession, sendInChat, stripTabIds, waitFor, type Crew } from "./harness.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CREW = path.join(ROOT, "target/debug/crew");
@@ -82,9 +82,8 @@ test("a session a session started is in the status line and the list of sub-agen
   assert.ok(!(await stripTabIds(crew)).includes(childTab), "opening it from the list made no tab");
 
   // ...a click on a banner about the child opens the parent's tab with the thread in it...
-  await crew.app.evaluate(({ BrowserWindow }, target) => {
-    for (const win of BrowserWindow.getAllWindows()) win.webContents.send("notify:click", target);
-  }, { workspaceId: main.id, sessionId: child.id });
+  await keepBanner(crew, { id: child.id, workspaceId: main.id });
+  await clickBanner(crew);
   await agentView.waitFor({ timeout: 10_000 });
   await agentView.getByText("Done: tidy the imports").waitFor();
   assert.deepEqual((await stripTabIds(crew)).filter((id) => id.startsWith("session:")), [`session:${shell.id}`]);

@@ -39,11 +39,10 @@ import { registerLoginItemIpc } from "./login-item";
 import { beginLaunch, SETTLED_MS } from "./launch-guard";
 import { buildMenu } from "./menu";
 import { startMenuBar } from "./menu-bar";
-import { registerNotifyIpc, reveal } from "./notifications";
+import { openTarget, registerNotifyIpc } from "./notifications";
 import { onMachinesChanged, registerRemoteIpc, remoteMachines } from "./remotes";
 import { parseColorMode, type ColorMode } from "../src/lib/colorMode";
 import { CHANNELS } from "../src/lib/browser/bridge";
-import { NOTIFY_CHANNELS } from "../src/lib/notify";
 import { registerAppInfoIpc } from "./app-info";
 import { installStagedOnQuit, watchForUpdates } from "./update";
 import { iconCache } from "./icons";
@@ -748,12 +747,7 @@ app.whenReady().then(async () => {
     new Notification({ title: "Crew", body: "Crew closed unexpectedly while starting. Your pages wait until you open them." }).show();
   }
   // The menu bar extra opens a session the way a banner's click does.
-  if (!e2e)
-    startMenuBar((target) => {
-      if (!win || win.isDestroyed()) return createWindow();
-      reveal(win);
-      win.webContents.send(NOTIFY_CHANNELS.click, target);
-    });
+  if (!e2e) startMenuBar((target) => openTarget(() => win, createWindow, target));
   // Crew works as before; the user only needs to know quitting stops things.
   if (notice && Notification.isSupported()) new Notification({ title: "Crew", body: notice }).show();
   // Agents drive pages through main, over its own connection; it follows crewd across restarts.

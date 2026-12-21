@@ -6,6 +6,7 @@ import {
   type BannerResult,
   type BannerState,
   type DockBadge,
+  type NotificationTarget,
 } from "../src/lib/notify";
 
 /** How long a banner gets to say it showed or failed before it counts as shown. */
@@ -29,19 +30,34 @@ const BUNDLE_ID = app.isPackaged ? "rogazth.crew" : "com.github.Electron";
 /** e2e keeps quiet: no beep, and banners without the OS sound. */
 const MUTED = process.env.CREW_E2E === "1";
 
+/** Where the last click leads, until the window asks: one just made is not listening yet. */
+let waiting: NotificationTarget | null = null;
+
 /**
- * A banner's click brings the window up on the session it is about. `window`
- * is the app's one window, if it has one; `reopen` makes it when it was closed.
+ * Brings the window up on the session a banner or the menu bar was about.
+ * `window` is the app's one window, if it has one; `reopen` makes it when it was closed.
  */
+export function openTarget(
+  window: () => BrowserWindow | null,
+  reopen: () => void,
+  target: NotificationTarget | null,
+): void {
+  waiting = target;
+  const win = window();
+  if (!win || win.isDestroyed()) return reopen();
+  reveal(win);
+  win.webContents.send(NOTIFY_CHANNELS.click);
+}
+
 export function registerNotifyIpc(window: () => BrowserWindow | null, reopen: () => void): void {
-  ipcMain.handle(NOTIFY_CHANNELS.show, async (event, banner: Banner) => {
-    state = await show(banner, () => {
-      const win = window();
-      if (!win || win.isDestroyed()) return reopen();
-      reveal(win);
-      if (!event.sender.isDestroyed()) event.sender.send(NOTIFY_CHANNELS.click, banner.target ?? null);
-    });
+  ipcMain.handle(NOTIFY_CHANNELS.show, async (_event, banner: Banner) => {
+    state = await show(banner, () => openTarget(window, reopen, banner.target ?? null));
     return state;
+  });
+  ipcMain.handle(NOTIFY_CHANNELS.take, () => {
+    const target = waiting;
+    waiting = null;
+    return target;
   });
   ipcMain.on(NOTIFY_CHANNELS.beep, () => {
     if (!MUTED) shell.beep();

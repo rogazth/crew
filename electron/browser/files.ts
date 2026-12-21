@@ -61,8 +61,9 @@ function hostOf(root: string, remote?: RemoteRoot): string {
   if (!host) {
     host = randomBytes(8).toString("hex");
     hosts.set(key, host);
-    roots.set(host, remote ? { root, remote } : { root });
   }
+  // Set on every ask: a machine paired again keeps its address and has a new token.
+  roots.set(host, remote ? { root, remote } : { root });
   return host;
 }
 
@@ -281,6 +282,13 @@ function imageRequest(value: unknown): ImageMenuRequest | null {
   return { src, name: base && base !== "." && base !== ".." ? base : "image.png", x, y };
 }
 
+function saveFailure(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "ENOSPC") return "There isn't enough space on the disk.";
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "You don't have permission to save there.";
+  return "Try saving it somewhere else.";
+}
+
 /**
  * macOS's own menu at the pointer, for an image the viewer shows. Copy puts
  * the picture itself on the clipboard; Save asks where and writes its bytes.
@@ -304,10 +312,15 @@ function popImageMenu(contents: WebContents, image: ImageMenuRequest): Promise<I
       const options = { defaultPath: path.join(app.getPath("downloads"), image.name) };
       const { canceled, filePath } = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
       if (canceled || !filePath) return resolve(null);
-      await writeFile(filePath, bytes()).then(
-        () => resolve("saved"),
-        () => resolve(null),
-      );
+      try {
+        await writeFile(filePath, bytes());
+      } catch (error) {
+        // Without a word it would look like a cancel, and the image would seem saved.
+        const failed = { type: "error" as const, message: "Couldn't save the image", detail: saveFailure(error) };
+        await (window ? dialog.showMessageBox(window, failed) : dialog.showMessageBox(failed));
+        return resolve(null);
+      }
+      resolve("saved");
     };
     Menu.buildFromTemplate([
       { label: "Copy Image", click: () => void copy().catch(() => resolve(null)) },

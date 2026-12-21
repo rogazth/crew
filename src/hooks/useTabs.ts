@@ -364,6 +364,8 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     fill,
     clearInput,
     dropWorkspace,
+    /** The strip on screen takes tabs: before its saved ones are read, opening one does nothing. */
+    ready: state !== undefined,
     unsavedIn,
     strips,
     replace,

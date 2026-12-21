@@ -46,7 +46,13 @@ contextBridge.exposeInMainWorld("crewHost", {
   homeDir: () => ipcRenderer.invoke("home-dir"),
   openUrl: (url: string) => ipcRenderer.invoke("open-url", url),
   notify: (banner: Banner) => ipcRenderer.invoke(NOTIFY_CHANNELS.show, banner),
-  onNotificationClick: (cb: (target: NotificationTarget | null) => void) => listen(NOTIFY_CHANNELS.click, cb),
+  onNotificationClick: (cb: (target: NotificationTarget | null) => void) => {
+    // Asked on a click, and once on listening: a click may have made this window.
+    const take = () => void ipcRenderer.invoke(NOTIFY_CHANNELS.take).then(cb);
+    const unsubscribe = listen(NOTIFY_CHANNELS.click, take);
+    take();
+    return unsubscribe;
+  },
   notifications: {
     beep: () => ipcRenderer.send(NOTIFY_CHANNELS.beep),
     status: () => ipcRenderer.invoke(NOTIFY_CHANNELS.status),

@@ -30,6 +30,7 @@ final class DaemonLink {
     private var delay: TimeInterval = 0.25
     private var retry: Task<Void, Never>?
     private var ping: Task<Void, Never>?
+    private var greeting: Task<Void, Never>?
 
     init(dataDir: URL) {
         self.dataDir = dataDir
@@ -54,6 +55,7 @@ final class DaemonLink {
         ws.resume()
         send(ws, ["auth": file.token])
         receive(ws)
+        expectHello(ws)
     }
 
     func reconnect() {
@@ -110,6 +112,7 @@ final class DaemonLink {
         if let event = message["event"] as? String {
             if event == "hello", !online {
                 online = true
+                greeting?.cancel()
                 delay = 0.25
                 armPing()
                 onOnline?()
@@ -124,6 +127,16 @@ final class DaemonLink {
             waiter.resume(returning: json)
         } else {
             waiter.resume(throwing: LinkError.refused(message["error"] as? String ?? "Request failed"))
+        }
+    }
+
+    /// A socket that connects and never says hello is dropped and tried again: no ping watches it yet.
+    private func expectHello(_ ws: URLSessionWebSocketTask) {
+        greeting = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, let self, self.task === ws, !self.online else { return }
+            self.drop(ws)
+            self.schedule()
         }
     }
 
@@ -152,6 +165,8 @@ final class DaemonLink {
         task = nil
         ping?.cancel()
         ping = nil
+        greeting?.cancel()
+        greeting = nil
         for waiter in pending.values { waiter.resume(throwing: LinkError.down) }
         pending.removeAll()
         if online {

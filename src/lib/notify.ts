@@ -5,6 +5,7 @@
 export const NOTIFY_CHANNELS = {
   show: "notify",
   click: "notify:click",
+  take: "notify:take",
   beep: "notify:beep",
   status: "notify:status",
   settings: "notify:settings",

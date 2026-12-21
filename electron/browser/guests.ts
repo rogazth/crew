@@ -4,6 +4,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   Menu,
   session,
   shell,
@@ -51,7 +52,7 @@ import {
   popupVerdict,
   previewNavigationVerdict,
 } from "./policy";
-import { isHeld, setTabWindow, tabOfGuest } from "./tab-guests";
+import { agentDrives, isHeld, setTabWindow, tabOfGuest } from "./tab-guests";
 
 const IS_MAC = process.platform === "darwin";
 /**
@@ -657,12 +658,33 @@ function register(host: WebContents, guest: WebContents, partition: string): voi
   guest.on("responsive", () => responsive(false));
 
   forwardCommands(host, guest);
+  guest.on("will-prevent-unload", (event) => askToLeave(host, guest, event));
 
   guest.on("context-menu", (_event, params) => {
     const win = BrowserWindow.fromWebContents(host);
     if (!win) return;
     Menu.buildFromTemplate(contextMenu(host, guest, partition, params)).popup({ window: win });
   });
+}
+
+/**
+ * A page with unsaved changes holds its leave, and Electron asks nothing: it just stays. The person
+ * is asked, as a browser would; a page an agent drives keeps the agent's rule (cdp-page.ts).
+ */
+function askToLeave(host: WebContents, guest: WebContents, event: { preventDefault: () => void }): void {
+  if (agentDrives(guest)) return;
+  const options = {
+    type: "question" as const,
+    message: "Leave this page?",
+    detail: "Changes you made may not be saved.",
+    buttons: ["Leave", "Stay"],
+    defaultId: 1,
+    cancelId: 1,
+  };
+  const win = BrowserWindow.fromWebContents(host);
+  const choice = win ? dialog.showMessageBoxSync(win, options) : dialog.showMessageBoxSync(options);
+  // Preventing the event is what lets the page go.
+  if (choice === 0) event.preventDefault();
 }
 
 /** A chord the window runs is sent to it instead of reaching the page. */

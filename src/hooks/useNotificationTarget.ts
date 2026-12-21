@@ -11,6 +11,8 @@ type Deps = {
   /** The session whose tab is on screen, with no page over it. */
   visibleSessionId: string | null;
   activate: (workspaceId: string) => void;
+  /** The workspace on screen has its tab strip, so a session can open in it. */
+  stripReady: boolean;
   openSession: (session: Session) => void;
   closePage: () => void;
 };
@@ -27,10 +29,11 @@ export function useNotificationTarget({
   activeWorkspaceId,
   visibleSessionId,
   activate,
+  stripReady,
   openSession,
   closePage,
 }: Deps) {
-  const pending = useRef<NotificationTarget | null>(null);
+  const pending = useRef<{ target: NotificationTarget; activated: boolean } | null>(null);
 
   useEffect(() => setVisibleSession(visibleSessionId), [visibleSessionId]);
   // Back in front on the session a banner was about.
@@ -40,27 +43,41 @@ export function useNotificationTarget({
   }, []);
 
   const settle = useCallback(() => {
-    const target = pending.current;
-    if (!target || target.workspaceId !== activeWorkspaceId) return;
-    const session = sessions.find((row) => row.id === target.sessionId);
-    if (!session) return;
+    const held = pending.current;
+    // Before the workspaces load there is none on screen, and theirs would override an activate.
+    if (!held || !activeWorkspaceId) return;
+    const { workspaceId, sessionId } = held.target;
+    if (workspaceId !== activeWorkspaceId) {
+      // Once: the user switching workspaces meanwhile is not fought.
+      if (!held.activated) {
+        held.activated = true;
+        activate(workspaceId);
+      }
+      return;
+    }
+    const session = sessions.find((row) => row.id === sessionId);
+    if (!session || !stripReady) return;
     pending.current = null;
     openSession(session);
-  }, [activeWorkspaceId, openSession, sessions]);
+  }, [activate, activeWorkspaceId, openSession, sessions, stripReady]);
 
   useEffect(settle, [settle]);
 
   const open = useCallback(
     (target: NotificationTarget) => {
       closePage();
-      pending.current = target;
-      if (target.workspaceId === activeWorkspaceId) settle();
-      else activate(target.workspaceId);
+      pending.current = { target, activated: false };
+      settle();
     },
-    [activate, activeWorkspaceId, closePage, settle],
+    [closePage, settle],
   );
 
-  useEffect(() => onNotificationClick((target) => target && open(target)), [open]);
+  // Listening once: each new listener asks main for a click that is waiting.
+  const latest = useRef(open);
+  useEffect(() => {
+    latest.current = open;
+  }, [open]);
+  useEffect(() => onNotificationClick((target) => target && latest.current(target)), []);
 
   return open;
 }
