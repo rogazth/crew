@@ -186,9 +186,16 @@ export function hasWindows(reading: Reading): boolean {
   return reading.windows.length > 0;
 }
 
-/** The share used of the tightest window; 0 without one. */
-export function peak(reading: Reading): number {
-  return Math.max(0, ...reading.windows.map((window) => window.used));
+/** The window Claude and Codex call "5 hours", in minutes. */
+const FIVE_HOURS = 300;
+
+/** The window a ring draws: the five-hour one, or the shortest on a plan without it. */
+export function ringWindow(reading: Reading): Window | null {
+  const length = (window: Window) => window.length ?? Infinity;
+  return (
+    reading.windows.find((window) => window.length === FIVE_HOURS) ??
+    reading.windows.reduce<Window | null>((best, window) => (!best || length(window) < length(best) ? window : best), null)
+  );
 }
 
 /** The reading to show for a provider when it has several accounts: the one read last. */

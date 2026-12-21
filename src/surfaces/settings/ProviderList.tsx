@@ -301,7 +301,7 @@ function Unreachable({ link }: { link: EnvLink }) {
     <Callout
       tone="neutral"
       icon={WifiOffIcon}
-      title={`${link.name} is offline`}
+      title={`${link.name} is off`}
       description={link.lastSeen ? `Last seen ${new Date(link.lastSeen).toLocaleString()}` : (link.error ?? undefined)}
       action={
         <Button icon={RefreshCwIcon} onClick={() => reconnect(link.id)}>

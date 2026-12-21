@@ -1,5 +1,5 @@
 // The providers' plan usage at the rail's foot, for the workspace on screen: a
-// ring per chosen provider (or one with the tightest limit), and a card with the
+// ring per chosen provider with what is left of its five hours, and a card with the
 // account the workspace runs on for each, what is left of its windows, when
 // each resets, and whether it is spent ahead of or behind an even pace.
 // Mounting it also keeps the usage store fed.
@@ -11,7 +11,6 @@ import {
   INDICATOR,
   STROKE,
   refreshUsage,
-  tightest,
   tone,
   updatedLabel,
   useFreshness,
@@ -20,14 +19,13 @@ import {
   useSeats,
   useUsageSync,
   colorOf,
-  peak,
   shownInOrder,
   useRings,
   type RingConfig,
   type Reading,
   type Seat,
 } from "../lib/usage";
-import { hasWindows, ofProvider } from "../lib/usageData";
+import { hasWindows, ofProvider, ringWindow } from "../lib/usageData";
 import { Tokens } from "./UsageTokens";
 import { WindowRow } from "./UsageWindow";
 
@@ -39,11 +37,14 @@ export function UsageButton({ workspaceId, onOpenSettings }: { workspaceId: stri
   const now = useNow();
   const seats = useSeats(workspaceId, shownInOrder(rings));
   const readings = seats.flatMap((seat) => (seat.reading ? [seat.reading] : []));
-  const top = tightest(readings);
+  const left = readings.flatMap((reading) => {
+    const window = ringWindow(reading);
+    return window ? [{ name: reading.name, label: window.label.toLowerCase(), used: window.used }] : [];
+  });
+  const lowest = left.reduce<(typeof left)[number] | null>((best, item) => (!best || item.used > best.used ? item : best), null);
   if (seats.length === 0) return null;
-  const level = tone(top?.window.used ?? 0);
-  const label = top
-    ? `Usage: ${top.reading.name} ${top.window.label.toLowerCase()} at ${top.window.used}%`
+  const label = left.length
+    ? `Usage: ${left.map((item) => `${item.name} ${100 - item.used}% left (${item.label})`).join(", ")}`
     : "Usage";
   return (
     <Popover.Root>
@@ -54,7 +55,7 @@ export function UsageButton({ workspaceId, onOpenSettings }: { workspaceId: stri
         data-tauri-drag-region="false"
         className="grid size-9 shrink-0 place-items-center rounded-xl text-icon outline-none transition-colors hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-focus/50 data-popup-open:bg-selected"
       >
-        {INDICATOR === "rings" || !top ? <Rings config={rings} readings={readings} /> : <Ring value={top.window.used / 100} level={level} />}
+        {INDICATOR === "rings" || !lowest ? <Rings config={rings} readings={readings} /> : <Ring value={1 - lowest.used / 100} level={tone(lowest.used)} />}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="right" align="end" sideOffset={12} className="z-50">
@@ -156,15 +157,17 @@ function Ring({ value, level }: { value: number; level: keyof typeof STROKE }) {
 }
 
 /**
- * One ring per provider that reports usage, outermost first, each filled to
- * that provider's tightest window. Past 90% a ring turns red, whatever its colour.
+ * One ring per provider that reports usage, outermost first: full with the
+ * five-hour window untouched, emptying as it is spent. With 10% or less left a
+ * ring turns red, whatever its colour.
  */
 export function Rings({ config, readings: only }: { config: RingConfig; /** The readings to draw; each provider's newest without. */ readings?: Reading[] }) {
   const all = useReadings();
   const readings = only ?? all;
   const rings = shownInOrder(config).flatMap((id) => {
     const reading = ofProvider(readings, id);
-    return reading && hasWindows(reading) ? [{ id, color: colorOf(config, id), used: peak(reading) }] : [];
+    const window = reading && ringWindow(reading);
+    return window ? [{ id, color: colorOf(config, id), left: 100 - window.used }] : [];
   });
   if (rings.length === 0) return <GaugeIcon className="size-[18px]" aria-hidden />;
   const width = 2.75;
@@ -174,7 +177,7 @@ export function Rings({ config, readings: only }: { config: RingConfig; /** The 
       {rings.map((ring, index) => {
         const r = 13 - width / 2 - index * (width + gap);
         const c = 2 * Math.PI * r;
-        const color = ring.used >= 90 ? "var(--color-danger)" : ring.color;
+        const color = ring.left <= 10 ? "var(--color-danger)" : ring.color;
         return (
           <g key={ring.id}>
             <circle cx="13" cy="13" r={r} fill="none" strokeWidth={width} stroke={color} strokeOpacity="0.22" />
@@ -184,10 +187,11 @@ export function Rings({ config, readings: only }: { config: RingConfig; /** The 
               r={r}
               fill="none"
               strokeWidth={width}
-              strokeLinecap="round"
+              // A round cap would leave a dot on an empty ring.
+              strokeLinecap={ring.left > 0 ? "round" : "butt"}
               stroke={color}
               strokeDasharray={c}
-              strokeDashoffset={c * (1 - ring.used / 100)}
+              strokeDashoffset={c * (1 - ring.left / 100)}
               className="transition-[stroke-dashoffset] duration-500"
             />
           </g>

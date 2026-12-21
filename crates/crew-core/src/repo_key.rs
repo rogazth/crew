@@ -51,6 +51,24 @@ pub fn name_from_url(url: &str) -> Option<String> {
 /// when there is no `origin`), then the rest. Empty for a folder with no
 /// remote, or that is no repository.
 pub fn remotes(path: &Path) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for url in addresses(path) {
+        let key = from_remote(&url);
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// Where a checkout can be cloned from again: the remote `remotes` names
+/// first, as git has it, unless it is a folder of this machine's.
+pub fn address(path: &Path) -> Option<String> {
+    addresses(path).into_iter().next().filter(|url| parse(url).is_some())
+}
+
+/// The addresses of a checkout's remotes, `origin`'s first.
+fn addresses(path: &Path) -> Vec<String> {
     let args = ["config", "--get-regexp", r"^remote\..*\.url$"];
     let Ok(text) = crate::worktree::run_within(&path.to_string_lossy(), &args, WITHIN) else { return Vec::new() };
     let mut named: Vec<(String, String)> = text
@@ -58,20 +76,14 @@ pub fn remotes(path: &Path) -> Vec<String> {
         .filter_map(|line| {
             let (key, url) = line.split_once(' ')?;
             let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
-            Some((name.to_string(), from_remote(url)))
+            Some((name.to_string(), url.to_string()))
         })
         .collect();
     if let Some(at) = named.iter().position(|(name, _)| name == "origin") {
         let origin = named.remove(at);
         named.insert(0, origin);
     }
-    let mut keys: Vec<String> = Vec::new();
-    for (_, key) in named {
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
-    keys
+    named.into_iter().map(|(_, url)| url).collect()
 }
 
 /// Whether `path` is a git checkout (its top level or inside one).

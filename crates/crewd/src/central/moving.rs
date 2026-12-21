@@ -32,6 +32,7 @@ struct Seal {
 struct Land {
     key: String,
     bundle: String,
+    /// The old vault, by its id in the window.
     from: String,
     /// The old vault was off when this one took its place, and is back.
     #[serde(default)]
@@ -52,7 +53,9 @@ struct Done {
 struct Wait {
     #[serde(default)]
     config: Option<Snapshot>,
+    /// The old vault's id in the window, and what it is called.
     from: String,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -92,8 +95,9 @@ pub(crate) async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Resu
         }
         "vault_move_done" => {
             let Done { receipt } = parse(params)?;
-            connectors.move_done(&receipt)?;
-            hosts.vault.retire(false).await?;
+            if connectors.move_done(&receipt)? {
+                hosts.vault.stop_serving()?;
+            }
             tracing::info!("vault.move.done");
             Ok(Value::Null)
         }
@@ -104,10 +108,14 @@ pub(crate) async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Resu
             Ok(Value::Null)
         }
         "vault_move_wait" => {
-            let Wait { config, from } = parse(params)?;
+            let Wait { config, from, name } = parse(params)?;
+            // Asked again: the config of then would undo what changed here since.
+            if hosts.vault.link().is_none() && connectors.waits_for()?.as_ref() == Some(&from) {
+                return Ok(Value::Null);
+            }
             connectors.may_let_go()?;
-            hosts.vault.leave()?;
-            connectors.run(move |c| async move { c.start_waiting(config, &from).await }).await?;
+            connectors.will_wait(config, &from, &name)?;
+            hosts.vault.take_place().await?;
             tracing::info!("vault.move.waiting");
             Ok(Value::Null)
         }
@@ -133,6 +141,12 @@ impl VaultHost {
         connectors.run(|c| async move { c.move_apply().await }).await
     }
 
+    /// This machine becomes the vault in the place of one that is off.
+    async fn take_place(&self) -> Result<(), String> {
+        self.leave()?;
+        self.connectors().run(|c| async move { c.start_waiting().await }).await
+    }
+
     /// At the daemon's start, before it takes up its part again: a move cut
     /// half way goes on from what the disk says.
     pub(crate) fn resume_move(self: &std::sync::Arc<Self>) {
@@ -143,7 +157,13 @@ impl VaultHost {
             Err(e) => tracing::warn!(error = %e, "vault.move.finish_failed"),
         }
         match connectors.landing_waits() {
-            Ok(None) => return,
+            Ok(None) => {
+                // No line says they landed: they are the old vault's.
+                if let Err(e) = connectors.sweep_aside() {
+                    tracing::warn!(error = %e, "vault.move.sweep_failed");
+                }
+                return self.resume_wait();
+            }
             Ok(Some(late)) => {
                 if !late {
                     if let Err(e) = self.leave() {
@@ -160,6 +180,23 @@ impl VaultHost {
         tokio::spawn(async move {
             if let Err(e) = host.take_in().await {
                 tracing::warn!(error = %e, "vault.move.take_in_failed");
+            }
+        });
+    }
+
+    fn resume_wait(self: &std::sync::Arc<Self>) {
+        match self.connectors().wait_waits() {
+            Ok(false) => return,
+            Ok(true) => {}
+            Err(e) => return tracing::warn!(error = %e, "vault.move.unread"),
+        }
+        if let Err(e) = self.leave() {
+            tracing::warn!(error = %e, "vault.move.leave_failed");
+        }
+        let host = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = host.take_place().await {
+                tracing::warn!(error = %e, "vault.move.wait_failed");
             }
         });
     }

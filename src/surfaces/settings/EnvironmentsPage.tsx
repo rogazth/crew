@@ -1,6 +1,7 @@
-// Environments: this Mac and every machine sessions can run on, each a raised
-// card with where it is, how it's connected, the connection and load as small
-// charts, then the network switches. Everything is real: the links come from
+// Machines: this Mac and every machine sessions can run on, each a raised card
+// with whether it is on, where it is and its load as small charts, then the
+// network switches. With more than one, Central comes first: the machine that
+// keeps the accounts for all of them. Everything is real: the links come from
 // the registry, the actions through remotesHost(), the charts from the
 // daemon's own samples.
 import { Menu } from "@base-ui/react/menu";
@@ -23,27 +24,37 @@ import {
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { EnvGlyph } from "../../chrome/EnvBits";
 import { ConfirmDialog, type Confirm } from "../../chrome/ConfirmDialog";
-import { Alert, AlertActions, Button, Field, IconButton, Overlay, PANEL, ROW, Switch, TextInput, Tooltip } from "../../chrome/kit";
+import { Alert, AlertActions, Button, Field, IconButton, Overlay, PANEL, ROW, Switch, TextInput } from "../../chrome/kit";
+import { useNodeStatuses } from "../../hooks/useCentral";
 import { useEnvLinks } from "../../hooks/useEnvLinks";
 import { useMachineMetrics } from "../../hooks/useMachineMetrics";
+import { useNow } from "../../hooks/useNow";
 import * as api from "../../lib/api";
 import { LOCAL, envOf, expectDrop, reconnect, refreshRemotes, type EnvLink } from "../../lib/client/registry";
 import { whereOf } from "../../lib/envText";
 import { openUrl, remotesHost } from "../../lib/host";
-import type { MachineSample } from "../../lib/protocol";
+import type { MachineSample, NodeStatus } from "../../lib/protocol";
 import { compareVersions, errorText as message, type RemoteUpdateState, type Tailnet } from "../../lib/remotes";
 import { subscribeAdd, takeAddRequest } from "../../lib/remoteUi";
 import { READS, keep, useKept } from "../../lib/settingsReads";
 import type { Workspace } from "../../lib/types";
+import { linkLine, linkWell } from "../../lib/vaultLink";
 import { AddMachineFlow, TAILSCALE_DOWNLOAD } from "./AddMachineFlow";
 import { manageProviders } from "./route";
-import { RowAction } from "./integrations/bits";
+import { Dot, RowAction } from "./integrations/bits";
+import type { Tone } from "./integrations/lib";
+import { useIntegrations } from "./integrations/store";
+import { VaultDialog } from "./integrations/vault-dialog";
+import { changeVault, finishMove, needsTailscale, refreshVault, sentence, unfinishedLine, useVault, waitedFor, type Machine } from "./integrations/vault";
 import { DialogFooter, DialogHeader } from "../../chrome/DialogParts";
-import { Chip, Group, Row, SettingsPage, toast, type Tone } from "./ui";
+import { Chip, Group, Heading, Row, SettingsPage, toast } from "./ui";
 
 type Props = {
   workspaces: Workspace[];
 };
+
+/** What stops a machine's Crew for a moment. */
+type Job = "update" | "reinstall" | "restart";
 
 /** A daemon job running from a card's menu, shown on the card until it ends. */
 type Busy = { label: string };
@@ -51,6 +62,10 @@ type Busy = { label: string };
 export function EnvironmentsPage({ workspaces }: Props) {
   const links = useEnvLinks();
   const host = remotesHost();
+  const vault = useVault();
+  const { connectors, error: unread } = useIntegrations();
+  const nodes = useNodeStatuses();
+  const [changing, setChanging] = useState(false);
   // "Add a machine…" from the machine picker lands here, as on the shipped page.
   const [adding, setAdding] = useState(() => takeAddRequest());
   useEffect(() => subscribeAdd(() => setAdding(true)), []);
@@ -60,7 +75,7 @@ export function EnvironmentsPage({ workspaces }: Props) {
   const [busy, setBusy] = useState<Record<string, Busy>>({});
   /** Updates main's updater waits on or runs. */
   const [pending, setPending] = useState<Record<string, RemoteUpdateState>>({});
-  const [confirming, setConfirming] = useState<{ link: EnvLink; working: number } | null>(null);
+  const [confirming, setConfirming] = useState<{ link: EnvLink; working: number; job: Job } | null>(null);
   const [editing, setEditing] = useState<EnvLink | null>(null);
   const [removing, setRemoving] = useState<EnvLink | null>(null);
   const [logs, setLogs] = useState<EnvLink | null>(null);
@@ -94,6 +109,11 @@ export function EnvironmentsPage({ workspaces }: Props) {
   const local = links.find((link) => link.id === LOCAL) ?? null;
   const remotes = links.filter((link) => link.id !== LOCAL);
   const count = (envId: string) => workspaces.filter((workspace) => envOf(workspace.id) === envId).length;
+  // Alone, this Mac keeps its own accounts and there is nothing to tell apart: no Central is named.
+  const central = remotes.length === 0 ? null : (remotes.find((link) => link.id === vault.vaultEnv) ?? local);
+  const others = [local, ...remotes].filter((link) => link !== null && link !== central) as EnvLink[];
+  const away = links.some((link) => link.id !== LOCAL && link.status === "offline");
+  const now = useNow(30_000, away);
   const relayed = (link: EnvLink) =>
     tailnet?.devices.some((device) => device.ip === link.host && device.relay) === true;
 
@@ -112,12 +132,18 @@ export function EnvironmentsPage({ workspaces }: Props) {
     }
   }
 
-  /** Asks first when sessions are working there: the update breaks off their turns. */
-  async function update(link: EnvLink) {
+  useFreshStandings(vault.machines, central);
+
+  /**
+   * Asks first when sessions are working there: any of these breaks off their turns. On Central always: its idle
+   * sessions stop too, and every machine is left without the accounts meanwhile.
+   */
+  async function ask(link: EnvLink, job: Job) {
     const working = (await host?.busySessions(link.id).catch(() => 0)) ?? 0;
-    if (working > 0) setConfirming({ link, working });
-    else void updateNow(link);
+    if (working > 0 || link.id === central?.id) setConfirming({ link, working, job });
+    else doNow(link, job);
   }
+  const doNow = (link: EnvLink, job: Job) => void (job === "restart" ? restart(link) : updateNow(link));
   const queue = (link: EnvLink) =>
     host
       ?.queueUpdate(link.id)
@@ -150,7 +176,9 @@ export function EnvironmentsPage({ workspaces }: Props) {
       }
     });
 
+  // The machines already added stay in sight without it: Central's state and its change live here.
   const noTailscale = tailnet?.state === "missing";
+  const emptied = noTailscale && remotes.length === 0;
 
   function cardFor(link: EnvLink) {
     const isLocal = link.id === LOCAL;
@@ -162,14 +190,14 @@ export function EnvironmentsPage({ workspaces }: Props) {
     const actions: Action[] = isLocal
       ? [
           manage,
-          { label: "Restart", icon: RotateCwIcon, run: () => void restart(link), disabled: !host || job !== null },
+          { label: "Restart", icon: RotateCwIcon, run: () => void ask(link, "restart"), disabled: !host || job !== null },
           { label: "View logs", icon: ScrollTextIcon, run: () => setLogs(link), disabled: !host },
         ]
       : [
           { label: "Reconnect", icon: RefreshCwIcon, run: () => reconnect(link.id), disabled: job !== null },
           // A newer version is offered on the card itself; the menu keeps only a reinstall of the same one.
-          ...(newer ? [] : [{ label: "Reinstall", icon: ArrowUpCircleIcon, run: () => void update(link), disabled: !host || job !== null }]),
-          { label: "Restart", icon: RotateCwIcon, run: () => void restart(link), disabled: !host || job !== null },
+          ...(newer ? [] : [{ label: "Reinstall", icon: ArrowUpCircleIcon, run: () => void ask(link, "reinstall"), disabled: !host || job !== null }]),
+          { label: "Restart", icon: RotateCwIcon, run: () => void ask(link, "restart"), disabled: !host || job !== null },
           { label: "View logs", icon: ScrollTextIcon, run: () => setLogs(link), disabled: !host },
           { label: "Edit…", icon: PencilIcon, run: () => setEditing(link) },
           { label: "Remove…", icon: Trash2Icon, run: () => setRemoving(link), danger: true, disabled: !host },
@@ -179,18 +207,75 @@ export function EnvironmentsPage({ workspaces }: Props) {
         key={link.id}
         link={link}
         newer={newer}
-        relay={isLocal ? false : relayed(link)}
+        standing={standingOf(link, {
+          relay: !isLocal && relayed(link),
+          newer,
+          alone: central === null,
+          seen: seenBy(link, link === central, vault.machines, nodes),
+          now,
+        })}
         busy={job}
         actions={actions}
-        onUpdate={host ? () => void update(link) : undefined}
+        onUpdate={host ? () => void ask(link, "update") : undefined}
         onReconnect={() => reconnect(link.id)}
+      >
+        {link === central || central === null ? centralNotes(link) : tieOf(link)}
+      </MachineCard>
+    );
+  }
+
+  /** What stops the accounts, on the card of the machine that keeps them. */
+  function centralNotes(link: EnvLink) {
+    // By machine, not by name: two may be called the same.
+    const waiting = new Map(connectors.flatMap((c) => c.accounts.flatMap((a) => (a.waitingOn ? [[a.waitingOn, waitedFor(a)] as const] : []))));
+    const off = link.id !== LOCAL && link.status === "offline" && seenBy(link, true, vault.machines, nodes).online !== true;
+    // Before any connector there is nothing to miss.
+    const missed = connectors.length > 0 || unread !== null;
+    return (
+      <>
+        {vault.unfinished && <Unfinished line={unfinishedLine(vault.unfinished)} changing={vault.busy !== null} />}
+        {!vault.unfinished && off && missed && (
+          <CardNote title="Your accounts are paused until it’s back on">To go on without it, change Central and sign in again there.</CardNote>
+        )}
+        {!vault.unfinished &&
+          [...waiting].map(([id, name]) => (
+            <CardNote key={id} title={`Accounts from ${name} are on hold until it’s back on`}>
+              To use one now, sign in to it again.
+            </CardNote>
+          ))}
+      </>
+    );
+  }
+
+  /** What keeps another machine from using Central, when something does. */
+  function tieOf(link: EnvLink) {
+    if (link.id !== LOCAL && (link.status !== "online" || link.mismatch)) return null;
+    if (vault.busy || vault.unfinished || central?.status === "offline") return null;
+    if (needsTailscale(link.id)) return <CardNote title="It can’t use your accounts without Tailscale" />;
+    const status = vault.machines.find((m) => m.envId === link.id)?.status;
+    if (!status || (!status.holds && linkWell(status))) return null;
+    if (status.holds && status.grants > 0) return <CardNote title="It keeps its own accounts, so it isn’t using Central" />;
+    // Joining takes in every machine that is on, so it waits while one of them would lose accounts of its own.
+    const keeper = vault.machines.some((m) => m.envId !== central?.id && m.status?.holds && m.status.grants > 0);
+    const joins = (status.holds || status.refused) && !keeper;
+    return (
+      <CardNote
+        title={status.holds ? "It isn’t connected to Central, so it can’t use your accounts" : sentence(linkLine(status))}
+        action={
+          joins && (
+            <RowAction
+              label="Connect"
+              onClick={() => void changeVault(vault.vaultEnv).catch((reason: unknown) => toast(message(reason), "danger"))}
+            />
+          )
+        }
       />
     );
   }
 
   return (
     <SettingsPage
-      title="Environments"
+      title="Machines"
       actions={
         host && !noTailscale && (
           <Button data-setting="add-machine" variant="primary" icon={PlusIcon} onClick={() => setAdding(true)}>
@@ -199,16 +284,38 @@ export function EnvironmentsPage({ workspaces }: Props) {
         )
       }
     >
-      {!noTailscale && <section className="flex flex-col gap-3" data-setting="machines">
-        <div className="flex flex-col gap-3">
+      {!emptied && !central && (
+        <section className="flex flex-col gap-3" data-setting="machines">
           {local ? cardFor(local) : <StartingCard />}
-          {remotes.map(cardFor)}
-        </div>
-      </section>}
+        </section>
+      )}
+      {/* Which one is Central is read right after the machines are: drawn before, the cards would trade places. */}
+      {central && vault.known && (
+        <>
+          <section className="flex flex-col gap-2" data-setting="central" aria-labelledby="central-heading">
+            <Heading
+              id="central-heading"
+              title="Central"
+              description="Keeps your accounts and workspaces for every machine. Pick one that stays on."
+              action={
+                <Button size="sm" aria-label="Change Central" disabled={vault.busy !== null} onClick={() => setChanging(true)}>
+                  {vault.busy ? "Changing…" : "Change"}
+                </Button>
+              }
+            />
+            {cardFor(central)}
+          </section>
+          <section className="flex flex-col gap-2" data-setting="machines" aria-labelledby="machines-heading">
+            <Heading id="machines-heading" title="Other machines" />
+            <div className="flex flex-col gap-3">{others.map(cardFor)}</div>
+          </section>
+        </>
+      )}
+      {changing && <VaultDialog onClose={() => setChanging(false)} />}
 
       {host && adding && <AddMachineFlow known={tailnet} onClose={() => { setAdding(false); readTailnet(); }} />}
 
-      {noTailscale && (
+      {emptied && (
         <div className="flex flex-col items-center gap-1 py-24 text-center">
           <p className="text-[14px] font-medium">Install Tailscale</p>
           <p className="text-text-muted">Needed to connect your other machines.</p>
@@ -218,20 +325,22 @@ export function EnvironmentsPage({ workspaces }: Props) {
         </div>
       )}
 
-      {!noTailscale && <Group title="Network">
+      {!emptied && <Group title="Network">
         <Row id="tailscale" label="Tailscale" description="Peer-to-peer over your tailnet.">
           <TailnetState tailnet={tailnet} available={host !== null} />
         </Row>
       </Group>}
 
       {confirming && (
-        <UpdateDialog
+        <JobDialog
           link={confirming.link}
           working={confirming.working}
+          job={confirming.job}
+          central={confirming.link.id === central?.id}
           onClose={() => setConfirming(null)}
           onNow={() => {
             setConfirming(null);
-            void updateNow(confirming.link);
+            doNow(confirming.link, confirming.job);
           }}
           onLater={() => {
             setConfirming(null);
@@ -255,7 +364,17 @@ export function EnvironmentsPage({ workspaces }: Props) {
           }}
         />
       )}
-      {removing && host && (
+      {removing && removing.id === central?.id && (
+        <CentralStaysDialog
+          link={removing}
+          onClose={() => setRemoving(null)}
+          onChange={() => {
+            setRemoving(null);
+            setChanging(true);
+          }}
+        />
+      )}
+      {removing && host && removing.id !== central?.id && (
         <RemoveDialog
           link={removing}
           workspaces={count(removing.id)}
@@ -290,13 +409,63 @@ function updateFor(link: EnvLink, local: EnvLink | null): string | null {
 
 type Action = { label: string; icon: LucideIcon; run: () => void; disabled?: boolean; danger?: boolean };
 
-function stateOf(link: EnvLink, busy: Busy | null, relay: boolean): { tone: Tone; label: string } {
-  if (busy) return { tone: "accent", label: `${busy.label}…` };
-  if (link.mismatch) return { tone: "danger", label: "Needs update" };
-  if (link.status === "offline") return { tone: "danger", label: "Offline" };
-  if (link.status === "connecting") return { tone: "warning", label: "Connecting…" };
-  if (link.id === LOCAL) return { tone: "success", label: "Running" };
-  return relay ? { tone: "warning", label: "Relayed" } : { tone: "success", label: "Connected" };
+/** Whether another machine sees one on, and when it was last seen: what this Mac's own link can't say. */
+type Seen = { online: boolean | null; at: number | null };
+
+/** Central tells of the machines that use it; of Central itself, those machines do. */
+function seenBy(link: EnvLink, isCentral: boolean, machines: Machine[], nodes: NodeStatus[]): Seen {
+  if (isCentral) {
+    const members = machines.flatMap((m) => (m.envId !== link.id && m.status && !m.status.holds ? [m.status] : []));
+    const lost = members.flatMap((status) => status.offlineSince ?? []);
+    return { online: members.some((status) => status.online), at: lost.length > 0 ? Math.max(...lost) : null };
+  }
+  // Central knows them by the name they joined with: two of the same name can't be told apart.
+  const named = nodes.filter((node) => node.name === (link.id === LOCAL ? "this Mac" : link.name));
+  return named.length === 1 ? { online: named[0]!.online, at: named[0]!.lastSeen } : { online: null, at: null };
+}
+
+type Standing = { tone: Tone; text: string; why?: string | undefined; pulse?: boolean };
+
+/** How a machine is, in the words its card says it with; null when there is nothing to tell. */
+function standingOf(
+  link: EnvLink,
+  { relay, newer, alone, seen, now }: { relay: boolean; newer: string | null; alone: boolean; seen: Seen; now: number },
+): Standing | null {
+  if (link.mismatch) return { tone: "warning", text: "Needs an update before Crew can use it" };
+  if (link.status === "connecting") return { tone: "neutral", text: "Connecting…", pulse: true };
+  if (link.status === "offline") {
+    if (link.id === LOCAL) return { tone: "danger", text: "Not responding" };
+    if (seen.online) return { tone: "warning", text: "On, but this Mac can’t reach it", why: link.error ?? undefined };
+    const at = Math.max(link.lastSeen ?? 0, seen.at ?? 0);
+    return { tone: "neutral", text: at > 0 ? `Off, last seen ${ago(at, now)}` : "Off", why: link.error ?? undefined };
+  }
+  if (relay) return { tone: "warning", text: "On, slow connection", why: "Terminals may lag." };
+  if (alone) return null;
+  return { tone: "success", text: newer ? "On, update available" : "On" };
+}
+
+/** How each machine stands with Central, read again as they come and go, and often while one can't reach it. */
+function useFreshStandings(machines: Machine[], central: EnvLink | null) {
+  const several = central !== null;
+  useEffect(() => {
+    if (!several) return;
+    void refreshVault();
+    let timer: number | undefined;
+    const off = api.onNodeStatus(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void refreshVault(), 300);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      off();
+    };
+  }, [several]);
+  const unsettled = several && (central.status === "offline" || machines.some((m) => m.status && !m.status.holds && !m.status.online));
+  useEffect(() => {
+    if (!unsettled) return;
+    const timer = window.setInterval(() => void refreshVault(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [unsettled]);
 }
 
 /** This Mac's card while its daemon is still coming up. */
@@ -306,40 +475,41 @@ function StartingCard() {
       <span className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-canvas shadow-[0_0_0_1px_var(--color-hairline)]">
         <EnvGlyph link={null} className="size-[18px]" />
       </span>
-      Starting the daemon…
+      Starting…
     </article>
   );
 }
 
 /**
- * One machine: its name and where it is, what is going on with it beside them,
- * then a single strip with the version and two small load charts. The rest
+ * One machine: its name, whether it is on and where it is, its one action
+ * beside them, what stops it from using the accounts under them, then a strip with the version and two small load charts. The rest
  * lives in the menu.
  */
 function MachineCard({
   link,
   newer,
-  relay,
+  standing,
   busy,
   actions,
   onUpdate,
   onReconnect,
+  children,
 }: {
   link: EnvLink;
   newer: string | null;
-  relay: boolean;
+  standing: Standing | null;
   busy: Busy | null;
   actions: Action[];
   onUpdate: (() => void) | undefined;
   onReconnect: () => void;
+  /** Its notes, each a `CardNote`. */
+  children: ReactNode;
 }) {
   const local = link.id === LOCAL;
   const live = link.status === "online" && !link.mismatch;
   const { samples } = useMachineMetrics(live ? link.id : null);
   const last = samples.at(-1);
   const info = link.info;
-  // In progress, it says so where its action would be.
-  const progress = busy ? busy.label : link.status === "connecting" ? "Connecting" : null;
   const where = local ? (info?.hostname ?? null) : whereOf(link);
   const about = where && info?.os ? `${where} (${info.os})` : (where ?? info?.os ?? "");
   const dash = <span className="text-text-muted">No data</span>;
@@ -354,17 +524,26 @@ function MachineCard({
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center gap-2">
-            <h3 className="truncate text-[14px] leading-5 font-semibold tracking-[-0.01em]">{link.name}</h3>
+            <h3 className="truncate text-[14px] leading-5 font-semibold tracking-[-0.01em]" title={link.name}>{link.name}</h3>
           </div>
-          <p className="truncate text-[12px] text-text-muted" title={about}>
-            {about}
+          <p className="flex min-w-0 items-center gap-x-3 text-[12px] text-text-muted">
+            {standing && (
+              <span className="flex max-w-full shrink-0 items-center gap-1.5" title={standing.why}>
+                <Dot tone={standing.tone} pulse={standing.pulse ?? false} />
+                <span className="truncate">{standing.text}</span>
+              </span>
+            )}
+            <span className="truncate" title={about}>
+              {about}
+            </span>
           </p>
         </div>
         <span className="flex shrink-0 items-center gap-1">
-          <Status link={link} relay={relay} progress={progress} newer={newer} onUpdate={onUpdate} onReconnect={onReconnect} />
+          <CardAction link={link} busy={busy} newer={newer} onUpdate={onUpdate} onReconnect={onReconnect} />
           <MachineMenu link={link} actions={actions} />
         </span>
       </header>
+      <div className="flex flex-col gap-2 px-4 pb-3 empty:hidden">{children}</div>
       <dl className="mx-4 grid grid-cols-1 gap-x-8 gap-y-3 border-t border-hairline py-3 @[560px]:grid-cols-[1.2fr_1fr_1fr]">
         <Stat label="Version">
           <Version link={link} newer={newer} />
@@ -410,7 +589,7 @@ function Stat({ label, sub, chart = false, children }: { label: string; sub?: Re
 /** What crewd runs there; with an update, what it runs and what it goes to. */
 function Version({ link, newer }: { link: EnvLink; newer: string | null }) {
   if (!link.version) return <span className="text-text-muted">Unknown</span>;
-  if (!newer) return <span className="tabular-nums">{link.version}</span>;
+  if (!newer || newer === link.version) return <span className="tabular-nums">{link.version}</span>;
   return (
     <span className="tabular-nums">
       <s>{link.version}</s> → {newer}
@@ -424,64 +603,64 @@ function memorySub(sample: MachineSample | undefined, info: EnvLink["info"]): st
   return null;
 }
 
-/** What is going on with a machine, on one line where its action would be, and the way past it. All well says nothing. */
-function Status({
+/** The one thing to do about a machine, or what is being done to it. All well shows nothing. */
+function CardAction({
   link,
-  relay,
-  progress,
+  busy,
   newer,
   onUpdate,
   onReconnect,
 }: {
   link: EnvLink;
-  relay: boolean;
-  progress: string | null;
+  busy: Busy | null;
   newer: string | null;
   onUpdate: (() => void) | undefined;
   onReconnect: () => void;
 }) {
-  if (progress)
+  if (busy)
     return (
       <span className="flex items-center gap-1.5 pr-1 text-[12px] text-text-muted">
         <LoaderCircleIcon className="size-3.5 animate-spin motion-reduce:animate-none" />
-        {progress}
+        {busy.label}…
       </span>
     );
-  if (link.mismatch)
-    return (
-      <>
-        <Trouble icon={TriangleAlertIcon} ink="text-danger" text="Incompatible" why="Update it to open workspaces." />
-        {onUpdate && <RowAction label="Update" onClick={onUpdate} />}
-      </>
-    );
-  if (link.status === "offline") {
-    if (link.id === LOCAL) return <Trouble icon={CircleAlertIcon} ink="text-danger" text="Offline" why="Not responding." />;
-    return (
-      <>
-        <Trouble
-          icon={CircleAlertIcon}
-          ink="text-danger"
-          text="Can't reach"
-          why={link.error ?? (link.lastSeen ? `Last seen ${ago(link.lastSeen)}` : "Not connected yet.")}
-        />
-        <RowAction label="Try again" onClick={onReconnect} />
-      </>
-    );
-  }
-  if (relay && link.status === "online") return <Trouble icon={TriangleAlertIcon} ink="text-warning" text="Slow connection" why="Terminals may lag." />;
-  if (newer && onUpdate) return <RowAction label="Update" onClick={onUpdate} />;
-  return null;
+  if (link.status === "offline" && !link.mismatch) return link.id === LOCAL ? null : <RowAction label="Try again" onClick={onReconnect} />;
+  return newer && onUpdate ? <RowAction label="Update" onClick={onUpdate} /> : null;
 }
 
-function Trouble({ icon: Glyph, ink, text, why }: { icon: LucideIcon; ink: string; text: string; why: string }) {
+/** Something on a card that keeps the accounts from being used, and the way past it. */
+function CardNote({ title, action, children }: { title: string; action?: ReactNode; children?: ReactNode }) {
   return (
-    <Tooltip
-      content={why}
-      render={<span className="flex items-center gap-1.5 pr-1 text-[12px] text-text-muted" />}
+    <div role="status" className="flex items-start gap-2.5 rounded-lg bg-canvas px-3 py-2 shadow-[0_0_0_1px_var(--color-hairline)]">
+      <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <p>{title}</p>
+        {children && <p className="text-[12px] text-text-muted">{children}</p>}
+      </div>
+      {action && <div className="-my-1 flex shrink-0 items-center self-center">{action}</div>}
+    </div>
+  );
+}
+
+/** A change of Central cut half way: what it waits for, and another try. Its own try counts as a change too, so it stays mounted through one. */
+function Unfinished({ line, changing }: { line: string; changing: boolean }) {
+  const [trying, setTrying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const retry = async () => {
+    setTrying(true);
+    setFailed(false);
+    await finishMove().catch(() => setFailed(true));
+    setTrying(false);
+  };
+  if (changing && !trying) return null;
+  return (
+    <CardNote
+      title="Move not finished"
+      action={trying ? <span className="crew-shimmer px-2 text-[12.5px]">Trying…</span> : <RowAction label="Try again" onClick={() => void retry()} />}
     >
-      <Glyph className={`size-3.5 shrink-0 ${ink}`} />
-      {text}
-    </Tooltip>
+      {line}
+      {failed && !trying && " Still no answer."}
+    </CardNote>
   );
 }
 
@@ -663,41 +842,75 @@ function EditDialog({ link, onClose, onSave }: { link: EnvLink; onClose: () => v
   );
 }
 
-/** An update asked for while sessions work there: it waits for their turns unless told not to. */
-function UpdateDialog({
+/** An update that stops something: sessions at work, which it waits for unless told not to, or Central's accounts. */
+function JobDialog({
   link,
   working,
+  job,
+  central,
   onClose,
   onNow,
   onLater,
 }: {
   link: EnvLink;
   working: number;
+  job: Job;
+  central: boolean;
   onClose: () => void;
   onNow: () => void;
   onLater: () => void;
 }) {
   const [waiting, setWaiting] = useState(true);
+  const verb = { update: "Update", reinstall: "Reinstall", restart: "Restart" }[job];
+  const name = link.id === LOCAL ? "this Mac" : link.name;
+  // An update can wait for them; a restart is asked for to happen now.
+  const waits = working > 0 && job !== "restart";
+  const busy = working > 0 ? `${plural(working, "session")} ${working === 1 ? "is" : "are"} working there.` : "";
+  const cut = working > 0 && !waits && !central ? `${working === 1 ? "Its turn stops" : "Their turns stop"} now.` : "";
+  const cost = central ? "It’s your Central: sessions on it stop, and your accounts pause on every machine until it’s back." : "";
   return (
     <Alert
       open
       onDismiss={onClose}
-      title={`Update ${link.name}?`}
-      description={`${plural(working, "session")} ${working === 1 ? "is" : "are"} working there.`}
+      title={`${verb} ${job === "update" ? name : `Crew on ${name}`}?`}
+      description={[busy, cut, cost].filter(Boolean).join(" ")}
     >
-      <label className="mx-4 mb-4 flex cursor-pointer items-center gap-4 rounded-xl bg-card px-3.5 py-2.5">
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span>Wait for {working === 1 ? "it" : "them"} to finish</span>
-          <span className="text-[12px] text-text-muted">Otherwise {working === 1 ? "its turn stops" : "their turns stop"} now.</span>
-        </span>
-        <Switch checked={waiting} onChange={setWaiting} />
-      </label>
+      {waits && (
+        <label className="mx-4 mb-4 flex cursor-pointer items-center gap-4 rounded-xl bg-card px-3.5 py-2.5">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span>Wait for {working === 1 ? "it" : "them"} to finish</span>
+            <span className="text-[12px] text-text-muted">Otherwise {working === 1 ? "its turn stops" : "their turns stop"} now.</span>
+          </span>
+          <Switch checked={waiting} onChange={setWaiting} />
+        </label>
+      )}
       <AlertActions>
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button variant="primary" onClick={waiting ? onLater : onNow}>
-          Update
+        <Button variant="primary" onClick={waits && waiting ? onLater : onNow}>
+          {verb}
+        </Button>
+      </AlertActions>
+    </Alert>
+  );
+}
+
+/** Central isn't removed: the accounts and the workspaces of every machine live on it. Its change takes them along. */
+function CentralStaysDialog({ link, onClose, onChange }: { link: EnvLink; onClose: () => void; onChange: () => void }) {
+  return (
+    <Alert
+      open
+      onDismiss={onClose}
+      title="Change Central first"
+      description={`${link.name} is your Central, so your accounts are on it. Pick another machine to keep them, then remove this one.`}
+    >
+      <AlertActions>
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={onChange}>
+          Change Central
         </Button>
       </AlertActions>
     </Alert>
@@ -721,7 +934,7 @@ function RemoveDialog({
   const wiping = useRef(false);
   const [confirm] = useState<Confirm>(() => ({
     title: `Remove ${link.name}?`,
-    // One line: what stays, then what goes.
+    // What stays, then what goes.
     description: `Files on ${link.name} stay.${
       workspaces === 1 ? " Its workspace is removed." : workspaces > 1 ? ` Its ${workspaces} workspaces are removed.` : ""
     }`,
@@ -753,6 +966,7 @@ function RemoveDialog({
 function LogsDialog({ link, onClose }: { link: EnvLink; onClose: () => void }) {
   const host = remotesHost();
   const local = link.id === LOCAL;
+  const now = useNow(30_000);
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -783,10 +997,10 @@ function LogsDialog({ link, onClose }: { link: EnvLink; onClose: () => void }) {
     setCopied(false);
     void read();
   };
-  const state = stateOf(link, null, false);
+  const state = standingOf(link, { relay: false, newer: null, alone: false, seen: { online: null, at: null }, now });
 
   return (
-    <Overlay onClose={onClose} width="w-[760px]" label={`${link.name} daemon logs`}>
+    <Overlay onClose={onClose} width="w-[760px]" label={`${link.name} logs`}>
       <DialogHeader
         onClose={onClose}
         mark={
@@ -798,7 +1012,7 @@ function LogsDialog({ link, onClose }: { link: EnvLink; onClose: () => void }) {
         subtitle={
           <span className="flex items-center gap-2">
             Logs
-            <Chip tone={state.tone} dot={false}>{state.label}</Chip>
+            {state && <Chip tone={state.tone} dot={false}>{state.text}</Chip>}
           </span>
         }
       />
@@ -840,8 +1054,8 @@ function plural(count: number, word: string): string {
 }
 
 /** "just now", "5 min ago", "2 h ago", "3 d ago". */
-function ago(at: number): string {
-  const seconds = Math.max(Math.round((Date.now() - at) / 1000), 0);
+function ago(at: number, now: number): string {
+  const seconds = Math.max(Math.round((now - at) / 1000), 0);
   if (seconds < 45) return "just now";
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes} min ago`;

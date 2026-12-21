@@ -45,7 +45,12 @@ pub struct ConnectorAccount {
     pub state: AccountState,
     /// Why it is not connected, in one line, when it is not.
     pub error: Option<String>,
-    /// The machine its sign-in stayed on, while the vault waits for it to come back on.
+    /// The machine its sign-in stayed on, while the vault waits for it to come
+    /// back on: its id in the window that changed the vault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_on: Option<String>,
+    /// What that machine was called then, for whoever can't tell by the id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub waiting_for: Option<String>,
@@ -159,13 +164,18 @@ pub struct VaultStatus {
     pub listening: Option<String>,
     /// The machines using this one, when it is the vault.
     pub machines: Vec<VaultMachine>,
-    /// How many grants this daemon keeps.
+    /// How many grants this daemon has to use: none once another machine took them.
     pub grants: u32,
     /// The move this vault gave its accounts to and hasn't seen the end of:
     /// it uses none of them until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub moving: Option<VaultMoving>,
+    /// The machine this vault took the place of while it was off, by the id the
+    /// window gave: its accounts wait for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_on: Option<String>,
 }
 
 /// A vault whose accounts are on their way to another machine.
@@ -189,6 +199,7 @@ pub struct VaultMoveOpened {
     /// What the old vault seals the accounts to. Good for one move, two minutes.
     pub key: String,
     /// The accounts signed in here already: they need nothing from the old vault.
+    /// None of Google's: the old one's sign-in may allow more of its apps.
     pub held: Vec<String>,
 }
 

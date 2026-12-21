@@ -69,6 +69,7 @@ const drops = new DropWatch((news) => {
 let localProtocol: number | null = null;
 let focused = LOCAL;
 let booted: Promise<void> | null = null;
+let remotesKnown = false;
 let snapshot: EnvLink[] = [];
 
 const local = new Connection(LOCAL, () => daemonInfo());
@@ -148,6 +149,14 @@ export function reconnect(envId: string) {
  */
 export function remotesLoaded(): Promise<void> {
   return bootRemotes().catch(() => {});
+}
+
+/**
+ * Whether the last read of the address book got an answer. When it didn't, a
+ * machine missing from `getLinks()` wasn't removed: it just isn't known.
+ */
+export function remotesRead(): boolean {
+  return remotesKnown;
 }
 
 /** Opens a link to each machine in the address book, and drops the ones no longer in it. */
@@ -250,6 +259,7 @@ async function loadRemotes() {
     list = await local.request<RemoteEnv[]>("remote_list", {});
   } catch {
     booted = null;
+    remotesKnown = false;
     return;
   }
   const ids = new Set(list.map((row) => row.id));
@@ -267,6 +277,7 @@ async function loadRemotes() {
     removed = true;
   }
   await Promise.all(list.map((row) => adoptRemote(row, host)));
+  remotesKnown = true;
   publish();
   if (removed) changed();
 }

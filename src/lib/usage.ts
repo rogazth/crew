@@ -11,12 +11,12 @@ import { notificationPrefs } from "./notificationPrefs";
 import { defineSetting } from "./settingsEngine/define";
 import { hasSetting, peekSetting, saveSetting, setSetting, useSetting } from "./settingsEngine/store";
 import type { UsageSnapshot } from "./protocol";
-import { crossings, hasWindows, mergeSnapshots, peak, seatOf, type Crossing, type Look, type Picked, type Reading, type Seat, type Window } from "./usageData";
+import { crossings, hasWindows, mergeSnapshots, seatOf, type Crossing, type Look, type Picked, type Reading, type Seat, type Window } from "./usageData";
 
 export { paceOf, runsOutIn } from "./usageData";
 export type { Pace, Reading, Seat, Window } from "./usageData";
 
-/** How the rail shows it: one ring per provider, outermost first, like the Watch; or one ring with the tightest limit. */
+/** How the rail shows it: one ring per provider, outermost first, like the Watch; or one ring with the provider that has the least left. */
 export const INDICATOR: "rings" | "single" = "rings";
 
 /* ── The store ──────────────────────────────────────────────────────── */
@@ -399,4 +399,3 @@ export function warningFor(list: Reading[], provider: string): { reading: Readin
   return top && top.window.used >= WARN_AT ? top : null;
 }
 
-export { peak };

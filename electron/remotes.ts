@@ -279,8 +279,14 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
     }
   });
 
-  /** Its sessions mid-turn or waiting on an answer, which an update now would cut off. */
+  /** Its sessions mid-turn or waiting on an answer, which an update or a restart now would cut off. */
   ipcMain.handle("remotes:busy-sessions", async (_event, id: unknown): Promise<number> => {
+    if (id === LOCAL) {
+      const info = getDaemon();
+      if (!info) return 0;
+      const url = new URL(info.url);
+      return (await peek(url.hostname, Number(url.port), info.token)).agentsRunning;
+    }
     const row = await requireRow(getDaemon, id);
     const token = await getToken(row.id);
     if (!token) return 0;
@@ -344,7 +350,7 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
       trace.warn("machine.remove_incomplete", { machine: row.id, wipe: wipe === true, error: errorText(error) });
       clean = false;
       // The reason is in the trace above; the toast only says what the user asked for and didn't get.
-      if (wipe === true) warning = `Removed ${row.name}. Its data wasn't deleted because it's offline.`;
+      if (wipe === true) warning = `Removed ${row.name}. Its data wasn't deleted because it's off.`;
     } finally {
       busy.delete(row.id);
     }

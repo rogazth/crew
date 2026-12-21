@@ -129,6 +129,9 @@ pub fn apply_description(
                 return Ok(Err(Stop::Stale));
             }
         }
+        if let Err(why) = crate::central_registry::may_edit(conn) {
+            return Ok(Err(Stop::Refused(why)));
+        }
         conn.execute("UPDATE workspaces SET description = ?2 WHERE id = ?1", rusqlite::params![workspace_id, body.trim()])?;
         Ok(Ok(()))
     })?;
@@ -169,6 +172,9 @@ pub fn apply_rule(
             if there.is_none_or(|rule| rule.body != expect) {
                 return Ok(Err(Stop::Stale));
             }
+        }
+        if let Err(why) = crate::central_registry::may_edit(conn) {
+            return Ok(Err(Stop::Refused(why)));
         }
         Ok(rules::apply_one(conn, owner, change)?.map_err(|refused| Stop::Refused(say(&refused))))
     })?;

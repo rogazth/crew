@@ -10,5 +10,5 @@ export function syncLine(machines: MachineSync[]): string | undefined {
   const outdated = names(machines, "outdated");
   if (outdated) return `${outdated} needs a Crew update to get these settings.`;
   const offline = names(machines, "offline");
-  return offline ? `Waiting for ${offline} to come online.` : undefined;
+  return offline ? `Waiting for ${offline} to turn on.` : undefined;
 }

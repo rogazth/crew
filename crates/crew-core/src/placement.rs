@@ -270,7 +270,8 @@ pub fn preview(
 /// root, or for a row from before roots, `<workspaces>/<slug>`.
 pub fn own_folder(conn: &Connection, workspace_id: &str) -> rusqlite::Result<Option<PathBuf>> {
     let row: Option<(String, String, Option<String>)> = conn
-        .prepare_cached("SELECT name, slug, root FROM workspaces WHERE id = ?1")?
+        // None while the workspace has no folder on this machine (`central_registry::prepare`).
+        .prepare_cached("SELECT name, slug, root FROM workspaces WHERE id = ?1 AND path <> ''")?
         .query_row(params![workspace_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .optional()?;
     let Some((name, slug_now, root)) = row else { return Ok(None) };

@@ -58,8 +58,8 @@ export const PAGES: Record<SettingsSectionId, PageMeta> = {
   },
   environments: {
     id: "environments",
-    label: "Environments",
-    description: "Machines your sessions run on.",
+    label: "Machines",
+    description: "Where your sessions run and your accounts are kept.",
     icon: ServerIcon,
   },
   browser: {
@@ -121,7 +121,8 @@ const SETTINGS: IndexEntry[] = [
   { id: "links-in-crew", label: "Open links in Crew", page: "general", keywords: "default browser chat terminal" },
   { id: "search-engine", label: "Search engine", page: "browser", keywords: "google duckduckgo address bar" },
   { id: "site-permissions", label: "Site permissions", page: "browser", keywords: "camera microphone" },
-  { id: "machines", label: "Machines", page: "environments", keywords: "ssh tailscale remote environment server this mac" },
+  { id: "machines", label: "Machines", page: "environments", keywords: "ssh tailscale remote environments server this mac" },
+  { id: "central", label: "Central", page: "environments", keywords: "vault accounts connectors main machine change" },
   { id: "add-machine", label: "Add a machine", page: "environments", keywords: "new environment remote ssh config tailscale install crewd server vm" },
   { id: "tailscale", label: "Tailscale", page: "environments", keywords: "tailnet network vpn" },
   { id: "usage-limits", label: "Plan limits", page: "usage", keywords: "usage quota rate limit session weekly reset" },

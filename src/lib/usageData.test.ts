@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanUsage, UsageSnapshot } from "./protocol";
-import { axisTop, crossings, mergeSnapshots, paceOf, runsOutIn, seatOf, stackHeights, tokenDays, windowOf, type Picked } from "./usageData";
+import { axisTop, crossings, mergeSnapshots, paceOf, ringWindow, runsOutIn, seatOf, stackHeights, tokenDays, windowOf, type Picked } from "./usageData";
 
 const NOW = Date.parse("2026-10-19T12:00:00Z");
 const MIN = 60_000;
@@ -140,6 +140,19 @@ describe("mergeSnapshots", () => {
       ["claude", "other@example.com"],
     ]);
     expect(merged[0]).toMatchObject({ name: "OpenCode", plan: null, tokens: 1200, cost: 0.5 });
+  });
+});
+
+describe("ringWindow", () => {
+  const week = { id: "seven_day", label: "Weekly", usedPercent: 95, windowMinutes: 10080 };
+  const read = (windows: PlanUsage["windows"]) => mergeSnapshots([{ readings: [plan({ windows })], tokens: [] }], NOW)[0]!;
+  it("is the five-hour window, however spent the others are", () => {
+    expect(ringWindow(read([week, plan().windows[0]!]))).toMatchObject({ id: "five_hour", used: 40 });
+  });
+  it("is the shortest window on a plan without five hours, and none without windows", () => {
+    const month = { id: "cycle", label: "Monthly", usedPercent: 10 };
+    expect(ringWindow(read([month, week]))).toMatchObject({ id: "seven_day" });
+    expect(ringWindow(read([]))).toBeNull();
   });
 });
 

@@ -8,17 +8,23 @@ const boot = vi.hoisted(() => {
   let links = [mac];
   let release = () => {};
   let loaded = new Promise<void>((done) => (release = done));
+  let read = false;
   return {
     vault,
     links: () => links,
     reset() {
       links = [mac];
+      read = false;
       loaded = new Promise<void>((done) => (release = done));
     },
     load(withVault = true) {
       links = withVault ? [mac, vault] : [mac];
+      read = true;
       release();
     },
+    /** The daemon didn't give the address book: the links stay as they were. */
+    fail: () => release(),
+    read: () => read,
     loaded: () => loaded,
   };
 });
@@ -35,6 +41,7 @@ vi.mock("./api", () => ({
 vi.mock("./client/registry", () => ({
   getLinks: () => boot.links(),
   remotesLoaded: () => boot.loaded(),
+  remotesRead: () => boot.read(),
   subscribeLinks: () => () => {},
 }));
 vi.mock("./client/route", () => ({ LOCAL: "local" }));
@@ -65,6 +72,13 @@ describe("loadVault", () => {
     const loading = loadVault();
     boot.load(false);
     await expect(loading).resolves.toBe("local");
+  });
+
+  it("keeps the vault it remembers when the address book couldn't be read", async () => {
+    const loading = loadVault();
+    boot.fail();
+    await expect(loading).resolves.toBe(boot.vault.id);
+    expect(vaultEnv).toBe(boot.vault.id);
   });
 
   it("keeps this Mac when nothing was chosen", async () => {

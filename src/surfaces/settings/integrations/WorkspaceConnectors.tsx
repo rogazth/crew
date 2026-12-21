@@ -11,7 +11,7 @@ import { Button, IconButton, PopupSearch } from "../../../chrome/kit";
 import type { Workspace } from "../../../lib/types";
 import { draftOn, matchesWords, onIn, switched } from "../../../lib/workspaceDialog";
 import { brandOf } from "./brand";
-import { problemOf } from "./lib";
+import { problemOf, useOnHold, waitsOn } from "./lib";
 import { ServiceMark } from "./mark";
 import { actions, setWorkspaces, useIntegrations, type Account } from "./store";
 
@@ -121,8 +121,8 @@ export function WorkspaceConnectors({
 }
 
 /** Who an account is under its connector's name, how it is, and whether it is in every workspace. */
-function about({ account, connector, many }: Entry, on: boolean): { parts: string[]; problem: string | undefined } {
-  const problem = problemOf(account);
+function about({ account, connector, many }: Entry, on: boolean, hold: string | null): { parts: string[]; problem: string | undefined } {
+  const problem = problemOf(account, hold);
   const who = account.identity ?? account.label;
   const parts = [many && account.label !== who ? account.label : null, who === connector.name ? null : who, problem ?? null];
   if (on && account.workspaces === null) parts.push(EVERYWHERE);
@@ -131,7 +131,8 @@ function about({ account, connector, many }: Entry, on: boolean): { parts: strin
 
 function UsedRow({ entry, onRemove }: { entry: Entry; onRemove: () => void }) {
   const { connector, account, brand } = entry;
-  const { parts, problem } = about(entry, true);
+  const hold = useOnHold();
+  const { parts, problem } = about(entry, true, hold);
   return (
     <li data-account={account.label} className="flex min-h-14 items-center gap-3 py-2">
       <ServiceMark brand={brand} size={28} />
@@ -140,7 +141,7 @@ function UsedRow({ entry, onRemove }: { entry: Entry; onRemove: () => void }) {
           {connector.name}
         </span>
         {parts.length > 0 && (
-          <span className={`truncate text-[12px] leading-4 ${problem && !account.waitingFor ? "text-warning" : "text-text-muted"}`} title={parts.join(". ")}>
+          <span className={`truncate text-[12px] leading-4 ${problem && !waitsOn(account, hold) ? "text-warning" : "text-text-muted"}`} title={parts.join(". ")}>
             {parts.join(". ")}
           </span>
         )}
@@ -175,6 +176,7 @@ function AddConnector({
   const list = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const listId = useId();
+  const hold = useOnHold();
   const searchable = free.length >= SEARCH_FROM;
   const needle = query.trim();
   const shown = needle
@@ -270,10 +272,10 @@ function AddConnector({
                   </p>
                 )}
                 {shown.map((entry, at) => {
-                  const { parts } = about(entry, false);
+                  const { parts } = about(entry, false, hold);
                   // One on hold comes back by itself: its own line says so.
-                  const todo = entry.account.waitingFor ? undefined : PICK_TODO[entry.account.state];
-                  const who = todo ? parts.filter((part) => part !== problemOf(entry.account)) : parts;
+                  const todo = waitsOn(entry.account, hold) ? undefined : PICK_TODO[entry.account.state];
+                  const who = todo ? parts.filter((part) => part !== problemOf(entry.account, hold)) : parts;
                   return (
                     <div
                       key={entry.account.id}

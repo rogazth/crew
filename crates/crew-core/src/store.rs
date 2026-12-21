@@ -741,6 +741,20 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (66, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 67 {
+        let tx = conn.unchecked_transaction()?;
+        // The list of workspaces the machines share, and each one's id in it.
+        crate::central_registry::migrate_v67(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (67, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
+    if current < 68 {
+        let tx = conn.unchecked_transaction()?;
+        // Which machine an account waits for, apart from the line that says so.
+        crate::connectors::migrate_v68(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (68, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

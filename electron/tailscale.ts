@@ -117,6 +117,6 @@ function why(peer: Peer, ip: string, dns: string, added: ReadonlySet<string>, se
   const host = peer.HostName ?? "";
   if (added.has(ip) || (host && added.has(host)) || (dns && added.has(dns))) return "Added";
   if ((peer.OS ?? "").toLowerCase() !== "linux") return `${osName(peer.OS)} isn't supported`;
-  if (peer.Online !== true) return "Offline";
+  if (peer.Online !== true) return "Off";
   return null;
 }

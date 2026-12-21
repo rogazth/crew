@@ -116,6 +116,11 @@ impl FakeServer {
         self.lock().opts.google = Some(email.to_string());
     }
 
+    /// Who `userinfo` says signed in from now on; None says nothing.
+    pub fn set_user(&self, email: Option<&str>) {
+        self.lock().user = Some(email.map(str::to_string));
+    }
+
     /// Whether a refresh token's grant was revoked.
     pub fn is_revoked(&self, refresh_token: &str) -> bool {
         let state = self.lock();
@@ -165,6 +170,8 @@ struct State {
     /// The fake Google's: each account's grant, and the scopes it holds.
     google_grants: HashMap<String, u64>,
     scopes: HashMap<u64, Vec<String>>,
+    /// Who `userinfo` answers with instead of Ada; `Some(None)` answers with no one.
+    user: Option<Option<String>>,
     sessions: HashSet<String>,
     log: Vec<Recorded>,
     /// How long `tools/list` takes to answer, to stand for a slow server.
@@ -298,7 +305,11 @@ fn handle(state: &mut State, req: &Recorded) -> Reply {
             reply(200, json!({}))
         }
         ("GET", "/userinfo") => match bearer(state, req) {
-            true => reply(200, json!({ "sub": "1", "email": "ada@example.com", "name": "Ada Lovelace" })),
+            true => match &state.user {
+                None => reply(200, json!({ "sub": "1", "email": "ada@example.com", "name": "Ada Lovelace" })),
+                Some(None) => reply(200, json!({ "sub": "1" })),
+                Some(Some(email)) => reply(200, json!({ "sub": email, "email": email })),
+            },
             false => reply(401, json!({ "error": "invalid_token" })),
         },
         ("POST", "/mcp") => mcp(state, req),

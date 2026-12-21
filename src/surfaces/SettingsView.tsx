@@ -26,7 +26,7 @@ type Props = {
 
 /**
  * One page per section. Keybindings, About, General, Usage and
- * Environments are the redesigned pages; the rest are the components that work
+ * Machines are the redesigned pages; the rest are the components that work
  * against the real daemon and host, in the same frame (settings/pages.ts lists
  * any section still pending).
  */

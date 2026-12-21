@@ -529,6 +529,9 @@ fn insert(
     if name.is_empty() {
         return Err("Name is required".into());
     }
+    if crate::workspace::not_here_yet(store, &workspace_id)? {
+        return Err(crate::workspace::NOT_HERE_YET.into());
+    }
     let now = now_millis();
     let id = uuid::Uuid::new_v4().to_string();
     let session = Session {

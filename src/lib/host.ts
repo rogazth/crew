@@ -91,7 +91,7 @@ export type RemotesHost = {
   onProgress(cb: (step: InstallStep) => void): () => void;
   /** `warning`: crewd was updated and runs, but lingering is off, so it may stop at logout. */
   update(id: string): Promise<{ warning: string | null }>;
-  /** Its sessions mid-turn or waiting on an answer, which an update now would cut off. */
+  /** Its sessions mid-turn or waiting on an answer, which an update or a restart now would cut off. */
   busySessions(id: string): Promise<number>;
   /** Updates the machine as soon as no session works there. */
   queueUpdate(id: string): Promise<void>;

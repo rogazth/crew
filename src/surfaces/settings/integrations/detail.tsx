@@ -23,6 +23,7 @@ import { UnofficialNote, vendorOf } from "./builtin";
 import { machineName, setServiceOn, useMachines, useServices } from "./providers";
 import { copiesPhrase, perSpawn, providerName, serverLine, serviceOn } from "./servers";
 import { actions, builtinOf, cancelFlow, connectorOf, flowLine, formatTokens, useIntegrations, waitsInBrowser, type Account } from "./store";
+import { waitedFor } from "./vault";
 
 const home = () => ui.go("home");
 /** Figma's registry name: it signs Crew in under an approved client's name (`oauth::client_name`). */
@@ -257,7 +258,7 @@ function ToolsGroup({ account }: { account: Account }) {
   if (account.tools.length === 0) {
     return (
       <Group title="Tools">
-        <Row label={<span className="text-text-muted">{account.state === "connected" ? "No tools available." : account.waitingFor ? `Its tools come back with ${account.waitingFor}.` : "Sign in to see its tools."}</span>} />
+        <Row label={<span className="text-text-muted">{account.state === "connected" ? "No tools available." : account.waitingOn ? `Its tools come back with ${waitedFor(account)}.` : "Sign in to see its tools."}</span>} />
       </Group>
     );
   }

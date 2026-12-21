@@ -47,7 +47,7 @@ export function openServerSignIn(envId: string, signIn: ServerSignIn): Promise<v
 let adding = false;
 const addWatchers = new Set<() => void>();
 
-/** Settings › Environments opens its add flow on the next paint. */
+/** Settings › Machines opens its add flow on the next paint. */
 export function requestAddRemote() {
   adding = true;
   for (const watcher of addWatchers) watcher();

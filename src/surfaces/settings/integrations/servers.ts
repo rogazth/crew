@@ -145,8 +145,8 @@ export function copiesPhrase(copies: { cli: string; machine: string }[]): string
   return listJoin([...byCli].map(([cli, machines]) => `${cli} on ${machinesPhrase(machines)}`));
 }
 
-/** Machines away, said once: "Studio is offline", "5 machines are offline". */
-export const offlinePhrase = (names: string[]): string => `${machinesPhrase(names)} ${names.length === 1 ? "is" : "are"} offline. Showing ${names.length === 1 ? "its" : "their"} last report.`;
+/** Machines away, said once: "Studio is off", "5 machines are off". */
+export const offlinePhrase = (names: string[]): string => `${machinesPhrase(names)} ${names.length === 1 ? "is" : "are"} off. Showing ${names.length === 1 ? "its" : "their"} last report.`;
 
 /** Its CLIs, for a line: two by name, more as a count. */
 function whereOf(servers: Server[]): string {

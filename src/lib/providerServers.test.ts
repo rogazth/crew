@@ -198,8 +198,8 @@ describe("machines in a sentence", () => {
   });
 
   it("says machines away once", () => {
-    expect(offlinePhrase(["Studio"])).toBe("Studio is offline. Showing its last report.");
-    expect(offlinePhrase(["Studio", "box-a"])).toBe("Studio and box-a are offline. Showing their last report.");
-    expect(offlinePhrase(["a", "b", "c", "d", "e"])).toBe("5 machines are offline. Showing their last report.");
+    expect(offlinePhrase(["Studio"])).toBe("Studio is off. Showing its last report.");
+    expect(offlinePhrase(["Studio", "box-a"])).toBe("Studio and box-a are off. Showing their last report.");
+    expect(offlinePhrase(["a", "b", "c", "d", "e"])).toBe("5 machines are off. Showing their last report.");
   });
 });

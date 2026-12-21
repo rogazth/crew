@@ -20,7 +20,7 @@ type Result = { kind: "page"; page: SettingsSectionId } | { kind: "setting"; ent
 
 /** Slides over the session panel while settings are open; the rail stays beside it. */
 export function SettingsSidebar({ section, onSelect }: Props) {
-  // A page can send the nav elsewhere, like an Environments card's "Manage providers".
+  // A page can send the nav elsewhere, like a Machines card's "Manage providers".
   useSectionRequests(onSelect);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);

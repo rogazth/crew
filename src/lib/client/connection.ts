@@ -155,7 +155,7 @@ export class Connection {
   }
 
   private call<T>(method: string, send: (ws: WebSocket, id: number) => void): Promise<T> {
-    if (this.mismatch) return Promise.reject(new Error("This machine needs an update. Update it in Settings › Environments."));
+    if (this.mismatch) return Promise.reject(new Error("This machine needs an update. Update it in Settings › Machines."));
     if (this.failFast && this.status === "offline" && !this.opened) {
       // The method and the machine, never the params.
       if (this.refused++ === 0) trace.warn("request.machine_down", { machine: this.envId, method });
@@ -627,7 +627,7 @@ export function uploadFrame(requestId: number, upload: string, offset: number, b
 export class EnvDown extends Error {
   /** `cause` is why it could not be reached, when an attempt said so: its message is the one shown. */
   constructor(readonly envId: string, cause?: unknown) {
-    super(cause instanceof Error ? cause.message : "That machine is offline", { cause });
+    super(cause instanceof Error ? cause.message : "That machine is off", { cause });
     this.name = "EnvDown";
   }
 }

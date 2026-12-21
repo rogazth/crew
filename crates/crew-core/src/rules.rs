@@ -355,6 +355,9 @@ impl Refused {
 pub fn apply(store: &Store, owner: Owner, changes: Vec<Change>) -> Result<Result<Vec<Done>, Refused>, String> {
     store.with(|conn| {
         let tx = conn.unchecked_transaction()?;
+        if let (Owner::Workspace(_), Err(why)) = (owner, crate::central_registry::may_edit(&tx)) {
+            return Ok(Err(Refused::Asked(why)));
+        }
         let mut done = Vec::new();
         for change in changes {
             match apply_one(&tx, owner, change)? {

@@ -2,7 +2,7 @@ export const SETTINGS_SECTIONS = [
   { id: "general", label: "General" },
   { id: "notifications", label: "Notifications" },
   { id: "browser", label: "Browser" },
-  { id: "environments", label: "Environments" },
+  { id: "environments", label: "Machines" },
   { id: "providers", label: "Providers" },
   { id: "connectors", label: "Connectors" },
   { id: "usage", label: "Usage" },

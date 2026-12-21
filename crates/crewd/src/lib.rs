@@ -103,6 +103,57 @@ struct Hosts {
     worktrees: Arc<worktree_watch::WorktreeWatch>,
 }
 
+/// What a workspace may have running, or kept, outside its rows.
+struct InWorkspaces {
+    store: Store,
+    processes: ProcessHost,
+    icons: Arc<workspace_icon::Looks>,
+    browser: BrowserTools,
+    turns: TurnHost,
+}
+
+impl InWorkspaces {
+    fn of(hosts: &Hosts) -> Self {
+        InWorkspaces {
+            store: hosts.store.clone(),
+            processes: hosts.processes.clone(),
+            icons: hosts.icons.clone(),
+            browser: hosts.browser.clone(),
+            turns: hosts.turns.clone(),
+        }
+    }
+
+    /// Lets go of what runs in a workspace about to go: its rows would go with
+    /// it, but not its processes, nor the CLIs its sessions keep between turns,
+    /// nor what its repo offered, nor the identities its agents saved (cookies on disk).
+    fn release(&self, id: &str) -> Result<(), String> {
+        self.processes.forget_workspace(id);
+        self.icons.forget(id);
+        self.browser.workspace_gone(id);
+        for session in session::list(&self.store, id.to_string())? {
+            self.turns.release(&session.id);
+        }
+        Ok(())
+    }
+}
+
+impl Hosts {
+    fn registry_hands(&self) -> central::registry::Hands {
+        let running = InWorkspaces::of(self);
+        let (told, connectors) = (self.hub.clone(), self.connectors.clone());
+        central::registry::Hands {
+            forget: Box::new(move |id| {
+                running.release(id)?;
+                workspace::forget(&running.store, id.to_string())?;
+                running.store.workspace_changed(id);
+                Ok(())
+            }),
+            tell: Box::new(move |event, payload| told.emit(event, payload)),
+            connectors_changed: Box::new(move || connectors.notify()),
+        }
+    }
+}
+
 /// Where the daemon listens and the token a client has to bring.
 pub struct Listen {
     pub addr: String,
@@ -850,12 +901,18 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     // event, how far the user read it), reach every window.
     let heard = hub.clone();
     let rows = config.store.clone();
+    let shared: Arc<std::sync::OnceLock<Arc<central::registry::Registry>>> = Arc::default();
+    let registry = shared.clone();
     config.store.set_listener(Arc::new(move |what| match what {
         crew_core::store::Changed::Mailbox(id) => {
             heard.emit("mailbox-changed", proto::MailboxChanged { session_id: id.to_string() })
         }
         crew_core::store::Changed::Workspace(id) => {
-            heard.emit("workspace-changed", proto::WorkspaceChanged { workspace_id: id.to_string() })
+            heard.emit("workspace-changed", proto::WorkspaceChanged { workspace_id: id.to_string() });
+            // The other machines hear of it too.
+            if let Some(registry) = registry.get() {
+                registry.touched();
+            }
         }
         crew_core::store::Changed::Session(id) => {
             if let Ok(Some(row)) = session::get(&rows, id.to_string()) {
@@ -956,6 +1013,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         }),
     )?;
     let vault_host = vault::VaultHost::new(config.store.clone(), connectors.clone(), data_dir, changes);
+    let _ = shared.set(vault_host.central().registry.clone());
     let nodes = hub.clone();
     vault_host.central().set_listener(move |status| nodes.emit("node-status", status));
     if let Some(dir) = tools_dir {
@@ -1058,6 +1116,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
             }))
         },
     };
+    hosts.vault.central().registry.set_hands(hosts.registry_hands());
     // `update_session` deletes: what only the daemon holds is
     // let go as `delete_session` does, and every window forgets the rows.
     let handle_browser = hosts.browser.clone();
@@ -1335,6 +1394,9 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
         return;
     }
 
+    // The one place where this machine's workspace ids become the ones every machine shares (D3).
+    let edge = hosts.vault.central().registry.edge.clone();
+    let to_window = edge.clone();
     let (client_id, mut outgoing) = hub.subscribe();
     // Every line from this connection's tasks carries `client_id`.
     let span = tracing::info_span!("conn", client_id);
@@ -1351,7 +1413,7 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
     let writer = tokio::spawn(async move {
         while let Some(msg) = outgoing.recv().await {
             let sent = match msg {
-                Outgoing::Text(text) => sink.send(Message::Text(text.into())).await,
+                Outgoing::Text(text) => sink.send(Message::Text(to_window.out(text).into())).await,
                 Outgoing::Binary(bytes) => sink.send(Message::Binary(bytes.into())).await,
                 Outgoing::Pong(payload) => sink.send(Message::Pong(payload.into())).await,
             };
@@ -1377,6 +1439,7 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
         };
         match msg {
             Message::Text(text) => {
+                let text = edge.back(text.to_string());
                 let hosts = hosts.clone();
                 let hub = hub.clone();
                 // Calls run concurrently, except those on one terminal, which run
@@ -2059,6 +2122,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let WorkspaceRepoAdd { id, source } = parse(params)?;
             let store = hosts.store.clone();
             let repo = block(move || {
+                central::registry::prepare(&store, &id)?;
                 let repo = add_repo(&store, &id, &source)?;
                 if repo.state == "cloning" {
                     start_clone(store.clone(), id.clone(), repo.key.clone());
@@ -2122,24 +2186,13 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         }
         "workspace_delete" => {
             let Id { id } = parse(params)?;
-            let store = hosts.store.clone();
-            let processes = hosts.processes.clone();
-            let turns = hosts.turns.clone();
-            let looks = hosts.icons.clone();
-            let browser = hosts.browser.clone();
+            let running = InWorkspaces::of(hosts);
             block(move || {
+                let store = &running.store;
                 // A refusal stops nothing: what runs in it is let go only once it can go.
-                workspace::check_removable(&store, &id)?;
-                // Its rows would go with the workspace, but not its processes,
-                // nor the CLIs its sessions keep between turns, nor what its repo offered,
-                // nor the identities its agents saved (cookies on disk).
-                processes.forget_workspace(&id);
-                looks.forget(&id);
-                browser.workspace_gone(&id);
-                for session in session::list(&store, id.clone())? {
-                    turns.release(&session.id);
-                }
-                workspace::delete(&store, id.clone())?;
+                workspace::check_removable(store, &id)?;
+                running.release(&id)?;
+                workspace::delete(store, id.clone())?;
                 // The other windows drop it from their rail.
                 store.workspace_changed(&id);
                 Ok::<_, String>(())
@@ -2180,6 +2233,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             }
             let store = hosts.store.clone();
             let row = block(move || {
+                central::registry::prepare(&store, &p.workspace_id)?;
                 let mut row = session::create_in_worktree(
                     &store,
                     p.workspace_id,
@@ -2328,7 +2382,14 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let save: WorkspaceProfileSave = parse(params)?;
             let store = hosts.store.clone();
             let id = save.id.clone();
-            json(block(move || workspace_profile(&store, &id, Some(save))).await?)
+            json(
+                block(move || {
+                    let saved = workspace_profile(&store, &id, Some(save))?;
+                    store.workspace_changed(&id);
+                    Ok(saved)
+                })
+                .await?,
+            )
         }
         "session_rename" => {
             let IdName { id, name } = parse(params)?;
@@ -3149,6 +3210,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let Retire { revoke } = parse(params)?;
             json(serde_json::json!({ "grants": hosts.vault.retire(revoke).await? }))
         }
+        _ if method.starts_with("central_") => central::registry::dispatch(hosts, method, params).await,
         _ if method.starts_with("vault_move_") => central::moving::dispatch(hosts, method, params).await,
         "builtin_list" => json(connectors::builtin::Builtin::all().map(|b| b.listing()).collect::<Vec<_>>()),
         "connector_add" => {
@@ -4723,6 +4785,7 @@ mod tests {
         let (b, bridge_b) = test_serve_bridged(&dir_b);
         let mut wa = connect_authed(&a).await;
         let mut wb = connect_authed(&b).await;
+        let session_id = seed_bot(&mut wb, dir_b.to_str().unwrap()).await;
         let addr = |h: &Handle| h.url().trim_start_matches("ws://").trim_end_matches('/').to_string();
 
         let added = rpc(&mut wa, 1, "connector_add", serde_json::json!({ "url": fake.mcp_url, "name": "Fake" })).await;
@@ -4757,16 +4820,19 @@ mod tests {
         // grant lands where no call uses it and no account vanishes at A's next change.
         let again = serde_json::json!({ "connectorId": connector.id, "accountId": account.id });
         let refused = rpc(&mut wb, 70, "connector_connect", again).await;
-        assert!(refused.error.as_deref().is_some_and(|e| e.contains("uses the vault on this Mac")), "{:?}", refused.error);
+        assert!(
+            refused.error.as_deref().is_some_and(|e| e.contains("This machine's Central is this Mac")),
+            "{:?}",
+            refused.error
+        );
         let refused = rpc(&mut wb, 71, "connector_add", serde_json::json!({ "url": fake.mcp_url, "name": "Other" })).await;
         assert!(refused.error.is_some(), "a member adds no connector");
         let refused = rpc(&mut wb, 72, "account_remove", serde_json::json!({ "accountId": account.id })).await;
         assert!(refused.error.is_some(), "a member removes no account");
         let refused = rpc(&mut wb, 73, "vault_callback", serde_json::json!({ "state": "s", "url": "u" })).await;
-        assert!(refused.error.as_deref().is_some_and(|e| e.contains("uses the vault")), "{:?}", refused.error);
+        assert!(refused.error.as_deref().is_some_and(|e| e.contains("This machine's Central")), "{:?}", refused.error);
 
         // A session on B calls the connector: the call runs on A.
-        let session_id = seed_bot(&mut wb, dir_b.to_str().unwrap()).await;
         let info = bridge_b.info().expect("info");
         let token = bridge_b.mint(&session_id);
         let call = |text: &str| {
@@ -4914,6 +4980,7 @@ mod tests {
         let (b, bridge_b) = test_serve_bridged(&dir_b);
         let mut wa = connect_authed(&a).await;
         let mut wb = connect_authed(&b).await;
+        let session_id = seed_bot(&mut wb, dir_b.to_str().unwrap()).await;
         let added = rpc(&mut wa, 1, "connector_add", serde_json::json!({ "url": fake.mcp_url, "name": "Fake" })).await;
         let connector: proto::Connector = serde_json::from_value(added.result.expect("added")).unwrap();
         let started = rpc(&mut wa, 2, "connector_connect", serde_json::json!({ "connectorId": connector.id })).await;
@@ -4936,7 +5003,6 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let session_id = seed_bot(&mut wb, dir_b.to_str().unwrap()).await;
         let info = bridge_b.info().expect("info");
         let token = bridge_b.mint(&session_id);
         let call = move |arguments: Value| {
@@ -5078,6 +5144,7 @@ mod tests {
         let (b, bridge_b) = test_serve_bridged(&dir_b);
         let mut wa = connect_authed(&a).await;
         let mut wb = connect_authed(&b).await;
+        let session_id = seed_bot(&mut wb, dir_b.to_str().unwrap()).await;
         let added = rpc(&mut wa, 1, "connector_add", serde_json::json!({ "url": fake.mcp_url, "name": "Fake" })).await;
         let connector: proto::Connector = serde_json::from_value(added.result.expect("added")).unwrap();
         let started = rpc(&mut wa, 2, "connector_connect", serde_json::json!({ "connectorId": connector.id })).await;
@@ -5100,7 +5167,6 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let session_id = seed_bot(&mut wb, dir_b.to_str().unwrap()).await;
         let info = bridge_b.info().expect("info");
         let token = bridge_b.mint(&session_id);
         let call = move |tool: &str, arguments: Value| {

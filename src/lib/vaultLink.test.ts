@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VaultStatus } from "./protocol";
-import { linkLine } from "./vaultLink";
+import { linkLine, linkWell } from "./vaultLink";
 
 const status = (over: Partial<VaultStatus>): VaultStatus => ({
   holds: false,
@@ -31,7 +31,18 @@ describe("linkLine", () => {
   });
   it("tells a refused machine to connect again", () => {
     expect(linkLine(status({ online: false, refused: true, offlineSince: now - 60_000 }), now)).toBe(
-      "falcon no longer accepts this machine. Connect it again.",
+      "falcon no longer accepts this machine.",
     );
+  });
+  it("tells apart a machine whose connection another computer uses", () => {
+    expect(linkLine(status({ online: false, refused: true, lastDrop: "copy" }), now)).toBe(
+      "Another computer is using this machine’s connection to falcon. Connect it again.",
+    );
+  });
+  it("is well only while it is on and steady", () => {
+    expect(linkWell(status({}))).toBe(true);
+    expect(linkWell(status({ dropsToday: 6 }))).toBe(false);
+    expect(linkWell(status({ online: false }))).toBe(false);
+    expect(linkWell(status({ refused: true }))).toBe(false);
   });
 });

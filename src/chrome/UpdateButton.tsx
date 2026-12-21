@@ -4,6 +4,7 @@
 // real updater.
 import { Popover } from "@base-ui/react/popover";
 import { ArrowDownToLineIcon, RotateCwIcon, XIcon } from "lucide-react";
+import { useCentralHereLine } from "../hooks/useCentral";
 import { useUpdateActions, useUpdateState } from "../hooks/useUpdate";
 import { dateLabel, sizeLabel, type ReleaseNote } from "../lib/update";
 import { CrewGlyph } from "./CrewGlyph";
@@ -25,6 +26,8 @@ type UpdateProps = {
   phase: UpdatePhase;
   /** Share downloaded, 0‥1. */
   progress: number;
+  /** What installing it stops, said once it is ready. */
+  warning?: string | null;
   onDownload: () => void;
   onSkip: () => void;
   onRestart: () => void;
@@ -60,7 +63,12 @@ export function RailUpdate() {
   const phase: UpdatePhase = state.phase === "available" ? "available" : state.phase === "ready" ? "ready" : "downloading";
   const progress =
     state.phase === "downloading" ? (state.total ? state.received / state.total : 0) : state.phase === "available" ? 0 : 1;
-  return <UpdateButton release={release} phase={phase} progress={progress} onDownload={download} onSkip={skip} onRestart={restart} onCancel={cancel} />;
+  return <ReadyUpdate release={release} phase={phase} progress={progress} onDownload={download} onSkip={skip} onRestart={restart} onCancel={cancel} />;
+}
+
+/** Apart, so the connectors are read only when there is a release to show. */
+function ReadyUpdate(props: UpdateProps) {
+  return <UpdateButton {...props} warning={useCentralHereLine()} />;
 }
 
 export function UpdateButton(props: UpdateProps) {
@@ -106,7 +114,7 @@ export function UpdateButton(props: UpdateProps) {
 }
 
 /** What changed, and the one thing to do about it. Shared with the About page. */
-export function ReleaseCard({ release, phase: update, progress, onDownload, onSkip, onRestart, onCancel, onClose }: UpdateProps & { onClose?: () => void }) {
+export function ReleaseCard({ release, phase: update, progress, warning, onDownload, onSkip, onRestart, onCancel, onClose }: UpdateProps & { onClose?: () => void }) {
   return (
     <div className="flex flex-col">
       <div className="flex items-start gap-3 p-4 pb-3">
@@ -134,6 +142,7 @@ export function ReleaseCard({ release, phase: update, progress, onDownload, onSk
           ))}
         </ul>
       )}
+      {update === "ready" && warning && <p className="px-4 pt-3 text-[12px] text-text-muted">{warning}</p>}
       <div className="flex items-center gap-2 p-3 pl-4">
         {update === "downloading" ? (
           <>

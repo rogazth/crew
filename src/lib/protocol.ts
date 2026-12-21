@@ -580,6 +580,51 @@ unavailable: string | null,
 tools: Array<ConnectorTool>, };
 
 /**
+ * A machine, by the id it gave itself (`Hello::node`) and the name it has on Central.
+ */
+export type CentralMachine = { node: string, name: string, };
+
+/**
+ * A workspace that has its folder on a machine.
+ */
+export type CentralPlacement = { workspaceId: string, node: string, root: string, };
+
+/**
+ * `central-registry`: the list of workspaces, or where their folders are, changed.
+ */
+export type CentralRegistry = { rev: number, };
+
+/**
+ * A repository of a workspace no machine has yet: where each one gets it.
+ * `central_sources` makes them on the machine whose folders the person picked,
+ * and `central_workspace_create` takes them on Central.
+ */
+export type CentralRepo = { key: string, name: string, url: string | null, 
+/**
+ * The one machine it is on, when it has no address to clone it from.
+ */
+localOnly: string | null, folderNode: string | null, folderPath: string | null, };
+
+export type CentralSources = { repos: Array<RepoSource>, };
+
+/**
+ * `central_status`: who keeps the list of workspaces, and which machines
+ * have each one's folder. A machine that isn't Central answers with its copy
+ * of the list, also while Central is off.
+ */
+export type CentralStatus = { 
+/**
+ * The machine answering.
+ */
+node: string, 
+/**
+ * The one that keeps the list. None: this machine's workspaces are its own.
+ */
+central: CentralMachine | null, machines: Array<CentralMachine>, placements: Array<CentralPlacement>, };
+
+export type CentralWorkspaceCreate = { name: string, repos: Array<CentralRepo>, };
+
+/**
  * A session's `/` menu as it stood when it was read.
  */
 export type CommandCatalog = { entries: Array<CommandEntry>, 
@@ -703,7 +748,12 @@ identity: string | null, state: AccountState,
  */
 error: string | null, 
 /**
- * The machine its sign-in stayed on, while the vault waits for it to come back on.
+ * The machine its sign-in stayed on, while the vault waits for it to come
+ * back on: its id in the window that changed the vault.
+ */
+waitingOn?: string, 
+/**
+ * What that machine was called then, for whoever can't tell by the id.
  */
 waitingFor?: string, 
 /**
@@ -2576,6 +2626,7 @@ export type VaultMoveOpened = {
 key: string, 
 /**
  * The accounts signed in here already: they need nothing from the old vault.
+ * None of Google's: the old one's sign-in may allow more of its apps.
  */
 held: Array<string>, };
 
@@ -2653,14 +2704,19 @@ listening: string | null,
  */
 machines: Array<VaultMachine>, 
 /**
- * How many grants this daemon keeps.
+ * How many grants this daemon has to use: none once another machine took them.
  */
 grants: number, 
 /**
  * The move this vault gave its accounts to and hasn't seen the end of:
  * it uses none of them until then.
  */
-moving?: VaultMoving, };
+moving?: VaultMoving, 
+/**
+ * The machine this vault took the place of while it was off, by the id the
+ * window gave: its accounts wait for it.
+ */
+waitingOn?: string, };
 
 export type Workspace = { id: string, name: string, path: string, createdAt: number, 
 /**
