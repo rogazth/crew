@@ -100,6 +100,8 @@ const MAX_FOUND: usize = 8;
 const MAX_BYTES: u64 = 1 << 20;
 /// The largest upload kept.
 pub const MAX_UPLOAD: usize = 2 << 20;
+/// The most pixels on each side of an image kept: a few KB can say a size that takes gigabytes to draw.
+const MAX_SIDE: u32 = 4096;
 /// A repo's icon rarely changes: looking again sooner than this is wasted.
 pub const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
 
@@ -185,7 +187,12 @@ fn check(bytes: &[u8], ext: &str) -> Result<(), String> {
     if !looks_like(bytes, ext) {
         return Err(format!("That file is not a {} image", ext.to_uppercase()));
     }
-    Ok(())
+    match largest(bytes, ext) {
+        Some((width, height)) if width.max(height) > MAX_SIDE => {
+            Err(format!("The image is {width} × {height} pixels. Use one of up to {MAX_SIDE} on each side"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// An upload's bytes, as the window sends them: base64.
@@ -423,7 +430,11 @@ impl Proposed {
 
     /// The best image the workspace offers now, or its initials with none.
     pub fn auto(store: &Store, id: &str) -> Result<Proposed, String> {
-        let (label, image) = best(store, id)?.unzip();
+        let best = best(store, id)?;
+        if let Some((label, image)) = &best {
+            check(&image.bytes, &ext_of(label)).map_err(|e| format!("{label}: {e}"))?;
+        }
+        let (label, image) = best.unzip();
         Ok(Proposed { choice: Choice::Auto, label: label.unwrap_or_default(), image })
     }
 
@@ -717,6 +728,23 @@ pub fn dimensions(bytes: &[u8], ext: &str) -> Option<(u32, u32)> {
         _ => None,
     }?;
     (size.0 > 0 && size.1 > 0).then_some(size)
+}
+
+/// The most pixels these bytes ask to be drawn: none for an SVG, drawn at the size it is shown. An ICO's list says at
+/// most 256 a side, and a PNG inside it can say more.
+fn largest(bytes: &[u8], ext: &str) -> Option<(u32, u32)> {
+    if ext == "svg" {
+        return None;
+    }
+    let size = dimensions(bytes, ext)?;
+    if ext != "ico" {
+        return Some(size);
+    }
+    let inside = (0..le16(bytes, 4) as usize).map(|i| 6 + 16 * i).take_while(|at| at + 16 <= bytes.len()).filter_map(|at| {
+        let start = (le16(bytes, at + 12) | le16(bytes, at + 14) << 16) as usize;
+        png_size(bytes.get(start..)?)
+    });
+    inside.chain([size]).max_by_key(|(w, h)| *w.max(h))
 }
 
 fn be16(b: &[u8], at: usize) -> u32 {
@@ -1098,6 +1126,34 @@ mod tests {
         assert_eq!(refuse("huge.png"), "The image is over 2 MB");
         assert_eq!(refuse("gone.png"), "No file at gone.png");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An ICO whose one image is a PNG of this size, whatever its list says.
+    fn ico_with(width: u32, height: u32) -> Vec<u8> {
+        let mut b = ico(&[32]);
+        b[18] = 22;
+        b.extend_from_slice(&png(width, height));
+        b
+    }
+
+    #[test]
+    fn a_small_file_that_says_a_huge_size_is_refused_from_the_window_and_from_an_agent() {
+        let repo = temp("crew-icon-side");
+        let store = Store::open(temp("crew-icon-side-data").join("crew.sqlite3")).expect("store");
+        let ws = workspace::create(&store, "app".into(), repo.to_string_lossy().into_owned()).expect("workspace").id;
+        let huge = "The image is 30000 × 20 pixels. Use one of up to 4096 on each side";
+        assert_eq!(upload(&store, &ws, "image/png", &png(30_000, 20)).unwrap_err(), huge);
+        assert_eq!(upload(&store, &ws, "image/x-icon", &ico_with(30_000, 20)).unwrap_err(), huge);
+        assert_eq!(kept(&store, &ws).unwrap().choice, Choice::Auto, "nothing was kept");
+        upload(&store, &ws, "image/png", &png(MAX_SIDE, MAX_SIDE)).expect("the limit itself fits");
+        upload(&store, &ws, "image/x-icon", &ico_with(256, 256)).expect("an icon's own sizes fit");
+        upload(&store, &ws, "image/svg+xml", &svg("0 0 90000 90000")).expect("an SVG has no pixels");
+
+        write(&repo, "favicon.png", &png(30_000, 20));
+        assert_eq!(Proposed::upload(&repo, "favicon.png").unwrap_err(), huge);
+        assert_eq!(Proposed::repo(&store, &ws, &repo, None, "favicon.png").unwrap_err(), huge);
+        assert_eq!(Proposed::auto(&store, &ws).unwrap_err(), format!("favicon.png: {huge}"));
+        let _ = std::fs::remove_dir_all(repo);
     }
 
     #[test]

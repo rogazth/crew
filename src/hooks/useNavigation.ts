@@ -6,6 +6,7 @@ import { sessionDraftKey } from "../lib/drafts";
 import { providerLabel } from "../lib/providers";
 import { fileTabId, newBrowserTab, newFileBrowserTab, newSignInTab, newTerminalTab, processTabId, sessionTabId, stubTabId } from "../lib/tabs";
 import { discardEdits, fileName, unsavedTabs } from "../lib/unsavedEdits";
+import { fileKey } from "../lib/fileKey";
 import type { Process } from "../lib/processes";
 import type { ProjectFile, Session, StubKind, Tab } from "../lib/types";
 import { trace } from "../lib/trace";
@@ -202,13 +203,13 @@ export function useNavigation({ tabs, sessions, confirms, removeSession, listSes
         if (session) owned.set(tab.id, session);
       }
       if (targets.length === 0) return;
-      const unsaved = unsavedTabs(targets);
+      const unsaved = unsavedTabs(targets, tabs.envId);
       confirms.askCloseTabs(
         unsaved.map(fileName),
         targets.length,
         () => {
           // Before the tabs go: an editor on screen must not keep them as it unmounts.
-          for (const tab of unsaved) discardEdits(tab.path);
+          for (const tab of unsaved) discardEdits(fileKey(tabs.envId, tab.path));
           for (const tab of targets) {
             const session = owned.get(tab.id);
             if (!session) {

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "../lib/api";
 import { client } from "../lib/client";
+import { envOf, LOCAL } from "../lib/client/registry";
+import { fileKey } from "../lib/fileKey";
 import { publishWorktrees } from "../lib/placeStore";
 import type { WorktreesChanged } from "../lib/protocol";
 import type { Workspace, Worktree } from "../lib/types";
@@ -23,6 +25,9 @@ export function useWorktrees(workspace: Workspace | null) {
   const base = branchBase(workspace);
   /** Where git is asked: the base repository, else the workspace's folder, which stands in alone. */
   const from = base.path ?? path;
+  const envId = workspace ? envOf(workspace.id) : LOCAL;
+  // Two machines can have the same path: what is kept is the machine's and the path's.
+  const key = fileKey(envId, from);
   // A few rows per workspace shown, so keeping them all costs next to nothing.
   const [listed, setListed] = useState<Record<string, Worktree[]>>({});
   const [tick, setTick] = useState(0);
@@ -32,8 +37,8 @@ export function useWorktrees(workspace: Workspace | null) {
     let cancelled = false;
     const read = () =>
       void api
-        .listWorktrees(from)
-        .then((list) => !cancelled && setListed((prev) => ({ ...prev, [from]: list })))
+        .listWorktrees(from, envId)
+        .then((list) => !cancelled && setListed((prev) => ({ ...prev, [key]: list })))
         .catch(() => {});
     read();
     window.addEventListener("focus", read);
@@ -41,13 +46,13 @@ export function useWorktrees(workspace: Workspace | null) {
       cancelled = true;
       window.removeEventListener("focus", read);
     };
-  }, [from, tick]);
+  }, [from, envId, key, tick]);
 
-  const answer = listed[from];
+  const answer = listed[key];
   // The chat's context row reads the same answer.
   useEffect(() => {
-    if (from && answer) publishWorktrees(from, answer);
-  }, [from, answer]);
+    if (from && answer) publishWorktrees(from, answer, envId);
+  }, [from, envId, answer]);
   const known = !!answer && answer.length > 0;
   const list = useMemo(
     () => (answer && answer.length > 0 ? asListed(answer, path) : path ? [standIn(path)] : []),
@@ -60,43 +65,43 @@ export function useWorktrees(workspace: Workspace | null) {
   // The daemon watches the repo from its first listing on.
   useEffect(() => {
     if (!from) return;
-    const unsubscribe = client.on("worktrees-changed", (payload) => {
-      if ((payload as WorktreesChanged).path === from) refresh();
+    const unsubscribe = client.on("worktrees-changed", (payload, env) => {
+      if (env === envId && (payload as WorktreesChanged).path === from) refresh();
     });
     return () => unsubscribe();
-  }, [from, refresh]);
+  }, [from, envId, refresh]);
 
   const blocked = base.blocked;
   const create = useCallback(
     async (branch: string) => {
       if (blocked) throw new Error(blocked);
-      const tree = await api.addWorktree(from, branch);
+      const tree = await api.addWorktree(from, branch, envId);
       // Git may have made it on a try that failed later: then it is in the list already.
       setListed((prev) =>
-        prev[from] ? { ...prev, [from]: [...prev[from].filter((entry) => entry.path !== tree.path), tree] } : prev,
+        prev[key] ? { ...prev, [key]: [...prev[key].filter((entry) => entry.path !== tree.path), tree] } : prev,
       );
       refresh();
       return tree;
     },
-    [from, blocked, refresh],
+    [from, envId, key, blocked, refresh],
   );
 
   /** Git's answer now, for a caller that cannot wait for the next focus. */
   const reread = useCallback(async () => {
-    const fresh = await api.listWorktrees(from);
-    setListed((prev) => ({ ...prev, [from]: fresh }));
+    const fresh = await api.listWorktrees(from, envId);
+    setListed((prev) => ({ ...prev, [key]: fresh }));
     return asListed(fresh, path);
-  }, [from, path]);
+  }, [from, envId, key, path]);
 
   const remove = useCallback(
     async (tree: Worktree, force: boolean) => {
-      await api.removeWorktree(from, tree.path, force);
+      await api.removeWorktree(from, tree.path, force, envId);
       setListed((prev) =>
-        prev[from] ? { ...prev, [from]: prev[from].filter((entry) => entry.path !== tree.path) } : prev,
+        prev[key] ? { ...prev, [key]: prev[key].filter((entry) => entry.path !== tree.path) } : prev,
       );
       refresh();
     },
-    [from, refresh],
+    [from, envId, key, refresh],
   );
 
   return {

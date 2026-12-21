@@ -6,6 +6,7 @@ export function useFileDrop(
   ref: RefObject<HTMLElement | null>,
   onDrop: (paths: string[]) => void,
   onUpload?: (files: File[]) => void,
+  { localOnly = false }: { localOnly?: boolean } = {},
 ): boolean {
   const [over, setOver] = useState(false);
   const latest = useRef({ onDrop, onUpload });
@@ -23,9 +24,10 @@ export function useFileDrop(
           take?.(files);
           return take !== undefined;
         },
+        localOnly,
         onOver: setOver,
       }),
-    [ref],
+    [ref, localOnly],
   );
 
   return over;

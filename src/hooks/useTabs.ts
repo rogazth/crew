@@ -34,11 +34,16 @@ import { migrateLegacyTabs } from '../lib/tabsMigration';
 import { tabEvents } from '../lib/tabsTrace';
 import { trace } from '../lib/trace';
 import { discardEdits, fileName, unsavedTabs } from '../lib/unsavedEdits';
+import { fileKey } from '../lib/fileKey';
+import { envOf, LOCAL } from '../lib/client/registry';
 
 const NO_COLLAPSED: string[] = [];
 
 /** The strips dropping `id` takes: its own, and a workspace's worktrees' too. */
 const within = (id: string, key: string) => key === id || (!id.includes('@') && key.startsWith(`${id}@`));
+
+/** The machine of a strip's workspace: one worktree's strip is keyed `<workspace>@<path>`. */
+const envOfStrip = (key: string) => envOf(key.split('@')[0]!);
 
 /**
  * Tabs belong to a context — a workspace — and survive a restart. A context this window has shown
@@ -264,7 +269,7 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
   const unsavedIn = useCallback(
     (id: string) =>
       Object.entries(live.current).flatMap(([key, strip]) =>
-        within(id, key) ? unsavedTabs(strip.tabs).map(fileName) : [],
+        within(id, key) ? unsavedTabs(strip.tabs, envOfStrip(key)).map(fileName) : [],
       ),
     [],
   );
@@ -280,7 +285,9 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
   const dropWorkspace = useCallback((id: string) => {
     const gone = (key: string) => within(id, key);
     for (const [key, strip] of Object.entries(live.current)) {
-      if (gone(key)) for (const tab of unsavedTabs(strip.tabs)) discardEdits(tab.path);
+      if (!gone(key)) continue;
+      const envId = envOfStrip(key);
+      for (const tab of unsavedTabs(strip.tabs, envId)) discardEdits(fileKey(envId, tab.path));
     }
     for (const key of asked.current) if (gone(key)) asked.current.delete(key);
     for (const key of restoredIds.current) if (gone(key)) restoredIds.current.delete(key);
@@ -366,6 +373,8 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     dropWorkspace,
     /** The strip on screen takes tabs: before its saved ones are read, opening one does nothing. */
     ready: state !== undefined,
+    /** The machine of the strip on screen. */
+    envId: workspaceId ? envOfStrip(workspaceId) : LOCAL,
     unsavedIn,
     strips,
     replace,

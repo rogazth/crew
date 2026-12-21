@@ -12,6 +12,7 @@ import { useFileDrop } from "../hooks/useFileDrop";
 import { useTerminalPrefs } from "../hooks/useTerminalPrefs";
 import { useTerminalSearch } from "../hooks/useTerminalSearch";
 import * as api from "../lib/api";
+import { envOfSession } from "../lib/client/registry";
 import { subscribePty } from "../lib/pty";
 import { holdTerminal } from "../lib/terminalFocus";
 import { IS_MAC } from "../lib/hotkey";
@@ -187,7 +188,7 @@ export function TerminalView({
       event.preventDefault();
       event.stopPropagation();
       void api
-        .writeTempFile(image)
+        .writeTempFile(image, envOfSession(id))
         .then((path) => {
           term.paste(quotePath(path));
           term.focus();
@@ -260,7 +261,7 @@ export function TerminalView({
       }),
     ];
     const links = term.registerLinkProvider(
-      filePathProvider(term, cwd, (path) => latest.current.onOpenPath?.(path)),
+      filePathProvider(term, cwd, envOfSession(id), (path) => latest.current.onOpenPath?.(path)),
     );
     const input = term.onData((data) => {
       if (spawned) void api.writePty(id, data);

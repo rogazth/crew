@@ -4,7 +4,6 @@ import { useCommands } from "../hooks/useCommand";
 import { previewRoot } from "../lib/browser/files";
 import { commandKeys } from "../lib/commands";
 import { fitScale, GUTTER, MAX_SCALE, MIN_SCALE, stepScale, type Size } from "../lib/imageZoom";
-import { envOfPath } from "../lib/client/registry";
 import { filesHost } from "../lib/host";
 
 const HEADER_BUTTON =
@@ -16,7 +15,7 @@ const HEADER_BUTTON =
  * or ⌘-scroll zooms. Served the way previews are, so any size loads without
  * travelling through the daemon.
  */
-export function ImageView({ path, relative, actions }: { path: string; relative: string; actions?: ReactNode }) {
+export function ImageView({ path, relative, envId, actions }: { path: string; relative: string; envId: string; actions?: ReactNode }) {
   const [url, setUrl] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [natural, setNatural] = useState<Size | null>(null);
@@ -31,7 +30,7 @@ export function ImageView({ path, relative, actions }: { path: string; relative:
     if (!host) return;
     let gone = false;
     host
-      .url(previewRoot(path, relative), path, envOfPath(path))
+      .url(previewRoot(path, relative), path, envId)
       .then((next) => {
         if (gone) return;
         if (next) setUrl(next);
@@ -41,7 +40,7 @@ export function ImageView({ path, relative, actions }: { path: string; relative:
     return () => {
       gone = true;
     };
-  }, [path, relative]);
+  }, [path, relative, envId]);
 
   useLayoutEffect(() => {
     const element = box.current;

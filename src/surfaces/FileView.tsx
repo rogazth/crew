@@ -1,6 +1,6 @@
 import { FolderOpenIcon, GlobeIcon } from "lucide-react";
 import { fileView, rendersAsPage } from "../lib/browser/files";
-import { isLocalPath } from "../lib/client/registry";
+import { LOCAL } from "../lib/client/route";
 import { filesHost } from "../lib/host";
 import { FileEditor } from "./FileEditor";
 import { ImageView } from "./ImageView";
@@ -9,6 +9,8 @@ import type { ProjectFile } from "../lib/types";
 type Props = {
   path: string;
   relative: string;
+  /** The machine of the workspace the tab is in. */
+  envId: string;
   files: ProjectFile[];
   onOpenPath: (path: string) => void;
   /** Renders the file in a page tab. */
@@ -22,7 +24,7 @@ type Props = {
  */
 export function FileView({ onOpenInBrowser, ...props }: Props) {
   if (fileView(props.relative) === "image") {
-    return <ImageView path={props.path} relative={props.relative} actions={<RevealButton path={props.path} />} />;
+    return <ImageView path={props.path} relative={props.relative} envId={props.envId} actions={<RevealButton path={props.path} envId={props.envId} />} />;
   }
   const render = rendersAsPage(props.relative) ? (
     <button
@@ -41,10 +43,10 @@ export function FileView({ onOpenInBrowser, ...props }: Props) {
 const HEADER_BUTTON =
   "flex size-7 shrink-0 items-center justify-center rounded-md text-icon hover:bg-hover hover:text-text";
 
-/** Reveals the file in Finder. */
-function RevealButton({ path }: { path: string }) {
+/** Reveals the file in Finder, when it is on this Mac. */
+function RevealButton({ path, envId }: { path: string; envId: string }) {
   const host = filesHost();
-  if (!host || !isLocalPath(path)) return null;
+  if (!host || envId !== LOCAL) return null;
   return (
     <button type="button" aria-label="Show in Finder" title="Show in Finder" onClick={() => void host.reveal(path)} className={HEADER_BUTTON}>
       <FolderOpenIcon className="size-4" />

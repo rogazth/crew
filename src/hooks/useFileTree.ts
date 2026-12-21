@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import * as api from "../lib/api";
+import { fileKey, type FileKey } from "../lib/fileKey";
 import { foldersTo, sameEntries, visibleRows } from "../lib/fileTree";
 import type { FolderEntry } from "../lib/protocol";
 
@@ -14,7 +15,7 @@ type Snapshot = {
 
 /**
  * One workspace folder's tree: the folders listed so far and which are open.
- * Kept per root for the window's life, so switching worktrees and back finds
+ * Kept per machine and root for the window's life, so switching worktrees and back finds
  * the tree as it was left.
  */
 class Tree {
@@ -22,7 +23,10 @@ class Tree {
   private listeners = new Set<() => void>();
   private loading = new Map<string, Promise<void>>();
 
-  constructor(readonly root: string) {}
+  constructor(
+    readonly root: string,
+    private readonly envId: string,
+  ) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -41,7 +45,7 @@ class Tree {
     const running = this.loading.get(dir);
     if (running) return running;
     const done = api
-      .listFolder(dir)
+      .listFolder(dir, this.envId)
       .then((entries) => {
         if (dir === this.root && this.snapshot.error) this.set({ error: null });
         if (sameEntries(this.snapshot.children.get(dir), entries)) return;
@@ -106,20 +110,21 @@ class Tree {
   }
 }
 
-const trees = new Map<string, Tree>();
+const trees = new Map<FileKey, Tree>();
 
-function treeFor(root: string): Tree {
-  let tree = trees.get(root);
+function treeFor(root: string, envId: string): Tree {
+  const key = fileKey(envId, root);
+  let tree = trees.get(key);
   if (!tree) {
-    tree = new Tree(root);
-    trees.set(root, tree);
+    tree = new Tree(root, envId);
+    trees.set(key, tree);
   }
   return tree;
 }
 
 /** Opens `dir` in the tree of `root`, whether or not the explorer shows it yet. */
-export function showFolder(root: string, dir: string): Promise<void> {
-  return treeFor(root).show(dir);
+export function showFolder(root: string, envId: string, dir: string): Promise<void> {
+  return treeFor(root, envId).show(dir);
 }
 
 const EMPTY: Snapshot = { children: new Map(), expanded: new Set(), error: null };
@@ -133,8 +138,8 @@ const REFRESH_MS = 3000;
  * listed again every few seconds and when the window comes back, since
  * agents write files the whole time.
  */
-export function useFileTree(root: string | null, live: boolean) {
-  const tree = root ? treeFor(root) : null;
+export function useFileTree(root: string | null, envId: string, live: boolean) {
+  const tree = root ? treeFor(root, envId) : null;
   const snapshot = useSyncExternalStore(tree?.subscribe ?? noop, () => tree?.snapshot ?? EMPTY);
 
   useEffect(() => {

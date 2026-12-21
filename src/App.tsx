@@ -36,6 +36,7 @@ import { useSidebarWidth } from "./hooks/useSidebarWidth";
 import { useWorkspaces } from "./hooks/useWorkspaces";
 import { useWorkContext } from "./hooks/useWorkContext";
 import * as api from "./lib/api";
+import { envOf, LOCAL } from "./lib/client/registry";
 import { sessionDraftKey, startDraftKey } from "./lib/drafts";
 import { zoomApp } from "./lib/host";
 import { isBlankTab, isTerminalTab, newBlankTab, paneId, sessionTabId, tabFile } from "./lib/tabs";
@@ -150,7 +151,7 @@ export function App() {
     if (openedPage) triedBrowser();
   }, [openedPage, triedBrowser]);
   const treePath = current?.path ?? active?.path ?? null;
-  const files = useProjectFiles(treePath);
+  const files = useProjectFiles(treePath, active ? envOf(active.id) : LOCAL);
   // The explorer's own pick of worktree: it holds until the tab on screen moves to another.
   const [explorerRoot, setExplorerRoot] = useExplorerRoot(active?.id ?? null, treePath);
 
@@ -679,7 +680,7 @@ export function App() {
                 if (!treePath || !path.startsWith(`${treePath}/`)) return;
                 closePage();
                 explorer.setMode("files");
-                void showFolder(treePath, path);
+                void showFolder(treePath, active ? envOf(active.id) : LOCAL, path);
               }}
               onOpenFileInBrowser={nav.openFileInBrowser}
               onOpenSession={nav.openSessionById}
@@ -723,6 +724,7 @@ export function App() {
             {explorer.open && explorerRoot && explorerWidth.width !== null && (
               <Explorer
                 root={explorerRoot}
+                envId={active ? envOf(active.id) : LOCAL}
                 width={explorerWidth.width}
                 onResize={explorerWidth.resize}
                 focus={explorer.focus}

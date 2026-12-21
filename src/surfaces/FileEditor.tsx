@@ -10,10 +10,13 @@ import { TOKENIZE_MAX_LENGTH } from "../lib/highlighting";
 import type { ProjectFile } from "../lib/types";
 import * as editors from "./editor/load";
 import { FileNotice } from "./FileNotice";
+import { fileKey } from "../lib/fileKey";
 
 type Props = {
   path: string;
   relative: string;
+  /** The machine of the workspace the tab is in. */
+  envId: string;
   /** The workspace index, which `[[wikilinks]]` resolve against. */
   files: ProjectFile[];
   onOpenPath: (path: string) => void;
@@ -42,16 +45,16 @@ function ModeButton({ mode, onToggle }: { mode: NoteMode; onToggle: () => void }
   );
 }
 
-export function FileEditor({ path, relative, files, onOpenPath, actions }: Props) {
+export function FileEditor({ path, relative, envId, files, onOpenPath, actions }: Props) {
   const name = relative.split("/").pop() ?? relative;
   const isMarkdown = MARKDOWN.test(name);
-  const { loaded, revision, dirty, conflict, error, setContents, reload, overwrite } = useTextFile(path);
+  const { loaded, revision, dirty, conflict, error, setContents, reload, overwrite } = useTextFile(path, envId);
   const [outline, toggleOutline] = useOutlinePref();
-  const [mode, toggleMode] = useNoteMode(path, loaded === null ? null : loaded === "");
+  const [mode, toggleMode] = useNoteMode(fileKey(envId, path), loaded === null ? null : loaded === "");
   useCommands(isMarkdown ? { "toggle-outline": toggleOutline, "toggle-reading": toggleMode } : {});
 
   // The daemon reads text only; anything else says so in Rust's words, which the notice translates.
-  if (error) return <FileNotice path={path} relative={relative} error={error} />;
+  if (error) return <FileNotice path={path} relative={relative} envId={envId} error={error} />;
   if (loaded === null) {
     return <p className="p-4 text-text-muted">Loading {name}…</p>;
   }
@@ -116,6 +119,7 @@ export function FileEditor({ path, relative, files, onOpenPath, actions }: Props
             <MarkdownEditor
               key={revision}
               path={path}
+              envId={envId}
               loaded={loaded}
               onChange={setContents}
               files={files}
@@ -124,7 +128,7 @@ export function FileEditor({ path, relative, files, onOpenPath, actions }: Props
               mode={mode}
             />
           ) : (
-            <CodeEditor key={revision} path={path} name={name} loaded={loaded} onChange={setContents} />
+            <CodeEditor key={revision} path={path} envId={envId} name={name} loaded={loaded} onChange={setContents} />
           )}
         </Suspense>
       </div>

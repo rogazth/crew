@@ -14,7 +14,7 @@ import { onAgentRequest, peekAgentRequest, takeAgentRequest } from "../lib/agent
 import { answer, pass, respond, send, stop } from "../lib/turnRuntime";
 import { mailboxDispose, pickFiles, setSessionOptions, switchSessionProvider, updateSession } from "../lib/api";
 import { attachedFrom } from "../lib/attachments";
-import { envOfSession, focusEnv } from "../lib/client/registry";
+import { envOfSession } from "../lib/client/registry";
 import { LOCAL } from "../lib/client/route";
 import { fileJobs, pickedJobs } from "../lib/uploadJobs";
 import { markedCalls, turnTray } from "../lib/background";
@@ -173,7 +173,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
     () => sessions.filter((row) => row.workspaceId === session.workspaceId && row.id !== session.id),
     [sessions, session.workspaceId, session.id],
   );
-  const trees = useRepoTrees(cwd);
+  const trees = useRepoTrees(cwd, envOfSession(session.id));
   const worktrees = useMemo(() => treeMentions(trees), [trees]);
   // The user's pages, for `@`, unless their browser is off for agents: a tab named then is one nobody could use.
   const [browserAccess] = useUserAccess();
@@ -270,21 +270,21 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
   // A message waiting on its uploads sits at the transcript's foot, under what the box already holds.
   const shownBlocks = useMemo(() => (heldBlocks.length > 0 ? [...blocks, ...heldBlocks] : blocks), [blocks, heldBlocks]);
 
-  // A file the machine in front cannot read from this Mac's disk goes to its temp dir first, with how far it got.
+  // A file the session's machine cannot read from this Mac's disk goes to its temp dir first, with how far it got.
   const uploadFiles = useCallback(
     (list: File[]) => {
-      startUploads(fileJobs(list, focusEnv()));
+      startUploads(fileJobs(list, envOfSession(session.id)));
     },
-    [startUploads],
+    [session.id, startUploads],
   );
 
   const attach = useCallback(async () => {
     const paths = await pickFiles();
-    const env = focusEnv();
+    const env = envOfSession(session.id);
     if (env === LOCAL) return addPaths(paths);
     // The picker names files on this Mac; a remote workspace needs them on its own machine.
     startUploads(await pickedJobs(paths, env));
-  }, [addPaths, startUploads]);
+  }, [addPaths, session.id, startUploads]);
 
   const over = useFileDrop(pane, addPaths, uploadFiles);
 

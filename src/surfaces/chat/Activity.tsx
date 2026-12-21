@@ -30,7 +30,7 @@ import { QuestionCard } from "./QuestionCard";
 import { AccessCard } from "../browser/AccessCard";
 import { useAccessRequestOf } from "../browser/useBrowserAccess";
 import type { AccessRequest } from "../../lib/browser/access";
-import { useChatSession } from "./context";
+import { useChatEnv, useChatSession } from "./context";
 import { ToolBody } from "./ToolBody";
 
 /** streamdown is half a megabyte: a thought loads it only once it is opened. */
@@ -383,7 +383,7 @@ function RollingLine({ text }: { text: string }) {
 
 /** A capture the run took, small under its line; it opens in the viewer. */
 function Capture({ file, enter, more, onOpen }: { file: AttachedFile; enter: boolean; /** The tile stands for this many captures, itself among them: it shows the count over its picture. */ more?: number; onOpen: () => void }) {
-  const src = useImageSrc(file.path);
+  const src = useImageSrc(file.path, useChatEnv());
   const label = more ? `${more} more captures` : `Open ${file.name}`;
   return (
     <button type="button" onClick={onOpen} title={more ? label : file.name} aria-label={label} className={enter ? "crew-capture crew-capture-in" : "crew-capture"}>

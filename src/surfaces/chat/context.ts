@@ -8,6 +8,7 @@ import type { TreeMention } from "../../lib/agentMentions";
 import type { TabMention } from "../../lib/tabMentions";
 import type { ProviderId } from "../../lib/providers";
 import type { ProjectFile, Session } from "../../lib/types";
+import { envOf, envOfSession, focusEnv } from "../../lib/client/registry";
 import type { QueueScope } from "./Queue";
 import type { OrchCtx } from "../../lib/orchestrationEvents";
 import type { ChoicePick } from "../../lib/blocks";
@@ -91,6 +92,20 @@ export const ChatSessionContext = createContext<ChatSession | null>(null);
 
 export function useChatSession(): ChatSession | null {
   return useContext(ChatSessionContext);
+}
+
+/** The machine of what is drawn with no session yet: a start screen's attachments. */
+export const ChatEnvContext = createContext<string | undefined>(undefined);
+
+/**
+ * The machine this chat's session runs on, which is where the files it names
+ * and shows are. With no session yet, the one its screen says, or else the machine on screen.
+ */
+export function useChatEnv(): string {
+  const session = useChatSession();
+  const given = useContext(ChatEnvContext);
+  if (!session) return given ?? focusEnv();
+  return session.workspaceId ? envOf(session.workspaceId) : envOfSession(session.id);
 }
 
 export function useChatActions(): ChatActions {
