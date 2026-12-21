@@ -61,7 +61,8 @@ export function persistedTabs(state: TabState): Omit<TabState, "closed"> {
   const kept = new Set(tabs.map((tab) => tab.id));
   return {
     tabs,
-    activeId: activeId !== null && kept.has(activeId) ? activeId : (recent?.find((id) => kept.has(id)) ?? null),
+    // None on screen is kept as none: after a crash the saved page must not come back as the active one.
+    activeId: activeId === null || kept.has(activeId) ? activeId : (recent?.find((id) => kept.has(id)) ?? null),
     ...(recent && { recent: recent.filter((id) => kept.has(id)) }),
     ...(collapsed && { collapsed }),
   };

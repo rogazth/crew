@@ -75,6 +75,12 @@ describe("offPages", () => {
     const state = strip([session, page], session.id);
     expect(offPages(state)).toBe(state);
   });
+
+  it("stays on none once saved, when a page is all there is", () => {
+    const state = offPages({ ...strip([page], page.id), recent: [page.id] });
+    expect(state.activeId).toBeNull();
+    expect(persistedTabs(state).activeId).toBeNull();
+  });
 });
 
 describe("openTab", () => {
