@@ -1023,9 +1023,7 @@ impl TurnHost {
         for steer in read {
             self.opencode_read(&id, steer);
         }
-        for event in events {
-            self.transcripts.apply(&id, event);
-        }
+        self.apply_all(&id, events);
         self.codex_children_apply(&id, work);
         if let Some((used, window)) = used {
             self.publish_context(&id, |_| Some(ContextReading { used, window, auto_compact_at: None, stale: None }));

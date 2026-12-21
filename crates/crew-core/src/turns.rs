@@ -3914,6 +3914,61 @@ impl TurnHost {
         }
     }
 
+    /// What a provider said, into the transcript; a subagent's parent hears of
+    /// the compactions in it.
+    fn apply_all(&self, session_id: &str, events: Vec<HarnessEvent>) {
+        for event in events {
+            self.apply_one(session_id, event);
+        }
+    }
+
+    fn apply_one(&self, session_id: &str, event: HarnessEvent) {
+        let compacted = matches!(&event, HarnessEvent::SessionNote { message, .. } if message == crate::prompt_state::COMPACTED);
+        self.transcripts.apply(session_id, event);
+        if compacted {
+            self.child_compacted(session_id);
+        }
+    }
+
+    /// A child compacted. Nothing else tells its parent before the turn ends,
+    /// and one whose job never fits would compact for good: every
+    /// [`mailbox::COMPACTIONS_TOLD`] in one job the parent gets a notice, which
+    /// wakes it. A newer notice takes the place of one still waiting. No
+    /// session event: the turn goes on, and the child's last event stays what
+    /// it was.
+    fn child_compacted(&self, session_id: &str) {
+        let Ok(Some(session)) = session::get(&self.store, session_id.to_string()) else {
+            return;
+        };
+        if session.kind != "child" {
+            return;
+        }
+        let compactions = self.spend(session_id).compactions;
+        if compactions == 0 || compactions % mailbox::COMPACTIONS_TOLD != 0 {
+            return;
+        }
+        tracing::warn!(session_id, compactions, "child.keeps_compacting");
+        // What the user started in the subagent's tab is theirs to follow.
+        if self.user_started.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id) {
+            return;
+        }
+        let Some(parent) = session.parent_id.as_deref().and_then(|id| session::get(&self.store, id.to_string()).ok().flatten())
+        else {
+            return;
+        };
+        if driven(&parent).is_some() {
+            let from = crew_protocol::BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("session".into()) };
+            let text = mailbox::compacting_text(compactions);
+            let _ = mailbox::dispose_notices(&self.store, &parent.id, &session.id);
+            if let Err(error) = mailbox::put(&self.store, mailbox::Letter::new(&parent.id, &from, &text, mailbox::NOTICE, None)) {
+                tracing::warn!(session_id, error = %crate::trace::error_text(&error), "child.notice_unwritten");
+            }
+        }
+        // A parent blocked in a wait reads it there, before the letter goes.
+        self.signal.notify();
+        self.wake(&parent.id);
+    }
+
     /// Write a child's event at the end of its transcript, with the report
     /// to a bot parent in the same transaction; then wake whoever waits, and
     /// only then try to hand the report over.
@@ -3935,6 +3990,10 @@ impl TurnHost {
         let cursor = self.transcripts.len(id) as i64;
         let (_, report) = self.transcripts.since(id, cursor as usize);
         let report = if kind == "needs-input" { String::new() } else { report };
+        // Its turn is over: that it was compacting is old news.
+        if let (Some(parent), true) = (session.parent_id.as_deref(), kind != "needs-input") {
+            let _ = mailbox::dispose_notices(&self.store, parent, id);
+        }
         let letter = if tell { self.report_letter(session, kind, outcome, &report, request, cursor) } else { None };
         let written =
             crate::session_events::record_reporting(&self.store, id, cursor, kind, outcome, &report, request, letter.as_ref());
@@ -5650,9 +5709,7 @@ impl TurnHost {
         if let Some(id) = bind {
             self.transcripts.apply(session_id, HarnessEvent::SessionProviderBound { provider_session_id: id });
         }
-        for event in events {
-            self.transcripts.apply(session_id, event);
-        }
+        self.apply_all(session_id, events);
         if let Some(used) = used {
             self.publish_context(session_id, |_| Some(ContextReading { used, window: None, auto_compact_at: None, stale: None }));
         }

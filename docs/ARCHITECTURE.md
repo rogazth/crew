@@ -135,7 +135,7 @@ A bot carries one provider session on, an episode, while that costs less than st
 
 A cut lets go of the provider session and its process, says why in the chat, and the turn starts a clean session with the tail, as every bot turn once did. Crew never lets a provider compact a bot: the cap is under every provider's own threshold, which stays as a safety net for a turn that grows past it. (Claude's 200k window compacts near 167k, so its cap lands near 150k; a 1M model is held by the setting.) The 25% margin exists for a bot whose prompt and tail alone are most of the cap: without it every turn would cut and start a new session again. An episode from before `after_cut` was kept has none, and is cut at the cap.
 
-A subagent is the opposite: nothing cuts it, so its provider compacts it, where it would compact a session of the user's. Crew sets no window of its own. A compaction goes on inside the turn, which does not stop.
+A subagent is the opposite: nothing cuts it, so its provider compacts it, where it would compact a session of the user's. Crew sets no window of its own. A compaction goes on inside the turn, which does not stop, so a job that never fits could compact for good: at every third compaction in one job (`mailbox::COMPACTIONS_TOLD`) the parent gets a `notice` letter, which wakes it or goes into its running turn, and a `delegate` with `wait` returns with `status: running`. The parent decides: leave it, narrow the job, or stop it. A notice still waiting is dropped when a newer one comes or the turn ends.
 
 The window is how long the provider keeps its prompt cache after the last request, less a minute:
 

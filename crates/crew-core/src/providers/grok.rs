@@ -771,6 +771,13 @@ pub fn task_done(method: &str, params: &Value) -> Option<TaskDone> {
     Some(TaskDone { tool_call_id, task_id, exit_code: snap.and_then(|snap| snap.get("exit_code").and_then(Value::as_i64)) })
 }
 
+/// Grok compacted the conversation by itself, and the turn goes on. It says so
+/// on its own channel, never in a `session/update`:
+/// `{"sessionUpdate": "auto_compact_completed", "tokens_before": …, "tokens_after": …}`.
+pub fn compacted(method: &str, params: &Value) -> bool {
+    session_channel(method) && params.pointer("/update/sessionUpdate").and_then(Value::as_str) == Some("auto_compact_completed")
+}
+
 fn session_channel(method: &str) -> bool {
     matches!(
         method,
