@@ -76,9 +76,14 @@ vite.on("error", (error) => {
   process.exit(1);
 });
 
+let app;
 const shutdown = (code = 0) => {
   if (!vite.killed) vite.kill("SIGTERM");
-  process.exit(code);
+  // Electron too, when the signal reached only this script: left up, it holds the single-instance lock.
+  if (app?.pid && app.exitCode === null && app.signalCode === null) {
+    app.once("exit", () => process.exit(code));
+    app.kill("SIGTERM");
+  } else process.exit(code);
 };
 
 process.on("SIGINT", () => shutdown(0));
@@ -128,7 +133,7 @@ if (env.CREW_RUST_WATCH !== "0") watchRust();
 
 if (env.CREW_USER_DATA) console.log(`crew: data in ${env.CREW_USER_DATA}, dev server on ${PORT}`);
 console.log(`crew: DevTools on http://127.0.0.1:${env.CREW_CDP_PORT}`);
-const app = spawn(electron, ["."], { stdio: "inherit", env });
+app = spawn(electron, ["."], { stdio: "inherit", env });
 app.on("exit", (code) => shutdown(code ?? 0));
 app.on("error", (error) => {
   console.error(error);
