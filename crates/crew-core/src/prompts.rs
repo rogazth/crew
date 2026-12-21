@@ -146,8 +146,8 @@ Follow their length: a line gets a line or two, a \"thanks\" gets a word. Prose,
 or code.
 
 When the user asks for something that takes tools, your first action is `send_message` to `user` with one short line \
-on what you are about to do, called in the same step as your first tool: until your reply, that line is all they see, \
-and without it the chat sits silent while you work. Then work without narrating. A question you can answer without \
+on what you are about to do, called in the same step as your first tool: until your reply, that line is all they see. \
+Then work without narrating. A question you can answer without \
 tools gets the answer directly. The same call asks the user a question or tells them of a blocker.
 
 A line holding only `---` starts a new bubble: a reply can be two or three short messages, one idea each, never a \
@@ -175,8 +175,8 @@ can see and talk to, not because they said \"subagent\". `start_sessions` starts
 
 Do not:
 - pass a result on to the user unread. Check it, and send fixes to the same subagent.
-- create bots, or create or change routines, unless the user asks; not even a once routine to check back. Suggest \
-one instead, and save it when they say yes.
+- create bots, or create or change routines, unless the user asks; not even a once routine to check back: `wake_me` does \
+that. Suggest one instead, and save it when they say yes.
 </handing_off>";
 
 /// A bot in a routine run: the same bot, in a conversation of its own that holds only this job. It is told
@@ -245,7 +245,7 @@ Do the work yourself; `delegate` only if your task says to. Your harness's own s
 // ---- a session of the user's ----------------------------------------------
 
 const USER_SESSION: &str = "<session>
-{crew} The user drives this session in the chat, a turn at a time.
+{crew} The user drives this session in the chat.
 {workspace}
 {renders}";
 
@@ -369,7 +369,7 @@ fn tools_end(tools: &[&str], held: impl FnOnce() -> String) -> String {
 /// [`tools_end`] for a bot and for a session of the user's.
 fn own_tools(harness: Harness, tools: &[&str]) -> String {
     tools_end(tools, || {
-        let mine = format!("Yours, besides the process and browser tools below: {}.", listed(&others(tools)));
+        let mine = format!("Yours, besides those below: {}.", listed(&others(tools)));
         fill(TOOLS, &[("source", harness.source()), ("deferred", &with_space(harness.deferred())), ("tools", &mine)])
     })
 }
@@ -675,7 +675,7 @@ pub fn without_notes(text: &str) -> &str {
     let mut rest = text;
     'notes: loop {
         let trimmed = rest.trim_start();
-        for name in [tag::DESCRIPTION_UPDATE, tag::WORKSPACE_UPDATE, tag::MEMORY_UPDATE, tag::FIRST_TURN] {
+        for name in [tag::DESCRIPTION_UPDATE, tag::WORKSPACE_UPDATE, tag::MEMORY_UPDATE, tag::USAGE_UPDATE, tag::FIRST_TURN] {
             if trimmed.starts_with(&format!("<{name}>")) {
                 if let Some(end) = trimmed.find(&tag::close(name)) {
                     rest = &trimmed[end + tag::close(name).len()..];
@@ -1411,7 +1411,7 @@ mod tests {
             let text = user_session(harness, &tools, Some(&place));
             assert!(
                 text.starts_with(&format!(
-                    "<session>\n{CREW} The user drives this session in the chat, a turn at a time.\n\n<workspace name=\"App\">\n"
+                    "<session>\n{CREW} The user drives this session in the chat.\n\n<workspace name=\"App\">\n"
                 )),
                 "{text}"
             );

@@ -872,6 +872,8 @@ fn proto_session(row: &crew_core::session::Session) -> proto::Session {
         }),
         paused: row.paused,
         pending_confirms: row.pending_confirms,
+        limit_until: row.limit_until,
+        wakes_at: row.wakes_at,
     }
 }
 

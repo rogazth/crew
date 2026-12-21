@@ -75,6 +75,13 @@ pub struct Session {
     /// How many changes it asked for wait on the user's confirmation.
     #[serde(default)]
     pub pending_confirms: i64,
+    /// When it carries on by itself: its plan's 5-hour limit cut its turn. Told
+    /// also when it is not, so a window drops the time it had.
+    #[serde(default)]
+    pub limit_until: Option<i64>,
+    /// When it asked to be woken (`wake_me`).
+    #[serde(default)]
+    pub wakes_at: Option<i64>,
 }
 
 /// How many turns in a row letters may start in a session before it waits for
@@ -203,8 +210,10 @@ pub const SESSION_COLUMNS: &str = "s.id, s.workspace_id, s.kind, COALESCE(b.name
                                    COALESCE((SELECT CAST(value AS INTEGER) FROM app_state
                                               WHERE key = 'auto_turns:' || s.id), 0),
                                    (SELECT COUNT(*) FROM confirmations c
-                                     WHERE c.session_id = s.id AND c.state = 'pending')";
-pub const SESSION_COLUMN_COUNT: usize = 26;
+                                     WHERE c.session_id = s.id AND c.state = 'pending'),
+                                   (SELECT CAST(value AS INTEGER) FROM app_state WHERE key = 'limit_until:' || s.id),
+                                   (SELECT json_extract(value, '$.at') FROM app_state WHERE key = 'wake:' || s.id)";
+pub const SESSION_COLUMN_COUNT: usize = 28;
 
 /// What [`SESSION_COLUMNS`] reads from.
 pub const SESSIONS: &str = "sessions s LEFT JOIN bots b ON b.id = s.bot_id";
@@ -242,6 +251,8 @@ pub fn row_to_session(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Sessio
         auto_turns: row.get(at + 24)?,
         paused: row.get::<_, i64>(at + 24)? >= PAUSE_AFTER,
         pending_confirms: row.get(at + 25)?,
+        limit_until: row.get(at + 26)?,
+        wakes_at: row.get(at + 27)?,
     })
 }
 
@@ -559,6 +570,8 @@ fn insert(
         auto_turns: 0,
         paused: false,
         pending_confirms: 0,
+        limit_until: None,
+        wakes_at: None,
         parent_name: None,
         user_seen: 0,
         last_event: None,

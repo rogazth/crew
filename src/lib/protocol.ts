@@ -2079,7 +2079,16 @@ paused: boolean,
  * Changes it asked for that wait on the user's confirmation in its chat.
  * While there are any, the sidebar reads it as needing the user.
  */
-pendingConfirms: number, };
+pendingConfirms: number, 
+/**
+ * When it carries on by itself: its plan's 5-hour limit cut its turn.
+ * Null while none does, so a window drops the time it had.
+ */
+limitUntil: number | null, 
+/**
+ * When it asked to be woken, null when it did not.
+ */
+wakesAt: number | null, };
 
 export type SessionCreate = { workspaceId: string, kind: string, name: string, provider: string, model: string, 
 /**

@@ -40,8 +40,9 @@ use crate::providers::codex::{
     approval_response, classify_request, completed_tool_status, exec_item, initialize_params, interrupt_params, is_tool_item,
     item_files, mcp_list_params, mcp_login_params, mcp_login_url, mcp_servers, mcp_startup, plan_detail, questions_response,
     rpc_error_message, skills_input, skills_list_params, skills_reload_params, spawned_threads, steer_params, text_input,
-    thread_id, thread_request, tool_call_id, tool_detail, tool_label, tool_name, turn_end, turn_id, turn_start_input,
-    unsupported_error, user_message_text, with_attached_paths, ApprovalKind, CodexAsk, CodexCommand, CodexThread, TurnEnd,
+    thread_id, thread_request, tool_call_id, tool_detail, tool_label, tool_name, turn_end, turn_hit_limit, turn_id,
+    turn_start_input, unsupported_error, user_message_text, with_attached_paths, ApprovalKind, CodexAsk, CodexCommand,
+    CodexThread, TurnEnd,
 };
 use crate::providers::{clip, string_field};
 use crate::session;
@@ -361,7 +362,7 @@ impl TurnHost {
         let clean = match outcome {
             TurnOutcome::Completed => true,
             TurnOutcome::Stopped => closed,
-            TurnOutcome::Failed(_) => false,
+            TurnOutcome::Failed(_) | TurnOutcome::Limited { .. } => false,
         };
         self.park(&session, clean);
         outcome
@@ -1202,6 +1203,7 @@ impl TurnHost {
         }
         let mut events = Vec::new();
         let mut outcome = None;
+        let mut limited = false;
         // A command item for the tray, read out of the lock.
         let mut command: Option<(Map<String, Value>, bool)> = None;
         let mut work = ChildWork::default();
@@ -1271,7 +1273,10 @@ impl TurnHost {
                         outcome = Some(match end {
                             TurnEnd::Completed => TurnOutcome::Completed,
                             TurnEnd::Interrupted => TurnOutcome::Stopped,
-                            TurnEnd::Failed(message) => TurnOutcome::Failed(message),
+                            TurnEnd::Failed(message) => {
+                                limited = turn_hit_limit(params);
+                                TurnOutcome::Failed(message)
+                            }
                         });
                     }
                 }
@@ -1378,6 +1383,9 @@ impl TurnHost {
         // After the parent's own: the call a child's steps nest under is
         // among them.
         self.codex_children_apply(session_id, work);
+        if limited {
+            self.heard_codex_limit(session_id);
+        }
         if let Some(outcome) = outcome {
             self.signal(session_id, outcome);
         }

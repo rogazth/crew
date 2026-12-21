@@ -133,6 +133,8 @@ What the user changes afterwards is not a new prompt: the next turn opens with a
 
 What a turn's notes make the session know is written when the provider reads the turn, not when it is dispatched: a turn that fails or is stopped first leaves them to the next. The row also keeps the parts the text was written with (`base`). A compaction, or the CLI moving to a new conversation under the same text, loses the notes, so `seen` goes back to `base` and what changed since the text is said again. For Claude the compaction says them at once: every Claude Crew launches registers a `SessionStart` hook (`matcher: "compact"`, `timeout: 10`) in its `--settings` that runs `crewd --hook`, which asks the daemon (`hook/session_start`, `TurnHost::compact_hook`) for the notes, as `seen` back at `base` would give them, marks them told and prints them as `additionalContext`; the model reads them right after the compaction, in the same turn. Crew sees the hook end (`system/hook_response`, `hook_name: SessionStart:compact`, `outcome: success`) before the `compact_boundary` of that compaction, and only then leaves `seen` where the hook put it. Without that (the daemon did not answer: the command exits 1, `outcome: error`, and the turn goes on) `seen` goes back to `base` and the next turn says them, as it does for Codex, whose compaction has no hook.
 
+A bot's chat and a session of the user's also hear of their plan: a `<usage_update>` note as a window passes 75% and then 90%, with when it resets and whether it lasts at the current pace. It opens the next turn, or steers into the running one where the CLI takes it (`crates/crew-core/src/turns/quota.rs`; the pace is `usage/pace.rs`, from the readings of the last hour). The model's own weekly window is left out, and a session is told only of what is crossed after it was first looked at. It never stops work.
+
 ### A bot's episode
 
 A bot carries one provider session on, an episode, while that costs less than starting another (`crates/crew-core/src/bot_episode.rs`). Before each turn Crew decides:
@@ -291,6 +293,15 @@ sequenceDiagram
 ```
 
 `send_message` steers by default: it writes into the running turn where the CLI allows it (`steer: false`, or `crew send --queue`, holds it until the turn ends). A steer from a session counts toward the pause like the turn it spares would, and a paused session queues it instead. A letter stays claimed until the provider confirms it read it, so one a stopped daemon never delivered goes back in the box. A session pauses after 20 turns in a row started by letters, until the user writes; letters from its own subagents do not count, as a subagent and its parent looping still stop on the subagent's side.
+
+## Turns that start by themselves
+
+A bot's chat and a session of the user's can take a turn nobody wrote (`crates/crew-core/src/wakes.rs` keeps when, in `app_state`, so a restart loses none; `turns/waking.rs` starts it, on the scheduler's tick):
+
+- **The plan's 5-hour limit cut a turn.** The turn is not a failure: the session waits, letters queue, and a minute after the reset it carries on where it was. A message from the user, or Cancel at the foot of the chat, ends the wait. The weekly limit, and any other, fails as it always did. A subagent never carries on by itself: its parent is told which ones failed meanwhile and decides.
+- **It asked to be woken.** `wake_me` sets one turn with a note, up to a week away. A bot or session holds one at a time; it counts toward the 20 turns in a row that pause a session, and the user can cancel it at the foot of the chat.
+
+`usage` answers what each plan has left, for whoever can start sessions.
 
 ## Who is calling
 

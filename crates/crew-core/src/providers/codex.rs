@@ -489,6 +489,11 @@ pub fn turn_end(params: &Value) -> (Option<String>, TurnEnd) {
     (id, end)
 }
 
+/// Whether a failed turn's `turn/completed` says the plan's limit is what ended it.
+pub fn turn_hit_limit(params: &Value) -> bool {
+    params.pointer("/turn/error/codexErrorInfo").and_then(Value::as_str) == Some("usageLimitExceeded")
+}
+
 /// The text of a user message item: what Crew sent, a steer included.
 pub fn user_message_text(item: &Map<String, Value>) -> Option<String> {
     if string_field(Some(item), "type").as_deref() != Some("userMessage") {
