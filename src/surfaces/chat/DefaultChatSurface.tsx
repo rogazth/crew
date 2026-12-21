@@ -6,7 +6,7 @@ import { ChatSessionContext, ChoiceContext, QueueContext, type ChoiceScope } fro
 import { Composer } from "./Composer";
 import { PausedRow } from "./ComposerParts";
 import { RetiredRow } from "./RetiredRow";
-import { IntroHead, IntroWays } from "./SessionIntro";
+import { IntroHead } from "./SessionIntro";
 import { Transcript } from "./Transcript";
 import type { ChatSurfaceProps } from "./surface";
 
@@ -66,10 +66,6 @@ export function DefaultChatSurface({
   // Nothing drawn and nothing on its way: the first screen. A new bot greeting is at work with its chat still bare.
   const empty = !working && showsNothing(blocks, session.kind === "bot");
   const quiet = finding !== null || (focusId !== null && focusId === left);
-  const pickStarter = (text: string) => {
-    onDraft(text);
-    field.current?.focus();
-  };
   const chatSession = useMemo(
     () => ({ id: session.id, provider: session.provider, ...(session.kind === "bot" ? { bot: true } : {}), ...(session.kind !== "child" ? { quiet: true } : {}) }),
     [session.id, session.provider, session.kind],
@@ -148,11 +144,8 @@ export function DefaultChatSurface({
             switchProvider={switchProvider}
           />
         )}
-        {empty && (
-          <div className="min-h-0 flex-[6] overflow-y-auto">
-            {!loading && !readOnly && !retired && <IntroWays session={session} onPick={pickStarter} />}
-          </div>
-        )}
+        {/* The band the new tab's ways in take (Home's), empty here: the composer sits where it does there. */}
+        {empty && <div className="min-h-0 flex-[6]" />}
         {finding !== null && onCloseFind && blocks.length > 0 && (
           <ChatFind
             sessionId={session.id}

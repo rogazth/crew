@@ -1,5 +1,5 @@
 // A workspace with no tab open is a new session's first
-// screen: a mark and a line, the composer, then the other ways in. Sending is
+// screen: a mark and a line, then the composer. Sending is
 // what creates the session, with the text as its first message.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { drafts, useDraft } from "../hooks/useDraft";
@@ -24,8 +24,8 @@ import { extensionFor, pathSource, upload } from "../lib/upload";
 import { SendButton } from "./chat/ComposerParts";
 import type { PromptHandle } from "./chat/PromptEditor";
 import { PromptWell } from "./chat/PromptWell";
-import { EmptyHead, Fact, IntroWaysFrame, Starters } from "./chat/SessionIntro";
-import { useRepoTrees, useWhereAt } from "./chat/where";
+import { EmptyHead, Fact, IntroWaysFrame } from "./chat/SessionIntro";
+import { useRepoTrees } from "./chat/where";
 
 /** Puts the caret in the composer, so the sidebar's New session lands where typing starts. */
 export function focusWorkspaceStart() {
@@ -45,17 +45,12 @@ function startActions(fast: boolean, efforts: boolean): CommandEntry[] {
   ];
 }
 
-/** A function of ways is rendered here, so the composer's refs stay out of the screen's own render. */
-function Ways({ render, onDraft }: { render: (draftText: (text: string) => void) => ReactNode; onDraft: (text: string) => void }) {
-  return render(onDraft);
-}
-
 /** What sending answers with: the session it made, or nothing when none was made. */
 export type Asked = Promise<Pick<Session, "id"> | null | undefined>;
 
 /**
  * The first screen of anything with no tab open, Home and a workspace alike:
- * a title and badges, the composer, then three ways in. Each caller brings
+ * a title and badges, the composer, then Home's ways in. Each caller brings
  * its own badges and ways; sending is what creates the session. What is being
  * written is the workspace's draft: it is here again after another workspace
  * or a tab was on screen, and after a reload.
@@ -75,8 +70,8 @@ export function StartScreen({
   workspaceId: string;
   title: string;
   facts: ReactNode;
-  /** The ways in under the composer; given a way to draft text into it, for starters. */
-  ways: ReactNode | ((draftText: (text: string) => void) => ReactNode);
+  /** The ways in under the composer (Home's); none, the band stays empty. */
+  ways?: ReactNode;
   /** The folder a new session will run in: what `@` reads files from. */
   cwd: string | null;
   /** Whether `@` searches an index of the folder, which only a project is worth; folders are always listed. */
@@ -147,12 +142,6 @@ export function StartScreen({
     const env = focusEnv();
     startUploads(list.map((file) => ({ name: file.name || "pasted file", size: file.size, file, run: (onProgress) => writeTempFile(file, env, onProgress) })));
   };
-  // A starter drafts its text for the sender to read and send; nothing is sent.
-  const draftText = (text: string) => {
-    setDraft(text);
-    field.current?.focus();
-  };
-
   const canSend = draft.trim().length > 0 || files.length > 0 || uploading;
   const deliver = () => {
     const text = draft.trim();
@@ -250,7 +239,7 @@ export function StartScreen({
         <div className="ds-status" />
       </div>
       <div className="min-h-0 flex-[6] overflow-y-auto">
-        <IntroWaysFrame>{typeof ways === "function" ? <Ways render={ways} onDraft={draftText} /> : ways}</IntroWaysFrame>
+        <IntroWaysFrame>{ways}</IntroWaysFrame>
       </div>
     </div>
   );
@@ -280,8 +269,6 @@ export function WorkspaceStart({
 }) {
   const link = useWorkspaceLink(workspaceId);
   const machine = link?.name ?? "This Mac";
-  // The sidebar's pick, or the badge's: either one moves the start.
-  const where = useWhereAt(defaultPath, workspaceId);
   const place = places.find((item) => item.path === defaultPath);
   return (
     <StartScreen
@@ -295,7 +282,6 @@ export function WorkspaceStart({
         </>
       }
       agents={agents}
-      ways={(pick) => <Starters where={where} onPick={pick} />}
       onAsk={(text, choice, files) => onAsk(text, choice, defaultPath, files)}
     />
   );

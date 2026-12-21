@@ -556,7 +556,7 @@ export function PromptWell({
           )}
           {choice && onChoice && (
             <div className="ds-model-group">
-              <ModelControls lockProvider={lockProvider} value={choice} onChange={onChoice} openers={{ model, effort }} />
+              <ModelControls lockProvider={lockProvider} value={choice} onChange={onChoice} openers={{ model, effort }} effortKey />
             </div>
           )}
         </div>

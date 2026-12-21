@@ -145,8 +145,8 @@ test("Esc closes the sheet and the panel and never stops the turn; only the Stop
   await stop.waitFor();
   const interrupts = async () => (await readFile(path.join(crew.home, "fake-claude-control.log"), "utf8").catch(() => "")).split("\n").filter((line) => line.startsWith("interrupt")).length;
   const before = await interrupts();
-  // Sending is sending and no key stops the turn, so the hints have nothing to add while it runs.
-  assert.doesNotMatch(await visible("[data-status-line] [data-key-hints]").innerText(), /esc|↵/);
+  // The status line names no keys: ⇧Tab is on the effort chip's hover.
+  assert.equal(await crew.window.locator("[data-status-line] kbd").count(), 0);
   await shoot("composer-working");
 
   await workTrigger().click();

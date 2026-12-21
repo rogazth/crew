@@ -39,10 +39,12 @@ type Props = {
   lockProvider?: boolean;
   /** Where the chips' menus can be opened from, for the composer's `/model` and `/effort`. */
   openers?: { model?: Ref<Opener>; effort?: Ref<Opener> };
+  /** ⇧Tab in the prompt steps the effort: its chip says so on hover. */
+  effortKey?: boolean;
 };
 
 /** The composer's model, effort, speed and access chips, the same in Home and in a chat. A chip opens its menu itself: no chevron. */
-export function ModelControls({ value, onChange, lockProvider = false, openers }: Props) {
+export function ModelControls({ value, onChange, lockProvider = false, openers, effortKey = false }: Props) {
   useListedModels(value.provider);
   const listedAt = listedModelsVersion();
   const fitted = fitChoice(value);
@@ -78,6 +80,7 @@ export function ModelControls({ value, onChange, lockProvider = false, openers }
           {...(openers?.effort ? { ref: openers.effort } : {})}
           value={effort}
           efforts={efforts}
+          stepKey={effortKey && efforts.length > 1}
           onChange={(effort) => onChange(fitChoice({ ...value, effort }))}
         />
       )}
@@ -177,18 +180,21 @@ export function EffortPicker({
   ref,
   value,
   efforts,
+  stepKey = false,
   onChange,
 }: {
   ref?: Ref<Opener>;
   value: Effort | "";
   efforts: Effort[];
+  /** ⇧Tab steps through the levels: the hover names it. */
+  stepKey?: boolean;
   onChange: (effort: Effort) => void;
 }) {
   const [open, setOpen] = useState(false);
   useImperativeHandle(ref, () => ({ open: () => setOpen(true) }));
   return (
     <Menu.Root modal={false} open={open} onOpenChange={setOpen}>
-      <Menu.Trigger aria-label="Effort" title="How hard the model thinks" className={CHIP}>
+      <Menu.Trigger aria-label="Effort" title={stepKey ? "How hard the model thinks (⇧Tab)" : "How hard the model thinks"} className={CHIP}>
         <BrainIcon className="size-3.5 shrink-0 text-icon" />
         <span className="truncate">{value ? EFFORT_LABELS[value] : "Effort"}</span>
       </Menu.Trigger>

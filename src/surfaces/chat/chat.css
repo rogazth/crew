@@ -430,34 +430,6 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.ds-hints {
-  display: flex;
-  min-width: 0;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 10px;
-  overflow: hidden;
-  color: var(--color-placeholder);
-  white-space: nowrap;
-  opacity: 0;
-  transition: opacity 160ms var(--ease-out);
-}
-.ds-composer-wrap:focus-within .ds-hints,
-.ds-hints[data-shown] {
-  opacity: 1;
-}
-.ds-hints kbd {
-  display: inline-grid;
-  min-width: 16px;
-  height: 16px;
-  margin-right: 4px;
-  padding: 0 4px;
-  place-items: center;
-  border-radius: 5px;
-  background: var(--color-card);
-  color: var(--color-text-muted);
-  font-family: inherit; font-size: 10.5px; font-weight: 500; line-height: 1;
-}
 
 /* What a waiting message at the transcript's foot offers: beside its bubble, under the pointer. */
 .ds-queued-actions {
@@ -623,27 +595,6 @@
   color: var(--color-icon);
 }
 
-.ds-keys {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px 14px;
-  color: var(--color-placeholder);
-  font-size: 11.5px;
-}
-.ds-keys kbd {
-  display: inline-grid;
-  min-width: 18px;
-  height: 18px;
-  margin-right: 5px;
-  padding: 0 5px;
-  place-items: center;
-  border-radius: 6px;
-  background: var(--color-card);
-  color: var(--color-text-muted);
-  font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ds-clip,
   .ds-clip-rows,
@@ -678,11 +629,6 @@
 /* Nothing around the prompt collapses or wraps: labels leave first. */
 .ds-composer-wrap .ds-model-group {
   flex-shrink: 0;
-}
-@container (max-width: 576px) {
-  .ds-hints {
-    display: none;
-  }
 }
 @container (max-width: 520px) {
   .ds-composer .ds-access > button,
