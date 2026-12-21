@@ -108,6 +108,12 @@ const DEADLINES: Record<string, Deadline | null> = {
   vault_start: { ms: 5 * MINUTE },
   // Every account is signed out at its service, one after another, up to a minute each.
   vault_retire: { ms: 15 * MINUTE },
+  // The calls under way end first, up to half a minute, and each account's refresh.
+  vault_move_seal: { ms: 5 * MINUTE },
+  // The new vault signs out the accounts it had of its own, one after another; asking how it went waits for that.
+  vault_move_land: { ms: 15 * MINUTE },
+  vault_move_settle: { ms: 15 * MINUTE },
+  vault_move_wait: { ms: 15 * MINUTE },
   vault_join: { ms: 3 * MINUTE },
   vault_callback: { ms: 3 * MINUTE },
   // Finding where a server signs in takes several requests of up to thirty seconds.

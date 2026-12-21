@@ -1379,10 +1379,13 @@ export type RemoteDaemon = {
  * tailnet: its own database, the sandbox's HOME and PATH (so the fake claude
  * is the one it runs), and the token it writes under its data directory. It is
  * added to Crew's address book the way Settings would, and the window reloads.
+ * `direct` dials it with no tunnel, as one on the tailnet, which is what the
+ * other machines need to reach a vault: 127.1 is loopback by a name Crew
+ * doesn't take for one.
  */
-export async function addRemote(crew: Crew, name = "devbox", opts: { latencyMs?: number } = {}): Promise<RemoteDaemon> {
+export async function addRemote(crew: Crew, name = "devbox", opts: { latencyMs?: number; direct?: boolean } = {}): Promise<RemoteDaemon> {
   // The machine is reached through an ssh tunnel, as a real one without Tailscale is.
-  await enableSsh(crew);
+  if (!opts.direct) await enableSsh(crew);
   const dataDir = path.join(crew.root, `remote-${name}`);
   await mkdir(dataDir, { recursive: true });
   const port = await freePort();
@@ -1425,7 +1428,7 @@ export async function addRemote(crew: Crew, name = "devbox", opts: { latencyMs?:
     .evaluate((input) => window.crewHost!.remotes!.add(input), {
       id: "",
       name,
-      host: "127.0.0.1",
+      host: opts.direct ? "127.1" : "127.0.0.1",
       port: proxy?.port ?? port,
       user: SSH_USER,
       token,

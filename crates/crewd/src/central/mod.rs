@@ -12,6 +12,7 @@ use crew_protocol::{self as proto, NodeStatus, VaultMachine};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
+pub(crate) mod moving;
 #[cfg(test)]
 mod tests;
 

@@ -23,6 +23,7 @@ pub mod machines;
 pub mod net;
 pub mod oauth;
 pub mod remote;
+pub mod seal;
 pub mod vault;
 
 use crew_protocol::{AccountState, Connector, ConnectorAccount, ConnectorTool};
@@ -360,6 +361,18 @@ pub fn set_tool(store: &Store, id: &str, tool: &str, on: bool) -> Result<(), Str
     })
 }
 
+/// An account's error while its sign-in is on a machine that is off. It is the
+/// error itself, so it travels in the config, and an older Crew shows it as is.
+const ON_HOLD: &str = "On hold: waiting for ";
+
+pub fn on_hold(machine: &str) -> String {
+    format!("{ON_HOLD}{machine}")
+}
+
+fn waiting_for(error: Option<&str>) -> Option<String> {
+    error?.strip_prefix(ON_HOLD).map(String::from)
+}
+
 fn read_account(conn: &Connection, id: &str) -> rusqlite::Result<Option<ConnectorAccount>> {
     let row = conn
         .query_row(
@@ -370,13 +383,15 @@ fn read_account(conn: &Connection, id: &str) -> rusqlite::Result<Option<Connecto
                 let state: String = row.get(4)?;
                 let tools: String = row.get(6)?;
                 let off: String = row.get(7)?;
+                let error: Option<String> = row.get(5)?;
                 Ok(ConnectorAccount {
                     id: row.get(0)?,
                     connector_id: row.get(1)?,
                     label: row.get(2)?,
                     identity: row.get(3)?,
                     state: parse_state(&state),
-                    error: row.get(5)?,
+                    waiting_for: waiting_for(error.as_deref()),
+                    error,
                     workspaces: None,
                     tools: serde_json::from_str(&tools).unwrap_or_default(),
                     tools_off: serde_json::from_str(&off).unwrap_or_default(),

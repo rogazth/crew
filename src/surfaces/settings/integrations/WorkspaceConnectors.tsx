@@ -11,7 +11,7 @@ import { Button, IconButton, PopupSearch } from "../../../chrome/kit";
 import type { Workspace } from "../../../lib/types";
 import { draftOn, matchesWords, onIn, switched } from "../../../lib/workspaceDialog";
 import { brandOf } from "./brand";
-import { ACCOUNT_PROBLEM } from "./lib";
+import { problemOf } from "./lib";
 import { ServiceMark } from "./mark";
 import { actions, setWorkspaces, useIntegrations, type Account } from "./store";
 
@@ -122,7 +122,7 @@ export function WorkspaceConnectors({
 
 /** Who an account is under its connector's name, how it is, and whether it is in every workspace. */
 function about({ account, connector, many }: Entry, on: boolean): { parts: string[]; problem: string | undefined } {
-  const problem = ACCOUNT_PROBLEM[account.state];
+  const problem = problemOf(account);
   const who = account.identity ?? account.label;
   const parts = [many && account.label !== who ? account.label : null, who === connector.name ? null : who, problem ?? null];
   if (on && account.workspaces === null) parts.push(EVERYWHERE);
@@ -140,7 +140,7 @@ function UsedRow({ entry, onRemove }: { entry: Entry; onRemove: () => void }) {
           {connector.name}
         </span>
         {parts.length > 0 && (
-          <span className={`truncate text-[12px] leading-4 ${problem ? "text-warning" : "text-text-muted"}`} title={parts.join(". ")}>
+          <span className={`truncate text-[12px] leading-4 ${problem && !account.waitingFor ? "text-warning" : "text-text-muted"}`} title={parts.join(". ")}>
             {parts.join(". ")}
           </span>
         )}
@@ -271,8 +271,9 @@ function AddConnector({
                 )}
                 {shown.map((entry, at) => {
                   const { parts } = about(entry, false);
-                  const todo = PICK_TODO[entry.account.state];
-                  const who = todo ? parts.filter((part) => part !== ACCOUNT_PROBLEM[entry.account.state]) : parts;
+                  // One on hold comes back by itself: its own line says so.
+                  const todo = entry.account.waitingFor ? undefined : PICK_TODO[entry.account.state];
+                  const who = todo ? parts.filter((part) => part !== problemOf(entry.account)) : parts;
                   return (
                     <div
                       key={entry.account.id}

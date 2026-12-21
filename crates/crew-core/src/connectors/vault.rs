@@ -76,8 +76,13 @@ pub trait VaultStore: Send + Sync {
     fn delete(&self, account_id: &str) -> Result<(), String>;
     /// Every grant, by its key: what a vault move carries.
     fn all(&self) -> Result<HashMap<String, Grant>, String>;
-    /// Puts many at once, and drops every other: a vault move landing.
-    fn replace(&self, grants: HashMap<String, Grant>) -> Result<(), String>;
+    /// Every grant as the disk has it, past what is kept in memory: a move
+    /// only counts as landed once this says so.
+    fn stored(&self) -> Result<HashMap<String, Grant>, String> {
+        self.all()
+    }
+    /// Changes many in one write: all of it is kept, or none.
+    fn change(&self, f: &mut dyn FnMut(&mut HashMap<String, Grant>)) -> Result<(), String>;
 }
 
 /// Where the grants are kept, as `crewd` asks for it.
@@ -156,12 +161,22 @@ impl<B: Backing> VaultStore for Cached<B> {
         self.with(|body| (body.grants.clone(), false))
     }
 
-    fn replace(&self, grants: HashMap<String, Grant>) -> Result<(), String> {
-        self.with(|body| {
-            body.version = 1;
-            body.grants = grants;
-            ((), true)
-        })
+    fn stored(&self) -> Result<HashMap<String, Grant>, String> {
+        Ok(self.backing.read()?.grants)
+    }
+
+    fn change(&self, f: &mut dyn FnMut(&mut HashMap<String, Grant>)) -> Result<(), String> {
+        let mut guard = self.body.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            *guard = Some(self.backing.read()?);
+        }
+        let body = guard.as_mut().expect("read above");
+        let mut grants = body.grants.clone();
+        f(&mut grants);
+        let next = FileBody { version: 1, grants };
+        self.backing.write(&next)?;
+        *body = next;
+        Ok(())
     }
 }
 
@@ -281,8 +296,8 @@ impl VaultStore for MemoryVault {
         Ok(self.grants.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
-    fn replace(&self, grants: HashMap<String, Grant>) -> Result<(), String> {
-        *self.grants.lock().unwrap_or_else(|e| e.into_inner()) = grants;
+    fn change(&self, f: &mut dyn FnMut(&mut HashMap<String, Grant>)) -> Result<(), String> {
+        f(&mut self.grants.lock().unwrap_or_else(|e| e.into_inner()));
         Ok(())
     }
 }

@@ -4,7 +4,8 @@
 //! One `Connectors` per daemon. Only it touches the grants: it refreshes an
 //! account's access token when it is near its end, one refresh at a time per
 //! account, so two calls that need a token at once share one refresh and a
-//! rotating refresh token is never spent twice.
+//! rotating refresh token is never spent twice. `moving` keeps that true
+//! across machines, when another one becomes the vault.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,8 @@ use super::oauth::{self, Client, ClientAuth, Discovery, OAuthError, Pkce, Tokens
 use super::remote::{RemoteClient, RemoteError};
 use super::vault::{Grant, VaultStore};
 use crate::store::{now_millis, Store};
+
+mod moving;
 
 /// Where every sign-in is sent back. Crew's browser catches the navigation,
 /// except Google's, which main's loopback listener receives. Either way the URL
@@ -71,6 +74,8 @@ pub struct Connectors {
     gws: Mutex<Gws>,
     /// Set on a machine that is not the vault: its calls run there.
     link: Mutex<Option<Arc<dyn VaultLink>>>,
+    /// Whether its accounts are on their way to another machine.
+    moving: moving::Moving,
     on_change: Arc<dyn Fn() + Send + Sync>,
     /// Its own: the bridge's calls come in on plain threads, and the window's
     /// on the daemon's runtime; both wait here for the network.
@@ -96,6 +101,7 @@ impl Connectors {
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Arc::new(Self {
+            moving: moving::Moving::resume(&store)?,
             store,
             vault,
             flows: Mutex::new(HashMap::new()),
@@ -165,6 +171,7 @@ impl Connectors {
     /// Starts a sign-in: discovers the server, registers Crew once per
     /// authorization server, and answers the URL for the window to open.
     pub async fn connect(self: &Arc<Self>, req: ConnectorConnect) -> Result<SignIn, String> {
+        let _working = self.working()?;
         let connector = super::get(&self.store, &req.connector_id)?.ok_or("That connector is not installed")?;
         if let Some(builtin) = Builtin::of(&connector) {
             return self.connect_builtin(builtin, &connector, req);
@@ -325,6 +332,7 @@ impl Connectors {
     /// with it, and the grant if one was kept.
     pub async fn callback(self: &Arc<Self>, state: &str, url: &str) -> Result<ConnectorAccount, String> {
         const RAN_OUT: &str = "This sign-in ran out. Try again.";
+        let _working = self.working()?;
         let (flow, expired) = {
             let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
             // A code is redeemed once: the same redirect again finds nothing.
@@ -364,6 +372,7 @@ impl Connectors {
             return self.land_builtin(builtin, flow, &tokens).await;
         }
         let grant = grant_from(&flow.discovery, &flow.client, &tokens, None);
+        self.not_frozen()?;
         self.vault.put(&flow.account_id, &grant)?;
         // Removed while the code was redeemed: the grant goes with it.
         if super::account(&self.store, &flow.account_id)?.is_none() {
@@ -408,6 +417,7 @@ impl Connectors {
         let key = google::grant_key(&identity);
         let lock = self.refresh_lock(&key);
         let _held = lock.lock().await;
+        self.not_frozen()?;
         let old = self.vault.get(&key)?;
         let mut grant = grant_from(&flow.discovery, &flow.client, tokens, old.as_ref());
         grant.scope = google::scope_union(old.as_ref().and_then(|g| g.scope.as_deref()), tokens.scope.as_deref());
@@ -501,11 +511,11 @@ impl Connectors {
     /* ── Changing the vault ───────────────────────────────────────────── */
 
     pub fn grant_count(&self) -> Result<usize, String> {
-        Ok(self.vault.all()?.len())
+        Ok(moving::in_use(self.vault.all()?.keys()))
     }
 
-    /// This machine becomes the vault. No grant comes with it: tokens never
-    /// cross between machines. `config` replaces its copy when the old vault
+    /// This machine becomes the vault with no account signed in, for when the
+    /// old one's are given up. `config` replaces its copy when the old vault
     /// could give one, and every account asks for a sign-in here.
     pub async fn start_empty(&self, config: Option<super::machines::Snapshot>) -> Result<(), String> {
         self.set_link(None);
@@ -549,6 +559,7 @@ impl Connectors {
     /// Revokes the grant at the service, then forgets it. A service that
     /// can't be reached doesn't keep the account: the user asked it gone.
     pub async fn remove_account(&self, account_id: &str) -> Result<(), String> {
+        let _working = self.working()?;
         // A Google account's grant stays while another of its apps is installed.
         let key = match self.grant_key(account_id)? {
             Some(key) if key != account_id && !self.google_siblings(account_id)?.is_empty() => None,
@@ -628,6 +639,7 @@ impl Connectors {
         let key = self.grant_key(account_id).map_err(Unavailable)?.ok_or_else(|| self.expired(account_id))?;
         let lock = self.refresh_lock(&key);
         let _held = lock.lock().await;
+        self.not_frozen().map_err(Unavailable)?;
         let grant = self.vault.get(&key).map_err(Unavailable)?.ok_or_else(|| self.expired(account_id))?;
         let fresh = grant.expires_at.is_none_or(|at| at - now_millis() > REFRESH_MARGIN_MS);
         // Someone refreshed while this waited for the lock: the token it holds now is new.
@@ -658,6 +670,9 @@ impl Connectors {
     }
 
     fn expired(&self, account_id: &str) -> Unavailable {
+        if let Some(held) = self.held_elsewhere(account_id) {
+            return held;
+        }
         self.mark(account_id, AccountState::Expired, Some("Its sign-in ran out"));
         Unavailable(format!("{} needs a sign-in again: Settings › Integrations › Sign in.", self.label(account_id)))
     }
@@ -736,6 +751,7 @@ impl Connectors {
             link.refresh_tools(account_id);
             return Ok(());
         }
+        let _working = self.working()?;
         if let Some(builtin) = super::connector_of(&self.store, account_id)?.as_ref().and_then(Builtin::of) {
             super::set_tools(&self.store, account_id, &builtin.tool_defs())?;
             self.changed();
@@ -828,6 +844,10 @@ impl Connectors {
         if let Some(link) = self.link() {
             return self.forward(link.as_ref(), account_id, name, arguments).await;
         }
+        let _working = match self.working() {
+            Ok(working) => working,
+            Err(line) => return tool_error(&line),
+        };
         match super::tool_off(&self.store, account_id, name) {
             Ok(false) => {}
             Ok(true) => return tool_error(&format!("{name} is switched off for {} in Crew.", self.label(account_id))),

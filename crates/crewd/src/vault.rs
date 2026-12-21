@@ -15,10 +15,11 @@
 //!   the config each time the vault's changes, and sends its calls there
 //!   (`Connectors::set_link`). It reconnects on its own, and while it can't,
 //!   a call says the vault is offline.
-//! - **A change of vault** moves no token. The window gives the new vault the
-//!   old one's config (`vault_config`, `vault_start`), which holds no grant;
-//!   the old one gives its grants back to their services and deletes them
-//!   (`vault_retire`), and every account signs in again on the new one.
+//! - **A change of vault** takes the accounts along (`central::moving`): the
+//!   old vault stops using them and seals them, the new one opens them, and
+//!   the window between the two only carries. Never do both use them. An old
+//!   vault that is off keeps its accounts until it is back, and they wait.
+//!   `vault_start` and `vault_retire` sign everything out instead.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -133,8 +134,13 @@ impl VaultHost {
         &self.central
     }
 
+    pub(crate) fn connectors(&self) -> &Arc<Connectors> {
+        &self.connectors
+    }
+
     /// At the daemon's start: the link it kept, or the listener it had.
     pub fn resume(self: &Arc<Self>) {
+        self.resume_move();
         if let Some(config) = self.read_link() {
             self.start_link(config);
             return;
@@ -226,6 +232,7 @@ impl VaultHost {
                     listening,
                     machines: Vec::new(),
                     grants,
+                    moving: None,
                 }
             }
             None => VaultStatus {
@@ -241,6 +248,7 @@ impl VaultHost {
                 listening,
                 machines: machines::machines(&self.store)?,
                 grants,
+                moving: self.connectors.moving()?,
             },
         })
     }
@@ -292,6 +300,7 @@ impl VaultHost {
 
     /// From now on this machine's calls run on the vault at `address`.
     pub fn join(self: &Arc<Self>, join: proto::VaultJoin) -> Result<(), String> {
+        self.connectors.may_let_go()?;
         let config = LinkConfig { address: join.address, token: join.token, vault_name: join.vault_name };
         self.write_link(Some(&config))?;
         self.unlisten()?;
@@ -299,13 +308,17 @@ impl VaultHost {
         machines::forget_self(&self.store)?;
         self.central.cut_revoked();
         self.start_link(config);
-        Ok(())
+        self.connectors.forget_leaving()
     }
 
     /// Uses no other vault: this machine holds its own grants again (none, until an account signs in).
     pub fn leave(&self) -> Result<(), String> {
         self.write_link(None)?;
         self.stop_link();
+        // A vault its accounts left is free to be one again.
+        if self.connectors.may_let_go().is_ok() {
+            self.connectors.forget_leaving()?;
+        }
         self.central.register_self();
         Ok(())
     }
@@ -322,9 +335,10 @@ impl VaultHost {
         }
     }
 
-    /// This machine becomes the vault: no grant comes with it. `config` is the
-    /// old vault's, when it could give it.
+    /// This machine becomes the vault with every account signed out. `config` is
+    /// the old vault's, when it could give it.
     pub async fn start(&self, config: Option<machines::Snapshot>) -> Result<(), String> {
+        self.connectors.may_let_go()?;
         self.leave()?;
         self.connectors.run(move |c| async move { c.start_empty(config).await }).await
     }
@@ -336,11 +350,18 @@ impl VaultHost {
 
     /// This machine is no longer the vault: no machine reaches it for calls, and
     /// its grants are deleted, given back to their services first with `revoke`.
+    /// That ends a move too: given back, no machine can use them.
     pub async fn retire(&self, revoke: bool) -> Result<usize, String> {
+        if !revoke {
+            self.connectors.may_let_go()?;
+        }
         machines::revoke_all(&self.store)?;
         self.central.cut_revoked();
         self.unlisten()?;
         let retired = self.connectors.run(move |c| async move { c.retire_grants(revoke).await }).await?;
+        if revoke {
+            self.connectors.forget_leaving()?;
+        }
         tracing::info!(retired, revoke, "vault.retired");
         Ok(retired)
     }

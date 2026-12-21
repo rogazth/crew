@@ -1,9 +1,9 @@
 // Where the sign-ins are kept: one machine, picked from the others. Change stays
-// off until another is picked, and asks first: no sign-in leaves its machine, so
-// every account signs in again on the new one.
+// off until another is picked, and asks first. The accounts move along; those of a
+// machine that is off are on hold until it is back.
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { CheckIcon, ChevronDownIcon, LaptopIcon, LockIcon, ServerIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ConfirmDialog, type Confirm } from "../../../chrome/ConfirmDialog";
 import { Button, PANEL, ROW } from "../../../chrome/kit";
 import { LOCAL } from "../../../lib/client/route";
@@ -11,9 +11,9 @@ import { openSettingsSection, requestAddRemote } from "../../../lib/remoteUi";
 import { RowAction } from "./bits";
 import { Dialog, DialogFooter, DialogHeader } from "./dialog";
 import { plural, ui } from "./lib";
-import { reload } from "./store";
+import { useIntegrations } from "./store";
 import { linkLine } from "../../../lib/vaultLink";
-import { changeVault, needsTailscale, refreshVault, useVault, type Machine } from "./vault";
+import { changeVault, finishMove, needsTailscale, refreshVault, unfinishedLine, useVault, type Machine } from "./vault";
 
 /** One line on where a machine stands with the vault. */
 function standing(machine: Machine, vaultEnv: string): string {
@@ -28,14 +28,13 @@ function standing(machine: Machine, vaultEnv: string): string {
   return linkLine(status);
 }
 
-/** The confirmation's one line: what changing the vault to `to` signs out. */
+/** The confirmation's one line: what changing the vault to `to` does to the accounts. */
 function costOf(to: Machine, from: Machine | undefined): string {
   const own = to.status?.holds && to.status.grants > 0 ? ` Accounts already on ${to.name} will be removed.` : "";
   if (!from) return `You’ll need to sign in to all accounts again.${own}`;
-  if (!from.online) return `You’ll need to sign in to all accounts again. ${from.name} removes its accounts when it’s back online.${own}`;
-  return `All accounts will be signed out. You’ll need to sign in to them again.${own}`;
+  if (!from.online) return `${from.name} is off, so your accounts will be on hold until it’s back on.${own}`;
+  return `Your accounts move there and stay signed in.${own}`;
 }
-
 
 /** A machine as the box and its list show it: its mark, its name, where it stands. */
 function MachineLine({ machine, vaultEnv }: { machine: Machine; vaultEnv: string }) {
@@ -89,8 +88,37 @@ function MachinePicker({ machines, vaultEnv, value, onChange }: { machines: Mach
   );
 }
 
+/** A small line under the picker, on something that hasn't ended. */
+function Notice({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return (
+    <div role="status" className="mt-2.5 flex items-start gap-2 px-1 text-[12px] leading-[18px] text-text-muted">
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</span>
+      {action}
+    </div>
+  );
+}
+
+/** A change of vault cut half way: what it waits for, and another try. */
+function Unfinished({ line }: { line: string }) {
+  const [trying, setTrying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const retry = async () => {
+    setTrying(true);
+    setFailed(false);
+    await finishMove().catch(() => setFailed(true));
+    setTrying(false);
+  };
+  return (
+    <Notice action={trying ? <span className="crew-shimmer shrink-0">Trying…</span> : <RowAction label="Try again" onClick={() => void retry()} />}>
+      {line}
+      {failed && !trying && " Still no answer."}
+    </Notice>
+  );
+}
+
 export function VaultDialog() {
   const v = useVault();
+  const { connectors } = useIntegrations();
   const [picked, setPicked] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   useEffect(() => void refreshVault(), []);
@@ -103,13 +131,17 @@ export function VaultDialog() {
     setConfirm({
       title: `Use ${name} as your vault?`,
       description: costOf(target, vault),
-      action: `Use ${name}`,
+      // Without the machine's name, which can be longer than the dialog.
+      action: "Change vault",
+      // It only takes something away where accounts are removed or signed out.
+      tone: vault && !(target.status?.holds && target.status.grants > 0) ? "primary" : "danger",
       onConfirm: async () => {
-        await changeVault(target.envId, () => void reload());
+        await changeVault(target.envId);
         ui.close();
       },
     });
   };
+  const waiting = [...new Set(connectors.flatMap((c) => c.accounts.flatMap((a) => a.waitingFor ?? [])))];
   // The only machine there is: nothing to pick or change, only one to add.
   const alone = v.machines.length === 1 ? v.machines[0] : undefined;
   return (
@@ -139,6 +171,13 @@ export function VaultDialog() {
           </div>
         ) : (
           <MachinePicker machines={v.machines} vaultEnv={v.vaultEnv} value={selected} onChange={setPicked} />
+        )}
+        {v.unfinished ? (
+          <Unfinished line={unfinishedLine(v.unfinished)} />
+        ) : (
+          waiting.map((name) => (
+            <Notice key={name}>Accounts from {name} are on hold until it’s back on. To use one now, sign in to it again.</Notice>
+          ))
         )}
       </div>
       {!alone && (

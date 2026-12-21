@@ -2,9 +2,11 @@
 // docs/plans/2026-10-23-integrations.md, phase 3). One machine holds the
 // sign-ins; the window, which reaches every machine, joins the others to it:
 // it asks the vault for a token for each and hands it over. Changing the vault
-// moves no token (plan docs/plans/2026-11-02-vault-calls.md): the new one starts
-// from the old one's config, the old one gives its grants back and deletes them,
-// and every account signs in again. Then every other machine joins the new one.
+// takes the accounts along (docs/proposals/workspaces-multi-entorno.md, 3.9): the
+// old one seals them to a key of the new one and stops using them, the window
+// carries the box without being able to open it, and the old one deletes its own
+// once the new one has them. An old vault that is off brings them when it is back.
+// Then every other machine joins the new one.
 import { useSyncExternalStore } from "react";
 import {
   getVaultEnv,
@@ -15,6 +17,14 @@ import {
   vaultJoin,
   vaultListen,
   vaultMint,
+  vaultMoveAbort,
+  vaultMoveDone,
+  vaultMoveForget,
+  vaultMoveLand,
+  vaultMoveOpen,
+  vaultMoveSeal,
+  vaultMoveSettle,
+  vaultMoveWait,
   vaultRetire,
   vaultRevoke,
   vaultStart,
@@ -28,20 +38,65 @@ import { DEFAULT_PORT, isLoopback } from "../../../lib/remotes";
 
 /** This Mac's preference: the machine that is the vault. */
 export const VAULT_STATE = "integrations:vault";
-/** This Mac's list of old vaults that were off when they were replaced: each deletes its grants when it comes back. */
+/** This Mac's list of old vaults that still have accounts to let go of: each does when it comes back. */
 const RETIRE_STATE = "integrations:vault-retire";
+/** The move under way, kept before the accounts leave: a window closed half way finishes it at its next start. */
+const MOVE_STATE = "integrations:vault-move";
 
-async function toRetire(): Promise<string[]> {
-  const kept = await stateGet(RETIRE_STATE).catch(() => null);
+type Retiring = {
+  id: string;
+  /** As the accounts that wait for it know it. */
+  name: string;
+  /** The new vault has its accounts: this proves it, and the old one deletes them. */
+  receipt?: string | undefined;
+  /** The key of a move that ended with nothing landed, which it doesn't know yet. */
+  spent?: string | undefined;
+};
+
+type Move = {
+  key: string;
+  from: string;
+  to: string;
+  fromName: string;
+  toName: string;
+  /** The old vault was off when it was replaced, and is back with the accounts on hold. */
+  late: boolean;
+  /** The new vault said they didn't land: only the old one is left to tell. */
+  spent?: boolean | undefined;
+};
+
+async function readState<T>(key: string, none: T): Promise<T> {
+  const kept = await stateGet(key).catch(() => null);
   try {
-    const list: unknown = kept ? JSON.parse(kept) : [];
-    return Array.isArray(list) ? list.filter((id): id is string => typeof id === "string") : [];
+    return kept ? (JSON.parse(kept) as T) : none;
   } catch {
-    return [];
+    return none;
   }
 }
 
-const setToRetire = (ids: string[]) => stateSet(RETIRE_STATE, JSON.stringify([...new Set(ids)]));
+async function toRetire(): Promise<Retiring[]> {
+  const list = await readState<unknown>(RETIRE_STATE, []);
+  if (!Array.isArray(list)) return [];
+  // Before the accounts moved, the list held ids alone.
+  return list.flatMap((entry: string | Retiring) => (typeof entry === "string" ? { id: entry, name: machineName(entry) } : entry?.id ? entry : []));
+}
+
+/** Keeps `entry` in place of what the list had of that machine. */
+async function retire(entry: Retiring) {
+  const rest = (await toRetire()).filter((r) => r.id !== entry.id);
+  await stateSet(RETIRE_STATE, JSON.stringify([...rest, entry]));
+}
+
+async function retired(id: string) {
+  const list = await toRetire();
+  if (list.some((r) => r.id === id)) await stateSet(RETIRE_STATE, JSON.stringify(list.filter((r) => r.id !== id)));
+}
+
+async function keepMove(move: Move | null) {
+  await stateSet(MOVE_STATE, JSON.stringify(move));
+  // One that comes late stops no one: the new vault already works without it.
+  set({ unfinished: move && !move.late ? move : null });
+}
 
 export type Machine = {
   envId: string;
@@ -52,9 +107,16 @@ export type Machine = {
   status: VaultStatus | null;
 };
 
-type State = { vaultEnv: string; machines: Machine[]; busy: string | null; error: string | null };
+type State = {
+  vaultEnv: string;
+  machines: Machine[];
+  busy: string | null;
+  error: string | null;
+  /** A change of vault that hasn't ended: the old one's accounts are paused until it does. */
+  unfinished: Move | null;
+};
 
-let state: State = { vaultEnv: LOCAL, machines: [], busy: null, error: null };
+let state: State = { vaultEnv: LOCAL, machines: [], busy: null, error: null, unfinished: null };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -129,7 +191,8 @@ export async function loadVault(): Promise<string> {
   const [kept] = await Promise.all([stateGet(VAULT_STATE).catch(() => null), remotesLoaded()]);
   const env = kept && (kept === LOCAL || getLinks().some((l) => l.id === kept)) ? kept : LOCAL;
   setVaultEnv(env);
-  set({ vaultEnv: env });
+  const move = await readState<Move | null>(MOVE_STATE, null);
+  set({ vaultEnv: env, unfinished: move && !move.late ? move : null });
   return env;
 }
 
@@ -140,6 +203,144 @@ async function join(member: EnvLink, vault: EnvLink, vaultAddress: string) {
   const minted = await vaultMint(vault.id, nameOf(member));
   await vaultJoin(member.id, { address: vaultAddress, token: minted.token, vaultName: nameOf(vault) });
 }
+
+/* ── The accounts, from one vault to the next ──────────────────────────── */
+
+/** Told that the vault is another machine now, so the connectors are read from there. */
+let onMove = () => {};
+
+const linkOf = (id: string) => getLinks().find((l) => l.id === id);
+const isOn = (link: EnvLink) => link.id === LOCAL || link.status === "online";
+/** A machine whose Crew is from before accounts could move. */
+const tooOld = (error: unknown) => /^Unknown method/.test(message(error));
+const updateLine = (name: string) => `Update Crew on ${name} first, so your accounts can move.`;
+
+/** `to` is the vault from now on, for this window and the next ones. */
+async function vaultIs(to: string) {
+  await stateSet(VAULT_STATE, to);
+  setVaultEnv(to);
+  set({ vaultEnv: to });
+  onMove();
+}
+
+/** The accounts are on the new vault: the old one deletes its own, now or when it can be told. */
+async function landed(move: Move, receipt: string) {
+  await retire({ id: move.from, name: move.fromName, receipt });
+  if (!move.late) await vaultIs(move.to);
+  await keepMove(null);
+  await vaultMoveDone(move.from, receipt)
+    .then(() => retired(move.from))
+    .catch((e) => console.warn(`vault: ${move.fromName} didn't delete its accounts: ${message(e)}`));
+}
+
+/**
+ * Ends a move cut half way, by what the new vault says: whether the accounts are
+ * there. Throws, with the move still open, while a machine it needs doesn't answer:
+ * guessing could leave two machines using one account.
+ */
+async function settleMove(move: Move): Promise<boolean> {
+  const from = linkOf(move.from);
+  if (!linkOf(move.to) && !move.spent) return giveUp(move, from);
+  if (!move.spent) {
+    const settled = await vaultMoveSettle(move.to, move.key);
+    if (settled.landed && settled.receipt) {
+      await landed(move, settled.receipt);
+      return true;
+    }
+    move = { ...move, spent: true };
+    await keepMove(move);
+  }
+  if (from) {
+    await vaultMoveAbort(from.id, move.key).catch((e) => {
+      if (!tooOld(e)) throw e;
+    });
+  }
+  await keepMove(null);
+  return false;
+}
+
+/**
+ * The new vault was removed from Crew before it said whether it has the accounts.
+ * Neither machine can use them safely any more, so the old one signs them out and
+ * is the vault again.
+ */
+async function giveUp(move: Move, from: EnvLink | undefined): Promise<boolean> {
+  if (from) {
+    const config = await vaultConfig(from.id);
+    await vaultRetire(from.id, true);
+    if (!move.late) await vaultStart(from.id, config);
+  }
+  await keepMove(null);
+  onMove();
+  return false;
+}
+
+/** Takes the accounts from one machine to another: whole, or not at all. */
+async function carry(from: EnvLink, to: EnvLink, late: string | null) {
+  const { key, held } = await vaultMoveOpen(to.id).catch((e) => {
+    throw tooOld(e) ? new Error(updateLine(nameOf(to))) : e;
+  });
+  const move: Move = { key, from: from.id, to: to.id, fromName: late ?? nameOf(from), toName: nameOf(to), late: late !== null };
+  await keepMove(move);
+  try {
+    const { bundle } = await vaultMoveSeal(from.id, { key, to: move.toName, skip: late === null ? [] : held });
+    const { receipt } = await vaultMoveLand(to.id, { key, bundle, from: move.fromName, late: move.late });
+    if (!receipt) throw new Error(`${move.toName} didn’t confirm it has the accounts.`);
+    await landed(move, receipt);
+  } catch (error) {
+    // The answer may be what was lost, not the accounts.
+    const there = await settleMove(move).catch(() => null);
+    if (there === null) throw new Error(unfinishedLine(move), { cause: error });
+    if (!there) throw tooOld(error) ? new Error(updateLine(move.fromName)) : error;
+  }
+}
+
+/** What a move that hasn't ended needs. */
+export const unfinishedLine = (move: Move) => {
+  const waits = move.spent ? move.fromName : move.toName;
+  return `${sentence(waits)} stopped answering before your accounts finished moving. They’re paused until it’s back.`;
+};
+
+/** A machine's name at the start of a sentence: its own is written as the person wrote it. */
+const sentence = (name: string) => (name === "this Mac" ? "This Mac" : name);
+
+/** Finishes a change of vault that was cut half way. */
+export async function finishMove(): Promise<void> {
+  if (changing) return;
+  changing = true;
+  const open = state.unfinished;
+  set({ busy: open?.to ?? null, error: null });
+  try {
+    await ensuring?.catch(() => {});
+    if (state.unfinished) await settleMove(state.unfinished);
+  } catch {
+    throw new Error(state.unfinished ? unfinishedLine(state.unfinished) : "Couldn’t finish the move. Try again.");
+  } finally {
+    changing = false;
+    missed = false;
+    set({ busy: null });
+    void ensureMembers();
+  }
+}
+
+/** A replaced vault that is back lets go of its accounts: those that waited for it go to the vault. */
+async function letGo(old: Retiring, member: EnvLink, vault: EnvLink) {
+  if (old.receipt) {
+    await vaultMoveDone(member.id, old.receipt);
+  } else {
+    const status = await vaultStatus(member.id);
+    if (status.moving) {
+      if (status.moving.key !== old.spent) throw new Error("its accounts are on their way somewhere else");
+      await vaultMoveAbort(member.id, status.moving.key);
+    }
+    // Leaves the list with its receipt, or stays on it for the next pass.
+    if (status.holds && status.grants > 0) return carry(member, vault, old.name);
+    await vaultMoveForget(vault.id, old.name);
+  }
+  await retired(member.id);
+}
+
+/* ── Every machine on the vault ────────────────────────────────────────── */
 
 let ensuring: Promise<void> | null = null;
 /** Asked again while a pass ran: the machines it read may have changed since. */
@@ -182,6 +383,9 @@ export function ensureMembers(): Promise<void> {
 
 /** One pass of `ensureMembers`; it stops where the vault moved, or began to, since it read it. */
 async function ensurePass() {
+  const open = await readState<Move | null>(MOVE_STATE, null);
+  // Until it ends, which machine has the accounts isn't known.
+  if (open && !(await settleMove(open).then(() => true, () => false)) && !open.late) return;
   const links = getLinks();
   const env = getVaultEnv();
   const moved = () => changing || getVaultEnv() !== env;
@@ -195,12 +399,13 @@ async function ensurePass() {
   const retiring = await toRetire();
   for (const member of others) {
     if (moved()) return;
-    // Replaced while it was off. Not revoked: an account may have signed in
-    // on the new vault by now, and Google would sign that out too.
-    if (retiring.includes(member.id)) {
-      await vaultRetire(member.id, false)
-        .then(() => setToRetire(retiring.filter((id) => id !== member.id)))
-        .catch((e) => console.warn(`vault: ${nameOf(member)} didn't delete its sign-ins: ${message(e)}`));
+    const old = retiring.find((r) => r.id === member.id);
+    if (old) {
+      const done = await letGo(old, member, vault).then(
+        () => true,
+        (e) => console.warn(`vault: ${nameOf(member)} still has its accounts: ${message(e)}`),
+      );
+      if (!done) continue;
     }
     const status = await vaultStatus(member.id).catch(() => null);
     if (!status || moved()) continue;
@@ -209,14 +414,20 @@ async function ensurePass() {
   }
   // A machine removed from Crew reaches the vault no more.
   if (moved()) return;
+  for (const gone of retiring.filter((r) => !links.some((l) => l.id === r.id))) {
+    await vaultMoveForget(vault.id, gone.name)
+      .then(() => retired(gone.id))
+      .catch(() => {});
+  }
   const names = new Set(links.map(nameOf));
   const known = (await vaultStatus(vault.id).catch(() => null))?.machines ?? [];
   for (const gone of known.filter((m) => !names.has(m.name))) await vaultRevoke(vault.id, gone.id).catch(() => {});
 }
 
 let watching = false;
-/** Joins machines as they come online, for as long as the window lives. */
-export function watchMembers() {
+/** Joins machines as they come online, for as long as the window lives. `onMoved` hears that the vault is another. */
+export function watchMembers(onMoved: () => void) {
+  onMove = onMoved;
   if (watching) return;
   watching = true;
   let online = "";
@@ -231,18 +442,35 @@ export function watchMembers() {
   });
 }
 
+/** An old vault that is off has nothing to give now: `to` takes its place, and the accounts wait for it. */
+async function replaceOff(from: EnvLink, to: EnvLink, spent: string | undefined) {
+  const own = await vaultStatus(to.id);
+  // A machine that used the old vault has a copy of its config. One that never did takes another's.
+  let config: unknown = null;
+  if (own.holds) {
+    for (const other of getLinks().filter((l) => l.id !== to.id && l.id !== from.id && isOn(l))) {
+      const status = await vaultStatus(other.id).catch(() => null);
+      if (status && !status.holds) config = await vaultConfig(other.id).catch(() => null);
+      if (config) break;
+    }
+    if (!config) throw new Error(`${sentence(nameOf(to))} doesn’t know your connectors yet. Turn on ${nameOf(from)}, then try again.`);
+  }
+  await retire({ id: from.id, name: nameOf(from), spent });
+  await vaultMoveWait(to.id, { config, from: nameOf(from) }).catch(async (e) => {
+    await retired(from.id);
+    throw tooOld(e) ? new Error(updateLine(nameOf(to))) : e;
+  });
+  await vaultIs(to.id);
+}
+
 /**
- * Makes `to` the vault. No token moves: `to` starts from the old vault's config,
- * when it can be read, and every account signs in again there. The old vault
- * gives its grants back to their services and deletes them, now if it is online
- * and, without giving them back, when it next comes online if not. Then every
- * other machine joins `to`. `onMoved` is told the vault's new place, so the
- * connectors are read from there.
+ * Makes `to` the vault, its accounts with it. With the old vault on they go along
+ * at once; with it off they are on hold on the new one until it is back. Then every
+ * other machine joins `to`.
  */
-export async function changeVault(to: string, onMoved: () => void): Promise<void> {
+export async function changeVault(to: string): Promise<void> {
   const links = getLinks();
   const target = links.find((l) => l.id === to);
-  const from = links.find((l) => l.id === getVaultEnv());
   if (!target) throw new Error("That machine is gone.");
   set({ busy: to, error: null });
   changing = true;
@@ -253,27 +481,42 @@ export async function changeVault(to: string, onMoved: () => void): Promise<void
     const address = await addressOf(target);
     const others = links.filter((l) => l.id !== to && direct(l));
     if (!address && others.length > 0) throw new Error(`The other machines can’t reach ${nameOf(target)}: it has no Tailscale address.`);
-    const fromOnline = !!from && (from.id === LOCAL || from.status === "online");
-    const config = fromOnline ? await vaultConfig(from.id).catch(() => null) : null;
-    // The new vault first: if this fails, the old one has lost nothing.
-    await vaultStart(to, config);
-    const retiring = (await toRetire()).filter((id) => id !== to);
-    if (from && fromOnline) {
-      await vaultRetire(from.id, true).catch(async (e) => {
-        console.warn(`vault: ${nameOf(from)} didn't delete its sign-ins: ${message(e)}`);
-        retiring.push(from.id);
+    let spent: string | undefined;
+    const open = state.unfinished;
+    if (open) {
+      await settleMove(open).catch(async () => {
+        const now = state.unfinished;
+        const old = linkOf(open.from);
+        // Nothing landed, and the old vault went off before it heard: it is replaced as any that is off.
+        if (!now?.spent || (old && isOn(old))) throw new Error(unfinishedLine(now ?? open));
+        spent = open.key;
+        await keepMove(null);
       });
-    } else if (from) {
-      retiring.push(from.id);
     }
-    await setToRetire(retiring);
-    await stateSet(VAULT_STATE, to);
-    setVaultEnv(to);
-    set({ vaultEnv: to });
-    onMoved();
+    const from = linkOf(getVaultEnv());
+    if (from?.id !== to) {
+      // It was replaced once, and has accounts it no longer owns: they go first.
+      const old = (await toRetire()).find((r) => r.id === to);
+      if (old?.receipt) await vaultMoveDone(to, old.receipt);
+      else if (old?.spent) await vaultMoveAbort(to, old.spent);
+      if (from && !isOn(from)) {
+        await replaceOff(from, target, spent);
+      } else {
+        const holds = from && (await vaultStatus(from.id)).holds;
+        if (holds) {
+          await carry(from, target, null);
+        } else {
+          // Nothing to take along. A target that is a vault already stays as it is.
+          const own = await vaultStatus(to);
+          if (!own.holds) await vaultStart(to, from ? await vaultConfig(from.id).catch(() => null) : null);
+          await vaultIs(to);
+        }
+      }
+      if (old) await retired(to);
+    }
     if (address) {
       if (to === LOCAL) await vaultListen(LOCAL, address);
-      for (const member of others.filter((l) => l.id === LOCAL || l.status === "online")) {
+      for (const member of others.filter(isOn)) {
         await join(member, target, address).catch((e) => console.warn(`vault: ${nameOf(member)} didn't join: ${message(e)}`));
       }
     }

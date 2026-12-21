@@ -45,6 +45,10 @@ pub struct ConnectorAccount {
     pub state: AccountState,
     /// Why it is not connected, in one line, when it is not.
     pub error: Option<String>,
+    /// The machine its sign-in stayed on, while the vault waits for it to come back on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_for: Option<String>,
     /// The workspaces it's for; `None` is every one, those added later too.
     /// A workspace no account of a connector is for doesn't get it.
     pub workspaces: Option<Vec<String>>,
@@ -157,6 +161,54 @@ pub struct VaultStatus {
     pub machines: Vec<VaultMachine>,
     /// How many grants this daemon keeps.
     pub grants: u32,
+    /// The move this vault gave its accounts to and hasn't seen the end of:
+    /// it uses none of them until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moving: Option<VaultMoving>,
+}
+
+/// A vault whose accounts are on their way to another machine.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct VaultMoving {
+    /// The new vault's key for this move, which names it.
+    pub key: String,
+    /// The new vault's machine, as the window named it.
+    pub to: String,
+    #[ts(type = "number")]
+    pub since: i64,
+}
+
+/// A machine ready to receive the accounts of one move.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct VaultMoveOpened {
+    /// What the old vault seals the accounts to. Good for one move, two minutes.
+    pub key: String,
+    /// The accounts signed in here already: they need nothing from the old vault.
+    pub held: Vec<String>,
+}
+
+/// The old vault's accounts, sealed: only the machine that made the key opens them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct VaultMoveSealed {
+    pub bundle: String,
+}
+
+/// How a move ended on the machine that received it. `landed: false` is final:
+/// the key is spent, and nothing sealed to it can be stored any more.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct VaultMoveSettled {
+    pub landed: bool,
+    /// Proof for the old vault that its accounts are stored.
+    pub receipt: Option<String>,
 }
 
 /// A machine's token, minted by the vault, shown once.
