@@ -32,7 +32,7 @@ import type { PanelEntry } from "../../lib/backgroundPanel";
 import { tokenCount, useContextMeter } from "../../lib/contextMeter";
 import { providerLabel } from "../../lib/providers";
 import type { Session } from "../../lib/types";
-import { span, useReadings, warningFor } from "../../lib/usage";
+import { span, useSeats, warningFor } from "../../lib/usage";
 import { RAISED } from "../settings/ui";
 import { useChatActions } from "./context";
 import { branchOf, useWhere, type Where } from "./where";
@@ -348,18 +348,18 @@ export function StatusSheet({ ref, title, action, children, ...rest }: { ref: Re
   );
 }
 
-/** The plan limit the session's provider is close to, if any. */
-export function useQuota(provider: string) {
-  const readings = useReadings();
-  const hit = warningFor(readings, provider);
+/** The plan limit close to running out on the account the session's workspace runs on, if any. */
+function useQuota(provider: string, workspaceId: string) {
+  const [seat] = useSeats(workspaceId, [provider]);
+  const hit = seat?.reading ? warningFor([seat.reading], provider) : null;
   if (!hit) return null;
   const { window } = hit;
   return { name: `${window.label} limit`, used: window.used, resets: window.resetsIn !== null ? span(window.resetsIn) : null, danger: window.used >= 95 };
 }
 
 /** At the line's right when a plan limit is close, so a long turn does not start into a wall. */
-export function QuotaSegment({ provider }: { provider: string }) {
-  const quota = useQuota(provider);
+export function QuotaSegment({ provider, workspaceId }: { provider: string; workspaceId: string }) {
+  const quota = useQuota(provider, workspaceId);
   const { openUsage } = useChatActions();
   if (!quota) return null;
   return (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanUsage, UsageSnapshot } from "./protocol";
-import { axisTop, crossings, mergeSnapshots, paceOf, runsOutIn, stackHeights, tokenDays, windowOf } from "./usageData";
+import { axisTop, crossings, mergeSnapshots, paceOf, runsOutIn, seatOf, stackHeights, tokenDays, windowOf, type Picked } from "./usageData";
 
 const NOW = Date.parse("2026-10-19T12:00:00Z");
 const MIN = 60_000;
@@ -190,5 +190,43 @@ describe("crossings", () => {
     const arrived = crossings(both, first.look, 90);
     expect(arrived.fresh).toHaveLength(0);
     expect(crossings([...at(50), ...other(96)], arrived.look, 90).fresh).toHaveLength(0);
+  });
+});
+
+describe("seatOf", () => {
+  const work = plan({ account: "work@x.dev", updatedAt: NOW });
+  const mine = plan({ account: "me@x.dev", updatedAt: NOW - 5 * MIN, windows: [{ id: "five_hour", label: "5 hours", usedPercent: 90, windowMinutes: 300 }] });
+  const box = plan({ provider: "codex", account: "box@x.dev", updatedAt: NOW - 60 * MIN });
+  const laptop = plan({ provider: "codex", account: "laptop@x.dev", updatedAt: NOW });
+  const readings = mergeSnapshots([{ readings: [work, mine, box, laptop], tokens: [] }], NOW);
+  const picked = (patch: Partial<Picked> = {}): Picked => ({ name: "Main", email: "me@x.dev", signedIn: true, several: false, ...patch });
+
+  it("shows the workspace's account, not the one read last", () => {
+    const seat = seatOf("claude", readings, [work, mine], picked());
+    expect(seat).toMatchObject({ account: "me@x.dev", detail: null, missing: null });
+    expect(seat!.reading!.windows[0]!.used).toBe(90);
+  });
+
+  it("names the account when the machine has several, with who it is beside", () => {
+    expect(seatOf("claude", readings, [work, mine], picked({ name: "Personal", several: true, email: "ME@x.dev" }))).toMatchObject({
+      account: "Personal",
+      detail: "ME@x.dev",
+      reading: { account: "me@x.dev" },
+    });
+  });
+
+  it("says an account not read yet, or signed out, instead of showing another", () => {
+    expect(seatOf("claude", readings, [work, mine], picked({ email: "new@x.dev" }))).toMatchObject({ reading: null, missing: "unread", account: "new@x.dev" });
+    expect(seatOf("claude", readings, [work, mine], picked({ email: null, signedIn: false }))).toMatchObject({ reading: null, missing: "signed-out" });
+  });
+
+  it("takes the machine's own reading for a provider with one account per machine", () => {
+    expect(seatOf("codex", readings, [box], null)!.reading!.account).toBe("box@x.dev");
+    expect(seatOf("codex", readings, [work], null)).toBeNull();
+  });
+
+  it("falls back on the newest reading for a machine never read, or an account whose CLI did not answer", () => {
+    expect(seatOf("codex", readings, null, null)!.reading!.account).toBe("laptop@x.dev");
+    expect(seatOf("claude", readings, [mine], picked({ email: null, signedIn: null }))!.reading!.account).toBe("me@x.dev");
   });
 });
