@@ -31,6 +31,7 @@ pub fn info(agents_running: u32) -> MachineInfo {
         installed: AgentHost::installed(AGENT_CLIS.iter().map(|name| name.to_string()).collect()),
         opencode: Some(crew_core::shell_path::opencode_report()),
         socks_port: None,
+        node_id: None,
     }
 }
 
@@ -117,7 +118,7 @@ pub fn persistent_token(dir: &Path, fresh: impl FnOnce() -> String) -> Result<St
     Ok(token)
 }
 
-fn hostname() -> String {
+pub fn hostname() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: the buffer outlives the call and its length is passed with it.
     let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;

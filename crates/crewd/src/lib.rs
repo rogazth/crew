@@ -50,6 +50,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tracing::Instrument;
 
 mod app_watch;
+mod central;
 mod http;
 pub mod lock;
 pub mod machine;
@@ -955,6 +956,8 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         }),
     )?;
     let vault_host = vault::VaultHost::new(config.store.clone(), connectors.clone(), data_dir, changes);
+    let nodes = hub.clone();
+    vault_host.central().set_listener(move |status| nodes.emit("node-status", status));
     if let Some(dir) = tools_dir {
         connectors.set_gws(connectors::gws::Gws::kept_in(dir));
     }
@@ -1324,14 +1327,7 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
         }
         return;
     }
-    let hello = proto::event(
-        "hello",
-        proto::Hello {
-            protocol: proto::PROTOCOL,
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            boot: Some(hosts.vault.boot().to_string()),
-        },
-    );
+    let hello = proto::event("hello", central::hello(&hosts.store, hosts.vault.boot()));
     let Ok(hello) = hello.and_then(|event| serde_json::to_string(&event)) else {
         return;
     };
@@ -2672,7 +2668,12 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "daemon_info" => {
             let store = hosts.store.clone();
             let socks_port = hosts.socks_port;
-            let mut info = block(move || Ok(machine::info(session::list_busy(&store)?.len() as u32))).await?;
+            let mut info = block(move || {
+                let mut info = machine::info(session::list_busy(&store)?.len() as u32);
+                info.node_id = Some(store.with(placement::node_id)?);
+                Ok(info)
+            })
+            .await?;
             if socks_port != 0 {
                 info.socks_port = Some(socks_port);
             }
@@ -3518,9 +3519,9 @@ mod tests {
     use tokio_tungstenite::connect_async;
     use tokio_tungstenite::WebSocketStream;
 
-    type Ws = WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+    pub(crate) type Ws = WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 
-    fn test_dir(name: &str) -> std::path::PathBuf {
+    pub(crate) fn test_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("crewd-{name}-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         dir
@@ -3546,7 +3547,7 @@ mod tests {
     /// The bridge too, for a test that has to hold a session's token. Nothing
     /// hands one out over the wire: it is minted when a turn starts, and a test
     /// that never runs a turn has to ask the bridge itself.
-    fn test_serve_bridged(dir: &std::path::Path) -> (Handle, Bridge) {
+    pub(crate) fn test_serve_bridged(dir: &std::path::Path) -> (Handle, Bridge) {
         let bridge = Bridge::start(dir.to_path_buf()).expect("bridge");
         let pty = PtyHost::new();
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
@@ -3562,7 +3563,7 @@ mod tests {
         (handle, bridge)
     }
 
-    async fn connect_authed(handle: &Handle) -> Ws {
+    pub(crate) async fn connect_authed(handle: &Handle) -> Ws {
         let (mut ws, _) = connect_async(handle.url()).await.expect("connect");
         ws.send(Message::Text(serde_json::to_string(&Auth { auth: handle.token().to_string() }).unwrap().into()))
             .await
@@ -4969,8 +4970,8 @@ mod tests {
     /// A road between two machines the test can cut: `cut` drops every open
     /// connection, `close` refuses new ones until `open`, `mute` keeps the
     /// connections open and carries nothing, the way a route that died does.
-    struct Road {
-        addr: String,
+    pub(crate) struct Road {
+        pub(crate) addr: String,
         target: Arc<std::sync::Mutex<String>>,
         conns: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
         open: Arc<std::sync::atomic::AtomicBool>,
@@ -4978,7 +4979,7 @@ mod tests {
     }
 
     impl Road {
-        async fn to(target: String) -> Road {
+        pub(crate) async fn to(target: String) -> Road {
             use std::sync::atomic::{AtomicBool, Ordering};
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap().to_string();
@@ -5028,18 +5029,18 @@ mod tests {
         fn retarget(&self, to: String) {
             *self.target.lock().unwrap() = to;
         }
-        fn cut(&self) {
+        pub(crate) fn cut(&self) {
             for conn in self.conns.lock().unwrap().drain(..) {
                 conn.abort();
             }
         }
-        fn close(&self) {
+        pub(crate) fn close(&self) {
             self.open.store(false, std::sync::atomic::Ordering::SeqCst);
         }
-        fn reopen(&self) {
+        pub(crate) fn reopen(&self) {
             self.open.store(true, std::sync::atomic::Ordering::SeqCst);
         }
-        fn mute(&self, muted: bool) {
+        pub(crate) fn mute(&self, muted: bool) {
             self.muted.store(muted, std::sync::atomic::Ordering::SeqCst);
         }
     }
@@ -6874,7 +6875,7 @@ for line in sys.stdin:
         handle.shutdown();
     }
 
-    async fn rpc(ws: &mut Ws, id: u32, method: &str, params: Value) -> proto::Response {
+    pub(crate) async fn rpc(ws: &mut Ws, id: u32, method: &str, params: Value) -> proto::Response {
         send_json(ws, &Request { id, method: method.into(), params }).await;
         wait_response(ws, id).await
     }

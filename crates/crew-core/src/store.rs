@@ -734,6 +734,13 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (65, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 66 {
+        let tx = conn.unchecked_transaction()?;
+        // Who each machine using this one is, and when it was last heard from.
+        tx.execute_batch(crate::connectors::machines::MIGRATION_V66)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (66, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

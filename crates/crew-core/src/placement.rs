@@ -97,6 +97,19 @@ pub fn node_id(conn: &Connection) -> rusqlite::Result<String> {
     Ok(id)
 }
 
+/// A new id for this machine, whose data folder was copied from another one's
+/// and `taken` with it. Repos already keyed under the old one keep their keys.
+/// Nothing if the id is no longer `taken`.
+pub fn renew_node_id(conn: &Connection, taken: &str) -> rusqlite::Result<String> {
+    let now = node_id(conn)?;
+    if now != taken {
+        return Ok(now);
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    write_state(conn, NODE_KEY, Some(&id))?;
+    Ok(id)
+}
+
 /// Fills the columns v64 adds for what exists. It only writes rows: nothing
 /// moves, and no folder is made, least of all inside a workspace's folder.
 /// The root's folders and links are made when crewd starts (`ensure_all`).

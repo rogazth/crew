@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crew_protocol::{Connector, VaultMachine};
+use crew_protocol::{Connector, NodeStatus, VaultMachine};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -37,6 +37,31 @@ CREATE TABLE IF NOT EXISTS vault_machines (
 /// A machine's calls run on the vault now: it no longer leases anything.
 pub const MIGRATION_V48: &str = "ALTER TABLE vault_machines RENAME COLUMN last_lease TO last_call;";
 
+/// What a machine says of itself, and this one's own row, which has no token.
+/// SQLite can't make `token_hash` nullable in place.
+pub const MIGRATION_V66: &str = r#"
+CREATE TABLE vault_machines_v66 (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  -- None on this machine's own row, so no token can ever be it.
+  token_hash TEXT UNIQUE,
+  created_at INTEGER NOT NULL,
+  last_call  INTEGER,
+  -- `node` runs sessions; `device` only looks and gives orders.
+  kind       TEXT NOT NULL DEFAULT 'node',
+  node_id    TEXT UNIQUE,
+  version    TEXT,
+  caps       TEXT NOT NULL DEFAULT '[]',
+  acked_seq  INTEGER NOT NULL DEFAULT 0,
+  -- By this machine's clock.
+  last_seen  INTEGER
+);
+INSERT INTO vault_machines_v66 (id, name, token_hash, created_at, last_call)
+  SELECT id, name, token_hash, created_at, last_call FROM vault_machines;
+DROP TABLE vault_machines;
+ALTER TABLE vault_machines_v66 RENAME TO vault_machines;
+"#;
+
 fn hash(token: &str) -> String {
     Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -56,23 +81,26 @@ pub fn mint(store: &Store, name: &str) -> Result<(VaultMachine, String), String>
     Ok((VaultMachine { id, name: name.to_string(), created_at: now, last_call: None }, token))
 }
 
+/// The machines using this one: its own row isn't one of them.
 pub fn machines(store: &Store) -> Result<Vec<VaultMachine>, String> {
     store.with(|conn| {
-        conn.prepare("SELECT id, name, created_at, last_call FROM vault_machines ORDER BY created_at")?
-            .query_map([], |row| {
-                Ok(VaultMachine { id: row.get(0)?, name: row.get(1)?, created_at: row.get(2)?, last_call: row.get(3)? })
-            })?
-            .collect()
+        conn.prepare(
+            "SELECT id, name, created_at, last_call FROM vault_machines WHERE token_hash IS NOT NULL ORDER BY created_at",
+        )?
+        .query_map([], |row| {
+            Ok(VaultMachine { id: row.get(0)?, name: row.get(1)?, created_at: row.get(2)?, last_call: row.get(3)? })
+        })?
+        .collect()
     })
 }
 
 pub fn revoke(store: &Store, id: &str) -> Result<(), String> {
-    store.with(|conn| conn.execute("DELETE FROM vault_machines WHERE id = ?1", [id]).map(drop))
+    store.with(|conn| conn.execute("DELETE FROM vault_machines WHERE id = ?1 AND token_hash IS NOT NULL", [id]).map(drop))
 }
 
 /// Forgets every machine: a vault that was replaced serves none.
 pub fn revoke_all(store: &Store) -> Result<(), String> {
-    store.with(|conn| conn.execute("DELETE FROM vault_machines", []).map(drop))
+    store.with(|conn| conn.execute("DELETE FROM vault_machines WHERE token_hash IS NOT NULL", []).map(drop))
 }
 
 /// The machine a token is, if any.
@@ -94,6 +122,111 @@ pub fn is_known(store: &Store, id: &str) -> Result<bool, String> {
 
 pub fn called(store: &Store, id: &str) -> Result<(), String> {
     store.with(|conn| conn.execute("UPDATE vault_machines SET last_call = ?2 WHERE id = ?1", params![id, now_millis()]).map(drop))
+}
+
+/* ── Who each machine is ──────────────────────────────────────────────── */
+
+/// What a machine says of itself each time it connects.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Report {
+    pub node: String,
+    pub version: String,
+    #[serde(default)]
+    pub caps: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Registered {
+    /// Known by its id from now on; `acked` is the last of its changes kept here.
+    Known { acked: i64 },
+    /// Another machine here has that id: this one's data folder is a copy.
+    Taken,
+}
+
+/// Writes down who the machine `id` says it is. The first to say a node id
+/// keeps it. A machine that changed its id starts over.
+pub fn register(store: &Store, id: &str, report: &Report) -> Result<Registered, String> {
+    // These come from another machine: nothing of any size is kept.
+    if uuid::Uuid::parse_str(&report.node).is_err() {
+        return Err("That is not a machine's id".into());
+    }
+    if report.version.len() > 64 || report.caps.len() > 64 || report.caps.iter().any(|cap| cap.len() > 64) {
+        return Err("That says too much about the machine".into());
+    }
+    let caps = serde_json::to_string(&report.caps).map_err(|e| e.to_string())?;
+    store.with_tx(|conn| {
+        let taken = conn
+            .query_row("SELECT 1 FROM vault_machines WHERE node_id = ?1 AND id <> ?2", params![report.node, id], |_| Ok(()))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if taken.is_some() {
+            return Ok(Registered::Taken);
+        }
+        let known = conn
+            .execute(
+                "UPDATE vault_machines
+                    SET acked_seq = CASE WHEN node_id = ?2 THEN acked_seq ELSE 0 END,
+                        node_id = ?2, version = ?3, caps = ?4, last_seen = ?5
+                  WHERE id = ?1",
+                params![id, report.node, report.version, caps, now_millis()],
+            )
+            .map_err(|e| e.to_string())?;
+        if known == 0 {
+            return Err("This machine is no longer known here".into());
+        }
+        let acked = conn
+            .query_row("SELECT acked_seq FROM vault_machines WHERE id = ?1", [id], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(Registered::Known { acked })
+    })
+}
+
+/// This machine's own row, so it is a machine like the others: it holds its
+/// node id, which a copy of its data folder is then refused.
+pub fn register_self(store: &Store, name: &str, version: &str, caps: &[&str]) -> Result<(), String> {
+    let caps = serde_json::to_string(caps).map_err(|e| e.to_string())?;
+    store.with_tx(|conn| {
+        let write = || {
+            let node = crate::placement::node_id(conn)?;
+            conn.execute("DELETE FROM vault_machines WHERE token_hash IS NULL AND node_id IS NOT ?1", [&node])?;
+            conn.execute("UPDATE vault_machines SET node_id = NULL WHERE node_id = ?1 AND token_hash IS NOT NULL", [&node])?;
+            let now = now_millis();
+            conn.execute(
+                "INSERT INTO vault_machines (id, name, created_at, node_id, version, caps, last_seen)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?3)
+                 ON CONFLICT (node_id) DO UPDATE SET name = excluded.name, version = excluded.version,
+                   caps = excluded.caps, last_seen = excluded.last_seen",
+                params![uuid::Uuid::new_v4().to_string(), name, now, node, version, caps],
+            )
+        };
+        write().map(drop).map_err(|e: rusqlite::Error| e.to_string())
+    })
+}
+
+/// This machine uses another one now, and is known there.
+pub fn forget_self(store: &Store) -> Result<(), String> {
+    store.with(|conn| conn.execute("DELETE FROM vault_machines WHERE token_hash IS NULL", []).map(drop))
+}
+
+pub fn seen(store: &Store, id: &str, at: i64) -> Result<(), String> {
+    store.with(|conn| conn.execute("UPDATE vault_machines SET last_seen = ?2 WHERE id = ?1", params![id, at]).map(drop))
+}
+
+/// A machine as `node-status` tells it. None once it was revoked.
+pub fn status(store: &Store, id: &str, online: bool) -> Result<Option<NodeStatus>, String> {
+    store.with(|conn| {
+        conn.query_row("SELECT id, node_id, name, version, last_seen FROM vault_machines WHERE id = ?1", [id], |row| {
+            Ok(NodeStatus {
+                machine_id: row.get(0)?,
+                node: row.get(1)?,
+                name: row.get(2)?,
+                version: row.get(3)?,
+                online,
+                last_seen: row.get(4)?,
+            })
+        })
+        .optional()
+    })
 }
 
 /// How often one machine may call: enough for sessions at work, not a loop
@@ -289,6 +422,98 @@ mod tests {
         assert_ne!(stored, token, "only the hash is kept");
         revoke(&s, &devbox.id).unwrap();
         assert!(machine_of(&s, &token).unwrap().is_none());
+    }
+
+    fn report(node: &str) -> Report {
+        Report { node: node.into(), version: "0.13.0".into(), caps: vec!["central-v1".into()] }
+    }
+
+    #[test]
+    fn a_machine_is_known_by_its_id_and_a_copy_of_it_is_told_to_change() {
+        let s = store();
+        let (mac, _) = mint(&s, "mac").unwrap();
+        let (copy, _) = mint(&s, "copy").unwrap();
+        let node = uuid::Uuid::new_v4().to_string();
+        assert_eq!(register(&s, &mac.id, &report(&node)).unwrap(), Registered::Known { acked: 0 });
+        assert_eq!(register(&s, &mac.id, &report(&node)).unwrap(), Registered::Known { acked: 0 }, "again, as it reconnects");
+        assert_eq!(register(&s, &copy.id, &report(&node)).unwrap(), Registered::Taken);
+        assert_eq!(status(&s, &copy.id, true).unwrap().unwrap().node, None, "the copy took nothing");
+        assert_eq!(status(&s, &mac.id, true).unwrap().unwrap().node, Some(node.clone()), "the first keeps it");
+
+        // Added again under a new token, its old one revoked: the same machine.
+        revoke(&s, &mac.id).unwrap();
+        let (again, _) = mint(&s, "mac").unwrap();
+        assert_eq!(register(&s, &again.id, &report(&node)).unwrap(), Registered::Known { acked: 0 });
+
+        assert!(register(&s, "gone", &report(&uuid::Uuid::new_v4().to_string())).is_err());
+        assert!(register(&s, &again.id, &report("not an id")).is_err());
+    }
+
+    #[test]
+    fn a_machine_with_a_new_id_starts_over() {
+        let s = store();
+        let (mac, _) = mint(&s, "mac").unwrap();
+        let (one, two) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+        register(&s, &mac.id, &report(&one)).unwrap();
+        s.with(|c| c.execute("UPDATE vault_machines SET acked_seq = 7", [])).unwrap();
+        assert_eq!(register(&s, &mac.id, &report(&one)).unwrap(), Registered::Known { acked: 7 });
+        assert_eq!(register(&s, &mac.id, &report(&two)).unwrap(), Registered::Known { acked: 0 });
+    }
+
+    #[test]
+    fn its_own_row_holds_its_id_and_is_no_machine_to_list_or_revoke() {
+        let s = store();
+        register_self(&s, "falcon", "0.13.0", &["central-v1"]).unwrap();
+        register_self(&s, "falcon-2", "0.13.1", &["central-v1"]).unwrap();
+        let (id, name, token): (String, String, Option<String>) = s
+            .with(|c| {
+                c.query_row("SELECT id, name, token_hash FROM vault_machines", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            })
+            .unwrap();
+        assert_eq!((name.as_str(), token), ("falcon-2", None), "one row, brought up to date");
+        assert!(machines(&s).unwrap().is_empty());
+        revoke(&s, &id).unwrap();
+        revoke_all(&s).unwrap();
+        assert!(is_known(&s, &id).unwrap());
+
+        // A machine whose data folder is a copy of this one's.
+        let node = s.with(crate::placement::node_id).unwrap();
+        let (copy, _) = mint(&s, "copy").unwrap();
+        assert_eq!(register(&s, &copy.id, &report(&node)).unwrap(), Registered::Taken);
+        forget_self(&s).unwrap();
+        assert!(!is_known(&s, &id).unwrap());
+        assert_eq!(machines(&s).unwrap().len(), 1, "only its own row went");
+    }
+
+    #[test]
+    fn a_new_id_is_taken_only_while_the_old_one_is_the_one_refused() {
+        let s = store();
+        let old = s.with(crate::placement::node_id).unwrap();
+        let new = s.with(|c| crate::placement::renew_node_id(c, &old)).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(s.with(|c| crate::placement::renew_node_id(c, &old)).unwrap(), new, "asked twice, changed once");
+        assert_eq!(s.with(crate::placement::node_id).unwrap(), new);
+    }
+
+    #[test]
+    fn the_machines_known_before_v66_keep_their_tokens() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATION_V47).unwrap();
+        conn.execute_batch(MIGRATION_V48).unwrap();
+        conn.execute(
+            "INSERT INTO vault_machines (id, name, token_hash, created_at, last_call) VALUES ('m', 'devbox', ?1, 1, 2)",
+            [hash("machine-x")],
+        )
+        .unwrap();
+        conn.execute_batch(MIGRATION_V66).unwrap();
+        let row: (String, i64, String, Option<String>, Option<i64>) = conn
+            .query_row(
+                "SELECT name, last_call, kind, node_id, last_seen FROM vault_machines WHERE token_hash = ?1",
+                [hash("machine-x")],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("devbox".into(), 2, "node".into(), None, None));
     }
 
     #[test]
