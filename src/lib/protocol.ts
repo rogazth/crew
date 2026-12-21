@@ -1837,7 +1837,12 @@ export type PtyAck = { id: string, processed: number, };
 
 export type PtyAttach = { id: string, from: number, };
 
-export type PtyAttached = { start: number, emitted: number, };
+export type PtyAttached = { start: number, emitted: number, 
+/**
+ * The stream its bytes come on, new for a terminal started again. Daemons
+ * before this did not send it.
+ */
+stream: number | null, };
 
 export type PtyError = { id: string, error: string, };
 

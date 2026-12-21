@@ -11,11 +11,14 @@ import {
   launchCrew,
   newSession,
   newTabPick,
+  openConnectorSettings,
   pressChord,
   sendInChat,
   sessions,
   storedStatus,
+  typeInTerminal,
   waitFor,
+  workspaceMark,
   workspaceRail,
   type Crew,
 } from "./harness.ts";
@@ -263,4 +266,113 @@ test("an order the daemon refuses goes back and says so", async (t) => {
   await waitFor(async () => JSON.stringify(await names()) === JSON.stringify(railBefore), { timeout: 5_000, message: "the rail is back" });
   const listed = (await crew.request<Workspace[]>("workspace_list")).map((one) => one.name);
   assert.ok(listed.includes("alpha"));
+});
+
+test("saved tabs that could not be read are asked for again, not written over", async (t) => {
+  const crew = await launchCrew({ repos: ["app", "site"] });
+  t.after(() => crew.close());
+  const [app, site] = crew.workspaces;
+  const saved = () => crew.request<string | null>("state_get", { key: `tabs:${site!.id}` });
+  await workspaceMark(crew, "site").click();
+  await newTabPick(crew, "Terminal");
+  await waitFor(async () => (await saved())?.includes("terminal"), { message: "the strip is saved" });
+  await workspaceMark(crew, "app").click();
+  await waitFor(async () => (await crew.request<string | null>("state_get", { key: "workspace:active" }))?.includes(app!.id) ?? true);
+  await crew.reload();
+
+  await fault(crew, "state_get", { refuse: true, times: 1, match: `tabs:${site!.id}` });
+  await workspaceMark(crew, "site").click();
+  await crew.window.locator('[data-tab-strip] [role="tab"]').filter({ hasText: "Terminal" }).waitFor({ timeout: 8_000 });
+  assert.ok((await saved())?.includes("terminal"), "the saved strip is still there");
+});
+
+test("history that could not be read or cleared says so", async (t) => {
+  const crew = await launchCrew();
+  t.after(() => crew.close());
+  await fault(crew, "browser_history_list", { refuse: true, times: 1 });
+  await pressChord(crew, `${MOD}+y`);
+  const page = crew.window;
+  await page.getByText("Couldn’t load your history.").waitFor({ timeout: 5_000 });
+  assert.equal(await page.getByText("No history yet").count(), 0, "it is not shown as empty");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByText("No history yet").waitFor({ timeout: 5_000 });
+
+  await fault(crew, "browser_history_clear", { refuse: true });
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.getByRole("menuitem", { name: "All time" }).click();
+  const confirm = page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: "Clear browsing history?" });
+  await confirm.getByRole("button", { name: "Clear" }).click();
+  await confirm.getByText(/browser_history_clear_refused/).waitFor({ timeout: 5_000 });
+});
+
+test("a screenshot that could not be pasted into a terminal says so", async (t) => {
+  const crew = await launchCrew();
+  t.after(() => crew.close());
+  await newTabPick(crew, "Terminal");
+  await typeInTerminal(crew, "echo ready");
+  await fault(crew, "write_temp_file", { refuse: true });
+  await crew.window.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }));
+    document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await crew.window.locator("[data-sonner-toast]").getByText(/Could not paste the image/).waitFor({ timeout: 5_000 });
+});
+
+test("a repository added late leaves a finder that was opened again alone", async (t) => {
+  const crew = await launchCrew({ repos: ["app", "site"] });
+  t.after(() => crew.close());
+  const site = await crew.makeRepo("tools");
+  const page = crew.window;
+  await page.getByRole("navigation", { name: "Workspace", exact: true }).getByRole("button", { name: "Settings", exact: true }).click();
+  const open = page.getByRole("button", { name: "Add repository" });
+  const finder = page.getByRole("group", { name: "Add repository" });
+  await fault(crew, "workspace_repo_add", { delayMs: 1_500 });
+  await open.click();
+  await finder.getByRole("combobox").fill(`file://${site}`);
+  await finder.getByRole("combobox").press("Enter");
+  await finder.getByRole("button", { name: "Cancel" }).click();
+  await open.click();
+  await finder.waitFor();
+  // The first one lands, in the list, and this finder stays.
+  await page.getByText("tools", { exact: true }).first().waitFor({ timeout: 10_000 });
+  await holdsFor(1_000, async () => (await finder.count()) === 1, "the reopened finder stays");
+});
+
+async function customConnector(crew: Crew, name: string): Promise<void> {
+  const page = crew.window;
+  await page.getByRole("button", { name: "Custom", exact: true }).click();
+  const custom = page.getByRole("dialog", { name: "Custom connector" });
+  await custom.getByRole("textbox", { name: "Server URL" }).fill("https://crew-test.invalid/mcp");
+  await custom.getByRole("textbox", { name: "Name" }).fill(name);
+  await custom.getByRole("textbox", { name: "Name" }).press("Enter");
+  const sheet = page.getByRole("dialog", { name: `Install ${name}` });
+  // With more than one workspace it asks which first.
+  await sheet.getByRole("button", { name: "Sign in" }).click();
+  await sheet.getByText("Opening sign-in…").waitFor();
+}
+
+test("an install closed before it answered keeps its connector in sight, and says if it fails", async (t) => {
+  const crew = await launchCrew();
+  t.after(() => crew.close());
+  const page = crew.window;
+  const toast = (text: RegExp) => page.locator("[data-sonner-toast]").getByText(text);
+
+  await openConnectorSettings(crew);
+  await page.getByRole("button", { name: "Browse connectors" }).first().click();
+
+  await fault(crew, "connector_add", { refuse: true, delayMs: 1_000 });
+  await customConnector(crew, "Lost");
+  await page.keyboard.press("Escape");
+  await toast(/Couldn’t install Lost/).waitFor({ timeout: 8_000 });
+
+  await fault(crew, "connector_add", { delayMs: 1_000 });
+  await fault(crew, "connector_connect", { refuse: true, delayMs: 4_000 });
+  await customConnector(crew, "Slow");
+  await page.keyboard.press("Escape");
+  // Back to the connectors, where its tile is while the sign-in goes on.
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Go back" }).click();
+  await page.getByRole("button", { name: /^Slow/ }).waitFor({ timeout: 3_000 });
+  await toast(/Couldn’t sign in to Slow/).waitFor({ timeout: 10_000 });
 });

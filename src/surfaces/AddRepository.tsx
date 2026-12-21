@@ -54,6 +54,8 @@ export function AddRepository({
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
+  // Which opening of the panel this is: an add started in an earlier one leaves this one alone.
+  const opening = useRef(0);
   const machine = workspaceId ?? `env:${envId ?? ""}`;
 
   async function read(refresh: boolean) {
@@ -119,6 +121,7 @@ export function AddRepository({
   }, [open]);
 
   const start = () => {
+    opening.current += 1;
     setQuery("");
     setCursor(0);
     setPicked(new Map());
@@ -144,15 +147,18 @@ export function AddRepository({
     if (!sources.length || adding) return;
     setAdding(true);
     setProblems([]);
+    const mine = opening.current;
     try {
       const failed = await onAdd(sources);
-      const left = new Set(failed.map((one) => one.source.url));
-      setPicked((prev) => new Map([...prev].filter(([, repo]) => left.has(repo.url))));
-      if (failed.length === 0) {
-        setOpen(false);
-        return;
+      const same = opening.current === mine;
+      if (same) {
+        const left = new Set(failed.map((one) => one.source.url));
+        setPicked((prev) => new Map([...prev].filter(([, repo]) => left.has(repo.url))));
+        if (failed.length === 0) setOpen(false);
       }
-      setProblems(failed.map(({ source, problem }) => (sources.length > 1 ? `${nameOf(source)}: ${problem}` : problem)));
+      if (failed.length > 0) {
+        setProblems(failed.map(({ source, problem }) => (sources.length > 1 || !same ? `${nameOf(source)}: ${problem}` : problem)));
+      }
     } finally {
       setAdding(false);
     }

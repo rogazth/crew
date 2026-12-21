@@ -8,6 +8,9 @@ const streams = new Map<string, { id: number; stop: () => void }>();
 const delivered = new Map<string, number>();
 /** Bumped by every spawn and kill: a spawn that answers after a newer one, or after its kill, is stale. */
 const generations = new Map<string, number>();
+const goneHandlers = new Map<string, () => void>();
+/** Reconnected, and the daemon has not answered for these yet. */
+const unconfirmed = new Set<string>();
 let reconnectHook: (() => void) | null = null;
 
 /**
@@ -18,20 +21,53 @@ let reconnectHook: (() => void) | null = null;
  */
 type OnAttach = (start: number, end: number, fresh: boolean) => void;
 
+/** What the daemon answers `pty_attach` for a terminal it has no process for. */
+const GONE = "Terminal is not running";
+
 function ensureReconnect() {
   if (reconnectHook) return;
   reconnectHook = client.onReconnect((here = () => true) => {
     for (const [id] of streams) {
       if (!here(id)) continue;
-      void applyAttach(id, delivered.get(id) ?? 0).catch(() => {});
+      // Stream ids start over with the daemon: until it answers for this
+      // terminal, its old one may be another terminal's.
+      unconfirmed.add(id);
+      void reconnectStream(id);
     }
   });
 }
 
-async function applyAttach(id: string, from: number): Promise<void> {
+async function reconnectStream(id: string): Promise<void> {
+  const generation = generations.get(id);
+  const stream = streams.get(id);
+  const from = delivered.get(id) ?? 0;
+  try {
+    const attached = await applyAttach(id, from);
+    unconfirmed.delete(id);
+    // Another window already started it again: a new process, maybe on another stream.
+    const next = attached.stream ?? stream?.id;
+    if (next !== undefined && streams.get(id) === stream && (next !== stream?.id || attached.emitted < from)) {
+      delivered.set(id, 0);
+      await attachPty(id, next);
+    }
+  } catch (error) {
+    // A machine that is down again says nothing about its terminals: the next
+    // reconnect asks. And a spawn since then has its own stream.
+    if (!(error instanceof Error && error.message === GONE)) return;
+    if (generations.get(id) !== generation || streams.get(id) !== stream) return;
+    stream?.stop();
+    streams.delete(id);
+    delivered.delete(id);
+    unconfirmed.delete(id);
+    goneHandlers.get(id)?.();
+  }
+}
+
+async function applyAttach(id: string, from: number): Promise<PtyAttached> {
   const attached = await client.request<PtyAttached>("pty_attach", { id, from });
   delivered.set(id, attached.start);
   attachHandlers.get(id)?.(attached.start, attached.emitted, from === 0);
+  return attached;
 }
 
 function attach(sessionId: string, streamId: number, onData: (bytes: Uint8Array) => void, replay = true) {
@@ -41,6 +77,7 @@ function attach(sessionId: string, streamId: number, onData: (bytes: Uint8Array)
     onData(bytes);
   };
   streams.set(sessionId, { id: streamId, stop: client.openStream(streamId, wrapped, sessionId, replay) });
+  unconfirmed.delete(sessionId);
 }
 
 /**
@@ -53,10 +90,13 @@ export function subscribePty(
   onData: (bytes: Uint8Array) => void,
   onExit: (code: number | null) => void,
   onAttach?: OnAttach,
+  /** Back from a lost connection, the daemon has no process for this terminal any more. */
+  onGone?: () => void,
 ): () => void {
   ensureReconnect();
   dataHandlers.set(id, onData);
   if (onAttach) attachHandlers.set(id, onAttach);
+  if (onGone) goneHandlers.set(id, onGone);
   const existing = streams.get(id);
   if (existing) attach(id, existing.id, onData);
   const stopExit = client.on("pty-exit", (payload) => {
@@ -72,6 +112,8 @@ export function subscribePty(
     stopError();
     if (dataHandlers.get(id) === onData) dataHandlers.delete(id);
     if (attachHandlers.get(id) === onAttach) attachHandlers.delete(id);
+    if (goneHandlers.get(id) === onGone) goneHandlers.delete(id);
+    unconfirmed.delete(id);
     streams.get(id)?.stop();
     streams.delete(id);
     delivered.delete(id);
@@ -129,9 +171,9 @@ export async function attachPty(id: string, streamId: number): Promise<void> {
 }
 
 /** After a `pty-resync`: this viewer's frames were dropped, so it repaints from the ring. */
-export function reattachPty(id: string): Promise<void> {
+export async function reattachPty(id: string): Promise<void> {
   delivered.set(id, 0);
-  return applyAttach(id, 0);
+  await applyAttach(id, 0);
 }
 
 /**
@@ -170,7 +212,8 @@ export function parsedCount() {
 }
 
 export function writePty(id: string, data: string): Promise<void> {
-  const stream = streams.get(id);
+  // By its name, a terminal the daemon lost fails instead of landing in another.
+  const stream = unconfirmed.has(id) ? undefined : streams.get(id);
   if (stream) return client.writeStream(stream.id, encoder.encode(data), id);
   return client.request("pty_write", { id, data });
 }
@@ -188,6 +231,8 @@ function release(id: string) {
   streams.delete(id);
   dataHandlers.delete(id);
   attachHandlers.delete(id);
+  goneHandlers.delete(id);
+  unconfirmed.delete(id);
   delivered.delete(id);
 }
 

@@ -506,6 +506,10 @@ pub struct PtyAttached {
     pub start: u64,
     #[ts(type = "number")]
     pub emitted: u64,
+    /// The stream its bytes come on, new for a terminal started again. Daemons
+    /// before this did not send it.
+    #[serde(default)]
+    pub stream: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]

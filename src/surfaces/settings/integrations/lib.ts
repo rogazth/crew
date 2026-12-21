@@ -82,6 +82,7 @@ export const ui = {
   /** Open a connector's or a server's own page. */
   detail: (detail: Detail) => put({ view: "detail", detail, sheet: null, leaving: false }),
   hide: (id: string) => put({ hidden: [...current.hidden, id] }),
+  show: (id: string) => put({ hidden: current.hidden.filter((x) => x !== id) }),
   /** The connect sheet closed on a failure: nothing lands, and the page stays as it was. */
   drop: (id: string) => leave({ hidden: current.hidden.filter((x) => x !== id) }),
   /** The connect sheet closed: on to its connector's page, where the sign-in shows if it's still going. */

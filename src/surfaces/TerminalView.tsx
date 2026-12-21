@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { TerminalMenu } from "../chrome/TerminalMenu";
 import { menuFromEvent, type MenuPoint } from "../lib/menu";
 import { useFileDrop } from "../hooks/useFileDrop";
+import { showFailure } from "../hooks/useSessions";
 import { useTerminalPrefs } from "../hooks/useTerminalPrefs";
 import { useTerminalSearch } from "../hooks/useTerminalSearch";
 import * as api from "../lib/api";
@@ -193,7 +194,7 @@ export function TerminalView({
           term.paste(quotePath(path));
           term.focus();
         })
-        .catch(() => {});
+        .catch((failure: unknown) => showFailure("Could not paste the image", failure));
     };
     host.addEventListener("copy", onCopy);
     host.addEventListener("paste", onPaste, true);
@@ -225,6 +226,16 @@ export function TerminalView({
       exited,
       (start) => {
         processed = start;
+      },
+      // Its machine's Crew restarted and lost the process: started again, as on opening.
+      () => {
+        if (closed || !spawned) return;
+        kittyFlags = 0;
+        // Out of a full-screen program's screen and mouse modes, which it never got to leave.
+        const leave = term.buffer.active.type === "alternate" ? "\x1b[?1049l" : "";
+        term.write(`${leave}\x1b[!p\x1b[?1000l\x1b[?1002l\x1b[?1003l`);
+        term.writeln("\r\n\x1b[2m[this machine restarted, so the terminal started over]\x1b[0m");
+        spawn(shellFallback ? [] : latest.current.command, true);
       },
     );
 
