@@ -652,14 +652,14 @@ test("more connectors than fit scroll, fading at the edge with more past it", as
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
   const servers = path.join(crew.home, "fake-claude-mcp.json");
-  await writeFile(servers, JSON.stringify(Array.from({ length: 40 }, (_, at) => ({ name: `server-${at}`, status: "connected" }))));
+  await writeFile(servers, JSON.stringify(Array.from({ length: 80 }, (_, at) => ({ name: `server-${at}`, status: "connected" }))));
   try {
     const session = await newChat(workspace.id);
     await send("so many servers");
     await said("Reply 1: so many servers").waitFor();
     await crew.window.locator("[data-status-line]:visible [data-connectors-trigger]").click();
     const sheet = crew.window.locator("[data-connectors-sheet]:visible");
-    await sheet.locator('[data-server="server-39"]').waitFor({ state: "attached" });
+    await sheet.locator('[data-server="server-79"]').waitFor({ state: "attached" });
     const list = sheet.locator("[data-connectors-list]");
     const fades = () => list.evaluate((el) => [el.hasAttribute("data-fade-top"), el.hasAttribute("data-fade-bottom")]);
     assert.deepEqual(await fades(), [false, true], "at the top: only the bottom fades");
