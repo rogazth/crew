@@ -34,11 +34,18 @@ const FLOW_TTL_MS: i64 = 15 * 60 * 1000;
 const REFRESH_MARGIN_MS: i64 = 60 * 1000;
 /// The tools are listed again when the cache is older than this.
 pub const TOOLS_TTL: Duration = Duration::from_secs(60 * 60);
+/// How long a sign-in that landed waits for its tools before it answers: a
+/// slow server lists them after, and the window hears it then.
+const LIST_AFTER_SIGN_IN: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
 
+#[derive(Clone)]
 struct PendingFlow {
     account_id: String,
-    /// The account was made for this sign-in, so giving up on it removes it.
+    /// The account was made for this sign-in, or for one this took over, and
+    /// has never signed in: giving up on its last sign-in removes it.
     new_account: bool,
+    /// Its redirect came back and is being redeemed: it is no one's to retire.
+    landing: bool,
     /// A built-in's sign-in: Crew's own client, a grant shared by its family.
     builtin: Option<Builtin>,
     discovery: Discovery,
@@ -157,7 +164,7 @@ impl Connectors {
 
     /// Starts a sign-in: discovers the server, registers Crew once per
     /// authorization server, and answers the URL for the window to open.
-    pub async fn connect(&self, req: ConnectorConnect) -> Result<SignIn, String> {
+    pub async fn connect(self: &Arc<Self>, req: ConnectorConnect) -> Result<SignIn, String> {
         let connector = super::get(&self.store, &req.connector_id)?.ok_or("That connector is not installed")?;
         if let Some(builtin) = Builtin::of(&connector) {
             return self.connect_builtin(builtin, &connector, req);
@@ -190,14 +197,19 @@ impl Connectors {
         let auth_url =
             oauth::authorize_url(&discovery, &client.id, REDIRECT_URI, &pkce).map_err(|e| sign_in_error(&connector.name, e))?;
         let state = pkce.state.clone();
-        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
-        let now = now_millis();
-        flows.retain(|_, flow| now - flow.started_at < FLOW_TTL_MS);
-        flows.insert(
+        self.hold_flow(
             state.clone(),
-            PendingFlow { account_id: account.id.clone(), new_account, builtin: None, discovery, client, pkce, started_at: now },
-        );
-        drop(flows);
+            PendingFlow {
+                account_id: account.id.clone(),
+                new_account,
+                landing: false,
+                builtin: None,
+                discovery,
+                client,
+                pkce,
+                started_at: now_millis(),
+            },
+        )?;
         if new_account {
             self.changed();
         }
@@ -208,7 +220,7 @@ impl Connectors {
     /// app's scopes. "Continue as" names the account to offer first; Google's
     /// own picker shows the others, so it needs no private window.
     fn connect_builtin(
-        &self,
+        self: &Arc<Self>,
         builtin: Builtin,
         connector: &crew_protocol::Connector,
         req: ConnectorConnect,
@@ -230,52 +242,148 @@ impl Connectors {
         let auth_url = google::authorize_url(&discovery, &client, REDIRECT_URI, &pkce, hint)
             .map_err(|e| format!("Couldn't start the sign-in to {}: {e}", connector.name))?;
         let state = pkce.state.clone();
-        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
-        let now = now_millis();
-        flows.retain(|_, flow| now - flow.started_at < FLOW_TTL_MS);
-        flows.insert(
+        self.hold_flow(
             state.clone(),
             PendingFlow {
                 account_id: account.id.clone(),
                 new_account,
+                landing: false,
                 builtin: Some(builtin),
                 discovery,
                 client,
                 pkce,
-                started_at: now,
+                started_at: now_millis(),
             },
-        );
-        drop(flows);
+        )?;
         if new_account {
             self.changed();
         }
         Ok(SignIn { state, auth_url, redirect_uri: REDIRECT_URI.into(), account_id: account.id, incognito: false })
     }
 
-    /// The redirect the window caught: redeem the code, keep the grant, and
-    /// list the tools.
-    pub async fn callback(&self, state: &str, url: &str) -> Result<ConnectorAccount, String> {
-        let flow = self.flows.lock().unwrap_or_else(|e| e.into_inner()).remove(state);
-        let flow = flow.filter(|flow| now_millis() - flow.started_at < FLOW_TTL_MS).ok_or("This sign-in ran out. Try again.")?;
-        let tokens = match oauth::exchange(&flow.discovery, &flow.client, REDIRECT_URI, &flow.pkce, url).await {
-            Ok(tokens) => tokens,
-            Err(e) => {
-                self.give_up(&flow);
-                return Err(e.to_string());
+    /// Keeps a sign-in until its redirect comes back. Nothing comes back for
+    /// one left open (a window reloaded, a tab closed unseen), so each is
+    /// swept once it runs out, and its new account with it. An account waits
+    /// on one sign-in at a time: this one takes the place of any before it.
+    fn hold_flow(self: &Arc<Self>, state: String, mut flow: PendingFlow) -> Result<(), String> {
+        {
+            let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+            // An older sign-in may have run out and taken the account just now.
+            if super::account(&self.store, &flow.account_id)?.is_none() {
+                return Err("That account is gone".into());
             }
+            flow.new_account |= retire_waiting(&mut flows, &flow.account_id);
+            flows.insert(state, flow);
+        }
+        self.sweep_flows();
+        let this = Arc::downgrade(self);
+        self.runtime().spawn(async move {
+            tokio::time::sleep(Duration::from_millis(FLOW_TTL_MS as u64 + 1000)).await;
+            if let Some(c) = this.upgrade() {
+                c.sweep_flows();
+            }
+        });
+        Ok(())
+    }
+
+    /// Gives up on the sign-ins that ran out.
+    fn sweep_flows(&self) {
+        let now = now_millis();
+        let expired: Vec<PendingFlow> = {
+            let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+            let states: Vec<String> = flows
+                .iter()
+                .filter(|(_, flow)| !flow.landing && now - flow.started_at >= FLOW_TTL_MS)
+                .map(|(state, _)| state.clone())
+                .collect();
+            states.iter().filter_map(|state| flows.remove(state)).collect()
         };
+        for flow in &expired {
+            self.give_up(flow);
+        }
+    }
+
+    /// At the start of the vault: no sign-in outlives the daemon that began
+    /// it, so an account still waiting for its first one never gets it.
+    pub fn forget_unfinished_sign_ins(&self) -> Result<usize, String> {
+        let open: Vec<String> =
+            self.flows.lock().unwrap_or_else(|e| e.into_inner()).values().map(|flow| flow.account_id.clone()).collect();
+        let mut forgot = 0;
+        for account in super::list(&self.store)?.into_iter().flat_map(|c| c.accounts) {
+            if account.state == AccountState::Pending && !open.contains(&account.id) {
+                forgot += usize::from(super::remove_pending_account(&self.store, &account.id)?);
+            }
+        }
+        if forgot > 0 {
+            self.changed();
+        }
+        Ok(forgot)
+    }
+
+    /// The redirect the window caught: redeem the code, keep the grant, and
+    /// list the tools. A sign-in that fails on the way takes its new account
+    /// with it, and the grant if one was kept.
+    pub async fn callback(self: &Arc<Self>, state: &str, url: &str) -> Result<ConnectorAccount, String> {
+        const RAN_OUT: &str = "This sign-in ran out. Try again.";
+        let (flow, expired) = {
+            let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+            // A code is redeemed once: the same redirect again finds nothing.
+            let Some(flow) = flows.get_mut(state).filter(|flow| !flow.landing) else { return Err(RAN_OUT.into()) };
+            let expired = now_millis() - flow.started_at >= FLOW_TTL_MS;
+            flow.landing = !expired;
+            (flow.clone(), expired)
+        };
+        if expired {
+            self.cancel(state);
+            return Err(RAN_OUT.into());
+        }
+        // Removed while it signed in: no code is redeemed, so no grant is kept for nobody.
+        let landed = match super::account(&self.store, &flow.account_id) {
+            Ok(Some(_)) => self.land(&flow, url).await,
+            Ok(None) => Err("That account was removed while it signed in.".into()),
+            Err(e) => Err(e),
+        };
+        let ended = {
+            let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+            if landed.is_ok() {
+                // Signed in: what still waits for it has nothing left to do.
+                retire_waiting(&mut flows, &flow.account_id);
+            }
+            flows.remove(state)
+        };
+        if landed.is_err() {
+            self.give_up(&ended.unwrap_or(flow));
+        }
+        landed
+    }
+
+    async fn land(self: &Arc<Self>, flow: &PendingFlow, url: &str) -> Result<ConnectorAccount, String> {
+        let tokens =
+            oauth::exchange(&flow.discovery, &flow.client, REDIRECT_URI, &flow.pkce, url).await.map_err(|e| e.to_string())?;
         if let Some(builtin) = flow.builtin {
-            return self.land_builtin(builtin, &flow, &tokens).await;
+            return self.land_builtin(builtin, flow, &tokens).await;
         }
         let grant = grant_from(&flow.discovery, &flow.client, &tokens, None);
         self.vault.put(&flow.account_id, &grant)?;
+        // Removed while the code was redeemed: the grant goes with it.
+        if super::account(&self.store, &flow.account_id)?.is_none() {
+            revoke_at_service(&flow.account_id, &grant).await;
+            let _ = self.vault.delete(&flow.account_id);
+            return Err("That account was removed while it signed in.".into());
+        }
         let identity = oauth::identity(&flow.discovery, &tokens).await;
         super::set_identity(&self.store, &flow.account_id, identity.as_deref())?;
         super::set_state(&self.store, &flow.account_id, AccountState::Connected, None)?;
         self.remotes.lock().unwrap_or_else(|e| e.into_inner()).remove(&flow.account_id);
         // A sign-in that landed is connected even when the listing fails;
-        // the account then shows why.
-        let _ = self.list_tools(&flow.account_id).await;
+        // the account then shows why. A slow server isn't waited on long:
+        // its tools come after, and the window hears them then.
+        let this = self.clone();
+        let account_id = flow.account_id.clone();
+        let listing = self.runtime().spawn(async move {
+            let _ = this.list_tools(&account_id).await;
+        });
+        let _ = tokio::time::timeout(LIST_AFTER_SIGN_IN, listing).await;
         self.changed();
         super::account(&self.store, &flow.account_id)?.ok_or_else(|| "The account is gone".into())
     }
@@ -284,7 +392,6 @@ impl Connectors {
     /// account has, if any, and the app's tools are its own list.
     async fn land_builtin(&self, builtin: Builtin, flow: &PendingFlow, tokens: &Tokens) -> Result<ConnectorAccount, String> {
         let Some(identity) = oauth::identity(&flow.discovery, tokens).await else {
-            self.give_up(flow);
             return Err("Google didn't say which account signed in. Try again.".into());
         };
         let connector = super::connector_of(&self.store, &flow.account_id)?.ok_or("The connector is gone")?;
@@ -293,8 +400,10 @@ impl Connectors {
             .iter()
             .any(|a| a.id != flow.account_id && a.identity.as_deref().is_some_and(|other| other.eq_ignore_ascii_case(&identity)));
         if taken {
-            self.give_up(flow);
-            return Err(format!("{identity} is already added to {}.", connector.name));
+            return Err(format!(
+                "{identity} is already added to {}. To add another account, try again and choose a different one.",
+                connector.name
+            ));
         }
         let key = google::grant_key(&identity);
         let lock = self.refresh_lock(&key);
@@ -312,17 +421,42 @@ impl Connectors {
         super::account(&self.store, &flow.account_id)?.ok_or_else(|| "The account is gone".into())
     }
 
-    /// The window closed the tab before the redirect.
+    /// The window closed the tab before the redirect. One already being
+    /// redeemed runs to its end.
     pub fn cancel(&self, state: &str) {
-        let flow = self.flows.lock().unwrap_or_else(|e| e.into_inner()).remove(state);
+        let flow = {
+            let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+            if flows.get(state).is_none_or(|flow| flow.landing) {
+                return;
+            }
+            flows.remove(state)
+        };
         if let Some(flow) = flow {
             self.give_up(&flow);
         }
     }
 
+    /// Ends a sign-in that won't land. Its new account goes with it only if it
+    /// never signed in and no other sign-in of it is open: that one then
+    /// answers for the account.
     fn give_up(&self, flow: &PendingFlow) {
-        if flow.new_account {
-            let _ = super::remove_account(&self.store, &flow.account_id);
+        if !flow.new_account {
+            return;
+        }
+        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(other) = flows.values_mut().find(|other| other.account_id == flow.account_id) {
+            other.new_account = true;
+            return;
+        }
+        let removed = super::remove_pending_account(&self.store, &flow.account_id).unwrap_or(false);
+        // A grant kept before the sign-in failed is the account's alone;
+        // a built-in's is its Google account's, shared with its other apps.
+        drop(flows);
+        let gone = removed || matches!(super::account(&self.store, &flow.account_id), Ok(None));
+        if gone && flow.builtin.is_none() {
+            let _ = self.vault.delete(&flow.account_id);
+        }
+        if removed {
             self.changed();
         }
     }
@@ -428,6 +562,8 @@ impl Connectors {
             self.vault.delete(&key)?;
         }
         self.remotes.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
+        // A sign-in of it that comes back later finds nothing to land on.
+        self.flows.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, flow| flow.account_id != account_id);
         super::remove_account(&self.store, account_id)?;
         self.changed();
         Ok(())
@@ -820,6 +956,18 @@ fn sign_in_error(name: &str, error: OAuthError) -> String {
     }
 }
 
+/// Drops the sign-ins an account still waits on, leaving the account be.
+/// Whether one of them had been made with it.
+fn retire_waiting(flows: &mut HashMap<String, PendingFlow>, account_id: &str) -> bool {
+    let mut new_account = false;
+    flows.retain(|_, flow| {
+        let retired = flow.account_id == account_id && !flow.landing;
+        new_account |= retired && flow.new_account;
+        !retired
+    });
+    new_account
+}
+
 fn grant_from(d: &Discovery, client: &Client, tokens: &Tokens, old: Option<&Grant>) -> Grant {
     Grant {
         issuer: d.issuer.clone(),
@@ -912,7 +1060,7 @@ mod tests {
         (c, vault, fake, store)
     }
 
-    fn sign_in_google(c: &Connectors, connector_id: &str, hint: Option<&str>) -> Result<ConnectorAccount, String> {
+    fn sign_in_google(c: &Arc<Connectors>, connector_id: &str, hint: Option<&str>) -> Result<ConnectorAccount, String> {
         c.block_on(async {
             let req = ConnectorConnect {
                 connector_id: connector_id.into(),
@@ -973,7 +1121,10 @@ mod tests {
         assert!(text["args"].as_str().unwrap().starts_with("drive files list"));
 
         let again = sign_in_google(&c, "builtin:google.gmail", Some("ada@example.com"));
-        assert_eq!(again.unwrap_err(), "ada@example.com is already added to Gmail.");
+        assert_eq!(
+            again.unwrap_err(),
+            "ada@example.com is already added to Gmail. To add another account, try again and choose a different one."
+        );
         assert_eq!(c.account(&gmail.id).unwrap().state, AccountState::Connected);
 
         let refresh = grant.refresh_token.clone().unwrap();
@@ -1309,6 +1460,173 @@ mod tests {
         assert_eq!(super::super::get(&c.store, &connector_id).unwrap().unwrap().accounts.len(), 2);
         c.cancel(&sign_in.state);
         assert_eq!(super::super::get(&c.store, &connector_id).unwrap().unwrap().accounts.len(), 1);
+    }
+
+    fn add_account_sign_in(c: &Arc<Connectors>, connector_id: &str) -> SignIn {
+        c.block_on(c.connect(ConnectorConnect {
+            connector_id: connector_id.into(),
+            account_id: None,
+            label: None,
+            login_hint: None,
+            workspaces: None,
+        }))
+        .unwrap()
+    }
+
+    fn accounts(c: &Connectors, connector_id: &str) -> Vec<ConnectorAccount> {
+        super::super::get(&c.store, connector_id).unwrap().unwrap().accounts
+    }
+
+    /// A sign-in nobody came back from (a window reloaded mid-way) is swept
+    /// once it runs out, and the account made for it with it.
+    #[test]
+    fn a_sign_in_that_runs_out_takes_its_new_account_with_it() {
+        let (c, _vault, _fake, id) = signed_in(Options::default());
+        let connector_id = c.account(&id).unwrap().connector_id;
+        let sign_in = add_account_sign_in(&c, &connector_id);
+        assert_eq!(accounts(&c, &connector_id).len(), 2);
+        c.flows.lock().unwrap().get_mut(&sign_in.state).unwrap().started_at -= FLOW_TTL_MS;
+        c.sweep_flows();
+        assert_eq!(accounts(&c, &connector_id).len(), 1);
+        assert!(c.flows.lock().unwrap().is_empty());
+    }
+
+    /// A daemon that restarts forgets its sign-ins: the accounts still
+    /// waiting for their first one go, the others and the open ones stay.
+    #[test]
+    fn accounts_left_pending_by_the_last_run_are_forgotten() {
+        let (c, _vault, _fake, id) = signed_in(Options::default());
+        let connector_id = c.account(&id).unwrap().connector_id;
+        let open = add_account_sign_in(&c, &connector_id);
+        let orphan = super::super::add_account(&c.store, &connector_id, None, None).unwrap();
+        assert_eq!(accounts(&c, &connector_id).len(), 3);
+        assert_eq!(c.forget_unfinished_sign_ins(), Ok(1));
+        let left: Vec<String> = accounts(&c, &connector_id).into_iter().map(|a| a.id).collect();
+        assert!(left.contains(&id) && left.contains(&open.account_id) && !left.contains(&orphan.id), "{left:?}");
+    }
+
+    /// An account removed while it signs in keeps no grant: its redirect
+    /// lands on nothing.
+    #[test]
+    fn an_account_removed_while_it_signs_in_keeps_no_grant() {
+        let (c, vault, _fake, id) = signed_in(Options::default());
+        let connector_id = c.account(&id).unwrap().connector_id;
+        let sign_in = add_account_sign_in(&c, &connector_id);
+        c.block_on(c.remove_account(&sign_in.account_id)).unwrap();
+        let landed = c.block_on(async {
+            let answer = net::client().get(&sign_in.auth_url).send().await.unwrap();
+            let caught = answer.headers()["location"].to_str().unwrap().to_string();
+            c.callback(&sign_in.state, &caught).await
+        });
+        assert!(landed.is_err(), "{landed:?}");
+        assert!(vault.get(&sign_in.account_id).unwrap().is_none(), "no grant for an account that is gone");
+        assert_eq!(accounts(&c, &connector_id).len(), 1);
+    }
+
+    fn sign_in_again(c: &Arc<Connectors>, account: &ConnectorAccount) -> SignIn {
+        c.block_on(c.connect(ConnectorConnect {
+            connector_id: account.connector_id.clone(),
+            account_id: Some(account.id.clone()),
+            label: None,
+            login_hint: None,
+            workspaces: None,
+        }))
+        .unwrap()
+    }
+
+    fn come_back(c: &Arc<Connectors>, sign_in: &SignIn) -> Result<ConnectorAccount, String> {
+        c.block_on(async {
+            let answer = net::client().get(&sign_in.auth_url).send().await.unwrap();
+            let caught = answer.headers()["location"].to_str().unwrap().to_string();
+            c.callback(&sign_in.state, &caught).await
+        })
+    }
+
+    /// A tab left open, then a second try that lands: the first one running
+    /// out, or its tab closing, no longer touches the account.
+    #[test]
+    fn an_old_sign_in_leaves_the_account_a_later_one_connected() {
+        let (c, vault, _fake, id) = signed_in(Options::default());
+        let connector_id = c.account(&id).unwrap().connector_id;
+        let first = add_account_sign_in(&c, &connector_id);
+        let waiting = c.flows.lock().unwrap()[&first.state].clone();
+        let second = sign_in_again(&c, &c.account(&first.account_id).unwrap());
+        assert_eq!(come_back(&c, &second).unwrap().state, AccountState::Connected);
+
+        if let Some(flow) = c.flows.lock().unwrap().get_mut(&first.state) {
+            flow.started_at -= FLOW_TTL_MS;
+        }
+        c.sweep_flows();
+        c.cancel(&first.state);
+        // Even one that was already on its way to be given up.
+        c.give_up(&waiting);
+        assert_eq!(c.account(&first.account_id).unwrap().state, AccountState::Connected);
+        assert!(vault.get(&first.account_id).unwrap().is_some(), "and it keeps its grant");
+        assert!(c.flows.lock().unwrap().is_empty());
+    }
+
+    /// The try that is still open answers for the account: an older one that
+    /// fails leaves it be, and giving up on the last one takes it.
+    #[test]
+    fn a_new_account_goes_with_its_last_sign_in_not_an_older_one() {
+        let (c, _vault, _fake, id) = signed_in(Options::default());
+        let connector_id = c.account(&id).unwrap().connector_id;
+        let first = add_account_sign_in(&c, &connector_id);
+        let waiting = c.flows.lock().unwrap()[&first.state].clone();
+        // Ran out while the person starts another.
+        c.flows.lock().unwrap().get_mut(&first.state).unwrap().started_at -= FLOW_TTL_MS;
+        let second = sign_in_again(&c, &c.account(&first.account_id).unwrap());
+        assert_eq!(c.flows.lock().unwrap().keys().collect::<Vec<_>>(), [&second.state], "one sign-in at a time");
+        c.give_up(&waiting);
+        assert_eq!(c.account(&first.account_id).unwrap().state, AccountState::Pending);
+        assert!(come_back(&c, &first).is_err(), "the first tab no longer signs in");
+        c.cancel(&second.state);
+        assert_eq!(accounts(&c, &connector_id).len(), 1);
+    }
+
+    /// A redirect being redeemed is not swept nor cancelled under it.
+    #[test]
+    fn a_sign_in_being_redeemed_runs_to_its_end() {
+        let (c, _vault, _fake, id) = signed_in(Options::default());
+        let connector_id = c.account(&id).unwrap().connector_id;
+        let sign_in = add_account_sign_in(&c, &connector_id);
+        {
+            let mut flows = c.flows.lock().unwrap();
+            let flow = flows.get_mut(&sign_in.state).unwrap();
+            flow.landing = true;
+            flow.started_at -= FLOW_TTL_MS;
+        }
+        c.sweep_flows();
+        c.cancel(&sign_in.state);
+        assert!(come_back(&c, &sign_in).is_err(), "nor redeemed twice");
+        assert_eq!(c.account(&sign_in.account_id).unwrap().state, AccountState::Pending);
+    }
+
+    /// A server slow to list its tools doesn't hold the sign-in up: it is
+    /// connected at once, and its tools come after.
+    #[test]
+    fn a_sign_in_answers_before_a_slow_server_lists_its_tools() {
+        let (c, _vault, fake, id) = signed_in(Options::default());
+        let connector_id = c.account(&id).unwrap().connector_id;
+        fake.set_list_delay(Duration::from_millis(1500));
+        let sign_in = add_account_sign_in(&c, &connector_id);
+        let began = std::time::Instant::now();
+        let landed = c
+            .block_on(async {
+                let answer = net::client().get(&sign_in.auth_url).send().await.unwrap();
+                let caught = answer.headers()["location"].to_str().unwrap().to_string();
+                c.callback(&sign_in.state, &caught).await
+            })
+            .unwrap();
+        assert!(began.elapsed() < Duration::from_millis(1200), "{:?}", began.elapsed());
+        assert_eq!(landed.state, AccountState::Connected);
+        for _ in 0..100 {
+            if !c.account(&landed.id).unwrap().tools.is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the tools came after");
     }
 }
 

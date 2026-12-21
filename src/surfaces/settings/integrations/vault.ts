@@ -142,47 +142,76 @@ async function join(member: EnvLink, vault: EnvLink, vaultAddress: string) {
 }
 
 let ensuring: Promise<void> | null = null;
+/** Asked again while a pass ran: the machines it read may have changed since. */
+let again = false;
+/** A vault change is running: it joins every machine itself, and a pass now would join them to the old one. */
+let changing = false;
+/** Asked while the vault changed: a pass runs once it is done. */
+let missed = false;
 
 /**
  * Every machine online uses the vault: one that holds no sign-ins of
  * its own, or uses another address, joins it. One that holds
  * sign-ins of its own is left as it is: moving them is the person's call.
+ * Asked while a pass runs, another follows it.
  */
 export function ensureMembers(): Promise<void> {
-  ensuring ??= (async () => {
+  if (changing) {
+    missed = true;
+    return Promise.resolve();
+  }
+  if (ensuring) {
+    again = true;
+    return ensuring;
+  }
+  ensuring = (async () => {
     try {
-      const links = getLinks();
-      const vault = links.find((l) => l.id === getVaultEnv());
-      if (!vault || (vault.id !== LOCAL && vault.status !== "online")) return;
-      const others = links.filter((l) => l.id !== vault.id && direct(l) && (l.id === LOCAL || l.status === "online"));
-      if (others.length === 0) return;
-      const address = await addressOf(vault);
-      if (!address) return;
-      if (vault.id === LOCAL) await vaultListen(LOCAL, address);
-      const retiring = await toRetire();
-      for (const member of others) {
-        // Replaced while it was off. Not revoked: an account may have signed in
-        // on the new vault by now, and Google would sign that out too.
-        if (retiring.includes(member.id)) {
-          await vaultRetire(member.id, false)
-            .then(() => setToRetire(retiring.filter((id) => id !== member.id)))
-            .catch((e) => console.warn(`vault: ${nameOf(member)} didn't delete its sign-ins: ${message(e)}`));
-        }
-        const status = await vaultStatus(member.id).catch(() => null);
-        if (!status) continue;
-        const stray = status.holds ? status.grants === 0 : status.vaultAddress !== address;
-        if (stray) await join(member, vault, address).catch((e) => console.warn(`vault: ${nameOf(member)} didn't join: ${message(e)}`));
-      }
-      // A machine removed from Crew reaches the vault no more.
-      const names = new Set(links.map(nameOf));
-      const known = (await vaultStatus(vault.id).catch(() => null))?.machines ?? [];
-      for (const gone of known.filter((m) => !names.has(m.name))) await vaultRevoke(vault.id, gone.id).catch(() => {});
+      do {
+        again = false;
+        await ensurePass();
+      } while (again && !changing);
+      // Cut short by a vault change: the pass runs once it is done.
+      if (again) missed = true;
     } finally {
       ensuring = null;
       void refreshVault();
     }
   })();
   return ensuring;
+}
+
+/** One pass of `ensureMembers`; it stops where the vault moved, or began to, since it read it. */
+async function ensurePass() {
+  const links = getLinks();
+  const env = getVaultEnv();
+  const moved = () => changing || getVaultEnv() !== env;
+  const vault = links.find((l) => l.id === env);
+  if (!vault || (vault.id !== LOCAL && vault.status !== "online")) return;
+  const others = links.filter((l) => l.id !== vault.id && direct(l) && (l.id === LOCAL || l.status === "online"));
+  if (others.length === 0) return;
+  const address = await addressOf(vault);
+  if (!address) return;
+  if (vault.id === LOCAL) await vaultListen(LOCAL, address);
+  const retiring = await toRetire();
+  for (const member of others) {
+    if (moved()) return;
+    // Replaced while it was off. Not revoked: an account may have signed in
+    // on the new vault by now, and Google would sign that out too.
+    if (retiring.includes(member.id)) {
+      await vaultRetire(member.id, false)
+        .then(() => setToRetire(retiring.filter((id) => id !== member.id)))
+        .catch((e) => console.warn(`vault: ${nameOf(member)} didn't delete its sign-ins: ${message(e)}`));
+    }
+    const status = await vaultStatus(member.id).catch(() => null);
+    if (!status || moved()) continue;
+    const stray = status.holds ? status.grants === 0 : status.vaultAddress !== address;
+    if (stray) await join(member, vault, address).catch((e) => console.warn(`vault: ${nameOf(member)} didn't join: ${message(e)}`));
+  }
+  // A machine removed from Crew reaches the vault no more.
+  if (moved()) return;
+  const names = new Set(links.map(nameOf));
+  const known = (await vaultStatus(vault.id).catch(() => null))?.machines ?? [];
+  for (const gone of known.filter((m) => !names.has(m.name))) await vaultRevoke(vault.id, gone.id).catch(() => {});
 }
 
 let watching = false;
@@ -216,7 +245,10 @@ export async function changeVault(to: string, onMoved: () => void): Promise<void
   const from = links.find((l) => l.id === getVaultEnv());
   if (!target) throw new Error("That machine is gone.");
   set({ busy: to, error: null });
+  changing = true;
   try {
+    // A pass joining machines to the old vault ends first, where it stands.
+    await ensuring?.catch(() => {});
     if (!direct(target)) throw new Error(`${nameOf(target)} needs Tailscale to be your vault.`);
     const address = await addressOf(target);
     const others = links.filter((l) => l.id !== to && direct(l));
@@ -249,7 +281,12 @@ export async function changeVault(to: string, onMoved: () => void): Promise<void
     set({ error: message(error) });
     throw error;
   } finally {
+    changing = false;
     set({ busy: null });
+    if (missed) {
+      missed = false;
+      void ensureMembers();
+    }
     void refreshVault();
   }
 }
