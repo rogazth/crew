@@ -1,5 +1,6 @@
 import type { Event, Hello, Response } from "../protocol";
 import { errorText, loud, trace } from "../trace";
+import { CallTimeout, deadlineFor, type Deadline } from "./deadlines";
 
 type Listener = (event: string, payload: unknown) => void;
 type Endpoint = { url: string; token: string };
@@ -55,8 +56,15 @@ export class Connection {
   private pingTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly pending = new Map<
     number,
-    { method: string; resolve: (value: unknown) => void; reject: (error: Error) => void }
+    {
+      method: string;
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout> | null;
+    }
   >();
+  /** When (performance.now) a call of each method last got its answer, for deadlines that count from progress. */
+  private readonly answeredBy = new Map<string, number>();
   /** Requests turned away while offline since the last one traced: one line per episode, not per call. */
   private refused = 0;
   /**
@@ -149,11 +157,13 @@ export class Connection {
       if (!ws || ws.readyState !== WebSocket.OPEN) throw new EnvDown(this.envId);
       const id = this.nextId++;
       return new Promise<T>((resolve, reject) => {
-        this.pending.set(id, { method, resolve: (value) => resolve(value as T), reject });
+        const deadline = deadlineFor(method);
+        const timer = deadline ? this.armDeadline(id, method, deadline, performance.now()) : null;
+        this.pending.set(id, { method, resolve: (value) => resolve(value as T), reject, timer });
         try {
           send(ws, id);
         } catch (error) {
-          this.pending.delete(id);
+          this.settle(id);
           reject(error instanceof Error ? error : new Error(String(error)));
         }
       });
@@ -344,8 +354,43 @@ export class Connection {
   }
 
   private failPending(error: Error) {
-    for (const waiter of this.pending.values()) waiter.reject(error);
+    for (const waiter of this.pending.values()) {
+      if (waiter.timer !== null) globalThis.clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
     this.pending.clear();
+  }
+
+  /** Takes call `id` out of `pending`, its deadline with it. */
+  private settle(id: number) {
+    const waiter = this.pending.get(id);
+    if (!waiter) return undefined;
+    this.pending.delete(id);
+    if (waiter.timer !== null) globalThis.clearTimeout(waiter.timer);
+    return waiter;
+  }
+
+  /**
+   * Gives up on call `id` once `deadline` passes. A deadline that counts from
+   * progress looks again when it is due: another call of the method answered
+   * since `since` moves it on, the way the heartbeat waits behind an upload.
+   */
+  private armDeadline(id: number, method: string, deadline: Deadline, since: number): ReturnType<typeof setTimeout> {
+    return globalThis.setTimeout(() => {
+      const waiter = this.pending.get(id);
+      if (!waiter) return;
+      if (deadline.progress) {
+        const last = Math.max(since, this.answeredBy.get(method) ?? -Infinity);
+        const left = last + deadline.ms - performance.now();
+        if (left > 0) {
+          waiter.timer = this.armDeadline(id, method, deadline, last);
+          return;
+        }
+      }
+      this.settle(id);
+      trace.warn("request.timeout", { machine: this.envId, method, waited_ms: deadline.ms });
+      waiter.reject(new CallTimeout(method));
+    }, Math.max(0, since + deadline.ms - performance.now()));
   }
 
   private onMessage(event: MessageEvent) {
@@ -388,10 +433,10 @@ export class Connection {
       return;
     }
     if (!("id" in message)) return;
-    const waiter = this.pending.get(message.id);
+    const waiter = this.settle(message.id);
     if (!waiter) return;
-    this.pending.delete(message.id);
     this.answeredAt = performance.now();
+    this.answeredBy.set(waiter.method, this.answeredAt);
     if (message.ok) waiter.resolve(message.result);
     else {
       // The method and why; the params stay out (a pty_write carries keystrokes).

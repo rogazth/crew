@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Connection, EnvDown, uploadFrame } from "./connection";
+import { CallTimeout } from "./deadlines";
 import { trace } from "../trace";
 
 vi.mock("../trace", async (original) => ({
@@ -138,6 +139,90 @@ describe("Connection", () => {
     expect(back).toHaveBeenCalledTimes(1);
     conn.stop();
   });
+  describe("deadlines", () => {
+    async function online(conn: Connection): Promise<FakeSocket> {
+      const opened = conn.connect();
+      await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(0));
+      latest().open();
+      latest().hello();
+      await opened;
+      return latest();
+    }
+    /** The id of the call just made, once it is on the wire. */
+    const lastId = async (socket: FakeSocket) => {
+      await vi.advanceTimersByTimeAsync(0);
+      return (JSON.parse(socket.sent.at(-1) as string) as { id: number }).id;
+    };
+    const answer = (socket: FakeSocket, id: number) =>
+      socket.onmessage?.({ data: JSON.stringify({ id, ok: true, result: "late" }) });
+
+    it("gives up on a call the machine never answers, and drops the late answer", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const socket = await online(conn);
+      const call = conn.request("session_list", {});
+      const id = await lastId(socket);
+      const failed = expect(call).rejects.toBeInstanceOf(CallTimeout);
+      vi.advanceTimersByTime(59_000);
+      let settled = false;
+      void call.catch(() => (settled = true));
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      vi.advanceTimersByTime(1_000);
+      await failed;
+      answer(socket, id);
+      // The link is still up: the next call goes out and settles.
+      const next = conn.request("session_list", {});
+      answer(socket, await lastId(socket));
+      await expect(next).resolves.toBe("late");
+      conn.stop();
+    });
+
+    it("waits as long as it takes for a call that waits on the person", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const socket = await online(conn);
+      const call = conn.request("browser_cookies_read", {});
+      const id = await lastId(socket);
+      vi.advanceTimersByTime(60 * 60_000);
+      answer(socket, id);
+      await expect(call).resolves.toBe("late");
+      conn.stop();
+    });
+
+    it("gives a long call its own, longer deadline", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const socket = await online(conn);
+      const call = conn.request("worktree_add", { path: "/r", branch: "b" });
+      const id = await lastId(socket);
+      vi.advanceTimersByTime(5 * 60_000);
+      answer(socket, id);
+      await expect(call).resolves.toBe("late");
+      conn.stop();
+    });
+
+    it("counts an upload piece's deadline from the last piece that landed", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const socket = await online(conn);
+      const pieceId = (index: number) => new DataView(socket.frames[index]?.buffer ?? new ArrayBuffer(8)).getUint32(4, true);
+      const pieces = [0, 1, 2].map((n) => conn.uploadPiece("up", n * 10, new Uint8Array([n])));
+      await vi.waitFor(() => expect(socket.frames).toHaveLength(3));
+      // Each piece lands 40 s after the one before: slow, but moving.
+      vi.advanceTimersByTime(40_000);
+      answer(socket, pieceId(0));
+      vi.advanceTimersByTime(40_000);
+      answer(socket, pieceId(1));
+      vi.advanceTimersByTime(40_000);
+      answer(socket, pieceId(2));
+      await expect(Promise.all(pieces)).resolves.toEqual(["late", "late", "late"]);
+
+      const stuck = conn.uploadPiece("up", 30, new Uint8Array([3]));
+      const failed = expect(stuck).rejects.toBeInstanceOf(CallTimeout);
+      await vi.advanceTimersByTimeAsync(0);
+      vi.advanceTimersByTime(61_000);
+      await failed;
+      conn.stop();
+    });
+  });
+
   describe("upload pieces", () => {
     async function online(conn: Connection): Promise<FakeSocket> {
       const opened = conn.connect();

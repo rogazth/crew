@@ -10,6 +10,7 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -293,21 +294,84 @@ fn git(dir: &str, args: &[&str]) -> Option<String> {
     run(dir, args).ok()
 }
 
+/// How long a quick git step may take: a listing, a ref check, a status.
+const QUICK: Duration = Duration::from_secs(30);
+/// How long adding or removing a worktree may take: a big checkout, LFS
+/// downloading in the smudge filter, a slow `post-checkout` hook.
+const SLOW: Duration = Duration::from_secs(10 * 60);
+
 /// Stdout on success; git's own complaint, without its `fatal: `, otherwise.
 fn run(dir: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let within = if matches!(args, ["worktree", "add" | "remove", ..]) { SLOW } else { QUICK };
+    run_within(dir, args, within)
+}
+
+/// `run`, stopping git (and the hooks it started) once `within` passes. Git
+/// never asks for a password here: Crew has no terminal to ask in, and a
+/// question nobody sees would hold the call until the deadline.
+pub(crate) fn run_within(dir: &str, args: &[&str], within: Duration) -> Result<String, String> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
         // A listing refreshes on its own; it must never hold the index lock a
         // commit in the user's terminal is about to ask for.
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .output()
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
         .map_err(|e| format!("git: {e}"))?;
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    // Read as it comes, so a full pipe never stalls git. A hook may leave a
+    // helper holding the pipes open after git exits: what it wrote by then is
+    // what counts, so the readers are not waited on past a moment.
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = said.clone();
+        let reader = std::thread::spawn(move || {
+            let Some(mut pipe) = pipe else { return };
+            let mut chunk = [0u8; 8192];
+            while let Ok(read @ 1..) = pipe.read(&mut chunk) {
+                into.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&chunk[..read]);
+            }
+        });
+        (said, reader)
+    };
+    let (stdout, out_reader) = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let (stderr, err_reader) = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let deadline = Instant::now() + within;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => break None,
+        }
+    };
+    let Some(status) = status else {
+        crate::child_stop::stop(&mut child, Duration::ZERO);
+        let step = args.iter().take(2).copied().collect::<Vec<_>>().join(" ");
+        return Err(format!(
+            "git {step} did not finish within {} and was stopped. If the repository needs a sign-in, sign in to it outside Crew first.",
+            spoken(within)
+        ));
+    };
+    let settled = Instant::now() + Duration::from_millis(500);
+    while !(out_reader.is_finished() && err_reader.is_finished()) && Instant::now() < settled {
+        std::thread::sleep(Duration::from_millis(10));
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let take =
+        |said: &std::sync::Mutex<Vec<u8>>| String::from_utf8_lossy(&said.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+    if status.success() {
+        return Ok(take(&stdout));
+    }
+    let stderr = take(&stderr);
     let message = stderr
         .lines()
         .filter(|line| !line.starts_with("Preparing worktree"))
@@ -315,6 +379,17 @@ fn run(dir: &str, args: &[&str]) -> Result<String, String> {
         .collect::<Vec<_>>()
         .join("\n");
     Err(if message.trim().is_empty() { format!("git {} failed", args.join(" ")) } else { message.trim().to_string() })
+}
+
+/// A deadline in words: "10 minutes", "30 seconds".
+fn spoken(within: Duration) -> String {
+    let secs = within.as_secs();
+    match secs {
+        60 => "a minute".into(),
+        s if s % 60 == 0 => format!("{} minutes", s / 60),
+        1 => "a second".into(),
+        s => format!("{s} seconds"),
+    }
 }
 
 #[cfg(test)]
@@ -652,5 +727,56 @@ mod tests {
     fn orphans_are_read_off_the_prunable_line() {
         assert!(has_orphans("worktree /a\nHEAD 1\nbranch refs/heads/main\n\nworktree /b\nHEAD 2\nprunable gitdir file points to non-existent location\n"));
         assert!(!has_orphans("worktree /a\nHEAD 1\nbranch refs/heads/main\n\nworktree /b\nHEAD 2\nlocked\n"));
+    }
+
+    fn hook(repo: &Path, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = repo.join(".git/hooks").join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A hook that waits forever, as one waiting on a password or a network
+    /// that never answers would: git is stopped at the deadline, the hook with
+    /// it, and the call says why instead of hanging.
+    #[test]
+    fn a_git_step_that_hangs_is_stopped_at_its_deadline() {
+        let repo = repo();
+        let pid = repo.parent().unwrap().join("hook-pid");
+        hook(&repo, "post-checkout", &format!("echo $$ > '{}'; sleep 60", pid.display()));
+        let target = repo.parent().unwrap().join("slow");
+        let started = Instant::now();
+        let error = run_within(&at(&repo), &["worktree", "add", "-b", "slow", &at(&target), "HEAD"], Duration::from_secs(1))
+            .expect_err("stopped");
+        assert!(started.elapsed() < Duration::from_secs(20), "waited {:?}", started.elapsed());
+        assert!(error.contains("did not finish within a second"), "{error}");
+        // The hook went with git.
+        let pid: i32 = std::fs::read_to_string(pid).unwrap().trim().parse().unwrap();
+        // SAFETY: signal 0 only asks whether the process is there.
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the hook outlived git");
+    }
+
+    /// Git runs with nowhere to ask for a password: no terminal prompt and no
+    /// askpass helper, so a remote that wants one fails at once.
+    #[test]
+    fn git_never_asks_for_a_password() {
+        let repo = repo();
+        let seen = repo.parent().unwrap().join("env");
+        hook(&repo, "post-checkout", &format!("echo \"$GIT_TERMINAL_PROMPT|$GIT_ASKPASS|$SSH_ASKPASS\" > '{}'", seen.display()));
+        let target = repo.parent().unwrap().join("asked");
+        run(&at(&repo), &["worktree", "add", "-b", "asked", &at(&target), "HEAD"]).expect("made");
+        assert_eq!(std::fs::read_to_string(seen).unwrap().trim(), "0||");
+    }
+
+    /// A helper a hook leaves running with git's pipes open does not hold the
+    /// answer: git is done, so the call is.
+    #[test]
+    fn a_helper_left_holding_the_pipes_does_not_hold_the_answer() {
+        let repo = repo();
+        hook(&repo, "post-checkout", "(sleep 30 &) ; echo checked out");
+        let target = repo.parent().unwrap().join("helper");
+        let started = Instant::now();
+        run(&at(&repo), &["worktree", "add", "-b", "helper", &at(&target), "HEAD"]).expect("made");
+        assert!(started.elapsed() < Duration::from_secs(10), "waited {:?}", started.elapsed());
     }
 }
