@@ -135,13 +135,13 @@ A bot carries one provider session on, an episode, while that costs less than st
 
 A cut lets go of the provider session and its process, says why in the chat, and the turn starts a clean session with the tail, as every bot turn once did. Crew never lets a provider compact a bot: the cap is under every provider's own threshold, which stays as a safety net for a turn that grows past it. (Claude's 200k window compacts near 167k, so its cap lands near 150k; a 1M model is held by the setting.) The 25% margin exists for a bot whose prompt and tail alone are most of the cap: without it every turn would cut and start a new session again. An episode from before `after_cut` was kept has none, and is cut at the cap.
 
-A subagent is the opposite: nothing cuts it, so Claude compacts it. A subagent's Claude is launched with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set to the setting `sessions:compact-window` (200k by default, 100k to 1M, or "off" to leave the variable unset). Read at launch: a change reaches each subagent the next time its process starts, and does not relaunch the idle ones. A compaction goes on inside the turn, which does not stop. Measured on 2.1.332, a window of 20000 and one of 1000 both compacted near 67k tokens: the CLI keeps a floor, so a very small setting does not compact sooner.
+A subagent is the opposite: nothing cuts it, so its provider compacts it, where it would compact a session of the user's. Crew sets no window of its own. A compaction goes on inside the turn, which does not stop.
 
 The window is how long the provider keeps its prompt cache after the last request, less a minute:
 
 | Provider | Window |
 |---|---|
-| Claude | the lifetime its last write was given (`ephemeral_5m` or `ephemeral_1h`); bots ask for an hour (`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`) |
+| Claude | the lifetime its last write was given (`ephemeral_5m` or `ephemeral_1h`); bots ask for an hour (`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`), and subagents, which work without pauses, for five minutes (`5m`), as Claude's own do |
 | Codex | 25 minutes on GPT-5.6 and later (OpenAI keeps a prefix at least 30), else 4 |
 | Grok, opencode | learned, from 4 minutes |
 

@@ -1,8 +1,7 @@
 import type { Option } from "../chrome/kit";
 import { defineSetting } from "./settingsEngine/define";
 
-/** The daemon reads both keys: a number of tokens in range, and for the window also "off". */
-export const COMPACT_WINDOW_KEY = "sessions:compact-window";
+/** The daemon reads this key: a number of tokens in range. */
 export const CONTEXT_CAP_KEY = "bots:context-cap";
 
 export const CONTEXT_DEFAULT = 200_000;
@@ -23,20 +22,6 @@ function parseTokens(raw: string | null): number {
   return Math.min(CONTEXT_MAX, Math.max(CONTEXT_MIN, Number(value)));
 }
 
-/**
- * Where Claude compacts a subagent's conversation: a number of tokens, or "off"
- * to leave it to Claude's own settings. Read when a subagent starts.
- */
-export type CompactWindow = "off" | `${number}`;
-
-export const compactWindow = defineSetting<CompactWindow>({
-  key: COMPACT_WINDOW_KEY,
-  scope: "global",
-  fallback: String(CONTEXT_DEFAULT) as CompactWindow,
-  parse: (raw) => (raw?.trim() === "off" ? "off" : (String(parseTokens(raw)) as CompactWindow)),
-  format: (value) => (value === String(CONTEXT_DEFAULT) ? null : value),
-});
-
 /** The most a bot's conversation holds before it starts a new one, in tokens. */
 export const contextCap = defineSetting<`${number}`>({
   key: CONTEXT_CAP_KEY,
@@ -47,9 +32,8 @@ export const contextCap = defineSetting<`${number}`>({
 });
 
 /** The presets, and the value in use when it is none of them (set elsewhere). */
-export function contextChoices<T extends string>(current: T, off = false): Option<T>[] {
-  const tokens = current === "off" ? [] : [Number(current)].filter((n) => !PRESETS.includes(n));
+export function contextChoices<T extends string>(current: T): Option<T>[] {
+  const tokens = [Number(current)].filter((n) => !PRESETS.includes(n));
   const numbers = [...PRESETS, ...tokens].sort((a, b) => a - b);
-  const choices = numbers.map((n) => ({ value: String(n) as T, label: `${tokensLabel(n)} tokens` }));
-  return off ? [{ value: "off" as T, label: "Off (Claude decides)" }, ...choices] : choices;
+  return numbers.map((n) => ({ value: String(n) as T, label: `${tokensLabel(n)} tokens` }));
 }

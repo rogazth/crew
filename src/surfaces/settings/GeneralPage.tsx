@@ -7,7 +7,7 @@ import { Select } from "../../chrome/kit";
 import { useBrowserPrefs } from "../../hooks/useBrowserPrefs";
 import * as api from "../../lib/api";
 import { BROWSER_CLICK } from "../../lib/external";
-import { compactWindow, contextCap, contextChoices, type CompactWindow } from "../../lib/contextLimits";
+import { contextCap, contextChoices } from "../../lib/contextLimits";
 import { loginItemHost } from "../../lib/host";
 import { RETENTION_CHOICES, retention as retentionSetting, type Retention } from "../../lib/retention";
 import type { SettingDef } from "../../lib/settingsEngine/define";
@@ -45,7 +45,6 @@ const saveSetting = async <T,>(setting: SettingDef<T>, next: T) => {
 export function GeneralPage() {
   // Read ahead as Settings opened (lib/settingsReads), so the page paints with what is saved.
   const retention = useSetting(retentionSetting);
-  const compact = useSetting(compactWindow);
   const cap = useSetting(contextCap);
   const sync = syncLine(useSettingsSync());
   const login = useRead(READS.login) ?? null;
@@ -95,19 +94,6 @@ export function GeneralPage() {
               value={retention}
               onChange={(next) => void chooseRetention(next)}
               options={RETENTION_CHOICES}
-            />
-          </Row>
-          <Row
-            id="compact-window"
-            label="Subagent conversation limit"
-            description="Past this size, a subagent summarizes its conversation."
-          >
-            <Select<CompactWindow>
-              label="Subagent conversation limit"
-              className="w-48"
-              value={compact}
-              onChange={(next) => void saveSetting(compactWindow, next)}
-              options={contextChoices<CompactWindow>(compact, true)}
             />
           </Row>
           <Row

@@ -3842,36 +3842,19 @@ while True:
         assert_eq!(episode.turns, 2);
     }
 
-    /// A subagent's Claude is launched to compact at the window Settings
-    /// holds, 200k by default; "off" leaves the variable unset, and a bot
-    /// (which never compacts) never gets it.
+    /// A subagent's Claude is launched on a five minute cache, and compacts
+    /// where a session of the user's does: Crew sets no window of its own.
     #[test]
-    fn a_claude_subagent_is_launched_with_the_compact_window_of_settings_and_a_bot_without() {
-        let window = |setting: Option<&str>| -> Value {
-            let w = world();
-            w.turns.override_binary("claude", fake_claude(&w.dir));
-            w.turns.override_claude_home(w.dir.join("home"));
-            if let Some(raw) = setting {
-                crate::settings::set(w.turns.store(), crate::session::COMPACT_WINDOW_KEY, Some(raw), crate::settings::GLOBAL)
-                    .expect("set");
-            }
-            let parent = w.session("terminal", "shell", "full");
-            let started = w.call(&parent, "delegate", json!({ "provider": "claude", "prompt": "hello" })).expect("start");
-            w.wait(&parent, started["id"].as_str().unwrap(), json!({}));
-            let launches = launched(&w.dir.join("claude-launch.log"));
-            assert_eq!(launches.len(), 1, "{launches:?}");
-            launches[0]["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"].clone()
-        };
-        assert_eq!(window(None), "200000");
-        assert_eq!(window(Some("350000")), "350000");
-        assert_eq!(window(Some("off")), Value::Null);
-
+    fn a_claude_subagent_is_launched_on_a_short_cache_and_with_no_compact_window() {
         let w = world();
-        let bot = claude_bot(&w);
-        w.type_to(&bot, "one", None, None);
-        w.settle(&bot.id);
+        w.turns.override_binary("claude", fake_claude(&w.dir));
+        w.turns.override_claude_home(w.dir.join("home"));
+        let parent = w.session("terminal", "shell", "full");
+        let started = w.call(&parent, "delegate", json!({ "provider": "claude", "prompt": "hello" })).expect("start");
+        w.wait(&parent, started["id"].as_str().unwrap(), json!({}));
         let launches = launched(&w.dir.join("claude-launch.log"));
         assert_eq!(launches.len(), 1, "{launches:?}");
+        assert_eq!(launches[0]["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"], "5m", "{launches:?}");
         assert_eq!(launches[0]["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], Value::Null, "{launches:?}");
     }
 
