@@ -1,11 +1,23 @@
-import { BrainIcon, CheckIcon, FileTextIcon, FolderIcon, XIcon } from "lucide-react";
-import { memo, useState } from "react";
+import { ArrowRightIcon, BrainIcon, CheckIcon, FileTextIcon, FolderIcon, ImageIcon, XIcon } from "lucide-react";
+import { memo, useState, useSyncExternalStore } from "react";
 import { Button } from "../../chrome/kit";
+import { FaceTile, WorkspaceTile } from "../../chrome/WorkspaceTile";
+import { useImageSrc } from "../../hooks/useImageSrc";
 import * as api from "../../lib/api";
 import type { Block } from "../../lib/blocks";
-import { confirmCopy, settledLine } from "../../lib/confirmCopy";
+import { confirmCopy, iconLine, settledLine } from "../../lib/confirmCopy";
+import { subscribePlaces, workspacesKnown } from "../../lib/placeStore";
+import type { BlockConfirm, ConfirmKind } from "../../lib/protocol";
 import { StepLine } from "./StepLine";
 import { useChatSession } from "./context";
+
+const ICONS: Record<ConfirmKind, typeof BrainIcon> = {
+  description: FileTextIcon,
+  memory: BrainIcon,
+  workspaceDescription: FolderIcon,
+  workspaceRules: FolderIcon,
+  workspaceIcon: ImageIcon,
+};
 
 /**
  * A change the agent asked for and waits on the user to confirm, drawn as an
@@ -20,7 +32,7 @@ export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block:
   const [busy, setBusy] = useState(false);
   if (!confirm) return null;
   const found = marked === block.id ? " crew-found" : "";
-  const Icon = confirm.kind === "memory" ? BrainIcon : confirm.kind === "workspaceDescription" || confirm.kind === "workspaceRules" ? FolderIcon : FileTextIcon;
+  const Icon = ICONS[confirm.kind];
 
   if (confirm.state !== "pending") {
     const failed = confirm.state === "stale";
@@ -56,11 +68,47 @@ export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block:
           </Button>
         </span>
       </div>
+      {confirm.kind === "workspaceIcon" ? <IconChange confirm={confirm} workspaceId={session?.workspaceId} /> : <TextChange confirm={confirm} />}
+    </div>
+  );
+});
+
+function TextChange({ confirm }: { confirm: BlockConfirm }) {
+  return (
+    <>
       {/* What it replaces, struck through: for a removal, the entry going away. */}
       {confirm.before ? (
         <p className="whitespace-pre-wrap text-[13px] leading-[19px] text-text-muted line-through decoration-text-muted/50">{confirm.before}</p>
       ) : null}
       {confirm.action !== "remove" && confirm.body ? <p className="whitespace-pre-wrap text-[13px] leading-[19px]">{confirm.body}</p> : null}
+    </>
+  );
+}
+
+/** Under each icon, the window's own ground: one that is transparent or very wide would float on the card. */
+const GROUND = "block shrink-0 rounded-[15px] bg-canvas";
+
+/** The icon the workspace has now and the one proposed, both as the rail draws them. */
+function IconChange({ confirm, workspaceId }: { confirm: BlockConfirm; workspaceId: string | undefined }) {
+  const workspace = useSyncExternalStore(subscribePlaces, () => workspacesKnown()?.find((one) => one.id === workspaceId));
+  const image = useImageSrc(confirm.image ?? "");
+  // The file is being read, or cannot be: initials here would propose something else.
+  const unread = confirm.image !== undefined && image === null;
+  const line = iconLine(confirm);
+  return (
+    <div className="flex items-center gap-3">
+      {workspace ? (
+        <>
+          <span role="img" aria-label="Icon now" className={GROUND}>
+            <WorkspaceTile workspace={workspace} size="lg" />
+          </span>
+          <ArrowRightIcon aria-hidden className="size-4 shrink-0 text-icon" />
+        </>
+      ) : null}
+      <span role="img" aria-label="Proposed icon" className={GROUND}>
+        {unread ? <span className="block size-12 rounded-[15px] bg-fill" /> : <FaceTile name={workspace?.name ?? ""} image={image} size="lg" />}
+      </span>
+      <span className="min-w-0 flex-1 text-[13px] leading-[19px] break-words text-text-muted">{line}</span>
     </div>
   );
-});
+}

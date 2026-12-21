@@ -422,6 +422,7 @@ pub fn read_base64(path: &str) -> Result<FileBytes, String> {
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
         Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
         _ => "application/octet-stream",
     };
     Ok(FileBytes { mime: mime.into(), data: base64::engine::general_purpose::STANDARD.encode(bytes) })

@@ -1,14 +1,14 @@
 {
   "bot_grok": {
-    "maxBytes": 6824,
+    "maxBytes": 6852,
     "crewMentions": 1
   },
   "bot_mcp": {
-    "maxBytes": 7218,
+    "maxBytes": 7251,
     "crewMentions": 1
   },
   "bot_opencode": {
-    "maxBytes": 6798,
+    "maxBytes": 6825,
     "crewMentions": 1
   },
   "dream_system": {
@@ -44,15 +44,15 @@
     "crewMentions": 1
   },
   "routine_run_grok": {
-    "maxBytes": 4722,
+    "maxBytes": 4745,
     "crewMentions": 1
   },
   "routine_run_mcp": {
-    "maxBytes": 5081,
+    "maxBytes": 5109,
     "crewMentions": 1
   },
   "routine_run_opencode": {
-    "maxBytes": 4703,
+    "maxBytes": 4725,
     "crewMentions": 1
   },
   "routine_wake": {
@@ -92,7 +92,7 @@
     "crewMentions": 1
   },
   "tools_list_bot": {
-    "maxBytes": 35576,
+    "maxBytes": 36316,
     "crewMentions": 0
   },
   "tools_list_child": {
@@ -104,7 +104,7 @@
     "crewMentions": 0
   },
   "tools_list_terminal": {
-    "maxBytes": 34045,
+    "maxBytes": 34785,
     "crewMentions": 0
   },
   "tools_list_user": {

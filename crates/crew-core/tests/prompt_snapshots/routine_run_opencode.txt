@@ -33,7 +33,7 @@ Do the work yourself. Do not create bots, and do not create or change routines.
 <tools>
 Your harness lists these tools as `crew_<name>`, from the `crew` MCP server. Some are listed by name only: load one with `crew_tool_search` before calling it.
 
-Yours, besides the process and browser tools below: `crew_list_models`, `crew_create_bot`, `crew_update_description`, `crew_memory`, `crew_update_workspace_description`, `crew_workspace_rules`, `crew_list_routines`, `crew_save_routine`, `crew_routine_notes`, `crew_delete_routine`, `crew_list_peers`, `crew_send_message`, `crew_start_session`, `crew_start_sessions`, `crew_read_session`, `crew_stop_session`, `crew_interrupt_session`, `crew_update_session`.
+Yours, besides the process and browser tools below: `crew_list_models`, `crew_create_bot`, `crew_update_description`, `crew_memory`, `crew_update_workspace_description`, `crew_workspace_rules`, `crew_set_workspace_icon`, `crew_list_routines`, `crew_save_routine`, `crew_routine_notes`, `crew_delete_routine`, `crew_list_peers`, `crew_send_message`, `crew_start_session`, `crew_start_sessions`, `crew_read_session`, `crew_stop_session`, `crew_interrupt_session`, `crew_update_session`.
 </tools>
 
 <processes>

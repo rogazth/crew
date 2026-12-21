@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmCopy, settledLine } from "./confirmCopy";
+import { confirmCopy, iconLine, settledLine } from "./confirmCopy";
 import type { BlockConfirm } from "./protocol";
 
 const card = (over: Partial<BlockConfirm>): BlockConfirm => ({ id: "c", kind: "description", action: "set", state: "pending", ...over });
@@ -29,6 +29,17 @@ describe("a confirmation card's copy", () => {
     expect(lines({ kind: "workspaceRules", action: "remove", state: "declined" })).toBe("Kept in the workspace rules");
     expect(lines({ kind: "workspaceDescription", body: "A shop.", state: "applied" })).toBe("Workspace description changed: A shop.");
     expect(lines({ kind: "workspaceDescription", state: "declined" })).toBe("Kept as is");
+  });
+
+  it("says what the proposed icon is, never the mark it is checked against", () => {
+    const icon = (over: Partial<BlockConfirm>) => card({ kind: "workspaceIcon", before: "auto:9f", ...over });
+    expect(confirmCopy(icon({}))).toEqual({ title: "Wants to change the workspace's icon", keep: "Keep as is", make: "Change" });
+    expect(iconLine(icon({ action: "repo", body: "repos/site/logo.svg", image: "/data/a.svg" }))).toBe("repos/site/logo.svg");
+    expect(iconLine(icon({ action: "initials" }))).toBe("Its initials, with no image");
+    expect(iconLine(icon({ action: "auto" }))).toBe("Its initials, as no image was found");
+    expect(settledLine(icon({ action: "upload", image: "/data/a.svg", state: "applied" }))).toBe("Workspace icon changed");
+    expect(settledLine(icon({ action: "initials", state: "applied" }))).toBe("Workspace icon back to its initials");
+    expect(settledLine(icon({ state: "declined" }))).toBe("Kept as is");
   });
 
   it("says in the user's words how each ended, never 'the user'", () => {

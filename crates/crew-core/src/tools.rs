@@ -664,6 +664,21 @@ pub(crate) fn catalog() -> Vec<Tool> {
             cli: vec![cli("workspace", "rules").rest(&["action", "content"]).eg("crew workspace rules add Never push to the remote without asking\n  crew workspace rules edit --id w3 Run the tests before pushing\n  crew workspace rules remove --id w3")],
         },
         Tool {
+            name: "set_workspace_icon",
+            description: "Change this workspace's icon. from: \"auto\" (the best image in it), \"repo\" (path: an image in the workspace), \"upload\" (file: any image on disk, e.g. one you made; it is copied) or \"initials\" (no image). PNG, SVG, WebP, JPEG or ICO, up to 2 MB; square looks best. Only when the user asks in this turn. Without full autonomy, a change waits for the user's confirmation in the chat.",
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "from": { "type": "string", "enum": ["auto", "repo", "upload", "initials"] },
+                    "path": { "type": "string", "description": "repo: e.g. \"public/logo.png\"." },
+                    "file": { "type": "string", "description": "upload: its path." }
+                },
+                "required": ["from"]
+            }),
+            audience: Audience::SESSIONS,
+            cli: vec![cli("workspace", "set-icon").pos(&["from"]).eg("crew workspace set-icon auto\n  crew workspace set-icon repo --path public/logo.png\n  crew workspace set-icon upload --file ./logo.png\n  crew workspace set-icon initials")],
+        },
+        Tool {
             name: "list_routines",
             description: "List the routines of a bot: standing orders that wake it on a schedule with a saved prompt. Defaults to your own.",
             schema: json!({
@@ -1134,6 +1149,7 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
         "memory" => memory(host, bot(caller, name)?, args),
         "update_workspace_description" => update_workspace_description(host, caller, args),
         "workspace_rules" => workspace_rules(host, caller, args),
+        "set_workspace_icon" => set_workspace_icon(host, caller, args),
         "list_routines" => list_routines(store, caller, args),
         "routine_notes" => routine_notes(store, caller, args),
         "save_routine" => save_routine(store, host.transcripts, host.on_routines, caller, args),
@@ -1337,6 +1353,43 @@ fn workspace_rules(host: &Host<'_>, caller: &Caller, args: &Value) -> Result<Val
     }
     Ok(match confirmations::ask(host.store, host.transcripts, caller, proposal)? {
         Asked::Pending(_) => confirmations::pending_answer(crew_protocol::ConfirmKind::WorkspaceRules),
+        Asked::Applied(answer) => Value::String(answer),
+    })
+}
+
+/// `set_workspace_icon`: the icon of the caller's own workspace. Gated like its description and rules.
+fn set_workspace_icon(host: &Host<'_>, caller: &Caller, args: &Value) -> Result<Value, String> {
+    use crate::confirmations::{self, Asked, Proposal};
+    use crate::workspace_icon::{self, Proposed};
+    let session = caller.session().ok_or_else(|| "set_workspace_icon needs a session.".to_string())?;
+    let (store, workspace) = (host.store, &session.workspace_id);
+    if crate::workspace::get(store, workspace.clone())?.is_some_and(|workspace| workspace.home) {
+        return Err("Home always shows Crew's own icon. Only the user's other workspaces have one to change.".into());
+    }
+    let cwd = || session::cwd(store, session).map(std::path::PathBuf::from);
+    let icon = match text(args.get("from")).as_deref() {
+        Some("auto") => Proposed::auto(store, workspace)?,
+        Some("repo") => {
+            let path = text(args.get("path")).ok_or("path is required: an image in the workspace, e.g. \"public/logo.png\".")?;
+            let worktree = session.worktree.as_deref().map(std::path::Path::new);
+            Proposed::repo(store, workspace, &cwd()?, worktree, &path)?
+        }
+        Some("upload") => {
+            let file = text(args.get("file")).ok_or("file is required: the path of an image on disk.")?;
+            Proposed::upload(&cwd()?, &file)?
+        }
+        Some("initials") => Proposed::initials(),
+        Some(other) => return Err(format!("Unknown from \"{other}\". One of: auto, repo, upload, initials")),
+        None => return Err("from is required: auto, repo, upload or initials.".into()),
+    };
+    if !(host.user_turn)(&session.id) {
+        return Err(NOT_ASKED.into());
+    }
+    if workspace_icon::current(store, workspace)? == icon.says() {
+        return Ok(Value::String("Workspace icon unchanged".into()));
+    }
+    Ok(match confirmations::ask(store, host.transcripts, caller, Proposal::WorkspaceIcon(icon))? {
+        Asked::Pending(_) => confirmations::pending_answer(crew_protocol::ConfirmKind::WorkspaceIcon),
         Asked::Applied(answer) => Value::String(answer),
     })
 }
@@ -3116,7 +3169,7 @@ mod tests {
     fn the_workspace_tools_are_for_bots_and_the_users_sessions() {
         let w = Place::new("auto");
         let kid = child(&w.store, &w.workspace);
-        for tool in ["workspace_rules", "update_workspace_description"] {
+        for tool in ["workspace_rules", "update_workspace_description", "set_workspace_icon"] {
             assert!(
                 visible_names(CallerKind::Bot).contains(&tool) && visible_names(CallerKind::Terminal).contains(&tool),
                 "{tool}"
@@ -3289,6 +3342,128 @@ mod tests {
         crate::workspace::set_description(&w.store, &w.workspace, "Mine now.").unwrap();
         assert_eq!(answer(&w.store, &w.transcripts, &card.id, true).unwrap(), ConfirmState::Stale);
         assert_eq!(w.description(), "Mine now.");
+    }
+
+    /// An SVG that is its own colour, so each is another image.
+    fn drawing(place: &Place, name: &str, fill: &str) -> std::path::PathBuf {
+        let folder = crate::workspace::get(&place.store, place.workspace.clone()).unwrap().unwrap().path;
+        let file = std::path::Path::new(&folder).join(name);
+        std::fs::write(&file, format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\" fill=\"{fill}\"/>"))
+            .unwrap();
+        file
+    }
+
+    fn copies(place: &Place) -> usize {
+        std::fs::read_dir(place.store.dir().unwrap().join("workspace-icons/proposed")).map(|dir| dir.count()).unwrap_or(0)
+    }
+
+    /// The icon goes through the same gate as the description and the rules: full autonomy changes it at once.
+    #[test]
+    fn with_full_autonomy_the_workspace_icon_changes_at_once() {
+        use crate::workspace_icon::{kept, Choice};
+        let w = Place::new("full");
+        let logo = drawing(&w, "mark.svg", "red");
+        let set = |who: &Session, args: Value| w.run(who, true, "set_workspace_icon", args);
+        let refused = w.run(&w.bot, false, "set_workspace_icon", json!({ "from": "initials" })).unwrap_err();
+        assert!(refused.starts_with("What the workspace says is the user's."), "{refused}");
+
+        assert_eq!(set(&w.bot, json!({ "from": "repo", "path": logo })).unwrap(), "Workspace icon changed");
+        assert_eq!(kept(&w.store, &w.workspace).unwrap().path, "mark.svg");
+        assert_eq!(set(&w.bot, json!({ "from": "repo", "path": logo })).unwrap(), "Workspace icon unchanged");
+        assert_eq!(set(&w.shell, json!({ "from": "upload", "file": logo })).unwrap(), "Workspace icon changed");
+        assert_eq!(set(&w.shell, json!({ "from": "upload", "file": logo })).unwrap(), "Workspace icon unchanged");
+        assert_eq!(set(&w.shell, json!({ "from": "initials" })).unwrap(), "Workspace icon changed");
+        assert_eq!(kept(&w.store, &w.workspace).unwrap().choice, Choice::Initials);
+        assert!(w.waiting(&w.bot).is_empty() && w.waiting(&w.shell).is_empty(), "no card");
+        assert_eq!(copies(&w), 0);
+        assert_eq!(w.said(&w.bot), ["Workspace icon changed"]);
+
+        assert!(set(&w.bot, json!({})).unwrap_err().starts_with("from is required"));
+        assert!(set(&w.bot, json!({ "from": "repo" })).unwrap_err().starts_with("path is required"));
+        assert!(set(&w.bot, json!({ "from": "upload" })).unwrap_err().starts_with("file is required"));
+        assert!(set(&w.bot, json!({ "from": "web" })).unwrap_err().starts_with("Unknown from"));
+        assert!(set(&w.bot, json!({ "from": "repo", "path": "/etc/hosts" })).unwrap_err().contains("not in this workspace"));
+    }
+
+    /// Without full it waits with a copy of the image: confirming applies what the user saw, whatever became of the
+    /// file, and no answer leaves the copy behind.
+    #[test]
+    fn the_workspace_icon_waits_for_a_card_and_applies_the_image_it_showed() {
+        use crate::confirmations::{answer, settle_own};
+        use crate::workspace_icon::{kept, read_image, upload_file, Choice};
+        use crew_protocol::{ConfirmKind, ConfirmState};
+        let w = Place::new("auto");
+        let logo = drawing(&w, "mark.svg", "red");
+        let seen = read_image(&logo).unwrap();
+        let ask = |args: Value| {
+            let pending = w.run(&w.bot, true, "set_workspace_icon", args).unwrap();
+            assert!(pending.contains("Not applied yet"), "{pending}");
+            w.waiting(&w.bot).pop().expect("a card").id
+        };
+        let kept = || kept(&w.store, &w.workspace).unwrap();
+
+        // Declined: nothing moves.
+        let id = ask(json!({ "from": "repo", "path": "mark.svg" }));
+        let card = crate::confirmations::pending_cards(&w.store, &w.bot.id).unwrap().remove(0).confirm.unwrap();
+        assert_eq!(
+            (card.kind, card.action.as_str(), card.body.as_deref()),
+            (ConfirmKind::WorkspaceIcon, "repo", Some("mark.svg"))
+        );
+        assert_eq!(read_image(std::path::Path::new(&card.image.unwrap())).as_ref(), Some(&seen));
+        assert_eq!(kept().choice, Choice::Auto);
+        assert_eq!(answer(&w.store, &w.transcripts, &id, false).unwrap(), ConfirmState::Declined);
+        assert_eq!((kept().choice, copies(&w)), (Choice::Auto, 0));
+
+        // Confirmed with the file as it was: the icon is that file.
+        let id = ask(json!({ "from": "repo", "path": "mark.svg" }));
+        assert_eq!(answer(&w.store, &w.transcripts, &id, true).unwrap(), ConfirmState::Applied);
+        assert_eq!((kept().choice, kept().path.as_str(), copies(&w)), (Choice::Repo, "mark.svg", 0));
+
+        // Changed after it was proposed, or gone: what was seen.
+        for from in ["repo", "upload"] {
+            w.run(&w.bot, true, "set_workspace_icon", json!({ "from": "initials" })).unwrap();
+            let id = w.waiting(&w.bot).pop().unwrap().id;
+            answer(&w.store, &w.transcripts, &id, true).unwrap();
+            drawing(&w, "mark.svg", "red");
+            let id = ask(json!({ "from": from, "path": "mark.svg", "file": logo }));
+            if from == "repo" {
+                drawing(&w, "mark.svg", "blue");
+            } else {
+                std::fs::remove_file(&logo).unwrap();
+            }
+            assert_eq!(answer(&w.store, &w.transcripts, &id, true).unwrap(), ConfirmState::Applied, "{from}");
+            assert_eq!(kept().choice, Choice::Upload, "{from}");
+            assert_eq!(read_image(&upload_file(&w.store, &w.workspace).unwrap()).as_ref(), Some(&seen), "{from}");
+            assert_eq!(copies(&w), 0);
+        }
+
+        // Another request takes the place of the one that waits, and its copy.
+        drawing(&w, "mark.svg", "green");
+        let first = ask(json!({ "from": "repo", "path": "mark.svg" }));
+        drawing(&w, "other.svg", "gold");
+        let second = ask(json!({ "from": "upload", "file": "other.svg" }));
+        assert_eq!((w.waiting(&w.bot).len(), copies(&w)), (1, 1));
+        assert_eq!(crate::confirmations::get(&w.store, &first).unwrap().unwrap().state, ConfirmState::Replaced);
+        // The user picked one in the window meanwhile.
+        crate::workspace_icon::choose(&w.store, &w.workspace, Choice::Initials, None).unwrap();
+        assert_eq!(answer(&w.store, &w.transcripts, &second, true).unwrap(), ConfirmState::Stale);
+        assert_eq!((kept().choice, copies(&w)), (Choice::Initials, 0));
+
+        // A session deleted with a card waiting takes its row; its copy goes at the next start.
+        ask(json!({ "from": "repo", "path": "mark.svg" }));
+        session::delete(&w.store, w.bot.id.clone()).unwrap();
+        settle_own(&w.store, &w.transcripts);
+        assert_eq!(copies(&w), 0);
+    }
+
+    /// Home is the window's own: it has no icon to change.
+    #[test]
+    fn home_keeps_crew_s_icon() {
+        let mut w = Place::new("full");
+        let home = crate::workspace::home(&w.store).unwrap().id;
+        w.bot = bot(&w.store, &home, "Homie");
+        let refused = w.run(&w.bot, true, "set_workspace_icon", json!({ "from": "initials" })).unwrap_err();
+        assert!(refused.starts_with("Home always shows"), "{refused}");
     }
 
     /// A page that shows the workspace's description and rules reads them again when a session writes them,

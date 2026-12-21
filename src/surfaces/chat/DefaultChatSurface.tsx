@@ -67,8 +67,8 @@ export function DefaultChatSurface({
   const empty = !working && showsNothing(blocks, session.kind === "bot");
   const quiet = finding !== null || (focusId !== null && focusId === left);
   const chatSession = useMemo(
-    () => ({ id: session.id, provider: session.provider, ...(session.kind === "bot" ? { bot: true } : {}), ...(session.kind !== "child" ? { quiet: true } : {}) }),
-    [session.id, session.provider, session.kind],
+    () => ({ id: session.id, provider: session.provider, workspaceId: session.workspaceId, ...(session.kind === "bot" ? { bot: true } : {}), ...(session.kind !== "child" ? { quiet: true } : {}) }),
+    [session.id, session.provider, session.workspaceId, session.kind],
   );
   // A bot's chat draws its offers; one read only keeps those answered and offers nothing new.
   const draws = session.kind === "bot" && !inThread;
