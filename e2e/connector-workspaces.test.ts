@@ -4,14 +4,14 @@
 // without the connector's server. The account's ⋯ → Workspaces sets it to all,
 // and the next chat there has it. The connector is a fake MCP server with its
 // own OAuth (crates/crewd/examples/fake_connector.rs); its consent redirects at
-// once, so the sign-in window closes on its own.
+// once, and the harness stands for the browser (`approvingSignIns`).
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { launchCrew, openConnectorSettings, sessions, startChat, waitFor, workspaceMark, type Crew } from "./harness.ts";
+import { approvingSignIns, launchCrew, openConnectorSettings, sessions, startChat, waitFor, workspaceMark, type Crew } from "./harness.ts";
 import type { Connector } from "../src/lib/protocol.ts";
 import type { Session } from "../src/lib/types.ts";
 
@@ -73,12 +73,13 @@ test("an account reaches only the workspaces it's for", async () => {
   await add.getByRole("radio", { name: /^Specific workspaces/ }).click();
   assert.equal(await add.getByRole("button", { name: "Sign in" }).isDisabled(), true, "no workspace, no sign-in");
   await add.getByRole("checkbox", { name: /^site/ }).click();
-  await add.getByRole("button", { name: "Sign in" }).click();
-
-  const account = await waitFor(async () => {
-    const a = await accountOfFake();
-    return a?.state === "connected" ? a : undefined;
-  }, { message: "the sign-in lands" });
+  const account = await approvingSignIns(crew, async () => {
+    await add.getByRole("button", { name: "Sign in" }).click();
+    return waitFor(async () => {
+      const a = await accountOfFake();
+      return a?.state === "connected" ? a : undefined;
+    }, { message: "the sign-in lands" });
+  });
   assert.deepEqual(account.workspaces, [site!.id]);
   const accounts = page.getByRole("region", { name: "Accounts" });
   await accounts.getByText("1 workspace", { exact: true }).waitFor();

@@ -109,6 +109,12 @@ pub struct ProviderRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session_id: Option<String>,
+    /// `provider_login_start`: the app runs on this daemon's machine, so the
+    /// CLI's own listener can take the browser's redirect, with no code to
+    /// copy. Without it the sign-in is the one that works from anywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub same_machine: Option<bool>,
 }
 
 /// What to type in a terminal tab on the machine to sign in or out by hand.
@@ -237,6 +243,10 @@ pub struct AgentAccountsRequest {
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
 pub struct AgentAccountCreate {
     pub provider: String,
+    /// As in [`ProviderRef::same_machine`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub same_machine: Option<bool>,
 }
 
 /// `provider_account_rename`.

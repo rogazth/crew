@@ -55,6 +55,9 @@ pub struct Discovery {
     /// takes.
     #[serde(default)]
     pub client_auth: ClientAuth,
+    /// The server says it takes `prompt=select_account`.
+    #[serde(default)]
+    pub select_account: bool,
 }
 
 /// How a client proves itself at the token endpoint (RFC 7591's
@@ -260,6 +263,7 @@ pub async fn discover(server_url: &str) -> Result<Discovery, OAuthError> {
         scopes,
         iss_parameter_supported: meta["authorization_response_iss_parameter_supported"].as_bool().unwrap_or(false),
         client_auth,
+        select_account: strings(&meta["prompt_values_supported"]).iter().any(|p| p == "select_account"),
     })
 }
 
@@ -451,6 +455,12 @@ pub fn authorize_url(d: &Discovery, client_id: &str, redirect_uri: &str, pkce: &
         }
     }
     Ok(url.into())
+}
+
+/// The page, asking the person which of their accounts to use.
+pub fn choosing_account(mut page: String) -> String {
+    page.push_str("&prompt=select_account");
+    page
 }
 
 /// Turns the caught callback URL into tokens.
@@ -713,6 +723,7 @@ mod tests {
             scopes: vec!["read".into(), "write".into()],
             iss_parameter_supported: iss_supported,
             client_auth: ClientAuth::None,
+            select_account: false,
         }
     }
 

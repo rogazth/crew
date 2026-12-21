@@ -216,8 +216,8 @@ export const chatLogin = (sessionId: string) => `chat:${sessionId}`;
 
 /**
  * Starts signing account `accountId` of `provider` in on machine `envId`, its
- * card following it (`useSignIn`). The CLI opens the browser where it can; where it cannot (Codex's
- * device code), the page opens here. `NEW_ACCOUNT` signs a new Claude account
+ * card following it (`useSignIn`). A CLI that opens no page of its own has it
+ * opened here (`openLoginPage`). `NEW_ACCOUNT` signs a new Claude account
  * in, added once it is. With `sessionId`, the chat's card shows it instead
  * (under `chatLogin`), the machine picks the chat's account, and the chat goes
  * on once it is done.
@@ -250,7 +250,7 @@ export async function startLogin(envId: string, accountId: string, provider = "c
     if (stale()) void api.providerLoginCancel(envId, flow.loginId);
     else {
       putLogin(key, { ...started, phase: "waiting", flow });
-      if (!flow.opensPage) void openUrl(flow.verificationUrl).catch(() => {});
+      if (!flow.opensPage) void openLoginPage(envId, accountId, provider)?.catch(() => {});
     }
   } catch (reason) {
     if (!stale()) putLogin(key, { ...started, phase: "failed", error: reason instanceof Error ? reason.message : String(reason) });

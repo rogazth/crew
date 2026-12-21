@@ -1142,6 +1142,42 @@ export async function externalOpens(crew: Crew): Promise<string[]> {
   return log.split("\n").filter(Boolean);
 }
 
+/** Held while a spec signs in: Crew listens on one fixed port, and specs run at once. */
+async function signInTurn(): Promise<() => Promise<void>> {
+  for (;;) {
+    const lock = createServer();
+    const held = await new Promise<boolean>((resolve) => {
+      lock.once("error", () => resolve(false));
+      lock.listen(17898, "127.0.0.1", () => resolve(true));
+    });
+    if (held) return () => new Promise<void>((resolve) => lock.close(() => resolve()));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/**
+ * Runs `signIn` with a person at the browser, for a fake service whose consent
+ * redirects at once: what Crew opens there is fetched, which follows the
+ * redirect back to Crew's listener.
+ */
+export async function approvingSignIns<T>(crew: Crew, signIn: () => Promise<T>): Promise<T> {
+  const release = await signInTurn();
+  let seen = (await externalOpens(crew)).length;
+  const timer = setInterval(async () => {
+    const opened = await externalOpens(crew);
+    for (const url of opened.slice(seen)) {
+      if (new URL(url).pathname.endsWith("/authorize") && new URL(url).hostname === "127.0.0.1") void fetch(url).catch(() => {});
+    }
+    seen = Math.max(seen, opened.length);
+  }, 100);
+  try {
+    return await signIn();
+  } finally {
+    clearInterval(timer);
+    await release();
+  }
+}
+
 export type PageServer = {
   /** `http://127.0.0.1:<port>`, no trailing slash. */
   origin: string;

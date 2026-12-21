@@ -47,7 +47,11 @@ status?: ProviderAccount, };
  * own, and answers the sign-in's flow. It is added, called "Claude Code N", once
  * that sign-in succeeds; given up or failed, nothing of it is left.
  */
-export type AgentAccountCreate = { provider: string, };
+export type AgentAccountCreate = { provider: string, 
+/**
+ * As in [`ProviderRef::same_machine`].
+ */
+sameMachine?: boolean, };
 
 /**
  * `provider_account_default`: the account workspaces that picked none run on.
@@ -1646,7 +1650,13 @@ account?: string,
  * signs in to the account that chat's workspace runs on (unless `account`
  * names one), and once signed in the chat goes on with what it was asked.
  */
-sessionId?: string, };
+sessionId?: string, 
+/**
+ * `provider_login_start`: the app runs on this daemon's machine, so the
+ * CLI's own listener can take the browser's redirect, with no code to
+ * copy. Without it the sign-in is the one that works from anywhere.
+ */
+sameMachine?: boolean, };
 
 /**
  * One server in one provider's config on this machine.
@@ -1706,9 +1716,11 @@ export type ProviderServerRef = { provider: string, name: string, };
 export type ProviderServersList = { refresh: boolean, };
 
 /**
- * What `provider_server_sign_in` answers: a page for Crew's sign-in window,
- * whose redirect the window catches and hands to `provider_server_callback`;
- * or, for a CLI that only signs in on its own, a command for a terminal tab.
+ * What `provider_server_sign_in` answers: a page Crew opens in the browser of
+ * the person's Mac, whose redirect either Crew catches and hands to
+ * `provider_server_callback`, or the CLI's own listener takes, which
+ * `provider_server_sign_in_status` follows; or, for a CLI that only signs in
+ * on its own, a command for a terminal tab.
  */
 export type ProviderSignIn = { "kind": "browser", 
 /**
@@ -1720,6 +1732,16 @@ state: string, authUrl: string,
  * loopback listener on that machine, which the daemon calls itself.
  */
 redirectUri: string, } | { "kind": "terminal", command: Array<string>, };
+
+/**
+ * `provider_server_sign_in_status`: how a sign-in whose CLI takes the
+ * redirect itself is going.
+ */
+export type ProviderSignInStatus = { waiting: boolean, 
+/**
+ * Why it failed, once it no longer waits.
+ */
+error?: string, };
 
 /**
  * One agent CLI on one machine.
@@ -2141,15 +2163,10 @@ export type SettingsChanged = { rows: Array<SettingRow>, };
 export type SettingsMerge = { rows: Array<SettingRow>, };
 
 /**
- * What the window opens for a sign-in. The tab catches the navigation to
- * `redirect_uri`, closes itself and hands the URL to `vault_callback`.
+ * What the window opens for a sign-in, in the person's browser. Crew hears
+ * the redirect to `redirect_uri` and hands its URL to `vault_callback`.
  */
-export type SignIn = { state: string, authUrl: string, redirectUri: string, accountId: string, 
-/**
- * Another account of a connector already signed in: open it where the
- * signed-in one does not answer for it.
- */
-incognito: boolean, };
+export type SignIn = { state: string, authUrl: string, redirectUri: string, accountId: string, };
 
 /**
  * The window gave up on a sign-in (the tab was closed).

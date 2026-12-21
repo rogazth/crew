@@ -197,12 +197,13 @@ impl Connectors {
             Some(id) => (super::account(&self.store, id)?.ok_or("That account is gone")?, false),
             None => (super::add_account(&self.store, &connector.id, req.label.as_deref(), req.workspaces.as_deref())?, true),
         };
-        // Another account of this connector is signed in to the browser's
-        // shared session, and would answer for this one.
-        let incognito = connector.accounts.iter().any(|other| other.id != account.id && other.state != AccountState::Pending);
+        // Another account of this connector may be signed in to the browser,
+        // and would answer for this one: ask which, where the service can.
+        let another = connector.accounts.iter().any(|other| other.id != account.id && other.state != AccountState::Pending);
         let pkce = oauth::Pkce::new();
         let auth_url =
             oauth::authorize_url(&discovery, &client.id, REDIRECT_URI, &pkce).map_err(|e| sign_in_error(&connector.name, e))?;
+        let auth_url = if another && discovery.select_account { oauth::choosing_account(auth_url) } else { auth_url };
         let state = pkce.state.clone();
         self.hold_flow(
             state.clone(),
@@ -220,7 +221,7 @@ impl Connectors {
         if new_account {
             self.changed();
         }
-        Ok(SignIn { state, auth_url, redirect_uri: REDIRECT_URI.into(), account_id: account.id, incognito })
+        Ok(SignIn { state, auth_url, redirect_uri: REDIRECT_URI.into(), account_id: account.id })
     }
 
     /// A built-in's sign-in: Google's page, with Crew's client, for the
@@ -265,7 +266,7 @@ impl Connectors {
         if new_account {
             self.changed();
         }
-        Ok(SignIn { state, auth_url, redirect_uri: REDIRECT_URI.into(), account_id: account.id, incognito: false })
+        Ok(SignIn { state, auth_url, redirect_uri: REDIRECT_URI.into(), account_id: account.id })
     }
 
     /// Keeps a sign-in until its redirect comes back. Nothing comes back for
@@ -1090,7 +1091,6 @@ mod tests {
                 workspaces: None,
             };
             let sign_in = c.connect(req).await?;
-            assert!(!sign_in.incognito, "Google's own picker shows the other accounts");
             if let Some(hint) = hint {
                 assert!(sign_in.auth_url.contains(&format!("login_hint={}", hint.replace('@', "%40"))), "{}", sign_in.auth_url);
             }
@@ -1476,10 +1476,18 @@ mod tests {
                 workspaces: None,
             }))
             .unwrap();
-        assert!(sign_in.incognito, "the signed-in account would answer for the new one");
+        assert!(!sign_in.auth_url.contains("prompt="), "not asked of a service that doesn't say it takes it");
         assert_eq!(super::super::get(&c.store, &connector_id).unwrap().unwrap().accounts.len(), 2);
         c.cancel(&sign_in.state);
         assert_eq!(super::super::get(&c.store, &connector_id).unwrap().unwrap().accounts.len(), 1);
+    }
+
+    #[test]
+    fn another_account_asks_a_service_that_can_which_one() {
+        let (c, _vault, _fake, id) = signed_in(Options { account_picker: true, ..Default::default() });
+        let connector_id = c.account(&id).unwrap().connector_id;
+        let again = add_account_sign_in(&c, &connector_id);
+        assert!(again.auth_url.ends_with("&prompt=select_account"), "{}", again.auth_url);
     }
 
     fn add_account_sign_in(c: &Arc<Connectors>, connector_id: &str) -> SignIn {

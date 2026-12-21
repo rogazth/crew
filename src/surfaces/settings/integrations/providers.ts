@@ -15,6 +15,7 @@ import {
   providerServerRemove,
   providerServerSignIn,
   providerServerSignInCancel,
+  providerServerSignInStatus,
   providerServersList,
   registryMatch,
 } from "../../../lib/api";
@@ -26,7 +27,8 @@ import type { ProviderInventory, RegistryServer } from "../../../lib/protocol";
 import { serverChoicesSetting } from "../../../lib/serverChoices";
 import { peekSetting, readSetting, saveSetting, watchSetting } from "../../../lib/settingsEngine/store";
 import { openServerSignIn } from "../../../lib/remoteUi";
-import { runSignIn } from "../../../lib/signInWindow";
+import { abortSignIn, runSignIn, watchSignIn } from "../../../lib/signInPage";
+import { CREW_REDIRECT_URI } from "../../../lib/browser/bridge";
 import { toast } from "../ui";
 import { drifted, groupsOf, isBundled, isOff, serverKey, servicesOf, type Busy, type Choices, type RegistryOf, type Server, type Service } from "./servers";
 
@@ -38,8 +40,8 @@ export type MachineServers = {
   inventory: ProviderInventory[];
 };
 
-/** A sign-in or a new try this window has under way, for one server on one machine. */
-type Work = { id: number; envId: string; key: string; busy: Exclude<Busy, null> };
+/** A sign-in or a new try this window has under way, for one server on one machine; `state`, its sign-in's. */
+type Work = { id: number; envId: string; key: string; busy: Exclude<Busy, null>; state?: string };
 
 type State = {
   machines: Record<string, MachineServers>;
@@ -116,7 +118,7 @@ function put(envId: string, inventory: ProviderInventory[]) {
   const done = state.work.filter((w) => {
     if (w.envId !== envId) return false;
     const server = servers.get(w.key);
-    if (!server) return w.busy !== "signing-in";
+    if (!server) return w.busy !== "signing-in" && w.busy !== "in-browser";
     if (w.busy === "starting") return server.state !== "needs_auth";
     if (w.busy === "checking") return !checking.has(server.provider);
     return false;
@@ -379,10 +381,10 @@ const CLAUDE_AI_CONNECTORS = "https://claude.ai/settings/connectors";
 
 export const serverActions = {
   /**
-   * Signs a server in on the machine whose CLI uses it. A page opens in the
-   * sign-in window, and the redirect it catches goes to that machine's daemon;
-   * a CLI that signs in only on its own gets a terminal tab on that machine,
-   * whose end reads the lists again. The row says Authenticating…, then
+   * Signs a server in on the machine whose CLI uses it. Its page opens in this
+   * Mac's browser (src/lib/signInPage.ts); a CLI that signs in only on its own
+   * gets a terminal tab on that machine, whose end reads the lists again. The
+   * row says Signing in…, then where to continue with a Cancel, then
    * Starting…, until the machine reports the server again.
    */
   signIn(envId: string, server: Server) {
@@ -398,10 +400,14 @@ export const serverActions = {
           return;
         }
         started = how.state;
-        const outcome = await runSignIn(how, {
-          deliver: (url) => providerServerCallback(envId, how.state, url),
-          cancel: () => providerServerSignInCancel(envId, how.state),
-        });
+        set((s) => ({ ...s, work: s.work.map((w) => (w.id === id ? { ...w, state: how.state } : w)) }));
+        shift(id, "in-browser");
+        const cancel = () => providerServerSignInCancel(envId, how.state);
+        // Crew listens for its own URI and for another machine's CLI; one on this Mac listens for itself.
+        const outcome =
+          how.redirectUri === CREW_REDIRECT_URI || envId !== LOCAL
+            ? await runSignIn(how, { deliver: (url) => providerServerCallback(envId, how.state, url), cancel })
+            : await watchSignIn(how, { status: () => providerServerSignInStatus(envId, how.state), cancel });
         if (outcome.kind === "closed") return end(id);
         // Signed in: the row starts the server in place until the machine reports it.
         shift(id, "starting");
@@ -413,6 +419,13 @@ export const serverActions = {
         toast(`Couldn’t sign in to ${server.name}: ${message(error)}`, "danger");
       }
     })();
+  },
+
+  /** Gives up on a sign-in: its row goes back to what it was. */
+  cancelSignIn(envId: string, server: Server) {
+    const key = serverKey(server);
+    const work = state.work.find((w) => w.envId === envId && w.key === key && w.state !== undefined);
+    if (work?.state) abortSignIn(work.state);
   },
 
   /** A claude.ai connector is signed in at claude.ai. */

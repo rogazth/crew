@@ -64,6 +64,7 @@ import type {
   ProviderLoginFlow,
   ProviderInventory,
   ProviderServerRef,
+  ProviderSignInStatus,
   ProviderSignIn,
   ProviderStatus,
   RegistryMatched,
@@ -577,11 +578,11 @@ export const connectorRemove = (connectorId: string): Promise<null> => client.re
 export const connectorConnect = (connect: ConnectorConnect): Promise<SignIn> =>
   client.request("connector_connect", connect, vaultEnv);
 
-/** The redirect the sign-in window caught, whole; answers the account, connected, its tools listed. */
+/** The sign-in's redirect, whole, as Crew caught it; answers the account, connected, its tools listed. */
 export const vaultCallback = (state: string, url: string): Promise<ConnectorAccount> =>
   client.request("vault_callback", { state, url }, vaultEnv);
 
-/** The sign-in window closed before the redirect came. */
+/** The sign-in's page closed, or the person gave up, before the redirect came. */
 export const signInCancel = (state: string): Promise<null> => client.request("sign_in_cancel", { state }, vaultEnv);
 
 export const accountRename = (accountId: string, label: string): Promise<null> =>
@@ -658,17 +659,21 @@ export const providerServerOff = (envId: string, server: ProviderServerRef, off:
 export const providerServerRemove = (envId: string, server: ProviderServerRef): Promise<null> =>
   client.request("provider_server_remove", server, envId);
 
-/** Starts a server's sign-in on the machine whose CLI uses it: a page for the sign-in window, or a command for a terminal. */
+/** Starts a server's sign-in on the machine whose CLI uses it: a page to sign in on, or a command for a terminal. */
 export const providerServerSignIn = (envId: string, server: ProviderServerRef): Promise<ProviderSignIn> =>
   client.request("provider_server_sign_in", server, envId);
 
-/** Hands the redirect the sign-in window caught to the machine that started the sign-in. */
+/** Hands the redirect Crew caught to the machine that started the sign-in. */
 export const providerServerCallback = (envId: string, state: string, url: string): Promise<unknown> =>
   client.request("provider_server_callback", { state, url }, envId);
 
-/** The sign-in window closed before the redirect came. */
+/** The sign-in's page closed, or the person gave up, before the redirect came. */
 export const providerServerSignInCancel = (envId: string, state: string): Promise<unknown> =>
   client.request("provider_server_sign_in_cancel", { state }, envId);
+
+/** Whether a sign-in the machine's CLI listens for itself is still waiting, and how it ended. */
+export const providerServerSignInStatus = (envId: string, state: string): Promise<ProviderSignInStatus> =>
+  client.request("provider_server_sign_in_status", { state }, envId);
 
 /** A machine's every list, whole, each time one changes (`provider-servers`). */
 export const onProviderServers = (listener: (inventory: ProviderInventory[], envId: string) => void): (() => void) =>
@@ -791,7 +796,7 @@ export const providerAccounts = (envId: string, provider: string, refresh = fals
  * named "Claude Code N", once the sign-in succeeds; given up, nothing is left.
  */
 export const addProviderAccount = (envId: string, provider: string): Promise<ProviderLoginFlow> =>
-  client.request("provider_account_create", { provider }, envId);
+  client.request("provider_account_create", { provider, sameMachine: envId === LOCAL }, envId);
 
 /** Renames an account; `own` names the CLI's own. */
 export const renameProviderAccount = (envId: string, provider: string, id: string, name: string): Promise<void> =>
@@ -814,13 +819,18 @@ export const setWorkspaceAccount = (envId: string, workspaceId: string, provider
 
 /**
  * Starts an in-app sign-in, the CLI's login run by the machine: Claude's
- * `auth login` for `account` (the CLI's own without one), which takes a pasted
- * code (`providerLoginCode`); Grok's and Codex's device codes; Cursor's page.
+ * `auth login` for `account` (the CLI's own without one), Codex's and Grok's.
+ * On this Mac the CLI hears its own redirect; on another machine Claude takes
+ * a pasted code (`providerLoginCode`), and Codex and Grok show a device code.
  * `sessionId`, the chat whose turn stopped on the login: it signs in to that
  * chat's account and the chat goes on once it is done. Its end arrives as `onProviderLogin`.
  */
 export const providerLoginStart = (envId: string, provider: string, account?: string, sessionId?: string): Promise<ProviderLoginFlow> =>
-  client.request("provider_login_start", { provider, ...(account && { account }), ...(sessionId && { sessionId }) }, envId);
+  client.request(
+    "provider_login_start",
+    { provider, sameMachine: envId === LOCAL, ...(account && { account }), ...(sessionId && { sessionId }) },
+    envId,
+  );
 
 /** The code a Claude sign-in page showed. */
 export const providerLoginCode = (envId: string, loginId: string, code: string): Promise<void> =>

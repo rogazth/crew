@@ -63,7 +63,7 @@ impl TurnHost {
             "opencode" => {
                 self.mcp_known(session_id, name)?;
                 let cwd = session::cwd(&self.store, &session)?;
-                self.opencode_mcp_login(&cwd, name).map(|url| McpSignIn::Url { url })
+                self.opencode_mcp_login(&cwd, name).map(|(url, _)| McpSignIn::Url { url })
             }
             "grok" => Err("Grok does not report its servers, so Crew cannot sign in to them.".into()),
             other => Err(format!("Crew does not sign in to {other}'s servers yet.")),
@@ -125,14 +125,18 @@ impl TurnHost {
 
     /// Starts signing in to one of a provider CLI's servers on this machine,
     /// with no session: see [`crate::provider_servers`]. opencode's runs on the
-    /// shared server, whose own loopback takes the redirect.
+    /// shared server, whose own loopback takes the redirect and whose attempt
+    /// says how it went.
     pub fn provider_server_sign_in(&self, provider: &str, name: &str) -> Result<ProviderSignIn, String> {
         if provider != "opencode" {
             return self.provider_servers.sign_in(provider, name);
         }
         let home = crate::provider_servers::home().to_string_lossy().into_owned();
         match self.opencode_mcp_login(&home, name) {
-            Ok(url) => self.provider_servers.loopback_flow("opencode", url),
+            Ok((url, attempt)) => {
+                let turns = self.clone();
+                self.provider_servers.loopback_flow("opencode", url, move || turns.opencode_mcp_login_ended(&home, &attempt))
+            }
             // A sign-in opencode finishes with a code typed back: its own
             // command, in a terminal, takes it.
             Err(error) if error.contains("with a code") => {

@@ -1,13 +1,17 @@
 //! Signing in. The daemon hosts the sign-in itself, with no terminal: Claude
 //! Code and Grok run their own `login` in the background
-//! ([`ProviderLogins::start_cli`]), and Codex keeps a `codex app-server` alive
-//! while the user approves a device code. Either way the page is opened in a
-//! browser and the `provider-login` event says how it ended. OpenCode asks
-//! which service to sign in to, so it still signs in through a terminal tab:
-//! [`command`] says what to type.
+//! ([`ProviderLogins::start_cli`]), and Codex keeps a `codex app-server` alive.
+//! Either way the page is opened in a browser and the `provider-login` event
+//! says how it ended. With that browser on this machine the CLI's own loopback
+//! listener takes the redirect and there is nothing to type; from another one,
+//! or where that does not start, the page gives a code to paste back (Claude)
+//! or takes one to approve (Codex, Grok). OpenCode asks which service to sign
+//! in to, so it still signs in through a terminal tab: [`command`] says what
+//! to type.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -25,6 +29,9 @@ use crate::usage::codex::AppServer;
 /// How long the code is waited for; the server's own code expires about then.
 const FLOW_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const START_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long Claude Code is given, once it printed its page, to hand over the
+/// one it opens itself.
+const BROWSER_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 3 });
 const TICK: Duration = Duration::from_millis(250);
 /// How long a pasted code is waited on: Claude Code checks it with its server
 /// in about a second, and either ends or says what was wrong and asks again.
@@ -62,6 +69,68 @@ fn claude_login_url(line: &str) -> Option<String> {
     link_in(line).filter(|url| url.contains("oauth")).map(str::to_string)
 }
 
+/// Stands in for Claude Code's browser (`BROWSER`): the page it opens, whose
+/// redirect its own listener takes, is not the one it prints. The script is
+/// only its owner's, and writes the page next to itself.
+struct Browser {
+    dir: PathBuf,
+}
+
+impl Browser {
+    fn new() -> std::io::Result<Self> {
+        let dir = crate::paths::tmp("sign-in").join(uuid::Uuid::new_v4().to_string());
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+        let browser = Self { dir };
+        std::fs::write(browser.script(), "#!/bin/sh\numask 077\nprintf %s \"$1\" > \"$0.tmp\" && mv \"$0.tmp\" \"$0.url\"\n")?;
+        std::fs::set_permissions(browser.script(), std::fs::Permissions::from_mode(0o700))?;
+        Ok(browser)
+    }
+
+    fn script(&self) -> PathBuf {
+        self.dir.join("open")
+    }
+
+    /// The page it was asked to open, once it was.
+    fn page(&self, within: Duration) -> Option<String> {
+        let until = Instant::now() + within;
+        loop {
+            if let Ok(url) = std::fs::read_to_string(self.dir.join("open.url")) {
+                return Some(url).filter(|url| !url.is_empty());
+            }
+            if Instant::now() >= until {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Whether a sign-in page sends the browser back to a listener on the machine
+/// that opened it.
+fn comes_back(page: &str) -> bool {
+    let Ok(page) = url::Url::parse(page) else {
+        return false;
+    };
+    page.query_pairs()
+        .find(|(key, _)| key == "redirect_uri")
+        .and_then(|(_, redirect)| url::Url::parse(&redirect).ok())
+        .is_some_and(|redirect| {
+            redirect.scheme() == "http" && matches!(redirect.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        })
+}
+
+/// The page `grok login --oauth` prints: the one it opens, whose redirect its
+/// own listener takes.
+fn grok_loopback(line: &str) -> Option<(String, String)> {
+    link_in(line).filter(|url| comes_back(url)).map(|url| (url.to_string(), String::new()))
+}
+
 /// The page `grok login --device-auth` prints, and the code it carries:
 /// `https://accounts.x.ai/oauth2/device?user_code=2MGV-88XV`.
 fn grok_device(line: &str) -> Option<(String, String)> {
@@ -81,6 +150,8 @@ struct CliLogin {
     page: fn(&str) -> Option<(String, String)>,
     /// Its page shows a code to paste back ([`ProviderLogins::submit_code`]).
     takes_code: bool,
+    /// What its `BROWSER` is, to learn the page it opens itself; Claude's only.
+    browser: Option<Browser>,
     /// The account it signs in to and that account's config folder; Claude's only.
     account: Option<String>,
     dir: Option<PathBuf>,
@@ -91,7 +162,7 @@ impl CliLogin {
         let bin = shell_path::resolve(binary).ok_or_else(|| format!("{name} is not installed"))?;
         let mut command = Command::new(bin);
         command.args(args).env("PATH", shell_path::joined()).env("NO_COLOR", "1");
-        Ok(Self { provider, name, command, page: |_| None, takes_code: false, account: None, dir: None })
+        Ok(Self { provider, name, command, page: |_| None, takes_code: false, browser: None, account: None, dir: None })
     }
 }
 
@@ -110,6 +181,21 @@ pub fn parse_flow(result: &Value) -> Option<ProviderLoginFlow> {
         login_id: text("loginId")?,
         user_code: text("userCode")?,
         verification_url: text("verificationUrl")?,
+        account: None,
+        takes_code: false,
+        opens_page: false,
+    })
+}
+
+/// The page out of an `account/login/start` of type `chatgpt`, whose redirect
+/// the app-server's own listener takes; it opens nothing.
+pub fn parse_browser_flow(result: &Value) -> Option<ProviderLoginFlow> {
+    let text = |key: &str| result.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+    Some(ProviderLoginFlow {
+        provider: "codex".into(),
+        login_id: text("loginId")?,
+        user_code: String::new(),
+        verification_url: text("authUrl")?,
         account: None,
         takes_code: false,
         opens_page: false,
@@ -184,15 +270,26 @@ impl ProviderLogins {
         true
     }
 
-    /// Starts Codex's device-code sign-in. Another flow still waiting is cancelled first.
-    pub fn start_codex(&self) -> Result<ProviderLoginFlow, String> {
+    /// Starts Codex's sign-in: with the browser on this machine (`here`) the
+    /// app-server's listener takes the redirect, else, or where that listener
+    /// does not start, a device code. Another flow still waiting is cancelled
+    /// first: it holds that listener's port.
+    pub fn start_codex(&self, here: bool) -> Result<ProviderLoginFlow, String> {
         let bin = shell_path::resolve("codex").ok_or("codex is not installed")?;
-        let mut server = AppServer::start(&bin.to_string_lossy()).ok_or("could not start `codex app-server`")?;
-        let result = server
-            .call("account/login/start", Some(json!({ "type": "chatgptDeviceCode" })), START_TIMEOUT)
-            .ok_or("Codex did not answer the sign-in request")?;
-        let flow = parse_flow(&result).ok_or("Codex did not give a sign-in code")?;
+        self.codex_login(&bin.to_string_lossy(), here)
+    }
+
+    fn codex_login(&self, bin: &str, here: bool) -> Result<ProviderLoginFlow, String> {
         self.cancel_others("codex", None);
+        let mut server = AppServer::start(bin).ok_or("could not start `codex app-server`")?;
+        let mut ask = |kind: &str| server.call("account/login/start", Some(json!({ "type": kind })), START_TIMEOUT);
+        let flow = match here.then(|| ask("chatgpt")).flatten().as_ref().and_then(parse_browser_flow) {
+            Some(flow) => flow,
+            None => {
+                let result = ask("chatgptDeviceCode").ok_or("Codex did not answer the sign-in request")?;
+                parse_flow(&result).ok_or("Codex did not give a sign-in code")?
+            }
+        };
         let stopped = self.hold(&flow.login_id, "codex", None);
         let host = self.clone();
         let login_id = flow.login_id.clone();
@@ -201,38 +298,52 @@ impl ProviderLogins {
     }
 
     /// Starts `claude auth login` for the account in config folder `dir` (the
-    /// default's without one). The CLI opens the browser itself where it can and
-    /// finishes when the page comes back; the URL it prints is for anywhere else,
-    /// and that page shows a code to paste back ([`Self::submit_code`]).
-    pub fn start_claude(&self, dir: Option<PathBuf>, account: Option<String>) -> Result<ProviderLoginFlow, String> {
+    /// default's without one). The CLI opens a page whose redirect its own
+    /// listener takes, and prints another that shows a code to paste back
+    /// ([`Self::submit_code`]), for a browser anywhere else. With the browser
+    /// on this machine (`here`) Crew opens the first one, which the CLI hands
+    /// to its `BROWSER`.
+    pub fn start_claude(&self, dir: Option<PathBuf>, account: Option<String>, here: bool) -> Result<ProviderLoginFlow, String> {
         let mut cli = CliLogin::new("claude", "Claude Code", "claude", &["auth", "login"])?;
         if let Some(dir) = &dir {
             cli.command.env(crate::agent_accounts::CLAUDE_ENV, dir);
         }
         cli.page = |line| claude_login_url(line).map(|url| (url, String::new()));
         cli.takes_code = true;
+        // Without the stand-in it signs in as from another machine.
+        cli.browser = here.then(Browser::new).and_then(Result::ok);
         cli.account = account;
         cli.dir = dir;
         self.start_cli(cli)
     }
 
-    /// Starts `grok login --device-auth`: it opens the page with its code filled
-    /// in where it can, and finishes once the code is approved there. A device
-    /// code rather than its default loopback login, so it also signs in on a
-    /// machine whose browser is not the one in front of the user.
-    pub fn start_grok(&self) -> Result<ProviderLoginFlow, String> {
-        let mut cli = CliLogin::new("grok", "Grok", "grok", &["login", "--device-auth"])?;
-        cli.command.envs(crate::providers::grok::isolation_env());
-        cli.page = grok_device;
-        self.start_cli(cli)
+    /// Starts `grok login`: with the browser on this machine (`here`) its
+    /// loopback sign-in (`--oauth`), else, or where that gives no page, a
+    /// device code. Either way the CLI opens the page itself where it can.
+    pub fn start_grok(&self, here: bool) -> Result<ProviderLoginFlow, String> {
+        let login = |args: &[&str], page| {
+            let mut cli = CliLogin::new("grok", "Grok", "grok", args)?;
+            cli.command.envs(crate::providers::grok::isolation_env());
+            cli.page = page;
+            self.start_cli(cli)
+        };
+        if here {
+            if let Ok(flow) = login(&["login", "--oauth"], grok_loopback) {
+                return Ok(flow);
+            }
+        }
+        login(&["login", "--device-auth"], grok_device)
     }
 
     /// Runs a CLI's login with no terminal until it prints the page to sign in
     /// on; [`Self::wait_cli`] then holds it until it exits. Another flow for the
     /// same account is cancelled first: two logins would fight over its credentials.
     fn start_cli(&self, cli: CliLogin) -> Result<ProviderLoginFlow, String> {
-        let CliLogin { provider, name, mut command, page, takes_code, account, dir } = cli;
+        let CliLogin { provider, name, mut command, page, takes_code, browser, account, dir } = cli;
         self.cancel_others(provider, account.as_deref());
+        if let Some(browser) = &browser {
+            command.env("BROWSER", browser.script());
+        }
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|e| format!("{name}: {e}"))?;
         let (lines_tx, lines) = mpsc::channel::<Said>();
@@ -258,7 +369,7 @@ impl ProviderLogins {
         drop(lines_tx);
         let deadline = Instant::now() + START_TIMEOUT;
         let mut said = Vec::new();
-        let (url, user_code) = loop {
+        let (mut url, user_code) = loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match lines.recv_timeout(left) {
                 Ok(line) => {
@@ -275,6 +386,11 @@ impl ProviderLogins {
                 }
             }
         };
+        // The page the CLI opened by itself, which Crew opens in its place.
+        let opened = browser.and_then(|browser| browser.page(BROWSER_TIMEOUT));
+        let automatic = opened.as_deref().is_some_and(comes_back);
+        let opens_page = opened.is_none();
+        url = opened.unwrap_or(url);
         let login_id = uuid::Uuid::new_v4().to_string();
         if let Some(stdin) = child.stdin.take().filter(|_| takes_code) {
             self.codes.lock().unwrap_or_else(|e| e.into_inner()).insert(login_id.clone(), stdin);
@@ -289,8 +405,8 @@ impl ProviderLogins {
             user_code,
             verification_url: url,
             account,
-            takes_code,
-            opens_page: true,
+            takes_code: takes_code && !automatic,
+            opens_page,
         })
     }
 
@@ -539,7 +655,16 @@ mod tests {
     fn fake(provider: &'static str, printed: &str, then: &str) -> CliLogin {
         let mut command = Command::new("sh");
         command.args(["-c", &format!("printf '%b' '{printed}'; {then}")]);
-        CliLogin { provider, name: "Fake", command, page: grok_device, takes_code: false, account: None, dir: None }
+        CliLogin {
+            provider,
+            name: "Fake",
+            command,
+            page: grok_device,
+            takes_code: false,
+            browser: None,
+            account: None,
+            dir: None,
+        }
     }
 
     fn listening(logins: &ProviderLogins) -> Receiver<ProviderLoginEvent> {
@@ -693,5 +818,125 @@ mod tests {
         assert_eq!((event.phase, event.error.as_deref()), (ProviderLoginPhase::Failed, Some("denied")));
         assert!(parse_completed(&json!({ "method": "account/updated", "params": {} }), "L1").is_none());
         assert!(parse_completed(&json!({ "id": 3, "result": {} }), "L1").is_none());
+    }
+
+    /// Claude's login whose browser is Crew's stand-in: it hands `opened` to
+    /// it, as the CLI does, then prints the page to open from anywhere.
+    fn claude_browser(opened: &str, then: &str) -> CliLogin {
+        let printed = "If the browser did not open, visit: https://claude.com/cai/oauth/authorize?code=true\\n";
+        let mut command = Command::new("sh");
+        command.args(["-c", &format!("[ -n \"{opened}\" ] && \"$BROWSER\" \"{opened}\"; printf '%b' '{printed}'; {then}")]);
+        command.env_remove("BROWSER");
+        CliLogin {
+            provider: "claude",
+            name: "Fake",
+            command,
+            page: |line| claude_login_url(line).map(|url| (url, String::new())),
+            takes_code: true,
+            browser: Browser::new().ok(),
+            account: None,
+            dir: None,
+        }
+    }
+
+    const PRINTED: &str = "https://claude.com/cai/oauth/authorize?code=true";
+
+    #[test]
+    fn claudes_own_page_is_the_one_opened_and_it_takes_no_code() {
+        let logins = ProviderLogins::new();
+        let ended = listening(&logins);
+        let opened = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A5123%2Fcallback";
+        let cli = claude_browser(opened, "sleep 0.3");
+        let dir = cli.browser.as_ref().unwrap().dir.clone();
+        let flow = logins.start_cli(cli).unwrap();
+        assert_eq!(flow.verification_url, opened);
+        assert!(!flow.opens_page && !flow.takes_code, "{flow:?}");
+        assert!(!dir.exists(), "the page is not left on disk");
+        assert_eq!(ended.recv_timeout(Duration::from_secs(5)).unwrap().phase, ProviderLoginPhase::Done);
+    }
+
+    #[test]
+    fn a_page_claude_opens_that_does_not_come_back_still_takes_a_code() {
+        let logins = ProviderLogins::new();
+        let flow = logins.start_cli(claude_browser(PRINTED, "sleep 30")).unwrap();
+        assert_eq!(flow.verification_url, PRINTED);
+        assert!(!flow.opens_page && flow.takes_code, "{flow:?}");
+        logins.cancel(&flow.login_id);
+    }
+
+    #[test]
+    fn a_claude_that_leaves_the_stand_in_alone_signs_in_with_a_code() {
+        let logins = ProviderLogins::new();
+        let flow = logins.start_cli(claude_browser("", "sleep 30")).unwrap();
+        assert_eq!(flow.verification_url, PRINTED);
+        assert!(flow.opens_page && flow.takes_code, "{flow:?}");
+        logins.cancel(&flow.login_id);
+    }
+
+    #[test]
+    fn only_a_redirect_to_a_loopback_comes_back() {
+        for page in [
+            "https://a.example/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback",
+            "https://a.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1%2Fcallback",
+        ] {
+            assert!(comes_back(page), "{page}");
+        }
+        for page in [
+            "https://a.example/authorize?redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback",
+            "https://a.example/authorize?redirect_uri=http%3A%2F%2Flocalhost.evil.example%2Fcallback",
+            "https://accounts.x.ai/oauth2/device?user_code=AB-12",
+        ] {
+            assert!(!comes_back(page), "{page}");
+        }
+    }
+
+    #[test]
+    fn groks_loopback_page_is_read_off_its_line() {
+        let page = "https://auth.x.ai/oauth2/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A52751%2Fcallback&state=s";
+        assert_eq!(grok_loopback(&format!("  {page}")), Some((page.to_string(), String::new())));
+        assert_eq!(grok_loopback("https://accounts.x.ai/oauth2/device?user_code=AB-12"), None);
+    }
+
+    /// An app-server that answers `chatgpt` with `browser` and a device code.
+    fn codex_server(browser: &str) -> (PathBuf, String) {
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    rec = json.loads(line)
+    if "id" not in rec:
+        continue
+    kind = (rec.get("params") or {{}}).get("type")
+    if rec["method"] != "account/login/start":
+        print(json.dumps({{"id": rec["id"], "result": {{}}}}), flush=True)
+    elif kind == "chatgpt":
+        print(json.dumps(dict(id=rec["id"], **{browser})), flush=True)
+    else:
+        print(json.dumps({{"id": rec["id"], "result": {{"loginId": "D1", "userCode": "ABCD-1234", "verificationUrl": "https://auth.openai.com/codex/device"}}}}), flush=True)
+"#
+        );
+        let dir = std::env::temp_dir().join(format!("crew-codex-login-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = crate::fakes::install(&dir, "codex", &script).to_string_lossy().into_owned();
+        (dir, bin)
+    }
+
+    #[test]
+    fn codex_signs_in_with_its_listener_here_and_a_code_elsewhere_or_without_it() {
+        let started =
+            r#"{"result": {"type": "chatgpt", "loginId": "B1", "authUrl": "https://auth.openai.com/oauth/authorize?x=1"}}"#;
+        let (_dir, bin) = codex_server(started);
+        let logins = ProviderLogins::new();
+        let flow = logins.codex_login(&bin, true).unwrap();
+        assert_eq!((flow.login_id.as_str(), flow.user_code.as_str()), ("B1", ""));
+        assert_eq!(flow.verification_url, "https://auth.openai.com/oauth/authorize?x=1");
+        assert!(!flow.opens_page && !flow.takes_code);
+        let elsewhere = logins.codex_login(&bin, false).unwrap();
+        assert_eq!(elsewhere.user_code, "ABCD-1234");
+
+        let (_dir, bin) = codex_server(r#"{"error": {"code": -32603, "message": "Port 127.0.0.1:1457 is already in use"}}"#);
+        let flow = logins.codex_login(&bin, true).unwrap();
+        assert_eq!((flow.login_id.as_str(), flow.user_code.as_str()), ("D1", "ABCD-1234"));
+        logins.cancel(&flow.login_id);
     }
 }

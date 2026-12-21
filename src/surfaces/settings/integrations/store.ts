@@ -22,8 +22,7 @@ import {
   vaultCallback,
 } from "../../../lib/api";
 import { onConnected } from "../../../lib/client/registry";
-import { opensInSystemBrowser } from "../../../lib/browser/bridge";
-import { abortSignIn, catchRedirect } from "../../../lib/signInWindow";
+import { abortSignIn, catchRedirect, CONTINUE_SIGN_IN } from "../../../lib/signInPage";
 import { ensureMembers, loadVault, watchMembers } from "./vault";
 import type { BuiltinConnector, Connector, ConnectorAccount, RegistryServer, SignIn } from "../../../lib/protocol";
 import { toast } from "../ui";
@@ -42,8 +41,6 @@ export type Flow = {
   /** Known once the daemon has made (or picked) the account. */
   accountId: string | null;
   stage: FlowStage;
-  /** It runs in the person's browser (Google's), so nothing of Crew's shows it and they may want out. */
-  inBrowser?: boolean | undefined;
   /** Why it failed, in one line. */
   error?: string | undefined;
 };
@@ -223,9 +220,8 @@ function signIn(connectorId: string, accountId: string | null, loginHint: string
     try {
       started = await connectorConnect({ connectorId, accountId, label: null, loginHint, workspaces });
       running.set(id, started.state);
-      const inBrowser = opensInSystemBrowser({ authUrl: started.authUrl, redirectUri: started.redirectUri });
-      stage(id, { accountId: started.accountId, stage: "waiting", inBrowser });
-      // Main catches the redirect, in its window or on its listener; this Mac's vault redeems it.
+      // The page is in the person's browser; Crew hears the redirect, and this Mac's vault redeems it.
+      stage(id, { accountId: started.accountId, stage: "waiting" });
       const url = await catchRedirect(started);
       running.delete(id);
       if (url === null) {
@@ -266,10 +262,10 @@ export function cancelFlow(id: number) {
 }
 
 /** A sign-in the person has to finish in their browser, and can cancel from here. */
-export const waitsInBrowser = (flow: Flow | undefined): boolean => flow?.stage === "waiting" && flow.inBrowser === true;
+export const waitsInBrowser = (flow: Flow | undefined): boolean => flow?.stage === "waiting";
 
 /** What a row says about a running sign-in. */
-export const flowLine = (flow: Flow | undefined) => (waitsInBrowser(flow) ? "Continue in your browser" : "Signing in…");
+export const flowLine = (flow: Flow | undefined) => (waitsInBrowser(flow) ? CONTINUE_SIGN_IN : "Signing in…");
 
 /* ── Actions ──────────────────────────────────────────────────────────── */
 

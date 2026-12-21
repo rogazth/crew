@@ -86,9 +86,11 @@ pub struct ProviderServerOff {
     pub off: bool,
 }
 
-/// What `provider_server_sign_in` answers: a page for Crew's sign-in window,
-/// whose redirect the window catches and hands to `provider_server_callback`;
-/// or, for a CLI that only signs in on its own, a command for a terminal tab.
+/// What `provider_server_sign_in` answers: a page Crew opens in the browser of
+/// the person's Mac, whose redirect either Crew catches and hands to
+/// `provider_server_callback`, or the CLI's own listener takes, which
+/// `provider_server_sign_in_status` follows; or, for a CLI that only signs in
+/// on its own, a command for a terminal tab.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", tag = "kind", rename_all = "snake_case")]
@@ -108,6 +110,19 @@ pub enum ProviderSignIn {
     Terminal {
         command: Vec<String>,
     },
+}
+
+/// `provider_server_sign_in_status`: how a sign-in whose CLI takes the
+/// redirect itself is going.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct ProviderSignInStatus {
+    pub waiting: bool,
+    /// Why it failed, once it no longer waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]

@@ -20,7 +20,7 @@ import {
   setSitePermissions,
 } from "./guests";
 import { answer } from "./prompts";
-import { registerSignInIpc } from "./sign-in-window";
+import { registerSignInIpc } from "./sign-in-ipc";
 import { answerClose, bindTab } from "./tab-guests";
 
 const TOKEN = /^[A-Za-z0-9-]{1,64}$/;

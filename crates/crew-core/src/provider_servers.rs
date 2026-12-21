@@ -19,8 +19,12 @@
 //!
 //! Signing in runs through the CLI on this machine, so its credential stays
 //! in the CLI's store. Claude takes Crew's redirect and is handed the caught
-//! URL; Codex and opencode listen on their own loopback, which the
-//! caught URL is sent to from here. A URL that carries a code is never logged.
+//! URL, or listens itself for a server that refuses that redirect. Codex and
+//! opencode listen on their own loopback. With the browser on this machine
+//! those listeners take the redirect on their own and the app asks
+//! [`ProviderServers::status`] how it went; from another machine the app
+//! catches it and it is sent to them from here. A URL that carries a code is
+//! never logged.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Write};
@@ -32,7 +36,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crew_protocol::{McpState, ProviderInventory, ProviderServer, ProviderSignIn};
+use crew_protocol::{McpState, ProviderInventory, ProviderServer, ProviderSignIn, ProviderSignInStatus};
 use serde_json::{json, Map, Value};
 
 use crate::providers::claude::{build_control_request, parse_control_response};
@@ -42,9 +46,9 @@ use crate::store::{now_millis, Store};
 /// Every provider whose servers Crew lists, in the page's order.
 pub const PROVIDERS: [&str; 4] = ["claude", "codex", "opencode", "grok"];
 
-/// Where a Claude sign-in sends the browser: the redirect Crew's sign-in
-/// window catches. Claude falls back to its own loopback for a server with a
-/// fixed client, and the page's own `redirect_uri` is what the flow keeps.
+/// Where a Claude sign-in sends the browser: the redirect Crew's own listener
+/// catches. Claude falls back to its own loopback for a server with a fixed
+/// client, and the page's own `redirect_uri` is what the flow keeps.
 pub use crate::connectors::flow::REDIRECT_URI;
 
 /// How long a sign-in waits for its redirect before its process is ended.
@@ -59,6 +63,13 @@ const SETTLE_POLL: Duration = Duration::from_millis(if cfg!(test) { 100 } else {
 /// redirect is in (Claude exchanges the code before it answers).
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(60);
 const FINISH_TIMEOUT: Duration = Duration::from_secs(90);
+/// How often a sign-in whose CLI takes the redirect itself is looked at.
+const WATCH_POLL: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 500 });
+/// How long a CLI is given to exchange the code once its listener took the
+/// redirect and closed.
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 30 });
+const UNFINISHED: &str = "The sign-in did not finish. Try again.";
+const EXPIRED: &str = "The sign-in took too long. Try again.";
 /// How long `mcp disable` and `mcp enable` may take.
 const TOGGLE_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -419,6 +430,13 @@ fn loopback(url: &url::Url) -> bool {
     url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
 }
 
+/// Whether something listens on `port` of either loopback address.
+fn listening(port: u16) -> bool {
+    [SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port))]
+        .iter()
+        .any(|addr| TcpStream::connect_timeout(addr, WATCH_POLL).is_ok())
+}
+
 /// Whether a caught redirect is the one a flow waits for: the flow's redirect
 /// URI, origin and path, carrying the flow's `state`. Says why not without
 /// repeating the URL, which can carry a code.
@@ -697,6 +715,28 @@ impl ClaudeProbe {
     }
 }
 
+impl ClaudeProbe {
+    /// Waits for `server` to say it is connected, as it does once the code its
+    /// listener took is exchanged.
+    fn connected(&mut self, server: &str, within: Duration) -> Result<(), String> {
+        let until = Instant::now() + within;
+        while Instant::now() < until {
+            let status = self.ask(json!({ "subtype": "mcp_status" }), LIST_TIMEOUT)?;
+            let connected = status.get("mcpServers").and_then(Value::as_array).is_some_and(|servers| {
+                servers.iter().filter_map(as_record).any(|row| {
+                    string_field(Some(row), "name").as_deref() == Some(server)
+                        && string_field(Some(row), "status").as_deref() == Some("connected")
+                })
+            });
+            if connected {
+                return Ok(());
+            }
+            thread::sleep(WATCH_POLL);
+        }
+        Err(UNFINISHED.into())
+    }
+}
+
 impl Drop for ClaudeProbe {
     fn drop(&mut self) {
         unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
@@ -844,6 +884,9 @@ struct Inner {
     /// stale when it lands, so it reads again.
     again: Mutex<BTreeSet<String>>,
     flows: Mutex<HashMap<String, Flow>>,
+    /// How the sign-ins that ended with no `callback` went, by state: the
+    /// error of the ones that failed.
+    ended: Mutex<HashMap<String, (Instant, Option<String>)>>,
     listener: Mutex<Option<Listener>>,
 }
 
@@ -878,6 +921,7 @@ impl ProviderServers {
                 lists: Mutex::new(lists),
                 again: Mutex::new(BTreeSet::new()),
                 flows: Mutex::new(HashMap::new()),
+                ended: Mutex::new(HashMap::new()),
                 listener: Mutex::new(None),
             }),
         }
@@ -1159,6 +1203,7 @@ impl ProviderServers {
 
     fn sweep_flows(&self) {
         lock(&self.inner.flows).retain(|_, flow| flow.started.elapsed() < FLOW_TTL);
+        lock(&self.inner.ended).retain(|_, (at, _)| at.elapsed() < FLOW_TTL);
     }
 
     fn server(&self, provider: &str, name: &str) -> Option<ProviderServer> {
@@ -1166,7 +1211,7 @@ impl ProviderServers {
     }
 
     /// Starts signing in to one of a CLI's servers. Claude, Codex and Grok
-    /// answer the page for Crew's sign-in window.
+    /// answer the page Crew opens for the person.
     /// opencode's is started by the turns, which hold its server
     /// ([`ProviderServers::loopback_flow`]).
     pub fn sign_in(&self, provider: &str, name: &str) -> Result<ProviderSignIn, String> {
@@ -1198,21 +1243,50 @@ impl ProviderServers {
         let (url_state, redirect_uri) = auth_url_parts(&auth_url).ok_or("Claude Code's sign-in page names no redirect.")?;
         let state = string_field(as_record(&answer), "state").unwrap_or(url_state);
         let (tx, rx) = mpsc::channel::<FlowMsg>();
+        // Claude listens itself where the server refuses Crew's redirect.
+        let listens = url::Url::parse(&redirect_uri).ok().filter(|url| redirect_uri != REDIRECT_URI && loopback(url));
+        let port = listens.and_then(|url| url.port_or_known_default());
         let server = name.to_string();
         let host = self.clone();
         let key = state.clone();
+        self.add_flow(&state, "claude", &redirect_uri, Answer::Process(tx));
         thread::spawn(move || {
             // The process lives until its redirect is in, or the flow ends.
-            if let Ok(FlowMsg::Callback { url, reply }) = rx.recv_timeout(FLOW_TTL) {
-                let done = probe
-                    .ask(json!({ "subtype": "mcp_oauth_callback_url", "serverName": server, "callbackUrl": url }), FINISH_TIMEOUT)
-                    .map(|_| ());
-                let _ = reply.send(done);
+            let deadline = Instant::now() + FLOW_TTL;
+            loop {
+                let wait = match port {
+                    Some(_) => WATCH_POLL,
+                    None => deadline.saturating_duration_since(Instant::now()),
+                };
+                match rx.recv_timeout(wait) {
+                    Ok(FlowMsg::Callback { url, reply }) => {
+                        let done = probe
+                            .ask(
+                                json!({ "subtype": "mcp_oauth_callback_url", "serverName": server, "callbackUrl": url }),
+                                FINISH_TIMEOUT,
+                            )
+                            .map(|_| ());
+                        let _ = reply.send(done);
+                        break;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if Instant::now() >= deadline {
+                            host.end(&key, Err(EXPIRED.into()));
+                            break;
+                        }
+                        // Its listener closes once it has the redirect, before
+                        // it has exchanged the code.
+                        if port.is_some_and(|port| !listening(port)) {
+                            host.end(&key, probe.connected(&server, EXCHANGE_TIMEOUT));
+                            break;
+                        }
+                    }
+                }
             }
             drop(probe);
             lock(&host.inner.flows).remove(&key);
         });
-        self.add_flow(&state, "claude", &redirect_uri, Answer::Process(tx));
         Ok(ProviderSignIn::Browser { state, auth_url, redirect_uri })
     }
 
@@ -1228,6 +1302,7 @@ impl ProviderServers {
         let host = self.clone();
         let key = state.clone();
         let server = name.to_string();
+        self.add_flow(&state, "codex", &redirect_uri, Answer::Process(tx));
         thread::spawn(move || {
             let deadline = Instant::now() + FLOW_TTL;
             // Codex's listener takes the redirect while its app-server lives.
@@ -1255,8 +1330,8 @@ impl ProviderServers {
                 }
                 None
             };
-            while Instant::now() < deadline {
-                match rx.recv_timeout(Duration::from_millis(500)) {
+            loop {
+                match rx.recv_timeout(WATCH_POLL) {
                     Ok(FlowMsg::Callback { url, reply }) => {
                         let done = loopback_get(&url).and_then(|()| {
                             completed(&app, FINISH_TIMEOUT)
@@ -1266,8 +1341,12 @@ impl ProviderServers {
                         break;
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if completed(&app, Duration::ZERO).is_some() {
-                            host.refresh(&["codex"]);
+                        if let Some(done) = completed(&app, Duration::ZERO) {
+                            host.end(&key, done);
+                            break;
+                        }
+                        if Instant::now() >= deadline {
+                            host.end(&key, Err(EXPIRED.into()));
                             break;
                         }
                     }
@@ -1277,12 +1356,11 @@ impl ProviderServers {
             drop(app);
             lock(&host.inner.flows).remove(&key);
         });
-        self.add_flow(&state, "codex", &redirect_uri, Answer::Process(tx));
         Ok(ProviderSignIn::Browser { state, auth_url, redirect_uri })
     }
 
-    /// Grok signs in only from its TUI, so Crew signs in itself, in its own
-    /// window, and writes the grant into Grok's credential store, where Grok
+    /// Grok signs in only from its TUI, so Crew signs in itself, with its own
+    /// redirect, and writes the grant into Grok's credential store, where Grok
     /// uses and refreshes it (`grok.rs`). A thread holds the flow until its
     /// redirect is in.
     fn grok_sign_in(&self, name: &str) -> Result<ProviderSignIn, String> {
@@ -1315,9 +1393,14 @@ impl ProviderServers {
     }
 
     /// A sign-in whose CLI listens on its own loopback with nothing for Crew
-    /// to hold (opencode's shared server): the caught redirect is requested
-    /// there.
-    pub fn loopback_flow(&self, provider: &str, auth_url: String) -> Result<ProviderSignIn, String> {
+    /// to hold (opencode's shared server): `ended` says how it went, once it
+    /// has, and a redirect the app caught is requested there.
+    pub fn loopback_flow(
+        &self,
+        provider: &str,
+        auth_url: String,
+        mut ended: impl FnMut() -> Option<Result<(), String>> + Send + 'static,
+    ) -> Result<ProviderSignIn, String> {
         self.sweep_flows();
         let (state, redirect_uri) = auth_url_parts(&auth_url).ok_or("The sign-in page names no redirect.")?;
         let parsed = url::Url::parse(&redirect_uri).map_err(|_| "The sign-in page names no redirect.".to_string())?;
@@ -1325,7 +1408,44 @@ impl ProviderServers {
             return Err("The sign-in redirects off this machine, which Crew cannot hand over.".into());
         }
         self.add_flow(&state, provider, &redirect_uri, Answer::Loopback);
+        let (host, key) = (self.clone(), state.clone());
+        thread::spawn(move || {
+            let deadline = Instant::now() + FLOW_TTL;
+            // Gone from the flows once cancelled or finished by `callback`.
+            while host.waiting(&key) {
+                if let Some(done) = ended() {
+                    host.end(&key, done);
+                } else if Instant::now() >= deadline {
+                    host.end(&key, Err(EXPIRED.into()));
+                } else {
+                    thread::sleep(WATCH_POLL);
+                }
+            }
+        });
         Ok(ProviderSignIn::Browser { state, auth_url, redirect_uri })
+    }
+
+    /// Ends a sign-in that finished with no `callback`, keeping how it went for
+    /// [`Self::status`]; nothing when it was cancelled meanwhile.
+    fn end(&self, state: &str, done: Result<(), String>) {
+        let Some(flow) = lock(&self.inner.flows).remove(state) else {
+            return;
+        };
+        lock(&self.inner.ended).insert(state.to_string(), (Instant::now(), done.err()));
+        self.refresh(&[flow.provider.as_str()]);
+    }
+
+    /// Whether the sign-in on `state` still waits, and why it failed if it did:
+    /// what the app asks while a CLI's own listener takes the redirect.
+    pub fn status(&self, state: &str) -> ProviderSignInStatus {
+        if self.waiting(state) {
+            return ProviderSignInStatus { waiting: true, error: None };
+        }
+        let error = match lock(&self.inner.ended).get(state) {
+            Some((_, error)) => error.clone(),
+            None => Some(UNFINISHED.into()),
+        };
+        ProviderSignInStatus { waiting: false, error }
     }
 
     fn add_flow(&self, state: &str, provider: &str, redirect_uri: &str, answer: Answer) {
@@ -1335,7 +1455,7 @@ impl ProviderServers {
         );
     }
 
-    /// Finishes a sign-in with the redirect Crew's window caught, then reads
+    /// Finishes a sign-in with the redirect the app caught, then reads
     /// that provider's servers again. A redirect that is not the flow's is
     /// refused, and the flow keeps waiting for its own.
     pub fn callback(&self, state: &str, url: &str) -> Result<(), String> {

@@ -2726,12 +2726,13 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             json(block(move || crew_core::agent_accounts::list(&store, &provider, refresh)).await?)
         }
         "provider_account_create" => {
-            let proto::AgentAccountCreate { provider } = parse(params)?;
+            let proto::AgentAccountCreate { provider, same_machine } = parse(params)?;
+            let here = same_machine.unwrap_or(false);
             let (store, logins) = (hosts.store.clone(), hosts.provider_logins.clone());
             json(
                 block(move || {
                     let (id, dir) = crew_core::agent_accounts::begin(&provider)?;
-                    logins.start_claude(Some(dir), Some(id.clone())).inspect_err(|_| {
+                    logins.start_claude(Some(dir), Some(id.clone()), here).inspect_err(|_| {
                         crew_core::agent_accounts::settle(&store, &id, false);
                     })
                 })
@@ -2789,12 +2790,13 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             Ok(Value::Null)
         }
         "provider_login_start" => {
-            let proto::ProviderRef { provider, account, session_id } = parse(params)?;
+            let proto::ProviderRef { provider, account, session_id, same_machine } = parse(params)?;
+            let here = same_machine.unwrap_or(false);
             let (logins, store) = (hosts.provider_logins.clone(), hosts.store.clone());
             let flow = block(move || {
                 let flow = match provider.as_str() {
-                    "codex" => logins.start_codex(),
-                    "grok" => logins.start_grok(),
+                    "codex" => logins.start_codex(here),
+                    "grok" => logins.start_grok(here),
                     "claude" => {
                         // From a chat: the account its workspace runs on, which may not be the default.
                         let account = match (account, &session_id) {
@@ -2812,7 +2814,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                             .map(|id| crew_core::agent_accounts::account_dir(&store, id))
                             .transpose()?
                             .flatten();
-                        logins.start_claude(dir, account)
+                        logins.start_claude(dir, account, here)
                     }
                     _ => Err(format!("{provider} signs in through a terminal; there is no in-app flow")),
                 }?;
@@ -2923,6 +2925,10 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let proto::ProviderServerCallback { state, url } = parse(params)?;
             let servers = hosts.turns.provider_servers().clone();
             json(block(move || servers.callback(&state, &url).map(|()| servers.list())).await?)
+        }
+        "provider_server_sign_in_status" => {
+            let proto::SignInCancel { state } = parse(params)?;
+            json(hosts.turns.provider_servers().status(&state))
         }
         "provider_server_sign_in_cancel" => {
             let proto::SignInCancel { state } = parse(params)?;
@@ -4635,7 +4641,7 @@ mod tests {
     }
 
     /// The whole of a connector on this Mac: installed by URL, signed in
-    /// through the redirect the window would catch, its tools listed with the
+    /// through the redirect Crew would catch, its tools listed with the
     /// destructive one off, and then reached by a session through its shim's
     /// calls, which the daemon answers for the account that name means for
     /// that session and no other.
@@ -4653,7 +4659,6 @@ mod tests {
         let connector: proto::Connector = serde_json::from_value(added.result.expect("added")).unwrap();
         let started = rpc(&mut ws, 61, "connector_connect", serde_json::json!({ "connectorId": connector.id })).await;
         let sign_in: proto::SignIn = serde_json::from_value(started.result.expect("sign in")).unwrap();
-        assert!(!sign_in.incognito, "the first account has nobody to hide from");
         // What the tab would do: follow the page to its redirect, and stop there.
         let answer = net::client().get(&sign_in.auth_url).send().await.expect("authorize");
         let caught = answer.headers()["location"].to_str().unwrap().to_string();

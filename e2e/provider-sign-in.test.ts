@@ -1,13 +1,12 @@
 // A provider's login that lapsed: every chat whose turn it stopped shows the
 // card to sign in. The login runs on the machine with no terminal, the card
-// following it (a code to paste is the one dialog), and once it is done each
-// of those chats goes on with what it was asked, without it being sent again;
-// a chat the login did not stop is left alone.
+// following it: the page opens in the browser and the CLI hears its own
+// redirect, with no code to paste. A CLI that can't do that falls back to a
+// code. Once it is done each of those chats goes on with what it was asked,
+// without it being sent again; a chat the login did not stop is left alone.
 //
-// From Settings › Providers, Grok and Codex sign in with no terminal: the
-// machine runs the login, the provider's card shows the code to check on the
-// page, and says signed in once the page approves it. A Codex chat's card
-// does the same, and the chat goes on.
+// From Settings › Providers, Grok and Codex sign in the same way, and show a
+// code to check on the page where the CLI can't hear the browser.
 import assert from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -44,6 +43,7 @@ const blocks = async (session: Session) =>
   (await crew.request<{ blocks: Block[] }>("transcript_tail", { sessionId: session.id, limit: 50 })).blocks;
 const says = async (session: Session, text: string) => (await blocks(session)).some((block) => block.text === text);
 const card = () => crew.window.locator("[data-auth-card]:visible");
+const openedPages = async () => (await readFile(path.join(crew.home, "xdg-open.log"), "utf8").catch(() => "")).split("\n").filter(Boolean);
 const shot = async (name: string) => {
   if (process.env.E2E_SHOTS) await crew.window.screenshot({ path: path.join(process.env.E2E_SHOTS, `${name}.png`) });
 };
@@ -77,7 +77,21 @@ test("a login picks up every chat it stopped, and leaves the others alone", asyn
   assert.match(await card().innerText(), /Claude is signed out[\s\S]*Sign in to continue/);
   await shot("chat-1-signed-out");
 
-  // The login runs on the machine, with no terminal: the card waits on the browser.
+  // The login runs on the machine, with no terminal. The page whose redirect the CLI hears opens in the
+  // browser, Reopen opens it again, and no code is asked for. Cancel gives it up.
+  const claudePages = async () => (await openedPages()).filter((url) => url.includes("claude.com") && url.includes("localhost%3A54545"));
+  await card().getByRole("button", { name: "Sign in" }).click();
+  await card().getByText("Finish signing in in your browser").waitFor();
+  await waitFor(async () => (await claudePages()).length === 1, { message: "the CLI's page opens" });
+  await shoot("chat-claude-waiting");
+  await card().getByRole("button", { name: "Reopen" }).click();
+  await waitFor(async () => (await claudePages()).length === 2, { message: "Reopen opens the same page" });
+  assert.equal(await crew.window.getByRole("dialog").count(), 0, "a code was asked for");
+  await card().getByRole("button", { name: "Cancel" }).click();
+  await card().getByRole("button", { name: "Sign in" }).waitFor();
+
+  // A CLI that doesn't hand Crew its page: the code it prints one for is the way.
+  await writeFile(path.join(crew.home, "fake-claude-no-browser"), "");
   const tabs = crew.window.locator('[data-tab-strip] [role="tab"]');
   const before = await tabs.count();
   await card().getByRole("button", { name: "Sign in" }).click();
@@ -165,6 +179,25 @@ test("a login picks up every chat it stopped, and leaves the others alone", asyn
   await shot("chat-4-picked-up");
 });
 
+test("a Claude chat goes on once the browser sign-in ends, with nothing to paste", async () => {
+  const [workspace] = crew.workspaces;
+  assert.ok(workspace);
+  await rm(path.join(crew.home, "fake-claude-no-browser"));
+  await rm(path.join(crew.home, "fake-claude-approve"), { force: true });
+  await writeFile(path.join(crew.home, "fake-claude-signed-out"), "");
+  const session = await newSession(crew, workspace.id);
+  await sendInChat(crew, "write the notes");
+  await card().waitFor();
+  await card().getByRole("button", { name: "Sign in" }).click();
+  await card().getByText("Finish signing in in your browser").waitFor();
+  await writeFile(path.join(crew.home, "fake-claude-approve"), "");
+  await waitFor(async () => (await says(session, "Signed in and picking up where it left off.")) && (await says(session, "Reply 1: write the notes")), {
+    message: "the chat goes on after the login",
+    timeout: 20_000,
+  });
+  assert.equal(await crew.window.getByRole("dialog").count(), 0, "the sign-in opened a dialog");
+});
+
 test("Grok and Codex sign in from Settings with no terminal", async () => {
   for (const name of ["fake-grok-signed-out", "fake-codex-signed-out"]) await writeFile(path.join(crew.home, name), "");
   await installFakeGrok(crew);
@@ -175,18 +208,14 @@ test("Grok and Codex sign in from Settings with no terminal", async () => {
   await pressChord(crew, `${MOD}+,`);
   await page.getByRole("button", { name: "Providers", exact: true }).click();
   await page.getByRole("button", { name: "Check updates" }).click();
-  const opened = async () => (await readFile(path.join(crew.home, "xdg-open.log"), "utf8").catch(() => "")).split("\n");
-
   const grok = page.locator('[data-setting="provider-grok"]');
   await grok.getByRole("button", { name: "Sign in", exact: true }).click({ timeout: 30_000 });
-  await grok.getByText("FAKE-GROK", { exact: true }).waitFor();
   await grok.getByText("Finish signing in in your browser").waitFor();
-  await grok.getByText("Enter this code on the page if it asks.").waitFor();
-  await shoot("settings-grok-code");
+  await shoot("settings-grok-waiting");
   const grokRuns = (await readFile(path.join(crew.home, "fake-grok.log"), "utf8")).split("\n").filter(Boolean);
-  assert.ok(grokRuns.some((line) => JSON.parse(line).argv.join(" ") === "login --device-auth"), "the login runs as `grok login --device-auth`");
+  assert.ok(grokRuns.some((line) => JSON.parse(line).argv.join(" ") === "login --oauth"), "the login runs as `grok login --oauth`");
   // Grok opens its own page with the code in it; the window does not open a second one.
-  assert.ok(!(await opened()).some((url) => url.includes("x.ai")), "the window opened Grok's page too");
+  assert.ok(!(await openedPages()).some((url) => url.includes("x.ai")), "the window opened Grok's page too");
   await writeFile(path.join(crew.home, "fake-grok-approve"), "");
   await grok.getByText("Signed in", { exact: true }).first().waitFor();
   await waitFor(async () => (await grok.getByRole("button", { name: "Sign in", exact: true }).count()) === 0, {
@@ -195,10 +224,11 @@ test("Grok and Codex sign in from Settings with no terminal", async () => {
 
   const codex = page.locator('[data-setting="provider-codex"]');
   await codex.getByRole("button", { name: "Sign in", exact: true }).click({ timeout: 30_000 });
-  await codex.getByText("FAKE-CODEX", { exact: true }).waitFor();
   assert.match(await codex.locator("h3 + span").innerText(), /^- Version\s+0\.172\.0$/, "Codex's card shows its version");
   // Codex's app-server opens nothing: the window opens its page.
-  await waitFor(async () => (await opened()).includes("https://auth.openai.com/codex/device"), { message: "Codex's page opens" });
+  await codex.getByText("Finish signing in in your browser").waitFor();
+  await waitFor(async () => (await openedPages()).some((url) => url.includes("auth.openai.com/oauth/authorize")), { message: "Codex's page opens" });
+  await shoot("settings-codex-waiting");
   await writeFile(path.join(crew.home, "fake-codex-approve"), "");
   await codex.getByText("Signed in", { exact: true }).first().waitFor();
   await codex.getByText("e2e@crew.invalid (plus)").waitFor({ timeout: 20_000 });
@@ -208,6 +238,8 @@ test("Grok and Codex sign in from Settings with no terminal", async () => {
 });
 
 test("a Grok sign-in the page turns down says why on its card, and Cancel gives it up", async () => {
+  // A Grok with no browser sign-in shows a device code instead.
+  await writeFile(path.join(crew.home, "fake-grok-no-oauth"), "");
   await writeFile(path.join(crew.home, "fake-grok-signed-out"), "");
   await rm(path.join(crew.home, "fake-grok-approve"), { force: true });
   await writeFile(path.join(crew.home, "fake-grok-deny"), "");
@@ -221,6 +253,8 @@ test("a Grok sign-in the page turns down says why on its card, and Cancel gives 
   await rm(path.join(crew.home, "fake-grok-deny"));
   await grok.getByRole("button", { name: "Try again" }).click();
   await grok.getByText("FAKE-GROK", { exact: true }).waitFor();
+  await grok.getByText("Enter this code on the page if it asks.").waitFor();
+  await shoot("settings-grok-code");
   const logins = async () =>
     (await readFile(path.join(crew.home, "fake-grok.log"), "utf8")).split("\n").filter((line) => line.includes('"login"')).length;
   const started = await logins();
@@ -235,12 +269,13 @@ test("a Grok sign-in the page turns down says why on its card, and Cancel gives 
   assert.equal(await logins(), started);
 });
 
-test("a Codex chat's card shows the code to enter, and the chat goes on once signed in", async () => {
+test("a Codex chat's card falls back to a code when its port is taken, and the chat goes on once signed in", async () => {
   const [workspace] = crew.workspaces;
   assert.ok(workspace);
   await installFakeCodex(crew);
   await rm(path.join(crew.home, "fake-codex-approve"), { force: true });
   await writeFile(path.join(crew.home, "fake-codex-signed-out"), "");
+  await writeFile(path.join(crew.home, "fake-codex-port-busy"), "");
   await crew.request("settings_set", {
     key: "providers:default",
     scope: "global",
