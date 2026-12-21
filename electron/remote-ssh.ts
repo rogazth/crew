@@ -660,19 +660,44 @@ function ssh(target: Link, remote: string, control: string): Promise<string> {
   });
 }
 
-function sshStdin(target: Link, remote: string, control: string, body: string): Promise<void> {
+/** Writes `body` to a remote command's stdin. */
+export function sshStdin(target: Link, remote: string, control: string, body: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawnSsh(target, remote, control, "pipe");
+    const broken = brokenPipe(child);
     child.stdin?.end(body);
-    collect(child, () => resolve(), reject);
+    collect(child, () => (broken() ? reject(broken()) : resolve()), reject);
   });
 }
 
+/**
+ * Keeps a remote command that stops reading (it failed, the connection
+ * dropped) from throwing EPIPE in main: no listener on stdin's `error` and
+ * Node raises it as uncaught. The exit that follows says why; a write that
+ * broke while the command still exited 0 fails the step all the same.
+ */
+function brokenPipe(child: ReturnType<typeof spawn>): () => Error | null {
+  let broken: Error | null = null;
+  child.stdin?.on("error", (error: Error) => {
+    broken = error;
+  });
+  return () => broken;
+}
+
 /** Pipes a file to a remote command, saying how many bytes have gone as they do. */
-function sshStream(target: Link, remote: string, control: string, file: string, onProgress?: (received: number) => void): Promise<void> {
+export function sshStream(
+  target: Link,
+  remote: string,
+  control: string,
+  file: string,
+  onProgress?: (received: number) => void,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawnSsh(target, remote, control, "pipe");
+    const broken = brokenPipe(child);
     const input = createReadStream(file);
+    // The command is gone: nothing reads the rest of the file.
+    child.on("close", () => input.destroy());
     let received = 0;
     input.on("data", (chunk) => {
       received += chunk.length;
@@ -680,7 +705,7 @@ function sshStream(target: Link, remote: string, control: string, file: string, 
     });
     input.on("error", reject);
     if (child.stdin) input.pipe(child.stdin);
-    collect(child, () => resolve(), reject);
+    collect(child, () => (broken() ? reject(broken()) : resolve()), reject);
   });
 }
 

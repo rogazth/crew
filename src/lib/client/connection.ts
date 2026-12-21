@@ -47,6 +47,10 @@ export class Connection {
   ever = false;
 
   private socket: WebSocket | null = null;
+  /** The socket of the attempt in flight, before its hello: `stop` closes it too. */
+  private dialing: WebSocket | null = null;
+  /** The run of the daemon the last socket spoke to, from its hello. Null before the first, or from a daemon that does not say. */
+  private boot: string | null = null;
   private opened: Promise<void> | null = null;
   private stopped = false;
   private delay = BACKOFF_MIN_MS;
@@ -79,7 +83,7 @@ export class Connection {
   private readonly bufferedBytes = new Map<number, number>();
   private readonly closed = new Set<number>();
   private readonly closedOrder: number[] = [];
-  private readonly writes: Array<{ id: number; bytes: Uint8Array; resolve: () => void }> = [];
+  private readonly writes: Array<{ id: number; bytes: Uint8Array; resolve: () => void; reject: (error: Error) => void }> = [];
 
   /**
    * `failFast`: a request made while the link is offline rejects at once with
@@ -102,7 +106,8 @@ export class Connection {
       this.clearRetry();
       this.opened = this.open().catch((error: unknown) => {
         this.opened = null;
-        this.fail(error instanceof Error ? error.message : String(error));
+        // A link stopped on purpose is gone: nothing to say about it, nothing to revive.
+        if (!this.stopped) this.fail(error instanceof Error ? error.message : String(error));
         this.schedule();
         throw error instanceof Error ? error : new Error(String(error));
       });
@@ -116,7 +121,8 @@ export class Connection {
     this.delay = BACKOFF_MIN_MS;
     this.clearRetry();
     this.setStatus("connecting");
-    if (this.socket) this.socket.close();
+    const ws = this.socket;
+    if (ws) this.hangUp(ws);
     else if (!this.opened) void this.connect().catch(() => {});
   }
 
@@ -125,10 +131,14 @@ export class Connection {
     this.clearRetry();
     this.clearPing();
     const socket = this.socket;
+    const dialing = this.dialing;
     this.socket = null;
+    this.dialing = null;
     this.opened = null;
     socket?.close();
+    dialing?.close();
     this.failPending(new EnvDown(this.envId));
+    this.dropWrites();
   }
 
   request<T>(method: string, params: object = {}): Promise<T> {
@@ -185,7 +195,10 @@ export class Connection {
       if (replay) for (const chunk of queue) onBytes(chunk);
     }
     return () => {
-      if (this.streams.get(id) === onBytes) this.streams.delete(id);
+      // The id went on to another viewer: it is theirs now, open, with their bytes.
+      const holder = this.streams.get(id);
+      if (holder !== undefined && holder !== onBytes) return;
+      this.streams.delete(id);
       this.buffered.delete(id);
       this.bufferedBytes.delete(id);
       this.markClosed(id);
@@ -199,8 +212,8 @@ export class Connection {
       return Promise.resolve();
     }
     if (this.writes.length >= WRITE_CAP) return Promise.reject(new EnvDown(this.envId));
-    return new Promise((resolve) => {
-      this.writes.push({ id, bytes, resolve });
+    return new Promise((resolve, reject) => {
+      this.writes.push({ id, bytes, resolve, reject });
       void this.connect().catch(() => {});
     });
   }
@@ -229,6 +242,7 @@ export class Connection {
         reject(error instanceof Error ? error : new Error(String(error)));
         return;
       }
+      this.dialing = ws;
       ws.binaryType = "arraybuffer";
       let authed = false;
       let settled = false;
@@ -236,6 +250,7 @@ export class Connection {
         if (settled) return;
         settled = true;
         globalThis.clearTimeout(timer);
+        if (this.dialing === ws) this.dialing = null;
         if (error) reject(error);
         else resolve();
       };
@@ -253,9 +268,16 @@ export class Connection {
         settle(new Error(`Could not reach ${hostOf(endpoint.url)}`));
       };
       ws.onmessage = (event) => {
-        if (!authed && typeof event.data === "string" && isHello(event.data)) {
+        const hello = !authed && typeof event.data === "string" ? helloOf(event.data) : null;
+        if (hello) {
           authed = true;
-          this.adopt(ws, Math.round(performance.now() - started), attempt);
+          // Stopped while it dialed: a hello now would bring back a link nobody holds.
+          if (this.stopped) {
+            settle(new EnvDown(this.envId));
+            ws.close();
+            return;
+          }
+          this.adopt(ws, Math.round(performance.now() - started), attempt, hello);
           settle();
         }
         if (this.socket === ws) this.onMessage(event);
@@ -266,29 +288,52 @@ export class Connection {
           settle(new Error(settled ? "Connection closed" : "The machine refused the token"));
           return;
         }
-        if (this.socket !== ws) return;
-        trace.warn("socket.closed", {
-          machine: this.envId,
-          code: event?.code,
-          clean: event?.wasClean,
-          up_ms: Math.round(performance.now() - this.openedAt),
-          retry: !this.stopped,
-        });
-        this.socket = null;
-        this.opened = null;
-        this.clearPing();
-        this.failPending(new EnvDown(this.envId));
-        if (this.stopped) return;
-        // A live link that drops gets one quick try before it reads as offline.
-        this.delay = BACKOFF_MIN_MS;
-        this.setStatus("connecting");
-        this.schedule();
+        this.detach(ws, event);
       };
     });
   }
 
-  private adopt(ws: WebSocket, took: number, attempt: number) {
+  /**
+   * The link on `ws` is over: its calls fail, and a retry follows. Once per
+   * socket; what it sends after is ignored, since it is no longer `socket`.
+   */
+  private detach(ws: WebSocket, event?: CloseEvent) {
+    if (this.socket !== ws) return;
+    trace.warn("socket.closed", {
+      machine: this.envId,
+      code: event?.code,
+      clean: event?.wasClean,
+      up_ms: Math.round(performance.now() - this.openedAt),
+      retry: !this.stopped,
+    });
+    this.socket = null;
+    this.opened = null;
+    this.clearPing();
+    this.failPending(new EnvDown(this.envId));
+    if (this.stopped) return;
+    // A live link that drops gets one quick try before it reads as offline.
+    this.delay = BACKOFF_MIN_MS;
+    this.setStatus("connecting");
+    this.schedule();
+  }
+
+  /**
+   * Gives up on a socket now. Its `onclose` can come much later, or not at all
+   * after a sleep or a change of network; the link does not wait on it.
+   */
+  private hangUp(ws: WebSocket) {
+    this.detach(ws);
+    ws.close();
+  }
+
+  private adopt(ws: WebSocket, took: number, attempt: number, hello: Hello) {
     const again = this.ever;
+    // Stream ids start over with the daemon: what was queued for the old ones
+    // could reach another terminal. A daemon that does not say its run could be
+    // a new one.
+    const sameRun = again && hello.boot !== undefined && hello.boot === this.boot;
+    this.boot = hello.boot ?? null;
+    if (again && !sameRun) this.forgetStreams();
     this.openedAt = performance.now();
     this.refused = 0;
     this.answeredAt = -Infinity;
@@ -306,7 +351,24 @@ export class Connection {
     this.setStatus("online");
     this.flushWrites();
     this.armPing();
-    if (again) this.onReconnect?.();
+    // A machine that was down when the window opened comes up for the first
+    // time after failed attempts: what tried it meanwhile resyncs like after a drop.
+    if (again || attempt > 1) this.onReconnect?.();
+  }
+
+  /** The daemon is another run: drop what this side keeps by its old stream ids. */
+  private forgetStreams() {
+    this.dropWrites();
+    this.buffered.clear();
+    this.bufferedBytes.clear();
+    this.closed.clear();
+    this.closedOrder.length = 0;
+  }
+
+  /** Queued keystrokes that will not be sent: their writers hear the machine was down. */
+  private dropWrites() {
+    const dropped = this.writes.splice(0);
+    for (const item of dropped) item.reject(new EnvDown(this.envId));
   }
 
   private fail(reason: string) {
@@ -503,7 +565,7 @@ export class Connection {
       this.pingTimer = null;
       if (this.socket === ws) {
         trace.warn("socket.ping_timeout", { machine: this.envId, waited_ms: PING_TIMEOUT_MS });
-        ws.close();
+        this.hangUp(ws);
       }
     };
     let timer = globalThis.setTimeout(expire, PING_TIMEOUT_MS);
@@ -565,11 +627,12 @@ export class EnvDown extends Error {
   }
 }
 
-function isHello(data: string): boolean {
+function helloOf(data: string): Hello | null {
   try {
-    return (JSON.parse(data) as { event?: unknown }).event === "hello";
+    const message = JSON.parse(data) as { event?: unknown; payload?: Hello };
+    return message.event === "hello" ? (message.payload ?? { protocol: 0, version: "" }) : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

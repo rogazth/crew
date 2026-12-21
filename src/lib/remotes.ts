@@ -99,6 +99,16 @@ export function isLoopback(host: string): boolean {
 }
 
 /**
+ * The link must start over: another address, or, behind an ssh tunnel, another
+ * destination or user, which the tunnel main keeps open would still reach the
+ * old machine through.
+ */
+export function movedTo(before: RemoteEnv, row: RemoteEnv): boolean {
+  if (before.host !== row.host || before.port !== row.port) return true;
+  return isLoopback(row.host) && (before.ssh !== row.ssh || before.user !== row.user);
+}
+
+/**
  * A machine whose crewd is behind this Mac's, as main's updater holds it:
  * `waiting` for its sessions to finish (or to stay idle a while), `updating`
  * now. A machine that is up to date has none.

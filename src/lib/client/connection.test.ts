@@ -19,6 +19,8 @@ class FakeSocket {
   onclose: ((event?: { code: number; wasClean: boolean }) => void) | null = null;
   sent: string[] = [];
   frames: Uint8Array[] = [];
+  /** A socket lost to a sleep or a change of network: `close` never brings its `onclose`. */
+  dead = false;
 
   constructor(public url: string) {
     FakeSocket.instances.push(this);
@@ -31,6 +33,7 @@ class FakeSocket {
 
   close(code?: number) {
     this.readyState = 3;
+    if (this.dead) return;
     this.onclose?.(code === undefined ? undefined : { code, wasClean: false });
   }
 
@@ -39,8 +42,8 @@ class FakeSocket {
     this.onopen?.();
   }
 
-  hello() {
-    this.onmessage?.({ data: JSON.stringify({ event: "hello", payload: { protocol: 1, version: "0.1.0" } }) });
+  hello(boot?: string) {
+    this.onmessage?.({ data: JSON.stringify({ event: "hello", payload: { protocol: 1, version: "0.1.0", boot } }) });
   }
 }
 
@@ -474,6 +477,170 @@ describe("Connection", () => {
       expect(calls(trace.warn)).toContainEqual(["socket.ping_timeout", { machine: "vps", waited_ms: 15_000 }]);
       expect(socket.readyState).toBe(3);
       conn.stop();
+    });
+  });
+
+  describe("links that go away", () => {
+    async function online(conn: Connection, boot?: string): Promise<FakeSocket> {
+      const before = FakeSocket.instances.length;
+      const opened = conn.connect();
+      await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(before));
+      const socket = latest();
+      socket.open();
+      socket.hello(boot);
+      await opened;
+      return socket;
+    }
+
+    /** The link dropped: the retry right after it, up to its hello. */
+    async function back(conn: Connection, boot?: string): Promise<FakeSocket> {
+      const before = FakeSocket.instances.length;
+      await vi.advanceTimersByTimeAsync(300);
+      await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(before));
+      const socket = latest();
+      socket.open();
+      socket.hello(boot);
+      await vi.waitFor(() => expect(conn.status).toBe("online"));
+      return socket;
+    }
+
+    it("resyncs a machine that was down when the window opened, once it first comes up", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const resync = vi.fn();
+      conn.onReconnect = resync;
+      const opened = conn.connect();
+      await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+      latest().onerror?.();
+      await expect(opened).rejects.toThrow("Could not reach");
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      latest().open();
+      latest().hello();
+      await vi.waitFor(() => expect(conn.status).toBe("online"));
+      expect(resync).toHaveBeenCalledTimes(1);
+      conn.stop();
+    });
+
+    it("does not resync a machine that came up at the first try", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const resync = vi.fn();
+      conn.onReconnect = resync;
+      await online(conn);
+      expect(resync).not.toHaveBeenCalled();
+      conn.stop();
+    });
+
+    it("gives up on a socket at once when woken, without waiting for a close that never comes", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const old = await online(conn);
+      const call = conn.request("session_list", {});
+      await vi.waitFor(() => expect(old.sent.at(-1)).toContain("session_list"));
+      old.dead = true;
+
+      conn.wake();
+      await expect(call).rejects.toBeInstanceOf(EnvDown);
+      expect(conn.status).toBe("connecting");
+      expect(conn.ready).toBe(false);
+
+      // A late answer on the old socket finds no one.
+      const { id } = JSON.parse(old.sent.at(-1) as string) as { id: number };
+      old.onmessage?.({ data: JSON.stringify({ id, ok: true, result: [] }) });
+      await back(conn);
+      expect(FakeSocket.instances).toHaveLength(2);
+      conn.stop();
+    });
+
+    it("gives up on a socket whose ping went unanswered without waiting for its close", async () => {
+      vi.stubGlobal("window", {});
+      const conn = new Connection("vps", endpoint, true);
+      const old = await online(conn);
+      await vi.waitFor(() => expect(old.sent.some((frame) => frame.includes('"method":"ping"'))).toBe(true));
+      old.dead = true;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(conn.status).toBe("connecting");
+      await back(conn);
+      expect(FakeSocket.instances).toHaveLength(2);
+      conn.stop();
+    });
+
+    it("sends what was typed during a drop to the same run of the daemon", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const old = await online(conn, "run-a");
+      old.close();
+      const typed = conn.writeStream(3, new Uint8Array([108, 115]));
+      const socket = await back(conn, "run-a");
+      await expect(typed).resolves.toBeUndefined();
+      expect(socket.frames).toHaveLength(1);
+      conn.stop();
+    });
+
+    it("drops what was typed during a drop when the daemon came back as another run", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const old = await online(conn, "run-a");
+      old.close();
+      const typed = conn.writeStream(3, new Uint8Array([108, 115]));
+      const socket = await back(conn, "run-b");
+      await expect(typed).rejects.toBeInstanceOf(EnvDown);
+      expect(socket.frames).toHaveLength(0);
+      conn.stop();
+    });
+
+    it("drops what was typed during a drop when the daemon does not say its run", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const old = await online(conn);
+      old.close();
+      const typed = conn.writeStream(3, new Uint8Array([108, 115]));
+      const socket = await back(conn);
+      await expect(typed).rejects.toBeInstanceOf(EnvDown);
+      expect(socket.frames).toHaveLength(0);
+      conn.stop();
+    });
+
+    it("leaves a stream to the viewer that took its id over when the one before lets go", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const socket = await online(conn);
+      const before = vi.fn();
+      const after = vi.fn();
+      const closeBefore = conn.openStream(3, before);
+      conn.openStream(3, after);
+      closeBefore();
+      const frame = new Uint8Array([3, 0, 0, 0, 104, 105]);
+      socket.onmessage?.({ data: frame.buffer });
+      expect(after).toHaveBeenCalledTimes(1);
+      expect(before).not.toHaveBeenCalled();
+      conn.stop();
+    });
+
+    it("does not come up when stopped while it dials", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const hello = vi.fn();
+      const changed = vi.fn();
+      conn.onHello = hello;
+      const opened = conn.connect();
+      await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+      const socket = latest();
+      socket.dead = true;
+      socket.open();
+      conn.stop();
+      expect(socket.readyState).toBe(3);
+
+      conn.onChange = changed;
+      socket.hello();
+      await expect(opened).rejects.toBeInstanceOf(EnvDown);
+      expect(conn.ready).toBe(false);
+      expect(hello).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(FakeSocket.instances).toHaveLength(1);
+      expect(socket.sent.some((frame) => frame.includes('"method":"ping"'))).toBe(false);
+    });
+
+    it("drops what was queued to type when stopped", async () => {
+      const conn = new Connection("vps", endpoint, true);
+      const typed = conn.writeStream(3, new Uint8Array([1]));
+      await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+      conn.stop();
+      await expect(typed).rejects.toBeInstanceOf(EnvDown);
     });
   });
 });

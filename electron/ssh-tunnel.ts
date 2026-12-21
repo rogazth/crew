@@ -38,8 +38,13 @@ export function tunnelArgs(target: SshTarget, forward: Forward, remotePort: numb
   ];
 }
 
-/** A tunnel opening (no child yet) or open. */
-type Entry = { child: ChildProcess | null; ready: Promise<Forward> };
+/** A tunnel opening (no child yet) or open, and where it goes: `to` is the target and remote port it was opened with. */
+type Entry = { child: ChildProcess | null; ready: Promise<Forward>; to: string };
+
+/** Where a tunnel goes, to tell an edited machine from the one its tunnel still reaches. */
+function routeOf(target: SshTarget, remotePort: number): string {
+  return JSON.stringify([target.destination, target.user ?? "", target.port ?? 0, remotePort]);
+}
 
 export class Tunnels {
   private readonly open = new Map<string, Entry>();
@@ -62,8 +67,16 @@ export class Tunnels {
   /** The machine's tunnel, opened if it is not up. Rejects with what ssh said when it cannot be. */
   ensure(key: string, target: SshTarget, remotePort: number): Promise<Forward> {
     const entry = this.open.get(key);
-    // Callers that arrive while it opens share the wait.
-    if (entry && (entry.child === null || (entry.child.exitCode === null && entry.child.signalCode === null))) return entry.ready;
+    if (entry && entry.to !== routeOf(target, remotePort)) {
+      // The machine was edited to another destination, user or port: its old
+      // tunnel still reaches the old one. The old ssh may hold its local ports
+      // a moment longer, so the new one listens on others.
+      this.close(key);
+      this.ports.delete(key);
+    } else if (entry && (entry.child === null || (entry.child.exitCode === null && entry.child.signalCode === null))) {
+      // Callers that arrive while it opens share the wait.
+      return entry.ready;
+    }
     return this.start(key, target, remotePort);
   }
 
@@ -82,7 +95,7 @@ export class Tunnels {
   }
 
   private start(key: string, target: SshTarget, remotePort: number): Promise<Forward> {
-    const entry: Entry = { child: null, ready: Promise.resolve({ port: 0, socksPort: 0 }) };
+    const entry: Entry = { child: null, ready: Promise.resolve({ port: 0, socksPort: 0 }), to: routeOf(target, remotePort) };
     entry.ready = (async () => {
       const forward = this.ports.get(key) ?? { port: await freePort(), socksPort: await freePort() };
       this.ports.set(key, forward);

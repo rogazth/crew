@@ -1,7 +1,7 @@
 import { daemonInfo, remotesHost } from "../host";
 import { dispatchNotification } from "../notifications";
 import type { MachineInfo, RemoteEnv, Workspace } from "../protocol";
-import { isLoopback } from "../remotes";
+import { isLoopback, movedTo } from "../remotes";
 import { Connection, EnvDown, type ConnStatus } from "./connection";
 import { DropWatch, dropText, type DropCause } from "./drops";
 import { LOCAL, envForPane, envForPath, routeEnv, type RouteMaps } from "./route";
@@ -289,7 +289,7 @@ async function adoptRemote(row: RemoteEnv, host: NonNullable<ReturnType<typeof r
   rows.set(row.id, row);
   if (!workspaceCache.has(row.id)) await loadCache(row.id);
   const current = connections.get(row.id);
-  const moved = before && (before.host !== row.host || before.port !== row.port);
+  const moved = before && movedTo(before, row);
   if (current && !moved) return;
   current?.stop();
   // A new address starts over: the new link says its own drops.

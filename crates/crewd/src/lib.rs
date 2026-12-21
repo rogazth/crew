@@ -1321,7 +1321,14 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
         }
         return;
     }
-    let hello = proto::event("hello", proto::Hello { protocol: proto::PROTOCOL, version: env!("CARGO_PKG_VERSION").to_string() });
+    let hello = proto::event(
+        "hello",
+        proto::Hello {
+            protocol: proto::PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            boot: Some(hosts.vault.boot().to_string()),
+        },
+    );
     let Ok(hello) = hello.and_then(|event| serde_json::to_string(&event)) else {
         return;
     };

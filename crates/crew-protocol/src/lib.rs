@@ -103,6 +103,11 @@ pub const PROTOCOL: u32 = 1;
 pub struct Hello {
     pub protocol: u32,
     pub version: String,
+    /// Changes each time the daemon starts. Stream ids start over with it, so
+    /// a client that finds a new one drops what it queued for the old ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub boot: Option<String>,
 }
 
 /// The machine a daemon runs on, for Settings' health line.

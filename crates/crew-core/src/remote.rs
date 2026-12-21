@@ -6,6 +6,22 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::store::{now_millis, Store};
 
+/// The hosts a machine reached through an ssh tunnel is kept at: its own
+/// loopback, where every such machine looks alike. Those are told apart by
+/// their ssh destination too, as the window's install check does.
+pub(crate) const LOOPBACK_HOSTS: [&str; 4] = ["127.0.0.1", "localhost", "::1", "[::1]"];
+
+fn is_loopback(host: &str) -> bool {
+    LOOPBACK_HOSTS.contains(&host)
+}
+
+/// One machine per address, and on a loopback one per ssh destination.
+pub(crate) const MIGRATION_ENDPOINT_BY_SSH: &str = "DROP INDEX IF EXISTS remotes_endpoint;
+ CREATE UNIQUE INDEX IF NOT EXISTS remotes_endpoint ON remotes (host, port)
+   WHERE host NOT IN ('127.0.0.1', 'localhost', '::1', '[::1]');
+ CREATE UNIQUE INDEX IF NOT EXISTS remotes_tunnel ON remotes (host, port, ssh)
+   WHERE host IN ('127.0.0.1', 'localhost', '::1', '[::1]');";
+
 pub fn list(store: &Store) -> Result<Vec<RemoteEnv>, String> {
     store.with(|conn| {
         let mut stmt =
@@ -44,16 +60,21 @@ pub fn upsert(store: &Store, mut env: RemoteEnv) -> Result<RemoteEnv, String> {
         env.id = env.id.trim().to_string();
     }
 
+    let tunnel = is_loopback(&env.host);
     let taken: Option<String> = store.with(|conn| {
         conn.query_row(
-            "SELECT id FROM remotes WHERE host = ?1 AND port = ?2 AND id != ?3",
-            params![env.host, env.port as i64, env.id],
+            "SELECT name FROM remotes WHERE host = ?1 AND port = ?2 AND id != ?3 AND (?4 = 0 OR ssh = ?5)",
+            params![env.host, env.port as i64, env.id, tunnel, env.ssh],
             |row| row.get(0),
         )
         .optional()
     })?;
-    if taken.is_some() {
-        return Err(format!("{}:{} is already in Crew", env.host, env.port));
+    if let Some(name) = taken {
+        return Err(if tunnel {
+            format!("{} is already in Crew as {name}", env.ssh)
+        } else {
+            format!("{}:{} is already in Crew as {name}", env.host, env.port)
+        });
     }
 
     store.with(|conn| {
@@ -122,6 +143,21 @@ mod tests {
         upsert(&store, env("100.1.1.1")).unwrap();
         let again = upsert(&store, env("100.1.1.1"));
         assert!(again.as_ref().is_err_and(|e| e.contains("already in Crew")), "{again:?}");
+    }
+
+    #[test]
+    fn machines_behind_a_tunnel_share_the_loopback_and_differ_by_ssh() {
+        let store = store();
+        let tunnel = |ssh: &str| RemoteEnv { ssh: ssh.into(), ..env("127.0.0.1") };
+        upsert(&store, tunnel("falcon")).unwrap();
+        let other = upsert(&store, tunnel("hawk"));
+        assert!(other.is_ok(), "{other:?}");
+        let again = upsert(&store, tunnel("falcon"));
+        assert!(again.as_ref().is_err_and(|e| e.contains("falcon is already in Crew")), "{again:?}");
+        // Moving one onto the other's destination is the same machine twice.
+        let moved = upsert(&store, RemoteEnv { ssh: "falcon".into(), ..other.unwrap() });
+        assert!(moved.is_err(), "{moved:?}");
+        assert_eq!(list(&store).unwrap().len(), 2);
     }
 
     #[test]
