@@ -1173,16 +1173,14 @@ impl TurnHost {
     /// What a session is told before its turn (plan §6, §7): a bot, every
     /// turn; a child, on its first. The tools are the ones `tools/list`
     /// answers it with, by its kind, as its harness spells them; none when
-    /// Crew's server is not there. The user's own session runs as their CLI
-    /// and is told only its workspace, as bots and children are: the
-    /// description and rules the user wrote. None when they wrote nothing.
+    /// Crew's server is not there. The user's own session reads the same
+    /// base: how Crew works, its workspace and its tools.
     pub(crate) fn persona(&self, session: &crate::session::Session, harness: Harness, mcp: bool, cwd: &str) -> Option<String> {
-        if driven(session) == Some(Driven::User) {
-            let workspace = crate::prompts::Workspace::read(&self.store, &session.workspace_id);
-            return crate::prompts::user_session(workspace.as_ref());
-        }
         let tools = self.prompt_tools(session, mcp);
         let workspace = crate::prompts::Workspace::read(&self.store, &session.workspace_id);
+        if driven(session) == Some(Driven::User) {
+            return Some(crate::prompts::user_session(harness, &tools, workspace.as_ref()));
+        }
         if session.kind != "child" {
             // A run is the bot it runs for: its memory, its folder and its id are the bot's.
             let bot_id = crate::session::bot_of(session);
@@ -1289,7 +1287,12 @@ impl TurnHost {
             .and_then(|row| row.provider_session_id)
             .filter(|id| !id.is_empty());
         if let Some(frozen) = crate::prompt_state::get(&self.store, &session.id) {
-            if frozen.conversation == conversation {
+            // Claude and Codex are handed the prompt with every process or turn, so a session's from before it
+            // was told how Crew works is written again, once. The others read theirs only as they begin.
+            let outdated = driven(session) == Some(Driven::User)
+                && matches!(session.provider.as_str(), "claude" | "codex")
+                && crate::prompts::is_old_user_session(&frozen.text);
+            if frozen.conversation == conversation && !outdated {
                 return frozen;
             }
             crate::prompt_state::clear(&self.store, &session.id);
@@ -7350,6 +7353,51 @@ mod mailbox_tests {
         assert!(!bare.contains("<tools>"), "{bare}");
     }
 
+    /// Everyone is told how Crew works in the same place, its system prompt, whoever it is and whatever CLI
+    /// runs it: what Crew is, what the user wrote of the workspace, and the same words on its tools, the
+    /// processes and the browser. What the CLI could cut short, the MCP server's instructions, holds none of it.
+    #[test]
+    fn everyone_is_told_the_same_base_in_the_same_place() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        for catalog in [crate::session_tools::catalog, crate::process_tools::catalog, crate::browser_tools::catalog] {
+            world.host.toolbox().register(Arc::new(crate::tools::CatalogOnly(catalog)));
+        }
+        crate::workspace::set_description(store, &ws, "The client's shop.").unwrap();
+        let cwd = world.dir.to_string_lossy().into_owned();
+        let block = |text: &str, name: &str| {
+            let (open, close) = (format!("\n<{name}>\n"), format!("\n</{name}>\n"));
+            let start = text.find(&open).unwrap_or_else(|| panic!("no <{name}>:\n{text}"));
+            text[start..text.find(&close).expect("it closes")].to_string()
+        };
+        for (provider, harness) in
+            [("claude", Harness::Mcp), ("codex", Harness::Mcp), ("opencode", Harness::Opencode), ("grok", Harness::Grok)]
+        {
+            let mut shared: Option<Vec<String>> = None;
+            for (kind, root) in [("bot", "bot"), ("routine", "bot"), ("child", "subagent"), ("terminal", "session")] {
+                let mut row = begun(&world, &ws, if kind == "routine" { "bot" } else { kind }, "Someone");
+                row.kind = kind.into();
+                row.provider = provider.into();
+                let told = world.host.persona(&row, harness, true, &cwd).expect("a prompt");
+                let who = format!("{kind} on {provider}");
+                assert!(told.starts_with(&format!("<{root}>\n{} ", crate::prompts::CREW)), "{who}:\n{told}");
+                assert!(told.ends_with(&format!("\n</{root}>")), "{who}:\n{told}");
+                assert!(told.contains("The client's shop.\n</workspace>"), "{who}:\n{told}");
+                assert!(told.contains(harness.source()) && told.contains(harness.deferred()), "{who}:\n{told}");
+                for tool in world.host.prompt_tools(&row, true) {
+                    assert!(told.contains(&harness.spell(tool)), "{who} is not told of {tool}:\n{told}");
+                }
+                let mine = vec![block(&told, "processes"), block(&told, "browser")];
+                assert_eq!(shared.get_or_insert_with(|| mine.clone()), &mine, "{who} is told other words");
+
+                let caller = crate::caller::Caller::from_session(row);
+                let pointer = crate::tools::instructions(&world.host.toolbox(), &caller);
+                assert_eq!(pointer, "Your instructions describe these tools.", "{who}");
+            }
+        }
+    }
+
     /// What the user writes in a workspace's settings reaches its bots,
     /// subagents and the user's own sessions in their system prompt, from the
     /// store; nothing written, no section.
@@ -7395,7 +7443,7 @@ mod mailbox_tests {
         .expect("terminal");
         let cwd = dir.to_string_lossy().into_owned();
         assert!(!host.persona(&bot, Harness::Mcp, true, &cwd).unwrap().contains("<workspace name"));
-        assert_eq!(host.persona(&mine, Harness::Mcp, true, &cwd), None, "the user's session is told an empty workspace");
+        assert!(!host.persona(&mine, Harness::Mcp, true, &cwd).unwrap().contains("<workspace name"));
 
         crate::workspace::set_description(store, &ws, "The client's shop.").unwrap();
         let owner = crate::rules::Owner::Workspace(&ws);
@@ -7412,8 +7460,8 @@ mod mailbox_tests {
         assert!(told.contains(section), "{told}");
         let child_told = host.persona(&child, Harness::Mcp, true, &cwd).unwrap();
         assert!(child_told.contains(section), "{child_told}");
-        // The user's own session gets the same section, and only it.
-        assert_eq!(host.persona(&mine, Harness::Mcp, true, &cwd).as_deref(), Some(section.trim_end()));
+        let mine_told = host.persona(&mine, Harness::Mcp, true, &cwd).unwrap();
+        assert!(mine_told.starts_with("<session>") && mine_told.contains(section), "{mine_told}");
     }
 
     /// Crew's own tools never become an approval card, even if the CLI asks.
@@ -8158,10 +8206,12 @@ mod mailbox_tests {
         let store = world.host.test_store();
         let mine = begun(&world, &ws, "terminal", "Mine");
         let cwd = world.dir.to_string_lossy().into_owned();
-        assert!(world.host.system_prompt(&mine, Harness::Mcp, false, &cwd).is_none(), "the workspace says nothing yet");
+        let first = world.host.system_prompt(&mine, Harness::Mcp, false, &cwd).expect("a prompt");
+        assert!(!first.contains("<workspace name="), "the workspace says nothing yet: {first}");
         crate::workspace::set_description(store, &ws, "The client's shop.").unwrap();
-        assert!(
-            world.host.system_prompt(&mine, Harness::Mcp, false, &cwd).is_none(),
+        assert_eq!(
+            world.host.system_prompt(&mine, Harness::Mcp, false, &cwd),
+            Some(first),
             "the saved one is kept for its conversation"
         );
         crate::session::update(
@@ -8181,6 +8231,34 @@ mod mailbox_tests {
         assert_eq!(world.host.instruction_notes(&moved, &cwd, true, None), "");
         let told = world.host.system_prompt(&moved, Harness::Opencode, false, &cwd).expect("a prompt");
         assert!(told.contains("The client's shop."), "{told}");
+    }
+
+    /// A session of the user's from before its prompt said how Crew works carries on with it, once, where the CLI
+    /// is handed the prompt again; one that read its prompt as it began keeps what it has, and the notes with it.
+    #[test]
+    fn a_session_from_before_is_told_how_crew_works_when_its_cli_can_hear_it() {
+        let world = world();
+        let ws = workspace(&world);
+        let store = world.host.test_store();
+        let cwd = world.dir.to_string_lossy().into_owned();
+        for (provider, hears) in [("claude", true), ("codex", true), ("opencode", false), ("grok", false)] {
+            let mut mine = begun(&world, &ws, "terminal", provider);
+            mine.provider = provider.into();
+            let mut old = crate::prompt_state::get(store, &mine.id).expect("row");
+            old.text = String::new();
+            crate::prompt_state::put(store, &mine.id, &old);
+            let told = world.host.system_prompt(&mine, Harness::Mcp, true, &cwd);
+            assert_eq!(told.as_deref().is_some_and(|text| text.starts_with("<session>")), hears, "{provider}: {told:?}");
+            assert_eq!(world.host.system_prompt(&mine, Harness::Mcp, true, &cwd), told, "{provider}: written once");
+            let kept = crate::prompt_state::get(store, &mine.id).expect("row");
+            assert_eq!(kept.conversation, old.conversation, "{provider}: it is the same conversation");
+        }
+        // A bot's is not touched by this: its episode is what cuts it.
+        let bot = begun(&world, &ws, "bot", "Lead");
+        let mut old = crate::prompt_state::get(store, &bot.id).expect("row");
+        old.text = "an old prompt".into();
+        crate::prompt_state::put(store, &bot.id, &old);
+        assert_eq!(world.host.system_prompt(&bot, Harness::Mcp, true, &cwd).as_deref(), Some("an old prompt"));
     }
 
     /// A compaction summarises the conversation, and the notes with it; the

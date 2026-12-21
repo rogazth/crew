@@ -44,8 +44,11 @@ after(async () => {
 
 /** What the sender's CLI was launched with: the socket and token it speaks to crewd as that session. */
 async function senderEnv(): Promise<NodeJS.ProcessEnv> {
-  const launch = (await crew.claudeLaunches()).find((one) => one.argv.includes(sender.id));
-  assert.ok(launch, "the sender's CLI started");
+  const launches = async () => (await crew.claudeLaunches()).filter((one) => one.argv.includes(sender.id));
+  // Its turn can look over in the moment before it begins.
+  await waitFor(async () => (await launches()).length > 0, { message: "the sender's CLI started" });
+  const [launch] = await launches();
+  assert.ok(launch);
   const text =
     process.platform === "linux"
       ? (await readFile(`/proc/${launch.pid}/environ`, "utf8")).split("\0").join("\n")

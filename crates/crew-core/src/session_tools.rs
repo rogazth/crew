@@ -194,13 +194,6 @@ impl SessionTools {
         let _ = self.retirement.set(retirement);
     }
 
-    fn live_children(&self, workspace: &str, parent: &str) -> Result<Vec<Session>, String> {
-        Ok(session::list(&self.store, workspace.to_string())?
-            .into_iter()
-            .filter(|row| row.kind == "child" && row.parent_id.as_deref() == Some(parent) && row.status != "exited")
-            .collect())
-    }
-
     /// The subagent `id`, if this caller may drive it: one it started, or any
     /// at all for the user. A bot and a session of the user's are refused with
     /// what reaches them instead.
@@ -2702,51 +2695,27 @@ pub fn catalog() -> Vec<Tool> {
     ]
 }
 
+/// What `initialize` says of these tools. Only for the user, calling from outside: whoever Crew gives a prompt
+/// reads there how these fit together.
+pub(crate) fn note(caller: &Caller) -> Option<String> {
+    matches!(caller, Caller::User { .. }).then(|| {
+        "delegate hands a job to a subagent (another provider CLI, in this checkout or a worktree of \
+         its own): its result wakes a bot when its turn ends, or wait: true waits for it; read_session reads \
+         what it did, send_message continues the same job, stop_session ends it. start_session starts a separate session \
+         the user can see and talk to, which returns its result to nobody (start_sessions, up to 20 at once); do not use it \
+         just because the user said \"subagent\". send_message writes to any bot or session that does not have more autonomy than you do. \
+         list_peers lists who you can write to."
+            .to_string()
+    })
+}
+
 impl ToolFamily for SessionTools {
     fn catalog(&self) -> Vec<Tool> {
         catalog()
     }
 
     fn instructions(&self, caller: &Caller) -> Option<String> {
-        if matches!(caller, Caller::Child(_)) {
-            return None;
-        }
-        // A bot and a terminal are told the words and the tools in their own
-        // text (`prompts`); the user, calling from outside, gets the glossary
-        // from `tools::instructions` and how the tools fit from here. What is
-        // left for a session is its live subagents.
-        let mut note = if !matches!(caller, Caller::User { .. }) {
-            String::new()
-        } else {
-            "delegate hands a job to a subagent (another provider CLI, in this checkout or a worktree of \
-             its own): its result wakes a bot when its turn ends, or wait: true waits for it; read_session reads \
-             what it did, send_message continues the same job, stop_session ends it. start_session starts a separate session \
-             the user can see and talk to, which returns its result to nobody (start_sessions, up to 20 at once); do not use it \
-             just because the user said \"subagent\". send_message writes to any bot or session that does not have more autonomy than you do. \
-             list_peers lists who you can write to."
-                .to_string()
-        };
-        if let (Some(me), Ok(workspace)) = (caller.session(), caller.workspace_id()) {
-            if let Ok(live) = self.live_children(workspace, &me.id) {
-                if !live.is_empty() {
-                    note.push_str(&format!(
-                        "{}Subagents you started: {}.",
-                        if note.is_empty() {
-                            ""
-                        } else if matches!(caller, Caller::Terminal(_)) {
-                            "\n\n"
-                        } else {
-                            " "
-                        },
-                        live.iter()
-                            .map(|row| format!("{} {} ({}, {})", row.name, row.id, row.provider, self.peer_status(caller, row)))
-                            .collect::<Vec<_>>()
-                            .join("; ")
-                    ));
-                }
-            }
-        }
-        (!note.is_empty()).then_some(note)
+        note(caller)
     }
 
     fn run(&self, caller: &Caller, name: &str, args: &Value) -> Result<ToolOutput, String> {
@@ -7822,9 +7791,9 @@ time.sleep(600)
         assert_eq!((w.row(&b).status.as_str(), w.row(&c).status.as_str()), ("exited", "exited"));
     }
 
-    /// Models have confused the words before, so each place a model reads
-    /// about sessions says what a bot, a session, a subagent, a message and a
-    /// report are, in the same words.
+    /// Models have confused the words before, so whoever calls from outside, with no prompt of Crew's,
+    /// is told what a bot, a session, a subagent, a message and a result are. Everyone else reads it in
+    /// their prompt, and `initialize` only points there.
     #[test]
     fn the_words_are_said_wherever_a_model_reads_them() {
         use crate::tools::GLOSSARY;
@@ -7832,8 +7801,7 @@ time.sleep(600)
         let toolbox = crate::tools::Toolbox::default();
         toolbox.register(Arc::new(catalog_only()));
         let shell = w.session("terminal", "shell", "full");
-        let told = crate::tools::instructions(&toolbox, &shell);
-        assert!(told.contains(GLOSSARY), "{told}");
+        assert_eq!(crate::tools::instructions(&toolbox, &shell), "Your instructions describe these tools.");
         let user = crate::tools::instructions(&toolbox, &Caller::User { workspace_id: None });
         assert_eq!(user.matches(GLOSSARY).count(), 1, "{user}");
         for word in [
@@ -7860,7 +7828,7 @@ time.sleep(600)
         assert!(start.description.contains("not because they said \"subagent\" (that is delegate)"), "{}", start.description);
         assert!(w.tools.instructions(&shell).is_none(), "the terminal's own text says it already");
         let bot = w.session("bot", "Planner", "full");
-        // A bot's prompt is Crew's and says it all: nothing to add until it has subagents.
+        // A bot's prompt is Crew's and says it all.
         assert!(w.tools.instructions(&bot).is_none(), "a bot is told again what its prompt says");
         let told = w.tools.instructions(&Caller::User { workspace_id: None }).unwrap();
         assert!(!told.contains(GLOSSARY) && told.contains("do not use it just because the user said"), "{told}");
@@ -7871,7 +7839,8 @@ time.sleep(600)
         assert!(w.tools.instructions(&shell).is_none(), "the workspace is told in the MCP instructions");
         crate::workspace::set_description(w.turns.store(), &place, "").unwrap();
         let id = w.start(&shell, "x");
-        assert!(w.tools.instructions(&shell).unwrap().contains(&id), "the parent is not reminded of its subagents");
+        // Nor its subagents: the list would be stale as soon as one ended, and `list_peers` has it.
+        assert!(w.tools.instructions(&shell).is_none(), "the parent is told of its subagents here");
         let child = Caller::from_session(w.row(&id));
         assert!(w.tools.instructions(&child).is_none(), "a child is told about tools it cannot see");
         w.settle(&id);
@@ -8346,7 +8315,9 @@ time.sleep(600)
 
         /// The live subagents of `parent`.
         fn live_of(&self, parent: &str) -> Vec<Session> {
-            self.tools.live_children(&self.workspace, parent).expect("live")
+            let rows = session::list(self.turns.store(), self.workspace.clone()).expect("live");
+            let live = |row: &Session| row.kind == "child" && row.parent_id.as_deref() == Some(parent) && row.status != "exited";
+            rows.into_iter().filter(live).collect()
         }
 
         fn peer(&self, caller: &Caller, id: &str) -> Value {
@@ -9474,11 +9445,11 @@ time.sleep(600)
         assert_eq!(told.hidden, Some(true));
     }
 
-    /// The user's own CLI is told only its workspace: no persona, their
+    /// The user's own CLI is told how Crew works where bots and subagents are, their
     /// settings loaded, and the question tool kept so its questions reach
-    /// them. With nothing written about the workspace, nothing is added.
+    /// them. What the user wrote about the workspace goes in it.
     #[test]
-    fn a_users_session_is_launched_without_a_persona_and_with_the_users_settings() {
+    fn a_users_session_is_launched_with_its_prompt_and_the_users_settings() {
         let w = world();
         w.turns.override_binary("claude", fake_claude(&w.dir));
         w.turns.override_claude_home(w.dir.join("home"));
@@ -9493,19 +9464,18 @@ time.sleep(600)
         assert_eq!(launches.len(), 2, "{launches:?}");
         let (user, subagent) = (&launches[0], &launches[1]);
         let argv: Vec<&str> = user["argv"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        assert!(!argv.contains(&"--append-system-prompt"), "{argv:?}");
+        let told = after_flag(user, "--append-system-prompt").expect("a system prompt");
+        assert!(told.starts_with("<session>") && !told.contains("<workspace name="), "{told}");
         assert!(argv.contains(&"--setting-sources=user,project,local"), "{argv:?}");
         assert_eq!(after_flag(user, "--permission-prompt-tool"), Some("stdio".to_string()), "{argv:?}");
         assert!(subagent["argv"].to_string().contains("--append-system-prompt"), "{subagent}");
 
-        // Once the user writes about the workspace, a new session's system
-        // prompt carries that section and nothing of Crew's persona.
         crate::workspace::set_description(w.turns.store(), &mine.workspace_id, "The client's shop.").unwrap();
         let next = w.user_session("claude", "", "full");
         w.say(&next, "hello");
         let launches = launched(&w.dir.join("claude-launch.log"));
         let told = after_flag(launches.last().unwrap(), "--append-system-prompt").expect("a system prompt");
-        assert!(told.starts_with("<workspace name=") && told.ends_with("The client's shop.\n</workspace>"), "{told}");
+        assert!(told.starts_with("<session>") && told.contains("The client's shop.\n</workspace>"), "{told}");
     }
 
     /// Claude refuses a new session under an id it holds, so a conversation
@@ -9554,10 +9524,10 @@ time.sleep(600)
         assert_eq!(after_flag(&launches[1], "--resume"), Some(mine.id.clone()));
     }
 
-    /// Codex resumes the thread the session already has, and told nothing
-    /// beyond what the user typed.
+    /// Codex resumes the thread the session already has: its message is what the
+    /// user typed, and how Crew works goes beside it, not in it.
     #[test]
-    fn a_users_codex_session_resumes_its_thread_with_no_instructions_of_ours() {
+    fn a_users_codex_session_resumes_its_thread_with_its_prompt_beside_the_message() {
         let w = world();
         let (fake, log) = crate::turns::fake_codex(&w.dir);
         w.turns.override_binary("codex", fake);
@@ -9575,7 +9545,8 @@ time.sleep(600)
         for (turn, text) in turns.iter().zip(["remember 4817", "what number?"]) {
             assert_eq!(turn["threadId"], json!("thread-77"));
             assert_eq!(turn["input"][0]["text"], json!(text), "{turn}");
-            assert!(turn.get("additionalContext").is_none(), "{turn}");
+            let told = turn["additionalContext"]["crew"]["value"].as_str().unwrap_or_default();
+            assert!(told.starts_with("<session>"), "{turn}");
         }
         assert_eq!(launched(&log).len(), 1, "the second message started another app server");
     }
@@ -9596,7 +9567,7 @@ time.sleep(600)
     }
 
     /// What the user types is the message: no "from the crew command line"
-    /// header, and no persona in the system prompt, whether it goes in as the
+    /// header, and how Crew works is in the system prompt, whether it goes in as the
     /// turn, waits in the box behind one, or is steered into a running one.
     #[test]
     fn what_the_user_types_to_their_own_session_reaches_the_model_as_typed() {
@@ -9619,7 +9590,7 @@ time.sleep(600)
         let launches = w.launches();
         assert_eq!(launches.len(), 2, "{launches:?}");
         assert_eq!(launches[0]["prompt"].as_str().map(str::trim_end), Some("SLEEP 1\nfix the parser"));
-        assert_eq!(launches[0]["system"], json!(""));
+        assert!(launches[0]["system"].as_str().unwrap().starts_with("<session>"), "{launches:?}");
         // The box went over as one turn: the user's letter as typed, the bot's in its envelope.
         let batch = launches[1]["prompt"].as_str().unwrap();
         assert!(batch.starts_with("from me\n\n<message from=\"Coder\" id=\""), "{batch}");

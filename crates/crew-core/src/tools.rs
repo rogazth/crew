@@ -298,7 +298,8 @@ pub struct Audience {
     /// What only a routine's run has, besides every tool a bot has: a bot is admitted to a run by `bot`
     /// already, so this is for the tools no one else is shown.
     pub routine: bool,
-    /// A tool a bot has and a run does not: the run ends before what it started comes back.
+    /// A tool a bot has and a run does not: the run ends before what it started comes back, or nobody is there
+    /// to ask for what it makes.
     pub not_in_run: bool,
 }
 
@@ -310,6 +311,8 @@ impl Audience {
     /// Bots and terminal sessions: it needs a session behind the call, and
     /// one that may start work of its own.
     pub const SESSIONS: Self = Self { bot: true, terminal: true, child: false, user: false, routine: false, not_in_run: false };
+    /// [`Self::SESSIONS`], but not a routine's run.
+    pub const SESSIONS_BUT_RUNS: Self = Self { not_in_run: true, ..Self::SESSIONS };
     /// Bots alone: it needs turns.
     pub const BOTS: Self = Self { bot: true, terminal: false, child: false, user: false, routine: false, not_in_run: false };
     /// Bots and the user, who both have a conversation to look through.
@@ -320,6 +323,9 @@ impl Audience {
         Self { bot: false, terminal: false, child: false, user: false, routine: true, not_in_run: false };
     /// Whoever may start sessions the user sees: everyone but a child.
     pub const PARENTS: Self = Self { bot: true, terminal: true, child: false, user: true, routine: false, not_in_run: false };
+
+    /// [`Self::PARENTS`], but not a routine's run.
+    pub const PARENTS_BUT_RUNS: Self = Self { not_in_run: true, ..Self::PARENTS };
 
     pub fn admits(self, kind: CallerKind) -> bool {
         match kind {
@@ -603,7 +609,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
                 },
                 "required": ["name", "description", "model", "effort"]
             }),
-            audience: Audience::SESSIONS,
+            audience: Audience::SESSIONS_BUT_RUNS,
             cli: vec![cli("bots", "create").pos(&["name"]).eg("crew bots create Reviewer --model claude-sonnet-5-5 --effort medium --description \"Review every diff on main\"")],
         },
         Tool {
@@ -702,7 +708,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
                     "enabled": { "type": "boolean" }
                 }
             }),
-            audience: Audience::PARENTS,
+            audience: Audience::PARENTS_BUT_RUNS,
             cli: vec![cli("routines", "set").alias(&["save"]).eg("crew routines set --bot-id 3f2a… --name standup --prompt \"Sum up yesterday\" \\\n      --schedule '{\"kind\": \"daily\", \"hour\": 9, \"minute\": 0}'\n  crew routines set --bot-id 3f2a… --name \"check back\" --prompt \"Did CI pass?\" --schedule '{\"kind\": \"once\", \"at\": \"2026-10-05T15:30\"}'")],
         },
         Tool {
@@ -724,7 +730,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
                 "properties": { "routine_id": { "type": "string" } },
                 "required": ["routine_id"]
             }),
-            audience: Audience::PARENTS,
+            audience: Audience::PARENTS_BUT_RUNS,
             cli: vec![cli("routines", "rm").pos(&["routine_id"]).eg("crew routines rm 7c1e…")],
         },
     ]
@@ -864,8 +870,8 @@ fn search_tools(host: &Host<'_>, caller: &Caller, args: &Value) -> Value {
     })
 }
 
-/// The two words models have mixed up before, said the same way wherever a
-/// model reads them: here, in `instructions()`, and in the session tools.
+/// The words models have mixed up before, for whoever calls from outside with no prompt of Crew's
+/// ([`instructions`]). The session tools' descriptions say them the same way.
 pub const GLOSSARY: &str = "A bot is a persistent identity: a name, a mailbox and a history; send_message reaches it. A session is one provider CLI (claude, codex, opencode, grok) running a conversation; a bot outlives its sessions, and a session can be thrown away. A subagent is a session started with delegate to do one job for the session that started it, with any provider: nested under its parent and returning its result to it. A session of the user's, an independent one, is started with start_session: it shows in the sidebar like one the user opened, starts on the prompt it was given and returns its result to nobody. A message is written with send_message; it arrives as a turn, in an envelope that names who wrote it. A result is a subagent's final message of a turn its parent started; it needs no tool. A subagent works for the session that started it; a session works for the user.";
 
 /// Every tool a caller of this kind is listed once every family is
@@ -879,6 +885,23 @@ pub(crate) fn all_visible_names(kind: CallerKind) -> Vec<&'static str> {
 /// it never runs.
 #[cfg(test)]
 pub(crate) struct CatalogOnly(pub fn() -> Vec<Tool>);
+
+/// [`CatalogOnly`], with what the family says in `initialize`.
+#[cfg(test)]
+pub(crate) struct CatalogAndNote(pub fn() -> Vec<Tool>, pub fn(&Caller) -> Option<String>);
+
+#[cfg(test)]
+impl ToolFamily for CatalogAndNote {
+    fn catalog(&self) -> Vec<Tool> {
+        (self.0)()
+    }
+    fn run(&self, _: &Caller, _: &str, _: &Value) -> Result<ToolOutput, String> {
+        Err("not here".into())
+    }
+    fn instructions(&self, caller: &Caller) -> Option<String> {
+        (self.1)(caller)
+    }
+}
 
 #[cfg(test)]
 impl ToolFamily for CatalogOnly {
@@ -904,33 +927,18 @@ pub(crate) const REMOVED_TOOLS: &[&str] = &[
     "list_sessions",
 ];
 
-/// What `initialize` tells a model about Crew's tools, before it has listed
-/// any. Every provider with MCP shows it to the model; for a terminal session
-/// it is the only place this is said, because the prompt of a session the user
-/// runs is theirs and Crew does not touch it.
+/// Where the tools are explained to whoever Crew gives a prompt.
+const IN_THE_PROMPT: &str = "Your instructions describe these tools.";
+
+/// What `initialize` tells a model about Crew's tools, before it has listed any. A bot, a subagent and a session of the
+/// user's hear how Crew works in their system prompt (`crate::prompts`), so this only points there: a CLI may cut this
+/// text short. The user, calling from a CLI Crew did not start, has no other place to hear it.
 pub fn instructions(toolbox: &Toolbox, caller: &Caller) -> String {
+    let Caller::User { .. } = caller else {
+        return IN_THE_PROMPT.to_string();
+    };
     let notes: String = toolbox.notes(caller).into_iter().map(|note| format!("\n{note}")).collect();
-    // A terminal's prompt is the user's: this is all Crew tells it (plan §7.3).
-    if let Caller::Terminal(session) = caller {
-        let harness = crate::prompts::Harness::for_provider(&session.provider);
-        return format!("{}{notes}", crate::prompts::terminal(&session.name, harness));
-    }
-    // A bot's and a subagent's prompt is Crew's, and says the words and the
-    // tools already: this only adds who is calling and what is live.
-    match caller {
-        Caller::Bot(_) | Caller::Routine { .. } => format!("Your instructions describe these tools.{notes}"),
-        Caller::Terminal(_) => unreachable!("answered above"),
-        Caller::Child(session) => format!(
-            "You are the subagent \"{}\", started by {}: your final message of each turn it starts is the result you return to it. A `<message>` comes from the session or bot it names, not the user. read_session reads any session here.{notes}",
-            session.name,
-            session.parent_id.as_deref().map(|id| format!("session {id}")).unwrap_or_else(|| "the user".into())
-        ),
-        Caller::User { .. } => format!(
-            "{} These tools reach its bots and sessions; you call them as the user.\n\
-             {GLOSSARY}{notes}",
-            crate::prompts::CREW
-        ),
-    }
+    format!("{} These tools reach its bots and sessions; you call them as the user.\n{GLOSSARY}{notes}", crate::prompts::CREW)
 }
 
 /// The bridge's methods, answered for `caller`, who the bridge has already
@@ -1035,9 +1043,8 @@ pub fn handle_opencode(host: &Host<'_>, caller: Option<&Caller>, method: &str, p
         // tools or notes the way `instructions` does for a caller.
         ("instructions", _) => Ok(json!({
             "instructions": format!(
-                "{} \
-                 Every session in this folder is listed the same tools, so some are not for every session: a call a session may not make is refused saying so.\n{GLOSSARY}",
-                crate::prompts::CREW
+                "{IN_THE_PROMPT} Every session in this folder is listed the same tools, so some are not for every \
+                 session: a call a session may not make is refused saying so."
             )
         })),
         ("tools/call", Some(caller)) if params.get("name").and_then(Value::as_str) == Some(TOOL_SEARCH) => {
@@ -1118,11 +1125,14 @@ fn run(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Too
     let entry = host.toolbox.entries().into_iter().find(|entry| entry.tool.name == name);
     if kind == CallerKind::Routine {
         if let Some(entry) = entry.as_ref().filter(|entry| entry.tool.audience.not_in_run) {
-            return Err(format!(
-                "{} is not available in a routine run: the run ends before a subagent's result comes back, and it \
-                 would land in the chat with no context. Do the work yourself.",
-                entry.tool.name
-            ));
+            let why = match entry.tool.name {
+                "delegate" => {
+                    "the run ends before a subagent's result comes back, and it would land in the chat with no context. \
+                     Do the work yourself."
+                }
+                _ => "nobody is there to ask for it. Suggest it in your message instead.",
+            };
+            return Err(format!("{} is not available in a routine run: {why}", entry.tool.name));
         }
     }
     let Some(entry) = entry.filter(|entry| entry.tool.audience.admits(kind)) else {
@@ -2520,8 +2530,14 @@ mod tests {
         assert!(mine.contains(&"routine_notes".to_string()), "{mine:?}");
         mine.retain(|name| name != "routine_notes");
         let mut bots = listed(&store, &transcripts, &bot);
-        bots.retain(|name| name != "delegate");
-        assert_eq!(mine, bots, "a run has what its bot has, but delegate");
+        let not_in_run = ["delegate", "create_bot", "save_routine", "delete_routine"];
+        bots.retain(|name| !not_in_run.contains(&name.as_str()));
+        assert_eq!(mine, bots, "a run has what its bot has, but what needs the chat");
+        // Nobody is there to ask for a bot or a routine, and the call says so.
+        for name in ["create_bot", "save_routine", "delete_routine"] {
+            let refused = call_as(&store, &transcripts, &caller, name, json!({})).expect("answered");
+            assert!(is_error(&refused) && body(&refused).contains("Suggest it in your message"), "{name}: {refused}");
+        }
         for other in [CallerKind::Bot, CallerKind::Terminal, CallerKind::Child, CallerKind::User] {
             assert!(!visible_names(other).contains(&"routine_notes"), "{other:?} is listed the notes of a routine");
         }
@@ -3086,7 +3102,7 @@ mod tests {
         assert!(bot.starts_with("Your instructions describe these tools") && !bot.contains(GLOSSARY), "{bot}");
         assert!(instructions(&toolbox, &user(None)).contains(GLOSSARY));
         let shell = instructions(&toolbox, &someone("terminal"));
-        assert!(shell.contains("which the user drives in the chat") && !shell.contains("cannot write back"), "{shell}");
+        assert_eq!(shell, bot, "everyone with a prompt of Crew's is pointed to it alike");
         for text in [&bot, &shell] {
             for gone in ["find_tool", "call_tool", "not listed"] {
                 assert!(!text.contains(gone), "{gone}: {text}");

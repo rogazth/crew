@@ -44,9 +44,6 @@ fn run_env_arg() -> Value {
     json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "Over the command's own env, for this run only, e.g. {\"PORT\": \"3001\"} so two worktrees do not share a port; a command that reads $PORT picks it up. With auto autonomy, only names the command's env already has." })
 }
 
-/// The same rule wherever an agent may be deciding how to run something.
-const KEEPS_RUNNING: &str = "For anything that keeps running (dev servers, watchers, workers) use control_process with action start instead of backgrounding it in your shell: the user sees it and can stop it, and it does not die with your session. Builds, tests and other commands that finish run in your shell as usual.";
-
 /// What `control_process` does, by its `action`.
 const ACTIONS: [&str; 5] = ["start", "stop", "restart", "pause", "resume"];
 
@@ -206,16 +203,19 @@ pub fn catalog() -> Vec<Tool> {
     ]
 }
 
+/// What `initialize` says of these tools. Only for the user, who has no prompt of Crew's; whoever has one
+/// reads the same rule there.
+pub(crate) fn note(caller: &Caller) -> Option<String> {
+    matches!(caller, Caller::User { .. }).then(|| crate::prompts::PROCESSES.replace('`', ""))
+}
+
 impl ToolFamily for ProcessTools {
     fn catalog(&self) -> Vec<Tool> {
         catalog()
     }
 
     fn instructions(&self, caller: &Caller) -> Option<String> {
-        Some(match self.inventory(caller) {
-            Some(inventory) => format!("{KEEPS_RUNNING}\n{inventory}"),
-            None => KEEPS_RUNNING.to_string(),
-        })
+        note(caller)
     }
 
     fn run(&self, caller: &Caller, name: &str, args: &Value) -> Result<ToolOutput, String> {
@@ -467,28 +467,6 @@ impl ProcessTools {
             if declared.is_empty() { "none".to_string() } else { declared.keys().cloned().collect::<Vec<_>>().join(", ") },
             unknown.join(", ")
         ))
-    }
-
-    /// The inventory in a line for `initialize`, marking what runs in the
-    /// caller's worktree. Nothing when the workspace defines no process.
-    fn inventory(&self, caller: &Caller) -> Option<String> {
-        let workspace = caller.workspace_id().ok()?;
-        let processes = self.host.list(workspace).ok()?;
-        if processes.is_empty() {
-            return None;
-        }
-        let mine = caller.worktree();
-        let listed: Vec<String> = processes
-            .iter()
-            .map(|process| {
-                let running = process.run_in(mine).is_some_and(|run| {
-                    matches!(run.state, ProcessState::Running | ProcessState::Starting | ProcessState::Paused)
-                });
-                let note = if running { ", running here" } else { "" };
-                format!("{} ({}{note})", process.spec.name, process.spec.command)
-            })
-            .collect();
-        Some(format!("Processes defined in this workspace: {}.", listed.join("; ")))
     }
 
     /// A session id as "Name (bot id)"; `None` is the user.
@@ -950,15 +928,10 @@ mod tests {
         let states: Vec<&str> = stopped["runs"].as_array().unwrap().iter().map(|run| run["state"].as_str().unwrap()).collect();
         assert_eq!(states, ["running", "stopped"]);
 
-        // What `initialize` says to the agent: the rule, and what is there.
-        let said = crate::tools::instructions(&f.toolbox, &careful);
-        assert!(said.contains("use control_process with action start instead of backgrounding it in your shell"), "{said}");
-        assert!(said.contains("Processes defined in this workspace: web (echo port=$PORT"), "{said}");
+        // `initialize` does not list them: that would be stale by the next start, and `list_processes` has them.
+        assert!(note(&careful).is_none());
+        assert!(note(&user).unwrap().contains("find it with list_processes, run it with control_process"));
         f.call(&careful, "control_process", json!({ "action": "start", "process": "web" })).unwrap();
-        let said = crate::tools::instructions(&f.toolbox, &careful);
-        assert!(said.contains("sleep 30, running here)"), "{said}");
-
-        // A worktree removed takes its runs and their logs with it.
         f.host.forget_worktree(&tree);
         let left = f.host.get(&f.workspace, "web").unwrap();
         assert_eq!(left.runs.iter().map(|run| run.worktree.clone()).collect::<Vec<_>>(), vec![None]);
