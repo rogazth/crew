@@ -1587,3 +1587,28 @@ export async function freePort(): Promise<number> {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return port;
 }
+
+/** Shows a banner about the session and keeps it, for `clickBanner`. */
+export async function keepBanner(crew: Crew, session: { id: string; workspaceId: string }): Promise<void> {
+  await crew.app.evaluate(({ app, BrowserWindow, Notification }) => {
+    Notification.prototype.show = function () {
+      (globalThis as unknown as { crewBanner: unknown }).crewBanner = this;
+      this.emit("show");
+    };
+    // The click reveals the window; in a spec it stays hidden.
+    BrowserWindow.prototype.show = () => {};
+    BrowserWindow.prototype.focus = () => {};
+    app.focus = () => {};
+  });
+  await crew.window.evaluate(
+    (note) => (window as unknown as { crewHost: { notify(banner: unknown): unknown } }).crewHost.notify(note),
+    { title: "Done", body: "Done", target: { workspaceId: session.workspaceId, sessionId: session.id } },
+  );
+}
+
+/** Clicks the banner `keepBanner` kept. */
+export async function clickBanner(crew: Crew): Promise<void> {
+  await crew.app.evaluate(() => {
+    (globalThis as unknown as { crewBanner: { emit(event: string): void } }).crewBanner.emit("click");
+  });
+}

@@ -307,7 +307,7 @@ function dialogOpened(
   const kind = type === "beforeunload" ? "a leave-page" : type === "alert" ? "an alert" : `a ${type}`;
   const shown = `${kind} dialog${said ? ` saying "${said}"` : ""}`;
   if (rules.inControl()) {
-    // Electron asks nothing before a leave: it stays on the page, and no dialog is left open.
+    // A leave is asked by guests.ts, not by the page, so no dialog is left open here.
     if (type === "beforeunload") return;
     session.dialog = new Error(`The page is showing ${shown}. The user has control of this tab, so it waits for their answer.`);
     return failWaiting(session.dialog);
@@ -376,6 +376,11 @@ function watchLoad(guest: WebContents): { landed: () => Promise<boolean>; failur
       guest.off("destroyed", ended);
     },
   };
+}
+
+/** Whether an agent's commands reached the page and it is still attached to them. */
+export function isAttached(guest: WebContents): boolean {
+  return sessions.has(guest);
 }
 
 /** Nobody drives the tab any more: the debugger lets go, and its buffers with it. */

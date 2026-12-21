@@ -309,6 +309,7 @@ export function App() {
     activeWorkspaceId: workspaceId,
     visibleSessionId: isWorkspace && tabs.active?.kind === "session" ? tabs.active.sessionId : null,
     activate,
+    stripReady: tabs.ready,
     openSession: nav.openSession,
     closePage,
   });

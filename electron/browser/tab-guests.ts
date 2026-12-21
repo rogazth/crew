@@ -8,7 +8,7 @@
 import type { WebContents } from "electron";
 import { CHANNELS, type CloseTabAnswer, type CloseTabRequest, type MountRequest } from "../../src/lib/browser/bridge";
 import type { Driver, PageRef } from "./agent-tools";
-import { cdpPage, releasePage, type TabRules } from "./cdp-page";
+import { cdpPage, isAttached, releasePage, type TabRules } from "./cdp-page";
 
 /** A cold tab, or one in a workspace this window has not opened, gets this long to come up. */
 export const MOUNT_TIMEOUT_MS = 15_000;
@@ -133,6 +133,13 @@ function rulesOf(tab: string): TabRules {
 /** Whether an agent holds the tab. */
 export function isHeld(tab: string): boolean {
   return held.has(tab);
+}
+
+/** Whether an agent drives the page, so what the page asks is answered by the agent's rules and not the person. */
+export function agentDrives(guest: WebContents): boolean {
+  const tab = tabOfGuest(guest);
+  if (tab !== null && controlled.has(tab)) return false;
+  return isAttached(guest) || (tab !== null && held.has(tab));
 }
 
 /** The tab a guest shows, or null for one no agent has reached. */
