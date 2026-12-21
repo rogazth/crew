@@ -3514,6 +3514,27 @@ impl TurnHost {
         if !session::is_run_id(run_id) {
             return;
         }
+        self.let_go_of_run(run_id);
+        self.transcripts.forget(run_id);
+        let _ = session::delete_run(&self.store, run_id);
+    }
+
+    /// A routine's run stopped at its limit: it is as over as any other, but its blocks and its row stay.
+    pub fn keep_run(&self, run_id: &str) {
+        if !session::is_run_id(run_id) {
+            return;
+        }
+        self.let_go_of_run(run_id);
+        self.transcripts.set_status(run_id, "idle", None);
+        self.transcripts.flush(run_id);
+        self.transcripts.forget(run_id);
+        if let Err(error) = session::keep_run(&self.store, run_id) {
+            tracing::warn!(session_id = %run_id, error = %crate::trace::error_text(&error), "session.run_unkept");
+        }
+    }
+
+    /// What a run that is over holds beyond its conversation.
+    fn let_go_of_run(&self, run_id: &str) {
         if let Ok(Some(row)) = session::get(&self.store, run_id.to_string()) {
             if let (Some(oc), "opencode") = (row.provider_session_id.as_deref(), row.provider.as_str()) {
                 self.opencode_drop(run_id, oc);
@@ -3523,8 +3544,6 @@ impl TurnHost {
         self.forget_context(run_id);
         self.episode_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(run_id);
         self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(run_id);
-        self.transcripts.forget(run_id);
-        let _ = session::delete_run(&self.store, run_id);
     }
 
     /// Hand over what is waiting for a session that has just gone quiet: every

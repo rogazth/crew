@@ -158,9 +158,24 @@ pub fn reschedule(store: &Store, id: &str, next_run_at: i64) -> Result<(), Strin
     Ok(())
 }
 
+/// The ids of the runs of routine `id` that say they are still going.
+pub fn running(store: &Store, id: &str) -> Result<Vec<String>, String> {
+    let raw: Option<String> = store.with(|conn| {
+        conn.prepare_cached("SELECT runs_json FROM routines WHERE id = ?1")?.query_row(params![id], |row| row.get(0)).optional()
+    })?;
+    Ok(raw
+        .map(|raw| parse_runs(&raw).into_iter().filter(|run| run.status == RunStatus::Running).map(|run| run.id).collect())
+        .unwrap_or_default())
+}
+
+/// The conversations of its runs that were kept go with it.
 pub fn delete(store: &Store, id: String) -> Result<(), String> {
-    store.with(|conn| conn.execute("DELETE FROM routines WHERE id = ?1", params![id]))?;
-    Ok(())
+    store.with(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        crate::session::drop_kept_runs(&tx, &id, 0)?;
+        tx.execute("DELETE FROM routines WHERE id = ?1", params![id])?;
+        tx.commit()
+    })
 }
 
 /// The clock the scheduler moves when a routine comes due, with the run that
@@ -267,7 +282,8 @@ pub struct RoutineRun {
     pub finished_at: Option<i64>,
     pub status: RunStatus,
     pub trigger: RunTrigger,
-    /// Why a run that failed did: its conversation is gone with it, and this is what is left to read.
+    /// Why a run that failed did: unless it was stopped at its limit, its conversation is gone, and this is
+    /// what is left to read.
     /// Lines written before it was kept have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

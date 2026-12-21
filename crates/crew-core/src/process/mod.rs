@@ -11,7 +11,7 @@
 mod log;
 pub mod text;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
@@ -264,6 +264,10 @@ struct Inner {
     events: Mutex<Option<Arc<dyn ProcessEvents>>>,
     /// The daemon is going down: nothing restarts.
     closing: AtomicBool,
+    /// Processes being deleted: nothing starts them again meanwhile. Taken
+    /// only with `runs` held, so a start either finished before the delete
+    /// looked or is turned away.
+    deleting: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone)]
@@ -346,6 +350,7 @@ impl ProcessHost {
                 logs: Mutex::new(HashMap::new()),
                 events: Mutex::new(None),
                 closing: AtomicBool::new(false),
+                deleting: Mutex::new(HashSet::new()),
             }),
         }
     }
@@ -483,6 +488,17 @@ impl ProcessHost {
     /// Stops every run first; the logs of all of them go with it.
     pub fn delete(&self, workspace_id: &str, process: &str) -> Result<(), String> {
         let def = self.resolve(workspace_id, process)?;
+        {
+            let _runs = self.runs();
+            self.deleting().insert(def.id.clone());
+        }
+        let result = self.delete_def(workspace_id, &def);
+        self.deleting().remove(&def.id);
+        result
+    }
+
+    fn delete_def(&self, workspace_id: &str, def: &Def) -> Result<(), String> {
+        // A start that came first is among these; one that comes now is turned away.
         let keys = self.keys_of(&def.id);
         for key in &keys {
             self.halt(key);
@@ -516,6 +532,9 @@ impl ProcessHost {
         let cwd = self.cwd_of(&def, key.1.as_deref())?;
         {
             let mut runs = self.runs();
+            if self.deleting().contains(&def.id) {
+                return Err(format!("\"{}\" is being deleted", def.spec.name));
+            }
             let run = runs.entry(key.clone()).or_default();
             if live(run.state) {
                 drop(runs);
@@ -671,7 +690,7 @@ impl ProcessHost {
         let Some(run) = runs.get_mut(key) else {
             return;
         };
-        if run.generation != generation || run.state != ProcessState::Starting {
+        if run.generation != generation || run.state != ProcessState::Starting || self.deleting().contains(&key.0) {
             return;
         }
         let result = match cwd {
@@ -698,10 +717,12 @@ impl ProcessHost {
         self.get(workspace_id, &def.id)
     }
 
-    fn halt(&self, key: &Key) {
+    /// False when the run is still up after the SIGKILL: nothing should
+    /// start in its place.
+    fn halt(&self, key: &Key) -> bool {
         let mut runs = self.runs();
         let Some(run) = runs.get_mut(key) else {
-            return;
+            return true;
         };
         if run.state == ProcessState::Starting {
             // Waiting out a backoff: the timer finds a new generation and gives up.
@@ -709,16 +730,19 @@ impl ProcessHost {
             run.state = ProcessState::Stopped;
             drop(runs);
             self.emit(&key.0);
-            return;
+            return true;
         }
         if !live(run.state) {
-            return;
+            return true;
         }
         let paused = run.state == ProcessState::Paused;
         tracing::info!(process_id = %key.0, paused, "process.stop");
         run.stopping = true;
         let generation = run.generation;
+        // The shell leads the group, so its pid names the group after it is gone.
+        let group = run.pid.and_then(|pid| i32::try_from(pid).ok()).filter(|pid| *pid > 1);
         drop(runs);
+        let deadline = Instant::now() + self.inner.config.stop_grace;
 
         let pty = pty_id(&key.0, key.1.as_deref());
         let _ = self.inner.pty.signal_group(&pty, libc::SIGTERM);
@@ -726,10 +750,21 @@ impl ProcessHost {
             // A stopped group holds the TERM until it runs again.
             let _ = self.inner.pty.signal_group(&pty, libc::SIGCONT);
         }
-        if !self.wait_ended(key, generation, self.inner.config.stop_grace) {
+        let mut ended = self.wait_ended(key, generation, self.inner.config.stop_grace);
+        if !ended {
             let _ = self.inner.pty.signal_group(&pty, libc::SIGKILL);
-            self.wait_ended(key, generation, KILL_SETTLE);
+            ended = self.wait_ended(key, generation, KILL_SETTLE);
         }
+        // The shell exiting is not the group exiting: a child that ignored the
+        // TERM, or one still shutting down, keeps its port. It gets the rest of
+        // the grace, then the KILL its shell did not live to get.
+        if let Some(group) = group {
+            end_group(key, group, deadline);
+        }
+        if !ended {
+            tracing::warn!(process_id = %key.0, "process.stop_failed");
+        }
+        ended
     }
 
     fn wait_ended(&self, key: &Key, generation: u64, limit: Duration) -> bool {
@@ -754,7 +789,9 @@ impl ProcessHost {
         let def = self.resolve(workspace_id, process)?;
         let worktree = self.place(&def, request.worktree.as_deref(), true)?;
         let key = (def.id.clone(), worktree.clone());
-        self.halt(&key);
+        if !self.halt(&key) {
+            return Err(format!("\"{}\" did not stop, so it was not started again.", def.spec.name));
+        }
         if request.env.is_none() {
             request.env = self.runs().get(&key).map(|run| run.env.clone());
         }
@@ -1086,6 +1123,10 @@ impl ProcessHost {
     }
 
     /// The process's runs, the main checkout first and then by path.
+    fn deleting(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.inner.deleting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn keys_of(&self, id: &str) -> Vec<Key> {
         let mut keys: Vec<Key> = self.runs().keys().filter(|(process, _)| process == id).cloned().collect();
         keys.sort_by(|a, b| a.1.cmp(&b.1));
@@ -1365,6 +1406,25 @@ fn plan_restart(
     let next = if backoff.is_zero() { config.backoff_min } else { (*backoff * 2).min(config.backoff_max) };
     *backoff = next;
     Some(next)
+}
+
+/// Waits until `deadline` for what is left of a stopped run's process group,
+/// then kills it. Polls the group, not a pid: the group's id stays taken while
+/// any member lives, so the KILL cannot reach a stranger.
+fn end_group(key: &Key, group: i32, deadline: Instant) {
+    let alive = || unsafe { libc::kill(-group, 0) } == 0;
+    while alive() {
+        if Instant::now() >= deadline {
+            tracing::warn!(process_id = %key.0, "process.group_killed");
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+            let settled = Instant::now() + KILL_SETTLE;
+            while alive() && Instant::now() < settled {
+                thread::sleep(Duration::from_millis(20));
+            }
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ import * as api from "../lib/api";
 import { client } from "../lib/client";
 import { isLive, liveRuns, replayEvents, rerunEnv, runIn, runKey, startableIn, type Process, type ProcessEvent } from "../lib/processes";
 import type { ProcessRemoved } from "../lib/protocol";
+import { reloader } from "../lib/reloader";
 
 /** How long a restart reads "Restarting…" at least: a fast one would otherwise never show it. */
 const RESTART_SHOWN_MS = 800;
@@ -21,25 +22,26 @@ export function useProcesses(workspaceId: string | null) {
 
   useEffect(() => {
     if (!workspaceId) return;
-    let cancelled = false;
-    let latest = 0;
     // Each load in flight keeps the events heard meanwhile: its answer may
     // have been read before them, and they go back on top of it.
     const heard = new Set<ProcessEvent[]>();
-    const load = () => {
-      const mine = ++latest;
+    const read = () => {
       const events: ProcessEvent[] = [];
       heard.add(events);
-      const settle = (list: Process[]) => {
-        heard.delete(events);
-        if (cancelled || mine !== latest) return;
-        setLoaded({ workspaceId, list: replayEvents(list, events) });
-      };
-      api
+      return api
         .listProcesses(workspaceId)
-        .then(settle)
-        .catch(() => settle([]));
+        .then((list) => ({ list, events }))
+        .finally(() => heard.delete(events));
     };
+    // Only the latest answer lands, and one that fails keeps the list on
+    // screen (the events still move it) and is tried again.
+    const lister = reloader(read, {
+      loaded: ({ list, events }) => setLoaded({ workspaceId, list: replayEvents(list, events) }),
+      failed: (everLoaded) => {
+        if (!everLoaded) setLoaded((prev) => (prev?.workspaceId === workspaceId ? prev : { workspaceId, list: [] }));
+      },
+    });
+    const load = lister.load;
     const hear = (event: ProcessEvent) => {
       for (const events of heard) events.push(event);
       setLoaded((prev) => (prev?.workspaceId === workspaceId ? { workspaceId, list: replayEvents(prev.list, [event]) } : prev));
@@ -56,7 +58,7 @@ export function useProcesses(workspaceId: string | null) {
     // Events sent while the socket was down are lost; the list is not.
     const offReconnect = client.onReconnect(load);
     return () => {
-      cancelled = true;
+      lister.stop();
       offChanged();
       offRemoved();
       offReconnect();

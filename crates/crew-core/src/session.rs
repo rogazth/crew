@@ -1143,7 +1143,8 @@ pub fn retire_ask_and_edits(store: &Store) -> Result<(), String> {
 
 // ---- the conversation of a routine's run ---------------------------------------------------------
 
-/// A routine's run has a conversation of its own: a hidden row, made for the run and gone when it ends.
+/// A routine's run has a conversation of its own: a hidden row, made for the run and gone when it ends
+/// (`keep_run` has the one exception).
 /// Its id starts with this, so the daemon can tell its events from a session's without a read.
 pub const RUN_PREFIX: &str = "run-";
 
@@ -1232,17 +1233,71 @@ pub fn delete_run(store: &Store, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `app_state`: the routine of a run that is over and whose conversation stays, by the run's session.
+const KEPT_RUN_KEY: &str = "routine_run_kept:";
+
+/// A run stopped at its limit: its conversation stays, until its routine or its bot goes, or as many newer
+/// ones stay as a routine's history has lines.
+pub fn keep_run(store: &Store, id: &str) -> Result<(), String> {
+    let Some(routine_id) = routine_of_run(store, id) else { return Ok(()) };
+    store.with(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM app_state WHERE key = ?1", params![format!("{RUN_ROUTINE_KEY}{id}")])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO app_state (key, value) VALUES (?1, ?2)",
+            params![format!("{KEPT_RUN_KEY}{id}"), routine_id],
+        )?;
+        drop_kept_runs(&tx, &routine_id, crate::routine::MAX_RUNS)?;
+        tx.commit()
+    })
+}
+
+/// Whether a run's session is the conversation of one that is over.
+pub fn is_kept_run(store: &Store, id: &str) -> bool {
+    crate::store::get(store, format!("{KEPT_RUN_KEY}{id}")).is_ok_and(|kept| kept.is_some())
+}
+
+/// Deletes the kept conversations of a routine's runs, less its `newest` ones.
+pub fn drop_kept_runs(tx: &rusqlite::Connection, routine_id: &str, newest: usize) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM sessions WHERE id IN (
+           SELECT s.id FROM sessions s JOIN app_state k ON k.key = ?1 || s.id
+           WHERE k.value = ?2 ORDER BY s.created_at DESC, s.rowid DESC LIMIT -1 OFFSET ?3)",
+        params![KEPT_RUN_KEY, routine_id, newest as i64],
+    )?;
+    forget_gone_runs(tx)
+}
+
+/// The marks of kept runs whose conversation has gone, whichever way it went.
+fn forget_gone_runs(tx: &rusqlite::Connection) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM app_state WHERE key LIKE ?1 || '%' AND substr(key, length(?1) + 1) NOT IN (SELECT id FROM sessions)",
+        params![KEPT_RUN_KEY],
+    )?;
+    Ok(())
+}
+
 /// What a bot's deletion leaves: the conversations of its runs still going.
 fn delete_runs_of(tx: &rusqlite::Connection, bot_id: &str) -> rusqlite::Result<()> {
     tx.execute("DELETE FROM sessions WHERE kind = 'routine' AND bot_id = ?1", params![bot_id])?;
     Ok(())
 }
 
-/// Runs a daemon that stopped left behind: nothing drives them, and nothing reads them.
+/// Runs a daemon that stopped left behind: nothing drives them, and nothing reads them. The ones kept on
+/// purpose stay while their routine does.
 pub fn sweep_runs(store: &Store) -> Result<usize, String> {
     store.with(|conn| {
-        conn.execute("DELETE FROM app_state WHERE key LIKE 'routine_run:%'", [])?;
-        conn.execute("DELETE FROM sessions WHERE kind = 'routine'", [])
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM app_state WHERE key LIKE 'routine_run:%'", [])?;
+        let swept = tx.execute(
+            "DELETE FROM sessions WHERE kind = 'routine' AND id NOT IN (
+               SELECT substr(k.key, length(?1) + 1) FROM app_state k JOIN routines r ON r.id = k.value
+               WHERE k.key LIKE ?1 || '%')",
+            params![KEPT_RUN_KEY],
+        )?;
+        forget_gone_runs(&tx)?;
+        tx.commit()?;
+        Ok(swept)
     })
 }
 
