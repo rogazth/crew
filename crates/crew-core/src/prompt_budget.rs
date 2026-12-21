@@ -97,12 +97,10 @@ fn texts() -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let store = store();
     let transcripts = TranscriptHub::new(store.clone());
-    // The families' tools as the daemon lists them. Their `instructions()`
-    // notes (live processes, the browser) need the daemon's handles and are
-    // not part of these texts.
+    // The families' tools as the daemon lists them, and what they say in `initialize`.
     let toolbox = Toolbox::default();
-    toolbox.register(Arc::new(tools::CatalogOnly(crate::session_tools::catalog)));
-    toolbox.register(Arc::new(tools::CatalogOnly(crate::process_tools::catalog)));
+    toolbox.register(Arc::new(tools::CatalogAndNote(crate::session_tools::catalog, crate::session_tools::note)));
+    toolbox.register(Arc::new(tools::CatalogAndNote(crate::process_tools::catalog, crate::process_tools::note)));
     toolbox.register(Arc::new(tools::CatalogOnly(crate::browser_tools::catalog)));
 
     for (label, harness) in harnesses() {
@@ -149,7 +147,10 @@ fn texts() -> BTreeMap<String, String> {
                 workspace: None,
             }),
         );
-        out.insert(format!("terminal_{label}"), prompts::terminal("Shell", harness));
+        out.insert(
+            format!("user_session_{label}"),
+            prompts::user_session(harness, &every(CallerKind::Terminal), Some(&workspace())),
+        );
     }
     let child_tools = every(CallerKind::Child);
     for (label, parent) in [("terminal", Parent::Terminal { name: "Shell", id: "t3r" }), ("user", Parent::User)] {
@@ -195,7 +196,6 @@ fn texts() -> BTreeMap<String, String> {
     // One another bot made at the user's request: create_bot asks for a description.
     out.insert("first_message_by_bot".into(), prompts::first_message("Lead", Some("Mail"), true, &others, &[], Some("es-CL")));
     out.insert("dream_system".into(), prompts::dream_system("Lead"));
-    out.insert("user_session".into(), prompts::user_session(Some(&workspace())).expect("a workspace with text"));
 
     for (label, who) in callers(&store) {
         out.insert(format!("mcp_instructions_{label}"), tools::instructions(&toolbox, &who));
@@ -223,6 +223,8 @@ fn texts() -> BTreeMap<String, String> {
     };
     let list = tools::handle_opencode(&host, None, "tools/list", json!({})).expect("tools/list");
     out.insert("tools_list_opencode".into(), list["tools"].to_string());
+    let told = tools::handle_opencode(&host, None, "instructions", json!({})).expect("instructions");
+    out.insert("mcp_instructions_opencode".into(), told["instructions"].as_str().expect("a text").to_string());
     out
 }
 

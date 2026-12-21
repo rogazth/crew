@@ -1,8 +1,0 @@
-<workspace name="App">
-For everyone who works here: you, the other bots, subagents and the user's sessions.
-
-A small web app.
-
-Rules:
-[w1] Reply in plain language.
-</workspace>

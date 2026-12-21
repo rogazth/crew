@@ -8,6 +8,7 @@
 
 pub const BOT: &str = "bot";
 pub const SUBAGENT: &str = "subagent";
+pub const SESSION: &str = "session";
 pub const DESCRIPTION: &str = "description";
 pub const WORKSPACE: &str = "workspace";
 pub const CONVERSATION: &str = "conversation";
@@ -43,6 +44,7 @@ pub const CONNECTED_APPS: &str = "connected_apps";
 pub const TAGS: &[&str] = &[
     BOT,
     SUBAGENT,
+    SESSION,
     DESCRIPTION,
     WORKSPACE,
     CONVERSATION,
@@ -81,6 +83,7 @@ pub const TAGS: &[&str] = &[
 pub const OPENERS: &[&str] = &[
     BOT,
     SUBAGENT,
+    SESSION,
     WORKSPACE,
     HISTORY,
     TURN,

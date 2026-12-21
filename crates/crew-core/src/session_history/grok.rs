@@ -212,8 +212,8 @@ fn usage_of(update: &Map<String, Value>) -> TurnUsage {
 
 /// A submitted prompt. `<user_query>` is the wrapper around it. Anything else
 /// that starts with `<` (`<user_info>`, `<git_status>`, a reminder) was injected,
-/// except a text that opens with a tag Crew writes (`<workspace>`, `<message>`…):
-/// a session of the user's gets its workspace pasted on its first message, and a
+/// except a text that opens with a tag Crew writes (`<session>`, `<message>`…):
+/// a session of the user's gets its prompt pasted on its first message, and a
 /// session that then looks empty would be cleared as disposable.
 fn user_prompt(update: &Map<String, Value>) -> Option<String> {
     let text = chunk_text(update)?;
@@ -518,6 +518,7 @@ mod tests {
             "<message from=\"a\" id=\"b\">hola</message>",
             "<turn block=\"1\"/>\n\nhola",
             "<workspace name=\"x\">\nA small web app.\n</workspace>\n\nhola",
+            "<session>\nCrew is an app.\n</session>\n\nhola",
             "<bot>\nYou are Lead",
         ] {
             assert!(line_has_user_prompt(&chunk(yes)), "{yes}");

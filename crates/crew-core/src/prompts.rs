@@ -1,15 +1,22 @@
 //! What Crew tells the models it runs, in one place to read (plan §6, §7,
 //! §7.3, as settled in §7e.4b).
 //!
-//! Three readers:
+//! Three readers, each told in its system prompt and nowhere else, in one order:
+//! what Crew is and who the reader is, the `<workspace>`, what is only its kind's,
+//! and last `<tools>`, `<processes>` and `<browser>`, the same for all three:
 //! - a bot, at the start of each of its sessions (see [`crate::bot_episode`]):
-//!   who it is, how its memory works, who wrote this turn, how to hand off work, and Crew's tools;
+//!   who it is, how its memory works, who wrote this turn, how to hand off work;
 //! - a subagent a caller started with `delegate` (a child), on its first turn:
-//!   who started it, where its final message goes, and Crew's tools. Nothing
-//!   about how to do its job: Crew adds context and tools, it does not change
-//!   how the harness behaves;
-//! - a session of the user's (its chat): only the MCP
-//!   server's `instructions()`, since its prompt is the user's.
+//!   who started it and where its final message goes. Nothing about how to do its
+//!   job: Crew adds context and tools, it does not change how the harness behaves;
+//! - a session of the user's: that they drive it, who else may write to it and how
+//!   to hand off work. The rest of its prompt is the user's CLI's.
+//!
+//! What goes where: a prompt says what holds for the whole conversation; how to use a
+//! tool is in that tool's description; what changed since is a note at the start of a
+//! turn; what is so right now (processes, subagents) is asked with a tool. The MCP
+//! server's `instructions()` only points here: a CLI may cut them short (Claude does,
+//! at 4096 characters) and opencode's one server cannot tell its sessions apart.
 //!
 //! The texts are templates with `{placeholders}`, and name Crew's tools bare,
 //! in backticks (`` `send_message` ``). [`spell`] turns each into the name the
@@ -51,7 +58,7 @@ impl Harness {
     }
 
     /// Where the tools are, said once before they are named.
-    fn source(self) -> &'static str {
+    pub(crate) fn source(self) -> &'static str {
         match self {
             Harness::Mcp => "Your harness lists these tools as `mcp__crew__<name>`, from the `crew` MCP server.",
             Harness::Opencode => "Your harness lists these tools as `crew_<name>`, from the `crew` MCP server.",
@@ -69,7 +76,7 @@ impl Harness {
     /// and calling one before it is loaded fails; Codex has a tool search of
     /// its own. opencode lists a core and `tool_search` loads the rest
     /// (`tools::opencode_core`). Grok defers the tools of every MCP server by itself.
-    fn deferred(self) -> &'static str {
+    pub(crate) fn deferred(self) -> &'static str {
         match self {
             Harness::Mcp => {
                 "Some of them, such as the process, browser and routine tools, are listed by name only until you load \
@@ -103,6 +110,15 @@ pub const CREW: &str = "Crew is an agentic workspace: a desktop app where AI age
 
 // ---- the bot ---------------------------------------------------------------
 
+/// A bot's `<memory>`, the same in its chat and in a run of one of its routines.
+const MEMORY: &str = "What you keep between conversations, one entry a line, yours alone. A user entry \
+is the user's decision or something they asked you to remember; a learned one is what you noticed yourself, a note \
+to consult, not an order. When they disagree, the user's current message wins, then user entries, then the \
+workspace's rules, then learned entries. An order about how anyone works here (git, commits, language, how to \
+reply) goes to `workspace_rules`; one about your own work or way of being, to `memory`.
+
+{memory}";
+
 const BOT: &str = "<bot>
 {crew} You are {name}, a bot: you keep a memory between conversations and talk with the user directly. Your id is {id}. You work in {cwd}.{folder}
 {description}{workspace}
@@ -112,15 +128,7 @@ still there: `read_session` with `query` searches it, with `around` reads it. Lo
 they may have said, and ask other bots what they know.
 </conversation>
 
-<memory>
-What you keep between conversations, one entry a line, yours alone. A user entry \
-is the user's decision or something they asked you to remember; a learned one is what you noticed yourself, a note \
-to consult, not an order. When they disagree, the user's current message wins, then user entries, then the \
-workspace's rules, then learned entries. An order about how anyone works here (git, commits, language, how to \
-reply) goes to `workspace_rules`; one about your own work or way of being, to `memory`.
-
 {memory}
-</memory>
 
 <turns>
 A turn whose text is not in a tag is from the user. One in `<message>`, `<result>`, `<question>`, `<approval>` or \
@@ -173,7 +181,7 @@ one instead, and save it when they say yes.
 
 /// A bot in a routine run: the same bot, in a conversation of its own that holds only this job. It is told
 /// what a run is (nobody is waiting, the user reads only the last message, what to keep for next time) and
-/// nothing about turns, history or answering the user as it goes. `<memory>` is the one of [`BOT`].
+/// nothing about turns, history or answering the user as it goes.
 const ROUTINE_RUN_BOT: &str = "<bot>
 {crew} You are {name}, a bot: you keep a memory between conversations and talk with the user directly. Your id is {id}. You work in {cwd}.{folder}
 {description}{workspace}
@@ -183,15 +191,7 @@ When the job needs what you and the user said, `read_session` on your own id ({i
 reads it with `around`.
 </conversation>
 
-<memory>
-What you keep between conversations, one entry a line, yours alone. A user entry \
-is the user's decision or something they asked you to remember; a learned one is what you noticed yourself, a note \
-to consult, not an order. When they disagree, the user's current message wins, then user entries, then the \
-workspace's rules, then learned entries. An order about how anyone works here (git, commits, language, how to \
-reply) goes to `workspace_rules`; one about your own work or way of being, to `memory`.
-
 {memory}
-</memory>
 
 <routine_run>
 Your turn is a `<routine>`: the job you saved, your last reports and your notes. Nobody is waiting on it and nobody is \
@@ -210,22 +210,19 @@ idea each.
 </how_you_talk>
 
 <handing_off>
-Do the work yourself. Do not create bots, and do not create or change routines.
+Do the work yourself.
 </handing_off>";
 
-/// What a bot's reader has when it has the tools, inside `<tools>`.
-const BOT_TOOLS: &str = "{source}{deferred}
+/// What a bot and a session of the user's have when they have the tools, inside `<tools>`.
+const TOOLS: &str = "{source}{deferred}
 
 {tools}";
 
 /// The same for every reader that has the process tools: they are the user's, whoever runs them.
-const PROCESSES: &str =
-    "Processes are the user's own long-running commands (a dev server, a watcher), saved in the workspace to \
-run again and again. One definition runs in any worktree: pick it from `list_processes` and start it there with \
-`control_process`, passing `env` (say, another port) instead of saving a copy per branch. Save a new one with \
-`save_process` only for a command the user will run again. A command for this job alone runs in your shell, and one left \
-in the background there goes when your session is let go. Don't detach one with `&` or `nohup` to outlive that: nobody \
-could see it, stop it or read its logs.";
+pub const PROCESSES: &str =
+    "A long-running command the user will want again (a server, a watcher) is a process: find it with `list_processes`, run it \
+with `control_process`, and save it with `save_process` only if it is missing. One for this job alone runs in your shell and \
+ends with your session; never detach it with `&` or `nohup`.";
 
 // ---- a session someone started --------------------------------------------
 
@@ -247,46 +244,38 @@ Do the work yourself; `delegate` only if your task says to. Your harness's own s
 
 // ---- a session of the user's ----------------------------------------------
 
-const TERMINAL: &str = "{crew} You are the session \"{name}\"{where}
-{glossary} A routine wakes a bot on a schedule, or once.
-`delegate` hands a job to a subagent that works for you. Its result comes \
-back to you{reports} `start_session` starts a separate session the user can see and \
-talk to; use it when the user wants one, not just because they said \"subagent\". \
-`start_sessions` starts up to 20 at once, and a `request_id` on the start tools makes a retry return what the first \
-call made. `interrupt_session` stops a session's turn without ending it, `update_session` renames, changes the effort of, or \
-deletes a session you started, and `read_session` reads any session in the workspace. \
-`send_message` reaches any bot or session that does not have more autonomy than you do. A `<message>` comes from the session or bot it names, not from the user. \
-When the user asks, `workspace_rules` saves an order about how anyone works in this workspace (git, commits, language, how to reply), and `update_workspace_description` what the project is. What is about one bot's own work is that bot's, not the workspace's.";
+const USER_SESSION: &str = "<session>
+{crew} The user drives this session in the chat, a turn at a time.
+{workspace}
+{renders}";
 
-/// What a session is told of its subagents' reports: they wake it.
-const REPORTS_WAKE: &str = " and wakes you as a turn of your own, even after this turn ends, so end your turn \
-instead of polling with `read_session`; results that arrive close together come as one turn. Use \"wait\": true only \
-when you need the answer in this turn. A question of a subagent wakes you too: answer it with \
-`send_message`, and if you do not know, ask the user with your own question tool first. An approval of a subagent wakes \
-you only when your autonomy is full, to allow or deny; otherwise it goes to the user. You \
-pause after 20 turns in a row that messages start, your subagents' results aside, until the user writes.";
+/// What it is told besides when it has the tools: who else may write to it, and how to hand off work.
+const USER_SESSION_WORK: &str = "
 
-const TERMINAL_CHAT: &str = ", which the user drives in the chat, a turn at a time. A message sent to you arrives \
-as a turn, so bots and sessions you write to can write back with `send_message`. Messages between you and bots or \
-sessions, and your subagents' results, are your own work, shown in the chat as rows: never tell the user you wrote to \
-someone, that they are on it, or what they answered. A turn a `<message>` or `<result>` started that does not finish \
-the user's task, is not blocked and needs no decision of theirs ends with exactly `NO_REPLY`: the chat stays quiet. {renders}";
+<turns>
+A turn in `<message>` comes from the bot or session it names, and one in `<result>` from a subagent of yours, not from the \
+user. The chat already shows them as rows, so never tell the user you wrote to someone or what they answered. When such a \
+turn does not finish the user's task, is not blocked and needs no decision of theirs, reply exactly `NO_REPLY`.
+</turns>
+
+<handing_off>
+`delegate` gives a job to a subagent. Its result wakes you, so end your turn instead of polling. Answer its questions with \
+`send_message`; if you do not know, ask the user. `start_session` opens a session for the user to talk to: only when they \
+want one, not because they said \"subagent\".
+</handing_off>";
 
 /// What the chat shows of a reply, for whoever writes in one: Markdown, images, diagrams, files, and a bot's or session's chip.
-const RENDERS: &str = "Your replies show in the chat as Markdown. To show an image, such as a screenshot, write \
-`![what it shows](/absolute/path.png)`: a bare path is only a link. A ```mermaid fence draws a diagram; an absolute file \
-path, linked or in backticks, opens that file. Name a bot or session as `[@Name](crew:<id>)`, with its `list_peers` id: \
-the user sees a chip.";
+const RENDERS: &str = "Your replies show as Markdown, and a ```mermaid fence as a diagram. Show an image with \
+`![what it shows](/absolute/path.png)`; an absolute file path, linked or in backticks, opens the file. Name a bot, a session \
+or a tab of the user's as `[@Name](crew:<id>)`, with its id from `list_peers` or `list_tabs`.";
 
-/// The `<browser>` block, the same for every reader that has the tools; the terminal's
-/// `initialize` says it too. Only the safety rules: how to drive a tab is in the tools' own descriptions.
-pub const BROWSER_USE: &str =
-    "Your own browser runs in the background, even with the app closed: `open_tab` opens there. The user's browser holds their \
-tabs and sign-ins: use it only when they name a tab, their session or their account, taking tabs from `list_tabs`. \
-Never move to it on your own; it asks the user first, and if they decline, go on without it. A tab of theirs is named \
-`[@Title](crew:<id>)`, by them and by you; never one of yours: `show_tab` it first. Before you reply, `close_tab` the \
-tabs you opened unless asked to keep them or you named them, and `release_tab` a user's tab when done. If a call \
-fails, read the error and retry instead of switching browsers.";
+/// The `<browser>` block, the same for every reader that has the tools. Only the safety rules: how to drive a tab is in the
+/// tools' own descriptions.
+const BROWSER_USE: &str =
+    "Your own browser runs in the background, and `open_tab` opens there. The user's holds their tabs and sign-ins: use it only \
+when they name a tab, their session or their account. It asks them first; if they decline, go on without it. Before you reply, \
+`close_tab` the tabs you opened unless asked to keep them, and `release_tab` the user's. To show the user a page of yours, \
+`show_tab` it. If a call fails, read the error and retry instead of switching browsers.";
 
 // ---- rendering ---------------------------------------------------------------
 
@@ -365,6 +354,24 @@ fn others<'a>(tools: &[&'a str]) -> Vec<&'a str> {
     let process = family(crate::process_tools::catalog);
     let browser = family(crate::browser_tools::catalog);
     tools.iter().copied().filter(|name| !process.contains(name) && !browser.contains(name)).collect()
+}
+
+/// How a prompt with tools ends: `<tools>` with `held` in it, then `<processes>` and `<browser>`.
+/// Nothing for a reader with no tools.
+fn tools_end(tools: &[&str], held: impl FnOnce() -> String) -> String {
+    if tools.is_empty() {
+        // Without the server, the blocks that name its tools are not there.
+        return String::new();
+    }
+    format!("\n\n{}{}", tag::block(tag::TOOLS, &[], &held()), blocks(tools))
+}
+
+/// [`tools_end`] for a bot and for a session of the user's.
+fn own_tools(harness: Harness, tools: &[&str]) -> String {
+    tools_end(tools, || {
+        let mine = format!("Yours, besides the process and browser tools below: {}.", listed(&others(tools)));
+        fill(TOOLS, &[("source", harness.source()), ("deferred", &with_space(harness.deferred())), ("tools", &mine)])
+    })
 }
 
 /// A sentence that follows another, or nothing.
@@ -680,59 +687,35 @@ pub fn without_notes(text: &str) -> &str {
     }
 }
 
-/// What a session of the user's is told in its system prompt: the same
-/// `<workspace>` block a bot and a subagent get, and nothing else, since the
-/// rest of its prompt is the user's CLI's. None when the user wrote nothing
-/// about the workspace.
-pub fn user_session(workspace: Option<&Workspace>) -> Option<String> {
-    let section = self::workspace(workspace);
-    let section = section.trim();
-    (!section.is_empty()).then(|| section.to_string())
+/// What a session of the user's is told in its system prompt, after its CLI's own.
+/// `tools` is what `tools/list` answers it with; empty when Crew's server is not there.
+pub fn user_session(harness: Harness, tools: &[&str], workspace: Option<&Workspace>) -> String {
+    let mut text = fill(USER_SESSION, &[("crew", CREW), ("workspace", &self::workspace(workspace)), ("renders", RENDERS)]);
+    if !tools.is_empty() {
+        text.push_str(USER_SESSION_WORK);
+    }
+    text.push_str(&own_tools(harness, tools));
+    text.push('\n');
+    text.push_str(&tag::close(tag::SESSION));
+    spell(&text, harness)
 }
 
+/// Whether `text` is a session's prompt from before it was told how Crew works in it: its workspace alone, or nothing.
+pub fn is_old_user_session(text: &str) -> bool {
+    !text.starts_with(&tag::open(tag::SESSION, &[]))
+}
+
+/// A bot in its chat.
 pub fn bot(bot: &Bot) -> String {
-    let name = match bot.name.trim() {
-        "" => "the user's bot".to_string(),
-        named => tag::body(named),
-    };
-    let description = match bot.description.trim() {
-        "" => String::new(),
-        job => format!("\n{}\n", tag::block(tag::DESCRIPTION, &[], &tag::body(job))),
-    };
-    let harness_deferred = with_space(bot.harness.deferred());
-    let folder = match bot.folder {
-        Some(folder) => format!("\nYour folder, for files you want to keep: {}", tag::body(folder)),
-        None => String::new(),
-    };
-    let mut text = fill(
-        BOT,
-        &[
-            ("crew", CREW),
-            ("folder", &folder),
-            ("name", &name),
-            ("id", bot.id),
-            ("cwd", &tag::body(bot.cwd)),
-            ("renders", RENDERS),
-            ("workspace", &workspace(bot.workspace)),
-            ("memory", &crate::rules::memory_lines(bot.rules)),
-            ("description", &description),
-        ],
-    );
-    if !bot.tools.is_empty() {
-        // Without the server, the blocks that name its tools are not there.
-        let tools = format!("Yours, besides the process and browser tools below: {}.", listed(&others(bot.tools)));
-        let held = fill(BOT_TOOLS, &[("source", bot.harness.source()), ("deferred", &harness_deferred), ("tools", &tools)]);
-        text.push_str("\n\n");
-        text.push_str(&tag::block(tag::TOOLS, &[], &held));
-    }
-    text.push_str(&blocks(bot.tools));
-    text.push('\n');
-    text.push_str(&tag::close(tag::BOT));
-    spell(&text, bot.harness)
+    bot_prompt(BOT, bot)
 }
 
 /// [`bot`] for a run of one of its routines (see [`ROUTINE_RUN_BOT`]): `bot.id` is the bot's own.
 pub fn routine_run(bot: &Bot) -> String {
+    bot_prompt(ROUTINE_RUN_BOT, bot)
+}
+
+fn bot_prompt(template: &str, bot: &Bot) -> String {
     let name = match bot.name.trim() {
         "" => "the user's bot".to_string(),
         named => tag::body(named),
@@ -741,13 +724,13 @@ pub fn routine_run(bot: &Bot) -> String {
         "" => String::new(),
         job => format!("\n{}\n", tag::block(tag::DESCRIPTION, &[], &tag::body(job))),
     };
-    let harness_deferred = with_space(bot.harness.deferred());
     let folder = match bot.folder {
         Some(folder) => format!("\nYour folder, for files you want to keep: {}", tag::body(folder)),
         None => String::new(),
     };
+    let memory = fill(MEMORY, &[("memory", &crate::rules::memory_lines(bot.rules))]);
     let mut text = fill(
-        ROUTINE_RUN_BOT,
+        template,
         &[
             ("crew", CREW),
             ("folder", &folder),
@@ -756,17 +739,11 @@ pub fn routine_run(bot: &Bot) -> String {
             ("cwd", &tag::body(bot.cwd)),
             ("renders", RENDERS),
             ("workspace", &workspace(bot.workspace)),
-            ("memory", &crate::rules::memory_lines(bot.rules)),
+            ("memory", &tag::block(tag::MEMORY, &[], &memory)),
             ("description", &description),
         ],
     );
-    if !bot.tools.is_empty() {
-        let tools = format!("Yours, besides the process and browser tools below: {}.", listed(&others(bot.tools)));
-        let held = fill(BOT_TOOLS, &[("source", bot.harness.source()), ("deferred", &harness_deferred), ("tools", &tools)]);
-        text.push_str("\n\n");
-        text.push_str(&tag::block(tag::TOOLS, &[], &held));
-    }
-    text.push_str(&blocks(bot.tools));
+    text.push_str(&own_tools(bot.harness, bot.tools));
     text.push('\n');
     text.push_str(&tag::close(tag::BOT));
     spell(&text, bot.harness)
@@ -948,31 +925,15 @@ pub fn session(session: &Session) -> String {
             ("workspace", &workspace(session.workspace)),
         ],
     );
-    if !session.tools.is_empty() {
-        let held = fill(
+    text.push_str(&tools_end(session.tools, || {
+        fill(
             SESSION_TOOLS,
             &[("source", session.harness.source()), ("deferred", &harness_deferred), ("write", &write), ("tools", &tools)],
-        );
-        text.push_str("\n\n");
-        text.push_str(&tag::block(tag::TOOLS, &[], &held));
-    }
-    text.push_str(&blocks(session.tools));
+        )
+    }));
     text.push('\n');
     text.push_str(&tag::close(tag::SUBAGENT));
     spell(&text, session.harness)
-}
-
-/// What a session of the user's is told, in `instructions()`: all Crew says
-/// to a CLI whose prompt is the user's.
-pub fn terminal(name: &str, harness: Harness) -> String {
-    let place = fill(TERMINAL_CHAT, &[("renders", RENDERS)]);
-    spell(
-        &fill(
-            TERMINAL,
-            &[("crew", CREW), ("glossary", crate::tools::GLOSSARY), ("name", name), ("where", &place), ("reports", REPORTS_WAKE)],
-        ),
-        harness,
-    )
 }
 
 #[cfg(test)]
@@ -1004,10 +965,12 @@ mod tests {
         session(&Session { parent, place: PLACE, harness, tools, question_tool, workspace: None })
     }
 
+    fn render_user_session(harness: Harness) -> String {
+        user_session(harness, &every(CallerKind::Terminal), None)
+    }
+
     const HARNESSES: [Harness; 3] = [Harness::Mcp, Harness::Opencode, Harness::Grok];
 
-    /// Each reader is told every tool `tools/list` gives it, spelled the way
-    /// its harness lists them, and none it does not have.
     /// Whoever writes in a chat the user reads is told what it shows, and
     /// whoever has the browser is told which one to use.
     #[test]
@@ -1016,15 +979,17 @@ mod tests {
         let child_tools = every(CallerKind::Child);
         let bot = render_bot(Harness::Mcp, &bot_tools);
         let child = render_session(Harness::Mcp, Parent::Bot { name: "Lead", id: "b0b" }, true, &child_tools);
-        let shell = terminal("New session", Harness::Mcp);
-        for text in [&bot, &shell] {
+        let mine = render_user_session(Harness::Mcp);
+        for text in [&bot, &mine] {
             assert!(text.contains("![what it shows](/absolute/path.png)") && text.contains("```mermaid"), "{text}");
         }
-        for text in [&bot, &child] {
-            assert!(text.contains("Never move to it on your own") && !text.contains("{browser_use}"), "{text}");
+        for text in [&bot, &child, &mine] {
+            assert!(text.contains("use it only when they name a tab, their session or their account"), "{text}");
             assert!(text.contains("`mcp__crew__list_tabs`") && !text.contains("human check"), "{text}");
         }
-        assert!(!render_bot(Harness::Mcp, &[]).contains("user's browser"), "no browser, no rule");
+        for bare in [render_bot(Harness::Mcp, &[]), user_session(Harness::Mcp, &[], None)] {
+            assert!(!bare.contains("Your own browser"), "no browser, no rule: {bare}");
+        }
     }
 
     /// `<processes>` and `<browser>` are one piece for every reader, and only a reader with those tools has it.
@@ -1039,10 +1004,14 @@ mod tests {
             let start = text.find(&open).unwrap_or_else(|| panic!("no <{name}>: {text}"));
             text[start..text.find(&close).unwrap() + close.len()].to_string()
         };
+        let mine = render_user_session(Harness::Mcp);
         for name in [tag::PROCESSES, tag::BROWSER] {
             assert_eq!(block(&bot, name), block(&child, name), "{name}");
+            assert_eq!(block(&bot, name), block(&mine, name), "{name}");
         }
-        assert!(bot.matches("Crew").count() == 1 && child.matches("Crew").count() == 1, "Crew is named once");
+        for text in [&bot, &child, &mine] {
+            assert_eq!(text.matches("Crew").count(), 1, "Crew is named once: {text}");
+        }
         // A reader without the families' tools is not told about them: no processes, no browser.
         let without: Vec<&str> = bot_tools
             .iter()
@@ -1069,6 +1038,8 @@ mod tests {
         assert!(text.contains("your first action is `mcp__crew__send_message` to `user`"), "{text}");
     }
 
+    /// Each reader is told every tool `tools/list` gives it, spelled the way
+    /// its harness lists them, and none it does not have.
     #[test]
     fn every_prompt_names_the_tools_its_reader_has_as_its_harness_spells_them() {
         let bot_tools = every(CallerKind::Bot);
@@ -1085,7 +1056,11 @@ mod tests {
             for tool in bot_tools.iter().filter(|tool| !child_tools.contains(tool)) {
                 assert!(!text.contains(&format!("{tool}`")), "{harness:?} session is told {tool}:\n{text}");
             }
-            for text in [render_bot(harness, &bot_tools), text] {
+            let mine = render_user_session(harness);
+            for tool in every(CallerKind::Terminal) {
+                assert!(mine.contains(&harness.spell(tool)), "{harness:?} user's session is not told {tool}:\n{mine}");
+            }
+            for text in [render_bot(harness, &bot_tools), text, mine] {
                 for tool in known_tools() {
                     assert!(!text.contains(&format!("`{tool}`")), "a bare {tool}:\n{text}");
                 }
@@ -1099,7 +1074,7 @@ mod tests {
         let texts = [
             render_bot(Harness::Mcp, &every(CallerKind::Bot)),
             render_session(Harness::Mcp, Parent::Bot { name: "Lead", id: "b0b" }, true, &every(CallerKind::Child)),
-            terminal("shell", Harness::Mcp),
+            render_user_session(Harness::Mcp),
         ];
         for text in texts {
             for gone in crate::tools::REMOVED_TOOLS.iter().chain(&["find_tool", "call_tool"]) {
@@ -1127,8 +1102,7 @@ mod tests {
         let memory =
             text.split("<conversation>").nth(1).and_then(|rest| rest.split("</conversation>").next()).unwrap_or_default();
         assert!(!memory.contains("update_description"), "the description is not a notebook:\n{memory}");
-        assert!(text.contains("one left in the background there goes when your session is let go"), "{text}");
-        assert!(text.contains("Never move to it on your own;"), "{text}");
+        assert!(text.contains("One for this job alone runs in your shell and ends with your session"), "{text}");
         assert!(text.contains(Harness::Mcp.deferred()), "{text}");
         assert!(text.contains("<handing_off>\n- `mcp__crew__delegate`: a subagent that works for you"), "{text}");
         assert!(text.contains("not because they said \"subagent\""), "{text}");
@@ -1159,7 +1133,12 @@ mod tests {
             assert_eq!(text.matches("Crew").count(), 1, "Crew is named once: {text}");
             assert!(text.contains("<routine_run>") && text.contains("`NO_REPLY`"), "{text}");
             assert!(text.contains("never anything about your reports, notes or earlier runs"), "{text}");
-            assert!(!text.contains(&harness.spell("delegate")), "a run is not told of a tool it does not have:\n{text}");
+            for not_in_run in ["delegate", "create_bot", "save_routine", "delete_routine"] {
+                assert!(
+                    !text.contains(&harness.spell(not_in_run)),
+                    "a run is told of {not_in_run}, which it does not have:\n{text}"
+                );
+            }
             assert!(text.contains(&harness.spell("routine_notes")), "{text}");
             assert!(text.contains(&harness.spell("read_session")) && text.contains("your own id (b0b)"), "{text}");
             for gone in ["<history>", "<turns>", "<turn ", "first tell them", "to `user`"] {
@@ -1167,12 +1146,7 @@ mod tests {
             }
             assert!(!text.contains("# "), "no markdown titles");
         }
-        // Its memory is the bot's, word for word.
-        let memory = |template: &str| {
-            template.split("<memory>").nth(1).and_then(|rest| rest.split("{memory}").next()).unwrap().to_string()
-        };
-        assert_eq!(memory(BOT), memory(ROUTINE_RUN_BOT), "a run was told another memory than its bot");
-        // And a bot that is not in a run is not told about runs.
+        // A bot that is not in a run is not told about runs.
         assert!(!render_bot(Harness::Mcp, &every(CallerKind::Bot)).contains("routine_notes"));
     }
 
@@ -1256,20 +1230,14 @@ mod tests {
         assert!(empty.contains("\n\nNone yet.\n</memory>"), "{empty}");
     }
 
-    /// Where an order goes is said in three places and no more: the two tools' descriptions, one line
-    /// in the bot's prompt and one in a session of the user's. Each block says whose it is.
+    /// Where an order goes is said in the two tools' descriptions, for whoever has them, and in one line of
+    /// the bot's prompt, which has to choose between the two. Each block says whose it is.
     #[test]
     fn the_criterion_for_where_an_order_goes_is_said_in_one_place_per_reader() {
         let tools = every(CallerKind::Bot);
         let bot_text = render_bot(Harness::Mcp, &tools);
         assert!(bot_text.contains("one entry a line, yours alone."), "{bot_text}");
         assert!(bot_text.contains("An order about how anyone works here (git, commits, language, how to reply) goes to `mcp__crew__workspace_rules`; one about your own work or way of being, to `mcp__crew__memory`."), "{bot_text}");
-        let shell = terminal("Shell", Harness::Mcp);
-        assert!(
-            shell.contains("`mcp__crew__workspace_rules` saves an order about how anyone works in this workspace"),
-            "{shell}"
-        );
-        assert!(shell.contains("What is about one bot's own work is that bot's, not the workspace's."), "{shell}");
         // A subagent has neither tool, so its prompt does not name them.
         let child = session(&Session {
             parent: Parent::User,
@@ -1428,40 +1396,54 @@ mod tests {
         assert!(text.contains("\"to\": \"c1\""), "{text}");
     }
 
-    /// A session of the user's hears the words, the tools, that a report wakes it
-    /// and where its subagents' questions and approvals go, and that a message
-    /// arrives as a turn.
+    /// A session of the user's hears who drives it, whose the turns in a tag are and how to hand off
+    /// work, in the order every reader has: what Crew is, the workspace, what is its own, the tools.
     #[test]
     fn a_session_of_the_users_is_told_how_it_works() {
-        let chat = terminal("shell", Harness::Mcp);
-        for said in [
-            "A routine wakes a bot",
-            "A subagent is a session started with delegate",
-            "returns its result to nobody",
-            "`mcp__crew__delegate`",
-            "`mcp__crew__start_session`",
-            "`mcp__crew__start_sessions`",
-            "`mcp__crew__interrupt_session`",
-            "`mcp__crew__update_session`",
-            "\"wait\": true",
-            "not just because they said \"subagent\"",
-            "not have more autonomy than you do",
-            "not from the user",
-            "`mcp__crew__read_session`",
-            "the user drives in the chat",
-            "arrives as a turn",
-            "wakes you as a turn of your own",
-            "end your turn instead of polling",
-            "one turn",
-            "pause after 20 turns in a row that messages start, your subagents' results aside",
-        ] {
-            assert!(chat.contains(said), "{said}:\n{chat}");
+        let place = Workspace {
+            name: "App".into(),
+            id: "w1".into(),
+            description: "A web app.".into(),
+            rules: vec![rule(1, "Never push.")],
+        };
+        for harness in HARNESSES {
+            let tools = every(CallerKind::Terminal);
+            let text = user_session(harness, &tools, Some(&place));
+            assert!(
+                text.starts_with(&format!(
+                    "<session>\n{CREW} The user drives this session in the chat, a turn at a time.\n\n<workspace name=\"App\">\n"
+                )),
+                "{text}"
+            );
+            assert!(text.ends_with("\n</browser>\n</session>"), "{text}");
+            let at = |piece: &str| text.find(piece).unwrap_or_else(|| panic!("no {piece}:\n{text}"));
+            let order = [
+                "<workspace name",
+                "Your replies show as Markdown",
+                "<turns>",
+                "<handing_off>",
+                "<tools>",
+                "<processes>",
+                "<browser>",
+            ];
+            for pair in order.windows(2) {
+                assert!(at(pair[0]) < at(pair[1]), "{} goes before {}:\n{text}", pair[0], pair[1]);
+            }
+            for said in [
+                "Its result wakes you, so end your turn instead of polling",
+                "not because they said \"subagent\"",
+                "not from the user",
+            ] {
+                assert!(text.contains(said), "{said}:\n{text}");
+            }
+            assert!(text.contains(harness.deferred()), "it is told the rest of its tools load on demand:\n{text}");
         }
-        assert!(
-            !chat.contains("owner") && !chat.contains("nothing can write to you") && !chat.contains("does not wake you"),
-            "{chat}"
-        );
-        assert!(terminal("shell", Harness::Opencode).contains("`crew_start_session`"));
+        // Without Crew's server, only what the chat shows and the workspace.
+        let bare = user_session(Harness::Mcp, &[], None);
+        assert!(!bare.contains("<tools>") && !bare.contains("delegate") && !bare.contains("<workspace"), "{bare}");
+        // The text from before this is known by its shape, so a conversation that has it gets this one.
+        assert!(is_old_user_session("") && is_old_user_session("<workspace name=\"App\">\nA web app.\n</workspace>"));
+        assert!(!is_old_user_session(&bare));
     }
 
     /// What the user or the bot wrote is text, never a place to cut the prompt.
@@ -1550,9 +1532,13 @@ mod tests {
                     out.push((format!("session {harness:?} {}", tools.len()), text));
                 }
             }
-            out.push((format!("terminal {harness:?}"), terminal("shell", harness)));
+            for tools in [every(CallerKind::Terminal), Vec::new()] {
+                for place in [None, Some(&workspace)] {
+                    let text = user_session(harness, &tools, place);
+                    out.push((format!("user_session {harness:?} {} {}", tools.len(), place.is_some()), text));
+                }
+            }
         }
-        out.push(("user_session".into(), user_session(Some(&workspace)).expect("a workspace the user wrote about")));
         let from = BotRef { id: "c1".into(), name: "kid".into(), kind: Some("session".into()) };
         out.push(("message".into(), crate::mailbox::envelope(&from, "hola", Some(1_792_000_000_000), None)));
         out.push((
@@ -1715,16 +1701,16 @@ mod tests {
     fn only_a_bot_is_told_how_to_talk() {
         for (name, text) in every_text().into_iter().filter(|(name, _)| !name.starts_with("bot ")) {
             assert!(!text.contains("how_you_talk"), "{name}");
-            if name != "routine" && !name.starts_with("terminal ") {
+            if name != "routine" && !name.starts_with("user_session ") {
                 assert!(!text.contains("NO_REPLY"), "{name} names the quiet marker");
             }
         }
         for harness in HARNESSES {
-            let text = terminal("shell", harness);
-            assert!(!text.contains("how_you_talk"));
-            assert!(text.contains("needs no decision of theirs ends with exactly `NO_REPLY`"), "{text}");
+            let text = render_user_session(harness);
+            assert!(text.contains("needs no decision of theirs, reply exactly `NO_REPLY`"), "{text}");
+            // Without the tools nobody can write to it, so there is nothing to be quiet about.
+            assert!(!user_session(harness, &[], None).contains("NO_REPLY"));
         }
-        assert!(!user_session(None).unwrap_or_default().contains("NO_REPLY"));
     }
 
     /// Talking to other agents is work, not news: a bot opens only a turn the user started, and a

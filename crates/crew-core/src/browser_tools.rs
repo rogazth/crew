@@ -958,14 +958,6 @@ impl ToolFamily for BrowserTools {
         }
         Ok(ToolOutput::Content(blocks))
     }
-
-    /// A user's session is told this in `initialize`; a bot's and a
-    /// subagent's prompt says it in its own browser block.
-    fn instructions(&self, caller: &Caller) -> Option<String> {
-        let Caller::Terminal(session) = caller else { return None };
-        let harness = crate::prompts::Harness::for_provider(&session.provider);
-        Some(crate::prompts::spell(crate::prompts::BROWSER_USE, harness))
-    }
 }
 
 /// Where a workspace's screenshots go: `screenshots` in its own folder, beside
