@@ -30,7 +30,9 @@ export function NewWorktreeDialog({ workspace, base, blocked, onCreate, onCreate
   const [branch, setBranch] = useState("feat/");
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
   const input = useCallback((node: HTMLInputElement | null) => {
+    field.current = node;
     if (!node) return;
     node.focus();
     node.setSelectionRange(node.value.length, node.value.length);
@@ -49,6 +51,8 @@ export function NewWorktreeDialog({ workspace, base, blocked, onCreate, onCreate
 
   async function submit() {
     if (invalid || busy) return;
+    // Create disables as it spins and would drop the focus out of the dialog, and with it Escape.
+    field.current?.focus();
     setBusy(true);
     try {
       const tree = await onCreate(branch.trim());
@@ -88,7 +92,7 @@ export function NewWorktreeDialog({ workspace, base, blocked, onCreate, onCreate
           value={branch}
           aria-label="Branch"
           placeholder="Branch"
-          disabled={busy}
+          readOnly={busy}
           onChange={(event) => {
             setBranch(event.target.value);
             setFailure(null);
