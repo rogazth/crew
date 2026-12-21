@@ -26,6 +26,18 @@ use crate::usage::codex::AppServer;
 const FLOW_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_millis(250);
+/// How long a pasted code is waited on: Claude Code checks it with its server
+/// in about a second, and either ends or says what was wrong and asks again.
+const CODE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the CLI may take to end after it complained about a code, before
+/// the complaint is taken as its answer (it asks for the code again).
+const CODE_GRACE: Duration = Duration::from_millis(1500);
+
+/// A line a CLI printed, and whether it came on stderr, where it complains.
+struct Said {
+    text: String,
+    err: bool,
+}
 
 /// The commands to sign in and out of `provider` by hand in a terminal.
 pub fn command(provider: &str) -> Result<ProviderLoginCommand, String> {
@@ -135,6 +147,9 @@ pub struct ProviderLogins {
     active: Arc<Mutex<HashMap<String, Active>>>,
     /// Where a sign-in that `takes_code` (Claude's) takes the code its page shows, by login id.
     codes: Arc<Mutex<HashMap<String, ChildStdin>>>,
+    /// What the CLI says after a code was handed to it, for the call waiting
+    /// on its answer ([`Self::submit_code`]), by login id. Dropped when it ends.
+    answers: Arc<Mutex<HashMap<String, Sender<Said>>>>,
     /// The chat each sign-in was started from, by login id; its end names it.
     sessions: Arc<Mutex<HashMap<String, String>>>,
     listener: Arc<Mutex<Option<Listener>>>,
@@ -220,13 +235,13 @@ impl ProviderLogins {
         self.cancel_others(provider, account.as_deref());
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|e| format!("{name}: {e}"))?;
-        let (lines_tx, lines) = mpsc::channel::<String>();
-        for pipe in [
-            child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
-            child.stderr.take().map(|p| Box::new(p) as _),
+        let (lines_tx, lines) = mpsc::channel::<Said>();
+        for (pipe, err) in [
+            (child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), false),
+            (child.stderr.take().map(|p| Box::new(p) as _), true),
         ]
         .into_iter()
-        .flatten()
+        .filter_map(|(pipe, err)| Some((pipe?, err)))
         {
             let tx = lines_tx.clone();
             // The prompt for a code ends without a newline: split on it too.
@@ -235,7 +250,7 @@ impl ProviderLogins {
                 let mut buffer = Vec::new();
                 while reader.read_until(b'\n', &mut buffer).map(|n| n > 0).unwrap_or(false) {
                     let line = provider_status::strip_ansi(&String::from_utf8_lossy(&buffer));
-                    let _ = tx.send(line.trim().to_string());
+                    let _ = tx.send(Said { text: line.trim().to_string(), err });
                     buffer.clear();
                 }
             });
@@ -247,10 +262,10 @@ impl ProviderLogins {
             let left = deadline.saturating_duration_since(Instant::now());
             match lines.recv_timeout(left) {
                 Ok(line) => {
-                    if let Some(found) = page(&line) {
+                    if let Some(found) = page(&line.text) {
                         break found;
                     }
-                    said.push(line);
+                    said.push(line.text);
                 }
                 Err(_) => {
                     let _ = child.kill();
@@ -279,11 +294,59 @@ impl ProviderLogins {
         })
     }
 
-    /// Hands a Claude sign-in the code its page showed.
+    /// Hands a Claude sign-in the code its page showed, and waits on its
+    /// answer. Ok once the CLI ended: the `provider-login` event says how. A
+    /// code it refuses but asks again for (one cut short, or a link) is an Err
+    /// with what it said, the sign-in still waiting for another; so is one it
+    /// says nothing about for [`CODE_TIMEOUT`].
     pub fn submit_code(&self, login_id: &str, code: &str) -> Result<(), String> {
-        let mut codes = self.codes.lock().unwrap_or_else(|e| e.into_inner());
-        let stdin = codes.get_mut(login_id).ok_or("That sign-in is over")?;
-        writeln!(stdin, "{}", code.trim()).and_then(|_| stdin.flush()).map_err(|e| format!("claude auth login: {e}"))
+        self.submit_code_within(login_id, code, CODE_TIMEOUT, CODE_GRACE)
+    }
+
+    fn submit_code_within(&self, login_id: &str, code: &str, timeout: Duration, grace: Duration) -> Result<(), String> {
+        let (tx, answer) = mpsc::channel();
+        {
+            let mut codes = self.codes.lock().unwrap_or_else(|e| e.into_inner());
+            let stdin = codes.get_mut(login_id).ok_or("That sign-in is over")?;
+            let mut answers = self.answers.lock().unwrap_or_else(|e| e.into_inner());
+            if answers.contains_key(login_id) {
+                return Err("A code is already being checked".into());
+            }
+            writeln!(stdin, "{}", code.trim()).and_then(|_| stdin.flush()).map_err(|e| format!("claude auth login: {e}"))?;
+            answers.insert(login_id.into(), tx);
+        }
+        let given_up = |error: String| {
+            self.answers.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
+            Err(error)
+        };
+        let deadline = Instant::now() + timeout;
+        let mut last: Option<String> = None;
+        let mut complaint: Option<(String, Instant)> = None;
+        loop {
+            let until = complaint.as_ref().map_or(deadline, |(_, at)| (*at + grace).min(deadline));
+            match answer.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(said) => {
+                    let text = said.text.rsplit_once("prompted >").map_or(said.text.as_str(), |(_, after)| after).trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    last = Some(text.to_string());
+                    if said.err {
+                        complaint = Some((text.to_string(), Instant::now()));
+                    }
+                }
+                // It ended: how comes as the event.
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some((said, _)) = complaint {
+                        return given_up(said);
+                    }
+                    if Instant::now() >= deadline {
+                        return given_up(last.unwrap_or_else(|| "Claude Code did not answer the code".into()));
+                    }
+                }
+            }
+        }
     }
 
     /// Holds a CLI's login until it exits, is cancelled or times out.
@@ -291,7 +354,7 @@ impl ProviderLogins {
     fn wait_cli(
         &self,
         mut child: std::process::Child,
-        lines: Receiver<String>,
+        lines: Receiver<Said>,
         provider: &str,
         name: &str,
         login_id: &str,
@@ -309,11 +372,15 @@ impl ProviderLogins {
             session_id: None,
         };
         let mut last = None;
-        let mut heard = |line: String| {
+        let mut heard = |line: Said| {
             // What it says after its prompt for a code shares the prompt's line.
-            let said = line.rsplit_once("prompted >").map_or(line.as_str(), |(_, after)| after).trim();
+            let said = line.text.rsplit_once("prompted >").map_or(line.text.as_str(), |(_, after)| after).trim();
             if !said.is_empty() {
                 last = Some(said.to_string());
+            }
+            // A code handed over waits on what comes next.
+            if let Some(answer) = self.answers.lock().unwrap_or_else(|e| e.into_inner()).get(login_id) {
+                let _ = answer.send(line);
             }
         };
         let ended = loop {
@@ -346,6 +413,7 @@ impl ProviderLogins {
         };
         let _ = child.wait();
         self.codes.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
+        self.answers.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
         self.active.lock().unwrap_or_else(|e| e.into_inner()).remove(login_id);
         provider_status::invalidate();
         if provider == "claude" {
@@ -540,6 +608,65 @@ mod tests {
         assert_eq!((event.login_id.as_str(), event.phase), (second.login_id.as_str(), ProviderLoginPhase::Cancelled));
         assert!(logins.cancel(&other.login_id), "another CLI's login is left alone");
         ended.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    /// Claude's login as 2.1 runs it: a code cut short is refused and asked
+    /// for again, a wrong one ends it, `good#1` signs in.
+    fn claude_fake() -> CliLogin {
+        let page = "Opening browser to sign in...\\nIf the browser did not open, visit:\\nhttps://claude.com/cai/oauth/authorize?code=true\\nPaste code here if prompted > ";
+        let then = r#"while read code; do case "$code" in good#1) echo; echo Login successful.; exit 0;; *#*) echo "Could not log in: That code was not accepted." >&2; exit 1;; *) echo "That does not look like the full code." >&2;; esac; done"#;
+        let mut cli = fake("claude", page, then);
+        cli.page = |line| claude_login_url(line).map(|url| (url, String::new()));
+        cli.takes_code = true;
+        cli
+    }
+
+    #[test]
+    fn a_code_cut_short_is_refused_with_what_the_cli_said_and_another_is_taken() {
+        let logins = ProviderLogins::new();
+        let ended = listening(&logins);
+        let flow = logins.start_cli(claude_fake()).unwrap();
+        assert!(flow.takes_code);
+        let asked = Instant::now();
+        let error = logins.submit_code(&flow.login_id, "abc").unwrap_err();
+        assert_eq!(error, "That does not look like the full code.");
+        assert!(asked.elapsed() < Duration::from_secs(5), "the refusal took {:?}", asked.elapsed());
+        assert!(ended.try_recv().is_err(), "the sign-in still waits for a code");
+        logins.submit_code(&flow.login_id, "good#1").unwrap();
+        let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((event.login_id.as_str(), event.phase), (flow.login_id.as_str(), ProviderLoginPhase::Done));
+        assert_eq!(logins.submit_code(&flow.login_id, "good#1").unwrap_err(), "That sign-in is over");
+    }
+
+    #[test]
+    fn a_wrong_code_that_ends_the_cli_fails_the_sign_in_with_what_it_said() {
+        let logins = ProviderLogins::new();
+        let ended = listening(&logins);
+        let flow = logins.start_cli(claude_fake()).unwrap();
+        logins.submit_code(&flow.login_id, "wrong#1").unwrap();
+        let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            (event.phase, event.error.as_deref()),
+            (ProviderLoginPhase::Failed, Some("Could not log in: That code was not accepted."))
+        );
+    }
+
+    #[test]
+    fn a_code_the_cli_says_nothing_about_is_given_up_on_in_time() {
+        let logins = ProviderLogins::new();
+        let ended = listening(&logins);
+        let page = "https://claude.com/cai/oauth/authorize?code=true\\nPaste code here if prompted > ";
+        let mut cli = fake("claude", page, "sleep 30");
+        cli.page = |line| claude_login_url(line).map(|url| (url, String::new()));
+        cli.takes_code = true;
+        let flow = logins.start_cli(cli).unwrap();
+        let error = logins.submit_code_within(&flow.login_id, "x#1", Duration::from_millis(400), CODE_GRACE).unwrap_err();
+        assert_eq!(error, "Claude Code did not answer the code");
+        // Another code can be tried, and cancelling still ends it.
+        assert!(logins.submit_code_within(&flow.login_id, "x#2", Duration::from_millis(200), CODE_GRACE).is_err());
+        assert!(logins.cancel(&flow.login_id));
+        let event = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(event.phase, ProviderLoginPhase::Cancelled);
     }
 
     #[test]

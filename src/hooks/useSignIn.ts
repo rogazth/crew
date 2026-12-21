@@ -1,9 +1,7 @@
 // A CLI's sign-in as the card that asked for it follows it (see
 // surfaces/settings/LoginParts): its state, and what the card's buttons do.
-import { useState } from "react";
-import { cancelLogin, startLogin, useLogin, type Login } from "../lib/agentAccounts";
+import { cancelLogin, closePaste, openLoginPage, startLogin, useLogin, type Login } from "../lib/agentAccounts";
 import { LOCAL } from "../lib/client/registry";
-import { openUrl } from "../lib/host";
 import type { ProviderLoginFlow } from "../lib/protocol";
 import { errorText } from "../lib/remotes";
 import { toast } from "../surfaces/settings/ui";
@@ -33,9 +31,7 @@ export type SignIn = {
  */
 export function useSignIn(envId: string, accountId: string, provider: string, sessionId?: string): SignIn {
   const login = useLogin(envId, accountId, provider);
-  // By login id: a new sign-in starts with its page not opened here, and no dialog.
-  const [opened, setOpened] = useState<string | null>(null);
-  const [pasting, setPasting] = useState<string | null>(null);
+  // Kept with the sign-in: a new one starts with its page not opened here, and no dialog.
   const flow = login?.flow ?? null;
   return {
     envId,
@@ -43,18 +39,12 @@ export function useSignIn(envId: string, accountId: string, provider: string, se
     login,
     flow,
     waiting: login?.phase === "opening" || login?.phase === "waiting",
-    unopened: envId !== LOCAL && flow?.opensPage !== false && opened !== flow?.loginId,
-    pasting: flow !== null && pasting === flow.loginId,
+    unopened: envId !== LOCAL && flow?.opensPage !== false && !login?.opened,
+    pasting: flow !== null && login?.pasting === true,
     start: () => void startLogin(envId, accountId, provider, sessionId),
     cancel: () => void cancelLogin(envId, accountId, provider).catch(fail),
-    openPage: () => {
-      if (!flow) return;
-      setOpened(flow.loginId);
-      void openUrl(flow.verificationUrl).catch(fail);
-      // Claude's page, opened by hand, ends on a code to paste back.
-      if (flow.takesCode) setPasting(flow.loginId);
-    },
-    closePaste: () => setPasting(null),
+    openPage: () => void openLoginPage(envId, accountId, provider)?.catch(fail),
+    closePaste: () => closePaste(envId, accountId, provider),
   };
 }
 
