@@ -2382,11 +2382,9 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         }
         "routine_delete" => {
             let Id { id } = parse(params)?;
-            let store = hosts.store.clone();
-            block(move || routine::delete(&store, id)).await?;
             let scheduler = hosts.scheduler.clone();
-            let span = tracing::Span::current();
-            tokio::task::spawn_blocking(move || span.in_scope(|| scheduler.arm()));
+            // Stops a run still going, so its report never lands in the bot's chat.
+            block(move || scheduler.delete(id)).await?;
             Ok(Value::Null)
         }
         "routine_run_now" => {

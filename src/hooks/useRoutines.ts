@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../lib/api";
 import { client } from "../lib/client";
+import { reloader } from "../lib/reloader";
 import { fromRow, type Routine } from "../lib/routines";
 import { onRoutinesChanged } from "../lib/scheduler";
 import type { Session } from "../lib/types";
@@ -16,27 +17,27 @@ export function useRoutines(): RoutineEntry[] | null {
   const [entries, setEntries] = useState<RoutineEntry[] | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    const load = () =>
-      api
-        .listRoutines()
-        .then((rows) => {
-          if (cancelled) return;
-          setEntries(rows.map((row) => ({ ...row, routine: fromRow(row.routine) })));
-        })
-        .catch(() => {
-          if (!cancelled) setEntries([]);
-        });
-    void load();
+    // Only the latest answer lands, and one that fails keeps the list on screen
+    // and is tried again.
+    const list = reloader(api.listRoutines, {
+      loaded: (rows) => setEntries(rows.map((row) => ({ ...row, routine: fromRow(row.routine) }))),
+      failed: (everLoaded) => {
+        if (!everLoaded) setEntries([]);
+      },
+    });
+    list.load();
     // Saves and deletes go through the scheduler module. A run is the daemon's
-    // doing, and it says so on the wire the moment the history moves — start,
+    // doing, and it says so on the wire the moment the history moves: start,
     // skip and end alike.
-    const unsubscribe = onRoutinesChanged(load);
-    const offFired = client.on("routines-changed", () => void load());
+    const unsubscribe = onRoutinesChanged(list.load);
+    const offFired = client.on("routines-changed", list.load);
+    // What the daemon said while the socket was down is lost; the list is not.
+    const offReconnect = client.onReconnect(list.load);
     return () => {
-      cancelled = true;
+      list.stop();
       unsubscribe();
       offFired();
+      offReconnect();
     };
   }, []);
 

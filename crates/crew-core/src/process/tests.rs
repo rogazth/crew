@@ -640,6 +640,82 @@ fn a_run_offers_the_local_address_it_prints_until_it_ends() {
     assert_eq!(stopped.main().url, None);
 }
 
+/// The shell going down on the TERM does not end a stop: a child that ignored
+/// it would keep its port, and a restart would find the port taken.
+#[test]
+fn stop_kills_a_child_its_shell_left_behind() {
+    let f = fixture("orphan", fast());
+    let pidfile = f.dir.join("child.pid");
+    let process = f.add("server", &format!("sh -c 'trap \"\" TERM; echo $$ > {}; exec sleep 60' & wait", pidfile.display()));
+    f.host.start(&f.workspace, &process.id, RunRequest::default()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let child = loop {
+        if let Some(pid) = std::fs::read_to_string(&pidfile).ok().and_then(|text| text.trim().parse::<i32>().ok()) {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the child never started");
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    let stopped = f.host.stop(&f.workspace, &process.id, None).unwrap();
+
+    assert_eq!(stopped.main().state, ProcessState::Stopped);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while unsafe { libc::kill(child, 0) } == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_ne!(unsafe { libc::kill(child, 0) }, 0, "the child outlived the stop");
+}
+
+/// A start that lands while a delete is stopping the runs is turned away:
+/// otherwise it runs on with nothing left to list or stop it.
+#[test]
+fn a_start_during_a_delete_is_turned_away() {
+    let f = fixture("delete-race", fast());
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).current_dir(&f.dir).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+    let tree = f.dir.with_extension("tree");
+    git(&["worktree", "add", "-q", "-b", "side", &tree.to_string_lossy()]);
+    let tree = std::fs::canonicalize(&tree).unwrap().to_string_lossy().into_owned();
+    let process = f.add("stubborn", "trap '' TERM; while true; do sleep 0.05; done");
+    f.host.start(&f.workspace, &process.id, RunRequest::default()).unwrap();
+
+    // Time for the shell to set its trap: a TERM before it ends the run at once.
+    thread::sleep(Duration::from_millis(200));
+    let host = f.host.clone();
+    let (workspace, id) = (f.workspace.clone(), process.id.clone());
+    let deleting = thread::spawn(move || host.delete(&workspace, &id));
+    // The delete is inside the main checkout's stop grace.
+    thread::sleep(fast().stop_grace / 2);
+    let in_tree = RunRequest { worktree: Some(tree.clone()), ..RunRequest::default() };
+    let started = f.host.start(&f.workspace, &process.id, in_tree);
+    deleting.join().unwrap().unwrap();
+    let left = f.host.inner.pty.pid(&pty_id(&process.id, Some(&tree)));
+    let _ = std::fs::remove_dir_all(&tree);
+
+    assert_eq!(started.map(|_| ()), Err("\"stubborn\" is being deleted".into()));
+    assert_eq!(left, None, "a run outlived its process");
+}
+
+/// A restart whose stop could not end the run says so instead of reading as done.
+#[test]
+fn a_restart_that_could_not_stop_the_run_says_so() {
+    let f = fixture("restart-stuck", fast());
+    let process = f.add("server", "while true; do sleep 0.05; done");
+    f.host.start(&f.workspace, &process.id, RunRequest::default()).unwrap();
+    // The run's exit is never heard, as if the kill could not end it: the
+    // exit arrives for a generation the run no longer has.
+    f.host.runs().get_mut(&(process.id.clone(), None)).unwrap().generation += 1;
+
+    let restarted = f.host.restart(&f.workspace, &process.id, RunRequest::default());
+
+    assert_eq!(restarted.map(|_| ()), Err("\"server\" did not stop, so it was not started again.".into()));
+}
+
 /// A folder written out whole (`pin_cwds`) is not one the user can choose, but
 /// sending the process back with it, as the window does, changes nothing.
 #[test]

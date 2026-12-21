@@ -32,6 +32,21 @@ const SETTLE_POLL: Duration = Duration::from_millis(100);
 const SETTLE_MAX: Duration = Duration::from_secs(5);
 /// How long a once routine that found its bot busy waits before trying again.
 const ONCE_RETRY_MS: i64 = 60_000;
+/// The longest one run may go: long enough for a night's work. A run that
+/// hangs would otherwise hold its routine for good: every beat after it finds
+/// it still going and skips.
+const RUN_LIMIT: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long a run stopped at `RUN_LIMIT` gets to wind down before it is let go.
+const STOP_GRACE: Duration = Duration::from_secs(15);
+
+/// How the turn a run woke ended, as `await_turn` saw it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ended {
+    /// It ended by itself: well, or not.
+    Done(bool),
+    /// It went past `RUN_LIMIT` and was stopped.
+    OverTime,
+}
 
 /// A fire is the one thing that changes a routine without a client asking, so
 /// it is the one thing the routines screen cannot learn any other way.
@@ -61,12 +76,17 @@ pub struct Scheduler {
     /// Bumped on every arm: a timer that wakes with a stale one was replaced.
     generation: Arc<AtomicU64>,
     stopped: Arc<AtomicBool>,
+    /// `RUN_LIMIT`, shorter in tests.
+    run_limit: Duration,
+    /// Runs the last daemon left going were just ended: the clients hear of it
+    /// once there is someone to tell.
+    ended_at_boot: Arc<AtomicBool>,
 }
 
 impl Scheduler {
     pub fn new(store: Store, turns: TurnHost) -> Self {
         // A run the last daemon was in the middle of has no one left to publish it.
-        let _ = routine::fail_unfinished(&store, "Crew stopped while it ran.");
+        let ended = routine::fail_unfinished(&store, "Crew stopped while it ran.").unwrap_or(0);
         Self {
             store,
             turns,
@@ -75,6 +95,8 @@ impl Scheduler {
             ticking: Arc::new(Mutex::new(())),
             generation: Arc::new(AtomicU64::new(0)),
             stopped: Arc::new(AtomicBool::new(false)),
+            run_limit: RUN_LIMIT,
+            ended_at_boot: Arc::new(AtomicBool::new(ended > 0)),
         }
     }
 
@@ -84,6 +106,9 @@ impl Scheduler {
 
     pub fn set_events(&self, events: Arc<dyn RoutineEvents>) {
         *self.events.lock().unwrap_or_else(|e| e.into_inner()) = Some(events);
+        if self.ended_at_boot.swap(false, Ordering::Relaxed) {
+            self.changed();
+        }
     }
 
     /// Re-read the routines and point the timer at the earliest one. Called at
@@ -116,6 +141,28 @@ impl Scheduler {
     /// The daemon is going away; timers still asleep do nothing when they wake.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
+    }
+
+    /// The user deletes a routine: it is gone, and so is any run of it still
+    /// going. The run is stopped, not left to finish: its report would land in
+    /// the bot's chat for a routine the user had just told to stop.
+    pub fn delete(&self, routine_id: String) -> Result<(), String> {
+        let going = {
+            // The same door a fire goes through, so a fire that has written its
+            // run but not yet started its turn finishes first and is stopped too.
+            let _one_at_a_time = self.ticking.lock().unwrap_or_else(|e| e.into_inner());
+            let going = routine::running(&self.store, &routine_id)?;
+            routine::delete(&self.store, routine_id.clone())?;
+            going
+        };
+        for run in going {
+            let conversation = format!("{}{}", session::RUN_PREFIX, run);
+            let _ = self.turns.stop(&conversation);
+            self.turns.end_run(&conversation);
+            tracing::info!(routine_id = %routine_id, "routine.run_stopped_by_delete");
+        }
+        self.arm();
+        Ok(())
     }
 
     /// "Run now" on the routines screen, down the same path a due one takes.
@@ -268,28 +315,38 @@ impl Scheduler {
         // "running" while the turn it woke is still going.
         let scheduler = self.clone();
         thread::spawn(move || {
-            if let Some(ok) = scheduler.await_turn(&conversation.id) {
-                scheduler.conclude(&row, &run, &conversation.id, ok);
+            if let Some(ended) = scheduler.await_turn(&conversation.id) {
+                scheduler.conclude(&row, &run, &conversation.id, ended);
             }
         });
     }
 
     /// Whether a run of this routine is still going: one that says so and whose conversation is still
-    /// there. A store that cannot say counts as going, so nothing is started on a guess.
+    /// there and not the one a run stopped at its limit left to read. A store that cannot say counts as going, so nothing is started on a guess.
     fn is_running(&self, routine: &Routine) -> bool {
         let Ok(Some(row)) = routine::scheduled(&self.store, routine.id.clone()) else {
             return true;
         };
         routine::parse_runs(&row.routine.runs_json).iter().filter(|run| run.status == RunStatus::Running).any(|run| {
-            match session::get(&self.store, format!("{}{}", session::RUN_PREFIX, run.id)) {
-                Ok(found) => found.is_some(),
+            let conversation = format!("{}{}", session::RUN_PREFIX, run.id);
+            match session::get(&self.store, conversation.clone()) {
+                Ok(found) => found.is_some() && !session::is_kept_run(&self.store, &conversation),
                 Err(_) => true,
             }
         })
     }
 
-    /// The end of a run: what it said goes to the bot's chat, and its conversation goes.
-    fn conclude(&self, row: &ScheduledRoutine, run: &RoutineRun, conversation: &str, ok: bool) {
+    /// The end of a run: what it said goes to the bot's chat, and its conversation goes. One stopped at its
+    /// limit says the last it had said, with that it was stopped, and leaves its conversation: hours of work
+    /// may be in it and nowhere else.
+    /// A routine deleted while it ran publishes nothing and has no history to write.
+    fn conclude(&self, row: &ScheduledRoutine, run: &RoutineRun, conversation: &str, ended: Ended) {
+        if matches!(routine::scheduled(&self.store, row.routine.id.clone()), Ok(None)) {
+            self.turns.end_run(conversation);
+            tracing::info!(routine_id = %row.routine.id, "routine.run_dropped_deleted");
+            return;
+        }
+        let ok = ended == Ended::Done(true);
         let (reply, failure) = self.turns.transcripts().read(conversation, |blocks| {
             let start = blocks.iter().rposition(|block| block.role == BlockRole::User).map_or(0, |at| at + 1);
             let turn = &blocks[start..];
@@ -305,12 +362,24 @@ impl Scheduler {
                 .map(|block| block.text.clone());
             (reply, failure)
         });
+        let over_time = ended == Ended::OverTime;
         // A bot with nothing to say answers the quiet marker, and a run that failed has nothing to publish.
-        if let Some(reply) = reply.filter(|reply| ok && !crate::blocks::is_no_reply(reply)) {
+        if let Some(reply) = reply.filter(|reply| (ok || over_time) && !crate::blocks::is_no_reply(reply)) {
+            let reply = match over_time {
+                true => format!("{reply}\n\nStopped before finishing: it ran longer than {}.", spoken(self.run_limit)),
+                false => reply,
+            };
             self.publish(row, run, &reply);
         }
-        self.turns.end_run(conversation);
-        let error = (!ok).then(|| failure.unwrap_or_else(|| "The run did not finish.".into()));
+        match over_time {
+            true => self.turns.keep_run(conversation),
+            false => self.turns.end_run(conversation),
+        }
+        let error = match ended {
+            Ended::Done(true) => None,
+            Ended::Done(false) => Some(failure.unwrap_or_else(|| "The run did not finish.".into())),
+            Ended::OverTime => Some(format!("It ran longer than {} and was stopped.", spoken(self.run_limit))),
+        };
         self.finish(&row.routine.id, run, if ok { RunStatus::Ok } else { RunStatus::Error }, error);
     }
 
@@ -331,13 +400,15 @@ impl Scheduler {
         }
     }
 
-    /// Whether the turn ended well, or None when the daemon went away first: a
-    /// run whose end nobody saw stays "running" rather than claiming it failed.
+    /// How the turn ended, or None when the daemon went away first: a run
+    /// whose end nobody saw stays "running" rather than claiming it failed.
+    /// One still going at `run_limit` is stopped.
     ///
-    /// A turn parked on an approval can last as long as the user takes, so the
-    /// poll backs off: the first seconds are worth 100 ms, an afternoon is not.
-    fn await_turn(&self, session_id: &str) -> Option<bool> {
+    /// The poll backs off: the first seconds are worth 100 ms, an hour is not.
+    fn await_turn(&self, session_id: &str) -> Option<Ended> {
         let mut wait = SETTLE_POLL;
+        let began = std::time::Instant::now();
+        let mut stopping: Option<std::time::Instant> = None;
         loop {
             thread::sleep(wait);
             wait = (wait * 2).min(SETTLE_MAX);
@@ -349,14 +420,32 @@ impl Scheduler {
             // it. Only the failure is worth waiting through.
             let live = match session::get(&self.store, session_id.to_string()) {
                 Ok(Some(live)) => live,
-                Ok(None) => return Some(false),
+                Ok(None) => return Some(if stopping.is_some() { Ended::OverTime } else { Ended::Done(false) }),
                 Err(_) => continue,
             };
+            let going = live.status == "working" || live.status == "needs-input";
+            match stopping {
+                Some(_) if !going => return Some(Ended::OverTime),
+                // Stopped, and still not quiet: it is let go as it is.
+                Some(at) if at.elapsed() >= STOP_GRACE => return Some(Ended::OverTime),
+                Some(_) => {
+                    wait = SETTLE_POLL;
+                    continue;
+                }
+                None => {}
+            }
+            if !going {
+                return Some(Ended::Done(live.status != "error"));
+            }
+            if began.elapsed() >= self.run_limit {
+                tracing::warn!(session_id, limit_s = self.run_limit.as_secs(), "routine.run_over_time");
+                let _ = self.turns.stop(session_id);
+                stopping = Some(std::time::Instant::now());
+                wait = SETTLE_POLL;
+                continue;
+            }
             if live.status == "needs-input" {
                 self.decline_asks(session_id);
-            }
-            if live.status != "working" && live.status != "needs-input" {
-                return Some(live.status != "error");
             }
         }
     }
@@ -435,6 +524,18 @@ impl Scheduler {
                 });
             }
         }
+    }
+}
+
+/// A run limit in words: "an hour", "2 hours", "45 minutes".
+fn spoken(limit: Duration) -> String {
+    match limit.as_secs() {
+        3600 => "an hour".into(),
+        s if s % 3600 == 0 => format!("{} hours", s / 3600),
+        60 => "a minute".into(),
+        s if s % 60 == 0 => format!("{} minutes", s / 60),
+        1 => "a second".into(),
+        s => format!("{s} seconds"),
     }
 }
 
@@ -755,12 +856,171 @@ mod tests {
         let conversation = format!("{}{}", session::RUN_PREFIX, run.id);
         world.host.transcripts().apply(&conversation, HarnessEvent::SessionError { message: "boom".into(), kind: None });
 
-        world.scheduler.conclude(&row, &run, &conversation, false);
+        world.scheduler.conclude(&row, &run, &conversation, Ended::Done(false));
 
         let after = world.runs(&routine.id).remove(0);
         assert_eq!((after.status, after.error.as_deref()), (RunStatus::Error, Some("boom")));
         assert!(world.blocks(&coder.id).is_empty());
         assert!(session::get(world.store(), conversation).unwrap().is_none());
+    }
+
+    fn sleepy(world: &World, bot: &Session, seconds: u32) -> Routine {
+        routine::upsert(
+            world.store(),
+            None,
+            bot.id.clone(),
+            "Standup".into(),
+            true,
+            format!("SLEEP {seconds}"),
+            Schedule::Interval { minutes: 30 }.to_json(),
+            Some(now_millis() - 1_000),
+            None,
+        )
+        .expect("routine")
+    }
+
+    /// Waits for the run of `routine` to have its conversation and its turn going.
+    fn under_way(world: &World, routine: &Routine) -> String {
+        for _ in 0..200 {
+            if let Some(run) = world.runs(&routine.id).first().filter(|run| run.status == RunStatus::Running) {
+                let conversation = format!("{}{}", session::RUN_PREFIX, run.id);
+                if matches!(session::get(world.store(), conversation.clone()), Ok(Some(live)) if live.status == "working") {
+                    return conversation;
+                }
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        panic!("the run never got going");
+    }
+
+    /// Deleting a routine while it runs stops the run: its conversation goes at
+    /// once, and what it would have said never reaches the bot's chat.
+    #[test]
+    fn a_routine_deleted_while_it_runs_is_stopped_and_posts_nothing() {
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = sleepy(&world, &coder, 2);
+        world.tick();
+        let conversation = under_way(&world, &routine);
+
+        world.scheduler.delete(routine.id.clone()).expect("delete");
+
+        assert!(routine::scheduled(world.store(), routine.id.clone()).unwrap().is_none());
+        assert!(session::get(world.store(), conversation).unwrap().is_none(), "the run's conversation outlived its routine");
+        // Past the time the run would have taken: still nothing in the chat.
+        thread::sleep(Duration::from_secs(4));
+        assert!(world.said(&coder.id).is_empty(), "{:?}", world.blocks(&coder.id));
+        assert!(routine::last_reports(world.store(), &routine.id, 5).unwrap().is_empty());
+    }
+
+    /// A run whose turn ended after its routine was deleted (by a bot's tool,
+    /// say) publishes nothing.
+    #[test]
+    fn a_run_that_ends_after_its_routine_is_gone_publishes_nothing() {
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = world.routine(&coder, "Standup", None);
+        world.going(&coder, &routine);
+        let run = world.runs(&routine.id).remove(0);
+        let row = routine::scheduled(world.store(), routine.id.clone()).unwrap().unwrap();
+        let conversation = format!("{}{}", session::RUN_PREFIX, run.id);
+        world
+            .host
+            .transcripts()
+            .apply(&conversation, HarnessEvent::MessageSent { text: "report: x".into(), choices: None, files: None });
+        routine::delete(world.store(), routine.id.clone()).unwrap();
+
+        world.scheduler.conclude(&row, &run, &conversation, Ended::Done(true));
+
+        assert!(world.blocks(&coder.id).is_empty(), "{:?}", world.blocks(&coder.id));
+        assert!(session::get(world.store(), conversation).unwrap().is_none());
+    }
+
+    /// A run that goes past its limit is stopped and its line says why, so the
+    /// routine's next beats are not skipped for good behind it.
+    #[test]
+    fn a_run_past_its_limit_is_stopped_and_says_why() {
+        let mut world = world();
+        world.scheduler.run_limit = Duration::from_secs(1);
+        let coder = world.bot("Coder");
+        let routine = sleepy(&world, &coder, 30);
+
+        world.tick();
+        let run = world.settled_run(&routine.id);
+
+        assert_eq!(run.status, RunStatus::Error);
+        assert_eq!(run.error.as_deref(), Some("It ran longer than a second and was stopped."));
+        assert!(world.said(&coder.id).is_empty(), "{:?}", world.blocks(&coder.id));
+        let conversation = format!("{}{}", session::RUN_PREFIX, run.id);
+        assert!(session::get(world.store(), conversation).unwrap().is_some(), "what it did went with it");
+        assert_eq!(RUN_LIMIT, Duration::from_secs(6 * 3600));
+        assert_eq!(spoken(RUN_LIMIT), "6 hours");
+    }
+
+    /// A run stopped at its limit leaves the last it said in the bot's chat,
+    /// with that it was stopped, and its conversation stays, through a restart
+    /// too, until its routine goes.
+    #[test]
+    fn a_run_stopped_at_its_limit_loses_nothing_it_said() {
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = world.routine(&coder, "Standup", None);
+        world.going(&coder, &routine);
+        let run = world.runs(&routine.id).remove(0);
+        let row = routine::scheduled(world.store(), routine.id.clone()).unwrap().unwrap();
+        let conversation = format!("{}{}", session::RUN_PREFIX, run.id);
+        let left = session::create_run(world.store(), &coder, "left", &routine.id).unwrap().id;
+        let quiet = session::create_run(world.store(), &coder, "quiet", &routine.id).unwrap().id;
+        let say = |id: &str, text: &str| {
+            world.host.transcripts().apply(id, HarnessEvent::MessageSent { text: text.into(), choices: None, files: None })
+        };
+        say(&conversation, "Reading the board");
+        say(&conversation, "12 of 30 tickets are sorted");
+        say(&quiet, crate::blocks::NO_REPLY);
+
+        world.scheduler.conclude(&row, &run, &conversation, Ended::OverTime);
+
+        let told = "12 of 30 tickets are sorted\n\nStopped before finishing: it ran longer than 6 hours.";
+        assert_eq!(world.said(&coder.id), vec![told.to_string()]);
+        let ended = world.runs(&routine.id).remove(0);
+        assert_eq!(ended.status, RunStatus::Error);
+        assert_eq!(ended.error.as_deref(), Some("It ran longer than 6 hours and was stopped."));
+        assert_eq!(routine::last_reports(world.store(), &routine.id, 5).unwrap().len(), 1, "its next run knows");
+        assert!(world.blocks(&conversation).iter().any(|block| block.text == "Reading the board"), "its conversation stays");
+        assert!(!world.scheduler.is_running(&world.reload(&routine.id)));
+        world.scheduler.conclude(&row, &RoutineRun { id: "quiet".into(), ..run.clone() }, &quiet, Ended::OverTime);
+        assert_eq!(world.said(&coder.id).len(), 1, "one with nothing to say says nothing");
+
+        session::sweep_runs(world.store()).unwrap();
+        let there = |id: &str| session::get(world.store(), id.to_string()).unwrap().is_some();
+        assert!(there(&conversation) && there(&quiet), "a restart took them");
+        assert!(!there(&left), "one cut short by it does go");
+
+        world.scheduler.delete(routine.id.clone()).unwrap();
+        assert!(!there(&conversation) && !there(&quiet), "they outlived their routine");
+        let marks: i64 = world
+            .store()
+            .with(|conn| conn.query_row("SELECT COUNT(*) FROM app_state WHERE key LIKE 'routine_run%'", [], |row| row.get(0)))
+            .unwrap();
+        assert_eq!(marks, 0);
+    }
+
+    /// Only as many stay as the history has lines, and none outlives its bot.
+    #[test]
+    fn the_conversations_kept_are_the_latest_and_go_with_the_bot() {
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = world.routine(&coder, "Standup", None);
+        for n in 0..MAX_RUNS + 2 {
+            let id = session::create_run(world.store(), &coder, &format!("r{n}"), &routine.id).unwrap().id;
+            session::keep_run(world.store(), &id).unwrap();
+        }
+        let there = |n: usize| session::get(world.store(), format!("{}r{n}", session::RUN_PREFIX)).unwrap().is_some();
+        assert!(!there(0) && !there(1) && (2..MAX_RUNS + 2).all(there));
+
+        session::delete(world.store(), coder.id.clone()).unwrap();
+        session::sweep_runs(world.store()).unwrap();
+        assert!((0..MAX_RUNS + 2).all(|n| !there(n)));
     }
 
     #[test]
@@ -797,6 +1057,38 @@ mod tests {
         // Once when the run starts and once when it ends: a history that only
         // arrives at the end leaves the screen showing nothing for a whole turn.
         assert!(said.load(Ordering::Relaxed) >= 2, "the daemon fired in silence");
+    }
+
+    /// A run the last daemon left going ends at boot, and a screen still open
+    /// on the routines hears its line moved.
+    #[test]
+    fn the_runs_ended_at_boot_are_told_to_the_clients() {
+        struct Counter(Arc<AtomicU64>);
+        impl RoutineEvents for Counter {
+            fn routines_changed(&self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let world = world();
+        let coder = world.bot("Coder");
+        let routine = world.routine(&coder, "Standup", None);
+        let going = RoutineRun {
+            id: "going".into(),
+            started_at: now_millis(),
+            finished_at: None,
+            status: RunStatus::Running,
+            trigger: RunTrigger::Schedule,
+            error: None,
+        };
+        routine::record_run(world.store(), &routine.id, None, None, &going).unwrap();
+
+        let rebooted = Scheduler::new(world.store().clone(), world.host.clone());
+        let said = Arc::new(AtomicU64::new(0));
+        rebooted.set_events(Arc::new(Counter(said.clone())));
+        rebooted.set_events(Arc::new(Counter(said.clone())));
+
+        assert_eq!(said.load(Ordering::Relaxed), 1);
+        assert_eq!(world.runs(&routine.id)[0].status, RunStatus::Error);
     }
 
     #[test]
@@ -1086,7 +1378,7 @@ mod tests {
 
         let ended = heard.recv_timeout(Duration::from_secs(5));
         world.scheduler.stop();
-        assert_eq!(ended.ok(), Some(Some(false)), "the watcher never noticed the bot was gone");
+        assert_eq!(ended.ok(), Some(Some(Ended::Done(false))), "the watcher never noticed the bot was gone");
     }
 
     /// A turn can outlast the row that started it. What the user saved while it
