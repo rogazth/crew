@@ -11,7 +11,8 @@
 //                 environment the CLI was given (CREW_SOCKET, CREW_TOKEN), as a
 //                 model's Bash tool would, then answers as any turn does (in a
 //                 bot's turn, whose message is wrapped in a header, the last line)
-//   late <text>   a message the running turn reads three seconds after it came
+//   late <text>   a message the running turn reads three seconds after it came;
+//                 if the turn is over by then, it goes as a turn of its own
 //   ask           a turn that asks to run a command first, unless permissions
 //                 are skipped, and answers `Reply <n>: ask allowed` or `denied`
 //   /clear        moves the process to a new, empty conversation
@@ -738,13 +739,21 @@ function serve() {
     const text = textOf(rec.message);
     if (current && !current.stopped) {
       const running = current;
-      running.folded.push(text);
       const take = () => {
         if (running.stopped) return;
+        // The turn ended without reading it: the CLI takes it as a turn of its
+        // own, as Claude Code does with what it left in its input.
+        if (current !== running) {
+          waiting.push(text);
+          next();
+          return;
+        }
+        running.folded.push(text);
         if (replay) emit({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "text", text }] } });
         record({ type: "user", permissionMode: mode, message: { role: "user", content: text } });
       };
-      // `late ...` is read after three seconds, a steer in flight for a test to see.
+      // `late ...` is read after three seconds, a steer in flight for a test to
+      // see; one the turn has no time left for goes as the next turn.
       if (text.startsWith("late ")) setTimeout(take, 3000);
       else take();
       return;

@@ -53,6 +53,8 @@ struct Inner {
 struct Shared {
     inner: Mutex<Inner>,
     kill_all_gen: AtomicU64,
+    /// The daemon is going: nothing is to launch a CLI any more.
+    closing: AtomicBool,
     events: Mutex<Option<Arc<dyn AgentEvents>>>,
     /// The process groups started, on disk, for the sweep after a crash.
     registry: Option<Arc<Registry>>,
@@ -91,6 +93,7 @@ impl AgentHost {
             shared: Arc::new(Shared {
                 inner: Mutex::new(Inner { children: HashMap::new(), epochs: HashMap::new() }),
                 kill_all_gen: AtomicU64::new(0),
+                closing: AtomicBool::new(false),
                 events: Mutex::new(None),
                 registry,
             }),
@@ -168,6 +171,18 @@ impl AgentHost {
 
     pub fn running(&self) -> Vec<String> {
         self.lock().children.keys().cloned().collect()
+    }
+
+    /// The daemon is shutting down, before anything is stopped: a CLI that
+    /// dies from here on (the same signal may reach it first) is not one whose
+    /// exit is to launch another.
+    pub fn begin_shutdown(&self) {
+        self.shared.closing.store(true, Ordering::Release);
+    }
+
+    /// Whether [`AgentHost::begin_shutdown`] ran.
+    pub fn closing(&self) -> bool {
+        self.shared.closing.load(Ordering::Acquire)
     }
 
     /// The webview reloaded without the app restarting: every child is now an

@@ -6,7 +6,6 @@ import { botLabel } from "../../lib/botNames";
 import type { Block } from "../../lib/blocks";
 import { refusalOf, USER, type Party } from "../../lib/letters";
 import type { Session } from "../../lib/types";
-import { heldIdOf } from "../../hooks/useHeldSends";
 import { QueuedBubble } from "./Queue";
 import { StepNode } from "./StepLine";
 
@@ -40,15 +39,13 @@ export const RefusedRow = memo(function RefusedRow({ block }: { block: Block }) 
   );
 });
 
-/** What waits for the next turn: the person's own messages as their bubbles, dimmed, under one label. */
+/** What the agent has not read yet: the person's own messages as their bubbles, dimmed, with no word to say so. */
 export const QueuedGroup = memo(function QueuedGroup({ blocks }: { blocks: Block[] }) {
   return (
     <div className="flex flex-col items-end gap-1.5">
       {blocks.map((block) => (
         <QueuedBubble key={block.id} block={block} />
       ))}
-      {/* A message waiting on its uploads says so by its files filling, not with a word. */}
-      {!blocks.every((block) => heldIdOf(block) !== null) && <span className="text-[11px] text-text-muted opacity-60">Queued</span>}
     </div>
   );
 });

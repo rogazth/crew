@@ -604,14 +604,16 @@ impl TurnHost {
         }
     }
 
-    pub(super) fn opencode_forget(&self, mut live: OpencodeLive, session_id: &str) {
+    pub(super) fn opencode_forget(&self, mut live: OpencodeLive, session_id: &str) -> bool {
         live.release_asks();
         if let Some(oc) = &live.oc {
             self.unbind_opencode_session(oc);
         }
+        let any = !live.steers.is_empty();
         for (_, steer) in live.steers.drain(..) {
             steer.put_back(&self.store, session_id);
         }
+        any
     }
 
     /// Stop the turn: opencode's interrupt, and the turn ends when opencode

@@ -2779,11 +2779,25 @@ def reader():
             with open(CONTROL, "a") as f: f.write("%s %s\n" % (req.get("subtype"), detail))
             # A file `delay-<subtype>` holding seconds makes the next one of it
             # answer that late, as the CLI does a set_model it checks with the server.
+            # An interrupt that drops what waits says what it still holds, as
+            # 2.1.337 does: `still_queued` always, empty unless a file
+            # `keep-queued` makes it keep all of it; `cancelled` names the
+            # messages it dropped by their uuid, and Crew sends none.
+            dropped = None
+            if req.get("subtype") == "interrupt" and req.get("cancel_queued"):
+                keep = os.path.join(HERE, "keep-queued")
+                with cond:
+                    if os.path.exists(keep):
+                        os.remove(keep)
+                        dropped = {"still_queued": [text for kind, text in items if kind == "user"], "cancelled": []}
+                    else:
+                        items.clear()
+                        dropped = {"still_queued": [], "cancelled": []}
             late = os.path.join(HERE, "delay-" + str(req.get("subtype")))
             if os.path.exists(late):
                 seconds = float(open(late).read() or "0")
                 os.remove(late)
-                threading.Timer(seconds, out, [{"type": "control_response", "response": {"subtype": "success", "request_id": rec["request_id"], "response": {}}}]).start()
+                threading.Timer(seconds, out, [{"type": "control_response", "response": {"subtype": "success", "request_id": rec["request_id"], "response": dropped or {}}}]).start()
                 continue
             # A file named for the subtype makes the next one of it refuse; if it
             # holds a number, that many of them.
@@ -2809,10 +2823,7 @@ def reader():
             if req.get("subtype") == "reload_skills":
                 answer = {"skills": [{"name": "prototype"}, {"name": "fresh"}]}
             if req.get("subtype") == "interrupt":
-                answer = {"still_queued": []}
-                if req.get("cancel_queued"):
-                    with cond:
-                        items.clear()
+                answer = dropped or {"still_queued": []}
                 # Without the declaration the interrupt takes the background work too.
                 if not spare[0]:
                     for task in tasks.values():
@@ -2821,6 +2832,15 @@ def reader():
                 if running[0]:
                     interrupted.set()
             out({"type": "control_response", "response": {"subtype": "success", "request_id": rec["request_id"], "response": answer}})
+            # A file `wake-on-interrupt` has the background work end right
+            # after the answer: a turn of the CLI's own on it follows at once,
+            # in the same burst of lines.
+            wake = os.path.join(HERE, "wake-on-interrupt")
+            if req.get("subtype") == "interrupt" and os.path.exists(wake):
+                os.remove(wake)
+                out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake", "tools": [], "skills": ["prototype"]})
+                out({"type": "assistant", "message": {"id": "mw" + uuid.uuid4().hex[:6], "role": "assistant", "content": [{"type": "text", "text": "report: WOKEN"}]}, "session_id": sid})
+                result("report: WOKEN")
             if req.get("subtype") == "stop_task" and req.get("task_id") in tasks:
                 tasks[req["task_id"]]["stop"].set()
         elif rec.get("type") == "user":
@@ -2973,8 +2993,16 @@ while True:
             out({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": t} for t in merged]}, "session_id": sid})
         heard.extend(merged)
     # STUBBORN never looks up before it answers: what is sent meanwhile stays
-    # queued, and the CLI starts a turn of its own on it afterwards.
-    while "STUBBORN" not in heard[0]:
+    # queued, and the CLI starts a turn of its own on it afterwards. DEAF
+    # never looks up either, and drops what was sent meanwhile at its result:
+    # no turn of its own reads it. AFTERWARDS reads it after its result, with
+    # no `init` before: its echo, reply and result. SLOWLY holds it too, and
+    # looks at it again only 2.5 s after its result.
+    stays = any(word in heard[0] for word in ("STUBBORN", "DEAF", "AFTERWARDS", "SLOWLY"))
+    if "DEAF" in heard[0]:
+        while take_user() is not None:
+            pass
+    while not stays:
         more = take_user()
         if more is None:
             break
@@ -3017,6 +3045,19 @@ while True:
     if "TWICE" in heard[0]:
         out({"type": "assistant", "message": {"id": mid, "role": "assistant", "usage": dict(usage, input_tokens=50000), "content": [{"type": "text", "text": reply}]}, "session_id": sid})
     result(reply, "FAIL" in heard[0])
+    if "SLOWLY" in heard[0]:
+        time.sleep(2.5)
+    if "AFTERWARDS" in heard[0]:
+        while True:
+            more = take_user()
+            if more is None:
+                break
+            running[0] = True
+            if replay:
+                out({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": more}]}, "session_id": sid})
+            later = "report: " + ([l for l in more.strip().splitlines() if not l.startswith("</")] or [""])[-1]
+            out({"type": "assistant", "message": {"id": "m" + uuid.uuid4().hex[:6], "role": "assistant", "usage": usage, "content": [{"type": "text", "text": later}]}, "session_id": sid})
+            result(later)
 "#,
         );
         path.to_string_lossy().into_owned()
@@ -9580,6 +9621,339 @@ time.sleep(600)
         let said: Vec<String> =
             w.blocks(&mine.id).into_iter().filter(|block| block.role == BlockRole::User).map(|block| block.text).collect();
         assert_eq!(said, ["STUBBORN SLEEP 5", "and this", "next"]);
+    }
+
+    /// A steer the turn ended before reading, that the CLI then lets go of
+    /// with no turn of its own on it, is not left waiting: after the grace it
+    /// goes as the next turn, on a process launched for it, since the one that
+    /// held it might still read it. It is read and answered once.
+    #[test]
+    fn a_steer_the_cli_lets_go_of_after_its_turn_goes_as_the_next_turn() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "DEAF SLEEP 1.5", None, None);
+        until_claude_turn(&w, &mine.id);
+        wrote_its_conversation(&w);
+        let steered = w.type_to(&mine, "and this", None, None);
+        assert_eq!(steered.delivery.as_deref(), Some("steered"));
+        let letter = steered.letter_id.expect("letter");
+
+        until("the turn answered", || says(&w, &mine.id, "report: DEAF SLEEP 1.5"));
+        until("the steer went as the next turn", || says(&w, &mine.id, "report: and this"));
+        w.settle(&mine.id);
+        assert!(w.queue(&mine.id).is_empty(), "{:?}", w.queue(&mine.id));
+        assert_eq!(users_lines(&w, &mine.id), ["DEAF SLEEP 1.5", "and this"]);
+        let page = mailbox::thread(w.turns.store(), "", &mine.id, None, None).expect("thread");
+        assert_eq!(page.letters.iter().find(|l| l.id == letter).map(|l| l.state.as_str()), Some("delivered"));
+        let launches = launched(&w.dir.join("claude-launch.log"));
+        assert_eq!(launches.len(), 2, "the process that held it stayed");
+        assert_eq!(resumes(&launches[1]), launch_conversation(&launches[0]), "{launches:?}");
+        std::thread::sleep(Duration::from_millis(2000));
+        assert_eq!(w.blocks(&mine.id).iter().filter(|block| block.text == "report: and this").count(), 1);
+        assert_eq!(w.blocks(&mine.id).iter().filter(|block| block.text == "and this").count(), 1);
+        w.turns.release(&mine.id);
+    }
+
+    /// A steer the CLI echoes once the turn that left it unread has ended,
+    /// with no `init` before it, is read in the turn it runs on it: its bubble
+    /// and its reply are in the transcript, the letter is delivered, and
+    /// nothing sends it again.
+    #[test]
+    fn a_steer_echoed_after_its_turn_ended_is_read_and_answered_once() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "AFTERWARDS SLEEP 1.5", None, None);
+        until_claude_turn(&w, &mine.id);
+        let steered = w.type_to(&mine, "and this", None, Some(vec![file("/tmp/notes.md")]));
+        assert_eq!(steered.delivery.as_deref(), Some("steered"));
+
+        until("the steer was answered", || says(&w, &mine.id, "report: - /tmp/notes.md"));
+        w.settle(&mine.id);
+        assert!(w.queue(&mine.id).is_empty(), "{:?}", w.queue(&mine.id));
+        let block = w.blocks(&mine.id).into_iter().find(|block| block.text == "and this").expect("the steer");
+        assert_eq!(block.files.map(|files| files.len()), Some(1));
+        // Past the grace: the steer was read, so nothing goes again.
+        std::thread::sleep(Duration::from_millis(2000));
+        assert_eq!(users_lines(&w, &mine.id), ["AFTERWARDS SLEEP 1.5", "and this"]);
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1);
+        assert_eq!(w.settle(&mine.id).status, "done");
+        w.turns.release(&mine.id);
+    }
+
+    /// A process let go while it still holds a steer a completed turn left
+    /// unread hands the steer over as the next turn, at once.
+    #[test]
+    fn a_process_let_go_with_an_unread_steer_sends_it_as_the_next_turn() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "DEAF SLEEP 1.5", None, None);
+        until_claude_turn(&w, &mine.id);
+        assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+        until("the turn ended", || says(&w, &mine.id, "report: DEAF SLEEP 1.5") && !w.turns.is_running(&mine.id));
+        assert_eq!(w.queue(&mine.id), [("and this".to_string(), "steering".to_string())]);
+
+        assert_eq!(w.turns.release_idle(Duration::ZERO, Duration::ZERO), [mine.id.clone()]);
+        until("the steer went as the next turn", || says(&w, &mine.id, "report: and this"));
+        w.settle(&mine.id);
+        std::thread::sleep(Duration::from_millis(2000));
+        assert_eq!(users_lines(&w, &mine.id), ["DEAF SLEEP 1.5", "and this"]);
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 2);
+        assert!(w.queue(&mine.id).is_empty());
+        w.turns.release(&mine.id);
+    }
+
+    /// A stop leaves an unread steer to the user, however long they wait.
+    #[test]
+    fn a_steer_a_stopped_turn_left_unread_is_not_sent_by_itself() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "DEAF SLEEP 5", None, None);
+        until_claude_turn(&w, &mine.id);
+        assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+        w.turns.stop(&mine.id).expect("stop");
+        w.settle(&mine.id);
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!(w.queue(&mine.id), [("and this".to_string(), "waiting".to_string())]);
+        assert_eq!(users_lines(&w, &mine.id), ["DEAF SLEEP 5"]);
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1);
+        w.turns.release(&mine.id);
+    }
+
+    /// A turn of the user's claimed as the grace ends, its message not
+    /// written to the process yet, is not run over: the steer stays with the
+    /// process, which is not let go. The user's next message takes it along,
+    /// ahead of itself.
+    #[test]
+    fn a_steer_is_not_sent_again_over_a_turn_being_claimed() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "DEAF SLEEP 1.5", None, None);
+        until_claude_turn(&w, &mine.id);
+        assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+        until("the turn ended", || says(&w, &mine.id, "report: DEAF SLEEP 1.5") && !w.turns.is_running(&mine.id));
+
+        w.turns.test_claim(&mine.id, true);
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!(w.queue(&mine.id), [("and this".to_string(), "steering".to_string())]);
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1);
+        assert!(w.turns.test_agents().pid_of(&mine.id).is_some(), "the process was let go under a turn");
+        w.turns.test_claim(&mine.id, false);
+
+        assert_eq!(w.type_to(&mine, "next", None, None).delivery.as_deref(), Some("started"));
+        until("the queue went over", || w.queue(&mine.id).is_empty() && !w.turns.is_running(&mine.id));
+        w.settle(&mine.id);
+        assert_eq!(users_lines(&w, &mine.id), ["DEAF SLEEP 1.5", "and this", "next"]);
+        w.turns.release(&mine.id);
+    }
+
+    /// A message the user sends while a steer waits on the CLI (the turn
+    /// ended, the grace not over) goes after the steer: both in the next
+    /// turn, the steer first, on a process that resumes the conversation.
+    /// Nothing goes again after the grace.
+    #[test]
+    fn a_message_sent_while_a_steer_waits_on_the_cli_goes_after_it() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "DEAF SLEEP 1.5", None, None);
+        until_claude_turn(&w, &mine.id);
+        wrote_its_conversation(&w);
+        assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+        until("the turn ended", || says(&w, &mine.id, "report: DEAF SLEEP 1.5") && !w.turns.is_running(&mine.id));
+
+        assert_eq!(w.type_to(&mine, "next", None, None).delivery.as_deref(), Some("started"));
+        until("the queue went over", || w.queue(&mine.id).is_empty() && !w.turns.is_running(&mine.id));
+        w.settle(&mine.id);
+        std::thread::sleep(Duration::from_millis(2000));
+        assert_eq!(users_lines(&w, &mine.id), ["DEAF SLEEP 1.5", "and this", "next"]);
+        // The steer as written into the turn, then both, the steer first.
+        let inputs = w.claude_inputs();
+        assert_eq!(inputs.len(), 3, "{inputs:?}");
+        assert_eq!(inputs[2], [text_block("and this\n\nnext")]);
+        let launches = launched(&w.dir.join("claude-launch.log"));
+        assert_eq!(launches.len(), 2);
+        assert_eq!(resumes(&launches[1]), launch_conversation(&launches[0]), "{launches:?}");
+        w.turns.release(&mine.id);
+    }
+
+    /// A steer the turn left unread on a process with work in the background,
+    /// which the CLI would read on its own later: the CLI is told to drop it
+    /// before it goes again, on the same process, so it is read and answered
+    /// once.
+    #[test]
+    fn a_steer_left_with_work_in_the_background_is_taken_back_before_it_goes_again() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "BACKGROUND 8 SLEEP 1 SLOWLY", None, None);
+        until_claude_turn(&w, &mine.id);
+        assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+        until("the turn ended", || says(&w, &mine.id, "report: BACKGROUND 8 SLEEP 1 SLOWLY") && !w.turns.is_running(&mine.id));
+        assert!(w.turns.is_pinned(&mine.id));
+
+        until("the steer was answered", || says(&w, &mine.id, "report: and this"));
+        w.settle(&mine.id);
+        std::thread::sleep(Duration::from_millis(3000));
+        assert_eq!(w.blocks(&mine.id).iter().filter(|block| block.text == "report: and this").count(), 1);
+        assert_eq!(users_lines(&w, &mine.id), ["BACKGROUND 8 SLEEP 1 SLOWLY", "and this"]);
+        assert!(w.claude_control().iter().any(|line| line == "interrupt cancel_queued"), "{:?}", w.claude_control());
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1, "the work in the background went");
+        assert!(w.queue(&mine.id).is_empty(), "{:?}", w.queue(&mine.id));
+        w.turns.release(&mine.id);
+    }
+
+    /// While the CLI is asked to drop a steer, the session is claimed: a
+    /// message the user sends then waits, and goes after the steer.
+    #[test]
+    fn a_message_sent_while_a_steer_is_taken_back_goes_after_it() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "BACKGROUND 8 SLEEP 1 SLOWLY", None, None);
+        until_claude_turn(&w, &mine.id);
+        assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+        until("the turn ended", || says(&w, &mine.id, "report: BACKGROUND 8 SLEEP 1 SLOWLY") && !w.turns.is_running(&mine.id));
+        std::fs::write(w.dir.join("delay-interrupt"), "1").expect("delay");
+        until("the CLI was asked to drop it", || w.claude_control().iter().any(|line| line == "interrupt cancel_queued"));
+
+        assert_eq!(w.type_to(&mine, "next", None, None).delivery.as_deref(), Some("queued"));
+        until("the queue went over", || w.queue(&mine.id).is_empty() && !w.turns.is_running(&mine.id));
+        w.settle(&mine.id);
+        assert_eq!(users_lines(&w, &mine.id), ["BACKGROUND 8 SLEEP 1 SLOWLY", "and this", "next"]);
+        w.turns.release(&mine.id);
+    }
+
+    /// A CLI asked to drop a steer that says it still holds it keeps it, and
+    /// reads it itself; a message the user sent while it was asked does not
+    /// wait on that: it goes as the claim ends, and the CLI reads it after
+    /// the steer. Each is read once.
+    #[test]
+    fn a_message_sent_while_the_cli_keeps_a_steer_still_goes() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "BACKGROUND 8 SLEEP 1 SLOWLY", None, None);
+        until_claude_turn(&w, &mine.id);
+        assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+        until("the turn ended", || says(&w, &mine.id, "report: BACKGROUND 8 SLEEP 1 SLOWLY") && !w.turns.is_running(&mine.id));
+        std::fs::write(w.dir.join("keep-queued"), "").expect("keep");
+        std::fs::write(w.dir.join("delay-interrupt"), "0.5").expect("delay");
+        until("the CLI was asked to drop it", || w.claude_control().iter().any(|line| line == "interrupt cancel_queued"));
+
+        assert_eq!(w.type_to(&mine, "next", None, None).delivery.as_deref(), Some("queued"));
+        // The CLI reads the steer it kept, and the message with it.
+        until("both were answered", || says(&w, &mine.id, "report: and this + next"));
+        until("the queue went over", || w.queue(&mine.id).is_empty() && !w.turns.is_running(&mine.id));
+        w.settle(&mine.id);
+        std::thread::sleep(Duration::from_millis(2000));
+        let mut users = users_lines(&w, &mine.id);
+        users.sort();
+        assert_eq!(users, ["BACKGROUND 8 SLEEP 1 SLOWLY", "and this", "next"]);
+        assert_eq!(w.blocks(&mine.id).iter().filter(|block| block.text.starts_with("report: and this")).count(), 1);
+        let inputs = w.claude_inputs();
+        assert_eq!(
+            inputs,
+            [vec![text_block("BACKGROUND 8 SLEEP 1 SLOWLY")], vec![text_block("and this")], vec![text_block("next")]]
+        );
+        assert_eq!(w.claude_control().iter().filter(|line| *line == "interrupt cancel_queued").count(), 1);
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1);
+        w.turns.release(&mine.id);
+    }
+
+    /// A turn the CLI begins by itself right after it let go of a steer (its
+    /// work in the background ended) is heard as the session's, and the
+    /// steer goes after it.
+    #[test]
+    fn a_turn_the_cli_begins_as_it_lets_go_of_a_steer_is_heard() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "BACKGROUND 8 DEAF SLEEP 1", None, None);
+        until_claude_turn(&w, &mine.id);
+        assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+        until("the turn ended", || says(&w, &mine.id, "report: BACKGROUND 8 DEAF SLEEP 1") && !w.turns.is_running(&mine.id));
+        std::fs::write(w.dir.join("wake-on-interrupt"), "").expect("wake");
+
+        until("its own turn was heard", || says(&w, &mine.id, "report: WOKEN"));
+        until("the steer was answered", || says(&w, &mine.id, "report: and this"));
+        until("the queue went over", || w.queue(&mine.id).is_empty() && !w.turns.is_running(&mine.id));
+        w.settle(&mine.id);
+        assert_eq!(users_lines(&w, &mine.id), ["BACKGROUND 8 DEAF SLEEP 1", "and this"]);
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1);
+        w.turns.release(&mine.id);
+    }
+
+    /// The user's message does not wait on the CLI to let go of a steer: it
+    /// is in the box at once, behind the steer, and both go as one turn.
+    #[test]
+    fn a_message_sent_while_a_steer_is_taken_back_is_answered_at_once() {
+        let w = world();
+        let mine = users_claude(&w);
+        w.type_to(&mine, "BACKGROUND 8 DEAF SLEEP 1", None, None);
+        until_claude_turn(&w, &mine.id);
+        assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+        until("the turn ended", || says(&w, &mine.id, "report: BACKGROUND 8 DEAF SLEEP 1") && !w.turns.is_running(&mine.id));
+        std::fs::write(w.dir.join("delay-interrupt"), "1").expect("delay");
+
+        let sent = Instant::now();
+        assert_eq!(w.type_to(&mine, "next", None, None).delivery.as_deref(), Some("queued"));
+        assert!(sent.elapsed() < Duration::from_millis(500), "{:?}", sent.elapsed());
+        until("the queue went over", || w.queue(&mine.id).is_empty() && !w.turns.is_running(&mine.id));
+        w.settle(&mine.id);
+        assert_eq!(users_lines(&w, &mine.id), ["BACKGROUND 8 DEAF SLEEP 1", "and this", "next"]);
+        assert_eq!(w.claude_inputs().last().cloned(), Some(vec![text_block("and this\n\nnext")]));
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1);
+        w.turns.release(&mine.id);
+    }
+
+    /// A kept process that dies while idle with a steer a completed turn left
+    /// unread hands it over as the next turn; not once the daemon is going,
+    /// when it waits in the box and no CLI is launched.
+    #[test]
+    fn a_process_that_dies_with_an_unread_steer_relaunches_only_while_the_daemon_stays() {
+        for closing in [false, true] {
+            let w = world();
+            let mine = users_claude(&w);
+            w.type_to(&mine, "DEAF SLEEP 1.5", None, None);
+            until_claude_turn(&w, &mine.id);
+            wrote_its_conversation(&w);
+            assert_eq!(w.type_to(&mine, "and this", None, None).delivery.as_deref(), Some("steered"));
+            until("the turn ended", || says(&w, &mine.id, "report: DEAF SLEEP 1.5") && !w.turns.is_running(&mine.id));
+            if closing {
+                w.turns.test_agents().begin_shutdown();
+            }
+            let pid = w.turns.test_agents().pid_of(&mine.id).expect("pid");
+            std::process::Command::new("kill").args(["-9", &pid.to_string()]).status().expect("kill");
+            if closing {
+                until("the steer went back", || w.queue(&mine.id) == [("and this".to_string(), "waiting".to_string())]);
+                std::thread::sleep(Duration::from_millis(2500));
+                assert_eq!(w.queue(&mine.id), [("and this".to_string(), "waiting".to_string())]);
+                assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1);
+            } else {
+                until("the steer went as the next turn", || says(&w, &mine.id, "report: and this"));
+                w.settle(&mine.id);
+                let launches = launched(&w.dir.join("claude-launch.log"));
+                assert_eq!(launches.len(), 2);
+                assert_eq!(resumes(&launches[1]), launch_conversation(&launches[0]), "{launches:?}");
+                w.turns.release(&mine.id);
+            }
+        }
+    }
+
+    /// What the CLI writes of the conversation its first launch named, which
+    /// a relaunch resumes: the fake writes none.
+    fn wrote_its_conversation(w: &World) {
+        let launches = launched(&w.dir.join("claude-launch.log"));
+        w.claude_wrote(&launch_conversation(&launches[0]).expect("conversation"));
+    }
+
+    /// The conversation a launch starts or resumes.
+    fn launch_conversation(launch: &Value) -> Option<String> {
+        let argv: Vec<&str> = launch["argv"].as_array()?.iter().filter_map(Value::as_str).collect();
+        let at = argv.iter().position(|arg| *arg == "--resume" || *arg == "--session-id")?;
+        argv.get(at + 1).map(|id| id.to_string())
+    }
+
+    /// The conversation a launch resumes, if it resumes one.
+    fn resumes(launch: &Value) -> Option<String> {
+        let argv: Vec<&str> = launch["argv"].as_array()?.iter().filter_map(Value::as_str).collect();
+        let at = argv.iter().position(|arg| *arg == "--resume")?;
+        argv.get(at + 1).map(|id| id.to_string())
     }
 
     /// The user's Claude session with fake Claude, its home in the test's dir.
