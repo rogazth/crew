@@ -61,8 +61,7 @@ CREATE TABLE IF NOT EXISTS cache_windows (
 pub const CONTEXT_CAP_KEY: &str = "bots:context-cap";
 /// What the setting is when nobody chose.
 pub const CONTEXT_CAP_DEFAULT: u64 = 200_000;
-/// The values the context settings take (the bot's cap here, and the window a
-/// subagent compacts at, `session::compact_window`): what duskbot and t3code accept.
+/// The values the setting takes: what duskbot and t3code accept.
 pub const CONTEXT_RANGE: std::ops::RangeInclusive<u64> = 100_000..=1_000_000;
 /// The share of a model's window, and of the point where its provider
 /// compacts by itself, an episode may fill: a turn's own growth must fit
