@@ -195,6 +195,14 @@ fn add_in(root: &Path, path: &str, branch: &str) -> Result<Worktree, String> {
     let repo = Path::new(&main).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let dir = root.join(repo).join(slug(branch));
     if dir.exists() {
+        // Asked again after an answer that never came, or after git made it and a hook then failed: the worktree
+        // already there on this branch is the one asked for.
+        let here = canonical(&dir.to_string_lossy());
+        if let Some(made) = list(&main).into_iter().find(|tree| canonical(&tree.path) == here) {
+            if made.branch.as_deref() == Some(branch) {
+                return Ok(made);
+            }
+        }
         return Err(format!("{} already exists", dir.display()));
     }
     if let Some(parent) = dir.parent() {
@@ -223,7 +231,14 @@ fn add_in(root: &Path, path: &str, branch: &str) -> Result<Worktree, String> {
 /// removed; a worktree with changes nobody committed, or one a tool locked,
 /// is removed only when `force` says to throw them away or break the lock.
 pub fn remove(repo: &str, path: &str, force: bool) -> Result<String, String> {
-    let result = remove_in(repo, path, force);
+    remove_then(repo, path, force, |_| {})
+}
+
+/// `remove`, calling `before` with the worktree's path as git lists it once every check passed and before git runs:
+/// what must stop for the folder to go stops only when it will go. A worktree already gone, neither listed nor on
+/// disk, counts as removed: a second try after an answer that never came finishes instead of failing.
+pub fn remove_then(repo: &str, path: &str, force: bool, before: impl FnOnce(&str)) -> Result<String, String> {
+    let result = remove_in(repo, path, force, before);
     match &result {
         Ok(_) => tracing::info!(force, "worktree.removed"),
         Err(error) => tracing::warn!(op = "remove", force, error = %crate::trace::error_text(error), "worktree.failed"),
@@ -231,14 +246,19 @@ pub fn remove(repo: &str, path: &str, force: bool) -> Result<String, String> {
     result
 }
 
-fn remove_in(repo: &str, path: &str, force: bool) -> Result<String, String> {
+fn remove_in(repo: &str, path: &str, force: bool, before: impl FnOnce(&str)) -> Result<String, String> {
     let trees = run(repo, &["worktree", "list", "--porcelain"])
         .or_else(|_| run(path, &["worktree", "list", "--porcelain"]))
         .map(|out| parse(&out))
         .map_err(|_| format!("{path} is not a git worktree"))?;
     let wanted = canonical(path);
-    let tree =
-        trees.iter().find(|tree| canonical(&tree.path) == wanted).ok_or_else(|| format!("{path} is not a git worktree"))?;
+    let Some(tree) = trees.iter().find(|tree| canonical(&tree.path) == wanted) else {
+        if Path::new(path).exists() {
+            return Err(format!("{path} is not a git worktree"));
+        }
+        before(path);
+        return Ok(path.to_string());
+    };
     if tree.main {
         return Err("The main checkout cannot be removed".into());
     }
@@ -258,6 +278,7 @@ fn remove_in(repo: &str, path: &str, force: bool) -> Result<String, String> {
         args.push("--force");
     }
     args.push(&tree.path);
+    before(&tree.path);
     run(&trees[0].path, &args)?;
     Ok(tree.path.clone())
 }
@@ -444,8 +465,8 @@ mod tests {
         let tree = add_under(&root, &at(&repo), &name).expect("add");
         let made = capture::expect("worktree.created", "branch", &name);
         assert!(made.fields.values().all(|v| !v.contains("crew-trees")), "{made:?}");
-        // The branch is checked out in it already: a second one on the same name is refused.
-        assert!(add_under(&root, &at(&repo), &name).is_err());
+        // The branch is checked out in it already: a second one on the same name, somewhere else, is refused.
+        assert!(add_under(&temp("crew-trees"), &at(&repo), &name).is_err());
         let refused = capture::expect("worktree.failed", "branch", &name);
         assert_eq!((refused.get("op"), refused.level), (Some("add"), tracing::Level::WARN));
         // A name git will not take.
@@ -556,7 +577,9 @@ mod tests {
         let root = temp("crew-wt-root");
         add_under(&root, &at(&repo), "taken").expect("first");
 
-        let occupied = add_under(&root, &at(&repo), "taken");
+        // The folder another branch's worktree would take, there already and not that branch's worktree.
+        std::fs::create_dir_all(root.join("app").join("held")).unwrap();
+        let occupied = add_under(&root, &at(&repo), "held");
         assert!(occupied.is_err_and(|e| e.contains("already exists")), "a folder was reused");
         let outside = add_under(&root, &at(&temp("crew-plain")), "feat");
         assert!(outside.is_err_and(|e| e.contains("not a git repository")));
@@ -589,6 +612,58 @@ mod tests {
         assert_eq!((feat.add, feat.del, feat.dirty), (3, 1, 2));
         let main = &listed[0];
         assert_eq!((main.add, main.del, main.dirty), (1, 10, 1));
+    }
+
+    /// Git keeps the worktree when its `post-checkout` hook fails and still answers with the hook's failure; asked
+    /// again, the worktree it made on that branch is the answer.
+    #[test]
+    fn adding_again_after_a_failed_hook_returns_the_worktree_git_made() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = repo();
+        let root = temp("crew-wt-root");
+        let hook = repo.join(".git/hooks/post-checkout");
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(add_under(&root, &at(&repo), "feat/hooked").is_err(), "the hook's failure is said");
+        let again = add_under(&root, &at(&repo), "feat/hooked").expect("the second try finds what git made");
+
+        assert_eq!(again.path, at(&root.join("app").join("feat-hooked")));
+        assert_eq!(again.branch.as_deref(), Some("feat/hooked"));
+        assert_eq!(list(&at(&repo)).len(), 2, "no second worktree");
+    }
+
+    /// The first try removed it and its answer never came: the second finishes, so what was kept for it goes too.
+    #[test]
+    fn removing_a_worktree_already_gone_finishes() {
+        let repo = repo();
+        let root = temp("crew-wt-root");
+        let path = add_under(&root, &at(&repo), "feat").expect("add").path;
+        remove(&at(&repo), &path, false).expect("first");
+
+        assert_eq!(remove(&at(&repo), &path, false).expect("second"), path);
+        // A folder that is there and is no worktree is still refused.
+        let plain = at(&temp("crew-plain"));
+        assert!(remove(&at(&repo), &plain, true).is_err_and(|e| e.contains("not a git worktree")));
+    }
+
+    /// What must stop for a worktree to go stops only once every check passed.
+    #[test]
+    fn a_refused_removal_stops_nothing_first() {
+        let repo = repo();
+        let root = temp("crew-wt-root");
+        let path = add_under(&root, &at(&repo), "feat").expect("add").path;
+        std::fs::write(Path::new(&path).join("notes.txt"), "changed\n").unwrap();
+        let mut stopped = Vec::new();
+
+        let refused = remove_then(&at(&repo), &path, false, |tree| stopped.push(tree.to_string()));
+        assert!(refused.is_err_and(|e| e.contains("uncommitted")));
+        assert!(stopped.is_empty(), "stopped before the refusal: {stopped:?}");
+        let main = remove_then(&at(&repo), &at(&repo), true, |tree| stopped.push(tree.to_string()));
+        assert!(main.is_err() && stopped.is_empty(), "the main checkout's processes were stopped");
+
+        remove_then(&at(&repo), &path, true, |tree| stopped.push(tree.to_string())).expect("forced");
+        assert_eq!(stopped, vec![path]);
     }
 
     #[test]

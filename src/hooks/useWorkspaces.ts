@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { publishWorkspaces } from "../lib/placeStore";
+import { client } from "../lib/client";
 import { onWorkspacesChanged } from "../lib/client/registry";
-import { open } from "../lib/host";
 import type { Workspace } from "../lib/types";
-import { nameFromPath, resolveActive } from "../lib/workspaces";
+import { reloader, type Reloader } from "../lib/reloader";
+import { showToast } from "../lib/toasts";
+import { activeAfter, named, resolveActive } from "../lib/workspaces";
 import { trace } from "../lib/trace";
 
 export function useWorkspaces() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // As they stand now, for what lands after an await: the render it started in may be long gone.
+  const latest = useRef<Workspace[]>([]);
+  const current = useRef<string | null>(null);
+  const put = useCallback((change: (prev: Workspace[]) => Workspace[]) => {
+    latest.current = change(latest.current);
+    setWorkspaces(latest.current);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // The first workspace is the one the window starts on; every one after it is a switch.
@@ -31,61 +40,71 @@ export function useWorkspaces() {
       )
       .then(([list, active]) => {
         if (cancelled) return;
-        setWorkspaces(list);
-        setActiveId(resolveActive(list, active)?.id ?? null);
+        put(() => list);
+        current.current = resolveActive(list, active)?.id ?? null;
+        setActiveId(current.current);
       })
       .catch((e) => !cancelled && setError(String(e)))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [put]);
 
   useEffect(() => {
     if (!loading) publishWorkspaces(workspaces);
   }, [loading, workspaces]);
 
   // A machine that was offline or slow at launch answers later; its workspaces join the rail then.
-  useEffect(
-    () =>
-      onWorkspacesChanged(() => {
-        void api.listWorkspaces().then(setWorkspaces, () => {});
-      }),
-    [],
-  );
+  // A workspace changes behind the window too: another window renames it, a copy finishes, a linked folder goes missing.
+  const list = useRef<Reloader | null>(null);
+  useEffect(() => {
+    const reads = reloader(api.listWorkspaces, { loaded: (rows) => put(() => rows), failed: () => {} });
+    list.current = reads;
+    const offMachines = onWorkspacesChanged(reads.load);
+    const offOne = client.on("workspace-changed", reads.load);
+    return () => {
+      offMachines();
+      offOne();
+      reads.stop();
+    };
+  }, [put]);
 
   const activate = useCallback((id: string | null) => {
+    current.current = id;
     setActiveId(id);
     void api.setActiveWorkspace(id);
   }, []);
 
-  const create = useCallback(async () => {
-    const picked = await open({ directory: true, multiple: false });
-    if (typeof picked !== "string") return;
-    try {
-      const workspace = await api.createWorkspace(nameFromPath(picked), picked);
-      setWorkspaces((prev) => [...prev, workspace]);
-      activate(workspace.id);
-      setError(null);
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [activate]);
-
   const adopt = useCallback(
     (workspace: Workspace) => {
-      setWorkspaces((prev) => (prev.some((item) => item.id === workspace.id) ? prev : [...prev, workspace]));
+      put((prev) => (prev.some((item) => item.id === workspace.id) ? prev : [...prev, workspace]));
       activate(workspace.id);
     },
-    [activate],
+    [activate, put],
   );
 
-  const rename = useCallback(async (id: string, name: string) => {
-    setWorkspaces((prev) =>
-      prev.map((w) => (w.id === id ? { ...w, name } : w)),
-    );
-    await api.renameWorkspace(id, name);
-  }, []);
+  /** Shown at once; a refusal puts the old name back and says why. */
+  const rename = useCallback(
+    async (id: string, name: string) => {
+      const before = latest.current.find((w) => w.id === id)?.name;
+      put((prev) => named(prev, id, name));
+      try {
+        await api.renameWorkspace(id, name);
+      } catch (failure) {
+        if (before !== undefined) put((prev) => named(prev, id, before, name));
+        showToast({
+          title: "Could not rename the workspace",
+          body: failure instanceof Error ? failure.message : String(failure),
+          source: "error",
+          target: null,
+        });
+      }
+      // A list asked for before the answer may still carry the other name.
+      list.current?.load();
+    },
+    [put],
+  );
 
   // Home stands apart from the projects: first on the rail, never reordered or removed.
   const home = useMemo(() => workspaces.find((w) => w.home) ?? null, [workspaces]);
@@ -93,12 +112,12 @@ export function useWorkspaces() {
 
   const remove = useCallback(
     async (id: string) => {
-      const next = workspaces.filter((w) => w.id !== id);
       await api.deleteWorkspace(id);
-      setWorkspaces(next);
-      if (id === activeId) activate(next.find((w) => !w.home)?.id ?? home?.id ?? null);
+      put((prev) => prev.filter((w) => w.id !== id));
+      if (id === current.current) activate(activeAfter(latest.current, id));
+      list.current?.load();
     },
-    [workspaces, activeId, activate, home],
+    [activate, put],
   );
 
   // Keyboard switching walks the rail top to bottom, home first, and wraps, like tab cycling.
@@ -129,7 +148,7 @@ export function useWorkspaces() {
 
   /** `ids` are the projects in their new order; home keeps its place. */
   const reorder = useCallback((ids: string[]) => {
-    setWorkspaces((prev) => {
+    put((prev) => {
       const map = new Map(prev.map((workspace) => [workspace.id, workspace]));
       const next = [
         ...prev.filter((workspace) => workspace.home),
@@ -140,7 +159,7 @@ export function useWorkspaces() {
       return next.length === prev.length ? next : prev;
     });
     void api.reorderWorkspaces(ids);
-  }, []);
+  }, [put]);
 
   const active = resolveActive(workspaces, activeId);
   return {
@@ -154,7 +173,6 @@ export function useWorkspaces() {
     activateAt,
     activateHome,
     step,
-    create,
     adopt,
     rename,
     remove,

@@ -22,6 +22,17 @@ export function resolveActive(
   );
 }
 
+/** The workspace to show once `id` is gone: the first project left, else home. */
+export function activeAfter(workspaces: Workspace[], id: string): string | null {
+  const left = workspaces.filter((w) => w.id !== id);
+  return (left.find((w) => !w.home) ?? left[0])?.id ?? null;
+}
+
+/** `name` on the workspace `id`; with `from`, only while it still reads that, so undoing one rename leaves a later one. */
+export function named(workspaces: Workspace[], id: string, name: string, from?: string): Workspace[] {
+  return workspaces.map((w) => (w.id === id && (from === undefined || w.name === from) ? { ...w, name } : w));
+}
+
 /** Inline rail filter. Matches the name first, then the path. */
 export function filterWorkspaces(
   workspaces: Workspace[],
