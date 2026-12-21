@@ -147,17 +147,18 @@ export function App() {
   // The explorer's own pick of worktree: it holds until the tab on screen moves to another.
   const [explorerRoot, setExplorerRoot] = useExplorerRoot(active?.id ?? null, treePath);
 
-  // Its panes go first: dropping them ends its shells. Its sessions' CLIs,
-  // tabs open or closed, crewd ends with the workspace.
+  // Nothing in the window goes until the daemon has said yes: a refusal, or a machine
+  // that is off, keeps its tabs and what was typed in them. Dropping its panes then ends
+  // its shells; its sessions' CLIs, tabs open or closed, crewd ends with the workspace.
   const { dropWorkspace: forgetTabs } = tabs;
   const { remove: deleteWorkspace } = workspaces;
   const { forget: forgetExplorer } = explorer;
   const removeWorkspace = useCallback(
     async (id: string) => {
       const gone = all.filter((session) => session.workspaceId === id);
+      await deleteWorkspace(id);
       forgetTabs(id);
       forgetSessions(id);
-      await deleteWorkspace(id);
       forgetExplorer(id);
       // What was being written in it goes too, its sessions' as well: drafts are kept on this Mac, so a
       // workspace on another machine cannot clear them.
@@ -783,10 +784,13 @@ export function App() {
 
       {dialog === "new-worktree" && active && (
         <NewWorktreeDialog
+          key={active.id}
           workspace={active}
+          base={worktrees.base}
+          blocked={worktrees.branching}
           onClose={() => setDialog(null)}
-          onCreate={async (branch) => {
-            const tree = await worktrees.create(branch);
+          onCreate={worktrees.create}
+          onCreated={(tree) => {
             setDialog(null);
             closePage();
             // The new worktree's start screen: no worktree is switched to apart from what is on screen.

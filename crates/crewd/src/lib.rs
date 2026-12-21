@@ -2115,7 +2115,13 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "workspace_rename" => {
             let IdName { id, name } = parse(params)?;
             let store = hosts.store.clone();
-            block(move || workspace::rename(&store, id, name)).await?;
+            block(move || {
+                workspace::rename(&store, id.clone(), name)?;
+                // Every window shows the name, and one still reading the list would show the old one.
+                store.workspace_changed(&id);
+                Ok::<_, String>(())
+            })
+            .await?;
             Ok(Value::Null)
         }
         "workspace_delete" => {
@@ -2126,6 +2132,8 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let looks = hosts.icons.clone();
             let browser = hosts.browser.clone();
             block(move || {
+                // A refusal stops nothing: what runs in it is let go only once it can go.
+                workspace::check_removable(&store, &id)?;
                 // Its rows would go with the workspace, but not its processes,
                 // nor the CLIs its sessions keep between turns, nor what its repo offered,
                 // nor the identities its agents saved (cookies on disk).
@@ -2135,7 +2143,10 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                 for session in session::list(&store, id.clone())? {
                     turns.release(&session.id);
                 }
-                workspace::delete(&store, id)
+                workspace::delete(&store, id.clone())?;
+                // The other windows drop it from their rail.
+                store.workspace_changed(&id);
+                Ok::<_, String>(())
             })
             .await?;
             Ok(Value::Null)
@@ -2568,13 +2579,14 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let store = hosts.store.clone();
             let processes = hosts.processes.clone();
             let doomed = block(move || {
-                // Before git: a dev server still writing into it could leave
-                // files behind that make the removal refuse.
-                processes.forget_worktree(&path);
-                let listed = worktree::remove(repo.as_deref().unwrap_or(&path), &path, force)?;
-                if listed != path {
-                    processes.forget_worktree(&listed);
-                }
+                // Once git's checks pass and before it removes: a dev server still writing into it could leave
+                // files behind that make the removal fail, and a refused removal keeps its servers and their logs.
+                let listed = worktree::remove_then(repo.as_deref().unwrap_or(&path), &path, force, |listed| {
+                    processes.forget_worktree(&path);
+                    if listed != path {
+                        processes.forget_worktree(listed);
+                    }
+                })?;
                 // Stored as the window had it, which is how git lists it; the
                 // path asked for is looked up too, in case they differ.
                 let mut ids = session::in_worktree(&store, &listed)?;
@@ -6987,15 +6999,23 @@ for line in sys.stdin:
             ids.push(session.id);
         }
 
+        // A dev server's log in it, as the process manager keeps it on disk.
+        let slug = crew_core::process::pty_id("web", Some(&feat)).rsplit(':').next().expect("slug").to_string();
+        let log = dir.join("logs").join("web").join(slug);
+        std::fs::create_dir_all(&log).expect("log dir");
+        std::fs::write(log.join("output.log"), "listening\n").expect("log");
+
         std::fs::write(tree.join("a.txt"), "changed\n").expect("edit");
         let refused = rpc(&mut ws, 5, "worktree_remove", serde_json::json!({ "path": feat, "force": false })).await;
         assert!(refused.error.unwrap_or_default().contains("uncommitted"), "unsaved work was thrown away");
         let kept = rpc(&mut ws, 6, "session_get", serde_json::json!({ "id": ids[0] })).await;
         assert!(kept.result.is_some_and(|row| !row.is_null()), "a refused removal still took the session");
+        assert!(log.join("output.log").is_file(), "a refused removal deleted its processes' logs");
 
         let removed = rpc(&mut ws, 7, "worktree_remove", serde_json::json!({ "path": feat, "force": true })).await;
         assert!(removed.ok, "{}", removed.error.unwrap_or_default());
         assert!(!tree.exists());
+        assert!(!log.exists(), "the removed worktree's logs stayed");
         let gone = rpc(&mut ws, 8, "session_get", serde_json::json!({ "id": ids[0] })).await;
         assert!(gone.ok && gone.result.is_none_or(|row| row.is_null()), "the worktree's session outlived it");
         let main = rpc(&mut ws, 9, "session_get", serde_json::json!({ "id": ids[1] })).await;
@@ -7080,6 +7100,57 @@ for line in sys.stdin:
         let mut kept = vec![typed(&sessions[2]), start(&workspaces[1])];
         kept.sort();
         assert_eq!(left.result, Some(serde_json::json!(kept)), "only the removed workspace's drafts go");
+        handle.shutdown();
+    }
+
+    /// A removal crewd refuses lets go of nothing first: the processes of the workspace it kept are still there.
+    #[tokio::test]
+    async fn a_refused_workspace_removal_keeps_its_processes() {
+        let dir = test_dir("workspace-delete-refused");
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let home = rpc(&mut ws, 1, "workspace_home", serde_json::json!({})).await;
+        let home: proto::Workspace = serde_json::from_value(home.result.expect("home")).expect("workspace");
+        let made = rpc(
+            &mut ws,
+            2,
+            "process_create",
+            serde_json::json!({ "workspaceId": home.id, "name": "web", "command": "sleep 30" }),
+        )
+        .await;
+        assert!(made.ok, "{:?}", made.error);
+
+        let refused = rpc(&mut ws, 3, "workspace_delete", serde_json::json!({ "id": home.id })).await;
+        assert!(refused.error.unwrap_or_default().contains("Home cannot be removed"));
+        let listed = rpc(&mut ws, 4, "process_list", serde_json::json!({ "workspaceId": home.id })).await;
+        let listed = listed.result.expect("list");
+        assert_eq!(listed.as_array().map(Vec::len), Some(1), "the refused removal took its processes: {listed}");
+        handle.shutdown();
+    }
+
+    /// Making, renaming and removing a workspace reach every window, so one that read the list a moment
+    /// before does not keep showing it as it was.
+    #[tokio::test]
+    async fn workspace_changes_are_told_to_every_window() {
+        let dir = test_dir("workspace-told");
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let mut other = connect_authed(&handle).await;
+        let folder = dir.join("w");
+        std::fs::create_dir_all(&folder).expect("folder");
+        let told = |event: proto::Event| -> String {
+            serde_json::from_value::<proto::WorkspaceChanged>(event.payload).expect("payload").workspace_id
+        };
+
+        let made = rpc(&mut ws, 1, "workspace_create", serde_json::json!({ "name": "w", "path": folder })).await;
+        let workspace: proto::Workspace = serde_json::from_value(made.result.expect("ws")).expect("workspace");
+        assert_eq!(told(wait_event(&mut other, "workspace-changed").await), workspace.id, "made");
+        let renamed = rpc(&mut ws, 2, "workspace_rename", serde_json::json!({ "id": workspace.id, "name": "x" })).await;
+        assert!(renamed.ok, "{:?}", renamed.error);
+        assert_eq!(told(wait_event(&mut other, "workspace-changed").await), workspace.id, "renamed");
+        let removed = rpc(&mut ws, 3, "workspace_delete", serde_json::json!({ "id": workspace.id })).await;
+        assert!(removed.ok, "{:?}", removed.error);
+        assert_eq!(told(wait_event(&mut other, "workspace-changed").await), workspace.id, "removed");
         handle.shutdown();
     }
 

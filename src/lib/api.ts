@@ -97,9 +97,6 @@ export const listWorkspaces = (): Promise<Workspace[]> => client.request("worksp
 /** Home, on this Mac: a workspace like any other, made in a folder of its own the first time it is asked for. */
 export const homeWorkspace = (): Promise<Workspace> => client.request("workspace_home");
 
-/** `envId` is the machine the folder is on. Omitted, the folder is on this Mac. */
-export const createWorkspace = (name: string, path: string, envId = "local"): Promise<Workspace> =>
-  client.request("workspace_create", { name, path }, envId);
 /**
  * A workspace in a folder of its own on `envId` (this Mac when omitted), with the repositories to clone or folders
  * to copy into it.

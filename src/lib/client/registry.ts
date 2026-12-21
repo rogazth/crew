@@ -341,6 +341,8 @@ function wire(conn: Connection) {
   let before = conn.status;
   conn.onEvent = (event, payload) => {
     noteEvent(conn.envId, event, payload);
+    // The rail reads another machine's workspaces from the cache: it is brought up to date first.
+    if (event === "workspace-changed" && conn.envId !== LOCAL) void pullWorkspaces(conn);
     for (const listener of listeners.get(event) ?? []) listener(payload, conn.envId);
   };
   conn.onReconnect = () => {

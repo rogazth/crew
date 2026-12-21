@@ -8,27 +8,31 @@ import { Kept, Section } from "./SettingsSection";
 import * as api from "../lib/api";
 import { client } from "../lib/client";
 import type { WorkspaceChanged } from "../lib/protocol";
+import { reloader } from "../lib/reloader";
 import type { Workspace } from "../lib/types";
 
 /** Free text, kept when the edit ends; the repo's AGENTS.md and CLAUDE.md are read besides it. `onSaved`: an edit was written. */
 export function WorkspaceDescription({ workspace, onSaved }: { workspace: Workspace; onSaved?: () => void }) {
   const [description, setDescription] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Apart from a save's error: the next read that works takes it down.
+  const [unread, setUnread] = useState(false);
   useEffect(() => {
-    let cancelled = false;
-    const load = () =>
-      api
-        .getWorkspaceProfile(workspace.id)
-        .then((profile) => !cancelled && setDescription(profile.description))
-        .catch(() => !cancelled && setError("The description could not be read."));
-    void load();
+    const { load, stop } = reloader(() => api.getWorkspaceProfile(workspace.id), {
+      loaded: (profile) => {
+        setUnread(false);
+        setDescription(profile.description);
+      },
+      failed: () => setUnread(true),
+    });
+    load();
     // A session writes it too, when the user asks: read again, so a save from here does not undo it.
     const off = client.on("workspace-changed", (payload) => {
-      if ((payload as WorkspaceChanged).workspaceId === workspace.id) void load();
+      if ((payload as WorkspaceChanged).workspaceId === workspace.id) load();
     });
-    const offReconnect = client.onReconnect(() => void load());
+    const offReconnect = client.onReconnect(load);
     return () => {
-      cancelled = true;
+      stop();
       off();
       offReconnect();
     };
@@ -49,11 +53,14 @@ export function WorkspaceDescription({ workspace, onSaved }: { workspace: Worksp
   return (
     <Section title="Description">
       <div className="rounded-xl bg-card px-4">
-        {description === null && !error ? (
-          <p className="py-3.5 text-[13px] text-text-muted">Reading…</p>
+        {description === null ? (
+          // Never an empty field for what was not read: saving it would erase the description.
+          <p className={`py-3.5 text-[13px] ${unread ? "text-danger" : "text-text-muted"}`}>
+            {unread ? "The description could not be read." : "Reading…"}
+          </p>
         ) : (
           <Kept
-            value={description ?? ""}
+            value={description}
             onKeep={keep}
             label="Description"
             onEmpty={() => description && keep("")}
