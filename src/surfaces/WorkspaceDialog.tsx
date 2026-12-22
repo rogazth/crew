@@ -33,6 +33,8 @@ import { problemOf, readUpload, upload, UPLOAD_TYPES } from "../lib/workspaceIco
 import { workspaceMark } from "../lib/workspaces";
 import { reload as reloadConnectors, useIntegrations } from "./settings/integrations/store";
 import { WorkspaceConnectors } from "./settings/integrations/WorkspaceConnectors";
+import { AgentChanges } from "./AgentChanges";
+import { JoinByHand, JoinSuggestions } from "./JoinWorkspaces";
 import { WorkspaceMachines } from "./WorkspaceMachines";
 import { DetailLine, WorkspaceRepos } from "./WorkspaceRepos";
 import { RulesEditor } from "./WorkspaceRulesEditor";
@@ -252,6 +254,7 @@ function EditWorkspace({
         ))}
       {section === "general" && (
         <>
+          <JoinSuggestions workspaces={workspaces} of={workspace} />
           <WorkspaceDescription
             key={fresh}
             workspace={workspace}
@@ -260,7 +263,12 @@ function EditWorkspace({
           />
           <WorkspaceRepos workspace={workspace} local={here} />
           <WorkspaceMachines workspaceId={workspace.id} />
-          {!home && <DangerAction onClick={onRemove}>Remove workspace</DangerAction>}
+          <AgentChanges workspaceId={workspace.id} />
+          {!home && (
+            <DangerAction onClick={onRemove} start={<JoinByHand workspace={workspace} workspaces={workspaces} />}>
+              Remove workspace
+            </DangerAction>
+          )}
         </>
       )}
       {section === "connectors" && <WorkspaceConnectors mode={{ kind: "edit", workspace }} workspaces={workspaces} onManage={onManageConnectors} />}

@@ -962,6 +962,9 @@ fn copy_in(store: &Store, workspace_id: &str, repo: Repo) -> Result<Repo, String
     } else {
         copy_to_staging(&source, &dest).and_then(|staging| take_name(store, workspace_id, &repo.key, &source, &staging, &dest))
     };
+    // It may have been joined into another while the folder was copied.
+    let workspace_id = crate::central_join::here_of(store, workspace_id);
+    let workspace_id = workspace_id.as_str();
     match copied {
         Ok(()) => imported(store, workspace_id, &repo, &dest)?,
         Err(why) => {
@@ -1489,6 +1492,9 @@ pub fn clone(store: &Store, workspace_id: &str, key: &str) -> Result<Repo, Strin
     } else {
         Vec::new()
     };
+    // It may have been joined into another while git worked.
+    let workspace_id = crate::central_join::here_of(store, workspace_id);
+    let workspace_id = workspace_id.as_str();
     store.with(|conn| {
         conn.execute(
             "UPDATE placement_repos SET state = ?3, error = ?4, also = ?5, checked_at = ?6 WHERE workspace_id = ?1 AND key = ?2",

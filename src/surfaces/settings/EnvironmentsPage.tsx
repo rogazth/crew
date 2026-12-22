@@ -39,6 +39,7 @@ import { READS, keep, useKept } from "../../lib/settingsReads";
 import type { Workspace } from "../../lib/types";
 import { linkLine, linkWell } from "../../lib/vaultLink";
 import { AddMachineFlow, TAILSCALE_DOWNLOAD } from "./AddMachineFlow";
+import { JoinSuggestions } from "../JoinWorkspaces";
 import { manageProviders } from "./route";
 import { Dot, RowAction } from "./integrations/bits";
 import type { Tone } from "./integrations/lib";
@@ -286,6 +287,7 @@ export function EnvironmentsPage({ workspaces }: Props) {
           {local ? cardFor(local) : <StartingCard />}
         </section>
       )}
+      {remotes.length > 0 && <JoinSuggestions workspaces={workspaces} />}
       {/* Which one is Central is read right after the machines are: drawn before, the cards would trade places. */}
       {central && vault.known && (
         <>

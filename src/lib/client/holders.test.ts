@@ -85,6 +85,19 @@ describe("where a new session starts", () => {
     expect(on.activeEnv("b")).toBe("heavy");
   });
 
+  it("goes along when the workspace is joined into another, unless that one has its own", () => {
+    const on = holders().it;
+    on.put(LOCAL, [row("into", "/into"), row("mine", "/mine")]);
+    on.put("heavy", [row("from", "/from"), row("into", ""), row("mine", "")]);
+    on.pick("from", "heavy");
+    on.pick("mine", LOCAL);
+    on.join("from", "mine");
+    expect(on.start("mine").env).toBe(LOCAL);
+    on.pick("from", "heavy");
+    on.join("from", "into");
+    expect(on.start("into").env).toBe("heavy");
+  });
+
   it("is this Mac while the one picked is off, says which, and keeps the pick", () => {
     const { it: on, down } = listed(["heavy"]);
     on.pick("a", "heavy");

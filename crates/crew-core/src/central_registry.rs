@@ -21,9 +21,12 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use crate::central_icons::{self, EntryIcon};
+use crate::central_join;
 use crate::placement;
 use crate::rules::{self, Owner};
 use crate::store::{now_millis, read_state, write_state, Store};
+use crate::workspace_icon::Choice;
 
 const HOME_WORKSPACE_KEY: &str = "home_workspace_id";
 /// Which list this is: a new one each time a machine starts keeping its own.
@@ -38,7 +41,7 @@ const FOLLOWS_KEY: &str = "central:follows";
 /// Every machine's id and name, as Central last said.
 const MACHINES_KEY: &str = "central:machines";
 /// A workspace whose folder `prepare` made and whose repos it is still adding.
-const PREPARING_KEY: &str = "central:preparing:";
+pub(crate) const PREPARING_KEY: &str = "central:preparing:";
 
 /// v67: the list and its copy. `folder_node` and `folder_path` are the folder
 /// a repo is to be copied from, on the one machine that has it. No two
@@ -128,6 +131,9 @@ pub struct Entry {
     /// The last number a rule of it was given, so none is given twice.
     #[serde(default)]
     pub rules_made: i64,
+    /// None from a machine that doesn't share icons yet.
+    #[serde(default)]
+    pub icon: Option<EntryIcon>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -221,6 +227,9 @@ pub struct Snapshot {
     pub repos: Vec<EntryRepo>,
     pub placements: Vec<Placement>,
     pub machines: Vec<Machine>,
+    /// The workspaces joined into another, as (it, the one it is now).
+    #[serde(default)]
+    pub merged: Vec<(String, String)>,
 }
 
 /* ── Reading ──────────────────────────────────────────────────────────── */
@@ -266,10 +275,11 @@ pub fn local_id(conn: &Connection, id: &str) -> rusqlite::Result<String> {
 fn entries(conn: &Connection) -> rusqlite::Result<Vec<Entry>> {
     let home = read_state(conn, HOME_WORKSPACE_KEY)?;
     let mut all: Vec<Entry> = conn
-        .prepare(
-            "SELECT id, COALESCE(global_id, id), slug, name, description, rev, created_at, rules_made
-             FROM workspaces ORDER BY sort_order ASC, created_at ASC",
-        )?
+        .prepare(&format!(
+            "SELECT id, COALESCE(global_id, id), slug, name, description, rev, created_at, rules_made, {}
+                 FROM workspaces ORDER BY sort_order ASC, created_at ASC",
+            central_icons::COLUMNS
+        ))?
         .query_map([], |row| {
             let (here, id): (String, String) = (row.get(0)?, row.get(1)?);
             Ok(Entry {
@@ -283,6 +293,7 @@ fn entries(conn: &Connection) -> rusqlite::Result<Vec<Entry>> {
                 created_at: row.get(6)?,
                 rules: Vec::new(),
                 rules_made: row.get(7)?,
+                icon: Some(central_icons::from_row(row, 8)?),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -322,7 +333,7 @@ fn number(conn: &Connection, key: &str) -> rusqlite::Result<i64> {
 
 /// Brings the shared list up to date with this machine's workspaces: what was
 /// added, changed or deleted here since. Whether anything was.
-fn publish(conn: &Connection) -> rusqlite::Result<bool> {
+pub(crate) fn publish(conn: &Connection) -> rusqlite::Result<bool> {
     if read_state(conn, LIST_KEY)?.is_none() {
         write_state(conn, LIST_KEY, Some(&uuid::Uuid::new_v4().to_string()))?;
     }
@@ -356,13 +367,18 @@ fn publish(conn: &Connection) -> rusqlite::Result<bool> {
 
 /// Whether two machines would show `a` and `b` the same.
 fn same(a: &Entry, b: &Entry) -> bool {
-    a.name == b.name && a.description == b.description && a.home == b.home && a.rules == b.rules
+    // An older machine says nothing of icons: that is no other icon.
+    let icons = a.icon.is_none() || b.icon.is_none() || a.icon == b.icon;
+    a.name == b.name && a.description == b.description && a.home == b.home && a.rules == b.rules && icons
 }
 
 /// The list as the `central_*` tables have it, by id.
 fn kept(conn: &Connection) -> rusqlite::Result<HashMap<String, Entry>> {
     let mut all: HashMap<String, Entry> = conn
-        .prepare("SELECT id, slug, name, description, home, rev, created_at FROM central_workspaces")?
+        .prepare(&format!(
+            "SELECT id, slug, name, description, home, rev, created_at, {} FROM central_workspaces",
+            central_icons::COLUMNS
+        ))?
         .query_map([], |row| {
             let id: String = row.get(0)?;
             Ok((
@@ -378,6 +394,7 @@ fn kept(conn: &Connection) -> rusqlite::Result<HashMap<String, Entry>> {
                     created_at: row.get(6)?,
                     rules: Vec::new(),
                     rules_made: 0,
+                    icon: Some(central_icons::from_row(row, 7)?),
                 },
             ))
         })?
@@ -407,12 +424,28 @@ fn write_entry(conn: &Connection, entry: &Entry, rev: i64) -> rusqlite::Result<(
         slug = format!("{}-{n}", entry.slug);
         n += 1;
     }
+    let icon = entry.icon.clone().unwrap_or_default();
     conn.execute(
-        "INSERT INTO central_workspaces (id, slug, name, description, home, rev, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO central_workspaces
+           (id, slug, name, description, home, rev, created_at, updated_at, icon, icon_path, icon_asset, icon_node)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, description = excluded.description,
-           home = excluded.home, rev = excluded.rev, updated_at = excluded.updated_at",
-        params![entry.id, slug, entry.name, entry.description, entry.home, rev, entry.created_at, now_millis()],
+           home = excluded.home, rev = excluded.rev, updated_at = excluded.updated_at,
+           icon = excluded.icon, icon_path = excluded.icon_path, icon_asset = excluded.icon_asset, icon_node = excluded.icon_node",
+        params![
+            entry.id,
+            slug,
+            entry.name,
+            entry.description,
+            entry.home,
+            rev,
+            entry.created_at,
+            now_millis(),
+            Choice::parse(&icon.choice).as_str(),
+            icon.path,
+            icon.asset,
+            icon.node
+        ],
     )?;
     conn.execute("DELETE FROM central_workspace_rules WHERE workspace_id = ?1", [&entry.id])?;
     for rule in &entry.rules {
@@ -485,6 +518,7 @@ fn snapshot_in(conn: &Connection, name: &str) -> rusqlite::Result<Snapshot> {
         repos: repos_in(conn, None)?,
         placements: placements_in(conn)?,
         machines,
+        merged: central_join::merged_in(conn)?,
     })
 }
 
@@ -507,7 +541,7 @@ pub(crate) fn repos_in(conn: &Connection, workspace: Option<&str>) -> rusqlite::
     .collect()
 }
 
-fn placements_in(conn: &Connection) -> rusqlite::Result<Vec<Placement>> {
+pub(crate) fn placements_in(conn: &Connection) -> rusqlite::Result<Vec<Placement>> {
     conn.prepare("SELECT workspace_id, node_id, root, repos, updated_at FROM central_placements ORDER BY workspace_id, node_id")?
         .query_map([], |row| {
             Ok(Placement {
@@ -537,19 +571,23 @@ fn contribute_in(conn: &Connection, theirs: &[Entry]) -> rusqlite::Result<bool> 
     let home = read_state(conn, HOME_WORKSPACE_KEY)?.unwrap_or_default();
     let mut rebound = false;
     for entry in theirs {
+        // One joined into another while its machine was away is that other one.
+        let id = central_join::now_of(conn, &entry.id)?;
         let here: Option<String> = if entry.home {
             Some(home.clone())
         } else {
-            conn.query_row("SELECT id FROM workspaces WHERE COALESCE(global_id, id) = ?1", [&entry.id], |row| row.get(0))
-                .optional()?
+            conn.query_row("SELECT id FROM workspaces WHERE COALESCE(global_id, id) = ?1", [&id], |row| row.get(0)).optional()?
         };
         let Some(here) = here else {
-            insert_unprepared(conn, entry)?;
+            // An image that didn't come is found again by the machine that has its file.
+            let icon = entry.icon.clone().map(|icon| central_icons::with_image(conn, icon)).transpose()?;
+            insert_unprepared(conn, &Entry { icon, ..entry.clone() })?;
             continue;
         };
         let ours: String = conn.query_row("SELECT description FROM workspaces WHERE id = ?1", [&here], |row| row.get(0))?;
         let more = entry.description.trim();
-        if !more.is_empty() && !ours.contains(more) {
+        // The person already chose what the joined one says.
+        if !more.is_empty() && !ours.contains(more) && (entry.home || id == entry.id) {
             let both = if ours.trim().is_empty() { more.to_string() } else { format!("{}\n\n{more}", ours.trim_end()) };
             conn.execute("UPDATE workspaces SET description = ?2 WHERE id = ?1", params![here, both])?;
         }
@@ -562,10 +600,7 @@ fn contribute_in(conn: &Connection, theirs: &[Entry]) -> rusqlite::Result<bool> 
             let into = global_id(conn, &here)?;
             for old in std::iter::once(&entry.id).chain(&entry.local).filter(|old| **old != into && **old != here) {
                 rebound |= rebind(conn, old, &here)?;
-                conn.execute(
-                    "INSERT OR REPLACE INTO central_workspaces_merged (old_id, new_id, at) VALUES (?1, ?2, ?3)",
-                    params![old, into, now_millis()],
-                )?;
+                central_join::mark_merged(conn, old, &into)?;
             }
         }
     }
@@ -573,7 +608,7 @@ fn contribute_in(conn: &Connection, theirs: &[Entry]) -> rusqlite::Result<bool> 
 }
 
 /// The connectors on for `old` are on for `new`.
-fn rebind(conn: &Connection, old: &str, new: &str) -> rusqlite::Result<bool> {
+pub(crate) fn rebind(conn: &Connection, old: &str, new: &str) -> rusqlite::Result<bool> {
     conn.execute(
         "INSERT INTO connector_bindings (account_id, scope_kind, scope_id, is_on)
          SELECT account_id, scope_kind, ?2, is_on FROM connector_bindings WHERE scope_kind = 'workspace' AND scope_id = ?1
@@ -591,6 +626,9 @@ fn insert_unprepared(conn: &Connection, entry: &Entry) -> rusqlite::Result<()> {
          VALUES (?1, ?2, '', ?3, ?4, ?5, ?6, ?7, ?1, ?8)",
         params![entry.id, entry.name, entry.created_at, now_millis(), entry.description, entry.rules_made, slug, entry.rev],
     )?;
+    if let Some(icon) = &entry.icon {
+        central_icons::write_in(conn, &entry.id, icon)?;
+    }
     write_rules(conn, &entry.id, entry)
 }
 
@@ -629,6 +667,7 @@ pub fn create(store: &Store, name: &str, repos: &[EntryRepo]) -> Result<crate::w
             created_at: now,
             rules: Vec::new(),
             rules_made: 0,
+            icon: None,
         };
         let done: rusqlite::Result<()> = (|| {
             insert_unprepared(conn, &entry)?;
@@ -665,8 +704,49 @@ fn add_repo(conn: &Connection, repo: &EntryRepo) -> rusqlite::Result<bool> {
 pub fn place(store: &Store, node: &str, items: &[Placement]) -> Result<(), String> {
     store.with_tx(|conn| {
         may_edit(conn)?;
-        place_in(conn, node, items).map_err(|e| e.to_string())
+        current(conn, items).and_then(|items| place_in(conn, node, &items)).map_err(|e| e.to_string())
     })
+}
+
+/// `items` under the ids they have now: a machine that hasn't heard two were
+/// joined says them apart, and the folder of the one that stays is the one.
+fn current(conn: &Connection, items: &[Placement]) -> rusqlite::Result<Vec<Placement>> {
+    let mut all: Vec<Placement> = Vec::new();
+    let mut joined: Vec<Placement> = Vec::new();
+    for item in items {
+        let id = central_join::now_of(conn, &item.workspace_id)?;
+        let list = if id == item.workspace_id { &mut all } else { &mut joined };
+        list.push(Placement { workspace_id: id, ..item.clone() });
+    }
+    for item in joined {
+        if !all.iter().any(|other| other.workspace_id == item.workspace_id) {
+            all.push(item);
+        }
+    }
+    Ok(all)
+}
+
+/// What the list says of `old` is `new`'s: its repositories, but the ones
+/// `new` has under any address, and its folders, but on a machine that has one of `new`.
+pub(crate) fn join_lists(conn: &Connection, old: &str, new: &str) -> rusqlite::Result<()> {
+    let placed = placements_in(conn)?;
+    let mut keys: HashSet<String> = repos_in(conn, Some(new))?.into_iter().map(|repo| repo.key).collect();
+    for repo in placed.iter().filter(|placement| placement.workspace_id == new).flat_map(|placement| &placement.repos) {
+        keys.extend(std::iter::once(&repo.key).chain(&repo.also).cloned());
+    }
+    for repo in repos_in(conn, Some(old))? {
+        let also = placed
+            .iter()
+            .filter(|placement| placement.workspace_id == old)
+            .flat_map(|placement| &placement.repos)
+            .filter(|placed| placed.key == repo.key)
+            .flat_map(|placed| &placed.also);
+        if !std::iter::once(&repo.key).chain(also).any(|key| keys.contains(key)) {
+            add_repo(conn, &EntryRepo { workspace_id: new.to_string(), ..repo })?;
+        }
+    }
+    conn.execute("UPDATE OR IGNORE central_placements SET workspace_id = ?2 WHERE workspace_id = ?1", params![old, new])?;
+    bump(conn)
 }
 
 /// The list's repositories follow from what the machines have: one a machine
@@ -826,6 +906,8 @@ pub enum Applied {
         changed: Vec<String>,
         /// The ids for the others changed: a window has to start over.
         renamed: bool,
+        /// The workspaces here that went into another: (the one gone, the one it is part of).
+        joined: Vec<(String, String)>,
     },
 }
 
@@ -844,8 +926,16 @@ pub fn gone(store: &Store, list: &Snapshot, said: Option<&[Entry]>) -> Result<Op
 fn missing(here: &[Entry], list: &Snapshot) -> Vec<String> {
     here.iter()
         .filter(|entry| !entry.home && !list.workspaces.iter().any(|theirs| theirs.id == entry.id))
+        // One joined into another is not gone: what it has goes there.
+        .filter(|entry| joined_into(entry, list).is_none())
         .map(|entry| entry.local.clone().unwrap_or_else(|| entry.id.clone()))
         .collect()
+}
+
+/// The workspace of the list `entry` is part of now, if it was joined into one.
+fn joined_into<'a>(entry: &Entry, list: &'a Snapshot) -> Option<&'a Entry> {
+    let (_, into) = list.merged.iter().find(|(old, _)| *old == entry.id)?;
+    list.workspaces.iter().find(|theirs| theirs.id == *into && !theirs.home)
 }
 
 /// Makes this machine's workspaces the list's, all at once, and keeps a copy
@@ -884,12 +974,27 @@ fn apply_in(conn: &Connection, list: &Snapshot, here: &[Entry]) -> rusqlite::Res
                 params![id, theirs.name, theirs.description],
             )?;
             write_rules(conn, id, theirs)?;
+            if let Some(icon) = &theirs.icon {
+                central_icons::write_in(conn, id, icon)?;
+            }
             changed.push(id.clone());
         }
     }
+    let mut joined = Vec::new();
+    for ours in here.iter().filter(|entry| !entry.home && !list.workspaces.iter().any(|theirs| theirs.id == entry.id)) {
+        let Some(theirs) = joined_into(ours, list) else { continue };
+        let into = local_id(conn, &theirs.id)?;
+        let old = ours.local.as_ref().unwrap_or(&ours.id);
+        central_join::fold(conn, old, &into)?;
+        changed.push(into.clone());
+        joined.push((old.clone(), into));
+    }
+    for (old, new) in &list.merged {
+        central_join::mark_merged(conn, old, new)?;
+    }
     copy(conn, list)?;
-    let renamed = ids_in(conn)? != before;
-    Ok(Applied::Done { changed, renamed })
+    let renamed = !joined.is_empty() || ids_in(conn)? != before;
+    Ok(Applied::Done { changed, renamed, joined })
 }
 
 /// The list as Central has it, whole.
@@ -934,6 +1039,8 @@ pub fn stop_following(store: &Store) -> Result<bool, String> {
                 rebind(conn, &there, &here)?;
             }
             conn.execute("UPDATE workspaces SET global_id = NULL", [])?;
+            // This machine's Home was the shared one: from now on it is itself.
+            conn.execute("DELETE FROM central_workspaces_merged WHERE old_id IN (SELECT id FROM workspaces)", [])?;
             for key in [LIST_KEY, ERA_KEY, BASE_KEY, FOLLOWS_KEY, MACHINES_KEY] {
                 write_state(conn, key, None)?;
             }

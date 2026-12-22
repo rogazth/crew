@@ -6,16 +6,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Duration;
 
+use crew_core::central_join as joining;
 use crew_core::central_registry::{self as list, Answer, Applied, At, Entry, EntryRepo, Placement, Snapshot};
 use crew_core::connectors::machines;
 use crew_core::placement;
 use crew_core::store::Store;
+use crew_core::transcript::TranscriptHub;
 use crew_core::workspace;
 use crew_protocol::{self as proto, NodeStatus, VaultMachine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{watch, Notify};
 
+use super::proposals::Agents;
 use super::Central;
 use crate::vault::{Link, Sent, VaultHost, CALL_TIMEOUT};
 use crate::{block, json, parse, Hosts};
@@ -28,7 +31,7 @@ const SETTLE: Duration = if cfg!(test) { Duration::from_millis(20) } else { Dura
 const TRIES: usize = 5;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// What the list needs of the rest of the daemon.
 pub(crate) struct Hands {
@@ -37,23 +40,29 @@ pub(crate) struct Hands {
     pub tell: Box<dyn Fn(&str, Value) + Send + Sync>,
     /// Accounts moved to another workspace: every machine and window hears of it.
     pub connectors_changed: Box<dyn Fn() + Send + Sync>,
+    /// A workspace became part of another: what is kept by its id goes with it.
+    pub joined: Box<dyn Fn(&str, &str) + Send + Sync>,
+    /// Where an agent's card is answered.
+    pub transcripts: TranscriptHub,
 }
 
 pub(crate) struct Registry {
-    store: Store,
-    hands: OnceLock<Hands>,
+    pub(super) store: Store,
+    pub(super) hands: OnceLock<Hands>,
     /// Something in this machine's workspaces changed.
     touched: Notify,
     /// The list's revision, for the machines connected to this one.
     rev: watch::Sender<i64>,
     /// One conversation with Central at a time.
-    turn: tokio::sync::Mutex<()>,
+    pub(super) turn: tokio::sync::Mutex<()>,
     /// Held while Central's list is written here, and to stop following it:
     /// a list that arrives late never lands on a machine that left.
     writing: Mutex<()>,
     /// The folders last told to Central on this connection.
     told: Mutex<Option<Vec<Placement>>>,
     watching: AtomicBool,
+    /// What agents ask to change, and the icons.
+    pub(super) agents: Agents,
     pub edge: Arc<Edge>,
 }
 
@@ -71,6 +80,7 @@ impl Registry {
             writing: Mutex::new(()),
             told: Mutex::new(None),
             watching: AtomicBool::new(false),
+            agents: Agents::default(),
         })
     }
 
@@ -87,14 +97,14 @@ impl Registry {
         self.rev.subscribe()
     }
 
-    fn tell(&self, event: &str, payload: Value) {
+    pub(super) fn tell(&self, event: &str, payload: Value) {
         if let Some(hands) = self.hands.get() {
             (hands.tell)(event, payload);
         }
     }
 
     /// Work on the store, off the runtime.
-    async fn off<T: Send + 'static>(
+    pub(super) async fn off<T: Send + 'static>(
         self: &Arc<Self>,
         work: impl FnOnce(&Registry) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
@@ -110,6 +120,7 @@ impl Registry {
         if !shared {
             return Ok(());
         }
+        self.settle_icons();
         let rev = list::refresh(&self.store)?;
         if self.rev.send_if_modified(|told| std::mem::replace(told, rev) != rev) {
             self.tell(EVENT, json!(proto::CentralRegistry { rev }));
@@ -175,8 +186,12 @@ impl Registry {
                 })
                 .await
             }
-            // Only a person edits the list, from a window: a machine follows it.
+            // Only a person edits the list, from a window: a machine follows
+            // it, and asks for what its agents change of a workspace it has.
             other => {
+                if let Some(answer) = self.peer_change(machine, other, params).await {
+                    return answer;
+                }
                 tracing::warn!(machine = %machine.name, method = %other, "central.registry.forbidden");
                 Err("forbidden".into())
             }
@@ -192,6 +207,9 @@ impl Registry {
         if first {
             *self.told() = None;
         }
+        let mut unknown = self.hear_decided(&link, first).await;
+        // One that joins now has asked Central for nothing yet.
+        let joins = first && !self.off(|this| Ok(this.store.with(list::follows)?.is_some())).await.unwrap_or(false);
         for _ in 0..TRIES {
             match self.pull(&link).await {
                 Ok(true) => break,
@@ -203,8 +221,17 @@ impl Registry {
                 }
             }
         }
+        if let Err(error) = self.off(|this| this.agents.looked.heard(&this.store)).await {
+            tracing::warn!(error = %crew_core::trace::error_text(&error), "central.icons.not_heard");
+        }
         drop(turn);
         self.say_folders(&link).await;
+        if joins {
+            unknown = self.waiting().await;
+        }
+        self.ask_again(&link, unknown).await;
+        // Its images take what they take: the list doesn't wait for them.
+        tokio::spawn(async move { self.share_icons(&link).await });
     }
 
     async fn pull(self: &Arc<Self>, link: &Arc<Link>) -> Result<bool, String> {
@@ -220,6 +247,7 @@ impl Registry {
         let mut said: Option<Vec<Entry>> = None;
         let mut answer = ask(link, "central_registry", json!({ "at": at })).await?;
         if answer["join"] == true {
+            self.send_icons(link).await?;
             let all = self.off(|this| list::contribution(&this.store)).await?;
             answer = ask(link, "central_registry", json!({ "at": at, "contribute": all })).await?;
             said = Some(all);
@@ -247,10 +275,13 @@ impl Registry {
         }
         match list::apply(&self.store, whole, said)? {
             Applied::Stale => Ok(false),
-            Applied::Done { changed, renamed } => {
+            Applied::Done { changed, renamed, joined } => {
                 tracing::info!(rev = whole.at.rev, changed = changed.len(), gone = gone.len(), "central.registry.followed");
-                if renamed {
+                if renamed || !joined.is_empty() {
                     self.edge.read(&self.store);
+                }
+                for (old, new) in &joined {
+                    self.joined(old, new);
                 }
                 for id in &changed {
                     self.store.workspace_changed(id);
@@ -267,6 +298,11 @@ impl Registry {
             return;
         }
         let _turn = self.turn.lock().await;
+        self.say_folders_now(link).await;
+    }
+
+    /// The same, for who holds `turn`.
+    pub(super) async fn say_folders_now(self: &Arc<Self>, link: &Link) {
         let items = self.off(|this| Ok((this.store.with(list::follows)?.is_some(), list::placements(&this.store)?))).await;
         let Ok((true, items)) = items else { return };
         if self.told().as_ref() == Some(&items) {
@@ -294,12 +330,12 @@ impl Registry {
         Ok(())
     }
 
-    fn told(&self) -> std::sync::MutexGuard<'_, Option<Vec<Placement>>> {
+    pub(super) fn told(&self) -> std::sync::MutexGuard<'_, Option<Vec<Placement>>> {
         self.told.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
-async fn ask(link: &Link, method: &str, params: Value) -> Result<Value, String> {
+pub(super) async fn ask(link: &Link, method: &str, params: Value) -> Result<Value, String> {
     match link.request(method, params, CALL_TIMEOUT).await {
         Sent::Answer(answer) => answer,
         Sent::Unsent | Sent::Dropped => Err("Central went off".into()),
@@ -315,6 +351,7 @@ impl VaultHost {
         if registry.watching.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.carry_requests();
         let host: Weak<VaultHost> = Arc::downgrade(self);
         tokio::spawn(async move {
             loop {
@@ -322,7 +359,10 @@ impl VaultHost {
                 tokio::time::sleep(SETTLE).await;
                 let Some(host) = host.upgrade() else { return };
                 match host.link() {
-                    Some(link) => registry.say_folders(&link).await,
+                    Some(link) => {
+                        registry.say_folders(&link).await;
+                        registry.share_icons(&link).await;
+                    }
                     None => {
                         if let Err(error) = registry.off(|this| this.keep()).await {
                             tracing::warn!(error = %crew_core::trace::error_text(&error), "central.registry.not_kept");
@@ -415,7 +455,7 @@ pub(crate) async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Resu
                 .await?,
             )
         }
-        other => Err(format!("Unknown method: {other}")),
+        other => super::proposals::dispatch(hosts, other, params).await,
     }
 }
 
@@ -478,11 +518,13 @@ struct Ids {
 }
 
 impl Edge {
-    fn read(&self, store: &Store) {
-        let Ok(now) = list::ids(store) else { return };
+    pub(super) fn read(&self, store: &Store) {
+        let (Ok(now), Ok(joined)) = (list::ids(store), joining::old_ids(store)) else { return };
         let mut ids = self.0.write().unwrap_or_else(|e| e.into_inner());
         let old = std::mem::replace(&mut ids.now, now);
-        let gone: Vec<_> = old.into_iter().filter(|pair| !ids.now.contains(pair) && !ids.before.contains(pair)).collect();
+        // A window may still have open a workspace that became part of another.
+        let gone: Vec<_> =
+            old.into_iter().chain(joined).filter(|pair| !ids.now.contains(pair) && !ids.before.contains(pair)).collect();
         ids.before.extend(gone);
     }
 

@@ -9,7 +9,7 @@ use crate::tests::{connect_authed, rpc, Road};
 use crate::Handle;
 
 /// A window that only just came: what it is told is what anyone would be.
-async fn ask(on: &Handle, method: &str, params: Value) -> Result<Value, String> {
+pub(in crate::central) async fn ask(on: &Handle, method: &str, params: Value) -> Result<Value, String> {
     let mut window = connect_authed(on).await;
     let response = rpc(&mut window, 1, method, params).await;
     match response.error {
@@ -18,24 +18,24 @@ async fn ask(on: &Handle, method: &str, params: Value) -> Result<Value, String> 
     }
 }
 
-async fn workspaces(on: &Handle) -> Vec<proto::Workspace> {
+pub(in crate::central) async fn workspaces(on: &Handle) -> Vec<proto::Workspace> {
     serde_json::from_value(ask(on, "workspace_list", json!({})).await.unwrap()).unwrap()
 }
 
-async fn named(on: &Handle, id: &str) -> Option<String> {
+pub(in crate::central) async fn named(on: &Handle, id: &str) -> Option<String> {
     workspaces(on).await.into_iter().find(|w| w.id == id).map(|w| w.name)
 }
 
-async fn home(on: &Handle) -> String {
+pub(in crate::central) async fn home(on: &Handle) -> String {
     ask(on, "workspace_home", json!({})).await.unwrap()["id"].as_str().unwrap().to_string()
 }
 
-async fn rules(on: &Handle, id: &str) -> Vec<String> {
+pub(in crate::central) async fn rules(on: &Handle, id: &str) -> Vec<String> {
     let profile = ask(on, "workspace_profile_get", json!({ "id": id })).await.unwrap();
     profile["rules"].as_array().unwrap().iter().map(|rule| rule["body"].as_str().unwrap().to_string()).collect()
 }
 
-async fn status_of(on: &Handle) -> proto::CentralStatus {
+pub(in crate::central) async fn status_of(on: &Handle) -> proto::CentralStatus {
     serde_json::from_value(ask(on, "central_status", json!({})).await.unwrap()).unwrap()
 }
 
@@ -55,18 +55,20 @@ macro_rules! until {
     }};
 }
 
+pub(in crate::central) use until;
+
 /// Central and two machines that use it, each with a Home of its own, a rule
 /// of its own in it, and a session there.
-struct Three {
-    central: Handle,
-    road: Road,
-    a: Handle,
-    a_store: Store,
-    b: Handle,
-    b_store: Store,
+pub(in crate::central) struct Three {
+    pub central: Handle,
+    pub road: Road,
+    pub a: Handle,
+    pub a_store: Store,
+    pub b: Handle,
+    pub b_store: Store,
 }
 
-async fn alone(name: &str) -> (Handle, Store) {
+pub(in crate::central) async fn alone(name: &str) -> (Handle, Store) {
     let (handle, store) = daemon(name);
     let id = home(&handle).await;
     ask(&handle, "workspace_profile_save", json!({ "id": id, "add": ["Answer in Spanish", format!("Only of {name}")] }))
@@ -76,14 +78,14 @@ async fn alone(name: &str) -> (Handle, Store) {
 }
 
 /// Connects `member` to `central` through `at`, and waits for it to follow its list.
-async fn connect(central: &Handle, member: &Handle, at: &str, name: &str) {
+pub(in crate::central) async fn connect(central: &Handle, member: &Handle, at: &str, name: &str) {
     let minted = mint(&mut connect_authed(central).await, name).await;
     let join = json!({ "address": at, "token": minted.token, "vaultName": "central" });
     ask(member, "vault_join", join).await.unwrap();
     until!("follows", status_of(member).await, |status: &proto::CentralStatus| status.central.is_some());
 }
 
-async fn three(name: &str) -> Three {
+pub(in crate::central) async fn three(name: &str) -> Three {
     let (central, _) = alone(&format!("{name}-central")).await;
     let (a, a_store) = alone(&format!("{name}-a")).await;
     let (b, b_store) = alone(&format!("{name}-b")).await;
@@ -94,23 +96,23 @@ async fn three(name: &str) -> Three {
 }
 
 impl Three {
-    fn all(&self) -> [&Handle; 3] {
+    pub fn all(&self) -> [&Handle; 3] {
         [&self.central, &self.a, &self.b]
     }
 
-    fn shutdown(self) {
+    pub fn shutdown(self) {
         self.a.shutdown();
         self.b.shutdown();
         self.central.shutdown();
     }
 }
 
-async fn make(on: &Handle, name: &str) -> String {
+pub(in crate::central) async fn make(on: &Handle, name: &str) -> String {
     let made = ask(on, "central_workspace_create", json!({ "name": name, "repos": [] })).await.unwrap();
     made["id"].as_str().unwrap().to_string()
 }
 
-async fn session_in(on: &Handle, workspace: &str) -> Result<Value, String> {
+pub(in crate::central) async fn session_in(on: &Handle, workspace: &str) -> Result<Value, String> {
     let params = json!({
         "workspaceId": workspace, "kind": "terminal", "name": "Tidy up", "provider": "claude",
         "model": "", "description": "", "autonomy": "full"

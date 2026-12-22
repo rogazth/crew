@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::central_icons;
 use crate::store::Store;
 
 /// What the user chose: `Auto` is the best image the repo offers, else the initials.
@@ -135,23 +136,19 @@ pub fn kept(store: &Store, id: &str) -> Result<Kept, String> {
 /// workspace; `Upload` is the image uploaded last, which must be there.
 pub fn choose(store: &Store, id: &str, choice: Choice, path: Option<&str>) -> Result<(), String> {
     kept(store, id)?;
-    let path = match choice {
+    let (path, image) = match choice {
         Choice::Repo => {
             let path = path.map(str::trim).filter(|path| safe_relative(path)).ok_or("Pick an image in the repo")?;
-            if places(store, id)?.find(path).and_then(|file| read_image(&file)).is_none() {
-                return Err(format!("{path} is no longer an image in the repo"));
-            }
-            path.to_string()
+            let image = places(store, id)?.find(path).and_then(|file| read_image(&file));
+            (path.to_string(), Some(image.ok_or_else(|| format!("{path} is no longer an image in the repo"))?))
         }
-        _ => String::new(),
+        Choice::Upload => {
+            let image = upload_file(store, id).and_then(|file| read_image(&file));
+            (String::new(), Some(image.ok_or("No image has been uploaded")?))
+        }
+        _ => (String::new(), None),
     };
-    if choice == Choice::Upload && upload_file(store, id).is_none() {
-        return Err("No image has been uploaded".into());
-    }
-    store.with(|conn| {
-        conn.execute("UPDATE workspaces SET icon = ?2, icon_path = ?3 WHERE id = ?1", params![id, choice.as_str(), path])
-    })?;
-    Ok(())
+    central_icons::set(store, id, choice, &path, image.as_ref())
 }
 
 /// Keeps an uploaded image in the data dir, in place of the one before, and
@@ -160,6 +157,7 @@ pub fn upload(store: &Store, id: &str, mime: &str, bytes: &[u8]) -> Result<(), S
     let ext = ext_of_mime(mime).ok_or(NOT_A_KIND)?;
     check(bytes, ext)?;
     kept(store, id)?;
+    store.with(|conn| Ok(crate::central_registry::may_edit(conn)))??;
     let dir = icons_dir(store)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let name = format!("{}.{ext}", file_stem(id));
@@ -171,9 +169,8 @@ pub fn upload(store: &Store, id: &str, mime: &str, bytes: &[u8]) -> Result<(), S
         return Err(e.to_string());
     }
     forget_uploads_but(store, id, Some(ext));
-    store
-        .with(|conn| conn.execute("UPDATE workspaces SET icon = 'upload', icon_upload = ?2 WHERE id = ?1", params![id, name]))?;
-    Ok(())
+    store.with(|conn| conn.execute("UPDATE workspaces SET icon_upload = ?2 WHERE id = ?1", params![id, name]))?;
+    central_icons::set(store, id, Choice::Upload, "", Some(&Image { bytes: bytes.to_vec(), mime: mime_of_ext(ext) }))
 }
 
 const NOT_A_KIND: &str = "Use a PNG, SVG, WebP, JPEG or ICO image";
@@ -239,6 +236,21 @@ pub fn shown(store: &Store, id: &str, root: &Path, found: &[Found]) -> Result<Op
         Choice::Repo => places(store, id)?.find(&kept.path).or_else(best),
         Choice::Auto => best(),
     })
+}
+
+/// The image the workspace shows, or none for its initials: the one every machine shows, when it was read on another
+/// one or this one has no such file; else [`shown`]'s.
+pub fn image(store: &Store, id: &str, root: &Path, found: &[Found]) -> Result<Option<Image>, String> {
+    let kept = kept(store, id)?;
+    if kept.choice == Choice::Initials {
+        return Ok(None);
+    }
+    let (shared, first) = central_icons::shared(store, id, kept.choice)?;
+    if first {
+        return Ok(shared);
+    }
+    let own = shown(store, id, root, found)?.and_then(|path| read_image(&path));
+    Ok(own.or(shared))
 }
 
 /// Whether the workspace's choice needs the repo looked at to be shown.
@@ -388,14 +400,46 @@ impl std::fmt::Debug for Image {
 impl Image {
     /// What tells this image from another without sending it: a hash of its bytes.
     pub fn stamp(&self) -> String {
+        self.sha256()[..16].to_string()
+    }
+
+    /// An image as it travels between machines, checked as an upload is.
+    pub fn received(mime: &str, data: &str) -> Result<Image, String> {
+        // Refused before it is decoded: base64 is four characters for three bytes.
+        if data.len() > MAX_UPLOAD / 3 * 4 + 8 {
+            return Err(TOO_BIG.into());
+        }
+        let ext = ext_of_mime(mime).ok_or(NOT_A_KIND)?;
+        let bytes = decode(data)?;
+        check(&bytes, ext)?;
+        Ok(Image { bytes, mime: mime_of_ext(ext) })
+    }
+
+    pub(crate) fn stored(mime: &str, bytes: Vec<u8>) -> Option<Image> {
+        Some(Image { bytes, mime: mime_of_ext(ext_of_mime(mime)?) })
+    }
+
+    pub fn mime(&self) -> &'static str {
+        self.mime
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn base64(&self) -> String {
+        base64::engine::general_purpose::STANDARD.encode(&self.bytes)
+    }
+
+    /// The whole hash its copy in the list goes by; [`Image::stamp`] is how it starts.
+    pub fn sha256(&self) -> String {
         use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(&self.bytes);
-        digest[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+        Sha256::digest(&self.bytes).iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     /// The image as a data URL, for the window to draw.
     pub fn data_url(&self) -> String {
-        format!("data:{};base64,{}", self.mime, base64::engine::general_purpose::STANDARD.encode(&self.bytes))
+        format!("data:{};base64,{}", self.mime, self.base64())
     }
 }
 
@@ -475,6 +519,12 @@ impl Proposed {
 /// What the workspace has now, to tell whether it moved between an agent's request and the user's answer.
 pub fn current(store: &Store, id: &str) -> Result<String, String> {
     let kept = kept(store, id)?;
+    if kept.choice == Choice::Upload {
+        // By the one every machine has: this one's file is only the last uploaded here.
+        if let Some(stamp) = store.with(|conn| central_icons::stamp(conn, id))? {
+            return Ok(format!("upload:{stamp}"));
+        }
+    }
     let image = if kept.choice == Choice::Upload { upload_file(store, id).and_then(|path| read_image(&path)) } else { None };
     Ok(say(kept.choice, &kept.path, image.as_ref()))
 }
@@ -500,6 +550,16 @@ pub fn apply(store: &Store, id: &str, proposed: &Proposed) -> Result<(), String>
         Some(image) if now.as_ref() != Some(image) => upload(store, id, image.mime, &image.bytes),
         None if now.is_some() => choose(store, id, Choice::Initials, None),
         _ => choose(store, id, proposed.choice, Some(&proposed.label)),
+    }
+}
+
+/// The image the workspace's choice is in its own files now, for the machines that don't have them.
+pub(crate) fn live(store: &Store, id: &str, kept: &Kept) -> Option<Image> {
+    match kept.choice {
+        Choice::Initials => None,
+        Choice::Upload => upload_file(store, id).and_then(|file| read_image(&file)),
+        Choice::Repo => places(store, id).ok()?.find(&kept.path).and_then(|file| read_image(&file)),
+        Choice::Auto => best(store, id).ok()?.map(|(_, image)| image),
     }
 }
 

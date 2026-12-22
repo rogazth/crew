@@ -141,6 +141,7 @@ impl Hosts {
     fn registry_hands(&self) -> central::registry::Hands {
         let running = InWorkspaces::of(self);
         let (told, connectors) = (self.hub.clone(), self.connectors.clone());
+        let (icons, browser) = (self.icons.clone(), self.browser.clone());
         central::registry::Hands {
             forget: Box::new(move |id| {
                 running.release(id)?;
@@ -150,6 +151,11 @@ impl Hosts {
             }),
             tell: Box::new(move |event, payload| told.emit(event, payload)),
             connectors_changed: Box::new(move || connectors.notify()),
+            joined: Box::new(move |old, new| {
+                icons.forget(old);
+                browser.workspace_joined(old, new);
+            }),
+            transcripts: self.turns.transcripts().clone(),
         }
     }
 }
@@ -737,7 +743,7 @@ fn workspace_icon_of(
     let upload = workspace_icon::upload_file(store, &row.id);
     let needs_repo = choices || look || workspace_icon::wants_repo(&kept) || (kept.choice == Choice::Upload && upload.is_none());
     let found = if needs_repo { looks.found(&row.id, root, look) } else { Vec::new() };
-    let shown = workspace_icon::shown(store, &row.id, root, &found)?.and_then(|path| workspace_icon::read_image(&path));
+    let shown = workspace_icon::image(store, &row.id, root, &found)?;
     let stamp = shown.as_ref().map(workspace_icon::Image::stamp);
     let image = shown.filter(|_| have.is_none() || have != stamp.as_deref()).map(|image| image.data_url());
     let (found, uploaded) = if choices {
@@ -2383,7 +2389,16 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "workspace_icon_set" => {
             let set: proto::WorkspaceIconSet = parse(params)?;
             let (store, looks) = (hosts.store.clone(), hosts.icons.clone());
-            json(block(move || workspace_icon_set(&store, &looks, set)).await?)
+            json(
+                block(move || {
+                    let id = set.id.clone();
+                    let now = workspace_icon_set(&store, &looks, set)?;
+                    // The other windows and machines draw it too.
+                    store.workspace_changed(&id);
+                    Ok(now)
+                })
+                .await?,
+            )
         }
         "workspace_profile_get" => {
             let Id { id } = parse(params)?;
@@ -2496,7 +2511,11 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let proto::ConfirmAnswer { session_id, confirm_id, apply } = parse(params)?;
             let store = hosts.store.clone();
             let transcripts = hosts.turns.transcripts().clone();
-            json(block(move || crew_core::confirmations::answer_in(&store, &transcripts, &session_id, &confirm_id, apply)).await?)
+            let answered =
+                block(move || crew_core::confirmations::answer_in(&store, &transcripts, &session_id, &confirm_id, apply)).await?;
+            // Central may hold the same request as waiting.
+            hosts.vault.tell_answered();
+            json(answered)
         }
         "session_mark_read" => {
             let Id { id } = parse(params)?;

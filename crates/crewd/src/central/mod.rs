@@ -14,6 +14,7 @@ use tokio::sync::watch;
 
 pub(crate) mod moving;
 pub(crate) mod prepare;
+pub(crate) mod proposals;
 pub(crate) mod registry;
 #[cfg(test)]
 mod tests;

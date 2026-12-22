@@ -20,11 +20,13 @@ export function Section({ title, aside, children }: { title?: string; aside?: Re
   );
 }
 
-/** The page's last word, on its own and to the right: removing the thing. */
-export function DangerAction({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+/** The page's last word, on its own and to the right: removing the thing. `start` is what else can be done with it whole. */
+export function DangerAction({ children, onClick, start }: { children: ReactNode; onClick: () => void; start?: ReactNode }) {
   return (
     <Section>
-      <div className="flex justify-end">
+      <div className="flex items-center gap-3">
+        {start}
+        <span className="flex-1" />
         <button
           type="button"
           onClick={onClick}

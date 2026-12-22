@@ -56,6 +56,13 @@ export class Holders {
     this.picked.delete(workspaceId);
   }
 
+  /** `from` is `into` now: where its sessions were picked to start stays, unless `into` has its own. */
+  join(from: string, into: string) {
+    const picked = this.picked.get(from);
+    this.forget(from);
+    if (picked && !this.picked.has(into)) this.picked.set(into, picked);
+  }
+
   setNode(envId: string, node: string | null) {
     if (node) this.nodes.set(envId, node);
     else this.nodes.delete(envId);

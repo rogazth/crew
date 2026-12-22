@@ -673,6 +673,32 @@ impl OwnBrowser {
         self.announce();
     }
 
+    /// Workspace `old` is part of `new` now: its saved identities are there,
+    /// but for a name both have, and its tabs close as any idle one does.
+    pub fn workspace_joined(&self, old: &str, new: &str) {
+        let tabs: Vec<Arc<Tab>> = lock(&self.inner.tabs).values().filter(|tab| tab.info.workspace_id == old).cloned().collect();
+        for tab in tabs {
+            let Some(name) = &tab.info.identity else { continue };
+            if let Some(browser) = tab.browser.upgrade().filter(|browser| browser.alive()) {
+                self.save(&browser, old, name, &tab.context);
+            }
+        }
+        let folder = |id| self.jar_file(id, "x").parent().map(PathBuf::from);
+        if let (Some(from), Some(into)) = (folder(old), folder(new)) {
+            for file in std::fs::read_dir(&from).into_iter().flatten().flatten() {
+                let to = into.join(file.file_name());
+                use std::os::unix::fs::DirBuilderExt;
+                let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&into);
+                if !to.exists() {
+                    if let Err(error) = std::fs::rename(file.path(), &to) {
+                        tracing::warn!(%error, "agent_browser.identity_not_moved");
+                    }
+                }
+            }
+        }
+        self.workspace_gone(old);
+    }
+
     /// The daemon is stopping: named jars are kept, then Chrome quits.
     /// A tab with a call stuck on it is not waited for: its jar keeps what
     /// it last saved, and Chrome is closed (killed, past a few seconds) under it.

@@ -27,6 +27,8 @@ use crew_protocol::{BlockConfirm, ConfirmKind, ConfirmState, HarnessEvent, NoteK
 use rusqlite::{params, OptionalExtension};
 
 use crate::caller::Caller;
+use crate::central_changes::{Asking, Change, Sent, State, Told};
+use crate::central_registry;
 use crate::memory;
 use crate::prompts::tag;
 use crate::rules;
@@ -309,9 +311,13 @@ fn entry(store: &Store, session_id: &str, id: i64) -> Result<rules::Rule, rules:
 /// its chat, and the window is told (a banner, and the sidebar's mark). A
 /// request for what another one still waiting is about replaces it: the old
 /// card says so and the agent is not told, it already asked again.
+///
+/// On a machine that follows Central, Central makes the change, or keeps the
+/// request until the user decides: nothing waits here that it doesn't know of.
 pub fn ask(store: &Store, transcripts: &TranscriptHub, caller: &Caller, proposal: Proposal) -> Result<Asked, String> {
     let session = caller.session().ok_or_else(|| "Only an agent's own session asks the user to confirm".to_string())?;
-    if caller.full_autonomy() {
+    let central = store.with(central_registry::follows)?.is_some();
+    if caller.full_autonomy() && !central {
         return apply_now(store, transcripts, &session.id, &proposal).map(Asked::Applied);
     }
     let before = proposal.current(store, &session.id)?;
@@ -319,7 +325,50 @@ pub fn ask(store: &Store, transcripts: &TranscriptHub, caller: &Caller, proposal
         Proposal::WorkspaceIcon(icon) => icon.image.as_ref(),
         _ => None,
     };
-    request_with(store, transcripts, &session.id, proposal.request(before), icon).map(Asked::Pending)
+    let request = proposal.request(before);
+    if caller.full_autonomy() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let asking = Asking { auto: true, ..asking(store, id, &session.id, &request, icon)? };
+        let (told, applied) = store.ask_central(asking)?;
+        let applied = applied.ok_or_else(|| not_made(&request, &told))?;
+        return workspace_edit::tell(transcripts, &session.id, applied).map(|applied| Asked::Applied(applied.answer));
+    }
+    request_with(store, transcripts, &session.id, request, icon, central).map(Asked::Pending)
+}
+
+/// `request` as Central takes it.
+fn asking(
+    store: &Store,
+    id: String,
+    session_id: &str,
+    request: &Request,
+    icon: Option<&workspace_icon::Image>,
+) -> Result<Asking, String> {
+    let session =
+        session::get(store, session_id.to_string())?.ok_or_else(|| "This session no longer exists in Crew".to_string())?;
+    let (text, before) = (request.body.clone().unwrap_or_default(), request.before.clone());
+    let rule = || {
+        let label = request.target.as_deref();
+        label.and_then(|label| rules::Owner::Workspace("").parse(label)).ok_or_else(|| "That rule is no longer there".to_string())
+    };
+    let change = match (request.kind, request.action.as_str()) {
+        (ConfirmKind::WorkspaceDescription, _) => Change::Description { text, before },
+        (ConfirmKind::WorkspaceRules, "add") => Change::RuleAdd { text },
+        (ConfirmKind::WorkspaceRules, "edit") => Change::RuleEdit { id: rule()?, text, before },
+        (ConfirmKind::WorkspaceRules, _) => Change::RuleRemove { id: rule()?, before },
+        (ConfirmKind::WorkspaceIcon, choice) => {
+            Change::Icon { choice: choice.into(), label: text, image: icon.map(Sent::of), asset: String::new(), before }
+        }
+        (kind, _) => return Err(format!("{} is not Central's to change", kind_str(kind))),
+    };
+    let (session_id, who, workspace) = (session.id, session.name, session.workspace_id);
+    Ok(Asking { id, session_id, who, workspace, change, auto: false, replaces: Vec::new() })
+}
+
+/// Why Central made nothing of a request: someone changed the same thing first.
+fn not_made(request: &Request, told: &Told) -> String {
+    let now = told.now.as_deref().map(|now| format!(" It says now: {}", quoted(Some(now)))).unwrap_or_default();
+    format!("Not changed: {} changed on another machine first.{now}", changed(request))
 }
 
 /// A change made unattended. What it answers is what the tool says to the agent.
@@ -371,18 +420,20 @@ fn workspace_rule(store: &Store, transcripts: &TranscriptHub, session_id: &str, 
 /// The part of `ask` that does not depend on what is asked: the row, the
 /// replacement, the card and the announcement. Returns the card's id.
 pub fn request(store: &Store, transcripts: &TranscriptHub, session_id: &str, request: Request) -> Result<String, String> {
-    request_with(store, transcripts, session_id, request, None)
+    request_with(store, transcripts, session_id, request, None, false)
 }
 
-/// [`request`], with the image of an icon, copied before anything says it waits.
+/// [`request`], with the image of an icon, copied before anything says it waits. For `central`, it waits there too
+/// before anyone hears of it: with Central off there is no card nobody could press.
 fn request_with(
     store: &Store,
     transcripts: &TranscriptHub,
     session_id: &str,
     request: Request,
     icon: Option<&workspace_icon::Image>,
+    central: bool,
 ) -> Result<String, String> {
-    let guard = locked();
+    let mut guard = locked();
     if let Some(icon) = icon {
         workspace_icon::keep_proposed(store, icon)?;
     }
@@ -403,20 +454,48 @@ fn request_with(
             })
             .collect()
     };
+    let insert = |conn: &rusqlite::Connection| {
+        conn.execute(
+            "INSERT INTO confirmations (id, session_id, kind, action, target, body, before, state, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)",
+            params![
+                id,
+                session_id,
+                kind_str(request.kind),
+                request.action,
+                request.target,
+                request.body,
+                request.before,
+                now_millis()
+            ],
+        )
+    };
+    if central {
+        store.with(insert)?;
+        // Not held while Central answers: what it decides of others comes in meanwhile.
+        drop(guard);
+        let replaces = replaced.iter().map(|old| old.id.clone()).collect();
+        let told = asking(store, id.clone(), session_id, &request, icon)
+            .and_then(|asking| store.ask_central(Asking { replaces, ..asking }))
+            .and_then(|(told, _)| if told.state == State::Stale { Err(not_made(&request, &told)) } else { Ok(told) });
+        guard = locked();
+        if let Err(why) = told {
+            store.with(|conn| conn.execute("DELETE FROM confirmations WHERE id = ?1", [&id]))?;
+            sweep_icons(store);
+            return Err(why);
+        }
+    }
     store.with(|conn| {
         let tx = conn.unchecked_transaction()?;
-        let now = now_millis();
         for old in &replaced {
             tx.execute(
                 "UPDATE confirmations SET state = 'replaced', decided_at = ?2, told_at = ?2 WHERE id = ?1 AND state = 'pending'",
-                params![old.id, now],
+                params![old.id, now_millis()],
             )?;
         }
-        tx.execute(
-            "INSERT INTO confirmations (id, session_id, kind, action, target, body, before, state, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)",
-            params![id, session_id, kind_str(request.kind), request.action, request.target, request.body, request.before, now],
-        )?;
+        if !central {
+            insert(&tx)?;
+        }
         tx.commit()
     })?;
     sweep_icons(store);
@@ -480,7 +559,86 @@ fn decide(
         resolve_card(transcripts, &row, row.state);
         return Ok(row.state);
     }
+    if apply && shared(row.request.kind) {
+        if let Some(central) = store.with(central_registry::follows)? {
+            return Err(format!("{central} keeps what your machines share. Approve this in Crew while {central} is on."));
+        }
+    }
     let (state, made) = if !apply { (ConfirmState::Declined, None) } else { revalidate_and_apply(store, &row)? };
+    settle(store, transcripts, &row, state, made)
+}
+
+/// Whether a request of this kind is about what every machine shares.
+fn shared(kind: ConfirmKind) -> bool {
+    matches!(kind, ConfirmKind::WorkspaceDescription | ConfirmKind::WorkspaceRules | ConfirmKind::WorkspaceIcon)
+}
+
+/// The requests that wait on the user, for a machine that follows Central to ask how they stand there.
+pub fn waiting(store: &Store) -> Result<Vec<String>, String> {
+    store.with(|conn| {
+        conn.prepare(
+            "SELECT id FROM confirmations WHERE state = 'pending'
+             AND kind IN ('workspace_description', 'workspace_rules', 'workspace_icon') ORDER BY created_at, rowid",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect()
+    })
+}
+
+/// A request that waits, to be asked of Central again: it has none of that name. None when it no longer can be, and
+/// then it is answered so.
+pub fn again(store: &Store, transcripts: &TranscriptHub, id: &str) -> Result<Option<Asking>, String> {
+    let Some(row) = get(store, id)?.filter(|row| row.state == ConfirmState::Pending) else { return Ok(None) };
+    match kept_icon(store, &row) {
+        Ok(icon) => asking(store, row.id.clone(), &row.session_id, &row.request, icon.as_ref()).map(Some),
+        Err(()) => {
+            let _one_at_a_time = locked();
+            settle(store, transcripts, &row, ConfirmState::Stale, None).map(|_| None)
+        }
+    }
+}
+
+/// The image a waiting request proposes; an error when its copy is gone.
+fn kept_icon(store: &Store, row: &Row) -> Result<Option<workspace_icon::Image>, ()> {
+    match row.request.target.as_deref().filter(|_| row.request.kind == ConfirmKind::WorkspaceIcon) {
+        Some(name) => workspace_icon::read_proposed(store, name).map(Some).ok_or(()),
+        None => Ok(None),
+    }
+}
+
+/// What Central says became of a request of this machine's.
+pub fn hear(store: &Store, transcripts: &TranscriptHub, id: &str, told: &Told) -> Result<(), String> {
+    let _one_at_a_time = locked();
+    let Some(row) = get(store, id)?.filter(|row| row.state == ConfirmState::Pending) else { return Ok(()) };
+    let (state, made) = match told.state {
+        State::Pending => return Ok(()),
+        State::Rejected => (ConfirmState::Declined, None),
+        State::Stale => (ConfirmState::Stale, None),
+        State::Applied => {
+            // Without its copy an icon comes with the list, a moment later.
+            let made = match kept_icon(store, &row) {
+                Ok(icon) => {
+                    let asking = asking(store, row.id.clone(), &row.session_id, &row.request, icon.as_ref())?;
+                    let applied = workspace_edit::mirror(store, &row.session_id, &asking.workspace, &asking.change, told)?;
+                    Some(applied.label).filter(|_| row.request.action == "add")
+                }
+                Err(()) => None,
+            };
+            (ConfirmState::Applied, made)
+        }
+    };
+    settle(store, transcripts, &row, state, made).map(|_| ())
+}
+
+/// Writes down how `row` ended, and tells who shows it. Under [`LOCK`].
+fn settle(
+    store: &Store,
+    transcripts: &TranscriptHub,
+    row: &Row,
+    state: ConfirmState,
+    made: Option<String>,
+) -> Result<ConfirmState, String> {
+    let id = row.id.as_str();
     // The row first: it is the truth, and the card follows it. A new entry
     // keeps the id it was given, which is what the agent is told later.
     let changed = store.with(|conn| {
@@ -496,7 +654,7 @@ fn decide(
     if row.request.kind == ConfirmKind::WorkspaceIcon {
         sweep_icons(store);
     }
-    resolve_card(transcripts, &row, state);
+    resolve_card(transcripts, row, state);
     // What was applied is not told again as a change: `set_description` and `memory::apply`
     // move what the agent has seen (`prompt_state::absorb_*`), and it hears the outcome as a
     // `<confirmation>` instead.
@@ -575,14 +733,8 @@ fn revalidate_and_apply(store: &Store, row: &Row) -> Result<(ConfirmState, Optio
             })
         }
         (ConfirmKind::WorkspaceIcon, action) => {
-            let image = match &row.request.target {
-                // Without the copy there is no saying what the user saw.
-                Some(name) => match workspace_icon::read_proposed(store, name) {
-                    Some(image) => Some(image),
-                    None => return Ok((ConfirmState::Stale, None)),
-                },
-                None => None,
-            };
+            // Without the copy there is no saying what the user saw.
+            let Ok(image) = kept_icon(store, row) else { return Ok((ConfirmState::Stale, None)) };
             let icon = Proposed { choice: workspace_icon::Choice::parse(action), label: body, image };
             let workspace = workspace_of(store, &row.session_id)?;
             Ok(match workspace_edit::apply_icon(store, &row.session_id, &workspace, &icon, row.request.before.as_deref())? {

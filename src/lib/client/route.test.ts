@@ -9,7 +9,6 @@ function maps(partial: Partial<RouteMaps> = {}): RouteMaps {
     routine: partial.routine ?? new Map(),
     process: partial.process ?? new Map(),
     ...(partial.shared && { shared: partial.shared }),
-    ...(partial.icon && { icon: partial.icon }),
     ...(partial.pane && { pane: partial.pane }),
   };
 }
@@ -85,8 +84,10 @@ describe("routeEnv", () => {
   });
 
   it("sends what every machine shares of a workspace to who keeps it, and the rest to its active machine", () => {
-    const known = maps({ workspace: new Map([["w", "vps"]]), shared: () => "central", icon: () => LOCAL });
+    const known = maps({ workspace: new Map([["w", "vps"]]), shared: () => "central" });
     expect(routeEnv("workspace_rename", { id: "w" }, known)).toBe("central");
+    expect(routeEnv("workspace_icon_get", { id: "w" }, known)).toBe("central");
+    expect(routeEnv("workspace_icon_set", { id: "w" }, known)).toBe("central");
     expect(routeEnv("workspace_delete", { id: "w" }, known)).toBe("central");
     expect(routeEnv("session_list", { workspaceId: "w" }, known)).toBe("vps");
     expect(routeEnv("workspace_rename", { id: "unknown" }, known)).toBe(LOCAL);

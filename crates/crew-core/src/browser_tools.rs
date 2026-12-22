@@ -391,6 +391,11 @@ impl BrowserTools {
         self.own.workspace_gone(workspace_id);
     }
 
+    /// Workspace `old` was joined into `new`: what the agents' browser saved for it goes there.
+    pub fn workspace_joined(&self, old: &str, new: &str) {
+        self.own.workspace_joined(old, new);
+    }
+
     /// A deleted session's tabs in its own browser close, and its jar goes.
     pub fn session_gone(&self, session_id: &str) {
         self.own.session_gone(session_id);

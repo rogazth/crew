@@ -12,12 +12,13 @@
 
 use crew_protocol::NoteKind;
 
+use crate::central_changes::{self, By, Change as Shared, Stop, Told};
 use crate::memory::Applied;
 use crate::prompts::Workspace;
-use crate::rules::{self, Change, Done, Owner, Refused};
+use crate::rules::{self, Change, Owner, Refused};
 use crate::store::Store;
 use crate::transcript::TranscriptHub;
-use crate::workspace_icon::{self, Proposed};
+use crate::workspace_icon::{self, Choice, Proposed};
 
 /// What a refusal says, in the workspace's words (`Refused::say` is the bot's).
 pub fn say(refused: &Refused) -> String {
@@ -41,13 +42,6 @@ pub fn rule(store: &Store, workspace_id: &str, id: i64) -> Result<rules::Rule, R
         .find(|rule| rule.id == id)
         .cloned()
         .ok_or_else(|| Refused::Unknown { id, ids: all.iter().map(|rule| rule.id).collect() })
-}
-
-/// What a write came to when it did not simply happen.
-enum Stop {
-    /// What it was about is not what the agent saw.
-    Stale,
-    Refused(String),
 }
 
 /// How a write that was asked to check came out.
@@ -87,12 +81,12 @@ fn moving<T>(
     store: &Store,
     session_id: &str,
     workspace_id: &str,
-    make: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<Result<T, Stop>>,
+    make: impl FnOnce(&rusqlite::Connection) -> Result<T, Stop>,
 ) -> Result<Option<T>, String> {
     let made = store.with(|conn| {
         let tx = conn.unchecked_transaction()?;
         let before = digest_in(&tx, workspace_id)?;
-        let made = make(&tx)?;
+        let made = make(&tx);
         if made.is_ok() {
             let after = digest_in(&tx, workspace_id)?;
             crate::prompt_state::absorb_workspace_in(&tx, session_id, &before, &after)?;
@@ -108,7 +102,81 @@ fn moving<T>(
             Ok(Some(made))
         }
         Err(Stop::Stale) => Ok(None),
-        Err(Stop::Refused(why)) => Err(why),
+        Err(stop) => Err(stop.say()),
+    }
+}
+
+/// `change` made here, on the machine that keeps the workspace, and written in its history.
+fn made(store: &Store, session_id: &str, workspace_id: &str, change: Shared) -> Result<Wrote, String> {
+    let told = moving(store, session_id, workspace_id, |conn| {
+        let made = central_changes::make_in(conn, workspace_id, &change, "")?;
+        central_changes::log_in(conn, workspace_id, &By::session(conn, session_id)?, &change, &made)?;
+        Ok(Told::made(&made))
+    })?;
+    Ok(told.map_or(Wrote::Stale, |told| Wrote::Applied(says(&change, &told))))
+}
+
+/// `change` as Central made it (`told`), here at once: what the session does next in the same turn finds it, ahead of
+/// the whole list, which comes after.
+pub fn mirror(store: &Store, session_id: &str, workspace_id: &str, change: &Shared, told: &Told) -> Result<Applied, String> {
+    let image = match change {
+        Shared::Icon { image: Some(image), .. } => Some(image.image()?),
+        _ => None,
+    };
+    moving(store, session_id, workspace_id, |conn| {
+        match (change, &told.rule) {
+            (Shared::Description { text, .. }, _) => {
+                conn.execute(
+                    "UPDATE workspaces SET description = ?2 WHERE id = ?1",
+                    rusqlite::params![workspace_id, text.trim()],
+                )?;
+            }
+            (Shared::RuleAdd { .. } | Shared::RuleEdit { .. }, Some(rule)) => {
+                central_changes::put_rule(conn, workspace_id, rule)?;
+            }
+            (Shared::RuleRemove { id, .. }, _) => {
+                conn.execute(
+                    "DELETE FROM workspace_rules WHERE workspace_id = ?1 AND number = ?2",
+                    rusqlite::params![workspace_id, id],
+                )?;
+            }
+            (Shared::Icon { choice, label, .. }, _) => {
+                let node = crate::placement::node_id(conn)?;
+                crate::central_icons::set_in(conn, workspace_id, Choice::parse(choice), label, image.as_ref(), &node)?;
+            }
+            (Shared::RuleAdd { .. } | Shared::RuleEdit { .. }, None) => {}
+        }
+        Ok(())
+    })?;
+    Ok(says(change, told))
+}
+
+/// What a change made says to the agent and in the chat, wherever it was made.
+fn says(change: &Shared, told: &Told) -> Applied {
+    let whole = |what: &str, detail: String| Applied {
+        answer: format!("Workspace {what} changed"),
+        note: Some(format!("Workspace {what} changed{detail}")),
+        label: String::new(),
+    };
+    let (verb, start) = match change {
+        Shared::Description { text, .. } => {
+            return whole("description", format!(": {}", crate::confirmations::quoted(Some(text))));
+        }
+        Shared::Icon { .. } => return whole("icon", String::new()),
+        Shared::RuleAdd { .. } => ("added", "Saved for the whole workspace"),
+        Shared::RuleEdit { .. } => ("edited", "Workspace rule changed"),
+        Shared::RuleRemove { .. } => ("removed", "Removed from the workspace rules"),
+    };
+    let label = told.rule.as_ref().map(|rule| Owner::Workspace("").label(rule.id)).unwrap_or_default();
+    if told.repeated {
+        return Applied { answer: format!("already {label}"), note: None, label };
+    }
+    let text = told.rule.as_ref().map(|rule| rule.text.as_str());
+    let to = if verb == "added" { " to the workspace's rules" } else { "" };
+    Applied {
+        answer: format!("{verb} {label}{to}"),
+        note: Some(format!("{start}: {}", crate::confirmations::quoted(text))),
+        label,
     }
 }
 
@@ -121,28 +189,7 @@ pub fn apply_description(
     body: &str,
     expect: Option<&str>,
 ) -> Result<Wrote, String> {
-    let made = moving(store, session_id, workspace_id, |conn| {
-        if let Some(expect) = expect {
-            let now: String =
-                conn.query_row("SELECT description FROM workspaces WHERE id = ?1", [workspace_id], |row| row.get(0))?;
-            if now != expect {
-                return Ok(Err(Stop::Stale));
-            }
-        }
-        if let Err(why) = crate::central_registry::may_edit(conn) {
-            return Ok(Err(Stop::Refused(why)));
-        }
-        conn.execute("UPDATE workspaces SET description = ?2 WHERE id = ?1", rusqlite::params![workspace_id, body.trim()])?;
-        Ok(Ok(()))
-    })?;
-    Ok(match made {
-        Some(()) => Wrote::Applied(Applied {
-            answer: "Workspace description changed".into(),
-            note: Some(format!("Workspace description changed: {}", crate::confirmations::quoted(Some(body)))),
-            label: String::new(),
-        }),
-        None => Wrote::Stale,
-    })
+    made(store, session_id, workspace_id, Shared::Description { text: body.into(), before: expect.map(str::to_string) })
 }
 
 /// [`apply_description`] with nothing to check, and the chat says what it did.
@@ -165,40 +212,20 @@ pub fn apply_rule(
     change: Change,
     expect: Option<&str>,
 ) -> Result<Wrote, String> {
-    let owner = Owner::Workspace(workspace_id);
-    let done = moving(store, session_id, workspace_id, |conn| {
-        if let (Some(expect), Change::Edit { id, .. } | Change::Remove(id)) = (expect, &change) {
-            let there = rules::read(conn, owner)?.into_iter().find(|rule| rule.id == *id);
-            if there.is_none_or(|rule| rule.body != expect) {
-                return Ok(Err(Stop::Stale));
-            }
+    let before = expect.map(str::to_string);
+    let change = match change {
+        Change::Add { body, .. } => Shared::RuleAdd { text: body },
+        Change::Edit { id, body } | Change::EditLearned { id, body } => Shared::RuleEdit { id, text: body, before },
+        Change::Remove(id) | Change::RemoveLearned(id) => Shared::RuleRemove { id, before },
+        Change::Own(_) => return Err("A workspace's rules are the user's already".into()),
+    };
+    // One the agent saw that is gone changed as much as one reworded.
+    if let (Some(_), Shared::RuleEdit { id, .. } | Shared::RuleRemove { id, .. }) = (expect, &change) {
+        if matches!(rule(store, workspace_id, *id), Err(Refused::Unknown { .. })) {
+            return Ok(Wrote::Stale);
         }
-        if let Err(why) = crate::central_registry::may_edit(conn) {
-            return Ok(Err(Stop::Refused(why)));
-        }
-        Ok(rules::apply_one(conn, owner, change)?.map_err(|refused| Stop::Refused(say(&refused))))
-    })?;
-    let Some(done) = done else { return Ok(Wrote::Stale) };
-    let quoted = |rule: &rules::Rule| crate::confirmations::quoted(Some(&rule.body));
-    let label = |rule: &rules::Rule| owner.label(rule.id);
-    Ok(Wrote::Applied(match &done {
-        Done::Added(rule) | Done::Owned(rule) => Applied {
-            answer: format!("added {} to the workspace's rules", label(rule)),
-            note: Some(format!("Saved for the whole workspace: {}", quoted(rule))),
-            label: label(rule),
-        },
-        Done::Repeated(rule) => Applied { answer: format!("already {}", label(rule)), note: None, label: label(rule) },
-        Done::Edited(rule) => Applied {
-            answer: format!("edited {}", label(rule)),
-            note: Some(format!("Workspace rule changed: {}", quoted(rule))),
-            label: label(rule),
-        },
-        Done::Removed(rule) => Applied {
-            answer: format!("removed {}", label(rule)),
-            note: Some(format!("Removed from the workspace rules: {}", quoted(rule))),
-            label: label(rule),
-        },
-    }))
+    }
+    made(store, session_id, workspace_id, change)
 }
 
 /// [`apply_rule`] with nothing to check, and the chat says what it did.
@@ -224,14 +251,13 @@ pub fn apply_icon(
     if expect.is_some_and(|expect| workspace_icon::current(store, workspace_id).as_deref() != Ok(expect)) {
         return Ok(Wrote::Stale);
     }
+    let was = store.with(|conn| crate::central_icons::read_in(conn, workspace_id))?;
     workspace_icon::apply(store, workspace_id, icon)?;
+    central_changes::log_icon(store, session_id, workspace_id, &icon.label, was)?;
     store.workspace_changed(workspace_id);
     store.session_changed(session_id);
-    Ok(Wrote::Applied(Applied {
-        answer: "Workspace icon changed".into(),
-        note: Some("Workspace icon changed".into()),
-        label: String::new(),
-    }))
+    let change = Shared::Icon { choice: String::new(), label: String::new(), image: None, asset: String::new(), before: None };
+    Ok(Wrote::Applied(says(&change, &Told::default())))
 }
 
 /// [`apply_icon`] with nothing to check, and the chat says what it did.
@@ -245,7 +271,7 @@ pub fn write_icon(
     tell(transcripts, session_id, apply_icon(store, session_id, workspace_id, icon, None)?.made()?)
 }
 
-fn tell(transcripts: &TranscriptHub, session_id: &str, applied: Applied) -> Result<Applied, String> {
+pub(crate) fn tell(transcripts: &TranscriptHub, session_id: &str, applied: Applied) -> Result<Applied, String> {
     if let Some(note) = &applied.note {
         transcripts.append_system(session_id, note, NoteKind::Note);
     }
