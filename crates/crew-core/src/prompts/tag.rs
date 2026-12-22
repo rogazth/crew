@@ -33,6 +33,7 @@ pub const ROUTINE_REPORT: &str = "routine_report";
 pub const DESCRIPTION_UPDATE: &str = "description_update";
 pub const WORKSPACE_UPDATE: &str = "workspace_update";
 pub const MEMORY_UPDATE: &str = "memory_update";
+pub const INSTRUCTIONS_UPDATE: &str = "instructions_update";
 pub const USAGE_UPDATE: &str = "usage_update";
 pub const CONFIRMATION: &str = "confirmation";
 pub const FIRST_TURN: &str = "first_turn";
@@ -70,6 +71,7 @@ pub const TAGS: &[&str] = &[
     DESCRIPTION_UPDATE,
     WORKSPACE_UPDATE,
     MEMORY_UPDATE,
+    INSTRUCTIONS_UPDATE,
     USAGE_UPDATE,
     CONFIRMATION,
     FIRST_TURN,
@@ -98,6 +100,7 @@ pub const OPENERS: &[&str] = &[
     DESCRIPTION_UPDATE,
     WORKSPACE_UPDATE,
     MEMORY_UPDATE,
+    INSTRUCTIONS_UPDATE,
     USAGE_UPDATE,
     CONFIRMATION,
     FIRST_TURN,

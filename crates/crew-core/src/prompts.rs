@@ -506,6 +506,16 @@ pub fn workspace_update(workspace: Option<&Workspace>) -> String {
     tag::block(tag::WORKSPACE_UPDATE, &[], &body)
 }
 
+/// The instructions themselves, written again under a conversation that goes on: its CLI keeps sending the
+/// ones it began with, so the new ones are told whole.
+pub fn instructions_update(text: &str) -> String {
+    tag::block(
+        tag::INSTRUCTIONS_UPDATE,
+        &[],
+        &format!("Your instructions about Crew changed. These replace them for the rest of this conversation:\n{text}"),
+    )
+}
+
 /// A change to a bot's memory: the entries added or edited, in full with who
 /// wrote them, and the ids of those removed. None when there is none.
 pub fn memory_update(added: &[crate::rules::Rule], edited: &[crate::rules::Rule], removed: &[i64]) -> Option<String> {
@@ -761,6 +771,9 @@ pub struct Parts {
     pub workspace: String,
     /// Each of a bot's rules, by id, as a digest of its text. Bots only.
     pub rules: std::collections::BTreeMap<i64, String>,
+    /// The conversation goes on under an earlier text than the row's, and has not been told the new one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untold: bool,
 }
 
 fn digest(text: &str) -> String {
@@ -809,6 +822,7 @@ pub fn parts_of_bot(name: &str, description: &str, rules: &[crate::rules::Rule],
         description: description_digest(description),
         workspace: workspace_digest(workspace),
         rules: rules.iter().map(|rule| (rule.id, rule_digest(rule))).collect(),
+        untold: false,
     }
 }
 
@@ -1603,6 +1617,7 @@ mod tests {
             description_update(Some("Chief"), Some("You keep the roadmap.")).expect("a note"),
         ));
         out.push(("workspace_update".into(), workspace_update(Some(&section))));
+        out.push(("instructions_update".into(), instructions_update(&user_session(Harness::Mcp, &[], Some(&section)))));
         out.push((
             "memory_update".into(),
             memory_update(&[rule(5, "Never push.")], &[rule(2, "Test first.")], &[3]).expect("a note"),
