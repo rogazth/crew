@@ -18,6 +18,7 @@ import {
   USER,
   YOU,
   type Party,
+  journeyOf,
 } from "./letters";
 import type { Session } from "./types";
 
@@ -232,5 +233,15 @@ describe("threads", () => {
     expect(pairThread(mine, LEAD)).toMatchObject({ a: LEAD, b: AUTH, label: "Auth refactor" });
     const theirs: ThreadPair = { peer: { id: "", name: "You", kind: "user" }, with: { id: "auth", name: "Auth refactor", kind: "session" }, last, count: 1 };
     expect(pairThread(theirs, LEAD)).toMatchObject({ a: YOU, b: AUTH, label: "You → Auth refactor" });
+  });
+});
+
+describe("journeyOf", () => {
+  it("says what a message to another machine waits for, that it was refused and why, and nothing once it is there", () => {
+    expect(journeyOf({ state: "pending", note: "Waiting for Mac mini, which is off" }, "Mac mini")).toEqual({ text: "waiting for Mac mini, which is off" });
+    expect(journeyOf({ state: "pending" }, "Mac mini")).toEqual({ text: "waiting for Mac mini" });
+    expect(journeyOf({ state: "disposed", note: "It was deleted" }, "Mac mini")).toEqual({ text: "not delivered", refused: true, why: "It was deleted" });
+    expect(journeyOf({ state: "delivered" }, "Mac mini")).toEqual({});
+    expect(journeyOf(undefined, "Mac mini")).toBeNull();
   });
 });

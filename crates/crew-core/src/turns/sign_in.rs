@@ -318,7 +318,7 @@ mod tests {
     #[test]
     fn letters_of_other_sessions_are_handed_over_again() {
         let mut letter = block(BlockRole::User, "report");
-        letter.from_bot = Some(BotRef { id: "s1".into(), name: "helper".into(), kind: Some("child".into()) });
+        letter.from_bot = Some(BotRef { id: "s1".into(), name: "helper".into(), kind: Some("child".into()), machine: None });
         let blocks = vec![letter, block(BlockRole::System, EXPIRED)];
         assert_eq!(pending(&blocks), Some(Pending::Letters));
     }

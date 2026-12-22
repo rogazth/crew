@@ -335,6 +335,7 @@ pub fn crew_tool_detail(name: &str, input: &Map<String, Value>) -> Option<crew_p
             letter_id: None,
             to_id: None,
             to_name: None,
+            machine: None,
             what: Some(what.into()),
             delivery: None,
             error: None,
@@ -364,6 +365,7 @@ pub fn crew_tool_detail(name: &str, input: &Map<String, Value>) -> Option<crew_p
         letter_id: None,
         to_id: None,
         to_name: None,
+        machine: None,
         what: None,
         delivery: None,
         error: None,
@@ -395,12 +397,13 @@ pub fn crew_result_detail(
     let crew_protocol::ToolDetail::Message { to, text, what, .. } = call else {
         return None;
     };
-    let row = |letter_id, to_id, to_name, delivery, error, report| crew_protocol::ToolDetail::Message {
+    let row = |letter_id, to_id, to_name, machine, delivery, error, report| crew_protocol::ToolDetail::Message {
         to: to.clone(),
         text: text.clone(),
         letter_id,
         to_id,
         to_name,
+        machine,
         what: what.clone(),
         delivery,
         error,
@@ -408,7 +411,7 @@ pub fn crew_result_detail(
     };
     if failed {
         let error = result.trim();
-        return (!error.is_empty()).then(|| row(None, None, None, None, Some(error.to_string()), None));
+        return (!error.is_empty()).then(|| row(None, None, None, None, None, Some(error.to_string()), None));
     }
     let answer: Map<String, Value> = serde_json::from_str(result.trim()).ok()?;
     let field = |key: &str| string_field(Some(&answer), key);
@@ -423,7 +426,7 @@ pub fn crew_result_detail(
         }
         _ => None,
     };
-    Some(row(Some(letter_id), field("id"), to_name, field("delivery"), None, report))
+    Some(row(Some(letter_id), field("id"), to_name, field("machine"), field("delivery"), None, report))
 }
 
 /// The row line for a Crew call: what it did, to whom or to what — `Start
@@ -1103,14 +1106,16 @@ mod tests {
         use crew_protocol::ToolDetail;
         let input = serde_json::json!({ "to": "abc", "text": "green" });
         let input = input.as_object().unwrap();
-        let answer = r#"{ "to": "Auth", "id": "abc-1", "letter_id": "L1", "delivery": "queued", "waiting": 1 }"#;
-        let Some(ToolDetail::Message { to, text, letter_id, to_id, to_name, what, delivery, error, .. }) =
+        let answer =
+            r#"{ "to": "Auth", "id": "abc-1", "machine": "Mac mini", "letter_id": "L1", "delivery": "queued", "waiting": 1 }"#;
+        let Some(ToolDetail::Message { to, text, letter_id, to_id, to_name, machine, what, delivery, error, .. }) =
             crate::providers::claude::tool_result_detail("mcp__crew__send_message", input, answer, false)
         else {
             panic!("not a message row");
         };
         assert_eq!((to.as_str(), text.as_str()), ("abc", "green"));
         assert_eq!((letter_id.as_deref(), to_id.as_deref(), to_name.as_deref()), (Some("L1"), Some("abc-1"), Some("Auth")));
+        assert_eq!(machine.as_deref(), Some("Mac mini"));
         assert_eq!((what, delivery.as_deref(), error), (None, Some("queued"), None));
 
         let refused = crew_result_detail("crew_send_message", input, "You can't message yourself.", true);

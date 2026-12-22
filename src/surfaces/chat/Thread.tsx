@@ -4,7 +4,7 @@ import { Kbd } from "../../chrome/Kbd";
 import { Button } from "../../chrome/kit";
 import * as api from "../../lib/api";
 import { client } from "../../lib/client";
-import { mergeLetters, partyOf, senderId, USER, type ThreadRef } from "../../lib/letters";
+import { journeyOf, mergeLetters, partyOf, senderId, USER, type ThreadRef } from "../../lib/letters";
 import type { ThreadLetter } from "../../lib/protocol";
 import { clock } from "../../lib/time";
 import type { Session } from "../../lib/types";
@@ -224,6 +224,7 @@ function Letter({
   onShowInChat?: () => void;
 }) {
   const from = partyOf(letter.from);
+  const journey = journeyOf(letter, letter.to.machine);
   return (
     <div data-thread={letter.id} className={`group/msg flex items-end gap-3 ${right ? "flex-row-reverse" : ""} ${same ? "-mt-3" : ""}`}>
       <span className="mb-1 grid size-7 shrink-0 place-items-center">
@@ -233,7 +234,9 @@ function Letter({
         <div className={`flex w-full items-center gap-1.5 px-1 text-[12px] leading-4 ${right ? "flex-row-reverse" : ""}`}>
           {!same && <span className="shrink-0 font-medium">{from.name}</span>}
           <span className="shrink-0 text-placeholder tabular-nums">{clock(letter.at)}</span>
-          {letter.state === "pending" && <span className="shrink-0 text-text-muted">queued</span>}
+          {!same && letter.from.machine && <span className="min-w-0 truncate text-placeholder">{`on ${letter.from.machine}`}</span>}
+          {letter.state === "pending" && <span className="min-w-0 truncate text-text-muted">{letter.to.machine || letter.note ? journey?.text : "queued"}</span>}
+          {letter.state === "disposed" && letter.note && <span className="min-w-0 truncate text-danger" title={journey?.why}>{journey?.why ?? journey?.text}</span>}
           <span className="flex-1" />
           {onShowInChat && (
             <button

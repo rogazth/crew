@@ -201,13 +201,15 @@ export function deliveryNote(delivery: string | undefined): string | null {
       return "read mid-turn";
     case "answered":
       return "answered its question";
+    case "waiting":
+      return "waiting for its machine";
     default:
       return null;
   }
 }
 
-/** A message out: whom, the words, the letter it made, how it was delivered. */
-export type Sent = { to: CrewTarget; text: string; letterId?: string; delivery: string | null; handoff: boolean };
+/** A message out: whom, the words, the letter it made, how it was delivered. `waiting`: it had not reached its machine when the call answered. */
+export type Sent = { to: CrewTarget; text: string; letterId?: string; delivery: string | null; handoff: boolean; machine?: string; waiting?: true };
 
 /** A `send_message` that went (a refused one is a refusal; a start is a start). */
 export function sentOf(block: Block): Sent | null {
@@ -222,6 +224,8 @@ export function sentOf(block: Block): Sent | null {
     ...(detail.letterId ? { letterId: detail.letterId } : {}),
     delivery: deliveryNote(detail.delivery),
     handoff: detail.what === "handoff",
+    ...(detail.machine ? { machine: detail.machine } : {}),
+    ...(detail.delivery === "waiting" ? { waiting: true as const } : {}),
   };
 }
 

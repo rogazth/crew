@@ -82,11 +82,15 @@ pub struct BotRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<String>,
+    /// The machine it is on, when that is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub machine: Option<String>,
 }
 
 impl BotRef {
     pub fn bot(id: impl Into<String>, name: impl Into<String>) -> Self {
-        Self { id: id.into(), name: name.into(), kind: None }
+        Self { id: id.into(), name: name.into(), kind: None, machine: None }
     }
 }
 
@@ -258,12 +262,17 @@ pub enum ToolDetail {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         to_name: Option<String>,
+        /// The machine that session is on, when it is another one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        machine: Option<String>,
         /// `start` (a session the caller owns) or `handoff` (one handed to
         /// the user) for `start_session`; absent for a message.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         what: Option<String>,
-        /// How it went over: `started`, `queued`, `steered` or `answered`.
+        /// How it went over: `started`, `queued`, `steered`, `answered`, or
+        /// `waiting` for another machine.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         delivery: Option<String>,
@@ -473,17 +482,20 @@ impl ToolDetail {
             ToolDetail::Fetch { url, title, output } => {
                 ToolDetail::Fetch { url, title, output: output.map(|text| clip(&text, limit)) }
             }
-            ToolDetail::Message { to, text, letter_id, to_id, to_name, what, delivery, error, report } => ToolDetail::Message {
-                to,
-                text: clip(&text, limit),
-                letter_id,
-                to_id,
-                to_name,
-                what,
-                delivery,
-                error: error.map(|text| clip(&text, limit)),
-                report: report.map(|text| clip(&text, limit)),
-            },
+            ToolDetail::Message { to, text, letter_id, to_id, to_name, machine, what, delivery, error, report } => {
+                ToolDetail::Message {
+                    to,
+                    text: clip(&text, limit),
+                    letter_id,
+                    to_id,
+                    to_name,
+                    machine,
+                    what,
+                    delivery,
+                    error: error.map(|text| clip(&text, limit)),
+                    report: report.map(|text| clip(&text, limit)),
+                }
+            }
             ToolDetail::Crew { verb, targets, text, count, note } => {
                 ToolDetail::Crew { verb, targets, text: text.map(|text| clip(&text, limit)), count, note }
             }

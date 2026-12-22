@@ -197,7 +197,14 @@ describe("messages", () => {
     expect(deliveryNote("queued")).toBe("queued");
     expect(deliveryNote("started")).toBe("started a turn");
     expect(deliveryNote("answered")).toBe("answered its question");
+    expect(deliveryNote("waiting")).toBe("waiting for its machine");
     expect(deliveryNote(undefined)).toBeNull();
+  });
+
+  it("says which machine a message went to, and whether it had to wait for it", () => {
+    expect(sentOf(message({ machine: "Mac mini", delivery: "started" }))).toMatchObject({ machine: "Mac mini" });
+    expect(sentOf(message({ machine: "Mac mini", delivery: "started" }))?.waiting).toBeUndefined();
+    expect(sentOf(message({ machine: "Mac mini", delivery: "waiting" }))).toMatchObject({ machine: "Mac mini", waiting: true });
   });
 
   it("reads a send_message as whom, the words and the delivery; a start or a refusal is not one", () => {

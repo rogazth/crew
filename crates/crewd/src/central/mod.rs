@@ -12,6 +12,10 @@ use crew_protocol::{self as proto, NodeStatus, VaultMachine};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
+use asks::Line;
+
+pub(crate) mod asks;
+pub(crate) mod letters;
 pub(crate) mod moving;
 pub(crate) mod prepare;
 pub(crate) mod proposals;
@@ -20,7 +24,7 @@ pub(crate) mod registry;
 mod tests;
 
 /// What this build can do, told in every hello.
-const CAPS: &[&str] = &[proto::CAP_CENTRAL, proto::CAP_REGISTRY];
+const CAPS: &[&str] = &[proto::CAP_CENTRAL, proto::CAP_REGISTRY, proto::CAP_AGENTS];
 /// How often a connected machine's `last_seen` is written: it says something
 /// at every ping, and a write for each would be a disk sync for nothing.
 const SEEN_EVERY: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(60) };
@@ -64,6 +68,8 @@ pub struct Central {
     revoked: watch::Sender<()>,
     /// The list of workspaces every machine has.
     pub(crate) registry: Arc<registry::Registry>,
+    /// The messages between agents on different machines.
+    pub(crate) letters: Arc<letters::Letters>,
 }
 
 struct Online {
@@ -75,7 +81,15 @@ struct Online {
 impl Central {
     pub fn new(store: Store) -> Arc<Self> {
         let registry = registry::Registry::new(store.clone());
-        Arc::new(Central { store, online: Mutex::default(), listener: OnceLock::new(), revoked: watch::channel(()).0, registry })
+        let letters = letters::Letters::new(store.clone());
+        Arc::new(Central {
+            store,
+            online: Mutex::default(),
+            listener: OnceLock::new(),
+            revoked: watch::channel(()).0,
+            registry,
+            letters,
+        })
     }
 
     /// Who hears `node-status`.
@@ -121,8 +135,9 @@ impl Central {
     }
 
     /// A `central_*` request on a machine's connection.
-    pub async fn peer_call(&self, machine: &VaultMachine, method: &str, params: Value) -> Result<Value, String> {
+    pub async fn peer_call(&self, machine: &VaultMachine, line: &Line, method: &str, params: Value) -> Result<Value, String> {
         match method {
+            "central_answer" => line.answer(params),
             "central_register" => {
                 let report: Report = serde_json::from_value(params).map_err(|e| e.to_string())?;
                 match machines::register(&self.store, &machine.id, &report)? {
@@ -132,6 +147,10 @@ impl Central {
                             self.cut_revoked();
                         }
                         self.introduced(&machine.id);
+                        if report.caps.iter().any(|cap| cap == proto::CAP_AGENTS) {
+                            line.open(&report.node);
+                            self.letters.is_on(&report.node);
+                        }
                         Ok(json!({ "acked": acked }))
                     }
                     Registered::Taken => {
@@ -143,6 +162,9 @@ impl Central {
                         Ok(json!({ "copy": true }))
                     }
                 }
+            }
+            "central_agents" | "central_read" | "central_letter" | "central_letters" => {
+                self.letters.peer_call(line, method, params).await
             }
             other => self.registry.peer_call(machine, other, params).await,
         }

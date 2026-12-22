@@ -35,6 +35,8 @@ use crate::tools::{cli, provider_models, provider_names, text, unknown_model, Au
 use crate::turns::{TurnHost, STEERABLE};
 use crate::worktree::Worktree;
 
+pub mod remote;
+
 /// Most sessions one `start_sessions` call starts.
 pub const BATCH_MAX: usize = 20;
 /// Longest `request_id`.
@@ -152,6 +154,8 @@ pub struct SessionTools {
     /// What the daemon does when a session is deleted, beyond
     /// what the turn host knows.
     retirement: OnceLock<Retirement>,
+    /// The way to the agents on other machines.
+    elsewhere: OnceLock<Arc<dyn remote::Elsewhere>>,
 }
 
 /// Said to a parent that still names `ask_user`.
@@ -172,6 +176,13 @@ fn autonomy_rank(autonomy: &str) -> Option<u8> {
     }
 }
 
+/// A row of `list_peers`.
+#[derive(Clone, Copy)]
+enum Peer<'a> {
+    Here(&'a Session),
+    There(&'a remote::There),
+}
+
 impl SessionTools {
     pub fn new(turns: TurnHost, on_created: Made) -> Self {
         Self::with_worktrees(turns, on_created, Arc::new(crate::worktree::add))
@@ -186,6 +197,7 @@ impl SessionTools {
             make_worktree,
             in_flight: Mutex::new(HashSet::new()),
             retirement: OnceLock::new(),
+            elsewhere: OnceLock::new(),
         }
     }
 
@@ -455,33 +467,44 @@ impl SessionTools {
 
         let workspace = caller.workspace_id()?.to_string();
         let rows = session::list(&self.store, workspace.clone())?;
+        // Another machine's subagents are nobody's here.
+        let (there, unasked) = if filter.as_deref() == Some("subagents") { Default::default() } else { self.there(caller)? };
         let me = caller.session_id();
-        let group = |row: &Session| match row.kind.as_str() {
-            "bot" => 0,
-            "child" => 1,
+        let group = |row: &Peer| match row {
+            Peer::Here(row) if row.kind == "bot" => 0,
+            Peer::Here(row) if row.kind == "child" => 1,
+            Peer::There(row) if row.agent.kind == "bot" => 0,
             _ => 2,
         };
         // A search looks everywhere, unless a filter narrows it.
         let everywhere = filter.as_deref() == Some("all") || (filter.is_none() && query.is_some());
-        let wanted = |row: &Session| match filter.as_deref() {
+        let wanted = |row: &Peer| match filter.as_deref() {
             Some("bots") => group(row) == 0,
             Some("subagents") => group(row) == 1,
             Some("sessions") => group(row) == 2,
             _ if everywhere => true,
-            _ => match group(row) {
-                0 => true,
-                1 => row.parent_id.as_deref() == me && me.is_some() && row.status != "exited",
-                _ => !matches!(row.status.as_str(), "idle" | "done" | "exited"),
+            _ => match (group(row), row) {
+                (0, _) => true,
+                (1, Peer::Here(row)) => row.parent_id.as_deref() == me && me.is_some() && row.status != "exited",
+                (_, Peer::Here(row)) => !matches!(row.status.as_str(), "idle" | "done" | "exited"),
+                (_, Peer::There(row)) => row.is_busy(),
             },
         };
-        let matches = |row: &Session| {
+        let matches = |row: &Peer| {
             query.as_deref().is_none_or(|query| {
-                let haystack = format!("{} {} {}", row.name, row.id, row.description).to_lowercase();
+                let haystack = match row {
+                    Peer::Here(row) => format!("{} {} {}", row.name, row.id, row.description),
+                    Peer::There(row) => format!("{} {} {} {}", row.agent.name, row.agent.id, row.agent.description, row.machine),
+                };
+                let haystack = haystack.to_lowercase();
                 query.split_whitespace().all(|term| haystack.contains(term))
             })
         };
-        let others: Vec<&Session> = rows.iter().filter(|row| Some(row.id.as_str()) != me).collect();
-        let mut shown: Vec<&Session> = others.iter().copied().filter(|row| wanted(row) && matches(row)).collect();
+        // An id that is also here is this machine's: nobody could say which of the two they mean.
+        let there = there.iter().filter(|row| !rows.iter().any(|here| here.id == row.agent.id));
+        let others: Vec<Peer> =
+            rows.iter().filter(|row| Some(row.id.as_str()) != me).map(Peer::Here).chain(there.map(Peer::There)).collect();
+        let mut shown: Vec<Peer> = others.iter().copied().filter(|row| wanted(row) && matches(row)).collect();
         shown.sort_by_key(|row| group(row));
         let hidden = if filter.is_none() && query.is_none() {
             let count = |kind: usize| others.iter().filter(|row| group(row) == kind && !wanted(row)).count();
@@ -494,12 +517,12 @@ impl SessionTools {
             Vec::new()
         };
         let total = shown.len();
-        let page: Vec<&Session> = shown.into_iter().skip(from).take(limit).collect();
+        let page: Vec<Peer> = shown.into_iter().skip(from).take(limit).collect();
 
         // The repository its branches come from, where git lists them.
         let folder = crate::workspace::get(&self.store, workspace)?.and_then(|row| row.branch_base.path);
         let branches: HashMap<String, Option<String>> = match &folder {
-            Some(folder) if page.iter().any(|row| row.worktree.is_some()) => {
+            Some(folder) if page.iter().any(|row| matches!(row, Peer::Here(row) if row.worktree.is_some())) => {
                 crate::worktree::branches(folder).into_iter().collect()
             }
             _ => HashMap::new(),
@@ -507,6 +530,10 @@ impl SessionTools {
         let listed: Vec<String> = page
             .iter()
             .map(|row| {
+                let row = match row {
+                    Peer::Here(row) => row,
+                    Peer::There(row) => return self.there_row(caller, row).to_string(),
+                };
                 let mut out = json!({
                     "id": row.id,
                     "name": row.name,
@@ -526,10 +553,8 @@ impl SessionTools {
                 if let Some(path) = row.worktree.as_deref() {
                     out["worktree"] = json!(branches.get(path).cloned().flatten().unwrap_or_else(|| path.to_string()));
                 }
-                if row.kind == "bot" && !row.description.trim().is_empty() {
-                    let line = row.description.trim().lines().next().unwrap_or("");
-                    let about: String = line.chars().take(100).collect();
-                    out["about"] = json!(if about.len() < line.len() { format!("{about}…") } else { about });
+                if let Some(about) = remote::about(&row.description).filter(|_| row.kind == "bot") {
+                    out["about"] = json!(about);
                 }
                 if row.kind == "child" && row.parent_id.as_deref() == me {
                     // What the subagent holds now and all it has spent, as the result says of its last work.
@@ -558,6 +583,9 @@ impl SessionTools {
         if !hidden.is_empty() {
             tail.push_str(&format!(",\"hidden\":{}", json!(format!("{}: filter or q shows them", hidden.join(", ")))));
         }
+        if let Some(unasked) = unasked {
+            tail.push_str(&format!(",\"note\":{}", json!(unasked)));
+        }
         Ok(Value::String(format!("{{\"peers\":[{}{}]{tail}}}", if listed.is_empty() { "" } else { "\n" }, listed.join(",\n"))))
     }
 
@@ -576,7 +604,6 @@ impl SessionTools {
         }
         // A message goes into the running turn unless `steer: false` asks it to wait.
         let asked = args.get("steer").and_then(Value::as_bool);
-        let steer = asked.unwrap_or(true);
         let answers: Option<Vec<String>> = match args.get("answers") {
             None | Some(Value::Null) => None,
             Some(Value::Array(items)) => Some(
@@ -607,7 +634,13 @@ impl SessionTools {
         if body.is_none() && answers.is_none() && decision.is_none() {
             return Err("text is required".into());
         }
-        let target = self.find_peer(caller, &to)?;
+        let target = match self.find_peer(caller, &to) {
+            Ok(target) => target,
+            Err(unknown) => {
+                let only_here = answers.is_some() || decision.is_some();
+                return self.send_away(caller, &to, body.as_deref(), asked, only_here, unknown);
+            }
+        };
         self.may_send(caller, &target)?;
         // Read only: no letter, answer or decision reaches a retired provider's session.
         session::refuse_retired(&target)?;
@@ -625,6 +658,20 @@ impl SessionTools {
                 target.name
             ));
         };
+        self.hand_over(&target, &caller.sender(), &body, asked, None)
+    }
+
+    /// Gives `target` a message it may have: into the turn it is in, or in its box. `held` is one that
+    /// came from another machine and is in the box already. Answers what `send_message` says of it.
+    fn hand_over(
+        &self,
+        target: &Session,
+        from: &crew_protocol::BotRef,
+        body: &str,
+        asked: Option<bool>,
+        held: Option<&str>,
+    ) -> Result<Value, String> {
+        let steer = asked.unwrap_or(true);
         // A session that has exited, subagent or not, takes the letter as a
         // turn on the conversation it left (plan decision 14).
         let resuming = target.status == "exited";
@@ -633,7 +680,7 @@ impl SessionTools {
         let mut released = None;
         // A message from a model to a session paused after 20 automatic turns
         // is not steered either: it waits for the user, as it always did.
-        let from_user = matches!(caller, Caller::User { .. });
+        let from_user = remote::is_user(from);
         let paused = !from_user && crate::session::paused(&self.store, &target.id);
         if steer && !resuming && !paused {
             let running = self.turns.is_running(&target.id);
@@ -645,14 +692,21 @@ impl SessionTools {
             } else {
                 // Written into the turn, the letter is claimed by it: read, it is
                 // delivered; not taken, it goes back in the box below.
-                let letter = mailbox::record_claimed(&self.store, &target.id, &caller.sender(), &body)?;
-                match self.turns.steer(&target.id, &body, caller.sender(), Some(letter.id.clone())) {
-                    Ok(()) => Ok(letter),
-                    Err(why) => {
-                        mailbox::release(&self.store, &letter.id)?;
-                        released = Some(letter.id);
-                        Err(why)
-                    }
+                let letter = match held {
+                    None => Some(mailbox::record_claimed(&self.store, &target.id, from, body)?.id),
+                    // A turn that began just now may have taken it already.
+                    Some(id) => mailbox::claim_id(&self.store, id)?.then(|| id.to_string()),
+                };
+                match letter {
+                    None => Err("its turn took it first".to_string()),
+                    Some(letter) => match self.turns.steer(&target.id, body, from.clone(), Some(letter.clone())) {
+                        Ok(()) => Ok(letter),
+                        Err(why) => {
+                            mailbox::release(&self.store, &letter)?;
+                            released = Some(letter);
+                            Err(why)
+                        }
+                    },
                 }
             };
             match tried {
@@ -664,7 +718,7 @@ impl SessionTools {
                     // letter leaves it as it is.
                     let before = crate::session::auto_turns(&self.store, &target.id);
                     if !from_user {
-                        if crate::session::counts_toward_pause(&self.store, &target.id, &caller.sender()) {
+                        if crate::session::counts_toward_pause(&self.store, &target.id, from) {
                             crate::session::set_auto_turns(&self.store, &target.id, before + 1);
                         }
                     } else if before > 0 {
@@ -673,7 +727,7 @@ impl SessionTools {
                     return Ok(json!({
                         "to": target.name,
                         "id": target.id,
-                        "letter_id": letter.id,
+                        "letter_id": letter,
                         "delivery": "steered",
                         "note": "It reads this at its next step, in the turn it is in, so that turn's answer takes it into \
                                  account. Should the turn end first, it becomes the next turn."
@@ -688,13 +742,13 @@ impl SessionTools {
                 }
             }
         }
-        let letter = match released {
+        let letter = match released.or(held.map(str::to_string)) {
             Some(id) => id,
-            None => mailbox::enqueue(&self.store, &target.id, &caller.sender(), &body)?.id,
+            None => mailbox::enqueue(&self.store, &target.id, from, body)?.id,
         };
         // What goes over is the oldest letter, which may not be this one: a
         // queue that delivers out of order is worse than one that waits.
-        let started = if resuming { self.turns.drain_mailbox(&target.id) } else { self.turns.deliver_to(&target) };
+        let started = if resuming { self.turns.drain_mailbox(&target.id) } else { self.turns.deliver_to(target) };
         if resuming {
             tracing::info!(session_id = %target.id, provider = %target.provider, started, "session.resumed");
         }
@@ -730,12 +784,12 @@ impl SessionTools {
         if let Some(why) = fell_back {
             note = format!("Not steered ({why}), so it was queued as a message. {note}");
         }
-        if resuming && caller.session_id().is_some() && target.parent_id.as_deref() == caller.session_id() {
+        let its_parent = target.parent_id.is_some() && target.parent_id.as_deref() == Some(from.id.as_str());
+        if resuming && its_parent {
             note.push_str(" Send it what follows from its job; a new job is a new delegate.");
         }
-        match caller {
-            Caller::User { .. } => note.push_str(" Its reply will be in its chat."),
-            _ => {}
+        if from_user {
+            note.push_str(" Its reply will be in its chat.");
         }
         let mut out = json!({
             "to": target.name,
@@ -745,7 +799,7 @@ impl SessionTools {
             "waiting": waiting,
             "note": note
         });
-        if target.kind == "child" && target.parent_id.as_deref() == caller.session_id() {
+        if target.kind == "child" && (its_parent || (from_user && target.parent_id.is_none())) {
             if let Some(used) = self.turns.context_used(&target.id) {
                 out["context_used"] = json!(used);
             }
@@ -1684,7 +1738,10 @@ impl SessionTools {
     /// own; the user has none, and searches the whole workspace instead.
     fn read(&self, caller: &Caller, args: &Value) -> Result<Value, String> {
         let row = match text(args.get("session")) {
-            Some(id) => Some(self.visible(caller, &id)?),
+            Some(id) => match self.visible(caller, &id) {
+                Ok(row) => Some(row),
+                Err(unknown) => return self.read_away(caller, &id, args, unknown),
+            },
             None => match caller.session() {
                 Some(me) => Some(session::get(&self.store, me.id.clone())?.unwrap_or_else(|| me.clone())),
                 None => None,
@@ -2520,7 +2577,7 @@ pub fn catalog() -> Vec<Tool> {
     let mut tools = vec![
         Tool {
             name: "list_peers",
-            description: "Who here you may need to write to, one row per line: id, name, type (bot; subagent, started with delegate, with its parent; session, one of the user's, with launched_by if another session started it) and status (idle, working, question: waiting on a question you can answer, approval: waiting on one you can decide, waiting_for_user, error, exited). worktree appears when it is not the main checkout; write: false when send_message would not reach it. For your own subagents it also says context_used, what each holds now, and tokens and compactions, all it has spent. By default: the bots, your subagents that have not exited and the sessions that are busy; hidden counts the rest.",
+            description: "Who here you may need to write to: id, name, type (bot; subagent, started with delegate, with its parent; session, one of the user's, with launched_by if another session started it) and status (idle, working, question: one you can answer, approval: one you can decide, waiting_for_user, error, exited). worktree when not the main checkout; write: false when send_message would not reach it; machine when on another computer, machine_off while that is off. Your own subagents also have context_used, held now, and tokens and compactions, all spent. By default: the bots, your subagents that have not exited and busy sessions; hidden counts the rest.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -2536,9 +2593,10 @@ pub fn catalog() -> Vec<Tool> {
         Tool {
             name: "send_message",
             description: concat!(
-                "Write to a bot or a session here: any but yourself, and none that runs with more autonomy than you (list_peers shows write: false for those; the user can write to all). It arrives as a turn, in an envelope naming you. Idle, the reader starts on it; busy, see steer. A message to an exited session, a subagent included, resumes it; a subagent may always write to the session that started it. ",
-                "To a subagent waiting on a question it answers it, from anyone who may write to it. To one waiting on an approval you were told of, decision allows or denies it; what you cannot decide goes to the user. ",
-                "The call returns how it went: started, queued, steered or answered. A reply, if any, reaches you as a message of its own."
+                "Write to a bot or a session here: any but yourself, and none that runs with more autonomy than you (write: false in list_peers; the user can write to all). It arrives as a turn, in an envelope naming you. Idle, the reader starts on it; busy, see steer. A message to an exited session, a subagent included, resumes it; a subagent may always write to the session that started it. ",
+                "To a subagent waiting on a question it is the answer, from anyone who may write. To one waiting on an approval you were told of, decision allows or denies it; what you cannot decide goes to the user. ",
+                "One with a machine has other files: quote yours, not their paths. ",
+                "Returns started, queued, steered, answered, or waiting while its machine is off. A reply comes as a message."
             ),
             schema: json!({
                 "type": "object",
@@ -8990,7 +9048,7 @@ time.sleep(600)
         let parent = w.session("terminal", "shell", "full");
         let id = w.start(&parent, "one");
         w.wait(&parent, &id, json!({}));
-        let from = crew_protocol::BotRef { id: "s1".into(), name: "Sender".into(), kind: Some("session".into()) };
+        let from = crew_protocol::BotRef { id: "s1".into(), name: "Sender".into(), kind: Some("session".into()), machine: None };
         let steer = w.turns.steer_text(&id, &from, "look at the diff");
         let letter = mailbox::Letter::new(&id, &from, "look at the diff", mailbox::MESSAGE, None);
         let turn = mailbox::render(&letter, w.row(&id).parent_id.as_deref(), None);
@@ -9047,7 +9105,7 @@ time.sleep(600)
         let id = w.start(&bot, "find it");
         w.settle(&id);
         let peer = |w: &World| w.peer(&bot, &id);
-        let from = crew_protocol::BotRef { id: id.clone(), name: "kid".into(), kind: Some("session".into()) };
+        let from = crew_protocol::BotRef { id: id.clone(), name: "kid".into(), kind: Some("session".into()), machine: None };
         let unread = |value: &Value| value.get("context_used").is_none();
 
         // No reading: nothing is shown, in any of the places.

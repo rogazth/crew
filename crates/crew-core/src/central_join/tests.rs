@@ -104,6 +104,8 @@ fn every_table_of_a_workspace_is_known_to_joining() {
         .unwrap();
     // The shared list's own: written again by `publish` and `refresh`.
     of_one.retain(|name| !["central_workspace_rules", "central_repos", "central_placements"].contains(&name.as_str()));
+    // Messages between machines keep the list's ids, and what one means by now is asked each time.
+    of_one.retain(|name| !["central_agents", "central_letters", "outbox"].contains(&name.as_str()));
     let moved = [
         "bots",
         "browser_history",

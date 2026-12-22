@@ -18,7 +18,7 @@ pub(super) type LevelKey = (String, String);
 /// The sender of what Crew itself writes into a running turn: hidden in the
 /// chat, and gone with the turn when it ends before reading it.
 pub(super) fn crew_itself() -> crew_protocol::BotRef {
-    crew_protocol::BotRef { id: String::new(), name: "Crew".into(), kind: Some("crew".into()) }
+    crew_protocol::BotRef { id: String::new(), name: "Crew".into(), kind: Some("crew".into()), machine: None }
 }
 
 pub(super) fn from_crew(from: &crew_protocol::BotRef) -> bool {

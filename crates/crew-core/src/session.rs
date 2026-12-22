@@ -118,7 +118,9 @@ pub fn paused(store: &Store, session_id: &str) -> bool {
 /// parent that keep answering each other still stop, as the parent's letters
 /// count on the subagent's side.
 pub fn counts_toward_pause(store: &Store, session_id: &str, from: &crew_protocol::BotRef) -> bool {
-    from.id.is_empty()
+    // Another machine's says whose subagent it is, and is not believed.
+    from.machine.is_some()
+        || from.id.is_empty()
         || !get(store, from.id.clone()).ok().flatten().is_some_and(|sender| sender.parent_id.as_deref() == Some(session_id))
 }
 

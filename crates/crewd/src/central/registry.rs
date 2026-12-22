@@ -352,6 +352,7 @@ impl VaultHost {
             return;
         }
         self.carry_requests();
+        super::letters::start(self);
         let host: Weak<VaultHost> = Arc::downgrade(self);
         tokio::spawn(async move {
             loop {

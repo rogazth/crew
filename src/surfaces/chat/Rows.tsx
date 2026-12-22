@@ -131,7 +131,8 @@ export function Rows({ rows: all, working, focusId, onApprove, onAnswer, since, 
       if (shown.length === 0) return "blank";
       // A letter still waiting on someone is a card to act on: it stays where it is.
       const asking = shown.some((ev) => ev.act === "ask" && (ev.state === "question" || ev.state === "approval"));
-      return row.kind === "letter" && shown.every(isLetterEv) && !asking ? "letter" : "other";
+      // So does one that had to wait for its machine: its line says whether it got there.
+      return row.kind === "letter" && shown.every((ev) => isLetterEv(ev) && !ev.waiting) && !asking ? "letter" : "other";
     });
     for (const run of letterRuns(slots)) for (const index of run) runOf.set(index, run);
   }

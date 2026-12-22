@@ -36,6 +36,7 @@ pub mod files;
 pub mod github;
 pub mod history_import;
 pub mod http_local;
+pub mod letters_remote;
 pub mod link_preview;
 pub mod mailbox;
 pub mod mcp;

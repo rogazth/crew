@@ -185,10 +185,12 @@ impl Caller {
         match self {
             Caller::Bot(session) | Caller::Routine { bot: session, .. } => BotRef::bot(session.id.clone(), session.name.clone()),
             Caller::Terminal(session) => {
-                BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("terminal".into()) }
+                BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("terminal".into()), machine: None }
             }
-            Caller::Child(session) => BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("session".into()) },
-            Caller::User { .. } => BotRef { id: String::new(), name: "You".into(), kind: Some("user".into()) },
+            Caller::Child(session) => {
+                BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("session".into()), machine: None }
+            }
+            Caller::User { .. } => BotRef { id: String::new(), name: "You".into(), kind: Some("user".into()), machine: None },
         }
     }
 }

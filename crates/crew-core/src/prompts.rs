@@ -1553,12 +1553,12 @@ mod tests {
                 }
             }
         }
-        let from = BotRef { id: "c1".into(), name: "kid".into(), kind: Some("session".into()) };
+        let from = BotRef { id: "c1".into(), name: "kid".into(), kind: Some("session".into()), machine: None };
         out.push(("message".into(), crate::mailbox::envelope(&from, "hola", Some(1_792_000_000_000), None)));
         out.push((
             "message from the user".into(),
             crate::mailbox::envelope(
-                &BotRef { id: String::new(), name: "You".into(), kind: Some("user".into()) },
+                &BotRef { id: String::new(), name: "You".into(), kind: Some("user".into()), machine: None },
                 "hola",
                 None,
                 None,
