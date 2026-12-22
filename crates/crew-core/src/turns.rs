@@ -19,12 +19,12 @@ use crate::bridge::Bridge;
 use crate::mailbox;
 pub(crate) use crate::prompts::Harness;
 use crate::providers::claude::{
-    assistant_context, assistant_text_blocks, assistant_tool_uses, build_claude_dispatch_message, build_claude_spawn_args,
-    build_claude_user_message, build_control_request, build_control_response, get_context_usage_request, get_task_output_request,
-    input_json_delta_from_event, is_compact_boundary, is_compact_hook_done, is_message_start, is_subagent_message,
-    parse_context_usage, parse_control_cancel_id, parse_control_request, parse_control_response, parse_questions,
-    reload_plugins_request, reload_skills_request, result_context_window, session_id_from_message, stop_task_request,
-    stream_text_delta, to_permission_result, to_question_result, tool_detail as claude_tool_detail,
+    always_rules, assistant_context, assistant_text_blocks, assistant_tool_uses, build_claude_dispatch_message,
+    build_claude_spawn_args, build_claude_user_message, build_control_request, build_control_response, get_context_usage_request,
+    get_task_output_request, input_json_delta_from_event, is_compact_boundary, is_compact_hook_done, is_message_start,
+    is_subagent_message, parse_context_usage, parse_control_cancel_id, parse_control_request, parse_control_response,
+    parse_questions, reload_plugins_request, reload_skills_request, result_context_window, session_id_from_message,
+    stop_task_request, stream_text_delta, to_permission_result, to_question_result, tool_detail as claude_tool_detail,
     tool_label as claude_tool_label, tool_result_detail as claude_tool_result_detail,
     tool_result_files as claude_tool_result_files, tool_results_from_user_message, tool_start_from_event, try_parse_json_record,
     turn_failed as claude_turn_failed, turn_usage as claude_turn_usage, ClaudeControlRequest, ClaudeSpawn, Subagents,
@@ -5862,7 +5862,7 @@ impl TurnHost {
                 &session_id,
                 &serde_json::to_string(&build_control_response(
                     &control.request_id,
-                    to_permission_result(ApprovalDecision::Deny, &control.input, ""),
+                    to_permission_result(ApprovalDecision::Deny, &control.input, &[]),
                 ))
                 .unwrap_or_default(),
             );
@@ -5876,7 +5876,7 @@ impl TurnHost {
                 &session_id,
                 &serde_json::to_string(&build_control_response(
                     &control.request_id,
-                    to_permission_result(ApprovalDecision::Allow, &control.input, &tool_name),
+                    to_permission_result(ApprovalDecision::Allow, &control.input, &[]),
                 ))
                 .unwrap_or_default(),
             );
@@ -5895,7 +5895,7 @@ impl TurnHost {
                 &session_id,
                 &serde_json::to_string(&build_control_response(
                     &control.request_id,
-                    to_permission_result(ApprovalDecision::Allow, &control.input, &tool_name),
+                    to_permission_result(ApprovalDecision::Allow, &control.input, &[]),
                 ))
                 .unwrap_or_default(),
             );
@@ -5964,7 +5964,7 @@ impl TurnHost {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let ui_id = {
+        let (ui_id, always) = {
             let mut map = self.lock();
             let Some(Live::Claude(live)) = map.get_mut(&session_id) else {
                 return;
@@ -5972,7 +5972,7 @@ impl TurnHost {
             let ui_id = live.next_ui;
             live.next_ui += 1;
             live.approvals.insert(ui_id, PendingApproval { request_id: control.request_id.clone(), tx });
-            ui_id
+            (ui_id, always_rules(&control.suggestions, &live.applied.cwd))
         };
         let title = claude_tool_label(&tool_name, &control.input);
         self.transcripts.set_status(&session_id, "needs-input", None);
@@ -5990,6 +5990,7 @@ impl TurnHost {
                 name: tool_name.clone(),
                 title,
                 input: Some(Value::Object(control.input.clone())),
+                always: always.is_empty().then_some(false),
             },
         );
         self.child_asks(&session_id, asked);
@@ -6005,7 +6006,7 @@ impl TurnHost {
                 &session_id,
                 &serde_json::to_string(&build_control_response(
                     &control.request_id,
-                    to_permission_result(ApprovalDecision::Deny, &control.input, &tool_name),
+                    to_permission_result(ApprovalDecision::Deny, &control.input, &[]),
                 ))
                 .unwrap_or_default(),
             );
@@ -6025,7 +6026,7 @@ impl TurnHost {
             &session_id,
             &serde_json::to_string(&build_control_response(
                 &control.request_id,
-                to_permission_result(decided, &control.input, &tool_name),
+                to_permission_result(decided, &control.input, &always),
             ))
             .unwrap_or_default(),
         );
@@ -7570,6 +7571,32 @@ mod mailbox_tests {
             _ => None,
         }));
         assert_eq!(asked, vec!["Bash".to_string()]);
+    }
+
+    /// "Always allow" is offered only for a call Claude suggests a rule for.
+    #[test]
+    fn a_card_offers_always_only_when_claude_suggests_a_rule() {
+        let host = TurnHost::test_new();
+        let cap = host.test_capture();
+        host.test_install_claude("s");
+        let ask = |id: &str, tool: &str, suggestions: Value| {
+            json!({ "type": "control_request", "request_id": id, "request": {
+                "subtype": "can_use_tool", "tool_name": tool, "input": { "command": "ls" }, "permission_suggestions": suggestions } })
+        };
+        let push =
+            json!([{ "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "git push *" }], "behavior": "allow" }]);
+        host.handle_claude_line("s", &ask("c1", "Bash", push).to_string());
+        host.handle_claude_line("s", &ask("c2", "WebFetch", Value::Null).to_string());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut asked = HashMap::new();
+        while asked.len() < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            asked.extend(cap.take().into_iter().filter_map(|event| match event {
+                HarnessEvent::ApprovalRequested { name, always, .. } => Some((name, always)),
+                _ => None,
+            }));
+        }
+        assert_eq!(asked, HashMap::from([("Bash".to_string(), None), ("WebFetch".to_string(), Some(false))]));
     }
 
     /// Measured: a stop with a card on screen recorded a "denied" nobody

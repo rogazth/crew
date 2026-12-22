@@ -568,6 +568,10 @@ pub struct BlockApproval {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub decided: Option<ApprovalDecision>,
+    /// `false` when there is no rule to remember, so the card offers no "Always allow".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub always: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -958,6 +962,10 @@ pub enum HarnessEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional, type = "Record<string, unknown>")]
         input: Option<Value>,
+        /// `false` when there is no rule to remember, so the card offers no "Always allow".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        always: Option<bool>,
     },
     #[serde(rename = "approval.resolved")]
     #[ts(rename = "approval.resolved")]

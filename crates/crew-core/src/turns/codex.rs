@@ -1077,8 +1077,10 @@ impl TurnHost {
             "title": title,
             "input": input,
         });
+        // An MCP call is accepted once and no more (see `approval_response`).
+        let always = (kind == ApprovalKind::McpTool).then_some(false);
         self.transcripts
-            .apply(session_id, HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input) });
+            .apply(session_id, HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input), always });
         self.child_asks(session_id, asked);
         let decision = rx.recv().unwrap_or(ApprovalResolution::Cancelled);
         self.transcripts.apply(session_id, HarnessEvent::ApprovalResolved { request_id: ui_id, decision: decision.clone() });

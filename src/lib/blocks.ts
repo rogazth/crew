@@ -231,6 +231,7 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
             requestId: event.requestId,
             name: event.name,
             ...(event.input ? { input: event.input } : {}),
+            ...(event.always === undefined ? {} : { always: event.always }),
           },
         },
       ];
