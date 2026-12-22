@@ -14,6 +14,7 @@ mod processes;
 mod provider_servers;
 mod providers;
 mod sessions;
+mod shared;
 mod turns;
 mod usage;
 pub use background::*;
@@ -28,6 +29,7 @@ pub use processes::*;
 pub use provider_servers::*;
 pub use providers::*;
 pub use sessions::*;
+pub use shared::*;
 pub use turns::*;
 pub use usage::*;
 
@@ -122,8 +124,9 @@ pub struct Hello {
 /// (`central_register`).
 pub const CAP_CENTRAL: &str = "central-v1";
 /// In `Hello::caps`: it keeps the list of workspaces for the machines that
-/// connect to it (`central_registry`), or follows one.
-pub const CAP_REGISTRY: &str = "registry-v1";
+/// connect to it (`central_registry`), or follows one. The second one takes
+/// what agents ask to change, the icons, and workspaces that were joined.
+pub const CAP_REGISTRY: &str = "registry-v2";
 
 /// `node-status`: a machine that uses this one connected, said who it is, or went.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]

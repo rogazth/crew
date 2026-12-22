@@ -6,8 +6,6 @@ export type RouteMaps = {
   workspace: Pick<ReadonlyMap<string, string>, "get" | "has">;
   /** Who keeps what every machine shares of a workspace. Left out, its active machine does. */
   shared?: (workspaceId: string) => string;
-  /** The machine a workspace's icon is read from, whatever is on screen. Left out, its active machine. */
-  icon?: (workspaceId: string) => string;
   /** The machine of a terminal whose id names none. Left out, its workspace's active one. */
   pane?: (workspaceId: string) => string;
   session: ReadonlyMap<string, string>;
@@ -68,8 +66,14 @@ const LOCAL_METHODS = new Set([
 const FOCUS_METHODS = new Set(["agent_installed", "agent_models", "write_temp_file"]);
 
 /** What a workspace is on every machine: its name, its description and rules, and whether it exists. */
-const SHARED_METHODS = new Set(["workspace_rename", "workspace_delete", "workspace_profile_get", "workspace_profile_save"]);
-const ICON_METHODS = new Set(["workspace_icon_get", "workspace_icon_set"]);
+const SHARED_METHODS = new Set([
+  "workspace_rename",
+  "workspace_delete",
+  "workspace_profile_get",
+  "workspace_profile_save",
+  "workspace_icon_get",
+  "workspace_icon_set",
+]);
 
 function text(params: Record<string, unknown>, key: string): string | null {
   const value = params[key];
@@ -111,7 +115,6 @@ export function routeEnv(
   const named = workspaceId ?? id;
   if (named && maps.workspace.has(named)) {
     if (maps.shared && SHARED_METHODS.has(method)) return maps.shared(named);
-    if (maps.icon && ICON_METHODS.has(method)) return maps.icon(named);
   }
   if (workspaceId && maps.workspace.has(workspaceId)) return maps.workspace.get(workspaceId) ?? LOCAL;
 

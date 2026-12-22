@@ -44,7 +44,7 @@ fn pull(member: &Store, central: &Store) -> Applied {
     }
     let node = member.with(placement::node_id).unwrap();
     let (list, said) = match answer(central, "Mac mini", &at(member).unwrap()).unwrap() {
-        Answer::Unchanged => return Applied::Done { changed: vec![], renamed: false },
+        Answer::Unchanged => return Applied::Done { changed: vec![], renamed: false, joined: vec![] },
         Answer::Whole(list) => (list, None),
         Answer::Join => {
             let said = contribution(member).unwrap();
@@ -153,7 +153,7 @@ fn every_machine_shares_one_home_with_what_each_had_in_it() {
     let notion = connectors::add(&central, new).unwrap();
     let account = connectors::add_account(&central, &notion.id, None, Some(&[theirs.clone()])).unwrap();
 
-    assert_eq!(pull(&laptop, &central), Applied::Done { changed: vec![theirs.clone()], renamed: true });
+    assert_eq!(pull(&laptop, &central), Applied::Done { changed: vec![theirs.clone()], renamed: true, joined: vec![] });
     for (store, id) in [(&central, &ours), (&laptop, &theirs)] {
         assert_eq!(home(store), *id, "each keeps its own id for it");
         assert_eq!(shared_id(store, id), ours, "and says the same one");
@@ -241,7 +241,11 @@ fn two_renames_end_the_same_everywhere_and_an_old_copy_catches_up() {
     assert_eq!(name(&laptop), name(&central));
     assert_eq!(name(&desk), name(&central));
     assert_eq!(names(&laptop).len(), 2, "Home and the renamed one");
-    assert_eq!(pull(&laptop, &central), Applied::Done { changed: vec![], renamed: false }, "it has the last word");
+    assert_eq!(
+        pull(&laptop, &central),
+        Applied::Done { changed: vec![], renamed: false, joined: vec![] },
+        "it has the last word"
+    );
 }
 
 #[test]

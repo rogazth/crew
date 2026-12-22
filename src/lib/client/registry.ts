@@ -1,7 +1,7 @@
 import { isOff } from "../envText";
 import { daemonInfo, remotesHost } from "../host";
 import { dispatchNotification } from "../notifications";
-import type { CentralStatus, MachineInfo, RemoteEnv, SessionsDeleted, Workspace } from "../protocol";
+import type { CentralJoinPair, CentralStatus, MachineInfo, RemoteEnv, SessionsDeleted, Workspace } from "../protocol";
 import type { Session } from "../types";
 import { isLoopback, movedTo } from "../remotes";
 import { Connection, EnvDown, type ConnStatus } from "./connection";
@@ -14,7 +14,7 @@ export { LOCAL, EnvDown };
 export type { ConnStatus };
 export const RAIL_ORDER = "rail_order";
 /** In a daemon's hello: it keeps the list of workspaces, or a copy of Central's. */
-const REGISTRY = "registry-v1";
+const REGISTRY = "registry-v2";
 /** Where this Mac keeps the machine picked to start each workspace's sessions on. */
 const START = "start:";
 
@@ -184,6 +184,11 @@ export function envOfNode(node: string): string | null {
 /** The machine keeping the list `envId` shares; null when its workspaces are its own. */
 export function centralOf(envId: string): string | null {
   return holders.keeperOf(envId);
+}
+
+/** The machine that answers for what everyone shares of the workspace: Central, or while it is off one with a copy. */
+export function sharedEnvOf(workspaceId: string): string {
+  return holders.sharedEnv(workspaceId);
 }
 
 /** Another machine's sessions in a workspace as last heard of, for while it is off. */
@@ -360,7 +365,6 @@ function maps(): RouteMaps {
       has: (id) => holders.knows(id),
     },
     shared: (id) => holders.sharedEnv(id),
-    icon: (id) => holders.defaultEnv(id),
     pane: (id) => holders.defaultEnv(id),
     session: sessionEnv,
     path: pathEnv,
@@ -514,6 +518,7 @@ function wire(conn: Connection) {
     // The rail reads another machine's workspaces from the cache: it is brought up to date first.
     if (event === "workspace-changed" && conn.envId !== LOCAL) void pullWorkspaces(conn);
     if (event === "central-registry") void pullShared(conn);
+    if (event === "workspaces-joined") join(payload as CentralJoinPair);
     for (const listener of listeners.get(event) ?? []) listener(payload, conn.envId);
   };
   conn.onReconnect = () => {
@@ -690,6 +695,18 @@ function noteRenumbered(before: Workspace[], after: Workspace[]) {
 /** The id a workspace of this Mac goes by now, when it changed since the window opened. */
 export function newIdOf(workspaceId: string): string | null {
   return renumbered.get(workspaceId) ?? null;
+}
+
+/** Two workspaces are one: what the window has of `from` is of `into`, on every machine, also one that is off. */
+function join({ from, into }: CentralJoinPair) {
+  for (const [was, now] of renumbered) if (now === from) renumbered.set(was, into);
+  renumbered.set(from, into);
+  renumbered.delete(into);
+  holders.join(from, into);
+  kept.join(from, into);
+  // Its machines still list it until they hear.
+  for (const env of connections.keys()) storeCache(env, holders.list(env).filter((row) => row.id !== from));
+  changed();
 }
 
 async function readOrder(): Promise<string[]> {

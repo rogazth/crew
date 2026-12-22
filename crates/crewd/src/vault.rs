@@ -39,6 +39,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::central::proposals;
 use crate::central::registry::{self, Registry};
 use crate::central::{self, Central};
 
@@ -434,6 +435,7 @@ impl VaultHost {
         let mut changes = self.changes.clone();
         let mut revocations = self.central.revocations();
         let mut list = self.central.registry.revisions();
+        let mut decided = self.central.registry.decisions();
         // Revoked since its token was read, it goes at once.
         revocations.mark_changed();
         let mut seat = self.central.arrive(&peer);
@@ -469,6 +471,17 @@ impl VaultHost {
                 Ok(()) = list.changed() => {
                     let rev = *list.borrow_and_update();
                     let event = proto::event(central::registry::EVENT, proto::CentralRegistry { rev });
+                    let Ok(event) = event.and_then(|e| serde_json::to_string(&e)) else { break "unwritable" };
+                    if !sent(&mut sink, event).await {
+                        break "write_failed";
+                    }
+                }
+                // Of its own agents' requests only.
+                Ok(done) = decided.recv() => {
+                    if !this.central.registry.is_of(peer, &done) {
+                        continue;
+                    }
+                    let event = proto::event(central::proposals::EVENT, &done);
                     let Ok(event) = event.and_then(|e| serde_json::to_string(&e)) else { break "unwritable" };
                     if !sent(&mut sink, event).await {
                         break "write_failed";
@@ -1097,7 +1110,7 @@ impl Link {
             tokio::spawn(self.clone().sync(store.clone(), connectors.clone()));
             return;
         }
-        if value["event"].as_str() == Some(registry::EVENT) {
+        if matches!(value["event"].as_str(), Some(registry::EVENT | proposals::EVENT)) {
             if self.is_listed() {
                 tokio::spawn(self.registry.clone().follow(self.clone(), false));
             }
@@ -1200,8 +1213,13 @@ impl Link {
         }
     }
 
+    /// Its Central's name.
+    pub(crate) fn vault_name(&self) -> &str {
+        &self.config.vault_name
+    }
+
     /// Waits for the link to be up, `most` at most, and asks it to try now.
-    async fn wait_up(&self, most: Duration) -> bool {
+    pub(crate) async fn wait_up(&self, most: Duration) -> bool {
         let stopped = || self.stopped.load(Ordering::SeqCst);
         if stopped() {
             return false;

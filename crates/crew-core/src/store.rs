@@ -3,6 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::central_changes::{Asking, Told};
+use crate::memory::Applied;
+
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS workspaces (
   id         TEXT PRIMARY KEY,
@@ -53,10 +56,15 @@ pub enum Changed<'a> {
 /// Told what changed (see [`Store::set_listener`]).
 pub type Listener = Arc<dyn Fn(Changed<'_>) + Send + Sync>;
 
+/// Takes an agent's change to the machine that keeps the workspaces, and says
+/// how it stands there and, when it was made, what it did (see [`Store::set_central`]).
+pub type Central = Arc<dyn Fn(Asking) -> Result<(Told, Option<Applied>), String> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
     listener: Arc<Mutex<Option<Listener>>>,
+    central: Arc<Mutex<Option<Central>>>,
     /// The folder the database is in: Crew's data dir, where what is kept beside it goes.
     dir: Option<PathBuf>,
 }
@@ -104,7 +112,12 @@ impl Store {
         if handed_back > 0 {
             tracing::info!(letters = handed_back, "store.recovered_letters");
         }
-        Ok(Self { conn: Arc::new(Mutex::new(conn)), listener: Arc::new(Mutex::new(None)), dir })
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+            listener: Arc::new(Mutex::new(None)),
+            central: Arc::new(Mutex::new(None)),
+            dir,
+        })
     }
 
     /// Crew's data dir, the database's folder.
@@ -130,6 +143,18 @@ impl Store {
     /// Who hears what changed: the daemon, which tells the window.
     pub fn set_listener(&self, listener: Listener) {
         *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener);
+    }
+
+    /// Who asks Central: the daemon, which holds the way there.
+    pub fn set_central(&self, central: Central) {
+        *self.central.lock().unwrap_or_else(|e| e.into_inner()) = Some(central);
+    }
+
+    /// Asks Central for an agent's change, and waits for the answer: never from a thread that serves others, nor
+    /// under the connection's lock.
+    pub(crate) fn ask_central(&self, asking: Asking) -> Result<(Told, Option<Applied>), String> {
+        let central = self.central.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        central.ok_or("The machine that keeps your workspaces can't be reached. Nothing was changed")?(asking)
     }
 
     fn changed(&self, what: Changed<'_>) {
@@ -753,6 +778,14 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         // Which machine an account waits for, apart from the line that says so.
         crate::connectors::migrate_v68(&tx)?;
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (68, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
+    if current < 69 {
+        let tx = conn.unchecked_transaction()?;
+        // The icons every machine shows, and what agents ask to change and changed in a workspace.
+        crate::central_icons::migrate_v69(&tx)?;
+        crate::central_changes::migrate_v69(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (69, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
     Ok(())

@@ -67,6 +67,18 @@ export class KeptSessions {
     for (const [envId, held] of this.rows) if (held.delete(workspaceId)) this.later(envId);
   }
 
+  /** One workspace was joined into another: its sessions are of that one. */
+  join(from: string, into: string) {
+    for (const [envId, held] of this.rows) {
+      const moved = held.get(from);
+      if (!moved) continue;
+      held.delete(from);
+      const there = held.get(into) ?? [];
+      const known = new Set(there.map((row) => row.id));
+      this.put(envId, into, [...there, ...moved.flatMap((row) => (known.has(row.id) ? [] : [{ ...row, workspaceId: into }]))]);
+    }
+  }
+
   drop(envId: string) {
     clearTimeout(this.timers.get(envId));
     this.timers.delete(envId);

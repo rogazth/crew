@@ -584,6 +584,19 @@ unavailable: string | null,
 tools: Array<ConnectorTool>, };
 
 /**
+ * An account that is on in only one of the two (`workspace_id`), and with
+ * them joined is on for what ran in the other.
+ */
+export type CentralJoinGain = { accountId: string, workspaceId: string, };
+
+/**
+ * Two workspaces that look like the same one, `from` the newer. Also what
+ * `central_join_dismiss` and `central_join_preview` take, and
+ * `workspaces-joined` pushes once they are one on the machine that says it.
+ */
+export type CentralJoinPair = { from: string, into: string, };
+
+/**
  * A machine, by the id it gave itself (`Hello::node`) and the name it has on Central.
  */
 export type CentralMachine = { node: string, name: string, };
@@ -594,9 +607,25 @@ export type CentralMachine = { node: string, name: string, };
 export type CentralPlacement = { workspaceId: string, node: string, root: string, };
 
 /**
+ * `central_proposal_decide`: the person's word on what an agent of any
+ * machine asked to change. `id` is the card's. Answers how the card ended.
+ */
+export type CentralProposalDecide = { id: string, approve: boolean, };
+
+/**
  * `central-registry`: the list of workspaces, or where their folders are, changed.
  */
 export type CentralRegistry = { rev: number, };
+
+/**
+ * `central_registry_log`: the changes agents made to a workspace, latest first.
+ */
+export type CentralRegistryLog = { workspaceId: string, };
+
+/**
+ * `central_registry_undo`: puts back what one of them replaced.
+ */
+export type CentralRegistryUndo = { id: number, };
 
 /**
  * A repository of a workspace no machine has yet: where each one gets it.
@@ -627,6 +656,19 @@ node: string,
 central: CentralMachine | null, machines: Array<CentralMachine>, placements: Array<CentralPlacement>, };
 
 export type CentralWorkspaceCreate = { name: string, repos: Array<CentralRepo>, };
+
+/**
+ * `central_workspaces_merge`: `from` becomes part of `into`, called and described so.
+ */
+export type CentralWorkspacesMerge = { from: string, into: string, name: string, description: string, 
+/**
+ * The icon is the one of `from`.
+ */
+iconOfFrom: boolean, 
+/**
+ * Accounts of `central_join_preview` that are to be off in the one that stays.
+ */
+leaveOut: Array<string>, };
 
 /**
  * A session's `/` menu as it stood when it was read.
@@ -2786,6 +2828,33 @@ export type WorkspaceAccountSet = { workspaceId: string, provider: string, accou
  * links to into its own folder; all of them, or `key`'s.
  */
 export type WorkspaceBringIn = { id: string, key?: string, };
+
+/**
+ * One change an agent made to a workspace.
+ */
+export type WorkspaceChange = { id: number, kind: WorkspaceChangeKind, 
+/**
+ * What it says since: the description, or the rule.
+ */
+text: string | null, 
+/**
+ * What it said before.
+ */
+before: string | null, 
+/**
+ * The session's name when it made it.
+ */
+who: string, sessionId: string, node: string, 
+/**
+ * The machine's name; none for one no longer connected.
+ */
+machine: string | null, at: number, undone: boolean, 
+/**
+ * What it left is still there, so it can be taken back.
+ */
+undoable: boolean, };
+
+export type WorkspaceChangeKind = "description" | "ruleAdd" | "ruleEdit" | "ruleRemove" | "icon";
 
 /**
  * A workspace's description or rules changed without its own window writing them (a session did, for the

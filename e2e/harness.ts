@@ -1426,12 +1426,18 @@ export type RemoteDaemon = {
  * added to Crew's address book the way Settings would, and the window reloads.
  * `direct` dials it with no tunnel, as one on the tailnet, which is what the
  * other machines need to reach a vault: 127.1 is loopback by a name Crew
- * doesn't take for one.
+ * doesn't take for one. `before` runs with it serving and Crew not knowing it:
+ * what it had made on its own.
  */
 export async function addRemote(
   crew: Crew,
   name = "devbox",
-  opts: { latencyMs?: number; direct?: boolean; env?: Record<string, string> } = {},
+  opts: {
+    latencyMs?: number;
+    direct?: boolean;
+    env?: Record<string, string>;
+    before?: (remote: Pick<RemoteDaemon, "port" | "token">) => Promise<void>;
+  } = {},
 ): Promise<RemoteDaemon> {
   // The machine is reached through an ssh tunnel, as a real one without Tailscale is.
   if (!opts.direct) await enableSsh(crew);
@@ -1467,6 +1473,11 @@ export async function addRemote(
   };
   await start();
   const token = (await readFile(path.join(dataDir, "token"), "utf8")).trim();
+  if (opts.before)
+    await opts.before({ port, token }).catch(async (error: unknown) => {
+      await stop();
+      throw error;
+    });
   // Crew dials the delaying proxy when there is one; the harness's own RPCs go straight.
   const proxy = opts.latencyMs ? await delayProxy(port, opts.latencyMs) : null;
   const stopAll = async () => {
@@ -1507,7 +1518,7 @@ export async function openFolderOn(crew: Crew, remote: RemoteDaemon, dir: string
   return workspace;
 }
 
-export function remoteRequest<T>(remote: RemoteDaemon, method: string, params: object = {}): Promise<T> {
+export function remoteRequest<T>(remote: Pick<RemoteDaemon, "port" | "token">, method: string, params: object = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${remote.port}`);
     const timer = setTimeout(() => {

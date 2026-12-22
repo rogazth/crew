@@ -16,7 +16,7 @@ import { startAddAccount, ui } from "./lib";
 import { needsTailscale } from "./vault";
 import { accountOf, actions, connectorOf, useIntegrations, type Source } from "./store";
 
-function Check({ checked }: { checked: boolean }) {
+export function Check({ checked }: { checked: boolean }) {
   return (
     <span
       aria-hidden

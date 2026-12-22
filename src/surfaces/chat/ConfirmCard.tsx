@@ -3,11 +3,11 @@ import { memo, useState, useSyncExternalStore } from "react";
 import { Button } from "../../chrome/kit";
 import { FaceTile, WorkspaceTile } from "../../chrome/WorkspaceTile";
 import { useImageSrc } from "../../hooks/useImageSrc";
-import * as api from "../../lib/api";
 import type { Block } from "../../lib/blocks";
 import { confirmCopy, iconLine, settledLine } from "../../lib/confirmCopy";
 import { subscribePlaces, workspacesKnown } from "../../lib/placeStore";
 import type { BlockConfirm, ConfirmKind } from "../../lib/protocol";
+import { answerCard } from "../../lib/sharedWorkspaces";
 import { StepLine } from "./StepLine";
 import { useChatEnv, useChatSession } from "./context";
 
@@ -18,6 +18,9 @@ const ICONS: Record<ConfirmKind, typeof BrainIcon> = {
   workspaceRules: FolderIcon,
   workspaceIcon: ImageIcon,
 };
+
+/** How long an answered card waits to settle: one of another machine hears back from Central first. */
+const SETTLES = 5_000;
 
 /**
  * A change the agent asked for and waits on the user to confirm, drawn as an
@@ -31,6 +34,7 @@ export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block:
   const session = useChatSession();
   const image = useImageSrc(confirm?.image ?? "", useChatEnv());
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   if (!confirm) return null;
   const found = marked === block.id ? " crew-found" : "";
   const Icon = ICONS[confirm.kind];
@@ -52,8 +56,15 @@ export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block:
   const answer = (apply: boolean) => {
     if (!session || busy) return;
     setBusy(true);
-    // The card settles when the daemon says so; a failed call leaves it to try again.
-    void api.confirmAnswer({ sessionId: session.id, confirmId: confirm.id, apply }).catch(() => undefined).finally(() => setBusy(false));
+    setError(null);
+    answerCard(session.id, confirm, apply).then(
+      // The card settles when its machine says so, a moment later; if it never does, it can be answered again.
+      () => window.setTimeout(() => setBusy(false), SETTLES),
+      (failure) => {
+        setError(failure instanceof Error ? failure.message : String(failure));
+        setBusy(false);
+      },
+    );
   };
   return (
     <div role="group" aria-label={copy.title} className={`crew-card my-2${found}`} data-approval-card data-block={block.id} data-confirm="pending">
@@ -72,6 +83,11 @@ export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block:
         </span>
       </div>
       {confirm.kind === "workspaceIcon" ? <IconChange confirm={confirm} image={image} unread={unread} workspaceId={session?.workspaceId} /> : <TextChange confirm={confirm} />}
+      {error && (
+        <p role="alert" className="text-[12px] leading-4 text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 });

@@ -56,6 +56,24 @@ describe("KeptSessions", () => {
     expect(store).not.toHaveBeenCalled();
   });
 
+  it("moves the sessions of a joined workspace on every machine, once each, and keeps them so", () => {
+    const { it: held, store } = kept();
+    held.put("vps", "from", [row("a", "from"), row("b", "from")]);
+    held.put("vps", "into", [row("b", "into"), row("c", "into")]);
+    held.put("studio", "from", [row("d", "from")]);
+    held.join("from", "into");
+    expect(held.of("vps", "into").map(({ id, workspaceId }) => [id, workspaceId])).toEqual([
+      ["b", "into"],
+      ["c", "into"],
+      ["a", "into"],
+    ]);
+    expect(held.of("studio", "into").map((session) => session.id)).toEqual(["d"]);
+    vi.runAllTimers();
+    const next = kept().it;
+    next.load("vps", store.mock.calls.find(([env]) => env === "vps")![1]);
+    expect(next.all("vps").every((session) => session.workspaceId === "into")).toBe(true);
+  });
+
   it("starts empty from something unreadable, and keeps what it heard before loading", () => {
     const { it: held } = kept();
     held.load("vps", "{not json");

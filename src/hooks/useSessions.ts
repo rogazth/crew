@@ -10,7 +10,7 @@ import { showToast } from '../lib/toasts';
 import { reloadBotFaces } from './useBotFaces';
 import { drafts } from './useDraft';
 import { useWorkspaceMachines } from './useEnvLinks';
-import type { Greet, SessionCreated, SessionsDeleted, SessionUpdated } from '../lib/protocol';
+import type { CentralJoinPair, Greet, SessionCreated, SessionsDeleted, SessionUpdated } from '../lib/protocol';
 import type { Autonomy, Session, SessionKind, SessionStatus } from '../lib/types';
 
 type CreateInput = {
@@ -54,6 +54,17 @@ function withHeard(registry: Registry, sessions: Session[]): Registry {
     next = { ...next, [session.workspaceId]: [...list, session] };
   }
   return next;
+}
+
+/** The sessions of `from` are `into`'s now. */
+function joinedInto(registry: Registry, from: string, into: string): Registry {
+  const { [from]: moved, ...rest } = registry;
+  if (!moved) return registry;
+  const there = rest[into];
+  // Never shown here: its own are asked for with these when it is.
+  if (!there) return { ...rest, [into]: moved.map((session) => ({ ...session, workspaceId: into })) };
+  const known = new Set(there.map((session) => session.id));
+  return { ...rest, [into]: [...there, ...moved.flatMap((session) => (known.has(session.id) ? [] : [{ ...session, workspaceId: into }]))] };
 }
 
 /**
@@ -136,6 +147,18 @@ export function useSessions(workspaceId: string | null) {
       cancelled = true;
     };
   }, [several, workspaceId]);
+
+  // Two workspaces are one: the rows go along at once, and the machine that says so is asked for its whole list.
+  useEffect(() => {
+    const off = client.on('workspaces-joined', (payload, env) => {
+      const { from, into } = payload as CentralJoinPair;
+      setRegistry((prev) => joinedInto(prev, from, into));
+      asked.current.delete(askedKey(env, from));
+      asked.current.delete(askedKey(env, into));
+      setRetry((n) => n + 1);
+    });
+    return () => off();
+  }, []);
 
   // Asks again in a while, for whatever is on screen then.
   useEffect(() => {
