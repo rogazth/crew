@@ -117,6 +117,9 @@ pub fn mark_seen(store: &Store, session_id: &str, now: &Parts, changes: &Changes
         if changes.workspace {
             seen.workspace = now.workspace.clone();
         }
+        if changes.text {
+            seen.untold = false;
+        }
         for id in changes.added.iter().chain(&changes.edited) {
             if let Some(digest) = now.rules.get(id) {
                 seen.rules.insert(*id, digest.clone());
@@ -240,6 +243,8 @@ pub fn absorb_rule(store: &Store, session_id: &str, rule_id: i64, digest: Option
 /// What differs between what a session knows and what is so now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
+    /// The text itself was written again, and the conversation has only read the earlier one.
+    pub text: bool,
     pub name: bool,
     pub description: bool,
     pub workspace: bool,
@@ -258,6 +263,7 @@ impl Changes {
 /// description or rules in its parts (a subagent's), those never differ.
 pub fn diff(seen: &Parts, now: &Parts) -> Changes {
     let mut changes = Changes {
+        text: seen.untold && !now.untold,
         name: seen.name != now.name,
         description: seen.description != now.description,
         workspace: seen.workspace != now.workspace,
@@ -305,6 +311,7 @@ mod tests {
             description: description.into(),
             workspace: "w".into(),
             rules: rules.iter().map(|(id, digest)| (*id, digest.to_string())).collect(),
+            untold: false,
         }
     }
 

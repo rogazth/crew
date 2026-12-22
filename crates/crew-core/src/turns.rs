@@ -1310,6 +1310,7 @@ impl TurnHost {
             .flatten()
             .and_then(|row| row.provider_session_id)
             .filter(|id| !id.is_empty());
+        let mut untold = false;
         if let Some(frozen) = crate::prompt_state::get(&self.store, &session.id) {
             // Claude and Codex are handed the prompt with every process or turn, so a session's from before it
             // was told how Crew works is written again, once. The others read theirs only as they begin.
@@ -1319,14 +1320,17 @@ impl TurnHost {
             if frozen.conversation == conversation && !outdated {
                 return frozen;
             }
+            // Codex reads the text of every turn. Claude records the one a conversation began with and sends that
+            // until it compacts, whatever a later launch passes (measured on 2.1.354): it is told in a note.
+            untold = outdated && frozen.conversation == conversation && conversation.is_some() && session.provider == "claude";
             crate::prompt_state::clear(&self.store, &session.id);
         }
-        let seen = self.prompt_parts(session);
+        let base = self.prompt_parts(session);
         let frozen = crate::prompt_state::Frozen {
             conversation,
             text: self.persona(session, harness, mcp, cwd).unwrap_or_default(),
-            base: seen.clone(),
-            seen,
+            seen: crate::prompts::Parts { untold, ..base.clone() },
+            base,
         };
         crate::prompt_state::put(&self.store, &session.id, &frozen);
         frozen
@@ -1431,6 +1435,9 @@ impl TurnHost {
         }
         let workspace = crate::prompts::Workspace::read(&self.store, &session.workspace_id);
         let mut notes = Vec::new();
+        if changes.text {
+            notes.push(crate::prompts::instructions_update(&frozen.text));
+        }
         if driven(session) == Some(Driven::Bot) {
             let name = changes.name.then_some(session.name.as_str());
             let description = changes.description.then_some(session.description.as_str());
@@ -8322,6 +8329,17 @@ mod mailbox_tests {
             assert_eq!(world.host.system_prompt(&mine, Harness::Mcp, true, &cwd), told, "{provider}: written once");
             let kept = crate::prompt_state::get(store, &mine.id).expect("row");
             assert_eq!(kept.conversation, old.conversation, "{provider}: it is the same conversation");
+            // Claude goes on sending the text the conversation began with: it is told the new one, once.
+            assert_eq!(kept.seen.untold, provider == "claude", "{provider}");
+            mine = crate::session::get(store, mine.id.clone()).unwrap().unwrap();
+            mine.provider = provider.into();
+            let note = world.host.instruction_notes(&mine, &cwd, true, None);
+            assert_eq!(note.starts_with("<instructions_update>\n") && note.contains("<session>"), provider == "claude", "{note}");
+            world.host.seal_notes(&mine.id);
+            assert_eq!(world.host.instruction_notes(&mine, &cwd, true, None), "", "{provider}: told once");
+            // A compaction has the CLI send the new text: nothing to say again.
+            crate::prompt_state::resend(store, &mine.id);
+            assert_eq!(world.host.instruction_notes(&mine, &cwd, true, None), "", "{provider}");
         }
         // A bot's is not touched by this: its episode is what cuts it.
         let bot = begun(&world, &ws, "bot", "Lead");
