@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyUpdated, editQueue, editRegistry, type SessionEdit } from "./sessionList";
+import { applyUpdated, editQueue, editRegistry, inOrder, withListed, type SessionEdit } from "./sessionList";
 import type { Session } from "./types";
 
 const row = (id: string, fields: Partial<Session> = {}) => ({ id, name: id, status: "idle", ...fields }) as Session;
@@ -32,6 +32,23 @@ describe("applyUpdated", () => {
 
   it("takes the idle the daemon left once a failed turn was read", () => {
     expect(applyUpdated(row("a", { status: "error" }), row("a", { status: "idle" }))).toMatchObject({ status: "idle" });
+  });
+});
+
+describe("a workspace's sessions from several machines", () => {
+  const ids = (list: Session[]) => list.map((session) => session.id);
+  const rank = (id: string) => (id.startsWith("vps") ? 1 : 0);
+
+  it("takes one machine's answer and leaves the others' alone", () => {
+    const held = [row("mac1"), row("vps1"), row("vps2")];
+    const next = withListed(held, [row("vps3"), row("vps1")], new Set(["vps2"]), rank);
+    expect(ids(next)).toEqual(["mac1", "vps3", "vps1"]);
+  });
+
+  it("follows the order the user gave, with new ones after", () => {
+    const list = [row("mac1"), row("mac2"), row("vps1")];
+    expect(ids(inOrder(list, ["vps1", "mac2"]))).toEqual(["vps1", "mac2", "mac1"]);
+    expect(inOrder(list, undefined)).toBe(list);
   });
 });
 

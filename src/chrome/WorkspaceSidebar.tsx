@@ -8,7 +8,8 @@
 //   sessions  grouped as the view menu says, and each line says only what its
 //             group does not: no grouping or by status, two lines with the
 //             worktree under the name; by worktree, or with the worktree
-//             hidden, one line
+//             hidden, one line. A second line also names the machine, once the
+//             workspace has sessions on another one
 //
 // No worktree is "current": a session belongs to one and says so.
 import {
@@ -32,6 +33,10 @@ import { ProviderIcon } from "./ProviderIcon";
 import { RenameRow } from "./RenameRow";
 import { SortableItem, SortableList } from "./SortableList";
 import { StatusDot } from "./StatusDot";
+import { EnvGlyph } from "./EnvBits";
+import { useEnvOf } from "../hooks/useEnvLinks";
+import { useSessionMachines, type SessionMachine } from "../hooks/useOff";
+import { LOCAL, machineOfSession } from "../lib/client/registry";
 import { useNow } from "../hooks/useNow";
 import { useSidebarPrefs } from "../hooks/useSidebarPrefs";
 import { withKeys } from "../lib/commands";
@@ -92,8 +97,12 @@ const urgent = (s: Session) => Boolean(s.paused) || s.status === "needs-input" |
 /** Finished, and you have not looked: crewd's done (until Mark as Read or opening it), or an idle row with news past what you read. */
 const unread = (s: Session, activeId: string | null) => s.id !== activeId && (s.status === "done" || (s.status === "idle" && unseen(s)));
 
-/** The one dot a line shows: its status, with pauses, failures and unread news folded in. */
-function dotOf(s: Session, activeId: string | null): SessionStatus {
+/**
+ * The one dot a line shows: its status, with pauses, failures and unread news
+ * folded in. A machine that is off left its sessions with the status they had.
+ */
+function dotOf(s: Session, activeId: string | null, off: boolean): SessionStatus {
+  if (off) return "idle";
   if (s.paused) return "needs-input";
   if (failedUnseen(s)) return "error";
   if (unread(s, activeId)) return "done";
@@ -109,7 +118,8 @@ const STATUS_GROUPS = [
 
 const IDLE_KEY = "status:idle";
 
-function bucketOf(s: Session, activeId: string | null): (typeof STATUS_GROUPS)[number]["id"] {
+function bucketOf(s: Session, activeId: string | null, off: boolean): (typeof STATUS_GROUPS)[number]["id"] {
+  if (off) return "idle";
   if (urgent(s)) return "needs";
   if (running(s)) return "running";
   if (unread(s, activeId)) return "unread";
@@ -192,15 +202,21 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const activeId = props.activeSessionId;
   const main = props.worktrees.find((tree) => tree.main)?.path ?? props.workspace.path;
   const pathOf = useCallback((s: Session) => sessionPath(s, props.workspace, props.worktrees), [props.workspace, props.worktrees]);
-  const treeOf = (s: Session) => props.worktrees.find((t) => t.path === pathOf(s));
-  // A search finds a session by the worktree its second line names; a bot's tile names none. Home has none.
+  const machineOf = useSessionMachines(props.sessions);
+  // The worktrees listed are the active machine's: the same path on another one is another folder.
+  const activeEnv = useEnvOf(props.workspace.id);
+  const here = useCallback((s: Session) => (machineOfSession(s.id) ?? LOCAL) === activeEnv, [activeEnv]);
+  const treeOf = useCallback(
+    (s: Session) => (here(s) ? props.worktrees.find((t) => t.path === pathOf(s)) : undefined),
+    [here, pathOf, props.worktrees],
+  );
+  // A search finds a session by the worktree and the machine its second line names; a bot's tile names none.
   const placeOf = useCallback(
     (s: Session) => {
-      if (props.home) return undefined;
-      const tree = props.worktrees.find((t) => t.path === pathOf(s));
-      return tree && worktreeLabel(tree);
+      const tree = props.home ? undefined : treeOf(s);
+      return [tree && worktreeLabel(tree), machineOf(s).name].filter(Boolean).join(" ") || undefined;
     },
-    [pathOf, props.home, props.worktrees],
+    [machineOf, props.home, treeOf],
   );
 
   // "Rename" on the rail's mark lands here, on the name it renames.
@@ -224,8 +240,8 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     [prefs, props.sessions],
   );
   const terminals = useMemo(
-    () => (arranged?.terminals ?? []).filter((s) => props.home || !hiddenTrees.includes(pathOf(s))),
-    [arranged, hiddenTrees, pathOf, props.home],
+    () => (arranged?.terminals ?? []).filter((s) => props.home || !here(s) || !hiddenTrees.includes(pathOf(s))),
+    [arranged, here, hiddenTrees, pathOf, props.home],
   );
 
   const failing = useMemo(() => {
@@ -247,19 +263,30 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     [activeId, expanded, filtering, mode, now, prefs],
   );
   const live = useMemo<Section[]>(() => {
-    if (mode === "worktree")
-      return props.worktrees
+    if (mode === "worktree") {
+      const trees: Section[] = props.worktrees
         .filter((tree) => !hiddenTrees.includes(tree.path))
-        .map((tree) => ({ key: `tree:${tree.path}`, tree, sessions: terminals.filter((s) => pathOf(s) === tree.path) }))
-        .filter((section) => !filtering || section.sessions.length > 0);
+        .map((tree) => ({ key: `tree:${tree.path}`, tree, sessions: terminals.filter((s) => here(s) && pathOf(s) === tree.path) }));
+      // Another machine's worktrees are not listed, nor are the active one's while it is off: each is one group.
+      const machines = new Map<string, Section>();
+      for (const s of terminals) {
+        const { name, off } = machineOf(s);
+        if (here(s) && !(off && props.worktrees.length === 0)) continue;
+        const key = `machine:${machineOfSession(s.id) ?? LOCAL}`;
+        const section = machines.get(key);
+        if (section) section.sessions.push(s);
+        else machines.set(key, { key, label: name ?? "This Mac", sessions: [s] });
+      }
+      return [...trees, ...machines.values()].filter((section) => !filtering || section.sessions.length > 0);
+    }
     if (mode === "status")
       return STATUS_GROUPS.map((group) => ({
         key: `status:${group.id}`,
         label: group.label,
-        sessions: terminals.filter((s) => bucketOf(s, activeId) === group.id),
+        sessions: terminals.filter((s) => bucketOf(s, activeId, machineOf(s).off !== null) === group.id),
       })).filter((section) => section.sessions.length > 0);
     return [{ key: "sessions", sessions: terminals }];
-  }, [activeId, filtering, hiddenTrees, mode, pathOf, props.worktrees, terminals]);
+  }, [activeId, filtering, here, hiddenTrees, machineOf, mode, pathOf, props.worktrees, terminals]);
 
   // Rows stay put while the pointer is over the list, or a row's menu or rename is open: what moved
   // goes to its place once the pointer leaves. A find lists its matches as they are.
@@ -356,12 +383,14 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     [],
   );
 
+  const dot = (session: Session) => dotOf(session, activeId, machineOf(session).off !== null);
   const card = (session: Session): CardProps => ({
     session,
     prefs: prefs!,
     active: session.id === activeId,
     selected: selected.has(session.id),
-    dot: dotOf(session, activeId),
+    dot: dot(session),
+    machine: machineOf(session),
     menuOpen: menu?.kind === "session" && menu.session.id === session.id,
     minute,
     actions,
@@ -379,15 +408,16 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const sessionRow = (session: Session) => {
     const editing = session.id === renaming ? rename(session) : null;
     const tree = treeOf(session);
-    // No worktree to name (Home, or a main checkout with no branch): no second line to say so.
-    if (mode === "worktree" || !showTree || !tree || (tree.main && !tree.branch))
+    // No worktree to name (Home, or a main checkout with no branch) and no machine: no second line to say so.
+    const named = !props.home && showTree && tree && !(tree.main && !tree.branch) ? tree : undefined;
+    if (mode === "worktree" || (!named && !machineOf(session).name))
       return editing ? (
         <RenameRow key={session.id} className="h-8 px-1" {...editing} />
       ) : (
         <Line key={session.id} {...card(session)} />
       );
     return (
-      <TwoLines key={session.id} {...card(session)} tree={tree} editing={editing} />
+      <TwoLines key={session.id} {...card(session)} tree={named} editing={editing} />
     );
   };
 
@@ -494,7 +524,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                       tree={section.tree}
                       open={isOpen}
                       count={section.sessions.length}
-                      loudest={loudest(section.sessions, activeId)}
+                      loudest={loudest(section.sessions.map(dot))}
                       showDiff={shows(prefs, "diff")}
                       onRemove={() => !section.tree!.main && props.onRemoveWorktree(section.tree!)}
                       onFold={(next) => fold(section.key, next)}
@@ -532,7 +562,8 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
                 </div>
               );
             })}
-          {prefs && empty && mode !== "worktree" &&
+          {/* By worktree, each heading starts its own; a workspace with no folder here yet has no headings. */}
+          {prefs && empty && (mode !== "worktree" || !props.workspace.path) &&
             (filtering ? (
               <p className="px-2 py-1.5 text-[12px] text-placeholder">No matches</p>
             ) : (
@@ -606,7 +637,7 @@ function WorkspaceBanner({
   onRename: (name: string) => void;
 }) {
   return (
-    <div data-banner title={naming ? undefined : workspace.path} className="flex h-12 items-center gap-2 px-3.5">
+    <div data-banner title={naming ? undefined : workspace.path || undefined} className="flex h-12 items-center gap-2 px-3.5">
       <WorkspaceTile workspace={workspace} size="sm" />
       {naming ? (
         <NameField
@@ -701,8 +732,7 @@ function NewSessionRow({ onClick }: { onClick: () => void }) {
   );
 }
 
-function loudest(sessions: Session[], activeId: string | null): SessionStatus {
-  const dots = sessions.map((s) => dotOf(s, activeId));
+function loudest(dots: SessionStatus[]): SessionStatus {
   for (const status of ["needs-input", "error", "working", "starting", "done"] as const) if (dots.includes(status)) return status;
   return "idle";
 }
@@ -853,6 +883,8 @@ type CardProps = {
   selected: boolean;
   /** Its status with pauses, failures and unread news folded in. */
   dot: SessionStatus;
+  /** One object per machine, kept while nothing about it changes. */
+  machine: SessionMachine;
   /** Its menu is up: the ellipsis that opens it stays shown. */
   menuOpen: boolean;
   /** The minute it is drawn in: "3m" under its name moves on without the row changing. */
@@ -919,7 +951,7 @@ function cardKeys(on: { rename?: (() => void) | undefined; menu: (point: MenuPoi
 }
 
 /** A bot, as today: its face and its name, its status on the face's corner. */
-const Tile = memo(function Tile({ session, active, selected, failed, actions }: CardProps & { failed: boolean }) {
+const Tile = memo(function Tile({ session, active, selected, failed, machine, actions }: CardProps & { failed: boolean }) {
   return (
     <button
       type="button"
@@ -929,19 +961,20 @@ const Tile = memo(function Tile({ session, active, selected, failed, actions }: 
       onClick={(event) => actions.select(session, event)}
       onContextMenu={(event) => actions.menu(menuFromEvent(event), session)}
       onKeyDown={cardKeys({ rename: () => actions.edit(session), menu: (point) => actions.menu(point, session), clear: actions.clear, remove: () => actions.remove(session) })}
-      title={session.description || session.name}
+      title={[session.description || session.name, whereLine(machine)].filter(Boolean).join("\n")}
       aria-current={active ? "page" : undefined}
       aria-label={session.name}
       className={`flex w-full min-w-0 flex-col items-center gap-1 rounded-xl px-1 pt-2 pb-1.5 transition-colors duration-150 ease-out ${SURFACE(active, selected)} ${FOCUS}`}
     >
       <span className="relative">
-        <BotAvatar seed={session.id} bare animated={session.status === "working"} className="size-10" />
-        <Badge status={session.status} />
-        {failed && (
+        <BotAvatar seed={session.id} bare animated={session.status === "working" && !machine.off} className="size-10" />
+        {!machine.off && <Badge status={session.status} />}
+        {failed && !machine.off && (
           <span role="img" aria-label="A session it started failed" title="A session it started failed" className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-danger ring-2 ring-sidebar" />
         )}
       </span>
       <span className={`w-full truncate text-center text-[12px] ${active ? "font-medium" : ""}`}>{session.name}</span>
+      {machine.off && <span className="-mt-1 w-full truncate text-center text-[11px] text-text-muted tabular-nums">{machine.off}</span>}
     </button>
   );
 });
@@ -969,11 +1002,33 @@ function Badge({ status }: { status: SessionStatus }) {
   );
 }
 
-const titleOf = (session: Session) =>
-  `${session.name}\n${providerLine(session.provider, session.model)}${session.launchedBy ? `\nStarted by ${session.launchedByName ?? "a session"}` : ""}`;
+/** "On studio", and that it is off when it is. */
+const whereLine = ({ name, off }: SessionMachine) => (name ? `On ${name}${off ? ` (${off.toLowerCase()})` : ""}` : null);
+
+const titleOf = (session: Session, machine: SessionMachine) =>
+  [
+    session.name,
+    providerLine(session.provider, session.model),
+    session.launchedBy ? `Started by ${session.launchedByName ?? "a session"}` : null,
+    whereLine(machine),
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+/** When the session last moved or, while its machine is off, since when it is. */
+function When({ session, prefs, machine, className }: { session: Session; prefs: SidebarPrefs; machine: SessionMachine; className: string }) {
+  if (machine.off)
+    return (
+      <span data-off className="shrink-0 text-text-muted tabular-nums">
+        {machine.off}
+      </span>
+    );
+  if (!shows(prefs, "updated")) return null;
+  return <span className={`shrink-0 tabular-nums ${className}`}>{elapsed(session.updatedAt)}</span>;
+}
 
 /** A session on one line, under its worktree's heading: what runs it, its name, when, its dot. */
-const Line = memo(function Line({ session, prefs, active, selected, dot, menuOpen, actions }: CardProps) {
+const Line = memo(function Line({ session, prefs, active, selected, dot, machine, menuOpen, actions }: CardProps) {
   const onMenu = (point: MenuPoint) => actions.menu(point, session);
   return (
     <div className="group/row relative">
@@ -985,14 +1040,14 @@ const Line = memo(function Line({ session, prefs, active, selected, dot, menuOpe
         onClick={(event) => actions.select(session, event)}
         onContextMenu={(event) => onMenu(menuFromEvent(event))}
         onKeyDown={cardKeys({ rename: () => actions.rename(session.id), menu: onMenu, clear: actions.clear, remove: () => actions.remove(session) })}
-        title={titleOf(session)}
+        title={titleOf(session, machine)}
         aria-current={active ? "page" : undefined}
         className={`flex h-8 w-full items-center gap-2.5 rounded-chrome px-2 text-left transition-colors duration-150 ease-out ${SURFACE(active, selected)} ${FOCUS}`}
       >
         <ProviderIcon provider={session.provider} className="size-4" />
         <span className={`min-w-0 flex-1 truncate ${active || dot === "done" ? "font-medium" : ""}`}>{session.name}</span>
-        <span className={`flex shrink-0 items-center gap-2.5 ${UNDER_MENU(menuOpen)}`}>
-          {shows(prefs, "updated") && <span className="shrink-0 text-[12px] text-text-muted tabular-nums">{elapsed(session.updatedAt)}</span>}
+        <span className={`flex shrink-0 items-center gap-2.5 text-[12px] ${UNDER_MENU(menuOpen)}`}>
+          <When session={session} prefs={prefs} machine={machine} className="text-text-muted" />
           {shows(prefs, "status") && <StatusDot status={dot} />}
         </span>
       </button>
@@ -1003,8 +1058,9 @@ const Line = memo(function Line({ session, prefs, active, selected, dot, menuOpe
 
 /**
  * A session on two lines: what runs it, its name and its dot; under the name,
- * the worktree it belongs to and when it last moved. Renaming swaps the name
- * for the field and keeps the second line where it was.
+ * the worktree it belongs to, its machine when it is not a given, and when it
+ * last moved. Renaming swaps the name for the field and keeps the second line
+ * where it was.
  */
 const TwoLines = memo(function TwoLines({
   session,
@@ -1013,11 +1069,12 @@ const TwoLines = memo(function TwoLines({
   selected,
   dot,
   tree,
+  machine,
   editing,
   menuOpen,
   actions,
 }: CardProps & {
-  tree: Worktree;
+  tree: Worktree | undefined;
   editing: { initial: string; onCommit: (name: string) => void; onCancel: () => void } | null;
 }) {
   const onMenu = (point: MenuPoint) => actions.menu(point, session);
@@ -1025,10 +1082,18 @@ const TwoLines = memo(function TwoLines({
   const second = (
     <span className="flex h-4 min-w-0 items-center gap-2.5 text-[11.5px] text-text-muted">
       <span className="grid w-4 shrink-0 place-items-center">
-        <TreeGlyph tree={tree} className="size-3 shrink-0" />
+        {tree ? <TreeGlyph tree={tree} className="size-3 shrink-0" /> : <EnvGlyph remote={machine.remote} className="size-3" />}
       </span>
-      <span className="min-w-0 flex-1 truncate">{worktreeLabel(tree)}</span>
-      {shows(prefs, "updated") && <span className="shrink-0 text-placeholder tabular-nums">{elapsed(session.updatedAt)}</span>}
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        {tree && <span className="min-w-0 truncate">{worktreeLabel(tree)}</span>}
+        {machine.name && (
+          <span data-row-machine className={`flex min-w-0 items-center gap-1 ${tree ? "max-w-[55%] shrink-0" : ""}`}>
+            {tree && <EnvGlyph remote={machine.remote} className="size-3" />}
+            <span className="min-w-0 truncate">{machine.name}</span>
+          </span>
+        )}
+      </span>
+      <When session={session} prefs={prefs} machine={machine} className="text-placeholder" />
     </span>
   );
   const icon = (
@@ -1057,7 +1122,7 @@ const TwoLines = memo(function TwoLines({
         onClick={(event) => actions.select(session, event)}
         onContextMenu={(event) => onMenu(menuFromEvent(event))}
         onKeyDown={cardKeys({ rename: () => actions.rename(session.id), menu: onMenu, clear: actions.clear, remove: () => actions.remove(session) })}
-        title={titleOf(session)}
+        title={titleOf(session, machine)}
         aria-current={active ? "page" : undefined}
         className={`flex w-full flex-col gap-0.5 rounded-chrome px-2 py-1 text-left transition-colors duration-150 ease-out ${SURFACE(active, selected)} ${FOCUS}`}
       >

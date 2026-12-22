@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { publishWorkspaces } from "../lib/placeStore";
 import { client } from "../lib/client";
-import { onWorkspacesChanged } from "../lib/client/registry";
+import { homeEnvOf, newIdOf, onWorkspacesChanged, workspaceOn } from "../lib/client/registry";
+import { useEnvOf } from "./useEnvLinks";
 import type { Workspace } from "../lib/types";
 import { reloader, type Reloader } from "../lib/reloader";
 import { showFailure } from "./useSessions";
@@ -28,11 +29,13 @@ export function useWorkspaces() {
     shown.current = activeId ?? shown.current;
   }, [activeId]);
 
+  // The list and the workspace to start on land together: a list on its own would show another one first.
+  const started = useRef<Promise<unknown> | null>(null);
   useEffect(() => {
     let cancelled = false;
     // Home is made before the first list, so a fresh install lands in it. A
     // daemon that cannot make it still shows the projects.
-    api
+    started.current = api
       .homeWorkspace()
       .catch(() => null)
       .then(() =>
@@ -55,26 +58,36 @@ export function useWorkspaces() {
     if (!loading) publishWorkspaces(workspaces);
   }, [loading, workspaces]);
 
-  // A machine that was offline or slow at launch answers later; its workspaces join the rail then.
-  // A workspace changes behind the window too: another window renames it, a copy finishes, a linked folder goes missing.
-  const list = useRef<Reloader | null>(null);
-  useEffect(() => {
-    const reads = reloader(api.listWorkspaces, { loaded: (rows) => put(() => rows), failed: () => {} });
-    list.current = reads;
-    const offMachines = onWorkspacesChanged(reads.load);
-    const offOne = client.on("workspace-changed", reads.load);
-    return () => {
-      offMachines();
-      offOne();
-      reads.stop();
-    };
-  }, [put]);
-
   const activate = useCallback((id: string | null) => {
     current.current = id;
     setActiveId(id);
     void api.setActiveWorkspace(id);
   }, []);
+
+  // A machine that was off or slow at launch answers later; its workspaces join the rail then.
+  // A workspace changes behind the window too: another window renames it, a copy finishes, a linked folder goes missing.
+  const list = useRef<Reloader | null>(null);
+  useEffect(() => {
+    const reads = reloader(api.listWorkspaces, {
+      loaded: (rows) => {
+        put(() => rows);
+        // The one on screen took the id every machine knows it by.
+        const was = current.current;
+        const now = was !== null && !rows.some((row) => row.id === was) ? newIdOf(was) : null;
+        if (now && rows.some((row) => row.id === now)) activate(now);
+      },
+      failed: () => {},
+    });
+    list.current = reads;
+    const heard = () => void started.current?.then(reads.load);
+    const offMachines = onWorkspacesChanged(heard);
+    const offOne = client.on("workspace-changed", heard);
+    return () => {
+      offMachines();
+      offOne();
+      reads.stop();
+    };
+  }, [activate, put]);
 
   const adopt = useCallback(
     (workspace: Workspace) => {
@@ -169,7 +182,14 @@ export function useWorkspaces() {
     });
   }, [put]);
 
-  const active = resolveActive(workspaces, activeId);
+  // The list has each workspace as it is on its usual machine; the one on screen is as it is where it's worked on now.
+  const row = resolveActive(workspaces, activeId);
+  const envId = useEnvOf(row?.id ?? null);
+  const active = useMemo(() => {
+    if (!row || envId === homeEnvOf(row.id)) return row;
+    const there = workspaceOn(row.id, envId);
+    return there ? { ...there, name: row.name } : row;
+  }, [row, envId]);
   return {
     workspaces,
     home,

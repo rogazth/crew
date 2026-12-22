@@ -2,6 +2,7 @@ import type { PromptHandle } from "./PromptEditor";
 import type { Upload } from "../../hooks/useUploads";
 import type { ReactNode, RefObject } from "react";
 import type { Answers, ApprovalDecision, AttachedFile, Block } from "../../lib/blocks";
+import type { EnvLink } from "../../lib/client/registry";
 import type { AgentChoice } from "../../lib/providers";
 import type { Session } from "../../lib/types";
 import type { AgentsLine } from "./ComposerParts";
@@ -53,6 +54,8 @@ export type ChatSurfaceProps = {
   work?: PanelScope;
   /** Nothing to show yet, and no intro either: the conversation is still being read. */
   loading?: boolean;
+  /** The session's machine, while it is off: why nothing can be written, where the composer goes. */
+  off?: EnvLink | null;
   /** The composer's model, effort and access chips changed. Absent: no chips. */
   onOptions?: (next: AgentChoice) => void;
   /** The model chip offers other providers: a session nobody has talked to yet. */

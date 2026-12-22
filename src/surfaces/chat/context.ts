@@ -8,7 +8,7 @@ import type { TreeMention } from "../../lib/agentMentions";
 import type { TabMention } from "../../lib/tabMentions";
 import type { ProviderId } from "../../lib/providers";
 import type { ProjectFile, Session } from "../../lib/types";
-import { envOf, envOfSession, focusEnv } from "../../lib/client/registry";
+import { envOf, envOfSession, focusEnv, machineOfSession } from "../../lib/client/registry";
 import type { QueueScope } from "./Queue";
 import type { OrchCtx } from "../../lib/orchestrationEvents";
 import type { ChoicePick } from "../../lib/blocks";
@@ -105,7 +105,7 @@ export function useChatEnv(): string {
   const session = useChatSession();
   const given = useContext(ChatEnvContext);
   if (!session) return given ?? focusEnv();
-  return session.workspaceId ? envOf(session.workspaceId) : envOfSession(session.id);
+  return machineOfSession(session.id) ?? (session.workspaceId ? envOf(session.workspaceId) : envOfSession(session.id));
 }
 
 export function useChatActions(): ChatActions {

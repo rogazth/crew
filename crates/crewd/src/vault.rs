@@ -100,6 +100,8 @@ pub struct VaultHost {
     data_dir: Option<PathBuf>,
     link: Mutex<Option<Arc<Link>>>,
     listener: Mutex<Option<(String, tokio::task::JoinHandle<()>)>>,
+    /// Held while the listener opens: the daemon's start and the window may both ask.
+    opening: tokio::sync::Mutex<()>,
     limit: RateLimit,
     running: InFlight,
     /// Bumped on every change of the config: machines' connections tell theirs.
@@ -120,6 +122,7 @@ impl VaultHost {
             data_dir,
             link: Mutex::new(None),
             listener: Mutex::new(None),
+            opening: tokio::sync::Mutex::new(()),
             limit: RateLimit::new(CALLS_PER_MINUTE),
             running: InFlight::new(CALLS_IN_FLIGHT),
             changes,
@@ -284,7 +287,12 @@ impl VaultHost {
     }
 
     /// Takes machines on `addr` too (this Mac's tailnet address), and again after a restart.
+    /// The window asks each time a machine comes online: already there, it stays as it is.
     pub async fn listen(self: &Arc<Self>, addr: String) -> Result<(), String> {
+        let _opening = self.opening.lock().await;
+        if lock(&self.listener).as_ref().is_some_and(|(at, task)| *at == addr && !task.is_finished()) {
+            return Ok(());
+        }
         let at = central::listen_addresses(&addr).await?;
         let listener = TcpListener::bind(&at[..]).await.map_err(|e| format!("Couldn't listen on {addr}: {e}"))?;
         let host = self.clone();

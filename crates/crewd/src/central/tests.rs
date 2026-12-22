@@ -372,6 +372,20 @@ async fn machines_connect_on_this_machine_or_its_tailnet_address_only() {
     }
 }
 
+/// The window asks each time a machine comes online: refused the second time, no other machine could join.
+#[tokio::test(flavor = "multi_thread")]
+async fn asked_again_for_the_address_it_listens_on_it_stays_there() {
+    let (daemon, _) = test_serve_bridged(&fresh_dir("listen-again"));
+    let mut window = connect_authed(&daemon).await;
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    for id in 9..12 {
+        let answer = rpc(&mut window, id, "vault_listen", json!({ "address": free })).await;
+        assert!(answer.error.is_none(), "{:?}", answer.error);
+        assert!(tokio::net::TcpStream::connect(&free).await.is_ok(), "machines reach it");
+    }
+    daemon.shutdown();
+}
+
 /// Refused, the listener it had stays, and the address is not kept for the next start.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_address_changes_nothing() {

@@ -5,8 +5,8 @@
 // when the window comes back, so a branch switched or a workspace renamed
 // shows here as it does there.
 import { useEffect, useSyncExternalStore } from "react";
-import { useWorkspaceLink } from "../../hooks/useEnvLinks";
-import { envOf } from "../../lib/client/registry";
+import { useEnvOf, useLink, useSessionLink } from "../../hooks/useEnvLinks";
+import { LOCAL } from "../../lib/client/registry";
 import { readTrees, readWorkspaces, subscribePlaces, mainBranchOf, treeKnown, treesSnapshot, watchPlaces, workspacesKnown } from "../../lib/placeStore";
 import type { Session, Worktree } from "../../lib/types";
 import { useChatActions } from "./context";
@@ -29,17 +29,20 @@ export type Where = {
 
 const trim = (path: string) => path.replace(/\/+$/, "");
 
-export function useWhere(session: Pick<Session, "workspaceId">): Where {
+export function useWhere(session: Pick<Session, "id" | "workspaceId">): Where {
   const { resolvePath } = useChatActions();
-  return useWhereAt(trim(resolvePath("./") ?? ""), session.workspaceId);
+  return usePlace(trim(resolvePath("./") ?? ""), session.workspaceId, useSessionLink(session.id)?.id ?? LOCAL);
 }
 
 /** Where a folder is, before any session runs in it: a workspace's first screen. */
 export function useWhereAt(root: string, workspaceId: string): Where {
-  const link = useWorkspaceLink(workspaceId);
-  const envId = envOf(workspaceId);
+  return usePlace(root, workspaceId, useEnvOf(workspaceId));
+}
+
+function usePlace(root: string, workspaceId: string, envId: string): Where {
+  const link = useLink(envId);
   // Redrawn only when what it shows changes, not on every answer the store gets for some other folder.
-  useSyncExternalStore(subscribePlaces, () => whereKey(root, workspaceId));
+  useSyncExternalStore(subscribePlaces, () => whereKey(root, workspaceId, envId));
   const tree = root ? treeKnown(root, envId) : undefined;
   const list = workspacesKnown();
 
@@ -63,10 +66,9 @@ export function useWhereAt(root: string, workspaceId: string): Where {
   };
 }
 
-/** What `useWhereAt` reads from the store, as one string that changes when it does. */
-function whereKey(root: string, workspaceId: string): string {
+/** What `usePlace` reads from the store, as one string that changes when it does. */
+function whereKey(root: string, workspaceId: string, envId: string): string {
   const workspace = workspacesKnown()?.find((one) => one.id === workspaceId);
-  const envId = envOf(workspaceId);
   return JSON.stringify([root ? treeKnown(root, envId) : undefined, workspace?.name, workspace?.home, root ? mainBranchOf(root, envId) : null]);
 }
 

@@ -6,24 +6,15 @@ import { test } from "node:test";
 import {
   addRemote,
   launchCrew,
+  machineIs,
   newTabPick,
   openFolderOn,
   openPalette,
   typeInTerminal,
   waitFor,
   workspaceMark,
-  type Crew,
   type RemoteDaemon,
 } from "./harness.ts";
-
-const badge = (crew: Crew, name: string) =>
-  workspaceMark(crew, name)
-    .locator("[data-remote-badge]")
-    .getAttribute("data-remote-badge", { timeout: 1_000 })
-    .catch(() => null);
-
-const reads = (crew: Crew, name: string, state: string) =>
-  waitFor(async () => (await badge(crew, name)) === state, { message: `${name} reads ${state}`, timeout: 20_000 });
 
 test("a terminal on a machine whose Crew restarted starts over and takes keys", async (t) => {
   const crew = await launchCrew();
@@ -40,9 +31,9 @@ test("a terminal on a machine whose Crew restarted starts over and takes keys", 
   await waitFor(() => existsSync(before), { message: "the shell is up" });
 
   await remote.stop();
-  await reads(crew, "api", "offline");
+  await machineIs(crew, "devbox", "off");
   await remote.start();
-  await reads(crew, "api", "online");
+  await machineIs(crew, "devbox", "on");
 
   const after = path.join(crew.root, "after");
   await waitFor(
@@ -67,12 +58,12 @@ test("Files fills in once a machine that was out of reach answers", async (t) =>
   await openFolderOn(crew, remote, await crew.makeRepo("api", { "only-there.txt": "hi\n" }));
   await workspaceMark(crew, "app").click();
   await remote.stop();
-  await reads(crew, "api", "offline");
+  await machineIs(crew, "devbox", "off");
   await workspaceMark(crew, "api").click();
   // Its list has failed by now.
   await new Promise((resolve) => setTimeout(resolve, 2_000));
   await remote.start();
-  await reads(crew, "api", "online");
+  await machineIs(crew, "devbox", "on");
 
   await openPalette(crew, "Files");
   const palette = crew.window.getByRole("dialog", { name: "Command palette" });

@@ -2,8 +2,6 @@ import { SlideShell } from "./chrome/SidebarSlide";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BotDialog } from "./chrome/BotDialog";
 import { CommandPalette, type PaletteMode } from "./chrome/CommandPalette";
-import { MachineBanner } from "./chrome/MachineBanner";
-import { MachinePalette } from "./chrome/MachinePalette";
 import { ConfirmDialog } from "./chrome/ConfirmDialog";
 import { NewWorktreeDialog } from "./chrome/NewWorktreeDialog";
 import { ShortcutsDialog } from "./chrome/ShortcutsDialog";
@@ -36,10 +34,11 @@ import { useSidebarWidth } from "./hooks/useSidebarWidth";
 import { useWorkspaces } from "./hooks/useWorkspaces";
 import { useWorkContext } from "./hooks/useWorkContext";
 import * as api from "./lib/api";
-import { envOf, LOCAL } from "./lib/client/registry";
+import type { AttachedFile } from "./lib/blocks";
+import { envOfTab } from "./lib/tabMachine";
 import { sessionDraftKey, startDraftKey } from "./lib/drafts";
 import { zoomApp } from "./lib/host";
-import { isBlankTab, isTerminalTab, newBlankTab, paneId, sessionTabId, tabFile } from "./lib/tabs";
+import { isBlankTab, isTerminalTab, newBlankTab, onMachine, paneId, sessionTabId, tabFile } from "./lib/tabs";
 import { worktreeLabel } from "./lib/worktrees";
 import { Pages } from "./surfaces/Pages";
 import { useConnectorsAlert } from "./surfaces/settings/integrations/alert";
@@ -74,7 +73,6 @@ import type { Session, Tab } from "./lib/types";
 
 /** Until the workspace's commands have loaded: one list, so the chats do not redraw. */
 const NO_PROCESSES: Process[] = [];
-/** The workspace dialog, making one: the same object each render, so the dialog keeps what it shows. */
 
 /**
  * Pages take over the main area; only settings swaps the sidebar too. They stack over
@@ -150,8 +148,9 @@ export function App() {
   useEffect(() => {
     if (openedPage) triedBrowser();
   }, [openedPage, triedBrowser]);
-  const treePath = current?.path ?? active?.path ?? null;
-  const files = useProjectFiles(treePath, active ? envOf(active.id) : LOCAL);
+  // A workspace this machine has no folder for yet has an empty path: there is nothing to list.
+  const treePath = current?.path || active?.path || null;
+  const files = useProjectFiles(treePath, tabs.envId);
   // The explorer's own pick of worktree: it holds until the tab on screen moves to another.
   const [explorerRoot, setExplorerRoot] = useExplorerRoot(active?.id ?? null, treePath);
 
@@ -307,7 +306,7 @@ export function App() {
     [openFile, treePath],
   );
   const sheet = useBotSheet({ create, update, openSession: nav.openSession });
-  const envs = useEnvironments({ workspaces, active, closePage, openSettings, openTabIn: nav.openTabIn });
+  const envs = useEnvironments({ workspaces, active, closePage, openTabIn: nav.openTabIn });
   // One object per machine, so the open dialog keeps what's typed while the window renders.
   const making = useMemo<WorkspaceDialogOpen | null>(() => (envs.making ? { mode: "create", envId: envs.making } : null), [envs.making]);
 
@@ -343,7 +342,7 @@ export function App() {
   // The worktree the sidebar's + asked the start screen to start in, until a tab comes up.
   const { setStartIn } = work;
   const { createSession, newSession, startSession } = useLaunch({
-    worktree: work.placeIn,
+    startsOn: work.startsOn,
     create,
     markBlank,
     openSession: nav.openSession,
@@ -364,13 +363,25 @@ export function App() {
 
   // ⌘T and the plus open a blank tab, which becomes what is picked in it, in its seat. On one already, ⌘T
   // selects what was typed there instead of piling up another.
-  const { placeIn } = work;
+  const { placeIn, startsOn } = work;
+  const { envId: shownOn } = tabs;
   const openNewTab = useCallback(() => {
     closePage();
     const on = tabs.active;
     if (isBlankTab(on) && workspaceId) return focusBlankTab(paneId(workspaceId, on.id));
-    tabs.open(newBlankTab(placeIn));
-  }, [closePage, tabs, placeIn, workspaceId]);
+    // Beside what is on screen, unless its machine is off: nothing could be started from there.
+    const at = startsOn();
+    tabs.open(at.envId === shownOn ? newBlankTab(placeIn) : onMachine(newBlankTab(at.worktree), at.envId));
+  }, [closePage, tabs, placeIn, shownOn, startsOn, workspaceId]);
+  // The start screen's message starts where the screen says, in a folder of that machine.
+  const askHere = useCallback(
+    (text: string, choice: AgentChoice, path: string | null, files?: AttachedFile[]) => {
+      const at = startsOn();
+      const place = at.envId === shownOn && path && path !== active?.path ? path : null;
+      return newSession(choice, place, text, files, at.envId);
+    },
+    [active?.path, newSession, shownOn, startsOn],
+  );
   // What a blank tab finds by name: the workspace's bots and sessions, the never-used ones left out as the sidebar leaves them.
   const blankAgents = useMemo(() => startAgents.filter((session) => !blank.has(session.id)), [startAgents, blank]);
   const pickInBlank = useCallback(
@@ -380,7 +391,7 @@ export function App() {
       switch (pick.kind) {
         case "session":
           // Made while the field waits; it fills this blank tab wherever the screen has gone since.
-          return createSession(pick.choice, worktree).then((session) => {
+          return createSession(pick.choice, worktree, undefined, undefined, envOfTab(pane.tab, pane.workspaceId)).then((session) => {
             if (session) tabs.fill(pane.workspaceId, pane.tab.id, { id: sessionTabId(session.id), kind: "session", sessionId: session.id });
           });
         case "existing":
@@ -534,7 +545,6 @@ export function App() {
               workspaces.activate(id);
             },
             onCreate: envs.openWorkspace,
-            remoteOf: envs.remoteOf,
             onRequestRename: setRenameWanted,
             onRemove: (workspace) => confirms.askWorkspace(workspace, tabs.unsavedIn(workspace.id)),
             onReorder: workspaces.reorder,
@@ -626,9 +636,6 @@ export function App() {
             onDropFiles={openDropped}
           />
 
-
-          <MachineBanner workspaceId={workspaceId} />
-
           {workspaces.error && (
             <div className="border-b border-border px-3 py-2 text-danger">{workspaces.error}</div>
           )}
@@ -648,8 +655,8 @@ export function App() {
                     key={active.id}
                     workspaceId={active.id}
                     firstRun={workspaces.projects.length === 0}
-                    cwd={active.path}
-                    onAsk={(text, choice, files) => newSession(choice, null, text, files)}
+                    cwd={active.path || null}
+                    onAsk={(text, choice, files) => askHere(text, choice, null, files)}
                     onOpenFolder={envs.openWorkspace}
                     onNewBot={() => sheet.newBot()}
                     onOpenBrowser={() => nav.openBrowser("")}
@@ -660,11 +667,11 @@ export function App() {
                     workspaceId={active.id}
                     places={panePlaces}
                     agents={startAgents}
-                    defaultPath={work.placeIn ?? active.path}
+                    defaultPath={work.placeIn ?? (active.path || null)}
                     onPlace={setStartIn}
                     onCreateWorktree={worktrees.branching ? undefined : async (branch) => setStartIn((await worktrees.create(branch)).path)}
                     branching={worktrees.branching}
-                    onAsk={(text, choice, path, files) => newSession(choice, path === active.path ? null : path, text, files)}
+                    onAsk={askHere}
                   />
                 ) : undefined
               }
@@ -680,7 +687,7 @@ export function App() {
                 if (!treePath || !path.startsWith(`${treePath}/`)) return;
                 closePage();
                 explorer.setMode("files");
-                void showFolder(treePath, active ? envOf(active.id) : LOCAL, path);
+                void showFolder(treePath, tabs.envId, path);
               }}
               onOpenFileInBrowser={nav.openFileInBrowser}
               onOpenSession={nav.openSessionById}
@@ -724,7 +731,7 @@ export function App() {
             {explorer.open && explorerRoot && explorerWidth.width !== null && (
               <Explorer
                 root={explorerRoot}
-                envId={active ? envOf(active.id) : LOCAL}
+                envId={tabs.envId}
                 width={explorerWidth.width}
                 onResize={explorerWidth.resize}
                 focus={explorer.focus}
@@ -742,12 +749,9 @@ export function App() {
       </SlideShell>
 
 
-      {envs.picker && <MachinePalette onClose={envs.closePicker} onPick={envs.makeOn} onAdd={envs.addMachine} />}
-
       <WorkspaceDialog
         open={editing ?? making}
         workspaces={workspaces.workspaces}
-        remoteOf={envs.remoteOf}
         onCreated={(workspace, leftovers) => {
           envs.made(workspace);
           // Made, but something written after it was refused: the same dialog, now on the workspace, says what.

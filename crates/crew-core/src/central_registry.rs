@@ -235,9 +235,9 @@ pub fn follows(conn: &Connection) -> rusqlite::Result<Option<String>> {
 pub fn may_edit(conn: &Connection) -> Result<(), String> {
     match follows(conn).map_err(|e| e.to_string())? {
         None => Ok(()),
-        Some(central) => Err(format!(
-            "This workspace is the same on all your machines, and {central} keeps it. Change it in Crew's window while {central} is on."
-        )),
+        Some(central) => {
+            Err(format!("{central} keeps what your machines share. Change it in Crew's window while that machine is on."))
+        }
     }
 }
 

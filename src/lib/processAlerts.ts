@@ -1,5 +1,6 @@
 import * as api from "./api";
 import { client } from "./client";
+import { envsOf } from "./client/registry";
 import { dispatchNotification } from "./notifications";
 import type { Process, ProcessRun, ProcessState } from "./protocol";
 import { closeToast } from "./toasts";
@@ -70,11 +71,12 @@ export function watchProcesses(workspaceIds: readonly string[]): void {
     booted = true;
     client.on("process-changed", (payload) => hear(payload as Process));
   }
-  for (const id of workspaceIds) {
-    if (seeded.has(id)) continue;
-    seeded.add(id);
+  for (const [id, envId] of workspaceIds.flatMap((id) => envsOf(id).map((env) => [id, env] as const))) {
+    const seed = `${envId}\0${id}`;
+    if (seeded.has(seed)) continue;
+    seeded.add(seed);
     void api
-      .listProcesses(id)
+      .listProcesses(id, envId)
       .then((list) => {
         for (const process of list) {
           for (const run of process.runs) {
@@ -83,6 +85,6 @@ export function watchProcesses(workspaceIds: readonly string[]): void {
           }
         }
       })
-      .catch(() => seeded.delete(id));
+      .catch(() => seeded.delete(seed));
   }
 }

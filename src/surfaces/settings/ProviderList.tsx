@@ -258,7 +258,7 @@ export function EnvPicker({ link, links, align }: { link: EnvLink; links: EnvLin
       {...(align ? { align } : {})}
       options={links.map((l) => ({
         value: l.id,
-        label: l.status === "offline" ? `${l.name} (offline)` : l.name,
+        label: l.status === "offline" ? `${l.name} (off)` : l.name,
         icon: <EnvGlyph link={l} className="size-3.5" />,
       }))}
     />

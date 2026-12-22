@@ -11,7 +11,7 @@ import { Button } from "../../../chrome/kit";
 import { Dialog, DialogBody, DialogFooter, DialogGroup, DialogHeader } from "./dialog";
 import { brandOf, type Brand } from "./brand";
 import { ServiceMark } from "./mark";
-import { envOf } from "../../../lib/client/registry";
+import { envsOf } from "../../../lib/client/registry";
 import { startAddAccount, ui } from "./lib";
 import { needsTailscale } from "./vault";
 import { accountOf, actions, connectorOf, useIntegrations, type Source } from "./store";
@@ -98,7 +98,7 @@ function Picker({ connectorId, accountId, value, onChange }: { connectorId: stri
             {s.workspaces.map((w) => {
               const also = others.filter((a) => a.workspaces === null || a.workspaces.includes(w.id)).map((a) => a.label);
               // On a machine reached over ssh its sessions get no connectors, picked or not.
-              const note = needsTailscale(envOf(w.id)) ? "Needs Tailscale" : also.length ? `Also uses ${also.join(", ")}` : undefined;
+              const note = envsOf(w.id).every(needsTailscale) ? "Needs Tailscale" : also.length ? `Also uses ${also.join(", ")}` : undefined;
               return <CheckRow key={w.id} checked={picked.includes(w.id)} onClick={() => flip(w.id)} title={w.name} note={note} />;
             })}
           </div>

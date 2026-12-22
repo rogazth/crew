@@ -4,11 +4,12 @@ import { sessionDraftKey } from '../lib/drafts';
 import { dispose, onSessionPatch, reconcile, rememberSessions } from '../lib/turnRuntime';
 import { client } from '../lib/client';
 import * as api from '../lib/api';
-import { applyUpdated, editQueue, editRegistry, type SessionChange } from '../lib/sessionList';
+import { applyUpdated, editQueue, editRegistry, inOrder, withListed, type SessionChange } from '../lib/sessionList';
+import { keptSessions, LOCAL, machineOfSession, newIdOf } from '../lib/client/registry';
 import { showToast } from '../lib/toasts';
 import { reloadBotFaces } from './useBotFaces';
 import { drafts } from './useDraft';
-import { useWorkspaceLink } from './useEnvLinks';
+import { useWorkspaceMachines } from './useEnvLinks';
 import type { Greet, SessionCreated, SessionsDeleted, SessionUpdated } from '../lib/protocol';
 import type { Autonomy, Session, SessionKind, SessionStatus } from '../lib/types';
 
@@ -36,6 +37,9 @@ const NONE: Session[] = [];
 const RETRY_MS = 1000;
 const RETRY_MAX_MS = 30_000;
 
+const askedKey = (envId: string, workspaceId: string) => `${envId}\0${workspaceId}`;
+const orderKey = (workspaceId: string) => `session_order:${workspaceId}`;
+
 /** The toast of a change the daemon did not take. */
 export function showFailure(title: string, failure: unknown): void {
   showToast({ title, body: failure instanceof Error ? failure.message : String(failure), source: 'error', target: null });
@@ -58,6 +62,7 @@ function withHeard(registry: Registry, sessions: Session[]): Registry {
  */
 export function useSessions(workspaceId: string | null) {
   const [registry, setRegistry] = useState<Registry>({});
+  /** Whose sessions were asked for, a machine and a workspace at a time. */
   const asked = useRef(new Set<string>());
   // Every window hears of a session as the daemon makes it, this one too. While
   // this window makes one, what it hears waits: its own lands once `settle` has.
@@ -67,37 +72,70 @@ export function useSessions(workspaceId: string | null) {
   const failures = useRef(new Map<string, number>());
   const [retry, setRetry] = useState(0);
   const [failure, setFailure] = useState<{ wait: number } | null>(null);
+  /** The order of a workspace whose sessions are on several machines: none of them knows the others'. */
+  const [orders, setOrders] = useState<Record<string, string[]>>({});
 
-  // A workspace on a machine that was down loads once the machine answers.
-  const link = useWorkspaceLink(workspaceId);
-  const reachable = link === null || (link.status === "online" && !link.mismatch);
+  const machines = useWorkspaceMachines(workspaceId);
   useEffect(() => {
     const id = workspaceId;
-    if (!id || !reachable || asked.current.has(id)) return;
-    asked.current.add(id);
-    void api
-      .listSessions(id)
-      .then(reconcile)
-      .then((list) => {
-        failures.current.delete(id);
-        // Before the render that shows them, not in an effect after it: a tool
-        // row painted with an empty map keeps its uuid for the life of the mount.
-        rememberBots(list);
-        // Anything made while the list was in flight is already here; the load
-        // fills in around it rather than dropping it.
-        setRegistry((prev) => {
-          const held = prev[id] ?? [];
-          const loaded = new Set(list.map((session) => session.id));
-          return { ...prev, [id]: [...list, ...held.filter((s) => !loaded.has(s.id))] };
-        });
-      })
-      .catch(() => {
-        asked.current.delete(id);
-        const failed = failures.current.get(id) ?? 0;
-        failures.current.set(id, failed + 1);
-        setFailure({ wait: Math.min(RETRY_MS * 2 ** failed, RETRY_MAX_MS) });
+    if (!id) return;
+    const rank = new Map(machines.map(({ envId }, at) => [envId, at]));
+    const rankOf = (session: string) => rank.get(machineOfSession(session) ?? LOCAL) ?? 0;
+    const land = (list: Session[], gone: ReadonlySet<string>) => {
+      // Before the render that shows them, not in an effect after it: a tool
+      // row painted with an empty map keeps its uuid for the life of the mount.
+      rememberBots(list);
+      setRegistry((prev) => {
+        const next = { ...prev, [id]: withListed(prev[id] ?? [], list, gone, rankOf) };
+        // The id this workspace had until its list was shared: the same sessions.
+        for (const was of Object.keys(prev)) if (newIdOf(was) === id) delete next[was];
+        return next;
       });
-  }, [reachable, retry, workspaceId]);
+    };
+    for (const { envId, up } of machines) {
+      const key = askedKey(envId, id);
+      if (!up) {
+        // Off: what it had, and it is asked again once it is back.
+        if (asked.current.has(key)) asked.current.delete(key);
+        else land(keptSessions(envId, id), new Set());
+        continue;
+      }
+      if (asked.current.has(key)) continue;
+      asked.current.add(key);
+      // What it had before this answer and the answer doesn't name was deleted; one made meanwhile is new.
+      const had = keptSessions(envId, id).map((session) => session.id);
+      void api
+        .listSessionsOn(id, envId)
+        .then(reconcile)
+        .then((list) => {
+          failures.current.delete(key);
+          const named = new Set(list.map((session) => session.id));
+          land(list, new Set(had.filter((session) => !named.has(session))));
+        })
+        .catch(() => {
+          asked.current.delete(key);
+          const failed = failures.current.get(key) ?? 0;
+          failures.current.set(key, failed + 1);
+          setFailure({ wait: Math.min(RETRY_MS * 2 ** failed, RETRY_MAX_MS) });
+        });
+    }
+  }, [machines, retry, workspaceId]);
+
+  const several = machines.length > 1;
+  useEffect(() => {
+    if (!workspaceId || !several) return;
+    let cancelled = false;
+    void api
+      .stateGet(orderKey(workspaceId))
+      .then((raw) => {
+        const ids: unknown = JSON.parse(raw ?? "null");
+        if (!cancelled && Array.isArray(ids)) setOrders((prev) => (prev[workspaceId] ? prev : { ...prev, [workspaceId]: ids as string[] }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [several, workspaceId]);
 
   // Asks again in a while, for whatever is on screen then.
   useEffect(() => {
@@ -189,14 +227,15 @@ export function useSessions(workspaceId: string | null) {
     };
   }, [edits]);
 
-  // `settle` lets a caller hold the list back so the row and its sheet land together.
+  // `settle` lets a caller hold the list back so the row and its sheet land together. `envId` is the
+  // machine it runs on; left out, the one the workspace is worked on.
   const create = useCallback(
-    async (kind: SessionKind, input: CreateInput, settle?: Promise<unknown>) => {
+    async (kind: SessionKind, input: CreateInput, settle?: Promise<unknown>, envId?: string) => {
       if (!workspaceId) return null;
       making.current += 1;
       let session: Session | null = null;
       try {
-        session = await api.createSession(workspaceId, kind, input);
+        session = await api.createSession(workspaceId, kind, input, envId);
         await settle;
       } finally {
         making.current -= 1;
@@ -260,6 +299,16 @@ export function useSessions(workspaceId: string | null) {
         const children = list.filter((session) => session.kind === 'child');
         return { ...prev, [workspaceId]: [...bots, ...terminals, ...children] };
       });
+      if (several) {
+        const moved = new Set(ids);
+        const group = [...ids];
+        // The dragged ones take their own seats again in the new order; the rest keep theirs.
+        const next = inOrder(registry[workspaceId] ?? NONE, orders[workspaceId]).map((session) =>
+          moved.has(session.id) ? (group.shift() ?? session.id) : session.id,
+        );
+        setOrders((prev) => ({ ...prev, [workspaceId]: next }));
+        void api.stateSet(orderKey(workspaceId), JSON.stringify(next)).catch(() => {});
+      }
       const drag = (drags.current.get(workspaceId) ?? 0) + 1;
       drags.current.set(workspaceId, drag);
       api.reorderSessions(ids).catch((failure: unknown) => {
@@ -274,7 +323,7 @@ export function useSessions(workspaceId: string | null) {
         });
       });
     },
-    [registry, workspaceId],
+    [orders, registry, several, workspaceId],
   );
 
   const update = useCallback(
@@ -298,8 +347,8 @@ export function useSessions(workspaceId: string | null) {
 
   /** The workspace was removed; the daemon dropped its sessions with it. */
   const dropWorkspace = useCallback((id: string) => {
-    asked.current.delete(id);
-    failures.current.delete(id);
+    for (const key of [...asked.current]) if (key.endsWith(`\0${id}`)) asked.current.delete(key);
+    for (const key of [...failures.current.keys()]) if (key.endsWith(`\0${id}`)) failures.current.delete(key);
     setRegistry((prev) => {
       if (!prev[id]) return prev;
       const next = { ...prev };
@@ -308,6 +357,8 @@ export function useSessions(workspaceId: string | null) {
     });
   }, []);
 
-  const sessions = (workspaceId ? registry[workspaceId] : undefined) ?? NONE;
+  const held = (workspaceId ? registry[workspaceId] : undefined) ?? NONE;
+  const order = workspaceId && several ? orders[workspaceId] : undefined;
+  const sessions = useMemo(() => inOrder(held, order), [held, order]);
   return { sessions, all, create, update, rename, remove, forget, onGone, reorder, setStatus, dropWorkspace };
 }

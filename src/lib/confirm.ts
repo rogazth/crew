@@ -22,6 +22,25 @@ export function unsavedCost(files: string[]): string {
 }
 
 /**
+ * What removing a workspace takes with it and what it leaves, on the machines
+ * with a folder for it. `off` names those that can't do it yet: each lets go
+ * of its own when it is back on.
+ */
+export function workspaceCost(folders: number, off: string[]): string {
+  if (folders === 0) return "Its bots and sessions are deleted from Crew.";
+  if (folders === 1 && off.length === 0) {
+    return "Its bots and sessions are deleted from Crew. Its folder stays where it is, with everything in it, and folders you linked are never touched.";
+  }
+  const [only] = off;
+  const later = !only
+    ? ""
+    : off.length === 1
+      ? ` ${only} is off, so what it has goes when it's back on.`
+      : ` ${off.length} machines are off, so what they have goes when they're back on.`;
+  return `Its bots and sessions are deleted from Crew on every machine. ${folders === 1 ? "Its folder stays" : "Its folders stay"} on disk, with everything in ${folders === 1 ? "it" : "them"}.${later}`;
+}
+
+/**
  * What closing `count` tabs asks first, once for the whole batch: nothing
  * unless it loses a file's unsaved edits. A terminal's process is no reason:
  * closing a session's tab leaves its CLI running, and a shell holds nothing.

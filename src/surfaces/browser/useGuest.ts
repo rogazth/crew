@@ -8,7 +8,6 @@ import { isWebUrl, sameDocument } from "../../lib/browser/url";
 import { openingSrc } from "../../lib/browser/opening";
 import { FILES_PARTITION, isFileUrl, previewRoot, servedRoot } from "../../lib/browser/files";
 import { createGuest, type Guest } from "../../lib/browser/webview";
-import { envOf } from "../../lib/client/registry";
 import { browserHost, filesHost } from "../../lib/host";
 import type { BrowserTabPatch } from "../../lib/tabs";
 import type { AddressBarHandle } from "./AddressBar";
@@ -20,8 +19,10 @@ type Options = {
   /** The favicon the tab saved, shown while the page is cold. */
   icon: string | null;
   workspaceId: string;
+  /** The machine the tab was opened on. */
+  envId: string;
   /**
-   * The alias of the machine the workspace lives on: its pages' `localhost`
+   * The alias of that machine: its pages' `localhost`
    * is that machine's. Null on this Mac; undefined while not known yet, and
    * the page waits for it.
    */
@@ -235,7 +236,7 @@ export function useGuest(options: Options): RefObject<PageGuest | null> {
     void (async () => {
       if (file) {
         // The previews' session takes only its own scheme, so the guest is born at the file.
-        const src = await fileSource(file, envOf(latest.current.workspaceId.split("@")[0]!));
+        const src = await fileSource(file, latest.current.envId);
         if (cancelled) return;
         if (!src) {
           update({

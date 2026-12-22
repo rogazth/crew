@@ -243,7 +243,7 @@ async fn a_machine_that_was_off_takes_what_changed_meanwhile() {
 
     // What was here keeps working, and the list isn't edited from here.
     let refused = ask(&t.a, "workspace_rename", json!({ "id": renamed, "name": "Mine" })).await.unwrap_err();
-    assert!(refused.contains("keeps it"), "{refused}");
+    assert!(refused.contains("keeps what your machines share"), "{refused}");
     ask(&t.a, "central_workspace_create", json!({ "name": "Lost", "repos": [] })).await.unwrap_err();
     ask(&t.a, "workspace_delete", json!({ "id": renamed })).await.unwrap_err();
     session_in(&t.a, &renamed).await.unwrap();

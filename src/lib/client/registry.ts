@@ -1,14 +1,19 @@
 import { daemonInfo, remotesHost } from "../host";
 import { dispatchNotification } from "../notifications";
-import type { MachineInfo, RemoteEnv, Workspace } from "../protocol";
+import type { CentralStatus, MachineInfo, RemoteEnv, SessionsDeleted, Workspace } from "../protocol";
+import type { Session } from "../types";
 import { isLoopback, movedTo } from "../remotes";
 import { Connection, EnvDown, type ConnStatus } from "./connection";
 import { DropWatch, dropText, type DropCause } from "./drops";
+import { Holders } from "./holders";
+import { KeptSessions } from "./kept";
 import { LOCAL, envForPane, routeEnv, type RouteMaps } from "./route";
 
 export { LOCAL, EnvDown };
 export type { ConnStatus };
 export const RAIL_ORDER = "rail_order";
+/** In a daemon's hello: it keeps the list of workspaces, or a copy of Central's. */
+const REGISTRY = "registry-v1";
 
 /** What the window knows about one daemon, this Mac's included. */
 export type EnvLink = {
@@ -18,7 +23,7 @@ export type EnvLink = {
   /** Why the last attempt failed. Null while online. */
   error: string | null;
   latency: number | null;
-  /** When (ms since the epoch) the daemon last answered a message or heartbeat; null before the first. */
+  /** When (ms since the epoch) the daemon last answered, in this run of the app or an earlier one; null when it never did. */
   lastSeen: number | null;
   mismatch: boolean;
   version: string | null;
@@ -38,13 +43,21 @@ type Listener = (payload: unknown, env: string) => void;
 const connections = new Map<string, Connection>();
 const rows = new Map<string, RemoteEnv>();
 const infos = new Map<string, MachineInfo>();
-const workspaceEnv = new Map<string, string>();
 const sessionEnv = new Map<string, string>();
 const pathEnv = new Map<string, string>();
 const routineEnv = new Map<string, string>();
 const processEnv = new Map<string, string>();
-/** Each remote's workspaces as last seen, so the rail keeps them while it is offline. */
-const workspaceCache = new Map<string, Workspace[]>();
+/** Which machines have each workspace. A remote's are kept as last seen, so the rail has them while it is off. */
+const holders = new Holders((env) => connections.get(env)?.status === "online");
+const cached = new Set<string>();
+const kept = new KeptSessions((env, value) => {
+  // Removed while the write waited: nothing of it stays.
+  if (rows.has(env)) keep(sessionsKey(env), value);
+});
+globalThis.addEventListener?.("pagehide", () => kept.flush());
+/** What a remote said of itself the last time it answered, for while it is off. */
+type Seen = { node: string | null; at: number };
+const seen = new Map<string, Seen>();
 const listeners = new Map<string, Set<Listener>>();
 /** Whether a session lives on the machine whose link just came back. */
 export type Here = (sessionId: string) => boolean;
@@ -81,6 +94,18 @@ function cacheKey(envId: string): string {
   return `env:workspaces:${envId}`;
 }
 
+function sessionsKey(envId: string): string {
+  return `env:sessions:${envId}`;
+}
+
+function seenKey(envId: string): string {
+  return `env:seen:${envId}`;
+}
+
+function keep(key: string, value: string) {
+  void local.request("state_set", { key, value }).catch(() => {});
+}
+
 export function setFocusEnv(envId: string) {
   focused = envId;
 }
@@ -89,13 +114,71 @@ export function focusEnv(): string {
   return focused;
 }
 
+/** The workspace's active machine: where its folders are read, its commands run and its new sessions start. */
 export function envOf(workspaceId: string): string {
-  return workspaceEnv.get(workspaceId) ?? LOCAL;
+  return holders.activeEnv(workspaceId);
+}
+
+/** The machine of the workspace with nothing on screen to say: what its tabs with no machine of their own are on. */
+export function homeEnvOf(workspaceId: string): string {
+  return holders.defaultEnv(workspaceId);
+}
+
+/** What `workspaceId` has on screen is on `envId`; null when nothing on screen says. */
+export function showOn(workspaceId: string, envId: string | null) {
+  if (holders.show(workspaceId, envId)) for (const watcher of linkWatchers) watcher();
+}
+
+/** The machines that have the workspace, this Mac first. */
+export function envsOf(workspaceId: string): string[] {
+  return holders.envs(workspaceId);
+}
+
+/** The workspace as it is on `envId`, with its folder there; null when that machine doesn't have it. */
+export function workspaceOn(workspaceId: string, envId: string): Workspace | null {
+  return holders.rowFor(workspaceId, envId);
+}
+
+/** Its machines and folders as the list they share has them; null when this Mac shares none. */
+export function sharedList(): CentralStatus | null {
+  const status = holders.sharedBy(LOCAL);
+  return status?.central ? status : null;
+}
+
+/** The window's id for a machine by the id it gives itself; null for one it has no link to. */
+export function envOfNode(node: string): string | null {
+  return holders.envOfNode(node);
+}
+
+/** The machine keeping the list `envId` shares; null when its workspaces are its own. */
+export function centralOf(envId: string): string | null {
+  return holders.keeperOf(envId);
+}
+
+/** Another machine's sessions in a workspace as last heard of, for while it is off. */
+export function keptSessions(envId: string, workspaceId: string): Session[] {
+  return kept.of(envId, workspaceId);
+}
+
+/** Settles once this Mac lists the workspace Central just made, or after a few seconds without it. */
+export async function heardOf(workspaceId: string): Promise<void> {
+  const until = Date.now() + 5000;
+  while (Date.now() < until) {
+    const list = await local.request<Workspace[]>("workspace_list", {});
+    holders.put(LOCAL, list);
+    if (list.some((row) => row.id === workspaceId)) return;
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 150));
+  }
 }
 
 /** A session's machine, by its id or by the id of the pane its terminal runs in. */
 export function envOfSession(sessionId: string): string {
-  return envForPane(sessionId, { session: sessionEnv, workspace: workspaceEnv, process: processEnv }) ?? LOCAL;
+  return envForPane(sessionId, maps()) ?? LOCAL;
+}
+
+/** A session's machine, or null for one the window hasn't heard of. */
+export function machineOfSession(sessionId: string): string | null {
+  return sessionEnv.get(sessionId) ?? null;
 }
 
 /** A remote daemon's home, for `~` in its terminal; null for this Mac. */
@@ -238,7 +321,19 @@ function owner(sessionId?: string): Connection {
 }
 
 function maps(): RouteMaps {
-  return { workspace: workspaceEnv, session: sessionEnv, path: pathEnv, routine: routineEnv, process: processEnv };
+  return {
+    workspace: {
+      get: (id) => (holders.knows(id) ? holders.activeEnv(id) : undefined),
+      has: (id) => holders.knows(id),
+    },
+    shared: (id) => holders.sharedEnv(id),
+    icon: (id) => holders.defaultEnv(id),
+    pane: (id) => holders.defaultEnv(id),
+    session: sessionEnv,
+    path: pathEnv,
+    routine: routineEnv,
+    process: processEnv,
+  };
 }
 
 function bootRemotes(): Promise<void> {
@@ -271,9 +366,13 @@ async function loadRemotes() {
     connections.delete(id);
     rows.delete(id);
     infos.delete(id);
-    for (const row of workspaceCache.get(id) ?? []) workspaceEnv.delete(row.id);
-    workspaceCache.delete(id);
-    void local.request("state_delete", { key: cacheKey(id) }).catch(() => {});
+    holders.drop(id);
+    kept.drop(id);
+    cached.delete(id);
+    seen.delete(id);
+    for (const key of [cacheKey(id), sessionsKey(id), seenKey(id)]) {
+      void local.request("state_delete", { key }).catch(() => {});
+    }
     removed = true;
   }
   await Promise.all(list.map((row) => adoptRemote(row, host)));
@@ -285,7 +384,7 @@ async function loadRemotes() {
 async function adoptRemote(row: RemoteEnv, host: NonNullable<ReturnType<typeof remotesHost>>) {
   const before = rows.get(row.id);
   rows.set(row.id, row);
-  if (!workspaceCache.has(row.id)) await loadCache(row.id);
+  if (!cached.has(row.id)) await loadCache(row.id);
   const current = connections.get(row.id);
   const moved = before && movedTo(before, row);
   if (current && !moved) return;
@@ -309,24 +408,53 @@ async function adoptRemote(row: RemoteEnv, host: NonNullable<ReturnType<typeof r
 }
 
 async function loadCache(envId: string) {
-  try {
-    const raw = await local.request<string | null>("state_get", { key: cacheKey(envId) });
-    const parsed = JSON.parse(raw ?? "[]") as unknown;
-    const list = Array.isArray(parsed) ? parsed.filter(isWorkspace) : [];
-    workspaceCache.set(envId, list);
-    for (const workspace of list) registerWorkspace(envId, workspace);
-  } catch {
-    workspaceCache.set(envId, []);
+  const read = (key: string) => local.request<string | null>("state_get", { key }).catch(() => null);
+  const [workspaces, sessions, last] = await Promise.all([
+    read(cacheKey(envId)),
+    read(sessionsKey(envId)),
+    read(seenKey(envId)),
+  ]);
+  cached.add(envId);
+  const list = parsed(workspaces);
+  putWorkspaces(envId, Array.isArray(list) ? list.filter(isWorkspace) : []);
+  kept.load(envId, sessions);
+  for (const session of kept.all(envId)) sessionEnv.set(session.id, envId);
+  const was = parsed(last);
+  if (isRecord(was) && typeof was.at === "number") {
+    const node = typeof was.node === "string" ? was.node : null;
+    seen.set(envId, { node, at: was.at });
+    holders.setNode(envId, node);
   }
 }
 
-function storeCache(envId: string, list: Workspace[]) {
-  const before = JSON.stringify(workspaceCache.get(envId) ?? []);
-  const after = JSON.stringify(list);
-  workspaceCache.set(envId, list);
-  for (const workspace of list) registerWorkspace(envId, workspace);
+function parsed(raw: string | null): unknown {
+  try {
+    return JSON.parse(raw ?? "null") as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** The machine answered just now: when, and who it says it is, are kept for while it is off. */
+function noteSeen(conn: Connection) {
+  if (conn.envId === LOCAL || !rows.has(conn.envId) || conn.lastSeen === null) return;
+  const now = { node: conn.node ?? seen.get(conn.envId)?.node ?? null, at: conn.lastSeen };
+  seen.set(conn.envId, now);
+  keep(seenKey(conn.envId), JSON.stringify(now));
+}
+
+function putWorkspaces(envId: string, list: Workspace[]) {
+  holders.put(envId, list);
+  for (const workspace of list) registerPath(envId, workspace);
+}
+
+/** True when they changed. This Mac's are always asked for, so only a remote's are written down. */
+function storeCache(envId: string, list: Workspace[]): boolean {
+  const before = JSON.stringify(holders.list(envId));
+  putWorkspaces(envId, list);
+  const after = JSON.stringify(holders.list(envId));
   if (before === after) return false;
-  void local.request("state_set", { key: cacheKey(envId), value: after }).catch(() => {});
+  if (envId !== LOCAL) keep(cacheKey(envId), after);
   return true;
 }
 
@@ -341,6 +469,7 @@ function wire(conn: Connection) {
     noteEvent(conn.envId, event, payload);
     // The rail reads another machine's workspaces from the cache: it is brought up to date first.
     if (event === "workspace-changed" && conn.envId !== LOCAL) void pullWorkspaces(conn);
+    if (event === "central-registry") void pullShared(conn);
     for (const listener of listeners.get(event) ?? []) listener(payload, conn.envId);
   };
   conn.onReconnect = () => {
@@ -354,7 +483,10 @@ function wire(conn: Connection) {
     } else {
       checkProtocol(conn);
     }
+    holders.setNode(conn.envId, conn.node);
+    noteSeen(conn);
     void pullInfo(conn);
+    void pullShared(conn);
     if (conn.envId !== LOCAL) void pullWorkspaces(conn);
     // After this message is handled: a hook reads the link with its protocol checked.
     queueMicrotask(() => {
@@ -365,8 +497,12 @@ function wire(conn: Connection) {
     const now = conn.status;
     if (conn.envId !== LOCAL && now !== before) drops.status(conn.envId, now === "online", conn.ever);
     if (conn.envId !== LOCAL && now === "offline") revive(conn);
+    const turned = now !== before && (now === "online" || before === "online");
+    if (turned && before === "online") noteSeen(conn);
     before = now;
     publish();
+    // A workspace's folder can be on another machine that is on.
+    if (turned && conn.envId !== LOCAL) changed();
   };
 }
 
@@ -415,7 +551,23 @@ async function pullWorkspaces(conn: Connection) {
   }
 }
 
+/** Who keeps the machine's list of workspaces, and with it the ids and the rows it answers with. */
+async function pullShared(conn: Connection) {
+  if (conn.mismatch) return;
+  const before = JSON.stringify(holders.sharedBy(conn.envId));
+  try {
+    const status = conn.caps.includes(REGISTRY) ? await conn.request<CentralStatus>("central_status", {}) : null;
+    holders.setShared(conn.envId, status);
+  } catch {
+    // The next hello asks again.
+    return;
+  }
+  if (conn.envId !== LOCAL) await pullWorkspaces(conn);
+  if (conn.envId === LOCAL || JSON.stringify(holders.sharedBy(conn.envId)) !== before) changed();
+}
+
 function changed() {
+  for (const watcher of linkWatchers) watcher();
   for (const watcher of workspaceWatchers) watcher();
 }
 
@@ -429,7 +581,7 @@ function publish() {
       status: conn.status,
       error: conn.error,
       latency: conn.latency,
-      lastSeen: conn.lastSeen,
+      lastSeen: conn.lastSeen ?? seen.get(conn.envId)?.at ?? null,
       mismatch: conn.mismatch,
       version: machine?.version ?? conn.version,
       home: machine?.home ?? null,
@@ -452,18 +604,13 @@ function publish() {
 async function listAllWorkspaces(): Promise<Workspace[]> {
   await bootRemotes().catch(() => {});
   const [order, localRows] = await Promise.all([readOrder(), local.request<Workspace[]>("workspace_list", {})]);
-  for (const row of localRows) registerWorkspace(LOCAL, row);
-  let fresh = true;
-  const groups: Workspace[][] = [localRows];
-  for (const [env, conn] of connections) {
-    if (env === LOCAL) continue;
-    if (!conn.ready) fresh = false;
-    // Home is this Mac's; another machine's is not a second one.
-    groups.push((workspaceCache.get(env) ?? []).filter((row) => !row.home));
-  }
-  const byId = new Map(groups.flat().map((row) => [row.id, row]));
+  noteRenumbered(holders.list(LOCAL), localRows);
+  putWorkspaces(LOCAL, localRows);
+  const fresh = [...connections].every(([env, conn]) => env === LOCAL || conn.ready);
+  const byId = new Map(holders.merged().map((row) => [row.id, row]));
   const sorted: Workspace[] = [];
-  for (const id of order) {
+  for (const was of order) {
+    const id = renumbered.get(was) ?? was;
     const row = byId.get(id);
     if (!row) continue;
     sorted.push(row);
@@ -476,6 +623,29 @@ async function listAllWorkspaces(): Promise<Workspace[]> {
     void local.request("state_set", { key: RAIL_ORDER, value: JSON.stringify(next) }).catch(() => {});
   }
   return sorted;
+}
+
+/**
+ * This Mac's workspaces take the ids of the list it starts to share (Home's
+ * is the same on every machine), and their own again when it stops. The
+ * folder says which is which.
+ */
+const renumbered = new Map<string, string>();
+
+function noteRenumbered(before: Workspace[], after: Workspace[]) {
+  const ids = new Set(after.map((row) => row.id));
+  const byPath = new Map(after.map((row) => [row.path, row.id]));
+  for (const { id, path } of before) {
+    const now = path && !ids.has(id) ? byPath.get(path) : undefined;
+    if (!now) continue;
+    renumbered.set(id, now);
+    renumbered.delete(now);
+  }
+}
+
+/** The id a workspace of this Mac goes by now, when it changed since the window opened. */
+export function newIdOf(workspaceId: string): string | null {
+  return renumbered.get(workspaceId) ?? null;
 }
 
 async function readOrder(): Promise<string[]> {
@@ -537,26 +707,30 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 
 function remember(env: string, method: string, params: Record<string, unknown>, result: unknown) {
   if ((method === "workspace_create" || method === "workspace_create_new") && isWorkspace(result)) {
-    registerWorkspace(env, result);
-    if (env !== LOCAL) {
-      const list = workspaceCache.get(env) ?? [];
-      if (!list.some((row) => row.id === result.id)) storeCache(env, [...list, result]);
-    }
+    const list = holders.list(env);
+    if (!list.some((row) => row.id === result.id)) storeCache(env, [...list, result]);
   }
-  if (env !== LOCAL && (method === "workspace_delete" || method === "workspace_rename")) {
-    const id = typeof params.id === "string" ? params.id : null;
-    const list = workspaceCache.get(env) ?? [];
-    if (id && method === "workspace_delete") storeCache(env, list.filter((row) => row.id !== id));
-    if (id && method === "workspace_rename" && typeof params.name === "string") {
-      const name = params.name;
-      storeCache(env, list.map((row) => (row.id === id ? { ...row, name } : row)));
-    }
+  const id = typeof params.id === "string" ? params.id : null;
+  if (id && method === "workspace_delete") {
+    holders.forget(id);
+    kept.forgetWorkspace(id);
+    // Every machine that hears of it later still lists it until then.
+    for (const other of connections.keys()) storeCache(other, holders.list(other).filter((row) => row.id !== id));
+  }
+  if (id && method === "workspace_rename" && typeof params.name === "string") {
+    const name = params.name;
+    storeCache(env, holders.list(env).map((row) => (row.id === id ? { ...row, name } : row)));
   }
   if (method === "session_create" || method === "session_get" || method === "session_update") {
-    if (isSession(result)) registerSession(env, result);
+    if (isSession(result)) {
+      registerSession(env, result);
+      if (env !== LOCAL) kept.heard(env, result);
+    }
   }
   if (method === "session_list" && Array.isArray(result)) {
-    for (const row of result) if (isSession(row)) registerSession(env, row);
+    const list = result.filter(isSession);
+    for (const row of list) registerSession(env, row);
+    if (env !== LOCAL && typeof params.workspaceId === "string") kept.put(env, params.workspaceId, list);
   }
   if (method === "worktree_list" && Array.isArray(result)) {
     for (const row of result) {
@@ -570,14 +744,13 @@ function remember(env: string, method: string, params: Record<string, unknown>, 
   }
 }
 
-function registerWorkspace(env: string, row: { id: string; path: string }) {
-  workspaceEnv.set(row.id, env);
-  pathEnv.set(row.path, env);
+function registerPath(env: string, row: { path: string }) {
+  // No folder there yet: an empty path would hold every path.
+  if (row.path) pathEnv.set(row.path, env);
 }
 
-function registerSession(env: string, row: { id: string; workspaceId: string }) {
+function registerSession(env: string, row: { id: string }) {
   sessionEnv.set(row.id, env);
-  if (row.workspaceId) workspaceEnv.set(row.workspaceId, env);
 }
 
 function rememberRoutine(env: string, row: unknown) {
@@ -589,9 +762,11 @@ function rememberRoutine(env: string, row: unknown) {
 
 function noteEvent(env: string, event: string, payload: unknown) {
   if (event === "process-changed" && isProcess(payload)) processEnv.set(payload.id, env);
+  if (event === "sessions-deleted" && env !== LOCAL) kept.remove(env, (payload as SessionsDeleted).ids);
   if (event !== "session-created" && event !== "session-updated") return;
   if (!isRecord(payload) || !isSession(payload.session)) return;
   registerSession(env, payload.session);
+  if (env !== LOCAL) kept.heard(env, payload.session);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -602,7 +777,7 @@ function isWorkspace(value: unknown): value is Workspace {
   return isRecord(value) && typeof value.id === "string" && typeof value.path === "string" && typeof value.name === "string";
 }
 
-function isSession(value: unknown): value is { id: string; workspaceId: string } {
+function isSession(value: unknown): value is Session {
   return isRecord(value) && typeof value.id === "string" && typeof value.workspaceId === "string";
 }
 

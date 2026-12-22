@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as api from "./api";
 import { accountOf, useAgentAccounts } from "./agentAccounts";
-import { envOf, getLinks, onWorkspacesChanged, subscribeLinks } from "./client/registry";
+import { envOf, getLinks, subscribeLinks } from "./client/registry";
 import { notify } from "./host";
 import { notificationPrefs } from "./notificationPrefs";
 import { defineSetting } from "./settingsEngine/define";
@@ -64,7 +64,7 @@ const PICKED = ["claude"];
  * Without a workspace, each provider's newest reading.
  */
 export function useSeats(workspaceId: string | null, providers: string[]): Seat[] {
-  const env = useSyncExternalStore(onWorkspacesChanged, () => (workspaceId ? envOf(workspaceId) : null));
+  const env = useSyncExternalStore(subscribeLinks, () => (workspaceId ? envOf(workspaceId) : null));
   const list = useReadings();
   const machine = useSyncExternalStore(subscribe, () => (env ? (slices.get(env) ?? null) : null));
   const { accounts } = useAgentAccounts(env && providers.some((id) => PICKED.includes(id)) ? env : null);

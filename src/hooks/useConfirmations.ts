@@ -1,9 +1,11 @@
 import { useCallback, useState } from "react";
 import type { Confirm } from "../chrome/ConfirmDialog";
-import { LOCAL, envOf } from "../lib/client/registry";
-import { closePrompt, unsavedCost } from "../lib/confirm";
+import { LOCAL, centralOf, envOf, workspaceOn } from "../lib/client/registry";
+import { closePrompt, unsavedCost, workspaceCost } from "../lib/confirm";
+import { isOff } from "../lib/envText";
 import type { Session, Workspace, Worktree } from "../lib/types";
 import { commandsCost, isDirtyRefusal, removalCost, worktreeLabel } from "../lib/worktrees";
+import { placesOf } from "./useEnvLinks";
 
 type Deps = {
   /** A deleted session loses its tabs, once crewd has deleted it. */
@@ -14,6 +16,14 @@ type Deps = {
   /** Git's list now, when a removal meets work the last listing did not count. */
   rereadWorktrees: () => Promise<Worktree[]>;
 };
+
+/** What removing it says, from every machine with a folder for it. */
+function costOf(workspace: Workspace): string {
+  const places = placesOf(workspace.id);
+  // Only one of the shared list goes from a machine that is off; any other is refused.
+  const shared = centralOf(LOCAL) !== null && workspaceOn(workspace.id, LOCAL) !== null;
+  return workspaceCost(places.length, shared ? places.flatMap(({ name, link }) => (link && isOff(link) ? [name] : [])) : []);
+}
 
 /** Every destructive prompt of the shell, behind one dialog. */
 export function useConfirmations({ closeTabsFor, removeSession, removeWorkspace, removeWorktree, rereadWorktrees }: Deps) {
@@ -57,19 +67,18 @@ export function useConfirmations({ closeTabsFor, removeSession, removeWorkspace,
 
   /** `unsaved` names the files of its tabs whose edits go with them. */
   const askWorkspace = useCallback(
-    (workspace: Workspace, unsaved: string[]) =>
+    (workspace: Workspace, unsaved: string[]) => {
+      const folder = workspace.root || workspace.path;
       setConfirm({
         title: `Remove workspace "${workspace.name}"?`,
-        description: [
-          "Its bots and sessions are deleted from Crew. Its folder stays where it is, with everything in it, and folders you linked are never touched.",
-          unsavedCost(unsaved),
-        ]
+        description: [costOf(workspace), unsavedCost(unsaved)]
           .filter(Boolean)
           .join(" "),
         action: "Remove",
-        folder: { path: workspace.root || workspace.path, show: envOf(workspace.id) === LOCAL },
+        ...(folder ? { folder: { path: folder, show: envOf(workspace.id) === LOCAL } } : {}),
         onConfirm: () => removeWorkspace(workspace.id),
-      }),
+      });
+    },
     [removeWorkspace],
   );
 

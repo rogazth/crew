@@ -32,6 +32,24 @@ export function applyUpdated(held: Session, row: Session): Session {
   };
 }
 
+/**
+ * One machine's answer into a workspace's list, which holds every machine's.
+ * `gone` are the ones it had and no longer names; `rankOf` puts the machines
+ * in order, each with its sessions as it listed them.
+ */
+export function withListed(held: Session[], list: Session[], gone: ReadonlySet<string>, rankOf: (id: string) => number): Session[] {
+  const listed = new Set(list.map((session) => session.id));
+  const rest = held.filter((session) => !listed.has(session.id) && !gone.has(session.id));
+  return [...list, ...rest].sort((a, b) => rankOf(a.id) - rankOf(b.id));
+}
+
+/** `list` in the order of `ids`; the ones it doesn't name stay as they come, after them. */
+export function inOrder(list: Session[], ids: readonly string[] | undefined): Session[] {
+  if (!ids || ids.length === 0) return list;
+  const at = new Map(ids.map((id, index) => [id, index]));
+  return [...list].sort((a, b) => (at.get(a.id) ?? ids.length) - (at.get(b.id) ?? ids.length));
+}
+
 export type SessionChange = (session: Session) => Session;
 export type SessionEdit = readonly [id: string, change: SessionChange];
 

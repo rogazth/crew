@@ -2,7 +2,14 @@
 export const LOCAL = "local";
 
 export type RouteMaps = {
-  workspace: ReadonlyMap<string, string>;
+  /** The workspace's active machine: a workspace can be on several. */
+  workspace: Pick<ReadonlyMap<string, string>, "get" | "has">;
+  /** Who keeps what every machine shares of a workspace. Left out, its active machine does. */
+  shared?: (workspaceId: string) => string;
+  /** The machine a workspace's icon is read from, whatever is on screen. Left out, its active machine. */
+  icon?: (workspaceId: string) => string;
+  /** The machine of a terminal whose id names none. Left out, its workspace's active one. */
+  pane?: (workspaceId: string) => string;
   session: ReadonlyMap<string, string>;
   /** Workspace and worktree directories, longest prefix wins. */
   path: ReadonlyMap<string, string>;
@@ -60,6 +67,10 @@ const LOCAL_METHODS = new Set([
 /** Calls about "the machine in front of you": the focused workspace's. */
 const FOCUS_METHODS = new Set(["agent_installed", "agent_models", "write_temp_file"]);
 
+/** What a workspace is on every machine: its name, its description and rules, and whether it exists. */
+const SHARED_METHODS = new Set(["workspace_rename", "workspace_delete", "workspace_profile_get", "workspace_profile_save"]);
+const ICON_METHODS = new Set(["workspace_icon_get", "workspace_icon_set"]);
+
 function text(params: Record<string, unknown>, key: string): string | null {
   const value = params[key];
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -88,16 +99,25 @@ export function routeEnv(
   if (LOCAL_METHODS.has(method)) return LOCAL;
   if (FOCUS_METHODS.has(method)) return focus;
 
-  const workspaceId = text(params, "workspaceId");
-  if (workspaceId && maps.workspace.has(workspaceId)) return maps.workspace.get(workspaceId) ?? LOCAL;
-
+  // A session is on one machine, its workspace maybe on several: the session says.
   const sessionId = text(params, "sessionId");
   if (sessionId && maps.session.has(sessionId)) return maps.session.get(sessionId) ?? LOCAL;
+
+  const id = text(params, "id");
+  // So does a command, whose workspace may have others on another machine.
+  if (id && method.startsWith("process_") && maps.process.has(id)) return maps.process.get(id) ?? LOCAL;
+
+  const workspaceId = text(params, "workspaceId");
+  const named = workspaceId ?? id;
+  if (named && maps.workspace.has(named)) {
+    if (maps.shared && SHARED_METHODS.has(method)) return maps.shared(named);
+    if (maps.icon && ICON_METHODS.has(method)) return maps.icon(named);
+  }
+  if (workspaceId && maps.workspace.has(workspaceId)) return maps.workspace.get(workspaceId) ?? LOCAL;
 
   const routineId = text(params, "routineId");
   if (routineId && maps.routine.has(routineId)) return maps.routine.get(routineId) ?? LOCAL;
 
-  const id = text(params, "id");
   if (id && maps.session.has(id)) return maps.session.get(id) ?? LOCAL;
   if (id && maps.workspace.has(id)) return maps.workspace.get(id) ?? LOCAL;
   if (id && maps.routine.has(id)) return maps.routine.get(id) ?? LOCAL;
@@ -116,14 +136,16 @@ export function routeEnv(
 
 /**
  * The environment of a terminal's PTY. Its id is the pane's:
- * `<workspace>[@<worktree>]/<tab>`. A command's run is `process:<process>:<run>`.
+ * `<workspace>[@<worktree>]/<tab>[#<machine>]`. A command's run is `process:<process>:<run>`.
  */
-export function envForPane(id: string, maps: Pick<RouteMaps, "session" | "workspace" | "process">): string | null {
+export function envForPane(id: string, maps: Pick<RouteMaps, "session" | "workspace" | "process" | "pane">): string | null {
   const direct = maps.session.get(id);
   if (direct) return direct;
   if (id.startsWith("process:")) return maps.process.get(id.split(":")[1] ?? "") ?? null;
   const workspace = id.split("/")[0]?.split("@")[0];
-  return (workspace && maps.workspace.get(workspace)) || null;
+  if (!workspace || !maps.workspace.has(workspace)) return null;
+  const named = /#([^#/@]+)$/.exec(id)?.[1];
+  return named ?? maps.pane?.(workspace) ?? maps.workspace.get(workspace) ?? null;
 }
 
 /** The environment whose directory contains `path`, the longest one when several do. */

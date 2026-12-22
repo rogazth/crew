@@ -18,10 +18,11 @@ import { EditableFace, InstructionsField } from "../chrome/SettingsDialog";
 import { DangerAction, Section } from "../chrome/SettingsSection";
 import { FaceMenu, WorkspaceIconButton, WorkspaceIconProblem } from "../chrome/WorkspaceIcon";
 import { WorkspaceDescription } from "../chrome/WorkspaceProfileSections";
+import { useEnvOf } from "../hooks/useEnvLinks";
 import { useRules } from "../hooks/useRules";
 import { useSettingsDialog } from "../hooks/useSettingsDialog";
 import * as api from "../lib/api";
-import { LOCAL, linkOf, type EnvLink } from "../lib/client/registry";
+import { LOCAL, centralOf, heardOf, linkOf } from "../lib/client/registry";
 import { open } from "../lib/host";
 import { addDraft, draftDetail, nameProblem, savedAs, stateOf, type Draft } from "../lib/newWorkspace";
 import type { RepoSource, WorkspacePreview } from "../lib/protocol";
@@ -32,13 +33,14 @@ import { problemOf, readUpload, upload, UPLOAD_TYPES } from "../lib/workspaceIco
 import { workspaceMark } from "../lib/workspaces";
 import { reload as reloadConnectors, useIntegrations } from "./settings/integrations/store";
 import { WorkspaceConnectors } from "./settings/integrations/WorkspaceConnectors";
+import { WorkspaceMachines } from "./WorkspaceMachines";
 import { DetailLine, WorkspaceRepos } from "./WorkspaceRepos";
 import { RulesEditor } from "./WorkspaceRulesEditor";
 import { AddRepository, type AddFailure } from "./AddRepository";
 
 /**
- * What the dialog has open: a workspace being made (on `envId`, this Mac when none), or one that exists, on a section,
- * maybe with what wasn't saved.
+ * What the dialog has open: a workspace being made, or one that exists, on a section, maybe with what wasn't saved.
+ * `envId` is a machine that shares no list with this Mac: the new one is only there.
  */
 export type WorkspaceDialogOpen =
   | { mode: "create"; envId?: string }
@@ -89,7 +91,6 @@ const plain = (failure: unknown) => String(failure instanceof Error ? failure.me
 export function WorkspaceDialog({
   open: target,
   workspaces,
-  remoteOf,
   onCreated,
   onClose,
   onRename,
@@ -99,7 +100,6 @@ export function WorkspaceDialog({
   open: WorkspaceDialogOpen | null;
   /** Every workspace: the live row of the one open, and what "every one but this" lists for an account. */
   workspaces: Workspace[];
-  remoteOf: (workspace: Workspace) => EnvLink | null;
   /** Made; `leftovers`, what was written after it and refused. */
   onCreated: (workspace: Workspace, leftovers: Leftover[]) => void;
   onClose: () => void;
@@ -131,7 +131,6 @@ export function WorkspaceDialog({
       workspace={live ?? shown.workspace}
       gone={!live && !leaving}
       workspaces={workspaces}
-      remote={remoteOf(live ?? shown.workspace)}
       start={shown.section ?? "general"}
       leftovers={shown.leftovers ?? []}
       onClose={onClose}
@@ -149,7 +148,6 @@ function EditWorkspace({
   workspace,
   gone,
   workspaces,
-  remote,
   start,
   leftovers: given,
   onClose,
@@ -162,7 +160,6 @@ function EditWorkspace({
   /** Removed while open: it closes. */
   gone: boolean;
   workspaces: Workspace[];
-  remote: EnvLink | null;
   start: SectionKey;
   leftovers: Leftover[];
   onClose: () => void;
@@ -195,6 +192,7 @@ function EditWorkspace({
     if (gone) onClose();
   }, [gone, onClose]);
   const home = Boolean(workspace.home);
+  const here = useEnvOf(workspace.id) === LOCAL;
   const troubled = (workspace.repos ?? []).filter((repo) => stateOf(repo).tone === "problem").length;
   const repoTrouble = troubled === 0 ? undefined : troubled === 1 ? "A repository needs attention" : `${troubled} repositories need attention`;
   const alertOf = (key: SectionKey) =>
@@ -260,7 +258,8 @@ function EditWorkspace({
             // Written here since: the new one wins over the one that waited.
             onSaved={() => setLeftovers((prev) => prev.filter((one) => !(one.kept && "description" in one.kept)))}
           />
-          <WorkspaceRepos workspace={workspace} local={!remote} />
+          <WorkspaceRepos workspace={workspace} local={here} />
+          <WorkspaceMachines workspaceId={workspace.id} />
           {!home && <DangerAction onClick={onRemove}>Remove workspace</DangerAction>}
         </>
       )}
@@ -509,7 +508,7 @@ function NewWorkspace({
   onManageConnectors,
 }: {
   frame: Frame;
-  /** The machine it is made on. */
+  /** This Mac, or a machine that shares no list with it. */
   envId: string;
   workspaces: Workspace[];
   onCreated: (workspace: Workspace, leftovers: Leftover[]) => void;
@@ -549,7 +548,7 @@ function NewWorkspace({
   const [faceMenu, setFaceMenu] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const connectors = useIntegrations();
-  // Said under the name when it is made on another machine.
+  // Said under the name when it will only be on another machine.
   const machine = envId === LOCAL ? null : (linkOf(envId)?.name ?? null);
 
   useEffect(() => () => void (image && URL.revokeObjectURL(image.url)), [image]);
@@ -601,18 +600,18 @@ function NewWorkspace({
     setAdding(true);
     setAddProblem(null);
     const failed: AddFailure[] = [];
-    let list = await latest(setDrafts);
     try {
       for (const source of sources) {
         try {
-          const next = addDraft(list, { source, found: await api.inspectRepo(source, envId) });
+          const draft: Draft = { source, found: await api.inspectRepo(source, envId) };
+          // Against the list as it is by now: one can be removed while another is checked.
+          const next = addDraft(await latest(setDrafts), draft);
           if ("problem" in next) failed.push({ source, problem: next.problem });
-          else list = next.list;
+          else setDrafts((prev) => [...prev, draft]);
         } catch (error) {
           failed.push({ source, problem: plain(error) });
         }
       }
-      setDrafts(list);
       return failed;
     } finally {
       setAdding(false);
@@ -656,7 +655,7 @@ function NewWorkspace({
     setFailure(null);
     let workspace: Workspace;
     try {
-      workspace = await api.createNewWorkspace(
+      workspace = await makeWorkspace(
         name.trim(),
         drafts.map((draft) => draft.source),
         envId,
@@ -764,7 +763,7 @@ function NewWorkspace({
   ) : (
     <>
       {said && (
-        <span data-error className="mr-auto min-w-0 truncate text-[12px] text-danger" title={said}>
+        <span data-error className="mr-auto line-clamp-3 min-w-0 text-[12px] leading-4 text-danger" title={said}>
           {said}
         </span>
       )}
@@ -864,7 +863,7 @@ function NewWorkspace({
                       key={draft.source.url ?? draft.source.path}
                       draft={draft}
                       saved={savedAs(draft, preview?.names[i])}
-                      onRemove={() => setDrafts(drafts.filter((_, at) => at !== i))}
+                      onRemove={() => setDrafts((prev) => prev.filter((other) => other !== draft))}
                     />
                   ))}
                 </ul>
@@ -890,6 +889,18 @@ function NewWorkspace({
       {section === "rules" && <RulesEditor rules={draftRules} drafts={ruleDrafts} onDrafts={setRuleDrafts} />}
     </SectionDialog>
   );
+}
+
+/**
+ * With Central, a workspace goes to the list every machine shares and gets a folder where its first session runs.
+ * Without it, or with Central off (whose refusal says so), this Mac makes it, folder and all.
+ */
+async function makeWorkspace(name: string, sources: RepoSource[], envId: string): Promise<Workspace> {
+  const central = envId === LOCAL ? centralOf(LOCAL) : null;
+  if (!central || linkOf(central)?.status !== "online") return api.createNewWorkspace(name, sources, envId);
+  const made = await api.createCentralWorkspace(central, name, await api.centralSources(sources));
+  await heardOf(made.id);
+  return made;
 }
 
 /** The latest value of a list held in state, read through its setter without changing it. */

@@ -7,6 +7,7 @@ import { useCommands } from "../hooks/useCommands";
 import { useDefaultAgent } from "../hooks/useDefaultAgent";
 import { showLetter, useAgentLetters, useChatLetters, usePending } from "../hooks/useLetters";
 import { useMarkSeen } from "../hooks/useMarkSeen";
+import { useOffLink } from "../hooks/useOff";
 import { useThread } from "../hooks/useThread";
 import { useHeldSends } from "../hooks/useHeldSends";
 import { drafts, useDraft } from "../hooks/useDraft";
@@ -100,6 +101,8 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
   // A session with history draws nothing until it is read: drawn early, its empty chat (the intro, the
   // composer centred) would show for a beat and then jump away as the transcript lands.
   const settling = !ready && held.length === 0 && (!!session.providerSessionId || (session.cursor ?? 0) > 0);
+  // Its machine is off: whatever this window still has of it is drawn, with the reason in the composer's place.
+  const off = useOffLink(session.id);
   // Read again with every block that streams in, and the same list nearly always: a new one would redraw the whole thread's consumers of the queue.
   const queued = useMemo(() => userQueue(pending, held), [held, pending]);
   const [kept, keep] = useState(queued);
@@ -600,11 +603,11 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
           <BackgroundContext value={backgroundScope}>
             <WorkContext value={panel.all}>
             {/* Under a thread the chat stays mounted, hidden and inert: its scroll, draft and open sheet come back as they were. */}
-            <div inert={threadOpen} className={`flex min-h-0 flex-1 flex-col ${threadOpen || settling ? "invisible" : ""}`}>
+            <div inert={threadOpen} className={`flex min-h-0 flex-1 flex-col ${threadOpen || (settling && !off) ? "invisible" : ""}`}>
             <DefaultChatSurface
               session={session}
               blocks={shownBlocks}
-              working={working}
+              working={working && !off}
               ready={ready}
               active={active}
               more={more}
@@ -637,6 +640,8 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
               switchProvider={fresh || botSwitch}
               {...(embedded ? { inThread: true, agents: { ...agentsLine, any: false } } : { agents: agentsLine })}
               readOnly={readOnly}
+              off={off}
+              loading={settling}
               finding={finding}
               onCloseFind={closeFind}
             />

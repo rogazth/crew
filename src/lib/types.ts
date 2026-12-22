@@ -154,4 +154,8 @@ export type Tab = (
    * written to disk, and never in the reopen stack.
    */
   | { id: string; kind: "blank"; worktree: string | null }
-) & { pinned?: true };
+) & {
+  pinned?: true;
+  /** The machine it is on, in a workspace on several; left out, the workspace's usual one. A session's tab is on its session's. */
+  machine?: string;
+};

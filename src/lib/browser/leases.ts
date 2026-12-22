@@ -10,6 +10,8 @@ import type { BrowserLease } from "../protocol";
  */
 export type LeaseStore = {
   get(tab: string): BrowserLease | null;
+  /** The daemon whose agent holds the tab, or null. */
+  sourceOf(tab: string): string | null;
   /** Leased or summoned. The same set back until one of them changes. */
   held(): ReadonlySet<string>;
   /**
@@ -53,6 +55,7 @@ export function createLeaseStore(
 
   return {
     get: (tab) => leases.get(tab) ?? null,
+    sourceOf: (tab) => [...bySource].find(([, list]) => list.some((lease) => lease.tab === tab))?.[0] ?? null,
     held: () => held,
     set: (list, seq, source = "local") => {
       if (seq !== undefined) {

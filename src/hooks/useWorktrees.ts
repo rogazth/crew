@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "../lib/api";
 import { client } from "../lib/client";
-import { envOf, LOCAL } from "../lib/client/registry";
 import { fileKey } from "../lib/fileKey";
 import { publishWorktrees } from "../lib/placeStore";
 import type { WorktreesChanged } from "../lib/protocol";
 import type { Workspace, Worktree } from "../lib/types";
 import { asListed, branchBase } from "../lib/worktrees";
+import { useEnvOf } from "./useEnvLinks";
 
 /** Until git answers, the workspace folder stands in as its only worktree. */
 const standIn = (path: string): Worktree => ({ path, branch: null, main: true, add: 0, del: 0, dirty: 0, locked: null });
@@ -25,7 +25,7 @@ export function useWorktrees(workspace: Workspace | null) {
   const base = branchBase(workspace);
   /** Where git is asked: the base repository, else the workspace's folder, which stands in alone. */
   const from = base.path ?? path;
-  const envId = workspace ? envOf(workspace.id) : LOCAL;
+  const envId = useEnvOf(workspace?.id ?? null);
   // Two machines can have the same path: what is kept is the machine's and the path's.
   const key = fileKey(envId, from);
   // A few rows per workspace shown, so keeping them all costs next to nothing.
@@ -88,6 +88,8 @@ export function useWorktrees(workspace: Workspace | null) {
 
   /** Git's answer now, for a caller that cannot wait for the next focus. */
   const reread = useCallback(async () => {
+    // Not on this machine yet: it has no folder for git to read.
+    if (!from) return [];
     const fresh = await api.listWorktrees(from, envId);
     setListed((prev) => ({ ...prev, [key]: fresh }));
     return asListed(fresh, path);
