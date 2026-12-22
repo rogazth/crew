@@ -5,6 +5,9 @@ import type { ReactNode } from "react";
 import { BotAvatar } from "../../chrome/BotAvatar";
 import { CrewGlyph } from "../../chrome/CrewGlyph";
 import { machineIcon } from "../../chrome/EnvBits";
+import { useEnvStates, useSessionLink } from "../../hooks/useEnvLinks";
+import { LOCAL } from "../../lib/client/route";
+import { isOff } from "../../lib/envText";
 import type { Session } from "../../lib/types";
 import { usePanePlace, WorktreeFact } from "./panePlace";
 import { branchOf, useWhere } from "./where";
@@ -60,6 +63,19 @@ export function EmptyHead({
   );
 }
 
+/** The machine a session runs on, fixed once it starts, and how it stands; with only this Mac there is nothing to say. */
+function MachineStarted({ sessionId, name, remote }: { sessionId: string; name: string; remote: boolean }) {
+  const several = useEnvStates().some((link) => link.id !== LOCAL);
+  const link = useSessionLink(sessionId);
+  if (!remote && !several) return null;
+  const off = link && isOff(link);
+  return (
+    <Fact icon={machineIcon(remote)} title={`This session runs on ${name}`} {...(off ? { tone: "warning" as const } : {})}>
+      {off ? (link.mismatch ? `Update Crew on ${name}` : `${name} is off`) : name}
+    </Fact>
+  );
+}
+
 /** A session's head: a bot is its face and name, any other session is the app's own question about its folder. */
 export function IntroHead({ session }: { session: Session }) {
   const where = useWhere(session);
@@ -85,7 +101,7 @@ export function IntroHead({ session }: { session: Session }) {
             ) : (
               branch && <Fact icon={GitBranchIcon}>{branch}</Fact>
             ))}
-          <Fact icon={machineIcon(where.remote)}>{where.machine}</Fact>
+          <MachineStarted sessionId={session.id} name={where.machine} remote={where.remote} />
         </>
       }
     />

@@ -2120,6 +2120,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let crew_protocol::GithubSearchAsk { query, .. } = parse(params)?;
             json(block(move || crew_core::github::search(&query)).await?)
         }
+        "workspace_prepare" => central::prepare::dispatch(hosts, params).await,
         "workspace_repo_inspect" => {
             let source: RepoSource = parse(params)?;
             json(block(move || inspect(&source)).await?)
@@ -2239,6 +2240,12 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             }
             let store = hosts.store.clone();
             let row = block(move || {
+                // A window that meant another computer gets told, not a session on this one.
+                if let Some(node) = &p.node {
+                    if *node != store.with(placement::node_id)? {
+                        return Err("This session was meant for another computer".to_string());
+                    }
+                }
                 central::registry::prepare(&store, &p.workspace_id)?;
                 let mut row = session::create_in_worktree(
                     &store,

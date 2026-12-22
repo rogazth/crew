@@ -53,6 +53,8 @@ type Props = {
   resolvePath: (path: string) => string | null;
   /** The machine those files are on. */
   envId: string;
+  /** The machine the attached files are on, when it is another one. */
+  filesEnv?: string | undefined;
   agents: readonly Session[];
   worktrees: readonly TreeMention[];
   tabs?: readonly TabMention[];
@@ -104,6 +106,7 @@ export function PromptWell({
   projectFiles,
   resolvePath,
   envId,
+  filesEnv,
   agents,
   worktrees,
   tabs = NO_TABS,
@@ -522,7 +525,7 @@ export function PromptWell({
       )}
       {(files.length > 0 || uploads.length > 0) && (
         <div className="px-1.5">
-          <ChatEnvContext value={envId}>
+          <ChatEnvContext value={filesEnv ?? envId}>
             <AttachmentStrip files={files} onRemove={onRemoveFile} uploads={uploads} onDismissUpload={onDismissUpload} />
           </ChatEnvContext>
         </div>

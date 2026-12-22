@@ -644,6 +644,11 @@ pub struct SessionCreate {
     #[serde(default)]
     #[ts(optional)]
     pub greet: Option<Greet>,
+    /// The machine it is meant for (`Hello.node`): the id of a workspace no
+    /// longer says which one, as several have it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub node: Option<String>,
 }
 
 /// What a new bot's first message is written with, beyond what its prompt says.
@@ -1064,6 +1069,11 @@ pub struct Workspace {
     #[serde(default)]
     #[ts(optional)]
     pub branch_base: Option<BranchBase>,
+    /// While it has no folder here: how many repositories getting it ready
+    /// would bring. Missing when none would.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to_copy: Option<u32>,
 }
 
 /// The repository a workspace's branches come from, or why it has none:

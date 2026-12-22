@@ -20,12 +20,14 @@ const standIn = (path: string): Worktree => ({ path, branch: null, main: true, a
  * on disk, since worktrees are made and removed outside crew too. Each workspace's last answer is kept, so switching back
  * shows it while git is asked again, which on a remote machine takes a moment.
  */
-export function useWorktrees(workspace: Workspace | null) {
+/** `on` asks a machine other than the one the workspace is worked on now. */
+export function useWorktrees(workspace: Workspace | null, on?: string) {
   const path = workspace?.path ?? "";
   const base = branchBase(workspace);
   /** Where git is asked: the base repository, else the workspace's folder, which stands in alone. */
   const from = base.path ?? path;
-  const envId = useEnvOf(workspace?.id ?? null);
+  const worked = useEnvOf(workspace?.id ?? null);
+  const envId = on ?? worked;
   // Two machines can have the same path: what is kept is the machine's and the path's.
   const key = fileKey(envId, from);
   // A few rows per workspace shown, so keeping them all costs next to nothing.

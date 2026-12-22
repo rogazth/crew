@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { client } from "../lib/client";
-import { envOf, homeEnvOf, linkOf, LOCAL, machineOfSession, showOn } from "../lib/client/registry";
+import { envOf, linkOf, LOCAL, machineOfSession, pickStart, showOn, startOf } from "../lib/client/registry";
 import type { SessionCreated } from "../lib/protocol";
 import { tabPlace } from "../lib/strips";
 import type { PlaceOf } from "../lib/tabGroups";
@@ -66,12 +66,42 @@ export function useWorkContext(
   const onScreen = tabs.active && workspace ? tabPlace(tabs.active, workspace, list, sessions) : null;
   /** The worktree the start screen starts in, and its machine, when it was asked for one; it lasts until a tab comes up. */
   const [startAt, setStartAt] = useState<{ path: string; envId: string } | null>(null);
-  const setStartIn = useCallback((path: string | null) => setStartAt(path === null ? null : { path, envId }), [envId]);
+  const setStartIn = useCallback(
+    (path: string | null, on: string = envId) => setStartAt(path === null ? null : { path, envId: on }),
+    [envId],
+  );
   const tabUp = tabs.active !== null;
   useEffect(() => {
     if (tabUp) setStartAt(null);
   }, [tabUp]);
   useEffect(() => setStartAt(null), [context]);
+  const contextNow = useRef(context);
+  useEffect(() => {
+    contextNow.current = context;
+  }, [context]);
+  // Each machine keeps the worktree last picked there, under the workspace's id.
+  const pickPlace = useCallback(
+    (path: string) => {
+      setStartIn(path);
+      if (context) void client.request("state_set", { key: `worktree:${context}`, value: path }, envId).catch(() => {});
+    },
+    [context, envId, setStartIn],
+  );
+  /** A machine picked for the next session: remembered, and the worktree it was last in comes with it. */
+  const startOn = useCallback(
+    (next: string) => {
+      if (!context) return;
+      pickStart(context, next);
+      setStartAt(null);
+      void client
+        .request<string | null>("state_get", { key: `worktree:${context}` }, next)
+        .then((path) => {
+          if (path && contextNow.current === context && envOf(context) === next) setStartAt({ path, envId: next });
+        })
+        .catch(() => {});
+    },
+    [context],
+  );
   const here = onScreen ?? (tabUp ? null : (startAt?.path ?? null));
 
   // Before the paint: the row, the worktrees and the files that go with a tab are its machine's.
@@ -107,13 +137,13 @@ export function useWorkContext(
   }, []);
 
   const placeIn = current && !current.main ? current.path : null;
-  /** Where what is made now goes: beside what is on screen, or on the workspace's usual machine while that one is off. */
+  /** Where what is made now goes: beside what is on screen, or where the next session starts while that machine is off. */
   const startsOn = useCallback((): { envId: string; worktree: string | null } => {
     if (!context) return { envId: LOCAL, worktree: null };
     const on = envOf(context);
-    const usual = homeEnvOf(context);
-    if (on === usual || on === LOCAL || answers(linkOf(on))) return { envId: on, worktree: placeIn };
-    return { envId: usual, worktree: null };
+    if (on === LOCAL || answers(linkOf(on))) return { envId: on, worktree: placeIn };
+    const other = startOf(context).env;
+    return other === on ? { envId: on, worktree: placeIn } : { envId: other, worktree: null };
   }, [context, placeIn]);
 
   return {
@@ -124,6 +154,8 @@ export function useWorkContext(
     /** What a new session stores as its worktree: null for the main checkout. */
     placeIn,
     setStartIn,
+    pickPlace,
+    startOn,
     pathOf,
     placeOf,
     tabPlaceOf,

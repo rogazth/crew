@@ -573,6 +573,15 @@ describe("sending", () => {
     drafts.giveBack(KEY, FIRST);
     expect(drafts.read(KEY).text).toBe("refused");
   });
+
+  it("goes over with the paths its files have on the session's machine", () => {
+    const start = startDraftKey("w1");
+    const { drafts } = setup();
+    drafts.write(start, { text: "look", files: [file("/tmp/a.png")] });
+    drafts.handOver(start, drafts.send(start), KEY, FIRST, [file("/remote/a.png")]);
+    drafts.giveBack(KEY, FIRST);
+    expect(drafts.read(KEY).files).toEqual([file("/remote/a.png")]);
+  });
 });
 
 describe("a deleted session or workspace", () => {

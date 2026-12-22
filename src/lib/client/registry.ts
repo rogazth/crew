@@ -1,3 +1,4 @@
+import { isOff } from "../envText";
 import { daemonInfo, remotesHost } from "../host";
 import { dispatchNotification } from "../notifications";
 import type { CentralStatus, MachineInfo, RemoteEnv, SessionsDeleted, Workspace } from "../protocol";
@@ -14,6 +15,8 @@ export type { ConnStatus };
 export const RAIL_ORDER = "rail_order";
 /** In a daemon's hello: it keeps the list of workspaces, or a copy of Central's. */
 const REGISTRY = "registry-v1";
+/** Where this Mac keeps the machine picked to start each workspace's sessions on. */
+const START = "start:";
 
 /** What the window knows about one daemon, this Mac's included. */
 export type EnvLink = {
@@ -48,7 +51,13 @@ const pathEnv = new Map<string, string>();
 const routineEnv = new Map<string, string>();
 const processEnv = new Map<string, string>();
 /** Which machines have each workspace. A remote's are kept as last seen, so the rail has them while it is off. */
-const holders = new Holders((env) => connections.get(env)?.status === "online");
+const holders = new Holders(
+  (env) => connections.get(env)?.status === "online",
+  (env) => {
+    const conn = connections.get(env);
+    return !conn || isOff(conn);
+  },
+);
 const cached = new Set<string>();
 const kept = new KeptSessions((env, value) => {
   // Removed while the write waited: nothing of it stays.
@@ -127,6 +136,28 @@ export function homeEnvOf(workspaceId: string): string {
 /** What `workspaceId` has on screen is on `envId`; null when nothing on screen says. */
 export function showOn(workspaceId: string, envId: string | null) {
   if (holders.show(workspaceId, envId)) for (const watcher of linkWatchers) watcher();
+}
+
+/** Where the workspace's next session starts, and the machine picked for it that is off, if it is why. */
+export function startOf(workspaceId: string): { env: string; away: string | null } {
+  return holders.start(workspaceId);
+}
+
+/** A machine was picked by hand for the workspace's next sessions: it is remembered. */
+export function pickStart(workspaceId: string, envId: string) {
+  keep(START + workspaceId, envId);
+  holders.pick(workspaceId, envId);
+  for (const watcher of linkWatchers) watcher();
+}
+
+/** Whether a machine can get a workspace of the shared list ready for itself. One with an older Crew can't. */
+export function canSetUp(envId: string): boolean {
+  return envId === LOCAL || (connections.get(envId)?.caps.includes(REGISTRY) ?? false);
+}
+
+/** The id a machine gives itself; null until it said it. */
+export function nodeOf(envId: string): string | null {
+  return holders.node(envId);
 }
 
 /** The machines that have the workspace, this Mac first. */
@@ -257,7 +288,9 @@ export async function request<T>(method: string, params: object = {}, envId?: st
   const env = routeEnv(method, params as Record<string, unknown>, maps(), envId, focused);
   const conn = connections.get(env);
   if (!conn) throw new EnvDown(env);
-  const result = await conn.request<T>(method, params);
+  // Said, so a daemon that isn't the machine meant refuses instead of starting it.
+  const sent = method === "session_create" ? { ...params, node: holders.node(env) ?? undefined } : params;
+  const result = await conn.request<T>(method, sent);
   remember(env, method, params as Record<string, unknown>, result);
   return result;
 }
@@ -375,10 +408,21 @@ async function loadRemotes() {
     }
     removed = true;
   }
+  await loadPicks();
   await Promise.all(list.map((row) => adoptRemote(row, host)));
   remotesKnown = true;
   publish();
   if (removed) changed();
+}
+
+async function loadPicks() {
+  const keys = await local.request<string[]>("state_keys", { prefix: START }).catch(() => []);
+  await Promise.all(
+    keys.map(async (key) => {
+      const env = await local.request<string | null>("state_get", { key }).catch(() => null);
+      if (env) holders.pick(key.slice(START.length), env);
+    }),
+  );
 }
 
 async function adoptRemote(row: RemoteEnv, host: NonNullable<ReturnType<typeof remotesHost>>) {
@@ -605,7 +649,7 @@ async function listAllWorkspaces(): Promise<Workspace[]> {
   await bootRemotes().catch(() => {});
   const [order, localRows] = await Promise.all([readOrder(), local.request<Workspace[]>("workspace_list", {})]);
   noteRenumbered(holders.list(LOCAL), localRows);
-  putWorkspaces(LOCAL, localRows);
+  if (storeCache(LOCAL, localRows)) for (const watcher of linkWatchers) watcher();
   const fresh = [...connections].every(([env, conn]) => env === LOCAL || conn.ready);
   const byId = new Map(holders.merged().map((row) => [row.id, row]));
   const sorted: Workspace[] = [];
@@ -711,9 +755,14 @@ function remember(env: string, method: string, params: Record<string, unknown>, 
     if (!list.some((row) => row.id === result.id)) storeCache(env, [...list, result]);
   }
   const id = typeof params.id === "string" ? params.id : null;
+  // Its folder is known there from the answer on, before the machine says anything.
+  if (method === "workspace_prepare" && isWorkspace(result)) {
+    if (storeCache(env, [...holders.list(env).filter((row) => row.id !== result.id), result])) changed();
+  }
   if (id && method === "workspace_delete") {
     holders.forget(id);
     kept.forgetWorkspace(id);
+    void local.request("state_delete", { key: START + id }).catch(() => {});
     // Every machine that hears of it later still lists it until then.
     for (const other of connections.keys()) storeCache(other, holders.list(other).filter((row) => row.id !== id));
   }
