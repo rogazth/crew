@@ -301,7 +301,11 @@ sent?: boolean,
  */
 choices?: Array<QuestionOption>, };
 
-export type BlockApproval = { requestId: number, name: string, input?: Record<string, unknown>, decided?: ApprovalDecision, };
+export type BlockApproval = { requestId: number, name: string, input?: Record<string, unknown>, decided?: ApprovalDecision, 
+/**
+ * `false` when there is no rule to remember, so the card offers no "Always allow".
+ */
+always?: boolean, };
 
 /**
  * A card in the chat: a change the agent asks the user to confirm. The
@@ -1018,7 +1022,11 @@ files?: Array<AttachedFile>, } | { "type": "reasoning.delta", text: string, } | 
 /**
  * Its report, when it came this way rather than as the call's result.
  */
-output?: string, background?: boolean, } | { "type": "approval.requested", requestId: number, name: string, title: string, input?: Record<string, unknown>, } | { "type": "approval.resolved", requestId: number, decision: ApprovalResolution, } | { "type": "question.requested", requestId: number, questions: Array<Question>, } | { "type": "question.resolved", requestId: number, answers: { [key in string]: string } | null, } | { "type": "context.updated", used: number, window?: number, autoCompactAt?: number, 
+output?: string, background?: boolean, } | { "type": "approval.requested", requestId: number, name: string, title: string, input?: Record<string, unknown>, 
+/**
+ * `false` when there is no rule to remember, so the card offers no "Always allow".
+ */
+always?: boolean, } | { "type": "approval.resolved", requestId: number, decision: ApprovalResolution, } | { "type": "question.requested", requestId: number, questions: Array<Question>, } | { "type": "question.resolved", requestId: number, answers: { [key in string]: string } | null, } | { "type": "context.updated", used: number, window?: number, autoCompactAt?: number, 
 /**
  * See [`ContextReading::stale`].
  */

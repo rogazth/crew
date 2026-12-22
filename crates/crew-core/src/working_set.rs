@@ -811,6 +811,7 @@ mod tests {
             name: "Bash".into(),
             input: None,
             decided: Some(ApprovalDecision::Deny),
+            always: None,
         });
         let long = vec![
             named("Bash", ToolStatus::Completed),

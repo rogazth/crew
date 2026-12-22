@@ -386,38 +386,65 @@ pub fn parse_control_response(rec: &Map<String, Value>) -> Option<(String, Resul
     Some((id, result))
 }
 
-pub fn to_permission_result(decision: ApprovalDecision, input: &Map<String, Value>, tool_name: &str) -> Value {
+/// The answer to a `can_use_tool`. `always` is what [`always_rules`] made of it: with none, always is this once.
+pub fn to_permission_result(decision: ApprovalDecision, input: &Map<String, Value>, always: &[Value]) -> Value {
     match decision {
         ApprovalDecision::Deny => json!({
             "behavior": "deny",
             "message": "User declined tool execution.",
         }),
-        ApprovalDecision::Allow => json!({
+        ApprovalDecision::Always if !always.is_empty() => json!({
             "behavior": "allow",
             "updatedInput": Value::Object(input.clone()),
+            "updatedPermissions": always,
         }),
-        ApprovalDecision::Always => json!({
+        ApprovalDecision::Allow | ApprovalDecision::Always => json!({
             "behavior": "allow",
             "updatedInput": Value::Object(input.clone()),
-            "updatedPermissions": [always_allow_rule(tool_name, input)],
         }),
     }
 }
 
-pub fn always_allow_rule(tool_name: &str, input: &Map<String, Value>) -> Value {
-    let command = if tool_name.eq_ignore_ascii_case("bash") { string_field(Some(input), "command") } else { None };
-    let program = command.as_deref().map(str::trim).and_then(|cmd| cmd.split_whitespace().next()).map(str::to_string);
-    let rule = if let Some(program) = program {
-        json!({ "toolName": tool_name, "ruleContent": format!("{program}:*") })
-    } else {
-        json!({ "toolName": tool_name })
-    };
-    json!({
-        "type": "addRules",
-        "rules": [rule],
-        "behavior": "allow",
-        "destination": "session",
-    })
+/// What "Always allow" remembers, for the session alone: the rules Claude suggests with the request
+/// (`git push *` for a push, a site's domain for a fetch), which are narrower than the program or the tool.
+/// For an edit it suggests the accept-edits mode, which would take the session out of its own: that is edits
+/// under the folders it names, or under `cwd`. Empty when it suggests nothing, and there is nothing to offer.
+pub fn always_rules(suggestions: &[Value], cwd: &str) -> Vec<Value> {
+    let kind = |suggestion: &Value| suggestion.get("type").and_then(Value::as_str).unwrap_or_default().to_string();
+    let add = |rules: Value| json!({ "type": "addRules", "rules": rules, "behavior": "allow", "destination": "session" });
+    let rules: Vec<Value> = suggestions
+        .iter()
+        .filter(|suggestion| kind(suggestion) == "addRules" && suggestion.get("behavior") == Some(&json!("allow")))
+        .filter_map(|suggestion| suggestion.get("rules").filter(|rules| rules.as_array().is_some_and(|rules| !rules.is_empty())))
+        .map(|rules| add(rules.clone()))
+        .collect();
+    let accepts_edits = suggestions
+        .iter()
+        .any(|suggestion| kind(suggestion) == "setMode" && suggestion.get("mode") == Some(&json!("acceptEdits")));
+    if !rules.is_empty() || !accepts_edits {
+        return rules;
+    }
+    let mut folders: Vec<&str> = suggestions
+        .iter()
+        .filter(|suggestion| kind(suggestion) == "addDirectories")
+        .filter_map(|suggestion| suggestion.get("directories")?.as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if folders.is_empty() {
+        folders.push(cwd);
+    }
+    // A rule's path is absolute with two slashes; `Edit` covers every tool that writes a file.
+    let edits: Vec<Value> = folders
+        .iter()
+        .map(|folder| folder.trim_end_matches('/'))
+        .filter(|folder| folder.starts_with('/'))
+        .map(|folder| json!({ "toolName": "Edit", "ruleContent": format!("/{folder}/**") }))
+        .collect();
+    if edits.is_empty() {
+        return Vec::new();
+    }
+    vec![add(Value::Array(edits))]
 }
 
 pub fn parse_questions(input: &Map<String, Value>) -> Vec<Question> {
@@ -481,6 +508,8 @@ pub struct ClaudeControlRequest {
     pub tool_name: Option<String>,
     pub input: Map<String, Value>,
     pub tool_use_id: Option<String>,
+    /// `permission_suggestions`: what the CLI would remember (see [`always_rules`]).
+    pub suggestions: Vec<Value>,
 }
 
 pub fn parse_control_request(rec: &Map<String, Value>) -> Option<ClaudeControlRequest> {
@@ -500,7 +529,9 @@ pub fn parse_control_request(rec: &Map<String, Value>) -> Option<ClaudeControlRe
         .or_else(|| nested.and_then(|row| row.get("tool_input")).and_then(as_record_owned))
         .or_else(|| rec.get("input").and_then(as_record_owned))
         .unwrap_or_default();
-    Some(ClaudeControlRequest { request_id, subtype, tool_name, input, tool_use_id })
+    let suggestions =
+        nested.and_then(|row| row.get("permission_suggestions")).and_then(Value::as_array).cloned().unwrap_or_default();
+    Some(ClaudeControlRequest { request_id, subtype, tool_name, input, tool_use_id, suggestions })
 }
 
 pub fn parse_control_cancel_id(rec: &Map<String, Value>) -> Option<String> {
@@ -2634,37 +2665,62 @@ mod tests {
     fn allows_with_the_input_untouched() {
         let input = json!({ "command": "ls" });
         assert_eq!(
-            to_permission_result(ApprovalDecision::Allow, input.as_object().unwrap(), "Bash"),
+            to_permission_result(ApprovalDecision::Allow, input.as_object().unwrap(), &[]),
             json!({ "behavior": "allow", "updatedInput": { "command": "ls" } })
         );
     }
 
+    /// Suggestions as 2.1.354 sends them.
     #[test]
-    fn always_adds_a_session_rule_on_the_program_for_bash() {
-        let input = json!({ "command": "curl -s https://x" });
-        let result = to_permission_result(ApprovalDecision::Always, input.as_object().unwrap(), "Bash");
+    fn always_remembers_what_claude_suggests_for_the_session_alone() {
+        let input = json!({ "command": "git push origin main" });
+        let push = json!([{ "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "git push *" }],
+            "behavior": "allow", "destination": "localSettings" }]);
+        let rules = always_rules(push.as_array().unwrap(), "/w");
+        let kept = json!([{ "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "git push *" }],
+            "behavior": "allow", "destination": "session" }]);
+        assert_eq!(Value::Array(rules.clone()), kept);
         assert_eq!(
-            result["updatedPermissions"],
-            json!([{
-                "type": "addRules",
-                "rules": [{ "toolName": "Bash", "ruleContent": "curl:*" }],
-                "behavior": "allow",
-                "destination": "session"
-            }])
+            to_permission_result(ApprovalDecision::Always, input.as_object().unwrap(), &rules)["updatedPermissions"],
+            kept
         );
+        // A removal comes with a folder and a mode beside its rule: the rule is what was asked for.
+        let rm = json!([
+            { "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "rm -rf dist" }], "behavior": "allow", "destination": "localSettings" },
+            { "type": "addDirectories", "directories": ["/w"], "destination": "session" },
+            { "type": "setMode", "mode": "acceptEdits", "destination": "session" }
+        ]);
+        let rules = always_rules(rm.as_array().unwrap(), "/w");
+        assert_eq!(rules.len(), 1, "{rules:?}");
+        assert_eq!(rules[0]["rules"], json!([{ "toolName": "Bash", "ruleContent": "rm -rf dist" }]));
     }
 
     #[test]
-    fn always_names_the_tool_for_everything_else() {
-        let input = json!({ "file_path": "a.ts" });
+    fn always_on_an_edit_stays_under_its_folder_and_leaves_the_mode_alone() {
+        let mode = json!({ "type": "setMode", "mode": "acceptEdits", "destination": "session" });
+        let inside = always_rules(&[mode.clone()], "/w/");
         assert_eq!(
-            always_allow_rule("Edit", input.as_object().unwrap()),
-            json!({
-                "type": "addRules",
-                "rules": [{ "toolName": "Edit" }],
-                "behavior": "allow",
-                "destination": "session"
-            })
+            Value::Array(inside),
+            json!([{ "type": "addRules", "rules": [{ "toolName": "Edit", "ruleContent": "//w/**" }], "behavior": "allow", "destination": "session" }])
+        );
+        let outside =
+            always_rules(&[mode.clone(), json!({ "type": "addDirectories", "directories": ["/tmp/x", "/private/tmp/x"] })], "/w");
+        assert_eq!(
+            outside[0]["rules"],
+            json!([{ "toolName": "Edit", "ruleContent": "//tmp/x/**" }, { "toolName": "Edit", "ruleContent": "//private/tmp/x/**" }])
+        );
+        assert!(always_rules(&[mode], "").is_empty(), "no folder, no rule over everything");
+    }
+
+    #[test]
+    fn always_with_nothing_suggested_is_this_once() {
+        let input = json!({ "command": "cd /tmp && touch x" });
+        assert!(always_rules(&[], "/w").is_empty());
+        let deny = json!({ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "deny" });
+        assert!(always_rules(&[deny], "/w").is_empty());
+        assert_eq!(
+            to_permission_result(ApprovalDecision::Always, input.as_object().unwrap(), &[]),
+            json!({ "behavior": "allow", "updatedInput": { "command": "cd /tmp && touch x" } })
         );
     }
 

@@ -1200,7 +1200,13 @@ impl TurnHost {
         let asked = json!({ "request_id": ui_id, "kind": "approval", "tool": ask.tool, "title": ask.title, "input": ask.input });
         self.transcripts.apply(
             session_id,
-            HarnessEvent::ApprovalRequested { request_id: ui_id, name: ask.tool, title: ask.title, input: Some(ask.input) },
+            HarnessEvent::ApprovalRequested {
+                request_id: ui_id,
+                name: ask.tool,
+                title: ask.title,
+                input: Some(ask.input),
+                always: None,
+            },
         );
         self.child_asks(session_id, asked);
         let decision = rx.recv().unwrap_or(ApprovalResolution::Cancelled);

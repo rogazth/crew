@@ -764,8 +764,12 @@ impl TurnHost {
             "title": title,
             "input": input,
         });
-        self.transcripts
-            .apply(session_id, HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input.clone()) });
+        // Without it "always" would be this once (see `permission_answer`).
+        let always = session_edits.is_none().then_some(false);
+        self.transcripts.apply(
+            session_id,
+            HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input.clone()), always },
+        );
         self.child_asks(session_id, asked);
         let decision = rx.recv().unwrap_or(ApprovalResolution::Cancelled);
         self.transcripts.apply(session_id, HarnessEvent::ApprovalResolved { request_id: ui_id, decision: decision.clone() });

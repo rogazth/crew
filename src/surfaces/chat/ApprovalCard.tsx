@@ -24,7 +24,8 @@ export const ApprovalCard = memo(function ApprovalCard({ block, onApprove }: Pro
   const requestId = approval?.requestId;
   const name = approval?.name ?? "";
   const input = approval?.input;
-  const always = useContext(AlwaysAllow);
+  // `false`: the agent has no rule to remember for this call.
+  const always = useContext(AlwaysAllow) && approval?.always !== false;
   const view = useMemo(() => describeApproval(name, input, block.text), [name, input, block.text]);
   const Icon = approvalIcon(view);
 
