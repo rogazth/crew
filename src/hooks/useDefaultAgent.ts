@@ -30,8 +30,8 @@ function remember(next: AgentChoice) {
  * provider when that CLI is missing. A pick made in a composer is a `draft`:
  * it is remembered per provider but never replaces the preferred agent.
  */
-export function useDefaultAgent(refresh?: unknown) {
-  const installed = useInstalledProviders(refresh);
+export function useDefaultAgent(refresh?: unknown, env?: string) {
+  const installed = useInstalledProviders(refresh, env);
   const saved = useSetting(defaultAgentSetting);
   // The access chosen for every session is what a new one starts with too.
   const access = useSetting(sessionAccess);
@@ -62,5 +62,7 @@ export function useDefaultAgent(refresh?: unknown) {
   );
 
   const effective = pickProvider(current, installed);
-  return { preferred: current, effective, draft: currentDraft ?? effective, installed, update, setDraft, lastOf };
+  /** The pick as made, whether or not the machine has its CLI. */
+  const wanted = currentDraft ?? current;
+  return { preferred: current, effective, draft: currentDraft ?? effective, wanted, installed, update, setDraft, lastOf };
 }

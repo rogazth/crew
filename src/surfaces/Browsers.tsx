@@ -9,7 +9,7 @@ import { downloads as downloadStore, isRunning } from "../lib/browser/downloads"
 import { paneHandle } from "../lib/browser/handles";
 import { shieldFocus } from "../lib/browser/agentFocus";
 import { handoffs } from "../lib/browser/agentPages";
-import { leases } from "../lib/browser/leases";
+import { leases, whenSourced } from "../lib/browser/leases";
 import { pages } from "../lib/browser/pageStore";
 import { prompts } from "../lib/browser/prompts";
 import { safeStart } from "../lib/browser/safeStart";
@@ -201,13 +201,14 @@ export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt, onClose
         if (!pane) {
           const page: Tab = { id: request.tab, kind: "browser", url: request.url, title: request.title };
           // The agent's machine is the page's: its localhost, and who hears it closed.
-          const from = leases.sourceOf(request.tab);
-          const tab = from ? placed({ ...page, machine: from }, null, [], request.context) : page;
-          latest.current.onAdopt(request.context, tab);
-          // A page the person asked to see in their own browser comes to the front; one the agent handed over waits behind.
-          if (request.open && handoffs.take(request.url)) {
-            latest.current.onOpenTab(request.context, tab, { opener: latest.current.visible?.tab.id ?? request.tab, background: false });
-          }
+          whenSourced(leases, request.tab, (from) => {
+            const tab = from ? placed({ ...page, machine: from }, null, [], request.context) : page;
+            latest.current.onAdopt(request.context, tab);
+            // A page the person asked to see in their own browser comes to the front; one the agent handed over waits behind.
+            if (request.open && handoffs.take(request.url)) {
+              latest.current.onOpenTab(request.context, tab, { opener: latest.current.visible?.tab.id ?? request.tab, background: false });
+            }
+          });
           return;
         }
         // Main lost track of a guest that is still up (a window reload); tell it again.

@@ -34,7 +34,6 @@ import { RenameRow } from "./RenameRow";
 import { SortableItem, SortableList } from "./SortableList";
 import { StatusDot } from "./StatusDot";
 import { EnvGlyph } from "./EnvBits";
-import { useEnvOf } from "../hooks/useEnvLinks";
 import { useSessionMachines, type SessionMachine } from "../hooks/useOff";
 import { LOCAL, machineOfSession } from "../lib/client/registry";
 import { useNow } from "../hooks/useNow";
@@ -66,6 +65,8 @@ import { FindField } from "./kit";
 export type WorkspaceSidebarProps = {
   workspace: Workspace;
   worktrees: Worktree[];
+  /** The machine those worktrees are on. */
+  treesEnv: string;
   sessions: Session[];
   activeSessionId: string | null;
   onSelect: (session: Session) => void;
@@ -203,9 +204,9 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const main = props.worktrees.find((tree) => tree.main)?.path ?? props.workspace.path;
   const pathOf = useCallback((s: Session) => sessionPath(s, props.workspace, props.worktrees), [props.workspace, props.worktrees]);
   const machineOf = useSessionMachines(props.sessions);
-  // The worktrees listed are the active machine's: the same path on another one is another folder.
-  const activeEnv = useEnvOf(props.workspace.id);
-  const here = useCallback((s: Session) => (machineOfSession(s.id) ?? LOCAL) === activeEnv, [activeEnv]);
+  // The worktrees listed are one machine's: the same path on another one is another folder.
+  const { treesEnv } = props;
+  const here = useCallback((s: Session) => (machineOfSession(s.id) ?? LOCAL) === treesEnv, [treesEnv]);
   const treeOf = useCallback(
     (s: Session) => (here(s) ? props.worktrees.find((t) => t.path === pathOf(s)) : undefined),
     [here, pathOf, props.worktrees],
@@ -267,7 +268,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
       const trees: Section[] = props.worktrees
         .filter((tree) => !hiddenTrees.includes(tree.path))
         .map((tree) => ({ key: `tree:${tree.path}`, tree, sessions: terminals.filter((s) => here(s) && pathOf(s) === tree.path) }));
-      // Another machine's worktrees are not listed, nor are the active one's while it is off: each is one group.
+      // Another machine's worktrees are not listed, nor are the listed one's while it is off: each is one group.
       const machines = new Map<string, Section>();
       for (const s of terminals) {
         const { name, off } = machineOf(s);

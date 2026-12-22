@@ -229,7 +229,9 @@ test("a workspace with every one of its machines off opens the same, with its se
   await workspaceMark(crew, "Only there").click();
   await crew.window.locator("[data-banner]").getByText("Only there", { exact: true }).waitFor();
   await sessionRow(crew, alone).locator("[data-off]").waitFor();
-  await offRow().getByText(new RegExp(`${STUDIO} is off`)).waitFor();
+  // A new session is not stuck with it: this Mac stands in.
+  await crew.window.locator("[data-workspace-start] [data-machine-fact]").getByText("This Mac").waitFor();
+  assert.equal(await offRow().count(), 0, "the composer is there");
   await shot("06-all-off");
   await sessionRow(crew, alone).click({ force: true });
   await offRow().waitFor();

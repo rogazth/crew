@@ -2114,7 +2114,12 @@ worktree?: string | null,
 /**
  * Sent by the window for a bot the user just made: it speaks first. Absent, the chat waits for the user.
  */
-greet?: Greet, };
+greet?: Greet, 
+/**
+ * The machine it is meant for (`Hello.node`): the id of a workspace no
+ * longer says which one, as several have it.
+ */
+node?: string, };
 
 export type SessionCreated = { session: Session, 
 /**
@@ -2763,7 +2768,12 @@ repos: Array<WorkspaceRepo>,
  * The repository its branches come from, or why it has none. Missing
  * from a machine whose Crew is older: there, `path`.
  */
-branchBase?: BranchBase, };
+branchBase?: BranchBase, 
+/**
+ * While it has no folder here: how many repositories getting it ready
+ * would bring. Missing when none would.
+ */
+toCopy?: number, };
 
 /**
  * `workspace_account_set`: the account a workspace's sessions run on (`own`

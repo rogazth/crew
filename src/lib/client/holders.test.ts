@@ -45,7 +45,8 @@ describe("the active machine of a workspace", () => {
     on.put("vps", [row("a", "/vps/a")]);
     expect(on.activeEnv("a")).toBe("vps");
     down.add("vps");
-    expect(on.activeEnv("a")).toBe("old");
+    // The only one with the folder is off: this Mac, to be set up.
+    expect(on.activeEnv("a")).toBe(LOCAL);
   });
 
   it("follows what is on screen, while that machine still has the workspace", () => {
@@ -61,6 +62,71 @@ describe("the active machine of a workspace", () => {
     expect(on.activeEnv("a")).toBe(LOCAL);
     on.show("a", "vps");
     expect(on.show("a", null)).toBe(true);
+  });
+});
+
+describe("where a new session starts", () => {
+  const listed = (off: string[] = [], here = "/mac/a") => {
+    const made = holders(off);
+    made.it.put(LOCAL, [row("a", here), row("b", here)]);
+    made.it.put("heavy", [row("a", "/heavy/a"), row("b", "")]);
+    made.it.put("small", [row("a", ""), row("b", "/small/b")]);
+    return made;
+  };
+
+  it("is the machine picked last, each workspace its own, whether or not it is set up there", () => {
+    const { it: on } = listed();
+    expect(on.pick("a", "heavy")).toBe(true);
+    on.pick("b", "heavy");
+    expect(on.start("a")).toEqual({ env: "heavy", away: null });
+    expect(on.start("b")).toEqual({ env: "heavy", away: null });
+    on.pick("a", "small");
+    expect(on.activeEnv("a")).toBe("small");
+    expect(on.activeEnv("b")).toBe("heavy");
+  });
+
+  it("is this Mac while the one picked is off, says which, and keeps the pick", () => {
+    const { it: on, down } = listed(["heavy"]);
+    on.pick("a", "heavy");
+    expect(on.start("a")).toEqual({ env: LOCAL, away: "heavy" });
+    down.delete("heavy");
+    expect(on.start("a")).toEqual({ env: "heavy", away: null });
+  });
+
+  it("is this Mac, to be set up, while the one picked is off and it has no folder here", () => {
+    const { it: on } = listed(["heavy"], "");
+    on.pick("a", "heavy");
+    expect(on.start("a")).toEqual({ env: LOCAL, away: "heavy" });
+  });
+
+  it("with no pick, is this Mac if it has it, else a machine that is on and has it", () => {
+    const { it: on } = listed([], "");
+    expect(on.start("a")).toEqual({ env: "heavy", away: null });
+    expect(on.start("b")).toEqual({ env: "small", away: null });
+    expect(listed().it.start("a")).toEqual({ env: LOCAL, away: null });
+  });
+
+  it("is this Mac, to be set up, when no machine has the workspace ready", () => {
+    const { it: on } = holders();
+    on.put(LOCAL, [row("new", "")]);
+    on.put("heavy", [row("new", "")]);
+    expect(on.start("new")).toEqual({ env: LOCAL, away: null });
+  });
+
+  it("forgets a machine that left the address book", () => {
+    const { it: on } = listed();
+    on.pick("a", "heavy");
+    on.drop("heavy");
+    expect(on.start("a")).toEqual({ env: LOCAL, away: null });
+  });
+
+  it("gives way to what is on screen", () => {
+    const { it: on } = listed();
+    on.pick("a", "heavy");
+    on.show("a", "small");
+    expect(on.activeEnv("a")).toBe("small");
+    on.show("a", null);
+    expect(on.activeEnv("a")).toBe("heavy");
   });
 });
 

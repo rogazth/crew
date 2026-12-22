@@ -33,13 +33,16 @@ import { useSessions } from "./hooks/useSessions";
 import { useSidebarWidth } from "./hooks/useSidebarWidth";
 import { useWorkspaces } from "./hooks/useWorkspaces";
 import { useWorkContext } from "./hooks/useWorkContext";
+import { useChosenTrees } from "./hooks/useChosenTrees";
 import * as api from "./lib/api";
 import type { AttachedFile } from "./lib/blocks";
 import { envOfTab } from "./lib/tabMachine";
 import { sessionDraftKey, startDraftKey } from "./lib/drafts";
 import { zoomApp } from "./lib/host";
-import { isBlankTab, isTerminalTab, newBlankTab, onMachine, paneId, sessionTabId, tabFile } from "./lib/tabs";
-import { worktreeLabel } from "./lib/worktrees";
+import { isBlankTab, isTerminalTab, newBlankTab, newTerminalTab, onMachine, paneId, sessionTabId, tabFile } from "./lib/tabs";
+import { sessionPath, worktreeLabel } from "./lib/worktrees";
+import { machineOfSession } from "./lib/client/registry";
+import { LOCAL } from "./lib/client/route";
 import { Pages } from "./surfaces/Pages";
 import { useConnectorsAlert } from "./surfaces/settings/integrations/alert";
 import { setProvidersEnv } from "./surfaces/settings/route";
@@ -136,6 +139,16 @@ export function App() {
   // A turn that ends may have made or removed a worktree: git is read again then, not only when the window comes back.
   const working = sessions.filter((session) => session.status === "working").length;
   const { reread: rereadTrees } = worktrees;
+  // The sidebar lists the chosen machine's worktrees, which a session on screen need not be on.
+  const side = useChosenTrees(active, tabs.envId, worktrees);
+  const sidePathOf = useCallback(
+    (session: Session) => {
+      if (!side.elsewhere || !side.workspace) return work.pathOf(session);
+      if ((machineOfSession(session.id) ?? LOCAL) !== side.env) return null;
+      return sessionPath(session, side.workspace, side.trees.known ? side.trees.list : null);
+    },
+    [side, work],
+  );
   const wasWorking = useRef(working);
   useEffect(() => {
     if (working < wasWorking.current) void rereadTrees().catch(() => {});
@@ -179,12 +192,12 @@ export function App() {
   // workspace's does, once the daemon has said yes: a refusal keeps both.
   const removeWorktree = useCallback(
     async (tree: NonNullable<typeof current>, force: boolean) => {
-      const gone = sessions.filter((session) => work.pathOf(session) === tree.path).map((session) => session.id);
-      await worktrees.remove(tree, force);
+      const gone = sessions.filter((session) => sidePathOf(session) === tree.path).map((session) => session.id);
+      await side.trees.remove(tree, force);
       if (active) forgetTabs(`${active.id}@${tree.path}`);
       await forget(gone);
     },
-    [active, forget, forgetTabs, sessions, work, worktrees],
+    [active, forget, forgetTabs, sessions, side.trees, sidePathOf],
   );
 
   const confirms = useConfirmations({
@@ -192,7 +205,7 @@ export function App() {
     removeSession: remove,
     removeWorkspace,
     removeWorktree,
-    rereadWorktrees: worktrees.reread,
+    rereadWorktrees: side.trees.reread,
   });
 
   const workspaceIds = useMemo(() => workspaces.workspaces.map((workspace) => workspace.id), [workspaces.workspaces]);
@@ -375,12 +388,18 @@ export function App() {
   }, [closePage, tabs, placeIn, shownOn, startsOn, workspaceId]);
   // The start screen's message starts where the screen says, in a folder of that machine.
   const askHere = useCallback(
-    (text: string, choice: AgentChoice, path: string | null, files?: AttachedFile[]) => {
-      const at = startsOn();
-      const place = at.envId === shownOn && path && path !== active?.path ? path : null;
-      return newSession(choice, place, text, files, at.envId);
+    (text: string, choice: AgentChoice, path: string | null, files: AttachedFile[], envId: string) => {
+      const place = envId === shownOn && path && path !== active?.path ? path : null;
+      return newSession(choice, place, text, files, envId);
     },
-    [active?.path, newSession, shownOn, startsOn],
+    [active?.path, newSession, shownOn],
+  );
+  // Where what a machine lacks is put right: a shell there, in this workspace.
+  const openTerminalHere = useCallback(
+    (envId: string) => {
+      if (workspaceId) nav.openTabIn(workspaceId, onMachine(newTerminalTab(null), envId));
+    },
+    [nav, workspaceId],
   );
   // What a blank tab finds by name: the workspace's bots and sessions, the never-used ones left out as the sidebar leaves them.
   const blankAgents = useMemo(() => startAgents.filter((session) => !blank.has(session.id)), [startAgents, blank]);
@@ -552,21 +571,32 @@ export function App() {
             onOpenUsage: () => openSettings("usage"),
           }}
           sessions={{
-            workspace: active,
-            worktrees: worktrees.list,
+            workspace: side.workspace ?? active,
+            worktrees: side.trees.list,
+            treesEnv: side.env,
             sessions: listed,
             // Under a page no session is on screen, so none is marked.
             activeSessionId: isWorkspace ? activeSessionId : null,
             nav: { current: navPlace, running: commandCounts.up, onPick: pickPlace },
             onSelect: nav.openSession,
             // The main checkout is stored as null, so it asks for no worktree.
-            onNewBot: (path) => sheet.newBot(path === undefined || path === active.path ? undefined : path),
+            onNewBot: (path) => {
+              // It is made where the sections are: the start screen of that machine goes up under the dialog.
+              if (side.elsewhere) {
+                tabs.select(null);
+                work.setStartIn(path ?? null, side.env);
+              }
+              sheet.newBot(path === undefined || path === (side.workspace ?? active).path ? undefined : path);
+            },
             // A worktree's own menu passes its path; the main checkout is stored as null.
-            onNewSession: (path) => startSession(undefined, path),
+            onNewSession: (path) => {
+              startSession(undefined, path);
+              if (path && side.elsewhere) work.setStartIn(path, side.env);
+            },
             onRemoveWorktree: (tree) =>
               confirms.askWorktree(
                 tree,
-                sessions.filter((session) => work.pathOf(session) === tree.path),
+                sessions.filter((session) => sidePathOf(session) === tree.path),
                 tabs.unsavedIn(`${active.id}@${tree.path}`),
                 commandCounts.running.get(tree.path) ?? [],
               ),
@@ -656,7 +686,9 @@ export function App() {
                     workspaceId={active.id}
                     firstRun={workspaces.projects.length === 0}
                     cwd={active.path || null}
-                    onAsk={(text, choice, files) => askHere(text, choice, null, files)}
+                    onAsk={(text, choice, files, envId) => askHere(text, choice, null, files, envId)}
+                    onPickMachine={work.startOn}
+                    onOpenTerminal={openTerminalHere}
                     onOpenFolder={envs.openWorkspace}
                     onNewBot={() => sheet.newBot()}
                     onOpenBrowser={() => nav.openBrowser("")}
@@ -668,8 +700,10 @@ export function App() {
                     places={panePlaces}
                     agents={startAgents}
                     defaultPath={work.placeIn ?? (active.path || null)}
-                    onPlace={setStartIn}
-                    onCreateWorktree={worktrees.branching ? undefined : async (branch) => setStartIn((await worktrees.create(branch)).path)}
+                    onPlace={work.pickPlace}
+                    onPickMachine={work.startOn}
+                    onOpenTerminal={openTerminalHere}
+                    onCreateWorktree={worktrees.branching ? undefined : async (branch) => work.pickPlace((await worktrees.create(branch)).path)}
                     branching={worktrees.branching}
                     onAsk={askHere}
                   />

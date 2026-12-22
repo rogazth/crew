@@ -18,8 +18,14 @@ export class Holders {
   private readonly nodes = new Map<string, string>();
   /** Deleted from here: a machine that hasn't heard yet still lists them. */
   private readonly gone = new Set<string>();
+  /** The machine last picked by hand to start each workspace's sessions on. */
+  private readonly picked = new Map<string, string>();
 
-  constructor(private readonly online: (envId: string) => boolean) {}
+  constructor(
+    private readonly online: (envId: string) => boolean,
+    /** Nothing can be done there: not the same as not answering yet. */
+    private readonly off: (envId: string) => boolean = (envId) => !online(envId),
+  ) {}
 
   put(envId: string, list: Workspace[]) {
     this.rows.set(envId, new Map(list.flatMap((row) => (this.gone.has(row.id) ? [] : [[row.id, row]]))));
@@ -47,6 +53,7 @@ export class Holders {
   forget(workspaceId: string) {
     this.gone.add(workspaceId);
     this.shown.delete(workspaceId);
+    this.picked.delete(workspaceId);
   }
 
   setNode(envId: string, node: string | null) {
@@ -106,10 +113,40 @@ export class Holders {
     return ready.find(this.online) ?? ready[0] ?? envs[0] ?? LOCAL;
   }
 
+  /** A machine was picked by hand for the workspace's next sessions. True when the active one moved. */
+  pick(workspaceId: string, envId: string): boolean {
+    const before = this.activeEnv(workspaceId);
+    this.picked.set(workspaceId, envId);
+    return this.activeEnv(workspaceId) !== before;
+  }
+
+  /**
+   * Where a new session starts: on the machine picked last. While that one is
+   * off, on this Mac, `away` naming it, and the pick stays. With no pick, on
+   * this Mac if the workspace has its folder here, else on a machine that is on
+   * and has it, else on this Mac, to be set up.
+   */
+  start(workspaceId: string): { env: string; away: string | null } {
+    const envs = this.envs(workspaceId);
+    const picked = this.picked.get(workspaceId);
+    const away = picked && picked !== LOCAL && this.rows.has(picked) && this.off(picked) ? picked : null;
+    if (picked && !away && envs.includes(picked)) return { env: picked, away: null };
+    if (away && envs.includes(LOCAL)) return { env: LOCAL, away };
+    const on = envs.filter((env) => env === LOCAL || !this.off(env));
+    const first = (list: string[]) => list.find(this.online) ?? list[0];
+    const ready = on.filter((env) => this.rowOn(workspaceId, env)?.path);
+    const env =
+      (ready.includes(LOCAL) ? LOCAL : first(ready)) ??
+      (on.includes(LOCAL) ? LOCAL : first(on)) ??
+      envs[0] ??
+      LOCAL;
+    return { env, away };
+  }
+
   /** The workspace's active machine, for its folders, commands and new sessions. The only place that decides it. */
   activeEnv(workspaceId: string): string {
     const shown = this.shown.get(workspaceId);
-    return shown && this.rowOn(workspaceId, shown) ? shown : this.defaultEnv(workspaceId);
+    return shown && this.rowOn(workspaceId, shown) ? shown : this.start(workspaceId).env;
   }
 
   /** What `workspaceId` has on screen is on this machine; null when nothing on screen says. True when it moved. */

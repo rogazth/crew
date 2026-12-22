@@ -488,7 +488,7 @@ fn snapshot_in(conn: &Connection, name: &str) -> rusqlite::Result<Snapshot> {
     })
 }
 
-fn repos_in(conn: &Connection, workspace: Option<&str>) -> rusqlite::Result<Vec<EntryRepo>> {
+pub(crate) fn repos_in(conn: &Connection, workspace: Option<&str>) -> rusqlite::Result<Vec<EntryRepo>> {
     conn.prepare(
         "SELECT workspace_id, key, url, name, local_only, folder_node, folder_path FROM central_repos
          WHERE ?1 IS NULL OR workspace_id = ?1 ORDER BY workspace_id, position",

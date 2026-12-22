@@ -115,3 +115,23 @@ export function isLocked(lease: BrowserLease | null, control: Control = "agent")
 export function controlOf(lease: BrowserLease | null): Control {
   return lease?.userControl ? "user" : "agent";
 }
+
+/**
+ * Hands `found` the daemon whose agent holds `tab`: at once when it is known,
+ * else when its notice arrives, which can be after main asked for the tab.
+ * Null when none does within `ms`.
+ */
+export function whenSourced(store: LeaseStore, tab: string, found: (source: string | null) => void, ms = 2_000) {
+  const known = store.sourceOf(tab);
+  if (known) return found(known);
+  const done = (source: string | null) => {
+    clearTimeout(timer);
+    stop();
+    found(source);
+  };
+  const stop = store.subscribe(() => {
+    const source = store.sourceOf(tab);
+    if (source) done(source);
+  });
+  const timer = setTimeout(() => done(null), ms);
+}

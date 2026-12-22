@@ -367,13 +367,14 @@ export function createDrafts({ storage, journal, delay = 400, retry = 2000, now 
     /**
      * A message on its way becomes another key's, as `as`: what the start
      * screen sent is the new session's from the moment the session exists.
+     * `files` is what it carries there, when they were sent to its machine.
      */
-    handOver(from: string, message: string, to: string, as: string = message) {
+    handOver(from: string, message: string, to: string, as: string = message, files?: AttachedFile[]) {
       const entry = entries.get(from);
       const moved = entry?.sending.find((one) => one.id === message);
       if (!entry || !moved) return;
       const target = entryOf(to);
-      target.sending = [...target.sending.filter((one) => one.id !== as), { ...moved, id: as }];
+      target.sending = [...target.sending.filter((one) => one.id !== as), { ...moved, ...(files ? { files } : {}), id: as }];
       changed(to, "now");
       entry.sending = entry.sending.filter((one) => one.id !== message);
       changed(from, "now");

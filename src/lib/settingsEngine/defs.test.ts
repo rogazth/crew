@@ -29,6 +29,7 @@ const WINDOW_MEMORY = [
   "src/hooks/useSidebarWidth.ts",
   "src/hooks/useTabs.ts",
   "src/hooks/useTour.ts",
+  "src/hooks/useWorkContext.ts",
   "src/lib/api.ts",
   "src/lib/tabsMigration.ts",
   "src/surfaces/settings/integrations/vault.ts",

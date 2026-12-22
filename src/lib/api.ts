@@ -158,6 +158,10 @@ export const githubSearch = (query: string, workspaceId?: string, envId?: string
   client.request("github_search", { ...(workspaceId ? { workspaceId } : {}), query } satisfies GithubSearchAsk, workspaceId ? undefined : envId);
 
 /** Tries a clone or a copy that failed again. */
+/** The workspace's folder and repositories on `envId`, made if they aren't there. Asked again, only what failed is tried. */
+export const prepareWorkspace = (id: string, envId: string): Promise<Workspace> =>
+  client.request("workspace_prepare", { id }, envId);
+
 export const retryRepo = (id: string, key: string): Promise<WorkspaceRepo> => client.request("workspace_repo_retry", { id, key });
 
 export const listWorktrees = (path: string, envId: string): Promise<Worktree[]> =>
@@ -506,8 +510,8 @@ export const pathExists = (path: string, envId: string): Promise<boolean> =>
 export const pathIsFile = (path: string, envId: string): Promise<boolean> => client.request("path_is_file", { path }, envId);
 
 /** The subset of `names` found on the user's PATH. */
-export const installedBinaries = (names: string[]): Promise<string[]> =>
-  client.request("agent_installed", { names });
+export const installedBinaries = (names: string[], envId?: string): Promise<string[]> =>
+  client.request("agent_installed", { names }, envId);
 
 /** The models the provider's CLI lists for this account; empty when it lists none. */
 export const listedModels = (provider: string): Promise<ListedModel[]> =>

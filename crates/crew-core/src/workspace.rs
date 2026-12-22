@@ -29,6 +29,9 @@ pub struct Workspace {
     /// The repository its branches come from, or why it has none: see `base_of`.
     #[serde(default)]
     pub branch_base: crew_protocol::BranchBase,
+    /// While it has no folder here: how many repositories getting it ready would bring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_copy: Option<u32>,
 }
 
 /// A workspace of the list every machine shares, with no folder on this one
@@ -97,9 +100,27 @@ pub fn list(store: &Store) -> Result<Vec<Workspace>, String> {
         }
         for workspace in &mut all {
             workspace.branch_base = base_of(workspace);
+            if workspace.path.is_empty() {
+                workspace.to_copy = to_copy(conn, &workspace.id)?;
+            }
         }
         Ok(all)
     })
+}
+
+/// How many of the list's repositories `central_registry::prepare` would clone or copy here: one with no address
+/// that is only on another machine stays there.
+fn to_copy(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<u32>> {
+    let shared = crate::central_registry::global_id(conn, id)?;
+    let node = crate::placement::node_id(conn)?;
+    let count = crate::central_registry::repos_in(conn, Some(&shared))?
+        .into_iter()
+        .filter(|repo| {
+            let here = repo.folder_node.as_ref() == Some(&node);
+            repo.url.is_some() || (here && repo.folder_path.as_deref().is_some_and(|at| std::path::Path::new(at).is_dir()))
+        })
+        .count();
+    Ok((count > 0).then_some(count as u32))
 }
 
 fn row_to_workspace(row: &rusqlite::Row, home: Option<&str>) -> rusqlite::Result<Workspace> {
@@ -114,6 +135,7 @@ fn row_to_workspace(row: &rusqlite::Row, home: Option<&str>) -> rusqlite::Result
         root: row.get(5)?,
         repos: Vec::new(),
         branch_base: Default::default(),
+        to_copy: None,
     })
 }
 
@@ -128,6 +150,9 @@ pub fn get(store: &Store, id: String) -> Result<Option<Workspace>, String> {
         Some(mut workspace) => {
             workspace.repos = crate::placement::repos(store, &workspace.id)?;
             workspace.branch_base = base_of(&workspace);
+            if workspace.path.is_empty() {
+                workspace.to_copy = store.with(|conn| to_copy(conn, &workspace.id))?;
+            }
             Ok(Some(workspace))
         }
         None => Ok(None),
@@ -224,6 +249,7 @@ fn insert_in(store: &Store, name: String, path: String, kind: Kind, workspaces: 
             root,
             repos: Vec::new(),
             branch_base: Default::default(),
+            to_copy: None,
         };
         conn.execute(
             "INSERT INTO workspaces (id, name, path, created_at, sort_order, slug, root) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)",
@@ -422,6 +448,7 @@ mod tests {
             root: "/ws/shop".into(),
             repos,
             branch_base: Default::default(),
+            to_copy: None,
         };
         let base = |w: &Workspace| base_of(w);
         let from = |path: &str| crew_protocol::BranchBase { path: Some(path.into()), blocked: None };

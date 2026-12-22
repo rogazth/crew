@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BrowserLease } from "../protocol";
-import { controlOf, createLeaseStore, isLocked, SUMMON_MS } from "./leases";
+import { controlOf, createLeaseStore, isLocked, SUMMON_MS, whenSourced } from "./leases";
 
 const lease = (tab: string, holder = "Ada"): BrowserLease => ({
   tab,
@@ -130,5 +130,39 @@ describe("isLocked", () => {
     // A machine that goes offline pins nothing: the window empties its list.
     leases.set([], undefined, "remote");
     expect(isLocked(leases.get("browser:a"))).toBe(false);
+  });
+});
+
+describe("whose agent a tab is, when main asks before the notice", () => {
+  const lease = { tab: "browser:a", holder: "h", sessionId: "s" } as BrowserLease;
+
+  it("answers at once when it is known", () => {
+    const store = createLeaseStore(undefined, () => {});
+    store.set([lease], 1, "remote");
+    const found = vi.fn();
+    whenSourced(store, "browser:a", found);
+    expect(found).toHaveBeenCalledWith("remote");
+  });
+
+  it("waits for the notice, and answers once", () => {
+    vi.useFakeTimers();
+    const store = createLeaseStore(undefined, () => {});
+    const found = vi.fn();
+    whenSourced(store, "browser:a", found);
+    expect(found).not.toHaveBeenCalled();
+    store.set([lease], 1, "remote");
+    vi.advanceTimersByTime(5_000);
+    expect(found.mock.calls).toEqual([["remote"]]);
+    vi.useRealTimers();
+  });
+
+  it("gives up with none", () => {
+    vi.useFakeTimers();
+    const store = createLeaseStore(undefined, () => {});
+    const found = vi.fn();
+    whenSourced(store, "browser:a", found);
+    vi.advanceTimersByTime(2_000);
+    expect(found.mock.calls).toEqual([[null]]);
+    vi.useRealTimers();
   });
 });
