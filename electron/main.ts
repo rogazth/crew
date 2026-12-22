@@ -587,17 +587,13 @@ function registerIpc(): void {
     // The real dialog. A hidden window cannot parent it, so that run shows.
     if (target && !target.isVisible()) target.show();
     const options: OpenDialogOptions = {
-      properties: opts.directory
-        ? ["openDirectory"]
-        : opts.multiple
-          ? ["openFile", "multiSelections"]
-          : ["openFile"],
+      properties: [opts.directory ? "openDirectory" : "openFile", ...(opts.multiple ? (["multiSelections"] as const) : [])],
     };
     const { canceled, filePaths } = target
       ? await dialog.showOpenDialog(target, options)
       : await dialog.showOpenDialog(options);
     if (canceled || filePaths.length === 0) return null;
-    if (opts.multiple && !opts.directory) return filePaths;
+    if (opts.multiple) return filePaths;
     return filePaths[0] ?? null;
   });
   ipcMain.handle("home-dir", () => homedir());

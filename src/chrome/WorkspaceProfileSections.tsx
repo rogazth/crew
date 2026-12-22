@@ -11,8 +11,8 @@ import type { WorkspaceChanged } from "../lib/protocol";
 import { reloader } from "../lib/reloader";
 import type { Workspace } from "../lib/types";
 
-/** Free text, kept when the edit ends; the repo's AGENTS.md and CLAUDE.md are read besides it. `onSaved`: an edit was written. */
-export function WorkspaceDescription({ workspace, onSaved }: { workspace: Workspace; onSaved?: () => void }) {
+/** Free text, kept when the edit ends; the repo's AGENTS.md and CLAUDE.md are read besides it. */
+export function WorkspaceDescription({ workspace }: { workspace: Workspace }) {
   const [description, setDescription] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Apart from a save's error: the next read that works takes it down.
@@ -43,10 +43,7 @@ export function WorkspaceDescription({ workspace, onSaved }: { workspace: Worksp
     setError(null);
     api
       .saveWorkspaceProfile(workspace.id, { description: text, add: [], edit: [], remove: [] })
-      .then((profile) => {
-        setDescription(profile.description);
-        onSaved?.();
-      })
+      .then((profile) => setDescription(profile.description))
       .catch((failure) => setError(failure instanceof Error ? failure.message : String(failure)));
   };
 

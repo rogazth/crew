@@ -697,13 +697,13 @@ html[data-sidebar-resize="active"] * {
    that replaces another keeps the backdrop and only fades its panel in.
    Leaving is quicker than arriving; `forwards` holds the end state until unmount. */
 @keyframes dialog-in {
-  from { opacity: 0; transform: translateY(4px) scale(0.995); }
+  from { opacity: 0; transform: translateY(4px); }
 }
 @keyframes dialog-out {
   to { opacity: 0; transform: translateY(2px); }
 }
 @keyframes dialog-swap {
-  from { opacity: 0; transform: scale(0.995); }
+  from { opacity: 0; }
 }
 @keyframes fade-in {
   from { opacity: 0; }
@@ -2277,11 +2277,8 @@ button:not(:disabled):active {
   z-index: 50;
   font-family: inherit;
 }
-/* Under a settings dialog (SettingsDialog.tsx) they sink with the window, about its centre, and under the backdrop:
-   Sonner's list sits `--offset-right` from the right and `--offset-top` from the top. */
-:root[data-dialog-sunk] [data-toaster] [data-sonner-toaster] {
-  scale: var(--dialog-sink, 1);
-  transform-origin: calc(100% + var(--offset-right, 0px) - 50vw) calc(50vh - var(--offset-top, 0px));
+/* While a settings dialog is up (useSettingsDialog) they sit under its backdrop. */
+:root[data-dialog-up] [data-toaster] [data-sonner-toaster] {
   z-index: 40;
 }
 
@@ -2411,4 +2408,171 @@ html[data-vibrancy] [data-tab-strip][data-fade-start] {
 }
 html[data-vibrancy] [data-tab-strip][data-fade-end] {
   --tab-fade-end: 40px;
+}
+
+/*
+ * "New workspace" (NewWorkspace.tsx): smoked glass with a light sheet on it, and a glass ball for the workspace's
+ * face. Neutral on purpose: the only colour is the window's behind it, and an image the person brings.
+ */
+.crew-glass-veil {
+  background: light-dark(rgb(238 238 239 / 0.5), rgb(0 0 0 / 0.42));
+  backdrop-filter: blur(7px);
+}
+/* Over macOS vibrancy the chrome is see-through, and a blur over it leaves what it blurs showing sharp under it:
+   the window takes the chrome's own colour while the veil is up. */
+html[data-vibrancy] {
+  transition: background-color 180ms var(--ease-out);
+}
+html[data-vibrancy][data-glass-veil] {
+  background: var(--color-sidebar);
+}
+.crew-glass {
+  overflow: hidden;
+  border-radius: 26px;
+  background: linear-gradient(
+    170deg,
+    light-dark(rgb(126 125 122 / 0.86), rgb(74 73 72 / 0.9)),
+    light-dark(rgb(92 91 89 / 0.9), rgb(48 48 47 / 0.94))
+  );
+  backdrop-filter: blur(36px) saturate(1.5);
+  box-shadow:
+    0 0 0 0.5px light-dark(rgb(0 0 0 / 0.18), rgb(255 255 255 / 0.13)),
+    0 28px 70px -18px light-dark(rgb(0 0 0 / 0.32), rgb(0 0 0 / 0.75)),
+    0 6px 18px -8px rgb(0 0 0 / 0.12);
+}
+/* The grain that keeps the smoke from reading as flat grey. */
+.crew-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.5;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.1 -.2'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.crew-glass-sheet {
+  background: light-dark(rgb(249 249 248 / 0.95), rgb(30 30 30 / 0.94));
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.08),
+    0 10px 26px -14px rgb(0 0 0 / 0.4);
+}
+/* A folder held over the window: the sheet is where it goes. */
+.crew-glass[data-over] .crew-glass-sheet {
+  box-shadow: 0 0 0 2px var(--color-info);
+}
+/* What covers the sheet hides what is under it. */
+.crew-glass-page {
+  background: light-dark(#f3f3f2, #202020);
+  animation: fade-in 140ms var(--ease-out);
+}
+/* What scrolls in the sheet fades at the edge it goes on past, as much as it has gone, and no further than the space
+   above a row's name: a whole row at rest under the edge stays clear. With nothing to scroll, neither edge fades. */
+@property --glass-fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --glass-fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.crew-glass-scroll {
+  mask-image: linear-gradient(transparent, #000 var(--glass-fade-top), #000 calc(100% - var(--glass-fade-bottom)), transparent);
+  /* The scroll is their time. Any duration will do but none: the build writes that as 0s, which is over at the start. */
+  animation:
+    glass-fade-top 1ms linear both,
+    glass-fade-bottom 1ms linear both;
+  animation-timeline: scroll(self);
+  animation-range:
+    0% 12px,
+    calc(100% - 12px) 100%;
+}
+@keyframes glass-fade-top {
+  from {
+    --glass-fade-top: 0px;
+  }
+  to {
+    --glass-fade-top: 12px;
+  }
+}
+@keyframes glass-fade-bottom {
+  from {
+    --glass-fade-bottom: 12px;
+  }
+  to {
+    --glass-fade-bottom: 0px;
+  }
+}
+/* Clear glass over the smoke: deeper in the middle so the letters read, light at the shoulder and the foot. */
+.crew-glass-ball {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  outline: none;
+  background: radial-gradient(circle at 50% 42%, rgb(38 37 36 / 0.5), rgb(38 37 36 / 0.34) 55%, rgb(255 255 255 / 0.1) 100%);
+  box-shadow:
+    0 34px 36px -22px rgb(0 0 0 / 0.5),
+    0 10px 14px -8px rgb(0 0 0 / 0.28);
+}
+.crew-glass-ball:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 4px;
+}
+.crew-glass-ball img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.crew-glass-ball::before,
+.crew-glass-ball::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  border-radius: 50%;
+  pointer-events: none;
+}
+/* The rim, lit from above and below. */
+.crew-glass-ball::before {
+  inset: 0;
+  box-shadow:
+    inset 0 0 0 0.75px rgb(255 255 255 / 0.42),
+    inset 0 -10px 20px -8px rgb(255 255 255 / 0.5),
+    inset 0 10px 22px -8px rgb(255 255 255 / 0.22);
+}
+/* The window it reflects on its shoulder. */
+.crew-glass-ball::after {
+  left: 19%;
+  top: 4%;
+  width: 62%;
+  height: 30%;
+  background: linear-gradient(rgb(255 255 255 / 0.42), rgb(255 255 255 / 0) 88%);
+  filter: blur(1.5px);
+}
+.crew-glass-mark {
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  text-shadow: 0 2px 5px rgb(0 0 0 / 0.28);
+  animation: fade-in 200ms var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .crew-glass-mark,
+  .crew-glass-page {
+    animation: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .crew-glass-veil {
+    background: var(--backdrop);
+    backdrop-filter: none;
+  }
+  .crew-glass {
+    background: light-dark(#706f6d, #3c3c3b);
+    backdrop-filter: none;
+  }
 }

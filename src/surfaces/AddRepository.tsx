@@ -2,35 +2,28 @@
 // field that searches the person's GitHub repositories and their organizations' through their own GitHub CLI, or
 // takes an address to copy from; several can be picked and added at once. Without GitHub CLI, or signed out, the
 // field takes an address and a line says how to search. A folder on this Mac is copied in from the last row. It opens
-// in place of its button, in the section, so it never covers the dialog or leaves it.
+// in place of its button, in the section, so it never covers the dialog or leaves it. A
+// workspace being made has its own list (GithubPage.tsx).
 import { CheckIcon, FolderIcon, GitBranchIcon, LoaderCircleIcon, PlusIcon, RotateCwIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button, IconButton, PopupSearch } from "../chrome/kit";
-import * as api from "../lib/api";
-import type { GithubRepo, GithubRepos, RepoSource } from "../lib/protocol";
-import { asksGithub, besides, failedLine, isAddress, keyOf, matching } from "../lib/repoFinder";
+import { useGithubRepos } from "../hooks/useGithubRepos";
+import type { GithubRepo, RepoSource } from "../lib/protocol";
+import { failedLine, keyOf } from "../lib/repoFinder";
 
 /** What a source that wasn't added says, for the list under the field. */
 export type AddFailure = { source: RepoSource; problem: string };
 
 type Row = { kind: "address"; url: string } | { kind: "repo"; repo: GithubRepo; more: boolean } | { kind: "folder" };
 
-/** What the last open found, per machine: drawn at once the next time, while it is asked again. */
-const known = new Map<string, GithubRepos>();
-
-const plain = (failure: unknown) => String(failure instanceof Error ? failure.message : failure).replace(/^Error:\s*/, "");
-
 export function AddRepository({
   workspaceId,
-  envId,
   have,
   onAdd,
   onImportFolder,
 }: {
-  /** The workspace whose machine copies them, and whose GitHub CLI lists them; none for one being made. */
-  workspaceId?: string | undefined;
-  /** For one being made, the machine it will be on: this Mac when none. */
-  envId?: string | undefined;
+  /** The workspace whose machine copies them, and whose GitHub CLI lists them. */
+  workspaceId: string;
   /** The keys of the repositories it has already: shown as there, not to pick again. */
   have: string[];
   /** Adds them in order; what wasn't added comes back with why. */
@@ -42,63 +35,21 @@ export function AddRepository({
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const [picked, setPicked] = useState<Map<string, GithubRepo>>(new Map());
-  const [github, setGithub] = useState<GithubRepos | null>(() => known.get(workspaceId ?? `env:${envId ?? ""}`) ?? null);
-  const [reading, setReading] = useState(false);
-  const [found, setFound] = useState<{ query: string; repos: GithubRepo[] | null; error: string | null } | null>(null);
   const [adding, setAdding] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  // Past the first render: the button takes the focus back when the panel goes, as a popover's trigger would.
-  const settled = useRef(false);
+  // It was open: the button takes the focus back when the panel goes, as a popover's trigger would.
+  const was = useRef(false);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
   // Which opening of the panel this is: an add started in an earlier one leaves this one alone.
   const opening = useRef(0);
-  const machine = workspaceId ?? `env:${envId ?? ""}`;
+  const { github, ready, reading, read, own, more, searching, searchError, address } = useGithubRepos({ workspaceId, open, query });
 
-  async function read(refresh: boolean) {
-    setReading(true);
-    try {
-      const answer = await api.githubRepos(workspaceId, refresh, envId);
-      known.set(machine, answer);
-      setGithub(answer);
-    } catch {
-      // A machine whose Crew doesn't know GitHub yet: the field takes an address, as it did.
-      setGithub(null);
-    } finally {
-      setReading(false);
-    }
-  }
-
-  const ready = github?.status.state === "ready";
   const needle = query.trim();
   const here = new Set(have.map(keyOf));
-  const own = ready ? matching(github.repos, needle) : [];
-  const asking = ready && asksGithub(needle, own.length, github.truncated.length > 0);
-
-  // GitHub is asked a beat after the typing stops, for what the person's own list doesn't have.
-  useEffect(() => {
-    if (!open || !asking) return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setFound({ query: needle, repos: null, error: null });
-      api.githubSearch(needle, workspaceId, envId).then(
-        (repos) => !cancelled && setFound({ query: needle, repos, error: null }),
-        (error) => !cancelled && setFound({ query: needle, repos: [], error: plain(error) }),
-      );
-    }, 300);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [open, asking, needle, workspaceId, envId]);
-
-  const more = asking && found?.query === needle ? besides(found.repos ?? [], own) : [];
-  const searching = asking && (found?.query !== needle || found.repos === null);
-  // Signed out or without GitHub CLI, whatever is typed is an address to try; not while the first answer is awaited.
-  const address = needle && (isAddress(needle) || (!ready && !(reading && !github))) ? needle : null;
   const rows: Row[] = [
     ...(address ? [{ kind: "address" as const, url: address }] : []),
     ...own.map((repo) => ({ kind: "repo" as const, repo, more: false })),
@@ -116,8 +67,8 @@ export function AddRepository({
     if (open) {
       search.current?.focus({ preventScroll: true });
       panel.current?.scrollIntoView({ block: "nearest" });
-    } else if (settled.current) trigger.current?.focus();
-    settled.current = true;
+    } else if (was.current) trigger.current?.focus();
+    was.current = open;
   }, [open]);
 
   const start = () => {
@@ -126,7 +77,6 @@ export function AddRepository({
     setCursor(0);
     setPicked(new Map());
     setProblems([]);
-    setFound(null);
     void read(false);
     setOpen(true);
   };
@@ -316,11 +266,11 @@ export function AddRepository({
             <LoaderCircleIcon className="size-3 animate-spin" /> Searching GitHub…
           </p>
         )}
-        {ready && found?.query === needle && found.error && (
-          <p className="px-2 pt-2 pb-1 text-[11.5px] leading-4 text-warning">GitHub search didn’t answer: {found.error}</p>
+        {searchError && (
+          <p className="px-2 pt-2 pb-1 text-[11.5px] leading-4 text-warning">GitHub search didn’t answer: {searchError}</p>
         )}
       </div>
-      {ready && github.failed.length > 0 && (
+      {ready && github && github.failed.length > 0 && (
         <div className="flex shrink-0 flex-col gap-0.5 border-t border-hairline px-3 py-2">
           {github.failed.map((one) => (
             <p key={one.owner} className="line-clamp-2 text-[11.5px] leading-4 text-warning" title={one.error}>
@@ -341,7 +291,7 @@ export function AddRepository({
         </div>
       )}
       <div className="flex h-12 shrink-0 items-center gap-1 border-t border-hairline pr-2 pl-3">
-        {ready && (
+        {ready && github && (
           <>
             <span className="min-w-0 truncate text-[12px] text-text-muted" title={github.status.login ?? undefined}>
               {github.status.login ? `Signed in to GitHub as ${github.status.login}` : "Signed in to GitHub"}

@@ -84,9 +84,12 @@ export function shortenPath(path: string): string {
   return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
 }
 
+/** Whole characters as people count them: an emoji or a flag is one. */
+const LETTERS = new Intl.Segmenter();
+
 /** Up to two initials from the folder name: `storefront-api` → SA, `crew` → C. */
 export function workspaceMark(name: string): string {
   const words = name.split(/[\s\-_.]+/).filter(Boolean);
-  const initials = words.slice(0, 2).map((word) => word[0] ?? "");
+  const initials = words.slice(0, 2).map((word) => LETTERS.segment(word).containing(0)?.segment ?? "");
   return initials.join("").toUpperCase() || "?";
 }

@@ -1,5 +1,6 @@
 import type { Workspace } from "../lib/types";
 import { CrewGlyph } from "./CrewGlyph";
+import { fills } from "../lib/workspaceIcons";
 import { workspaceMark } from "../lib/workspaces";
 import { useWorkspaceFace } from "./workspaceProfile";
 
@@ -27,15 +28,33 @@ export function WorkspaceTile({ workspace, size = "md", current = true }: { work
       </span>
     );
   }
-  return <FaceTile name={workspace.name} image={faceUrl} size={size} current={current} />;
+  return <FaceTile name={workspace.name} image={faceUrl} fill={fills(workspace.id)} size={size} current={current} />;
 }
 
 /** The tile with a given image, kept as the workspace's icon or not yet; its initials with none. */
-export function FaceTile({ name, image, size = "md", current = true }: { name: string; image: string | null; size?: keyof typeof SIZES; current?: boolean }) {
+export function FaceTile({
+  name,
+  image,
+  fill,
+  size = "md",
+  current = true,
+}: {
+  name: string;
+  image: string | null;
+  /** The image is the person's, not a logo of the repo's. */
+  fill: boolean;
+  size?: keyof typeof SIZES;
+  current?: boolean;
+}) {
   const look = current ? (image ? "" : "bg-accent text-inverse") : `rounded-full! ${image ? "" : "bg-fill text-text"}`;
   return (
     <span aria-hidden className={`grid shrink-0 place-items-center overflow-hidden font-semibold ${SIZES[size]} ${look}`}>
-      {image ? <img src={image} alt="" draggable={false} className="size-full object-contain" /> : workspaceMark(name)}
+      {image ? <FaceImage src={image} fill={fill} /> : workspaceMark(name)}
     </span>
   );
+}
+
+/** An image in its tile: filling it, cut at the sides as "New workspace" shows it, or whole. */
+export function FaceImage({ src, fill }: { src: string; fill: boolean }) {
+  return <img src={src} alt="" draggable={false} className={`size-full ${fill ? "object-cover" : "object-contain"}`} />;
 }

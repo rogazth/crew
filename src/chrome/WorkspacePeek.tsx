@@ -2,12 +2,12 @@ import { createPortal } from "react-dom";
 import { EnvGlyph } from "./EnvBits";
 import { Kbd } from "./Kbd";
 import { StatusDot } from "./StatusDot";
+import { WorkspaceTile } from "./WorkspaceTile";
 import { useWorkspacePlaces } from "../hooks/useEnvLinks";
 import { useLiveSessions } from "../hooks/useOff";
 import { LOCAL } from "../lib/client/registry";
 import { STATUS_ORDER, statusLabel } from "../lib/status";
 import type { Session, SessionStatus, Workspace } from "../lib/types";
-import { workspaceMark } from "../lib/workspaces";
 
 /** Where the card hangs: beside the mark, its top on the mark's. */
 export type WorkspacePeekAnchor = { left: number; top: number };
@@ -35,9 +35,7 @@ export function WorkspacePeek({
       className="pointer-events-none fixed z-50 flex w-[280px] flex-col gap-2.5 rounded-float bg-surface p-3 text-text shadow-float"
     >
       <div className="flex items-center gap-2.5">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-[11px] font-semibold tracking-wide text-inverse">
-          {workspaceMark(workspace.name)}
-        </span>
+        <WorkspaceTile workspace={workspace} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="flex items-center gap-2">
             <span className="truncate font-semibold">{workspace.name}</span>

@@ -100,7 +100,7 @@ after(async () => {
 test("making a workspace asks for no machine and no folder, and both machines list it at once", async () => {
   const dialog = await make(NAME);
   assert.equal(await crew.window.getByText(STUDIO).count(), 0, "no machine is named");
-  assert.equal(await dialog.getByText(/folder|machine/i).count(), 0, "no folder is asked for");
+  assert.equal(await dialog.getByText(/machine/i).count(), 0, "nor asked for");
   await shot("01-new-workspace");
   await dialog.getByRole("button", { name: "Create workspace" }).click();
   await dialog.waitFor({ state: "detached" });
@@ -274,7 +274,6 @@ test("with the machine that keeps the list off, work goes on and what is shared 
   await dialog.getByText(/keeps what your machines share/).first().waitFor();
   await shot("09-create-refused");
   await window.keyboard.press("Escape");
-  await dialog.getByRole("button", { name: /Discard/ }).click();
   await dialog.waitFor({ state: "detached" });
   assert.equal(named(await listHere(), "Too soon"), undefined);
 

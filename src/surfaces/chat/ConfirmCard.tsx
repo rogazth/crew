@@ -133,7 +133,7 @@ function IconChange({
         </>
       ) : null}
       <span role="img" aria-label="Proposed icon" className={GROUND}>
-        {unread ? <span className="block size-12 rounded-[15px] bg-fill" /> : <FaceTile name={workspace?.name ?? ""} image={image} size="lg" />}
+        {unread ? <span className="block size-12 rounded-[15px] bg-fill" /> : <FaceTile name={workspace?.name ?? ""} image={image} fill={confirm.action === "upload"} size="lg" />}
       </span>
       <span className="min-w-0 flex-1 text-[13px] leading-[19px] break-words text-text-muted">{line}</span>
     </div>

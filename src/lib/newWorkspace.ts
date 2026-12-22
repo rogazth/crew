@@ -36,11 +36,6 @@ function sameRepo(a: Draft, b: Draft): boolean {
  */
 export type Detail = { lead: string; path: string | null };
 
-export function draftDetail(draft: Draft): Detail {
-  if (draft.source.url) return { lead: copiedFrom(draft.source.url), path: null };
-  return { lead: "Copied from", path: draft.source.path ?? "" };
-}
-
 /** Whether it is a copy in the workspace's folder: cloned from an address, or copied from a folder. */
 export function isCopy(repo: WorkspaceRepo): boolean {
   return repo.origin === "cloned" || repo.origin === "imported";
@@ -51,7 +46,6 @@ export function isLink(repo: WorkspaceRepo): boolean {
   return !isCopy(repo);
 }
 
-/** The same for a repository the workspace has. */
 export function repoDetail(repo: WorkspaceRepo): Detail {
   if (repo.origin === "cloned") return repo.url ? { lead: copiedFrom(repo.url), path: null } : { lead: "Copied into", path: repo.path };
   if (repo.origin === "imported") return repo.url ? { lead: "Copied from", path: repo.url } : { lead: "Copied into", path: repo.path };
@@ -94,12 +88,6 @@ export function copiedFrom(url: string): string {
   const site = HOSTS[host.toLowerCase()] ?? host.replace(/:\d+$/, "");
   const owner = rest.length > 1 ? rest[0] : null;
   return owner ? `From ${site}, ${owner}` : `From ${site}`;
-}
-
-/** The name a repository is saved under in the workspace's folder, as crewd previewed it: "Saved as shop-2". */
-export function savedAs(_draft: Draft, name: string | null | undefined): { lead: string; name: string } | null {
-  if (!name) return null;
-  return { lead: "Saved as", name };
 }
 
 /** An address without what nobody reads: `https://`, `git@`, a trailing `.git`. */

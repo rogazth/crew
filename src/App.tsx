@@ -537,7 +537,7 @@ export function App() {
     <>
     <LinkRouter open={nav.openLink} />
     <Toaster onOpen={openNotified} sessions={all} />
-    {/* Under a bot's settings the whole window sinks a touch (useSettingsDialog); the dialog is portaled out of it. */}
+    {/* Inert while a settings dialog is open; the dialog is portaled out of it. */}
     <div data-app className="flex h-full">
       <SlideShell
         open={sidebarOpen}
