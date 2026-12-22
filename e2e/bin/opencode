@@ -229,7 +229,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/event":
             return self.events()
         if path == "/api/info":
-            return self.reply(200, {"version": "2.0.26", "pid": os.getpid(), "urls": [], "capabilities": {}})
+            return self.reply(200, {"version": "2.6.6", "pid": os.getpid(), "urls": [], "capabilities": {}})
         if path == "/api/experimental/migration/v1":
             return self.reply(200, {"status": "completed"})
         if path == "/api/session" and method == "POST":
@@ -323,7 +323,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if "--version" in sys.argv[1:]:
-    print("opencode v2.0.26")
+    print("opencode v2.6.6")
     sys.exit(0)
 
 

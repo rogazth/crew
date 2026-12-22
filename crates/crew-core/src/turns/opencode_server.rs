@@ -14,7 +14,7 @@
 //! reach one. Each session's shell gets its own token instead
 //! (`turns/opencode.rs`).
 //!
-//! Before it is used: its version is checked (refused below 2.0.4, a word
+//! Before it is used: its version is checked (refused below 2.2.6, a word
 //! above the last tested one), and a 1.x database it is still moving to 2.x
 //! is waited for, the progress said in the transcript of the session that
 //! asked. One reader follows its event stream and hands each event to the
