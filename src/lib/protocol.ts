@@ -355,7 +355,11 @@ export type BotRef = { id: string, name: string,
  * turns and so reads no reply; `user` is the person, from the `crew` CLI,
  * who reads the reply in this chat.
  */
-kind?: string, };
+kind?: string, 
+/**
+ * The machine it is on, when that is another one.
+ */
+machine?: string, };
 
 /**
  * A bot's rules, as the bot sheet shows them: each by its id, oldest
@@ -2330,7 +2334,12 @@ queue: "waiting" | "steering",
 /**
  * The files the user attached to a letter still in the box.
  */
-files?: Array<string>, };
+files?: Array<string>, 
+/**
+ * For a message to another machine: why it was refused, or what it still
+ * waits for.
+ */
+note?: string, };
 
 export type ThreadMessagesRequest = { 
 /**
@@ -2421,12 +2430,17 @@ toId?: string,
  */
 toName?: string, 
 /**
+ * The machine that session is on, when it is another one.
+ */
+machine?: string, 
+/**
  * `start` (a session the caller owns) or `handoff` (one handed to
  * the user) for `start_session`; absent for a message.
  */
 what?: string, 
 /**
- * How it went over: `started`, `queued`, `steered` or `answered`.
+ * How it went over: `started`, `queued`, `steered`, `answered`, or
+ * `waiting` for another machine.
  */
 delivery?: string, 
 /**

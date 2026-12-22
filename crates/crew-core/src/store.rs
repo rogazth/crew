@@ -788,6 +788,14 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (69, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 70 {
+        let tx = conn.unchecked_transaction()?;
+        // Messages between machines: who wrote one, and the ones on their way.
+        crate::mailbox::migrate_remote(&tx)?;
+        crate::letters_remote::migrate_v70(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (70, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -1584,7 +1592,7 @@ mod lifecycle_tests {
             })
             .unwrap();
         assert_eq!(columns, ["launched_by", "user_seen"]);
-        assert_eq!(index, ["mailbox_from_idx", "mailbox_pending_idx", "mailbox_to_idx"]);
+        assert_eq!(index, ["mailbox_from_idx", "mailbox_from_remote_idx", "mailbox_pending_idx", "mailbox_to_idx"]);
         // The new reference holds: whoever handed a session over can go.
         store.with(|conn| conn.execute("UPDATE sessions SET launched_by = ?2 WHERE id = ?1", params![shell, child])).unwrap();
         crate::session::delete(&store, child).unwrap();
@@ -1851,7 +1859,7 @@ mod thread_index_tests {
             })
             .unwrap();
         assert!(version >= 28, "{version}");
-        assert_eq!(index, ["mailbox_from_idx", "mailbox_pending_idx", "mailbox_to_idx"]);
+        assert_eq!(index, ["mailbox_from_idx", "mailbox_from_remote_idx", "mailbox_pending_idx", "mailbox_to_idx"]);
         assert!(plan.iter().all(|step| !step.starts_with("SCAN mailbox")), "{plan:?}");
     }
 }

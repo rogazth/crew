@@ -322,7 +322,8 @@ mod tests {
             Some(parent.id.clone()),
         )
         .expect("child");
-        let from = crew_protocol::BotRef { id: child.id.clone(), name: child.name.clone(), kind: Some("session".into()) };
+        let from =
+            crew_protocol::BotRef { id: child.id.clone(), name: child.name.clone(), kind: Some("session".into()), machine: None };
 
         let good = crate::mailbox::Letter::new(&parent.id, &from, "done", crate::mailbox::REPORT, Some(2));
         record_reporting(&store, &child.id, 2, "turn", "completed", "done", None, Some(&good)).expect("both");

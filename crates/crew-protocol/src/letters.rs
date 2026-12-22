@@ -43,6 +43,11 @@ pub struct ThreadLetter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub files: Option<Vec<String>>,
+    /// For a message to another machine: why it was refused, or what it still
+    /// waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<String>,
 }
 
 fn waiting() -> String {

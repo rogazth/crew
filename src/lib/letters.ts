@@ -254,6 +254,18 @@ export function mergeLetters(held: readonly ThreadLetter[], page: readonly Threa
   return [...byId.values()].sort((x, y) => x.at - y.at);
 }
 
+/** How a message to another machine goes: what its line says, and why it was refused. */
+export type Journey = { text?: string; why?: string; refused?: true };
+
+/** Where a message to another machine is; null when it is not known. Delivered, it needs no more than its machine's name. */
+export function journeyOf(letter: Pick<ThreadLetter, "state" | "note"> | undefined, machine: string | undefined): Journey | null {
+  if (!letter) return null;
+  if (letter.state === "disposed") return { text: "not delivered", refused: true, ...(letter.note ? { why: letter.note } : {}) };
+  if (letter.state !== "pending") return {};
+  const why = letter.note ?? `Waiting for ${machine ?? "its machine"}`;
+  return { text: why.charAt(0).toLowerCase() + why.slice(1) };
+}
+
 /** A letter's sender as a thread compares it: the person is `USER` whatever id it carries. */
 export function senderId(letter: Pick<ThreadLetter, "from">): string {
   return partyOf(letter.from).id;

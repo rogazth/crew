@@ -44,6 +44,10 @@ export type Ev = {
   suffix?: string | undefined;
   /** The letter it stands for: what a thread opened from it goes back to. */
   letter?: string | undefined;
+  /** The other machine the agent is on, when it is not this chat's. */
+  machine?: string | undefined;
+  /** A message that had not reached that machine when it was sent: its line says how it goes now. */
+  waiting?: boolean | undefined;
   /** What it was asked to do: the prompt it was started with. */
   task?: string | undefined;
 };
@@ -260,6 +264,8 @@ export function eventsOf(row: Row, next: Row | undefined, ctx: OrchCtx): Ev[] | 
             words: sent.text,
             letter: sent.letterId,
             note: sent.delivery ?? undefined,
+            ...(sent.machine ? { machine: sent.machine } : {}),
+            ...(sent.waiting ? { waiting: true } : {}),
             state: stateOf(ctx, sent.to.id),
             open: opener(ctx, sent.to.id, sent.to.name, sent.letterId),
           },
@@ -280,6 +286,7 @@ export function eventsOf(row: Row, next: Row | undefined, ctx: OrchCtx): Ev[] | 
           letter: block.letterId,
           state,
           note: asks && state === "question" ? "waiting for an answer" : undefined,
+          ...(from.machine ? { machine: from.machine } : {}),
           open: opener(ctx, from.id, from.name, block.letterId),
         },
       ];

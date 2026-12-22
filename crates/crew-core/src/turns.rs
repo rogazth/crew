@@ -4039,7 +4039,12 @@ impl TurnHost {
             return;
         };
         if driven(&parent).is_some() {
-            let from = crew_protocol::BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("session".into()) };
+            let from = crew_protocol::BotRef {
+                id: session.id.clone(),
+                name: session.name.clone(),
+                kind: Some("session".into()),
+                machine: None,
+            };
             let text = mailbox::compacting_text(compactions);
             let _ = mailbox::dispose_notices(&self.store, &parent.id, &session.id);
             if let Err(error) = mailbox::put(&self.store, mailbox::Letter::new(&parent.id, &from, &text, mailbox::NOTICE, None)) {
@@ -4167,7 +4172,12 @@ impl TurnHost {
         if (kind, outcome) == ("turn", "completed") && self.has_work_underway(session) {
             return None;
         }
-        let from = crew_protocol::BotRef { id: session.id.clone(), name: session.name.clone(), kind: Some("session".into()) };
+        let from = crew_protocol::BotRef {
+            id: session.id.clone(),
+            name: session.name.clone(),
+            kind: Some("session".into()),
+            machine: None,
+        };
         if kind == "needs-input" {
             let request = request?;
             // What the user answers is not the parent's to hear of.

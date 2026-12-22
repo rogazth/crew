@@ -25,7 +25,8 @@ import { lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode }
 import { messagedBy } from "../../lib/letterGroups";
 import type { Block } from "../../lib/blocks";
 import { botLabel } from "../../lib/botNames";
-import { checkpointOf, letterIdOf, resolveParty, USER, type ThreadBlock } from "../../lib/letters";
+import { useAgentLetters } from "../../hooks/useLetters";
+import { checkpointOf, journeyOf, letterIdOf, resolveParty, USER, type Journey, type ThreadBlock } from "../../lib/letters";
 import { opener, peerOf, relOf, standingOf, type Ev, type NoteBeatOf, type Standing } from "../../lib/orchestrationEvents";
 import { clock } from "../../lib/time";
 import {
@@ -345,7 +346,7 @@ function LetterInThread({ block, marked }: { block: Block; marked: string | null
       peer={peer}
       at={late ? sentAt : block.at}
       tag={block.letterKind === "started" ? "Brief" : block.letterKind === "report" ? "Result" : undefined}
-      note={late ? `reached it ${clock(block.at!)}` : undefined}
+      note={[from.machine && `on ${from.machine}`, late && `reached it ${clock(block.at!)}`].filter(Boolean).join(", ") || undefined}
       text={exitedless(block)}
     />
   );
@@ -646,12 +647,22 @@ const LETTER: Record<"brief" | "out" | "ask" | "in", { icon: LucideIcon; lead: s
  */
 export function Letter({ ev, failed = false, marked = null }: { ev: Ev; failed?: boolean; marked?: string | null }) {
   const { icon, lead } = LETTER[ev.act === "brief" ? "brief" : ev.act === "out" ? "out" : ev.act === "ask" ? "ask" : "in"];
+  const journey = useJourney(ev);
+  const refused = failed || journey?.refused === true;
+  const suffix = failed ? undefined : (journey?.text ?? (ev.machine ? `on ${ev.machine}` : undefined));
   return (
-    <StepLine icon={icon} failed={failed} open={ev.open} id={ev.rowId} marked={marked} letter={ev.letter} title={failed ? ev.note : undefined}>
-      <span className="shrink-0">{failed ? "Couldn't message" : lead}</span>
+    <StepLine icon={icon} failed={refused} open={ev.open} id={ev.rowId} marked={marked} letter={ev.letter} title={failed ? ev.note : journey?.why} suffix={suffix}>
+      <span className="shrink-0">{refused ? "Couldn't message" : lead}</span>
       <Who peer={ev.peer} focus={ev.letter} />
     </StepLine>
   );
+}
+
+/** How a message that had to wait for another machine goes now; null for any other, and until it is known. */
+function useJourney(ev: Ev): Journey | null {
+  const { owner } = useLetterScope();
+  const letters = useAgentLetters(ev.waiting && ev.letter && owner ? owner.id : null, ev.agent);
+  return ev.waiting ? journeyOf(letters.find((one) => one.id === ev.letter), ev.machine) : null;
 }
 
 /**
@@ -665,6 +676,8 @@ export function LetterGroup({ evs, marked = null }: { evs: Ev[]; marked?: string
   const line = messagedBy(evs);
   const holds = marked !== null && evs.some((ev) => ev.rowId === marked);
   const word = (text: string) => <span className="shrink-0">{text}</span>;
+  // All with one machine: said once. With several, each one's own row says it.
+  const machine = evs.every((ev) => ev.machine === evs[0]!.machine) ? evs[0]!.machine : undefined;
   const first = line.others[0];
   const sentence =
     line.kind === "each" ? (
@@ -711,6 +724,7 @@ export function LetterGroup({ evs, marked = null }: { evs: Ev[]; marked?: string
         <MessagesSquareIcon className="size-3.5" />
       </StepNode>
       <span className="flex min-w-0 items-center gap-1">{sentence}</span>
+      {machine ? <span className="min-w-0 flex-1 truncate text-[11px] text-placeholder">{`on ${machine}`}</span> : null}
       {/* The other letters have no row of their own: their places stay, for a search hit to go to. */}
       {evs.slice(1).map((ev) => (
         <span key={ev.rowId} data-block={ev.rowId} className="block h-0 w-0" />

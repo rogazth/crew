@@ -1137,6 +1137,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         }),
         gone: Arc::new(move |ids| gone.emit("sessions-deleted", SessionsDeleted { ids: ids.to_vec() })),
     });
+    hosts.vault.central().letters.set_tools(hosts.children.clone());
 
     thread::Builder::new()
         .name("crewd".into())
@@ -5136,7 +5137,7 @@ mod tests {
             });
             Road { addr, target, conns, open, muted }
         }
-        fn retarget(&self, to: String) {
+        pub(crate) fn retarget(&self, to: String) {
             *self.target.lock().unwrap() = to;
         }
         pub(crate) fn cut(&self) {

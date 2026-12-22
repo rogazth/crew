@@ -7,7 +7,7 @@ Estado: propuesta, tercera versión. Incorpora la revisión del advisor y las de
 - El workspace deja de mostrar "desconectado". El estado de cada máquina se ve en las sesiones y en el selector de máquina (fase C2).
 - Un agente de cualquier máquina puede pedir cambios al registro: reglas, descripción e ícono (2.2). Antes recibía `forbidden`.
 - Hay una herramienta nueva para que un agente cambie el ícono del workspace (fase A1).
-- Los agentes y bots de máquinas distintas se escriben entre sí (fase C9a).
+- Los agentes y bots de máquinas distintas se escriben entre sí (fase C9a, construida). No hizo falta esperar a C4 ni a C6.
 - Cambiar de Central mueve las cuentas de los conectores en vez de cerrarlas (3.9, fase V1).
 - Home es un workspace más (2.2).
 - El orden de implementación está en 4.1.
@@ -37,7 +37,7 @@ No hay CRDT: cada dato tiene un único escritor.
 | Placement: carpeta local y repos clonados o vinculados | el nodo | Central (para mostrar) |
 | Sesiones, transcript, worktrees | el nodo donde corre la sesión | Central |
 | Bots, rutinas y carpeta del bot | el nodo hogar del bot | Central (índice) |
-| Cartas entre bots de nodos distintos | el nodo remitente hasta que Central confirma, luego Central hasta que el destino confirma | ninguno |
+| Cartas entre bots de nodos distintos | el nodo remitente, hasta el resultado final del destino | Central, mientras la lleva |
 
 **Lo que ve la persona**
 - Un workspace "crew" único muestra las sesiones de todas las máquinas encendidas, con la insignia de cada máquina.
@@ -122,7 +122,8 @@ Hoy no existe identidad de máquina, salvo el `id` de la fila en `vault_machines
 | Aprobar o rechazar un pedido pendiente de un agente | **no** | sí |
 | Mandar órdenes a nodos: crear sesión, enviar, interrumpir | **no** | sí |
 | Escribir una carta a una sesión de otro nodo (fase C9a) | sí, con la regla de autonomía de hoy | no |
-| Leer copias de conversaciones | las suyas, para reconciliar; las de su workspace cuando un agente usa `read_session` (C9a) | sí |
+| Leer copias de conversaciones | las suyas, para reconciliar | sí |
+| Leer una sesión de otro nodo cuando un agente usa `read_session` (C9a) | sí, solo en workspaces donde tiene placement; Central se la pide a su máquina | no hace falta |
 
 **Qué garantía queda y cuál se pierde.** La versión anterior decía que un nodo nunca reescribe reglas. El usuario decidió lo contrario: un agente de cualquier máquina gestiona el workspace, y con autonomía total sin confirmación, igual que hoy en local.
 - **Queda:** un nodo no puede crear, borrar ni unir workspaces, ni tocar repos, ni mandar órdenes a otros nodos, ni aprobar sus propios pedidos.
@@ -288,7 +289,7 @@ El protocolo `Session` gana `node`, `frozen`, `handoff_from` y `handoff_to`. `Se
 
 ```sql
 node_outbox (
-  kind     TEXT NOT NULL,      -- 'session' | 'transcript' | 'placement' | 'letter' | 'bot' | 'file'
+  kind     TEXT NOT NULL,      -- 'session' | 'transcript' | 'placement' | 'bot' | 'file'
   key      TEXT NOT NULL,
   from_pos INTEGER,
   seq      INTEGER NOT NULL UNIQUE,  -- de un contador en app_state, en la misma transacción
@@ -303,20 +304,18 @@ node_outbox (
 
 **Live (hueco 2).** La bandeja es lo durable, no lo inmediato. Lo inmediato va aparte, por la retransmisión en vivo (3.2).
 
-**Correo.** `mailbox.from_session` es FK a `sessions(id)` (`crates/crew-core/src/mailbox.rs:124`, MIGRATION_V11) y `foreign_keys` está en ON (`store.rs:85`). Una carta de un bot de otro nodo violaría esa FK.
+**Correo (construido en C9a, migración 70).** `mailbox.from_session` es FK a `sessions(id)`, y quien escribe desde otra máquina no tiene fila aquí. La tabla no se reconstruyó: ganó dos columnas, `from_remote` (la sesión que escribe) y `from_machine` (el nombre de su máquina). La carta conserva su id en todo el camino, y ese id evita que una reentrega la duplique.
 
-La fase C9a reconstruye la tabla:
-- `from_session` sin FK;
-- `from_node`;
-- `remote_id UNIQUE`, para que reentregar no duplique.
+Las cartas no usan `node_outbox`. Tienen su propia tabla `outbox` en la máquina que escribe, porque ahí la fila sí lleva el dato: es la verdad hasta el resultado final.
 
 Desde C7, una carta dirigida a una sesión con `handoff_to` se reenvía a la sesión nueva (hueco 7).
 
-**Agentes y bots de máquinas distintas (fase C9a).** Hoy un agente solo ve a los de su máquina: `find_peer` y `list_peers` leen `session::list` del store local (`crates/crew-core/src/session_tools.rs:423` y `:449`). Con Central:
-- **`list_peers`** suma las sesiones y bots del mismo workspace en otras máquinas, tomadas del índice de Central (C4). Cada fila dice en qué máquina está y si esa máquina está encendida.
-- **`send_message`** a una sesión de otra máquina sale como carta: el nodo la pone en su bandeja (`kind = 'letter'`), Central la guarda en `central_letters` y la entrega con `central_letter`. Si el destino está apagado, la carta espera en Central y el agente recibe "en cola: la máquina X está apagada".
-- **`read_session`** de una sesión de otra máquina lee la copia de Central (C6).
-- **Regla de autonomía.** Hoy una sesión no puede escribirle a otra con más autonomía que ella (`session_tools.rs:406`). Entre máquinas, la regla la aplica **el nodo destino** al recibir la carta, con la autonomía del remitente que viene en el sobre. Así no depende de que el índice de Central esté al día.
+**Agentes y bots de máquinas distintas (fase C9a).** Hoy un agente solo ve a los de su máquina: `find_peer` y `list_peers` leen `session::list` del store local (`crates/crew-core/src/session_tools.rs:423` y `:449`). Con Central (construido):
+- **Central pregunta a las máquinas.** Por la conexión que cada máquina ya tiene abierta, manda el evento `central-ask` y recibe `central_answer`. Solo pregunta a las que anuncian `agents-v1`. Por eso C9a no necesita el índice de C4 ni las copias de C6.
+- **`list_peers`** suma las sesiones y bots del mismo workspace en otras máquinas. Central les pregunta a todas a la vez, con 3 segundos de plazo, y guarda la última respuesta de cada una (`central_agents`) para mostrar las de una máquina apagada, marcadas como tales.
+- **`send_message`** a una sesión de otra máquina se guarda en `outbox`, pasa por Central (`central_letters`) y llega al destino. El agente espera hasta 5 segundos el resultado; si la máquina está apagada, recibe que el mensaje espera, y se entrega cuando vuelve. Un rechazo tardío le llega como aviso, una sola vez. A los 30 días sin entregarse, termina con un aviso.
+- **`read_session`** de una sesión de otra máquina se la pide a esa máquina. Si está apagada, responde que se podrá leer cuando esté encendida. C6 podrá cambiar eso.
+- **Regla de autonomía.** Una sesión no puede escribirle a otra con más autonomía que ella. Entre máquinas la aplica **el nodo destino** al recibir la carta, con la autonomía del remitente que viene con ella.
 - **Qué no entra.** `delegate`, `stop_session` e `interrupt_session` siguen siendo de la misma máquina: un agente no crea ni detiene sesiones en otra (sección 6).
 
 ### 2.6 Lo que guarda Central de las sesiones (fases C4 a C7)
@@ -326,7 +325,8 @@ central_sessions (id PRIMARY KEY, node_id, workspace_id /* global */, payload, l
 central_messages (session_id, pos, payload, PRIMARY KEY (session_id, pos))
 central_files (node_id, path, sha256, size, mime, expires_at, PRIMARY KEY (node_id, path))  -- adjuntos (hueco 14)
 central_orders (id PRIMARY KEY, node_id, method, params, state, created_at, answered_at, answer)
-central_letters (id PRIMARY KEY, to_session, to_node, payload, state, created_at)
+central_letters (seq PRIMARY KEY, id UNIQUE, from_node, to_node, to_session, workspace_id, letter, at, outcome, tries, next_at)  -- existe (C9a)
+central_agents (node_id, workspace_id, agents, at, PRIMARY KEY (node_id, workspace_id))  -- existe (C9a)
 central_handoffs (id, session_id, from_node, to_node, new_session, state, bundles, created_at, updated_at, error)
 central_blobs (id PRIMARY KEY, sha256, size, path, expires_at)
 ```
@@ -498,8 +498,9 @@ El composer tiene tres selectores separados. Ninguno se pregunta al crear el wor
 | `central_propose {id, session_id, workspace, change, auto}` | C2 | Un agente pide cambiar reglas, descripción o ícono (2.2). Responde `applied`, `pending` o un error. |
 | `central_push {seq, items}` | C4 | Lote de la bandeja. Central lo aplica en una transacción y responde `{acked}`. |
 | `central_live {session_id, event, payload}` | C4 | Retransmisión en vivo (hueco 2) |
-| `central_peers {workspace}` | C9a | La lista de sesiones y bots del workspace en todas las máquinas, para `list_peers` |
-| `central_read {session_id, ...}` | C9a | Lee la copia de una sesión de otra máquina, para `read_session` |
+| `central_agents`, `central_read` | C9a | La lista de agentes del workspace en todas las máquinas, y la lectura de uno, para `list_peers` y `read_session` |
+| `central_letter`, `central_letters {ids}` | C9a | Entrega una carta a Central; pregunta cómo van las que siguen pendientes |
+| `central_answer {ask, ok \| error}` | C9a | La respuesta a un `central-ask` |
 | `central_blob_put/get` | C7 | Por HTTP (3.6) |
 
 `central_registry_edit` **no existe**: un nodo no edita el registro a su antojo. Lo único que puede hacer es `central_propose`, que Central limita a tres campos y a los workspaces donde ese nodo tiene placement (2.1 y 2.2). El resto del registro solo se edita desde un cliente.
@@ -520,7 +521,8 @@ El composer tiene tres selectores separados. Ninguno se pregunta al crear el wor
 | `central_watch {sessions}` | C4 | Qué sesiones tienen a alguien mirando en un cliente de Central |
 | `central_order {id, method, params}` | C4 | Órdenes de un cliente: `session_create`, `turn_start`, `turn_stop`, `turn_send_now`, `turn_respond`, `turn_answer`, `session_restart`, `transcript_tail`, `worktree_*`, `repo_*` |
 | evento `central-proposal {id, state}` | C2 | El resultado de un pedido que esperaba a la persona, para el nodo de esa sesión |
-| `central_letter` | C9a | Entrega una carta |
+| evento `central-ask {ask, method, params}` | C9a | Una pregunta: `agents_list`, `agents_read` o `agents_deliver` (entrega una carta). Solo a máquinas con `agents-v1`. |
+| evento `central-letter` | C9a | Cómo va una carta que salió de ese nodo |
 | `central_handoff {step}` | C7 | Un paso del handoff |
 
 **Retransmisión en vivo (hueco 2, aceptado).** Hoy el daemon emite a sus ventanas, entre otros:
@@ -715,11 +717,11 @@ La regla que sostiene todo: **una vez que la anterior entregó el paquete, nunca
 ```
 L1 ─┬─> L2 ──────────────────────────────────┐
     └─> C2                                   v
-C1 ─┬─> C2 ─┬─> C3 (selector de máquina)     C7 ─┬─> C8
+C1 ─┬─> C2 ─┬─> C9a (agentes entre máquinas) │
+    │       ├─> C3 (selector de máquina)     C7 ─┬─> C8
     │       ├─> C2b (respaldo; usa V1)       ^   └─> C9b (mover bots)
     │       └─> C4 ─┬─> C5 (móvil)           |
-    │               └─> C6 ─┬────────────────┘
-    │                       └─> C9a (agentes entre máquinas)
+    │               └─> C6 ──────────────────┘
     └─> C1b (Central en Settings; después de V1)
 V1 (mudanza del vault): no depende de nada
 A1 (herramienta de ícono): no depende de nada; C2 la conecta a Central
@@ -746,7 +748,7 @@ L2 (ramas multi-repo) puede ser un cuarto frente si hay manos: toca `worktree.rs
 3. **C2.2:** Unir, íconos en Central, pedidos de agentes (conecta A1) e historial con deshacer.
 4. **C3:** "Preparar aquí" y el selector de máquina en el composer.
 
-**Paso 3:** F0 (se puede escribir en paralelo con el paso 2, porque es solo un arnés de pruebas), y después C4, C6 y C9a. Con C9a queda cumplido "agentes y bots de cualquier máquina se comunican".
+**Paso 3:** F0 (se puede escribir en paralelo con el paso 2, porque es solo un arnés de pruebas), y después C4 y C6. C9a se adelantó: solo necesitaba C2 y ya está construida. Con ella queda cumplido "agentes y bots de cualquier máquina se comunican".
 
 **Paso 4:** C7, C8, C9b, C5 y C2b, en ese orden salvo que el móvil se adelante (P4).
 
@@ -1316,36 +1318,30 @@ Depende de P4.
 
 ### Fase C9a: agentes y bots de máquinas distintas se escriben
 
-Necesita C4 (índice y órdenes) y C6 (copias, para `read_session`). No necesita handoff.
+**Estado: construida.** Necesita solo C2. C4 y C6 ya no son requisito: Central pregunta a cada máquina por la conexión que ya existe, en vez de leer un índice o una copia.
 
-**Alcance** (detalle en 2.5):
-- `list_peers` muestra las sesiones y bots del workspace en todas las máquinas, con la máquina y su estado;
-- `send_message` a una sesión o bot de otra máquina, como carta por Central;
-- `read_session` de una sesión de otra máquina, desde la copia de Central;
-- el mailbox reconstruido (sin FK en `from_session`, con `from_node` y `remote_id`);
-- la regla de autonomía aplicada en el destino;
-- una carta a una máquina apagada espera en Central y se entrega al volver;
-- la respuesta vuelve por el mismo camino, y despierta a la sesión de origen como hoy.
+**Qué quedó** (detalle en 2.5):
+- `list_peers` muestra las sesiones y bots del workspace en todas las máquinas, con la máquina y si está apagada;
+- `send_message` a una sesión o bot de otra máquina, y la respuesta por el mismo camino;
+- `read_session` de una sesión de otra máquina encendida;
+- la regla de autonomía aplicada en el destino, y el freno de 20 turnos seguidos contando los mensajes de otras máquinas;
+- un mensaje a una máquina apagada espera y se entrega una vez, en orden, al volver. Lo guarda quien escribe hasta el resultado final, así que resiste cortes, reinicios, un cambio de Central y una copia vieja restaurada;
+- límites: 64 KB por mensaje, 200 esperando por destino y 60 por minuto por sesión.
+
+**Qué cambia respecto de lo planeado:**
+- `read_session` con la otra máquina apagada responde que está apagada. Leer la copia queda para C6.
+- `mailbox` no se reconstruyó: dos columnas nuevas.
+- Una máquina con una versión anterior no se alcanza, y `list_peers` lo dice.
 
 **Archivos:**
-- `crates/crew-core/src/session_tools.rs` (`find_peer`, `:423`; `peers`, `:449`; la regla de autonomía, `:406`);
-- `crates/crew-core/src/mailbox.rs`;
-- `crates/crewd/src/central/letters.rs` (nuevo).
+- `crates/crew-core/src/letters_remote.rs`, `mailbox.rs`, `session_tools.rs` y `session_tools/remote.rs`;
+- `crates/crewd/src/central/asks.rs` y `letters.rs`.
 
 **UI:**
-- Una mención a una sesión de otra máquina (`[@Nombre](crew:<id>)`) abre esa sesión, con su insignia de máquina.
-- Un mensaje recibido de otra máquina dice de cuál viene.
+- El renglón de un mensaje dice en qué máquina está el otro agente, y su nombre abre esa sesión. También una mención (`[@Nombre](crew:<id>)`).
+- Un mensaje que espera lo dice en su renglón, y cambia solo al entregarse o rechazarse.
 
-**Pruebas:**
-- Integración:
-  - un agente en A lista pares y ve al bot que vive en B, con "en B";
-  - A escribe al bot de B; el bot recibe el turno con el sobre que nombra al remitente y su máquina, y su respuesta llega a A;
-  - 100 cartas con cortes aleatorios del destino llegan una sola vez;
-  - B apagada: la carta queda en cola, el agente recibe "en cola", y al encender B se entrega;
-  - una sesión con menos autonomía en A no puede escribirle a una con más en B: el destino la rechaza y A recibe el motivo de hoy;
-  - `read_session` desde A sobre una sesión de B devuelve lo mismo que en B, con B encendida y apagada;
-  - un nodo no puede leer con `central_read` una sesión de un workspace donde no tiene placement.
-- E2E: pedirle a un agente de esta máquina que le pregunte algo a un bot de la otra, y ver la respuesta.
+**Pruebas:** `crates/crewd/src/central/letters/tests.rs` (tres daemons reales, con cortes y reinicios) y `e2e/messages-between-machines.test.ts`.
 
 **Aceptación:**
 - Las pruebas anteriores pasan.

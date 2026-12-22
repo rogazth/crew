@@ -127,6 +127,9 @@ pub const CAP_CENTRAL: &str = "central-v1";
 /// connect to it (`central_registry`), or follows one. The second one takes
 /// what agents ask to change, the icons, and workspaces that were joined.
 pub const CAP_REGISTRY: &str = "registry-v2";
+/// In `Hello::caps`: its bots and sessions take messages from other machines'
+/// (`central_letter`), and it answers what Central asks it (`central-ask`).
+pub const CAP_AGENTS: &str = "agents-v1";
 
 /// `node-status`: a machine that uses this one connected, said who it is, or went.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
