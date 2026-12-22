@@ -29,8 +29,6 @@ import type {
   WorkspaceProfileSave,
   RepoInspected,
   RepoSource,
-  WorkspacePreview,
-  WorkspacePreviewAsk,
   WorkspaceBringIn,
   WorkspaceRepo,
   WorkspaceIcon,
@@ -119,10 +117,6 @@ export const centralSources = (repos: RepoSource[]): Promise<CentralRepo[]> =>
 /** A workspace in the list every machine shares, on the machine that keeps it. No machine has a folder for it yet. */
 export const createCentralWorkspace = (centralEnv: string, name: string, repos: CentralRepo[]): Promise<Workspace> =>
   client.request("central_workspace_create", { name, repos } satisfies CentralWorkspaceCreate, centralEnv);
-
-/** Where a new workspace on `envId` would go, and the name each of `repos` would be saved under there. */
-export const previewWorkspace = (name: string, repos: RepoSource[], envId = "local"): Promise<WorkspacePreview> =>
-  client.request("workspace_root_preview", { name, repos } satisfies WorkspacePreviewAsk, envId);
 
 /** What an address or a folder would be added as, without adding it. */
 export const inspectRepo = (source: RepoSource, envId = "local"): Promise<RepoInspected> =>

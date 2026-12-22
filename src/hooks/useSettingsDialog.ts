@@ -1,10 +1,8 @@
-// What moves a settings dialog (SettingsDialog.tsx) in and out: one spring for the window, the notifications, the
-// backdrop and the dialog together.
+// What moves a settings dialog (SettingsDialog.tsx) in and out: one spring for the backdrop and the
+// dialog together. Nothing changes size and the window behind holds still.
 import { useLayoutEffect, useRef, useState } from "react";
 import { Spring, frames, reducedMotion } from "../lib/spring";
 
-/** How far the window sinks under it: a whisper, not a step back. */
-const SINK = 0.008;
 /**
  * Softer and a little under-damped (ζ ≈ 0.8): it eases in over about 300ms
  * with the faintest give at the end, and a close mid-way turns back with the
@@ -16,8 +14,8 @@ const TUNE = { stiffness: 240, damping: 25 };
  * Holds what the dialog shows through its way out: `target` is what the
  * caller has open (null once it lets go), `shown` stays until the spring has
  * landed shut. Painted before the browser paints, so the first frame is
- * already the spring's. The window (`[data-app]`) sinks under it, and the
- * notifications with it through `--dialog-sink` (index.css).
+ * already the spring's. `data-dialog-up` on the root puts the notifications
+ * under its backdrop (index.css).
  */
 export function useSettingsDialog<T>(target: T | null) {
   const [shown, setShown] = useState<T | null>(target);
@@ -28,33 +26,18 @@ export function useSettingsDialog<T>(target: T | null) {
   const spring = useRef(new Spring(0));
 
   useLayoutEffect(() => {
-    const app = document.querySelector<HTMLElement>("[data-app]");
     const s = spring.current;
     s.to = open ? 1 : 0;
     const paint = () => {
-      // The opacities clamp; the transforms take the spring's give as it is.
+      // The opacities clamp; the slide takes the spring's give as it is.
       const x = Math.min(1, Math.max(0, s.x));
-      const moving = s.x !== s.to || s.v !== 0;
-      if (app) {
-        app.style.transform = x === 0 ? "" : `scale(${1 - SINK * s.x})`;
-        app.style.transformOrigin = x === 0 ? "" : "50% 50%";
-        // On its own layer while it moves, so the frames composite instead of repainting the window; dropped at rest so the text re-rasters sharp.
-        app.style.willChange = moving ? "transform" : "";
-      }
-      // The notifications are portaled out of the window: through a variable, so one that arrives
-      // while the dialog is up sinks too, about the window's centre, under the backdrop.
       const root = document.documentElement;
-      if (x === 0) {
-        root.style.removeProperty("--dialog-sink");
-        delete root.dataset.dialogSunk;
-      } else {
-        root.style.setProperty("--dialog-sink", String(1 - SINK * s.x));
-        root.dataset.dialogSunk = "";
-      }
+      if (x === 0) delete root.dataset.dialogUp;
+      else root.dataset.dialogUp = "";
       if (backdrop.current) backdrop.current.style.opacity = String(x);
       if (panel.current) {
         panel.current.style.opacity = String(x);
-        panel.current.style.transform = `translateY(${(1 - s.x) * 8}px) scale(${0.98 + 0.02 * s.x})`;
+        panel.current.style.transform = `translateY(${(1 - s.x) * 4}px)`;
       }
     };
     const land = () => {

@@ -1,6 +1,7 @@
-// "Add repository" with GitHub CLI: signed out it says how to sign in, and "Check again" sees the sign-in; signed
-// in it lists the person's repositories and their organizations', says the organization it couldn't list, picks
-// several at once and adds them, marks the ones the workspace has, and searches GitHub for the rest. The `gh` is a
+// Repositories from GitHub, through GitHub CLI. In "New workspace", signed out it says how to sign in, and "Check
+// again" sees the sign-in; signed in it lists the person's repositories and their organizations', says the
+// organization it couldn't list, and a press puts one in or takes it out. "Add repository", in a workspace's
+// settings, marks the ones the workspace has and searches GitHub for the rest. The `gh` is a
 // fake on the sandbox's PATH whose repositories are folders here (`file://`), so the copies run without a network.
 import assert from "node:assert/strict";
 import { chmod, writeFile } from "node:fs/promises";
@@ -66,22 +67,25 @@ test("Add repository lists the person's GitHub repositories through GitHub CLI a
   await dialog.getByRole("textbox", { name: "Name" }).fill("Tienda");
 
   // Signed out: how to sign in, and "Check again" once that's done.
-  await dialog.getByRole("button", { name: "Add repository" }).click();
-  const finder = page.getByRole("group", { name: "Add repository" });
-  await finder.getByText("run gh auth login in Terminal").waitFor();
+  await dialog.getByRole("button", { name: "From GitHub" }).click();
+  const github = dialog.getByRole("group", { name: "From GitHub" });
+  await github.getByText("run gh auth login in Terminal").waitFor();
   await writeFile(path.join(crew.home, "gh-state"), "in");
-  await finder.getByRole("button", { name: "Check again" }).click();
-  await finder.getByText("Signed in to GitHub as ana").waitFor();
+  await github.getByRole("button", { name: "Check again" }).click();
 
-  // Theirs and acme's; sso-corp's couldn't be listed, and says why.
-  await finder.getByText("Couldn’t list sso-corp: it needs SSO approval").waitFor();
-  const options = finder.getByRole("listbox", { name: "Repositories to add" });
-  await options.locator('[data-repo-option="ana/notes"]').getByText("Private").waitFor();
-  await options.locator('[data-repo-option="ana/notes"]').click();
-  await options.locator('[data-repo-option="acme/shop"]').click();
-  await finder.getByRole("button", { name: "Add 2" }).click();
-  await finder.waitFor({ state: "detached" });
-  const list = dialog.getByRole("list", { name: "Repositories" });
+  // Theirs and acme's; sso-corp's couldn't be listed, and says why. A press puts one in, another takes it out.
+  await github.getByText("Couldn’t list sso-corp: it needs SSO approval").waitFor();
+  const notes = github.locator('[data-repo-option="ana/notes"]');
+  await notes.click();
+  await github.locator('[data-repo-option="ana/notes"][aria-selected="true"]').waitFor();
+  await notes.click();
+  await github.locator('[data-repo-option="ana/notes"][aria-selected="false"]').waitFor();
+  await notes.click();
+  await github.locator('[data-repo-option="acme/shop"]').click();
+  await github.locator('[data-repo-option="acme/shop"][aria-selected="true"]').waitFor();
+  await github.getByRole("button", { name: "Done" }).click();
+  await github.waitFor({ state: "detached" });
+  const list = dialog.getByRole("list", { name: "Folders and repositories" });
   await list.locator('[data-draft="notes"]').waitFor();
   await list.locator('[data-draft="shop"]').waitFor();
 
@@ -97,6 +101,8 @@ test("Add repository lists the person's GitHub repositories through GitHub CLI a
   await page.getByRole("navigation", { name: "Workspace", exact: true }).getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Workspace settings" });
   await settings.getByRole("button", { name: "Add repository" }).click();
+  const finder = page.getByRole("group", { name: "Add repository" });
+  const options = finder.getByRole("listbox", { name: "Repositories to add" });
   const shop = options.locator('[data-repo-option="acme/shop"]');
   await shop.getByText("Already in this workspace").waitFor();
   assert.equal(await shop.getAttribute("aria-disabled"), "true");

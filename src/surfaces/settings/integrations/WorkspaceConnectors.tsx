@@ -2,14 +2,13 @@
 // connector", a picker of the app's accounts it doesn't use yet, searched when there are many, ending in the way to
 // Settings › Connectors for a connector or an account the app doesn't have yet. An account is for every workspace
 // (`null`, those added later too) or for a list; taking one that is for every workspace out of this one turns it into
-// every one but this, which a line under the list says and can take back. A workspace being made shows what it would
-// get (the accounts for every workspace) and keeps what is added or taken out as a draft, written once it exists.
+// every one but this, which a line under the list says and can take back.
 import { Popover } from "@base-ui/react/popover";
 import { PlusIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Button, IconButton, PopupSearch } from "../../../chrome/kit";
 import type { Workspace } from "../../../lib/types";
-import { draftOn, matchesWords, onIn, switched } from "../../../lib/workspaceDialog";
+import { matchesWords, onIn, switched } from "../../../lib/workspaceDialog";
 import { brandOf } from "./brand";
 import { problemOf, useOnHold, waitsOn } from "./lib";
 import { ServiceMark } from "./mark";
@@ -27,19 +26,14 @@ const PICK_TODO: Partial<Record<Account["state"], string>> = {
 /** From this many to pick from, the picker opens on a search. */
 const SEARCH_FROM = 7;
 
-/** `edit`: a workspace that exists, written as it changes. `draft`: one being made, kept in `chosen`. */
-export type ConnectorsMode =
-  | { kind: "edit"; workspace: Workspace }
-  | { kind: "draft"; chosen: Record<string, boolean>; onChoose: (chosen: Record<string, boolean>) => void };
-
 type Entry = { connector: { id: string; name: string }; brand: ReturnType<typeof brandOf>; account: Account; many: boolean };
 
 export function WorkspaceConnectors({
-  mode,
+  workspace,
   workspaces,
   onManage,
 }: {
-  mode: ConnectorsMode;
+  workspace: Workspace;
   /** Every workspace: what "every one but this" lists. */
   workspaces: Workspace[];
   /** Opens Settings › Connectors, for a connector or an account the app doesn't have yet. */
@@ -54,20 +48,12 @@ export function WorkspaceConnectors({
   const entries: Entry[] = s.connectors.flatMap((connector) =>
     connector.accounts.map((account) => ({ connector, brand: brandOf(connector), account, many: connector.accounts.length > 1 })),
   );
-  const isOn = (account: Account) => (mode.kind === "edit" ? onIn(account.workspaces, mode.workspace.id) : draftOn(account, mode.chosen));
+  const isOn = (account: Account) => onIn(account.workspaces, workspace.id);
   const used = entries.filter((entry) => isOn(entry.account));
   const free = entries.filter((entry) => !isOn(entry.account));
-  const taken = free.filter(({ account }) =>
-    mode.kind === "edit" ? widened.has(account.id) : account.workspaces === null && mode.chosen[account.id] === false,
-  );
+  const taken = free.filter(({ account }) => widened.has(account.id));
 
   const set = (account: Account, on: boolean): void => {
-    if (mode.kind === "draft") {
-      const rest = Object.fromEntries(Object.entries(mode.chosen).filter(([id]) => id !== account.id));
-      // Back to what it would get anyway is no choice at all.
-      mode.onChoose(on === (account.workspaces === null) ? rest : { ...rest, [account.id]: on });
-      return;
-    }
     // Back before the dialog closed: it is for every workspace again, as it was.
     if (on && widened.has(account.id)) {
       setWidened((prev) => {
@@ -82,7 +68,7 @@ export function WorkspaceConnectors({
       account.id,
       switched(
         account.workspaces,
-        mode.workspace.id,
+        workspace.id,
         on,
         workspaces.map((w) => w.id),
       ),
@@ -115,7 +101,7 @@ export function WorkspaceConnectors({
           </button>
         </p>
       ))}
-      <AddConnector free={free} any={entries.length > 0} drafting={mode.kind === "draft"} onPick={(account) => set(account, true)} onManage={onManage} />
+      <AddConnector free={free} any={entries.length > 0} onPick={(account) => set(account, true)} onManage={onManage} />
     </section>
   );
 }
@@ -157,15 +143,12 @@ type KeyDown = KeyboardEvent<HTMLDivElement> & { preventBaseUIHandler?: () => vo
 function AddConnector({
   free,
   any,
-  drafting,
   onPick,
   onManage,
 }: {
   free: Entry[];
   /** The app has accounts at all. */
   any: boolean;
-  /** A workspace being made: going to Settings keeps it to come back to. */
-  drafting: boolean;
   onPick: (account: Account) => void;
   onManage: () => void;
 }) {
@@ -312,9 +295,7 @@ function AddConnector({
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-[13px] leading-[18px]">New connector or account…</span>
-                    <span className="truncate text-[11.5px] leading-4 text-text-muted">
-                      {drafting ? "Opens Settings. This workspace waits as it is." : "Opens Settings › Connectors."}
-                    </span>
+                    <span className="truncate text-[11.5px] leading-4 text-text-muted">Opens Settings › Connectors.</span>
                   </span>
                 </div>
               </div>

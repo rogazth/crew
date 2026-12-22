@@ -1,12 +1,8 @@
-// A new workspace from ⌘O on a Mac with no other machine: the workspace dialog
-// makes it from its General section in a folder of its own, with a rule from
-// its Rules section, copies a repository from a `file://` address into it in
-// the background, and a terminal opened in it starts in that folder. A close
-// with a draft asks first, in the footer. The same dialog, from the sidebar's
-// Settings, lists the repository with its state, keeps the rule, and removing
-// the workspace leaves the folder where it was. What couldn't be saved after
-// it was made waits on its sections, as it was typed, to try again. A folder
-// imported comes in as a copy with its commits, and stays as it was.
+// A new workspace from ⌘O on a Mac with no other machine: its dialog makes it in a folder of its own, copies a
+// repository from a `file://` address into it in the background, and a terminal opened in it starts in that folder.
+// Its first folder names it until the person does, and a close keeps the draft for the next time. The sidebar's
+// Settings lists the repository with its state and its rules, and removing the workspace leaves the folder where it
+// was. A folder added comes in as a copy with its commits, and stays as it was.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -36,43 +32,35 @@ test("a workspace made from the dialog copies its repository into its own folder
   const dialog = page.getByRole("dialog", { name: "New workspace" });
   await dialog.waitFor();
 
-  // A name is needed to create it; the button says so where the name is.
-  await dialog.getByRole("button", { name: "Create workspace" }).click();
-  await dialog.getByText("Give the workspace a name").waitFor();
-  const name = dialog.getByRole("textbox", { name: "Name" });
+  // It opens on its name, which is all it needs: no Create without one.
+  const name = dialog.getByRole("textbox", { name: "Workspace name" });
+  await waitFor(() => name.evaluate((el) => el === document.activeElement), { message: "the focus is on the name" });
+  const create = dialog.getByRole("button", { name: "Create workspace" });
+  assert.ok(await create.isDisabled(), "a name is needed");
   await name.fill("Tienda");
+  await dialog.getByText("T", { exact: true }).waitFor();
 
-  // Escape with a draft asks in the footer, with the focus on staying; Escape again keeps the draft.
+  // Escape closes it without a question, and the next one opens as it was left.
   await name.press("Escape");
-  const discard = dialog.getByRole("alertdialog", { name: "Discard this workspace?" });
-  await discard.getByText("Nothing has been made yet.").waitFor();
-  await waitFor(async () => (await page.evaluate(() => document.activeElement?.textContent ?? "")) === "Keep editing", {
-    message: "the focus is on Keep editing",
-  });
-  await page.keyboard.press("Escape");
-  await discard.waitFor({ state: "detached" });
-  assert.equal(await name.inputValue(), "Tienda", "the draft stays");
-  // The focus goes back to the name, where Escape asks again; Keep editing takes the question back too.
-  await waitFor(() => name.evaluate((el) => el === document.activeElement), { message: "the focus is back on the name" });
-  await page.keyboard.press("Escape");
-  await discard.getByRole("button", { name: "Keep editing" }).click();
-  await discard.waitFor({ state: "detached" });
-  await waitFor(() => name.evaluate((el) => el === document.activeElement), { message: "the focus is back on the name after Keep editing" });
+  await dialog.waitFor({ state: "detached" });
+  await pressChord(crew, `${MOD}+o`);
+  await dialog.waitFor();
+  assert.equal(await name.inputValue(), "Tienda", "the draft waited");
 
   // An address is checked before it is listed, and listed once. Without GitHub CLI the field takes an address.
-  await dialog.getByRole("button", { name: "Add repository" }).click();
-  const finder = page.getByRole("group", { name: "Add repository" });
+  await dialog.getByRole("button", { name: "From GitHub" }).click();
+  const finder = dialog.getByRole("group", { name: "From GitHub" });
   await finder.getByText("install GitHub CLI").waitFor();
-  const address = finder.getByRole("combobox", { name: "Paste a repository address" });
+  const address = finder.getByRole("combobox", { name: "Paste a link" });
   await address.fill("not an address");
   await address.press("Enter");
   await finder.getByText("That doesn't look like a repository address").waitFor();
   await address.fill(`file://${source}`);
   await address.press("Enter");
   await finder.waitFor({ state: "detached" });
-  const list = dialog.getByRole("list", { name: "Repositories" });
+  const list = dialog.getByRole("list", { name: "Folders and repositories" });
   await list.getByText("shop", { exact: true }).waitFor();
-  await dialog.getByRole("button", { name: "Add repository" }).click();
+  await dialog.getByRole("button", { name: "From GitHub" }).click();
   await address.fill(`file://${source}.git`);
   await address.press("Enter");
   await finder.getByText("Already added as “shop”").waitFor();
@@ -83,28 +71,9 @@ test("a workspace made from the dialog copies its repository into its own folder
   await finder.waitFor({ state: "detached" });
   await dialog.waitFor();
 
-  // No accounts yet: Connectors says so. A rule from Rules.
-  await dialog.getByRole("tab", { name: "Connectors" }).click();
-  await dialog.locator("[data-empty]").waitFor();
-  await dialog.getByRole("tab", { name: "Rules" }).click();
-  await dialog.getByRole("button", { name: "Add a rule" }).click();
-  const rule = dialog.getByRole("textbox", { name: "New rule" });
-  await rule.fill("Never deploy on Fridays");
-  await rule.press("Enter");
-  const rules = dialog.getByRole("list", { name: "Rules", exact: true });
-  await rules.getByRole("button", { name: "Never deploy on Fridays" }).waitFor();
-
-  // A rule still being written keeps Create from guessing: it asks for Save or Cancel, and Cancel lets it go.
-  await dialog.getByRole("button", { name: "Add a rule" }).click();
-  await dialog.getByRole("textbox", { name: "New rule" }).fill("Half a thought");
-  await dialog.getByRole("button", { name: "Create workspace" }).click();
-  await dialog.getByText("Save or cancel the rule you’re writing first.").waitFor();
-  await rules.getByRole("button", { name: "Cancel" }).click();
-  await dialog.getByText("Save or cancel the rule you’re writing first.").waitFor({ state: "detached" });
-  assert.equal(await rules.getByText("Half a thought").count(), 0, "Cancel lets it go");
-
   assert.equal(await named("Tienda"), undefined, "nothing is made before Create");
-  await dialog.getByRole("button", { name: "Create workspace" }).click();
+  assert.equal(await name.inputValue(), "Tienda", "what is added doesn't rename it");
+  await create.click();
   await dialog.waitFor({ state: "detached" });
   await workspaceMark(crew, "Tienda").waitFor();
 
@@ -131,11 +100,15 @@ test("a workspace made from the dialog copies its repository into its own folder
   });
   assert.equal(await realpath(pwd), await realpath(workspace.root));
 
-  // Its settings, the same dialog: the repository, ready, and the rule kept; removing the workspace keeps the folder.
+  // Its settings: the repository, ready, and its rules; removing the workspace keeps the folder.
   await page.getByRole("navigation", { name: "Workspace", exact: true }).getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Workspace settings" });
   await settings.locator('[data-repo="shop"] [data-state="ready"]').waitFor();
   await settings.getByRole("tab", { name: "Rules" }).click();
+  await settings.getByRole("button", { name: "Add a rule" }).click();
+  const rule = settings.getByRole("textbox", { name: "New rule" });
+  await rule.fill("Never deploy on Fridays");
+  await rule.press("Enter");
   await settings.getByRole("list", { name: "Rules", exact: true }).getByRole("button", { name: "Never deploy on Fridays" }).waitFor();
   // Edited, it waits for Save: leaving the field keeps nothing, and Escape takes it back.
   await settings.getByRole("button", { name: "Never deploy on Fridays" }).click();
@@ -183,15 +156,18 @@ test("a folder imported into a new workspace comes as a copy with its commits, a
   await pressChord(crew, `${MOD}+o`);
   const dialog = page.getByRole("dialog", { name: "New workspace" });
   await dialog.waitFor();
-  await dialog.getByRole("textbox", { name: "Name" }).fill("Notas");
-  await dialog.getByRole("button", { name: "Add repository" }).click();
-  const finder = page.getByRole("group", { name: "Add repository" });
-  await finder.getByText("Changes not yet committed stay only in the folder.").waitFor();
-  await finder.getByText("Import a folder…").click();
-  await finder.waitFor({ state: "detached" });
-  const list = dialog.getByRole("list", { name: "Repositories" });
+  // It names the workspace, until the person does; an emptied name can be given again.
+  const name = dialog.getByRole("textbox", { name: "Workspace name" });
+  await dialog.getByRole("button", { name: "Add folder" }).click();
+  const list = dialog.getByRole("list", { name: "Folders and repositories" });
   await list.getByText("notes", { exact: true }).waitFor();
-  await list.getByText("Copied from").waitFor();
+  assert.equal(await name.inputValue(), "notes", "the folder names it");
+  await name.fill("Notas");
+  // The same folder again is said, and listed once.
+  await dialog.getByRole("button", { name: "Add folder" }).click();
+  await dialog.getByText("Already added as “notes”").waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  assert.equal(await name.inputValue(), "Notas", "the person's name stays");
   await dialog.getByRole("button", { name: "Create workspace" }).click();
   await dialog.waitFor({ state: "detached" });
   await workspaceMark(crew, "Notas").waitFor();
@@ -213,82 +189,4 @@ test("a folder imported into a new workspace comes as a copy with its commits, a
   assert.ok(!existsSync(path.join(copy, "draft.txt")));
   assert.equal(await readFile(path.join(source, "README.md"), "utf8"), "# notes, half edited\n", "the folder stays as it was");
   assert.ok(existsSync(path.join(source, "draft.txt")));
-});
-
-test("what a new workspace couldn't save waits on its sections, as it was typed, to try again", async () => {
-  const page = crew.window;
-  const sql = (statements: string) => execFileSync("sqlite3", [path.join(crew.userData, "crew.sqlite3")], { input: statements });
-  // Its description and its rules are refused once it exists.
-  sql(`CREATE TRIGGER fail_rules BEFORE INSERT ON workspace_rules BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END;
-       CREATE TRIGGER fail_description BEFORE UPDATE OF description ON workspaces BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END;`);
-
-  await pressChord(crew, `${MOD}+o`);
-  const dialog = page.getByRole("dialog", { name: "New workspace" });
-  await dialog.getByRole("textbox", { name: "Name" }).fill("Recados");
-  await dialog.getByRole("textbox", { name: "Description" }).fill("Errands for the house");
-  await dialog.getByRole("tab", { name: "Rules" }).click();
-  await dialog.getByRole("button", { name: "Add a rule" }).click();
-  const rule = dialog.getByRole("textbox", { name: "New rule" });
-  await rule.fill("Ask before buying anything");
-  await rule.press("Enter");
-  await dialog.getByRole("button", { name: "Create workspace" }).click();
-
-  // Made, it opens on the first section with something unsaved; each such section says so by its name.
-  const settings = page.getByRole("dialog", { name: "Workspace settings" });
-  const rules = settings.locator('[data-leftover="rules"]');
-  await rules.getByText("Crew couldn’t save your rules. They’re below, try again. Your description wasn’t saved either: it’s waiting in General.").waitFor();
-  await rules.getByRole("list", { name: "Rules not saved" }).getByText("Ask before buying anything").waitFor();
-  await settings.getByRole("tab", { name: /^General.*Your description wasn’t saved/ }).waitFor();
-  await settings.getByRole("tab", { name: /^Rules.*Your rules weren’t saved/ }).waitFor();
-  assert.ok(await named("Recados"), "the workspace is made");
-
-  // Closing would lose them: the footer asks, with the focus on staying, and Escape keeps them.
-  await page.keyboard.press("Escape");
-  const close = settings.getByRole("alertdialog", { name: "Close anyway?" });
-  await close.getByText("Your rules and description weren’t saved.").waitFor();
-  await waitFor(async () => (await page.evaluate(() => document.activeElement?.textContent ?? "")) === "Keep editing", {
-    message: "the focus is on Keep editing",
-  });
-  await page.keyboard.press("Escape");
-  await close.waitFor({ state: "detached" });
-  await rules.waitFor();
-  assert.ok(await settings.isVisible(), "Escape doesn't close it");
-  await settings.getByRole("button", { name: "Close", exact: true }).click();
-  await close.getByRole("button", { name: "Keep editing" }).click();
-  await close.waitFor({ state: "detached" });
-
-  // Saved again once it can be: the rule is listed, kept once, and the dot goes.
-  sql("DROP TRIGGER fail_rules; DROP TRIGGER fail_description;");
-  // Already there by then (as when a save that was told it failed went through): a try again doesn't add it twice.
-  const recados = (await named("Recados"))!.id;
-  await crew.request("workspace_profile_save", { id: recados, add: ["Ask before buying anything"] });
-  await rules.getByRole("button", { name: "Try again" }).click();
-  await rules.waitFor({ state: "detached" });
-  const stored = await crew.request<{ rules: { body: string }[] }>("workspace_profile_get", { id: recados });
-  assert.deepEqual(stored.rules.map((rule) => rule.body), ["Ask before buying anything"], "the rule is kept once");
-  await settings.getByRole("list", { name: "Rules", exact: true }).getByRole("button", { name: "Ask before buying anything" }).waitFor();
-  await settings.getByRole("tab", { name: "Rules", exact: true }).waitFor();
-  // The description still waits unsaved: closing still asks, with only it named.
-  await page.keyboard.press("Escape");
-  await close.getByText("Your description wasn’t saved.").waitFor();
-  await close.getByRole("button", { name: "Keep editing" }).click();
-  await close.waitFor({ state: "detached" });
-
-  await settings.getByRole("tab", { name: /^General/ }).click();
-  const general = settings.locator('[data-leftover="general"]');
-  await general.locator('[aria-label="Description not saved"]').getByText("Errands for the house").waitFor();
-  // A description written here since wins over the one that waited.
-  const description = settings.getByRole("textbox", { name: "Description" });
-  await description.fill("Errands and bills for the house");
-  await description.press("Tab");
-  await general.waitFor({ state: "detached" });
-  assert.equal((await crew.request<{ description: string }>("workspace_profile_get", { id: recados })).description, "Errands and bills for the house");
-  await settings.getByRole("tab", { name: "General", exact: true }).waitFor();
-
-  // Escape in a field lets it go and leaves the focus on the dialog, so the next Escape closes it.
-  await description.click();
-  await description.press("Escape");
-  await waitFor(() => page.evaluate(() => document.activeElement?.getAttribute("role") === "dialog"), { message: "the dialog holds the focus" });
-  await page.keyboard.press("Escape");
-  await settings.waitFor({ state: "detached" });
 });

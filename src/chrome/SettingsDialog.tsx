@@ -1,5 +1,5 @@
-// The settings of a thing in a dialog of its own, as a bot's open (BotDialog.tsx): centred, the window sinking a
-// touch under it (useSettingsDialog), headed by the thing's face and name, its few pages as pill tabs under that.
+// The settings of a thing in a dialog of its own, as a bot's open (BotDialog.tsx): centred, over a
+// window that holds still (useSettingsDialog), headed by the thing's face and name, its few pages as pill tabs under that.
 // And the pieces its pages are built from that a settings page (SettingsSection.tsx) does not already have.
 import { PencilIcon, XIcon } from "lucide-react";
 import { useState, type DragEvent, type ReactNode, type RefObject } from "react";

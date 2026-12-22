@@ -24,9 +24,11 @@ import { isDeleteChord } from "../lib/hotkey";
 import { isOwnedChild } from "../lib/letters";
 import { STATUS_ORDER, statusLabel } from "../lib/status";
 import type { Session, SessionStatus, Workspace } from "../lib/types";
+import { fills } from "../lib/workspaceIcons";
 import { workspaceMark } from "../lib/workspaces";
 import { useEnvStates } from "../hooks/useEnvLinks";
 import { useLiveSessions } from "../hooks/useOff";
+import { FaceImage } from "./WorkspaceTile";
 import { useWorkspaceFace, useWorkspaceFaces } from "./workspaceProfile";
 
 type Props = {
@@ -343,7 +345,7 @@ function Mark({
               : "rounded-[18px] bg-fill text-text group-hover:rounded-xl group-hover:bg-selected"
         }`}
       >
-        {faceUrl ? <img src={faceUrl} alt="" draggable={false} className="size-full object-contain" /> : workspaceMark(workspace.name)}
+        {faceUrl ? <FaceImage src={faceUrl} fill={fills(workspace.id)} /> : workspaceMark(workspace.name)}
       </span>
       {status && (
         <RailStatus status={status} />

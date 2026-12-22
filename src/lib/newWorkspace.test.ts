@@ -4,7 +4,6 @@ import {
   addDraft,
   addressOf,
   copiedFrom,
-  draftDetail,
   INTERRUPTED,
   isCopy,
   nameProblem,
@@ -13,7 +12,6 @@ import {
   problemText,
   removeHint,
   repoDetail,
-  savedAs,
   STALLED,
   stateOf,
   type Draft,
@@ -83,12 +81,7 @@ describe("how a repository reads", () => {
     expect(addressOf("file:///tmp/remotes/shop.git")).toBe("/tmp/remotes/shop");
   });
 
-  it("says where a draft comes from: an address, or the folder it is copied from", () => {
-    expect(draftDetail(cloned("git@github.com:acme/shop.git", "github.com/acme/shop"))).toEqual({ lead: "From GitHub, acme", path: null });
-    expect(draftDetail(folder("/tmp/notes"))).toEqual({ lead: "Copied from", path: "/tmp/notes" });
-  });
-
-  it("says the same for a repository the workspace has, and where one from before still is", () => {
+  it("says where a repository the workspace has comes from, and where one from before still is", () => {
     expect(repoDetail(repo({}))).toEqual({ lead: "From GitHub, acme", path: null });
     expect(repoDetail(repo({ origin: "imported", url: "/Users/ana/notes" }))).toEqual({ lead: "Copied from", path: "/Users/ana/notes" });
     expect(repoDetail(repo({ origin: "linked", url: null, path: "/tmp/shop" }))).toEqual({ lead: "Stays in", path: "/tmp/shop" });
@@ -107,12 +100,6 @@ describe("how a repository reads", () => {
     expect(copiedFrom("https://example.com/shop")).toBe("From example.com");
     expect(copiedFrom("file:///Users/ana/remotes/shop.git")).toBe("Copied from a folder on this Mac");
     expect(copiedFrom("/Users/ana/remotes/shop")).toBe("Copied from a folder on this Mac");
-  });
-
-  it("says the name each repository is saved under, as crewd previewed it", () => {
-    expect(savedAs(cloned("https://github.com/acme/shop", "github.com/acme/shop"), "shop-2")).toEqual({ lead: "Saved as", name: "shop-2" });
-    expect(savedAs(folder("/tmp/shop"), "shop-3")).toEqual({ lead: "Saved as", name: "shop-3" });
-    expect(savedAs(folder("/tmp/shop"), null)).toBeNull();
   });
 
   it("names each state in a word, with a tone", () => {

@@ -15,7 +15,7 @@ import { useNow } from "../hooks/useNow";
 import type { CentralJoinGain, CentralJoinPair } from "../lib/protocol";
 import { canJoin, joinGains, joinWorkspaces, nameAmong, whichOf } from "../lib/sharedWorkspaces";
 import type { Workspace } from "../lib/types";
-import { refresh } from "../lib/workspaceIcons";
+import { fills, refresh } from "../lib/workspaceIcons";
 import { brandOf } from "./settings/integrations/brand";
 import { ServiceMark } from "./settings/integrations/mark";
 import { useIntegrations } from "./settings/integrations/store";
@@ -238,8 +238,8 @@ function Choices({
               <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-medium">Icon</span>
                 <div role="radiogroup" aria-label="Icon" className="flex h-8 items-center gap-2.5">
-                  <IconChoice name={title} image={faces.into} label={which(into)} on={!iconOfFrom} onPick={() => setIconOfFrom(false)} />
-                  <IconChoice name={title} image={faces.from} label={which(from)} on={iconOfFrom} onPick={() => setIconOfFrom(true)} />
+                  <IconChoice name={title} image={faces.into} fill={fills(into.id)} label={which(into)} on={!iconOfFrom} onPick={() => setIconOfFrom(false)} />
+                  <IconChoice name={title} image={faces.from} fill={fills(from.id)} label={which(from)} on={iconOfFrom} onPick={() => setIconOfFrom(true)} />
                 </div>
               </div>
             )}
@@ -284,7 +284,21 @@ function Choices({
   );
 }
 
-function IconChoice({ name, image, label, on, onPick }: { name: string; image: string | null; label: string; on: boolean; onPick: () => void }) {
+function IconChoice({
+  name,
+  image,
+  fill,
+  label,
+  on,
+  onPick,
+}: {
+  name: string;
+  image: string | null;
+  fill: boolean;
+  label: string;
+  on: boolean;
+  onPick: () => void;
+}) {
   return (
     <button
       type="button"
@@ -297,7 +311,7 @@ function IconChoice({ name, image, label, on, onPick }: { name: string; image: s
         on ? "shadow-[0_0_0_2px_var(--color-surface),0_0_0_4px_var(--color-accent)]" : "opacity-60 hover:opacity-100"
       }`}
     >
-      <FaceTile name={name} image={image} />
+      <FaceTile name={name} image={image} fill={fill} />
     </button>
   );
 }

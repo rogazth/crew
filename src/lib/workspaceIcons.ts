@@ -51,6 +51,11 @@ export function imageOf(workspaceId: string): string | null {
   return icons.get(workspaceId)?.image ?? null;
 }
 
+/** Whether its image is the person's, of any shape: it fills the tile. One from the repo is a logo, shown whole. */
+export function fills(workspaceId: string): boolean {
+  return icons.get(workspaceId)?.choice === "upload";
+}
+
 /**
  * Asks the daemon again. `look`: it looks in the repo now; `choices`: with
  * what there is to pick from. The same question asked while one is out
