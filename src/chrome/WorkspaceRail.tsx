@@ -1,6 +1,6 @@
 import { RestrictToVerticalAxis } from "@dnd-kit/abstract/modifiers";
 import { RestrictToElement } from "@dnd-kit/dom/modifiers";
-import { PlusIcon, SettingsIcon, UnplugIcon, type LucideIcon as Icon } from "lucide-react";
+import { PlusIcon, SettingsIcon, type LucideIcon as Icon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -24,8 +24,9 @@ import { isDeleteChord } from "../lib/hotkey";
 import { isOwnedChild } from "../lib/letters";
 import { STATUS_ORDER, statusLabel } from "../lib/status";
 import type { Session, SessionStatus, Workspace } from "../lib/types";
-import type { EnvLink } from "../lib/client/registry";
 import { workspaceMark } from "../lib/workspaces";
+import { useEnvStates } from "../hooks/useEnvLinks";
+import { useLiveSessions } from "../hooks/useOff";
 import { useWorkspaceFace, useWorkspaceFaces } from "./workspaceProfile";
 
 type Props = {
@@ -48,8 +49,6 @@ type Props = {
   onOpenSettings: () => void;
   /** Opens Settings on Usage. */
   onOpenUsage: () => void;
-  /** The machine a workspace lives on, for the corner badge. Null on this Mac. */
-  remoteOf?: (workspace: Workspace) => EnvLink | null;
 };
 
 /** The marks slide along the rail only, and never past its ends. */
@@ -93,7 +92,7 @@ export function WorkspaceRail(props: Props) {
     props.workspaces,
     props.workspaces.find((workspace) => workspace.id === props.activeId),
   );
-  // A mark held still under the pointer for a beat says which workspace it is and where it lives.
+  // A mark held still under the pointer for a beat says which workspace it is.
   const [peek, setPeek] = useState<{ id: string; anchor: WorkspacePeekAnchor } | null>(null);
   const peekTimer = useRef<number | undefined>(undefined);
   const onPeek = useCallback((id: string, el: HTMLElement | null) => {
@@ -107,15 +106,18 @@ export function WorkspaceRail(props: Props) {
   useEffect(() => () => window.clearTimeout(peekTimer.current), []);
   const peeked = peek ? props.workspaces.find((workspace) => workspace.id === peek.id) : undefined;
   const ids = useMemo(() => props.workspaces.map((workspace) => workspace.id), [props.workspaces]);
+  const live = useLiveSessions(props.sessions);
+  // For the e2e suite: the rail itself says nothing of a machine.
+  const machines = useEnvStates().map((link) => `${link.name}=${link.status}`).join(";");
   const byWorkspace = useMemo(() => {
     const map = new Map<string, Session[]>();
-    for (const session of props.sessions) {
+    for (const session of live) {
       const list = map.get(session.workspaceId);
       if (list) list.push(session);
       else map.set(session.workspaceId, [session]);
     }
     return map;
-  }, [props.sessions]);
+  }, [live]);
   const navRef = useRef<HTMLElement>(null);
   const gliderRef = useRef<HTMLSpanElement>(null);
   useGlidingPill(navRef, gliderRef, props.activeId, props.settingsOpen);
@@ -124,6 +126,7 @@ export function WorkspaceRail(props: Props) {
     <nav
       ref={navRef}
       data-sidebar-rail
+      data-machines={machines}
       aria-label="Workspaces"
       className="relative flex min-h-0 w-[52px] shrink-0 flex-col items-center gap-2 pt-1 pb-2"
     >
@@ -156,7 +159,6 @@ export function WorkspaceRail(props: Props) {
                 }}
                 onPeek={(el) => onPeek(workspace.id, el)}
                 onRemove={() => props.onRemove(workspace)}
-                remote={props.remoteOf?.(workspace) ?? null}
               />
             </SortableItem>
           ))}
@@ -191,7 +193,7 @@ export function WorkspaceRail(props: Props) {
       {peek && peeked && (
         <WorkspacePeek
           workspace={peeked}
-          sessions={byWorkspace.get(peeked.id) ?? []}
+          sessions={props.sessions.filter((session) => session.workspaceId === peeked.id)}
           keys={jumpKeys(props.workspaces.indexOf(peeked))}
           anchor={peek.anchor}
         />
@@ -277,7 +279,6 @@ function Mark({
   onRename,
   onRemove,
   onPeek,
-  remote,
 }: {
   workspace: Workspace;
   /** On screen: the current workspace with no page over it. */
@@ -291,7 +292,6 @@ function Mark({
   onRemove: () => void;
   /** The mark under the pointer, or null once it leaves or is pressed. */
   onPeek: (el: HTMLElement | null) => void;
-  remote: EnvLink | null;
 }) {
   const faceUrl = useWorkspaceFace(workspace);
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
@@ -341,32 +341,10 @@ function Mark({
             : current
               ? "rounded-xl bg-accent text-inverse"
               : "rounded-[18px] bg-fill text-text group-hover:rounded-xl group-hover:bg-selected"
-        } ${
-          !remote
-            ? ""
-            : remote.mismatch || remote.status === "offline"
-              ? "opacity-35! grayscale"
-              : remote.status === "connecting"
-                ? "animate-pulse"
-                : ""
         }`}
       >
         {faceUrl ? <img src={faceUrl} alt="" draggable={false} className="size-full object-contain" /> : workspaceMark(workspace.name)}
       </span>
-      {remote && (
-        // Online says nothing: the unplugged badge shows only while the machine is out of
-        // reach — the mark itself pulses while it reconnects. It stays in the tree, hidden,
-        // so its state can still be read.
-        <span
-          aria-hidden
-          data-remote-badge={remote.mismatch ? "offline" : remote.status}
-          className={`absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-fill text-text-muted ring-2 ring-sidebar ${
-            remote.status === "online" && !remote.mismatch ? "hidden" : ""
-          }`}
-        >
-          <UnplugIcon className="size-2.5" strokeWidth={2.5} />
-        </span>
-      )}
       {status && (
         <RailStatus status={status} />
       )}

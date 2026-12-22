@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RemoteEnv } from "../src/lib/protocol.ts";
-import { addRemote, launchCrew, MOD, pressChord, waitFor, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, machineIs, type RemoteDaemon } from "./harness.ts";
 
 for (const daemon of ["child", "agent"] as const) {
   test(`with crewd as the app's ${daemon}, a machine is added, answers, and its actions reach this Mac's crewd`, async () => {
@@ -21,14 +21,7 @@ for (const daemon of ["child", "agent"] as const) {
         ["devbox"],
       );
 
-      // ⌘O lists it, and its heartbeat comes back.
-      await pressChord(crew, `${MOD}+o`);
-      const machine = crew.window.getByRole("option", { name: /devbox/ });
-      await machine.waitFor();
-      await waitFor(() => machine.evaluate((row) => /\d+ ms/.test(row.textContent ?? "")), {
-        message: "the machine answers its heartbeat",
-      });
-      await crew.window.keyboard.press("Escape");
+      await machineIs(crew, "devbox", "on");
 
       // Each action looks the machine up in this Mac's crewd before anything else.
       const errors = await crew.window.evaluate(async () => {

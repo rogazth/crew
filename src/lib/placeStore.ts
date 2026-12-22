@@ -107,6 +107,7 @@ let workspacesInFlight: Promise<void> | null = null;
 
 /** Asks git for the repository at `root` and publishes the answer; one ask at a time per root, however many readers want it. */
 export function readTrees(root: string, envId: string): Promise<void> {
+  if (!trim(root)) return Promise.resolve();
   const key = keyOf(root, envId);
   const running = treesInFlight.get(key);
   if (running) return running;

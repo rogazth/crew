@@ -36,14 +36,19 @@ import { trace } from '../lib/trace';
 import { discardEdits, fileName, unsavedTabs } from '../lib/unsavedEdits';
 import { fileKey } from '../lib/fileKey';
 import { envOf, LOCAL } from '../lib/client/registry';
+import { envOfTab, placed, workspaceOfStrip } from '../lib/tabMachine';
 
 const NO_COLLAPSED: string[] = [];
 
 /** The strips dropping `id` takes: its own, and a workspace's worktrees' too. */
 const within = (id: string, key: string) => key === id || (!id.includes('@') && key.startsWith(`${id}@`));
 
-/** The machine of a strip's workspace: one worktree's strip is keyed `<workspace>@<path>`. */
-const envOfStrip = (key: string) => envOf(key.split('@')[0]!);
+/** A strip's files with unsaved edits, each with the machine it is on. */
+const unsavedOf = (strip: string, tabs: Tab[]) =>
+  tabs.flatMap((tab) => {
+    const envId = envOfTab(tab, strip);
+    return unsavedTabs([tab], envId).map((file) => ({ file, envId }));
+  });
 
 /**
  * Tabs belong to a context — a workspace — and survive a restart. A context this window has shown
@@ -165,21 +170,25 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
   const open = useCallback(
     (tab: Tab) =>
       mutate((s) => {
-        const blank = s.tabs.find((t) => t.id === s.activeId);
-        return openTab(s, tab, { lookup: true, ...(isBlankTab(blank) && { into: blank.id }) });
+        const on = s.tabs.find((t) => t.id === s.activeId);
+        return openTab(s, placed(tab, on, s.tabs, workspaceId ?? ''), { lookup: true, ...(isBlankTab(on) && { into: on.id }) });
       }),
-    [mutate],
+    [mutate, workspaceId],
   );
   /** A pick that took a while (a session being made) fills the blank tab it was made in, wherever the screen is now. */
   const fill = useCallback(
-    (workspaceId: string, blankId: string, tab: Tab) => mutateIn(workspaceId, (s) => fillBlankTab(s, blankId, tab)),
+    (workspaceId: string, blankId: string, tab: Tab) =>
+      mutateIn(workspaceId, (s) => fillBlankTab(s, blankId, placed(tab, s.tabs.find((t) => t.id === blankId), s.tabs, workspaceId))),
     [mutateIn],
   );
   /** A link followed from the tab on screen: its child, beside it; `background` keeps the screen where it is. */
   const openLink = useCallback(
     (tab: Tab, background = false) =>
-      mutate((s) => openTab(s, tab, s.activeId === null ? {} : { opener: s.activeId, background })),
-    [mutate],
+      mutate((s) => {
+        const from = s.tabs.find((t) => t.id === s.activeId);
+        return openTab(s, placed(tab, from, s.tabs, workspaceId ?? ''), s.activeId === null ? {} : { opener: s.activeId, background });
+      }),
+    [mutate, workspaceId],
   );
   const close = useCallback(
     (id: string) => mutate((s) => closeTab(s, id, visibleIn(s, placeOf))),
@@ -241,7 +250,7 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
   /** A tab for a context other than the one on screen: a page's own, or the worktree about to show. */
   const openIn = useCallback(
     (id: string, tab: Tab, opts?: { after?: string; opener?: string; background?: boolean }) =>
-      seedIn(id, (s) => openTab(s, tab, opts)),
+      seedIn(id, (s) => openTab(s, placed(tab, s.tabs.find((t) => t.id === (opts?.opener ?? opts?.after)), s.tabs, id), opts)),
     [seedIn],
   );
   /**
@@ -287,7 +296,7 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
   const unsavedIn = useCallback(
     (id: string) =>
       Object.entries(live.current).flatMap(([key, strip]) =>
-        within(id, key) ? unsavedTabs(strip.tabs, envOfStrip(key)).map(fileName) : [],
+        within(id, key) ? unsavedOf(key, strip.tabs).map(({ file }) => fileName(file)) : [],
       ),
     [],
   );
@@ -304,8 +313,7 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     const gone = (key: string) => within(id, key);
     for (const [key, strip] of Object.entries(live.current)) {
       if (!gone(key)) continue;
-      const envId = envOfStrip(key);
-      for (const tab of unsavedTabs(strip.tabs, envId)) discardEdits(fileKey(envId, tab.path));
+      for (const { file, envId } of unsavedOf(key, strip.tabs)) discardEdits(fileKey(envId, file.path));
     }
     for (const key of asked.current) if (gone(key)) asked.current.delete(key);
     for (const key of restoredIds.current) if (gone(key)) restoredIds.current.delete(key);
@@ -358,7 +366,13 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
   const shown = useMemo(() => (state && placeOf ? revealActive(state, placeOf) : state), [state, placeOf]);
   const tabs = shown?.tabs ?? NO_TABS.tabs;
   const active = tabs.find((t) => t.id === shown?.activeId) ?? null;
-  const recentFiles = useMemo(() => filesOf(shown), [shown]);
+  /** The machine of what is on screen; with nothing on screen, the workspace's. */
+  const envId = !workspaceId ? LOCAL : active ? envOfTab(active, workspaceId) : envOf(workspaceOfStrip(workspaceId));
+  // One on another machine isn't at its path on this one.
+  const recentFiles = useMemo(
+    () => filesOf(shown, (tab) => !workspaceId || envOfTab(tab, workspaceId) === envId),
+    [shown, workspaceId, envId],
+  );
   return {
     tabs,
     active,
@@ -392,8 +406,8 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
     dropWorkspace,
     /** The strip on screen takes tabs: before its saved ones are read, opening one does nothing. */
     ready: state !== undefined,
-    /** The machine of the strip on screen. */
-    envId: workspaceId ? envOfStrip(workspaceId) : LOCAL,
+    workspaceId,
+    envId,
     unsavedIn,
     strips,
     replace,
@@ -404,14 +418,14 @@ export function useTabs(workspaceId: string | null, placeOf: PlaceOf | null = nu
 const RECENT_FILES = 6;
 
 /** The files last on screen, newest first: the open ones in the strip's recent order, then the ones closed. */
-function filesOf(state: TabState | undefined): ProjectFile[] {
+function filesOf(state: TabState | undefined, here: (tab: Tab) => boolean): ProjectFile[] {
   if (!state) return [];
   const byId = new Map(state.tabs.map((tab) => [tab.id, tab]));
   const ordered = [...(state.recent ?? []).flatMap((id) => byId.get(id) ?? []), ...state.tabs, ...state.closed];
   const seen = new Set<string>();
   const out: ProjectFile[] = [];
   for (const tab of ordered) {
-    if (tab.kind !== "file" || seen.has(tab.path)) continue;
+    if (tab.kind !== "file" || seen.has(tab.path) || !here(tab)) continue;
     seen.add(tab.path);
     out.push({ name: tab.relative.split("/").at(-1) ?? tab.relative, path: tab.path, relative: tab.relative });
     if (out.length === RECENT_FILES) break;

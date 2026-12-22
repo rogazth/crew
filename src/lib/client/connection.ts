@@ -33,6 +33,9 @@ export class Connection {
   lastSeen: number | null = null;
   protocol: number | null = null;
   version: string | null = null;
+  /** The id this machine gives itself, and what its daemon can do; none from one too old to say. */
+  node: string | null = null;
+  caps: string[] = [];
   /** Why the last attempt failed, in words for Settings. Cleared once online. */
   error: string | null = null;
   /** Set when this daemon speaks a protocol the local one does not. */
@@ -492,6 +495,8 @@ export class Connection {
         const hello = message.payload as Hello;
         this.protocol = hello.protocol;
         this.version = hello.version;
+        this.node = hello.node ?? null;
+        this.caps = hello.caps ?? [];
         this.onHello?.(hello);
         this.onChange?.();
       }

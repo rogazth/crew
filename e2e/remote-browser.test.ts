@@ -14,7 +14,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { Workspace } from "../src/lib/types.ts";
 import { partitionFor } from "../src/lib/browser/bridge.ts";
-import { addRemote, launchCrew, remoteRequest, stripTabIds, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, machineIs, remoteRequest, stripTabIds, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
 
 /**
  * A dev server: `/page` opens a websocket back to itself and titles itself
@@ -204,10 +204,7 @@ test("a remote workspace's pages open the machine's localhost at its name, webso
 
     // It comes back: the remote workspace's pages load again.
     await remote.start();
-    await waitFor(
-      async () => (await workspaceMark(crew, "web").locator("[data-remote-badge]").getAttribute("data-remote-badge", { timeout: 1_000 })) === "online",
-      { message: "the machine answers again", timeout: 20_000 },
-    );
+    await machineIs(crew, "devbox", "on");
     await workspaceMark(crew, "web").click();
     await openPage(crew, `http://localhost:${dev.port}/back`);
     await waitFor(async () => (await pageTitle(crew, `http://devbox.localhost:${dev.port}/back`)) === "/back", {

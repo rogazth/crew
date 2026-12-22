@@ -10,15 +10,16 @@ import type { Process } from '../lib/processes';
 import type { ProviderId } from '../lib/providers';
 import type { BrowserTabPatch, Pane } from '../lib/tabs';
 import type { ProjectFile, Session, Tab, Workspace } from '../lib/types';
-import { envOf, homeFor, LOCAL } from '../lib/client/registry';
+import { homeEnvOf, homeFor, LOCAL, machineOfSession, workspaceOn } from '../lib/client/registry';
+import { envOfTab } from '../lib/tabMachine';
 import { homePath, resolvePath } from '../lib/terminalPaths';
 import { tabMentions, type TabMention } from '../lib/tabMentions';
 
 /**
  * A pane with where it runs resolved to a directory: where its session runs,
- * else the workspace folder.
+ * else the workspace folder; and the machine that directory is on.
  */
-export type MountedPane = Pane & { cwd: string };
+export type MountedPane = Pane & { cwd: string; envId: string };
 
 type Props = {
   tab: Tab | null;
@@ -34,7 +35,7 @@ type Props = {
   workspaces: Workspace[];
   sessions: Session[];
   /** Where a worktree's work runs: there while git lists it, else the workspace folder. */
-  placeOf: (worktree: string | null, workspace: Workspace) => string;
+  placeOf: (worktree: string | null, workspace: Workspace, envId: string) => string;
   cwd: string | null;
   hasWorkspace: boolean;
   onCreateWorkspace: () => void;
@@ -112,24 +113,31 @@ export function WorkspacePanes({
   const placement = sessions
     .flatMap((s) => {
       const workspace = workspaces.find((w) => w.id === s.workspaceId);
-      return workspace ? [`${s.id}\t${placeOf(s.worktree, workspace)}`] : [];
+      if (!workspace) return [];
+      const env = machineOfSession(s.id) ?? homeEnvOf(workspace.id);
+      return [`${s.id}\t${placeOf(s.worktree, workspaceOn(workspace.id, env) ?? workspace, env)}`];
     })
     .join('\n');
+  // The machine of each pane, as one string: the registry says it, and is not a value React sees change.
+  const machines = panes.map((pane) => envOfTab(pane.tab, pane.workspaceId)).join('\n');
   const mounted = useMemo(() => {
+    const envs = machines.split('\n');
     const where = new Map(placement.split('\n').map((line) => line.split('\t') as [string, string]));
-    return panes.flatMap((pane) => {
-      const workspace = workspaces.find((w) => w.id === pane.workspaceId);
-      if (!workspace) return [];
+    return panes.flatMap((pane, at) => {
+      const row = workspaces.find((w) => w.id === pane.workspaceId);
+      if (!row) return [];
+      const envId = envs[at]!;
+      const workspace = workspaceOn(row.id, envId) ?? row;
       const tab = pane.tab;
       const cwd =
         tab.kind === 'session'
           ? (where.get(tab.sessionId) ?? workspace.path)
           : (tab.kind === 'stub' || tab.kind === 'blank') && tab.worktree !== undefined
-            ? placeOf(tab.worktree, workspace)
-            : placeOf(null, workspace);
-      return [{ ...pane, cwd }];
+            ? placeOf(tab.worktree, workspace, envId)
+            : placeOf(null, workspace, envId);
+      return [{ ...pane, cwd, envId }];
     });
-  }, [panes, placement, placeOf, workspaces]);
+  }, [machines, panes, placement, placeOf, workspaces]);
 
   // A page's title changes as it loads: the list is made again only when what it says changed.
   const pagesKey = JSON.stringify(tabMentions(strip));
@@ -138,8 +146,7 @@ export function WorkspacePanes({
   const closedTabs = useMemo<TabMention[]>(() => JSON.parse(closedKey) as TabMention[], [closedKey]);
 
   const shown = panes.find((pane) => pane.visible);
-  // A strip of one worktree is keyed `<workspace>@<path>`.
-  const envId = shown ? envOf(shown.workspaceId.split('@')[0]!) : LOCAL;
+  const envId = shown ? envOfTab(shown.tab, shown.workspaceId) : LOCAL;
 
   // Bound to the workspace on screen, which is the only one a click can come
   // from: the panes behind it are hidden, so nothing there can reach these.

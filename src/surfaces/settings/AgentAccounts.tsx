@@ -20,7 +20,7 @@ import {
   useAgentAccounts,
 } from "../../lib/agentAccounts";
 import * as api from "../../lib/api";
-import { envOf, LOCAL, type EnvLink } from "../../lib/client/registry";
+import { envsOf, LOCAL, type EnvLink } from "../../lib/client/registry";
 import type { AgentAccount } from "../../lib/protocol";
 import { PROVIDERS, type ProviderId } from "../../lib/providers";
 import { errorText } from "../../lib/remotes";
@@ -152,7 +152,7 @@ export function useAccountActions(account: AgentAccount, { link, live, workspace
       .then(() => toast("Signed out"))
       .catch(fail)
       .finally(refresh);
-  const here = workspaces.filter((ws) => envOf(ws.id) === link.id);
+  const here = workspaces.filter((ws) => envsOf(ws.id).includes(link.id));
   const following = here.filter((ws) => (accounts ?? []).find((other) => other.default)?.workspaces.includes(ws.id)).length;
   const setDefault = () => {
     const apply = () => void makeDefault(link.id, account.id).then(() => toast("Default account changed"), fail);

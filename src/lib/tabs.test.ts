@@ -14,6 +14,7 @@ import {
   newFileBrowserTab,
   newSignInTab,
   offPages,
+  onMachine,
   openTab,
   parseTabs,
   patchBrowserTab,
@@ -712,5 +713,27 @@ describe("bringPage", () => {
     expect(state.activeId).toBe("browser:gone");
     const before = opened("a");
     expect(bringPage(before, "browser:none")).toBe(before);
+  });
+});
+
+describe("onMachine", () => {
+  const file = { id: "file:/a.ts", kind: "file", path: "/a.ts", relative: "a.ts" } as const;
+
+  it("makes the same file on two machines two tabs, once", () => {
+    const there = onMachine(file, "vps");
+    expect(there).toMatchObject({ id: "file:/a.ts#vps", machine: "vps" });
+    expect(onMachine(there, "vps").id).toBe("file:/a.ts#vps");
+    expect(onMachine(file, "vps", true)).toMatchObject({ id: "file:/a.ts", machine: "vps" });
+  });
+
+  it("keeps a page's id, which is already its own", () => {
+    const page = newBrowserTab("https://example.com");
+    expect(onMachine(page, "vps")).toEqual({ ...page, machine: "vps" });
+  });
+
+  it("comes back from disk on its machine", () => {
+    const there = onMachine(file, "vps");
+    const state = openTab(NO_TABS, there);
+    expect(parseTabs(JSON.stringify(state)).tabs).toEqual([there]);
   });
 });

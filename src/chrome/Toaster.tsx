@@ -24,8 +24,6 @@ const ICONS: Record<NotificationSource, Icon> = {
 const TOP = 48;
 const RIGHT = 16;
 const WIDTH = 320;
-/** Its rows are at least this tall (index.css), which puts Clear all under them. */
-const ROW = 46;
 const GAP = 5;
 const VISIBLE = 3;
 /**
@@ -49,6 +47,10 @@ function Face({ news, session }: { news: ToastNews; session: Session | undefined
   return <Glyph aria-hidden className={`size-3.5 ${news.source === "error" || news.source === "process" ? "text-danger" : "text-icon"}`} />;
 }
 
+/** How tall the rows in view are when the stack is open, as sonner measured them: Clear all goes under them. */
+const heightOf = (rows: Iterable<HTMLElement>) =>
+  [...rows].slice(0, VISIBLE).reduce((sum, row, at) => sum + (at ? GAP : 0) + (parseFloat(row.style.getPropertyValue("--initial-height")) || row.offsetHeight), 0);
+
 const rowOf = (target: EventTarget) => (target instanceof Element ? target.closest("[data-sonner-toast]") : null);
 
 /**
@@ -63,6 +65,7 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
   // Sonner's own hover ends at the stack; this one also holds it open over Clear all.
   const [hovered, setHovered] = useState(false);
   const [live, setLive] = useState(0);
+  const [height, setHeight] = useState(0);
   const area = useRef<HTMLDivElement>(null);
   const latest = useRef({ onOpen, sessions });
   const targets = useRef(new Map<string, NotificationTarget | null>());
@@ -75,7 +78,11 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
   useEffect(() => {
     const el = area.current;
     if (!el) return;
-    const count = () => setLive(el.querySelectorAll("[data-sonner-toast]:not([data-removed='true'])").length);
+    const count = () => {
+      const rows = el.querySelectorAll<HTMLElement>("[data-sonner-toast]:not([data-removed='true'])");
+      setLive(rows.length);
+      setHeight(heightOf(rows));
+    };
     const observer = new MutationObserver(count);
     observer.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-removed"] });
     return () => observer.disconnect();
@@ -179,7 +186,7 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
         toast(news.title, {
           id,
           testId: id,
-          ...(news.body ? { description: news.body } : { className: "toast-title-only" }),
+          ...(news.body ? { description: news.body, ...(news.source === "error" && { className: "toast-reason" }) } : { className: "toast-title-only" }),
           icon: <Face news={news} session={session} />,
           duration: news.duration ?? TOAST_MS[news.source],
           onDismiss: () => forget(key, id),
@@ -217,8 +224,6 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
     if (target) latest.current.onOpen(target);
   };
 
-  const seen = Math.min(live, VISIBLE);
-
   return (
     <div
       ref={area}
@@ -242,7 +247,7 @@ export function Toaster({ onOpen, sessions }: { onOpen: (target: NotificationTar
         // Its strip starts where the stack ends, so the pointer never leaves on the way, and moves when the stack does.
         <div
           className="fixed z-50 flex justify-end"
-          style={{ top: TOP + seen * ROW + (seen - 1) * GAP, right: RIGHT, width: WIDTH, paddingTop: GAP, transition: "top 400ms ease" }}
+          style={{ top: TOP + height, right: RIGHT, width: WIDTH, paddingTop: GAP, transition: "top 400ms ease" }}
         >
           <button
             type="button"

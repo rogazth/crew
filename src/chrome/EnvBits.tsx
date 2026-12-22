@@ -5,9 +5,10 @@ import { statusText } from "../lib/envText";
 /** The machine's icon: a laptop for this Mac, a server for anything on the tailnet. */
 export const machineIcon = (remote: boolean) => (remote ? ServerIcon : LaptopIcon);
 
-export function EnvGlyph({ link, className = "size-4" }: { link: EnvLink | null; className?: string }) {
-  const Glyph = !link || link.id === LOCAL ? LaptopIcon : ServerIcon;
-  return <Glyph aria-hidden className={`shrink-0 text-icon ${className}`} />;
+/** By its link or, for a machine this window may have none to, by whether it is another one. */
+export function EnvGlyph({ link = null, remote = link !== null && link.id !== LOCAL, className = "size-4" }: { link?: EnvLink | null; remote?: boolean; className?: string }) {
+  const props = { "aria-hidden": true, className: `shrink-0 text-icon ${className}` };
+  return remote ? <ServerIcon {...props} /> : <LaptopIcon {...props} />;
 }
 
 /** The glyph on a small tile, the way a machine heads its row. */

@@ -26,6 +26,21 @@ export function newFileBrowserTab(path: string, relative: string): Tab {
   return { id: fileBrowserTabId(path), kind: "browser", url: "", title, file: { path, relative } };
 }
 
+/** Marks the machine at the end of a tab's id: the same file on two machines is two tabs. */
+const MACHINE = "#";
+
+/**
+ * `tab` on another machine. What it is called by its content (a file, a shell)
+ * says the machine too, so its pane is asked for there; `kept` keeps the id of
+ * a tab that was already open on that machine.
+ */
+export function onMachine(tab: Tab, envId: string, kept = false): Tab {
+  if (tab.kind === "session") return tab;
+  const shared = tab.kind === "file" || tab.kind === "stub" || (tab.kind === "browser" && tab.file !== undefined);
+  const id = shared && !kept && !tab.id.endsWith(`${MACHINE}${envId}`) ? `${tab.id}${MACHINE}${envId}` : tab.id;
+  return { ...tab, id, machine: envId };
+}
+
 /** The file a tab shows, in the editor or in a page. */
 export function tabFile(tab: Tab | null): { path: string; relative: string } | null {
   if (tab?.kind === "file") return { path: tab.path, relative: tab.relative };
@@ -533,8 +548,9 @@ export function parseTabs(raw: string | null): TabState {
         if (isBrowserFileTab(value)) {
           // A PDF or a video opened in a file tab before pages showed them.
           const tab = newFileBrowserTab(value.path, value.relative);
-          if (activeId === value.id) activeId = tab.id;
-          return [value.pinned ? { ...tab, pinned: true as const } : tab];
+          const placed = value.machine ? onMachine(tab, value.machine, value.id === fileTabId(value.path)) : tab;
+          if (activeId === value.id) activeId = placed.id;
+          return [value.pinned ? { ...placed, pinned: true as const } : placed];
         }
         if (!isLegacyBrowserStub(value)) return isTab(value) ? [value] : [];
         // The browser used to be a placeholder stub; it comes back as a blank page.
@@ -576,6 +592,7 @@ function isTab(value: unknown): value is Tab {
   const tab = value as Partial<Tab>;
   if (typeof tab.id !== "string") return false;
   if (tab.pinned !== undefined && tab.pinned !== true) return false;
+  if (tab.machine !== undefined && typeof tab.machine !== "string") return false;
   if (tab.kind === "session") return typeof tab.sessionId === "string";
   if (tab.kind === "file") return typeof tab.path === "string" && typeof tab.relative === "string";
   if (tab.kind === "browser")

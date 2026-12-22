@@ -1,5 +1,5 @@
 import { client } from "./client";
-import { focusEnv, envOf, LOCAL, RAIL_ORDER } from "./client/registry";
+import { envsOf, focusEnv, keptSessions, linkOf, LOCAL, machineOfSession, RAIL_ORDER } from "./client/registry";
 import { open } from "./host";
 import { base64OfFile, CHUNK, extensionFor, fileSource, retried, upload } from "./upload";
 import type { RoutineRow, ScheduledRoutine } from "./routines";
@@ -11,6 +11,9 @@ import type {
   GithubSearchAsk,
   GithubStatus,
   BuiltinConnector,
+  CentralRepo,
+  CentralSources,
+  CentralWorkspaceCreate,
   VaultJoin,
   VaultMinted,
   VaultMoveOpened,
@@ -109,6 +112,14 @@ export const homeWorkspace = (): Promise<Workspace> => client.request("workspace
 export const createNewWorkspace = (name: string, repos: RepoSource[], envId = "local"): Promise<Workspace> =>
   client.request("workspace_create_new", { name, repos }, envId);
 
+/** What Central needs to know of each repository picked on this Mac: its address, or that it is only here. */
+export const centralSources = (repos: RepoSource[]): Promise<CentralRepo[]> =>
+  client.request("central_sources", { repos } satisfies CentralSources, LOCAL);
+
+/** A workspace in the list every machine shares, on the machine that keeps it. No machine has a folder for it yet. */
+export const createCentralWorkspace = (centralEnv: string, name: string, repos: CentralRepo[]): Promise<Workspace> =>
+  client.request("central_workspace_create", { name, repos } satisfies CentralWorkspaceCreate, centralEnv);
+
 /** Where a new workspace on `envId` would go, and the name each of `repos` would be saved under there. */
 export const previewWorkspace = (name: string, repos: RepoSource[], envId = "local"): Promise<WorkspacePreview> =>
   client.request("workspace_root_preview", { name, repos } satisfies WorkspacePreviewAsk, envId);
@@ -177,8 +188,26 @@ export const setActiveWorkspace = (id: string | null): Promise<void> =>
 
 export const getSession = (id: string): Promise<Session | null> => client.request("session_get", { id });
 
-export const listSessions = (workspaceId: string): Promise<Session[]> =>
-  client.request("session_list", { workspaceId });
+/** The sessions a workspace has on one machine. */
+export const listSessionsOn = (workspaceId: string, envId: string): Promise<Session[]> =>
+  client.request("session_list", { workspaceId }, envId);
+
+/** Every session of a workspace, from each machine that has it; one that can't answer has the ones last heard of. */
+export async function listSessions(workspaceId: string): Promise<Session[]> {
+  const envs = envsOf(workspaceId);
+  if (envs.length < 2) return client.request("session_list", { workspaceId });
+  const lists = await Promise.all(
+    envs.map((env) =>
+      env !== LOCAL && linkOf(env)?.status !== "online"
+        ? keptSessions(env, workspaceId)
+        : listSessionsOn(workspaceId, env).catch((error: unknown) => {
+            if (env === LOCAL) throw error;
+            return keptSessions(env, workspaceId);
+          }),
+    ),
+  );
+  return lists.flat();
+}
 
 export const createSession = (
   workspaceId: string,
@@ -197,7 +226,8 @@ export const createSession = (
     /** A bot the user just made speaks first. */
     greet?: Greet;
   },
-): Promise<Session> => client.request("session_create", { workspaceId, kind, ...input });
+  envId?: string,
+): Promise<Session> => client.request("session_create", { workspaceId, kind, ...input }, envId);
 
 /** The composer's chips: model, effort, service tier and access. Every window hears it as `session-updated`. */
 export const setSessionOptions = (
@@ -433,12 +463,19 @@ export const stateKeys = (prefix: string): Promise<string[]> => client.request("
 
 export const stateDelete = (key: string): Promise<void> => client.request("state_delete", { key });
 
-export const reorderSessions = (ids: string[]): Promise<void> =>
-  client.request("session_reorder", { ids });
+/** Each machine keeps the order of its own. */
+export async function reorderSessions(ids: string[]): Promise<void> {
+  const byMachine = new Map<string, string[]>();
+  for (const id of ids) {
+    const env = machineOfSession(id) ?? LOCAL;
+    byMachine.set(env, [...(byMachine.get(env) ?? []), id]);
+  }
+  await Promise.all([...byMachine].map(([env, mine]) => client.request("session_reorder", { ids: mine }, env)));
+}
 
 export async function reorderWorkspaces(ids: string[]): Promise<void> {
   await stateSet(RAIL_ORDER, JSON.stringify(ids));
-  const localIds = ids.filter((id) => envOf(id) === "local");
+  const localIds = ids.filter((id) => envsOf(id).includes(LOCAL));
   if (localIds.length > 0) await client.request("workspace_reorder", { ids: localIds });
 }
 
@@ -694,8 +731,8 @@ export function onConnectors(listener: (connectors: Connector[]) => void): () =>
   });
 }
 
-export const listProcesses = (workspaceId: string): Promise<Process[]> =>
-  client.request("process_list", { workspaceId });
+export const listProcesses = (workspaceId: string, envId?: string): Promise<Process[]> =>
+  client.request("process_list", { workspaceId }, envId);
 
 /** From the window, so it is the user's: it never waits for approval. */
 export const createProcess = (workspaceId: string, spec: ProcessSpec): Promise<Process> =>
@@ -739,12 +776,12 @@ export const browserLeasesList = (envId?: string): Promise<BrowserLeases> =>
 const workspaceOfStrip = (context: string): string => context.split("@")[0] ?? context;
 
 /** Takes a tab back from the agent driving it, on the daemon of the tab's workspace. */
-export const browserLeaseRelease = (tab: string, context: string): Promise<void> =>
-  client.request("browser_lease_release", { tab, workspaceId: workspaceOfStrip(context) });
+export const browserLeaseRelease = (tab: string, context: string, envId?: string): Promise<void> =>
+  client.request("browser_lease_release", { tab, workspaceId: workspaceOfStrip(context) }, envId);
 
 /** The user closed a tab: its lease goes, and no agent's next call brings it back. */
-export const browserTabClosed = (tab: string, context: string): Promise<void> =>
-  client.request("browser_tab_closed", { tab, workspaceId: workspaceOfStrip(context) });
+export const browserTabClosed = (tab: string, context: string, envId?: string): Promise<void> =>
+  client.request("browser_tab_closed", { tab, workspaceId: workspaceOfStrip(context) }, envId);
 
 export const listRemotes = (): Promise<RemoteEnv[]> => client.request("remote_list");
 
@@ -884,16 +921,16 @@ export const browserAccessAnswer = (requestId: string, allow: boolean, envId?: s
   client.request("browser_access_answer", { requestId, allow }, envId);
 
 /** Stops the agent on a tab: its lease goes, and it may not use the tab again until let in. */
-export const browserTabStop = (tab: string, context: string): Promise<void> =>
-  client.request("browser_tab_stop", { tab, workspaceId: workspaceOfStrip(context) });
+export const browserTabStop = (tab: string, context: string, envId?: string): Promise<void> =>
+  client.request("browser_tab_stop", { tab, workspaceId: workspaceOfStrip(context) }, envId);
 
 /** The person takes the tab from the agent holding it; false when nobody holds it. */
-export const browserTabTakeControl = (tab: string, context: string): Promise<boolean> =>
-  client.request("browser_tab_take_control", { tab, workspaceId: workspaceOfStrip(context) });
+export const browserTabTakeControl = (tab: string, context: string, envId?: string): Promise<boolean> =>
+  client.request("browser_tab_take_control", { tab, workspaceId: workspaceOfStrip(context) }, envId);
 
 /** The person hands the tab back to the agent. */
-export const browserTabHandBack = (tab: string, context: string): Promise<boolean> =>
-  client.request("browser_tab_hand_back", { tab, workspaceId: workspaceOfStrip(context) });
+export const browserTabHandBack = (tab: string, context: string, envId?: string): Promise<boolean> =>
+  client.request("browser_tab_hand_back", { tab, workspaceId: workspaceOfStrip(context) }, envId);
 
 /** The pages agents have open in their own browser on one machine. */
 export const agentBrowserTabs = (envId?: string): Promise<import("./protocol").AgentBrowserTabs> =>

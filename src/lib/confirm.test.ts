@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closePrompt, reloadPrompt, settle, unsavedCost } from "./confirm";
+import { closePrompt, reloadPrompt, settle, unsavedCost, workspaceCost } from "./confirm";
 
 describe("settle", () => {
   it("is done when the action resolves to nothing", async () => {
@@ -45,6 +45,19 @@ describe("closePrompt", () => {
       action: "Close",
     });
     expect(closePrompt(4, ["a.ts"])?.description).toBe('"a.ts" has unsaved changes, which are lost.');
+  });
+});
+
+describe("workspaceCost", () => {
+  it("promises the folder only when there is one", () => {
+    expect(workspaceCost(0, [])).toBe("Its bots and sessions are deleted from Crew.");
+    expect(workspaceCost(1, [])).toContain("Its folder stays where it is");
+    expect(workspaceCost(2, [])).toContain("on every machine. Its folders stay on disk");
+  });
+
+  it("says what a machine that is off does later", () => {
+    expect(workspaceCost(2, ["Studio"])).toContain("Studio is off, so what it has goes when it's back on.");
+    expect(workspaceCost(3, ["Studio", "Attic"])).toContain("2 machines are off");
   });
 });
 

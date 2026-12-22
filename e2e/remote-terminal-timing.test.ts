@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import type { Session, Workspace } from "../src/lib/types.ts";
-import { addRemote, launchCrew, newTabPick, typeInTerminal, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, machineIs, newTabPick, typeInTerminal, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
 
 type Trace = { t: number; kind: "send" | "recv" | "frame"; url: string; id?: number | undefined; method?: string | undefined; ok?: boolean | undefined; stream?: number };
 
@@ -242,14 +242,7 @@ for (const latencyMs of [0, 60]) {
       // The machine goes away and comes back; a new terminal right after.
       await remote.stop();
       await remote.start();
-      await waitFor(
-        () =>
-          workspaceMark(crew, "api")
-            .locator("[data-remote-badge]")
-            .getAttribute("data-remote-badge")
-            .then((state) => state === "online"),
-        { message: "the machine is back", timeout: 20_000 },
-      );
+      await machineIs(crew, "devbox", "on");
       const back = await newRemoteTerminal(crew, remote, workspace, `⌘T after reconnect, ${latencyMs}ms`);
       const shell = await timedOpen(crew, remote.dialPort, `⌘T Terminal, ${latencyMs}ms`);
       await typeInTerminal(crew, "touch alive-shell");

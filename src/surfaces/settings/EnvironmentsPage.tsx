@@ -30,12 +30,11 @@ import { useEnvLinks } from "../../hooks/useEnvLinks";
 import { useMachineMetrics } from "../../hooks/useMachineMetrics";
 import { useNow } from "../../hooks/useNow";
 import * as api from "../../lib/api";
-import { LOCAL, envOf, expectDrop, reconnect, refreshRemotes, type EnvLink } from "../../lib/client/registry";
+import { LOCAL, envsOf, expectDrop, reconnect, refreshRemotes, type EnvLink } from "../../lib/client/registry";
 import { whereOf } from "../../lib/envText";
 import { openUrl, remotesHost } from "../../lib/host";
 import type { MachineSample, NodeStatus } from "../../lib/protocol";
 import { compareVersions, errorText as message, type RemoteUpdateState, type Tailnet } from "../../lib/remotes";
-import { subscribeAdd, takeAddRequest } from "../../lib/remoteUi";
 import { READS, keep, useKept } from "../../lib/settingsReads";
 import type { Workspace } from "../../lib/types";
 import { linkLine, linkWell } from "../../lib/vaultLink";
@@ -66,9 +65,7 @@ export function EnvironmentsPage({ workspaces }: Props) {
   const { connectors, error: unread } = useIntegrations();
   const nodes = useNodeStatuses();
   const [changing, setChanging] = useState(false);
-  // "Add a machine…" from the machine picker lands here, as on the shipped page.
-  const [adding, setAdding] = useState(() => takeAddRequest());
-  useEffect(() => subscribeAdd(() => setAdding(true)), []);
+  const [adding, setAdding] = useState(false);
   const kept = useKept(READS.tailnet) ?? null;
   const [failed, setFailed] = useState<Tailnet | null>(null);
   const tailnet = failed ?? kept;
@@ -108,7 +105,7 @@ export function EnvironmentsPage({ workspaces }: Props) {
 
   const local = links.find((link) => link.id === LOCAL) ?? null;
   const remotes = links.filter((link) => link.id !== LOCAL);
-  const count = (envId: string) => workspaces.filter((workspace) => envOf(workspace.id) === envId).length;
+  const count = (envId: string) => workspaces.filter((workspace) => envsOf(workspace.id).includes(envId)).length;
   // Alone, this Mac keeps its own accounts and there is nothing to tell apart: no Central is named.
   const central = remotes.length === 0 ? null : (remotes.find((link) => link.id === vault.vaultEnv) ?? local);
   const others = [local, ...remotes].filter((link) => link !== null && link !== central) as EnvLink[];

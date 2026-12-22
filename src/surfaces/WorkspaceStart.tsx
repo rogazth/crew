@@ -6,7 +6,8 @@ import { drafts, useDraft } from "../hooks/useDraft";
 import { CrewGlyph } from "../chrome/CrewGlyph";
 import { machineIcon } from "../chrome/EnvBits";
 import { useUploads } from "../hooks/useUploads";
-import { useWorkspaceLink } from "../hooks/useEnvLinks";
+import { useEnvOf, useWorkspaceLink } from "../hooks/useEnvLinks";
+import { useOffStart } from "../hooks/useOff";
 import { useDefaultAgent } from "../hooks/useDefaultAgent";
 import { useProjectFiles } from "../hooks/useProjectFiles";
 import { linkMentions, mentionedAgents, mentionedTrees, treeMentions } from "../lib/agentMentions";
@@ -17,11 +18,12 @@ import { WorktreeFact, type Place } from "./chat/panePlace";
 import { pickFiles } from "../lib/api";
 import { attachedFrom } from "../lib/attachments";
 import type { AttachedFile } from "../lib/blocks";
-import { envOf } from "../lib/client/registry";
 import { FIRST, sessionDraftKey, startDraftKey } from "../lib/drafts";
 import { LOCAL } from "../lib/client/route";
+import type { EnvLink } from "../lib/client/registry";
 import { fileJobs, pickedJobs } from "../lib/uploadJobs";
 import { SendButton } from "./chat/ComposerParts";
+import { OffRow } from "./chat/OffRow";
 import type { PromptHandle } from "./chat/PromptEditor";
 import { PromptWell } from "./chat/PromptWell";
 import { EmptyHead, Fact, IntroWaysFrame } from "./chat/SessionIntro";
@@ -64,6 +66,7 @@ export function StartScreen({
   indexFiles = true,
   rememberPick = false,
   agents = NO_AGENTS,
+  off = null,
   onAsk,
 }: {
   /** Whose start screen this is: its draft is kept under it. */
@@ -80,6 +83,8 @@ export function StartScreen({
   rememberPick?: boolean;
   /** The workspace's bots and sessions, which `@` names alongside its worktrees. */
   agents?: readonly Session[];
+  /** The machine it would start on while that is off: a line that says so stands in for the composer. */
+  off?: EnvLink | null;
   /** A new session with `text` as its first message, in what the chips say. */
   onAsk: (text: string, choice: AgentChoice, files: AttachedFile[]) => Asked;
 }) {
@@ -93,10 +98,11 @@ export function StartScreen({
     [rememberPick, setPickedDraft, update],
   );
   const draftKey = startDraftKey(workspaceId);
-  const { text: draft, files, picked, setText: setDraft, setFiles, pick } = useDraft(draftKey, envOf(workspaceId));
+  const envId = useEnvOf(workspaceId);
+  const { text: draft, files, picked, setText: setDraft, setFiles, pick } = useDraft(draftKey, envId);
   const field = useRef<PromptHandle>(null);
   // The same menus as a session's composer: `@` reads the folder and names the workspace's others, `/` offers what exists before a session does.
-  const projectFiles = useProjectFiles(indexFiles ? cwd : null, envOf(workspaceId));
+  const projectFiles = useProjectFiles(indexFiles ? cwd : null, envId);
   const resolvePath = useCallback(
     (path: string) => {
       if (!cwd) return null;
@@ -107,7 +113,7 @@ export function StartScreen({
     [cwd],
   );
   // Home is no repo: only a project has worktrees to name.
-  const trees = useRepoTrees(indexFiles ? (cwd ?? "") : "", envOf(workspaceId));
+  const trees = useRepoTrees(indexFiles ? (cwd ?? "") : "", envId);
   const worktrees = useMemo(() => treeMentions(trees), [trees]);
   const fitted = fitChoice(choice);
   const canFast = fastChoice(fitted.provider, fitted.model).available;
@@ -130,12 +136,11 @@ export function StartScreen({
   // A file the workspace's machine cannot read from this Mac's disk goes to its temp dir first.
   const attach = async () => {
     const paths = await pickFiles();
-    const env = envOf(workspaceId);
-    if (env === LOCAL) return addPaths(paths);
-    startUploads(await pickedJobs(paths, env));
+    if (envId === LOCAL) return addPaths(paths);
+    startUploads(await pickedJobs(paths, envId));
   };
   const pasted = (list: File[]) => {
-    startUploads(fileJobs(list, envOf(workspaceId)));
+    startUploads(fileJobs(list, envId));
   };
   const canSend = draft.trim().length > 0 || files.length > 0 || uploading;
   const deliver = () => {
@@ -193,10 +198,11 @@ export function StartScreen({
       <div className="flex min-h-0 flex-[4] flex-col items-center justify-end overflow-hidden">
         <EmptyHead mark={<CrewGlyph className="size-14" />} title={title} facts={facts} />
       </div>
+      {off ? <OffRow link={off} /> : (
       <div className="ds-composer-wrap relative mx-auto w-full max-w-chat shrink-0 px-6 py-1">
         <PromptWell
           ref={field}
-          envId={envOf(workspaceId)}
+          envId={envId}
           draft={draft}
           onDraft={setDraft}
           files={files}
@@ -234,6 +240,7 @@ export function StartScreen({
         />
         <div className="ds-status" />
       </div>
+      )}
       <div className="min-h-0 flex-[6] overflow-y-auto">
         <IntroWaysFrame>{ways}</IntroWaysFrame>
       </div>
@@ -254,7 +261,8 @@ export function WorkspaceStart({
   workspaceId: string;
   /** The worktrees a session can start in, and the one on screen in the sidebar. */
   places: Place[];
-  defaultPath: string;
+  /** Null while the workspace has no folder on this machine: its first session makes it. */
+  defaultPath: string | null;
   /** A worktree picked on the badge, remembered: the next first screen opens on it too. */
   onPlace: (path: string) => void;
   /** A worktree made on a new branch from the badge's search, then picked; absent when none can be made. */
@@ -264,9 +272,10 @@ export function WorkspaceStart({
   /** The workspace's bots and sessions, for `@`. */
   agents: readonly Session[];
   /** A new session in the worktree at `path`, with `text` as its first message, in what the chips say. */
-  onAsk: (text: string, choice: AgentChoice, path: string, files: AttachedFile[]) => Asked;
+  onAsk: (text: string, choice: AgentChoice, path: string | null, files: AttachedFile[]) => Asked;
 }) {
   const link = useWorkspaceLink(workspaceId);
+  const off = useOffStart(workspaceId);
   const machine = link?.name ?? "This Mac";
   const place = places.find((item) => item.path === defaultPath);
   return (
@@ -281,6 +290,7 @@ export function WorkspaceStart({
         </>
       }
       agents={agents}
+      off={off}
       onAsk={(text, choice, files) => onAsk(text, choice, defaultPath, files)}
     />
   );

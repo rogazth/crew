@@ -88,6 +88,15 @@ describe("lease store", () => {
   });
 });
 
+describe("sourceOf", () => {
+  it("names the daemon whose agent holds a tab", () => {
+    const { leases } = store();
+    leases.set([lease("a")], 1);
+    leases.set([lease("b")], 1, "vps");
+    expect([leases.sourceOf("a"), leases.sourceOf("b"), leases.sourceOf("c")]).toEqual(["local", "vps", null]);
+  });
+});
+
 describe("isLocked", () => {
   it("keeps the person out while an agent holds the page and has control", () => {
     expect(isLocked(lease("browser:a"))).toBe(true);

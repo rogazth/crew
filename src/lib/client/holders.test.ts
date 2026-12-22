@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import type { CentralStatus, Workspace } from "../protocol";
+import { Holders } from "./holders";
+import { LOCAL } from "./route";
+
+const row = (id: string, path: string, more: Partial<Workspace> = {}): Workspace =>
+  ({ id, name: id, path, createdAt: 0, home: false, slug: id, root: path, repos: [], ...more }) as Workspace;
+
+const status = (node: string, central: string | null): CentralStatus => ({
+  node,
+  central: central ? { node: central, name: central } : null,
+  machines: [],
+  placements: [],
+});
+
+function holders(off: string[] = []) {
+  const down = new Set(off);
+  return { it: new Holders((env) => !down.has(env)), down };
+}
+
+/** This Mac follows the VPS, which is Central. */
+function shared(off: string[] = []) {
+  const { it, down } = holders(off);
+  it.setNode(LOCAL, "mac");
+  it.setNode("vps", "server");
+  it.setShared(LOCAL, status("mac", "server"));
+  it.setShared("vps", status("server", "server"));
+  return { it, down };
+}
+
+describe("the active machine of a workspace", () => {
+  it("is this Mac when it has the folder here, or when no machine has it", () => {
+    const { it: on } = holders();
+    on.put(LOCAL, [row("a", "/mac/a"), row("b", "")]);
+    on.put("vps", [row("a", "/vps/a"), row("b", "")]);
+    expect(on.activeEnv("a")).toBe(LOCAL);
+    expect(on.activeEnv("b")).toBe(LOCAL);
+    expect(on.activeEnv("unknown")).toBe(LOCAL);
+  });
+
+  it("is the machine that has the folder, one that is on before one that is off", () => {
+    const { it: on, down } = holders(["old"]);
+    on.put(LOCAL, [row("a", "")]);
+    on.put("old", [row("a", "/old/a")]);
+    on.put("vps", [row("a", "/vps/a")]);
+    expect(on.activeEnv("a")).toBe("vps");
+    down.add("vps");
+    expect(on.activeEnv("a")).toBe("old");
+  });
+
+  it("follows what is on screen, while that machine still has the workspace", () => {
+    const { it: on } = holders();
+    on.put(LOCAL, [row("a", "/mac/a")]);
+    on.put("vps", [row("a", "/vps/a")]);
+    expect(on.show("a", "vps")).toBe(true);
+    expect(on.show("a", "vps")).toBe(false);
+    expect(on.activeEnv("a")).toBe("vps");
+    on.drop("vps");
+    expect(on.activeEnv("a")).toBe(LOCAL);
+    on.put("vps", [row("a", "/vps/a")]);
+    expect(on.activeEnv("a")).toBe(LOCAL);
+    on.show("a", "vps");
+    expect(on.show("a", null)).toBe(true);
+  });
+});
+
+describe("what every machine shares", () => {
+  it("goes to Central, and to this Mac's copy while Central is off", () => {
+    const { it: on, down } = shared();
+    on.put(LOCAL, [row("a", "/mac/a")]);
+    on.put("vps", [row("a", "")]);
+    expect(on.sharedEnv("a")).toBe("vps");
+    down.add("vps");
+    expect(on.sharedEnv("a")).toBe(LOCAL);
+  });
+
+  it("goes to Central for a workspace only another machine lists yet", () => {
+    const { it: on } = shared();
+    on.put("vps", [row("new", "")]);
+    expect(on.sharedEnv("new")).toBe("vps");
+  });
+
+  it("stays on the machine when its workspaces are its own", () => {
+    const { it: on } = holders();
+    on.setShared(LOCAL, status("mac", null));
+    on.put(LOCAL, [row("a", "/mac/a")]);
+    on.put("vps", [row("b", "/vps/b")]);
+    expect(on.sharedEnv("a")).toBe(LOCAL);
+    expect(on.sharedEnv("b")).toBe("vps");
+    expect(on.keeperOf(LOCAL)).toBeNull();
+  });
+});
+
+describe("the list on screen", () => {
+  it("has each workspace once, by the name Central keeps", () => {
+    const { it: on } = shared();
+    on.put(LOCAL, [row("home", "/mac/home", { home: true }), row("a", "/mac/a", { name: "Old name" })]);
+    on.put("vps", [row("home", "/vps/home", { home: true }), row("a", "/vps/a", { name: "New name" }), row("b", "/vps/b")]);
+    expect(on.merged().map((ws) => [ws.id, ws.name, ws.path])).toEqual([
+      ["home", "home", "/mac/home"],
+      ["a", "New name", "/mac/a"],
+      ["b", "b", "/vps/b"],
+    ]);
+    expect(on.rowFor("a", "vps")?.path).toBe("/vps/a");
+  });
+
+  it("leaves out the Home of a machine that shares no list with this Mac", () => {
+    const { it: on } = holders();
+    on.put(LOCAL, [row("home", "/mac/home", { home: true })]);
+    on.put("vps", [row("theirs", "/vps/home", { home: true }), row("b", "/vps/b")]);
+    expect(on.merged().map((ws) => ws.id)).toEqual(["home", "b"]);
+  });
+
+  it("leaves out one deleted while the machine that had it is off", () => {
+    const { it: on, down } = shared(["vps", "laptop"]);
+    on.setNode("laptop", "air");
+    on.setShared(LOCAL, { ...status("mac", "server"), machines: [{ node: "server", name: "s" }, { node: "air", name: "a" }] });
+    on.put(LOCAL, [row("a", "")]);
+    on.put("laptop", [row("a", "/air/a"), row("deleted", "/air/deleted")]);
+    expect(on.merged().map((ws) => ws.id)).toEqual(["a"]);
+    // Back on, it answers for itself.
+    down.delete("laptop");
+    expect(on.merged().map((ws) => ws.id)).toEqual(["a", "deleted"]);
+  });
+
+  it("does not bring back one just deleted that a machine still lists", () => {
+    const { it: on } = shared();
+    on.put(LOCAL, [row("a", "/mac/a")]);
+    on.put("vps", [row("a", "/vps/a")]);
+    on.forget("a");
+    on.put(LOCAL, [row("a", "/mac/a")]);
+    expect(on.merged()).toEqual([]);
+    expect(on.knows("a")).toBe(false);
+  });
+});

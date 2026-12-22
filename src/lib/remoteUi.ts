@@ -1,7 +1,3 @@
-import type { SettingsSectionId } from "./settings";
-
-export const LAST_MACHINE = "remote:last";
-
 type OpenOn = (envId: string) => void;
 let openOn: OpenOn | null = null;
 
@@ -12,18 +8,6 @@ export function setOpenWorkspaceOn(fn: OpenOn | null) {
 
 export function openWorkspaceOn(envId: string) {
   openOn?.(envId);
-}
-
-type OpenSettings = (section: SettingsSectionId) => void;
-let settingsOpener: OpenSettings | null = null;
-
-export function setSettingsOpener(fn: OpenSettings | null) {
-  settingsOpener = fn;
-}
-
-/** For a banner deep in the workspace that points at Settings. */
-export function openSettingsSection(section: SettingsSectionId) {
-  settingsOpener?.(section);
 }
 
 type ServerSignIn = { provider: string; server: string; command: string[] };
@@ -42,26 +26,4 @@ export function setServerSignInOpener(fn: OpenServerSignIn | null) {
 export function openServerSignIn(envId: string, signIn: ServerSignIn): Promise<void> {
   if (!serverSignInOpener) return Promise.reject(new Error("Signing in from a terminal needs the Crew app"));
   return serverSignInOpener(envId, signIn);
-}
-
-let adding = false;
-const addWatchers = new Set<() => void>();
-
-/** Settings › Machines opens its add flow on the next paint. */
-export function requestAddRemote() {
-  adding = true;
-  for (const watcher of addWatchers) watcher();
-}
-
-export function takeAddRequest(): boolean {
-  const value = adding;
-  adding = false;
-  return value;
-}
-
-export function subscribeAdd(listener: () => void): () => void {
-  addWatchers.add(listener);
-  return () => {
-    addWatchers.delete(listener);
-  };
 }

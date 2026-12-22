@@ -5,6 +5,7 @@ import { client } from "../lib/client";
 import { isLive, liveRuns, replayEvents, rerunEnv, runIn, runKey, startableIn, type Process, type ProcessEvent } from "../lib/processes";
 import type { ProcessRemoved } from "../lib/protocol";
 import { reloader } from "../lib/reloader";
+import { useEnvOf } from "./useEnvLinks";
 
 /** How long a restart reads "Restarting…" at least: a fast one would otherwise never show it. */
 const RESTART_SHOWN_MS = 800;
@@ -12,16 +13,19 @@ const RESTART_SHOWN_MS = 800;
 /**
  * The workspace's processes, kept current by the daemon's events: a process
  * changes state on its own (it crashes, a backoff runs out), and an agent can
- * create one at any time. `null` while loading.
+ * create one at any time. `null` while loading. A workspace on several
+ * machines shows the commands of the one it is worked on now.
  */
 export function useProcesses(workspaceId: string | null) {
-  const [loaded, setLoaded] = useState<{ workspaceId: string; list: Process[] } | null>(null);
+  const envId = useEnvOf(workspaceId);
+  const [loaded, setLoaded] = useState<{ workspaceId: string; envId: string; list: Process[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Runs restarted by a press here, by `runKey`, held until the restart has had its time on screen. */
   const [restarting, setRestarting] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     if (!workspaceId) return;
+    const same = (held: { workspaceId: string; envId: string }) => held.workspaceId === workspaceId && held.envId === envId;
     // Each load in flight keeps the events heard meanwhile: its answer may
     // have been read before them, and they go back on top of it.
     const heard = new Set<ProcessEvent[]>();
@@ -29,31 +33,31 @@ export function useProcesses(workspaceId: string | null) {
       const events: ProcessEvent[] = [];
       heard.add(events);
       return api
-        .listProcesses(workspaceId)
+        .listProcesses(workspaceId, envId)
         .then((list) => ({ list, events }))
         .finally(() => heard.delete(events));
     };
     // Only the latest answer lands, and one that fails keeps the list on
     // screen (the events still move it) and is tried again.
     const lister = reloader(read, {
-      loaded: ({ list, events }) => setLoaded({ workspaceId, list: replayEvents(list, events) }),
+      loaded: ({ list, events }) => setLoaded({ workspaceId, envId, list: replayEvents(list, events) }),
       failed: (everLoaded) => {
-        if (!everLoaded) setLoaded((prev) => (prev?.workspaceId === workspaceId ? prev : { workspaceId, list: [] }));
+        if (!everLoaded) setLoaded((prev) => (prev && same(prev) ? prev : { workspaceId, envId, list: [] }));
       },
     });
     const load = lister.load;
     const hear = (event: ProcessEvent) => {
       for (const events of heard) events.push(event);
-      setLoaded((prev) => (prev?.workspaceId === workspaceId ? { workspaceId, list: replayEvents(prev.list, [event]) } : prev));
+      setLoaded((prev) => (prev && same(prev) ? { workspaceId, envId, list: replayEvents(prev.list, [event]) } : prev));
     };
     load();
-    const offChanged = client.on("process-changed", (payload) => {
+    const offChanged = client.on("process-changed", (payload, env) => {
       const process = payload as Process;
-      if (process.workspaceId === workspaceId) hear({ kind: "changed", process });
+      if (env === envId && process.workspaceId === workspaceId) hear({ kind: "changed", process });
     });
-    const offRemoved = client.on("process-removed", (payload) => {
+    const offRemoved = client.on("process-removed", (payload, env) => {
       const gone = payload as ProcessRemoved;
-      if (gone.workspaceId === workspaceId) hear({ kind: "removed", id: gone.id });
+      if (env === envId && gone.workspaceId === workspaceId) hear({ kind: "removed", id: gone.id });
     });
     // Events sent while the socket was down are lost; the list is not.
     const offReconnect = client.onReconnect(load);
@@ -63,10 +67,10 @@ export function useProcesses(workspaceId: string | null) {
       offRemoved();
       offReconnect();
     };
-  }, [workspaceId]);
+  }, [envId, workspaceId]);
 
   const processes = useMemo(() => {
-    const list = loaded && loaded.workspaceId === workspaceId ? loaded.list : null;
+    const list = loaded && loaded.workspaceId === workspaceId && loaded.envId === envId ? loaded.list : null;
     if (!list || restarting.size === 0) return list;
     return list.map((process) =>
       process.runs.some((run) => restarting.has(runKey(process.id, run.worktree)))
@@ -80,7 +84,7 @@ export function useProcesses(workspaceId: string | null) {
           }
         : process,
     );
-  }, [loaded, workspaceId, restarting]);
+  }, [loaded, envId, workspaceId, restarting]);
 
   /**
    * Acts on one run: `worktree` null is the main checkout. A failure is kept
@@ -128,13 +132,13 @@ export function useProcesses(workspaceId: string | null) {
     (ids: string[]) => {
       if (!workspaceId) return;
       setLoaded((prev) => {
-        if (prev?.workspaceId !== workspaceId) return prev;
+        if (prev?.workspaceId !== workspaceId || prev.envId !== envId) return prev;
         const byId = new Map(prev.list.map((process) => [process.id, process]));
-        return { workspaceId, list: ids.flatMap((id) => byId.get(id) ?? []) };
+        return { workspaceId, envId, list: ids.flatMap((id) => byId.get(id) ?? []) };
       });
       void api.reorderProcesses(workspaceId, ids).catch(() => {});
     },
-    [workspaceId],
+    [envId, workspaceId],
   );
 
   return { processes, error, clearError: () => setError(null), run, startAll, stopAll, reorder };

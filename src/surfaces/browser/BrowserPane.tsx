@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FindBar } from "../../chrome/FindBar";
 import { useLease } from "../../hooks/useBrowserLeases";
 import { useBrowserPage } from "../../hooks/useBrowserPage";
-import { useWorkspaceMachine } from "../../hooks/useEnvLinks";
+import { useMachineAlias } from "../../hooks/useEnvLinks";
 import * as api from "../../lib/api";
 import { useBrowserPrefs } from "../../hooks/useBrowserPrefs";
 import { holdPane, type PaneHandle } from "../../lib/browser/handles";
@@ -39,6 +39,8 @@ const FLOW: Record<Exclude<DevToolsDock, "window">, string> = {
 type Props = {
   pageId: string;
   workspaceId: string;
+  /** The machine the page is on: its `localhost`, its file, and the agents that drive it. */
+  envId: string;
   /** What the tab restores to when the page has no saved stack. */
   url: string;
   /** The favicon the tab saved, shown while the page is cold. */
@@ -61,6 +63,7 @@ type Props = {
 export function BrowserPane({
   pageId,
   workspaceId,
+  envId,
   url,
   icon,
   incognito,
@@ -117,12 +120,13 @@ export function BrowserPane({
   // A move to a window is under way while the panel is still up; it keeps its side meanwhile.
   const side = prefs.devtoolsDock === "window" ? "bottom" : prefs.devtoolsDock;
 
-  const machine = useWorkspaceMachine(workspaceId);
+  const machine = useMachineAlias(envId);
   const guest = useGuest({
     pageId,
     url,
     icon,
     workspaceId,
+    envId,
     machine,
     incognito,
     file,
@@ -386,9 +390,9 @@ export function BrowserPane({
                 lease={lease}
                 driver={sessions.find((s) => s.id === lease.sessionId)}
                 locked={locked}
-                onTakeControl={() => void api.browserTabTakeControl(pageId, workspaceId).catch(() => {})}
-                onHandBack={() => void api.browserTabHandBack(pageId, workspaceId).catch(() => {})}
-                onStop={() => void api.browserTabStop(pageId, workspaceId).catch(() => {})}
+                onTakeControl={() => void api.browserTabTakeControl(pageId, workspaceId, envId).catch(() => {})}
+                onHandBack={() => void api.browserTabHandBack(pageId, workspaceId, envId).catch(() => {})}
+                onStop={() => void api.browserTabStop(pageId, workspaceId, envId).catch(() => {})}
               />
             )}
             {finding && (

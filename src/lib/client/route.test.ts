@@ -8,6 +8,9 @@ function maps(partial: Partial<RouteMaps> = {}): RouteMaps {
     path: partial.path ?? new Map(),
     routine: partial.routine ?? new Map(),
     process: partial.process ?? new Map(),
+    ...(partial.shared && { shared: partial.shared }),
+    ...(partial.icon && { icon: partial.icon }),
+    ...(partial.pane && { pane: partial.pane }),
   };
 }
 
@@ -68,6 +71,32 @@ describe("routeEnv", () => {
 
   it("lets the caller name the machine, as opening a folder does", () => {
     expect(routeEnv("workspace_create", { name: "app", path: "/home/agent/app" }, maps(), "vps")).toBe("vps");
+  });
+
+  it("follows a session and a command to their own machine, wherever their workspace is worked on", () => {
+    const known = maps({
+      workspace: new Map([["w", LOCAL]]),
+      session: new Map([["s", "vps"]]),
+      process: new Map([["p", "vps"]]),
+    });
+    expect(routeEnv("session_rename", { workspaceId: "w", sessionId: "s" }, known)).toBe("vps");
+    expect(routeEnv("process_update", { id: "p", workspaceId: "w" }, known)).toBe("vps");
+    expect(routeEnv("session_create", { workspaceId: "w" }, known)).toBe(LOCAL);
+  });
+
+  it("sends what every machine shares of a workspace to who keeps it, and the rest to its active machine", () => {
+    const known = maps({ workspace: new Map([["w", "vps"]]), shared: () => "central", icon: () => LOCAL });
+    expect(routeEnv("workspace_rename", { id: "w" }, known)).toBe("central");
+    expect(routeEnv("workspace_delete", { id: "w" }, known)).toBe("central");
+    expect(routeEnv("session_list", { workspaceId: "w" }, known)).toBe("vps");
+    expect(routeEnv("workspace_rename", { id: "unknown" }, known)).toBe(LOCAL);
+  });
+
+  it("reads the machine at the end of a terminal's id, and its workspace's usual one without it", () => {
+    const known = maps({ workspace: new Map([["w", "vps"]]), pane: () => LOCAL });
+    expect(envForPane("w/stub:terminal:t#studio", known)).toBe("studio");
+    expect(envForPane("w@/repo#2/stub:terminal:t", known)).toBe(LOCAL);
+    expect(envForPane("w/stub:terminal:t", known)).toBe(LOCAL);
   });
 
   it("picks the longest directory when a worktree sits inside a workspace", () => {

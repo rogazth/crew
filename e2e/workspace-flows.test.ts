@@ -72,7 +72,7 @@ test("removing a workspace whose machine is off keeps its tabs and what was type
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
 
-    await page.locator('[data-tab-strip] [role="tab"][data-tab-id$="/app.ts"]').waitFor({ timeout: 5_000 });
+    await page.locator('[data-tab-strip] [role="tab"][data-tab-id*="/app.ts"]').waitFor({ timeout: 5_000 });
     assert.match(await editor.innerText(), /not saved yet/);
   } finally {
     await remote?.stop();

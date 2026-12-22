@@ -1037,6 +1037,15 @@ export function workspaceRail(crew: Crew): Locator {
   return crew.window.locator(RAIL);
 }
 
+/** Waits until the window counts a machine as on, or as off. Nothing on screen says it: a session's row does, when there is one. */
+export async function machineIs(crew: Crew, name: string, state: "on" | "off"): Promise<void> {
+  const reads = `${name}=${state === "on" ? "online" : "offline"}`;
+  await waitFor(async () => (await workspaceRail(crew).getAttribute("data-machines"))?.split(";").includes(reads) ?? false, {
+    message: `${name} is ${state}`,
+    timeout: 20_000,
+  });
+}
+
 /** A workspace's mark in the rail, by its name. */
 export function workspaceMark(crew: Crew, name: string): Locator {
   return workspaceRail(crew).locator(`button[data-nav][aria-label="${name}"]`);
@@ -1487,7 +1496,7 @@ export async function addRemote(
 /** One RPC straight to the remote daemon, the way a second window would. */
 /**
  * A workspace on `remote` over a folder there, as ones made before workspaces had folders of their own, gone to:
- * the setup for what runs in a remote folder. Making one from ⌘O is remote.test.ts's own.
+ * the setup for what runs in a remote folder. ⌘O makes them with no folder.
  */
 export async function openFolderOn(crew: Crew, remote: RemoteDaemon, dir: string, name = path.basename(dir)): Promise<Workspace> {
   const workspace = await remoteRequest<Workspace>(remote, "workspace_create", { name, path: dir });

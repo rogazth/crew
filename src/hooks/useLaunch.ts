@@ -8,8 +8,8 @@ import { useDefaultAgent } from "./useDefaultAgent";
 import type { useSessions } from "./useSessions";
 
 type Deps = {
-  /** Where a new session runs: the worktree on screen. */
-  worktree: string | null;
+  /** Where a new session runs, asked as it is made: the machine and the worktree on screen. */
+  startsOn: () => { envId: string; worktree: string | null };
   create: ReturnType<typeof useSessions>["create"];
   /** Keeps a session nothing has been said in out of the sidebar. */
   markBlank: (id: string) => void;
@@ -19,7 +19,7 @@ type Deps = {
 };
 
 /** New sessions: made and opened at once, or made for a tab that is waiting for them. */
-export function useLaunch({ worktree, create, markBlank, openSession, showStart }: Deps) {
+export function useLaunch({ startsOn, create, markBlank, openSession, showStart }: Deps) {
   const { effective: defaultAgent, setDraft, lastOf } = useDefaultAgent();
 
   // The name is derived, never prompted.
@@ -30,9 +30,10 @@ export function useLaunch({ worktree, create, markBlank, openSession, showStart 
      * and access where they fit. `place` puts it in a worktree other than the
      * one on screen; null is the main checkout. `prompt` is its first message:
      * it is the first turn of the chat, with `files` attached, and files
-     * alone are a message too.
+     * alone are a message too. `envId` is its machine: `place` is a folder there.
      */
-    async (pick: ProviderId | AgentChoice = defaultAgent, place: string | null = worktree, prompt?: string, files?: AttachedFile[]) => {
+    async (pick: ProviderId | AgentChoice = defaultAgent, place?: string | null, prompt?: string, files?: AttachedFile[], envId?: string) => {
+      const here = startsOn();
       const choice = choiceForNewSession(pick, defaultAgent);
       const session = await create("terminal", {
         name: PLACEHOLDER_SESSION_NAME,
@@ -42,14 +43,14 @@ export function useLaunch({ worktree, create, markBlank, openSession, showStart 
         ...(choice.serviceTier ? { serviceTier: choice.serviceTier } : {}),
         description: "",
         autonomy: choice.access,
-        worktree: place,
-      });
+        worktree: place === undefined ? here.worktree : place,
+      }, undefined, envId ?? here.envId);
       if (!session) return;
       if (prompt || (files && files.length > 0)) setFirstPrompt(session.id, prompt ?? "", files);
       else markBlank(session.id);
       return session;
     },
-    [create, defaultAgent, markBlank, worktree],
+    [create, defaultAgent, markBlank, startsOn],
   );
 
   // Sessions open straight away.

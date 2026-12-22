@@ -16,6 +16,7 @@ import { safeStart } from "../lib/browser/safeStart";
 import { liveGuests, sweep, SWEEP_MS, touch, type MemoryPressure, type Warm } from "../lib/browser/retention";
 import type { CloseTabAnswer, CloseTabRequest } from "../lib/browser/bridge";
 import { browserHost } from "../lib/host";
+import { placed } from "../lib/tabMachine";
 import { newBrowserTab, paneId, type BrowserTabPatch } from "../lib/tabs";
 import type { Session, SessionStatus, Tab } from "../lib/types";
 import type { MountedPane } from "./WorkspacePanes";
@@ -143,16 +144,16 @@ export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt, onClose
   }, [hasPages]);
 
   // A closed tab's live state goes with it. Runs after the pane's own cleanup, which writes to it last.
-  const known = useRef(new Map<string, string>());
+  const known = useRef(new Map<string, { workspaceId: string; envId: string }>());
   useEffect(() => {
-    const now = new Map(browsers.map((pane) => [pane.tab.id, pane.workspaceId]));
-    for (const [id, workspaceId] of known.current) {
+    const now = new Map(browsers.map((pane) => [pane.tab.id, { workspaceId: pane.workspaceId, envId: pane.envId }]));
+    for (const [id, { workspaceId, envId }] of known.current) {
       if (now.has(id)) continue;
       pages.drop(id);
       // Closing a tab takes it back from whoever drives it, and it stops being
       // anyone's default: an agent's next call finds no tab rather than reopening it.
-      // The daemon of its workspace holds that, a remote machine's included.
-      void api.browserTabClosed(id, workspaceId).catch(() => {});
+      // The daemon of the tab's machine holds that, a remote one's included.
+      void api.browserTabClosed(id, workspaceId, envId).catch(() => {});
     }
     known.current = now;
   });
@@ -198,7 +199,10 @@ export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt, onClose
         leases.summon(request.tab);
         const pane = latest.current.browsers.find((p) => p.tab.id === request.tab);
         if (!pane) {
-          const tab: Tab = { id: request.tab, kind: "browser", url: request.url, title: request.title };
+          const page: Tab = { id: request.tab, kind: "browser", url: request.url, title: request.title };
+          // The agent's machine is the page's: its localhost, and who hears it closed.
+          const from = leases.sourceOf(request.tab);
+          const tab = from ? placed({ ...page, machine: from }, null, [], request.context) : page;
           latest.current.onAdopt(request.context, tab);
           // A page the person asked to see in their own browser comes to the front; one the agent handed over waits behind.
           if (request.open && handoffs.take(request.url)) {
@@ -283,6 +287,7 @@ export function Browsers({ panes, sessions, onPatch, onOpenTab, onAdopt, onClose
             <BrowserPane
               pageId={pane.tab.id}
               workspaceId={pane.workspaceId}
+              envId={pane.envId}
               url={pane.tab.url}
               icon={pane.tab.icon ?? null}
               incognito={pane.tab.incognito === true}

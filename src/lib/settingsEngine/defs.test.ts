@@ -18,13 +18,13 @@ function sources(dir: string): string[] {
  */
 const WINDOW_MEMORY = [
   "src/chrome/CommandPalette.tsx",
-  "src/chrome/MachinePalette.tsx",
   "src/hooks/useBotFaces.ts",
   "src/hooks/useExplorer.ts",
   "src/hooks/useExplorerRoot.ts",
   "src/hooks/useOutlinePref.ts",
   "src/hooks/useProviderJobs.ts",
   "src/hooks/useRoutinesScope.ts",
+  "src/hooks/useSessions.ts",
   "src/hooks/useSidebarPrefs.ts",
   "src/hooks/useSidebarWidth.ts",
   "src/hooks/useTabs.ts",
