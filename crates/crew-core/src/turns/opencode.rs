@@ -1741,7 +1741,7 @@ LAUNCHES = os.path.join(HERE, "launches.jsonl")
 def read(path, default=None):
     try: return open(path).read().strip()
     except Exception: return default
-VERSION = read(BASE + ".version", "2.0.26")
+VERSION = read(BASE + ".version", "2.6.6")
 PASSWORD = os.environ.get("OPENCODE_SERVER_PASSWORD", "")
 CONFIG = read(os.environ.get("OPENCODE_CONFIG", "/nonexistent"), "{}")
 lock = threading.RLock()

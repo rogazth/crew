@@ -20,13 +20,13 @@ use super::{
 /// get.
 pub const MCP_TIMEOUT_MS: u64 = 3_900_000;
 
-/// The oldest opencode whose API Crew speaks: the prompt, inbox and form
-/// routes it uses settled in 2.0.4.
-pub const MIN_VERSION: (u32, u32, u32) = (2, 0, 4);
+/// The oldest opencode Crew runs: before 2.2.6 a web page could run commands
+/// through its server (GHSA-6rrh-crf8-pfvx).
+pub const MIN_VERSION: (u32, u32, u32) = (2, 2, 6);
 
 /// The newest opencode Crew was tested on. Several routes are still under
 /// `experimental/`, so a newer one runs with a word that it may misbehave.
-pub const TESTED_VERSION: (u32, u32, u32) = (2, 0, 26);
+pub const TESTED_VERSION: (u32, u32, u32) = (2, 6, 6);
 
 /// What tells a 1.x install from a 2.x one, and how to get 2.x.
 pub const INSTALL: &str = "Crew needs opencode 2.x: npm i -g @opencode/cli";
@@ -891,19 +891,19 @@ mod tests {
         assert_eq!(model_ref("no-provider", ""), None);
     }
 
-    /// Below 2.0.4 opencode is refused with the command that upgrades it;
+    /// Below 2.2.6 opencode is refused with the command that upgrades it;
     /// above the last tested version it runs with a word.
     #[test]
     fn a_version_is_refused_below_the_api_crew_speaks_and_warned_above_the_tested_one() {
         assert_eq!(parse_version("opencode v2.0.26"), Some((2, 0, 26)));
         assert_eq!(parse_version("2.1.0-beta.3"), Some((2, 1, 0)));
-        let old = version_check("2.0.3").unwrap_err();
-        assert!(old.contains("npm i -g @opencode/cli") && old.contains("2.0.4") && old.contains("2.0.3"), "{old}");
+        let old = version_check("2.2.5").unwrap_err();
+        assert!(old.contains("npm i -g @opencode/cli") && old.contains("2.2.6") && old.contains("2.2.5"), "{old}");
         assert!(version_check("1.18.35").is_err());
-        assert_eq!(version_check("2.0.26"), Ok(None));
-        assert_eq!(version_check("2.0.4"), Ok(None));
-        let newer = version_check("2.1.0").unwrap().expect("a word");
-        assert!(newer.contains("2.1.0") && newer.contains("2.0.26"), "{newer}");
+        assert_eq!(version_check("2.6.6"), Ok(None));
+        assert_eq!(version_check("2.2.6"), Ok(None));
+        let newer = version_check("2.7.0").unwrap().expect("a word");
+        assert!(newer.contains("2.7.0") && newer.contains("2.6.6"), "{newer}");
         assert!(version_check("banana").is_err());
     }
 
