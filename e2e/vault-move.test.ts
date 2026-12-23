@@ -53,8 +53,10 @@ async function machines() {
   await openConnectorSettings(crew);
   await page("Machines");
 }
-const central = () => crew.window.getByRole("region", { name: "Central", exact: true });
-const others = () => crew.window.getByRole("region", { name: "Other machines" });
+/** The card with the Central badge, and the rest. */
+const badge = () => crew.window.getByText("Central", { exact: true });
+const central = () => crew.window.getByRole("article").filter({ has: badge() });
+const others = () => crew.window.getByRole("article").filter({ hasNot: badge() });
 const card = (name: string) => crew.window.getByRole("article").filter({ has: crew.window.getByRole("heading", { name, exact: true }) });
 /** The line on Connectors that says where the accounts are, and leads to Machines. */
 const keptLine = () => crew.window.getByRole("button", { name: /^Accounts (kept|paused)/ });
@@ -65,9 +67,14 @@ const installed = () => crew.window.getByRole("button", { name: "Go back" }).cli
 /** From Machines, picks `name` as Central and leaves the question open. */
 async function pick(name: string) {
   const { window } = crew;
-  await window.getByRole("button", { name: "Change Central" }).click();
+  await central().getByRole("button", { name: /^More for/ }).click();
+  await window.getByRole("menuitem", { name: "Change Central" }).click();
   const dialog = window.getByRole("dialog", { name: "Change Central" });
+  const now = await central().getByRole("heading").innerText();
   await dialog.getByRole("combobox", { name: "Central" }).click();
+  await window.getByRole("option").first().waitFor();
+  assert.equal(await window.getByRole("option", { name: new RegExp(`^${now}`) }).count(), 0, "the one that is Central now isn't offered");
+  await shot(`pick-${name.slice(0, 6)}`);
   await window.getByRole("option", { name: new RegExp(name) }).click();
   await dialog.getByRole("button", { name: "Change" }).click();
   const ask = window.getByRole("alertdialog");
@@ -111,10 +118,22 @@ test("alone, this Mac names no Central; a second machine shows which one it is",
   studio = await addRemote(crew, STUDIO, { direct: true });
   await machines();
   await others().getByRole("heading", { name: STUDIO }).waitFor();
-  assert.equal(await central().getByRole("article").count(), 1);
+  assert.equal(await central().count(), 1);
   assert.equal(await central().getByRole("heading", { name: STUDIO }).count(), 0, "this Mac, which had the accounts, is Central");
   await others().getByText("On", { exact: true }).waitFor();
   await waitFor(async () => !(await remoteRequest<VaultStatus>(studio, "vault_status")).holds, { message: "the second machine uses it" });
+});
+
+test("a machine Central doesn't know any more says so, and connects again from its card", async () => {
+  await shot("00b-badge");
+  for (const machine of (await crew.request<VaultStatus>("vault_status")).machines) await crew.request("vault_revoke", { machineId: machine.id });
+  const note = card(STUDIO).getByText("It isn’t connected to Central, so it can’t use your accounts");
+  await note.waitFor({ timeout: 90_000 });
+  await shot("00c-refused");
+  await card(STUDIO).getByRole("button", { name: "Connect", exact: true }).click();
+  await note.waitFor({ state: "detached" });
+  await waitFor(async () => (await remoteRequest<VaultStatus>(studio, "vault_status")).online, { message: "it is on Central again" });
+  await card(STUDIO).getByText("On", { exact: true }).waitFor();
 });
 
 test("the accounts go along, signed in", async () => {

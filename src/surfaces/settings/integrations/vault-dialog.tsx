@@ -9,17 +9,12 @@ import { DialogFooter, DialogHeader } from "../../../chrome/DialogParts";
 import { Button, Overlay, PANEL, ROW } from "../../../chrome/kit";
 import { LOCAL } from "../../../lib/client/route";
 import { linkLine } from "../../../lib/vaultLink";
-import { plural } from "./lib";
 import { changeVault, needsTailscale, refreshVault, useVault, type Machine } from "./vault";
 
-/** One line on where a machine stands with the vault. */
-function standing(machine: Machine, vaultEnv: string): string {
+/** One line on where a machine that isn't the vault stands with it. */
+function standing(machine: Machine): string {
   if (!machine.online) return "Off";
   const status = machine.status;
-  if (machine.envId === vaultEnv) {
-    const using = status?.machines.length ?? 0;
-    return using > 0 ? `Your Central, ${plural(using, "machine")} connected` : "Your Central";
-  }
   if (!status) return "Can’t be reached";
   if (status.holds) return "Not connected";
   return linkLine(status);
@@ -34,9 +29,9 @@ function costOf(to: Machine, from: Machine | undefined): string {
 }
 
 /** A machine as the box and its list show it: its mark, its name, where it stands. */
-function MachineLine({ machine, vaultEnv }: { machine: Machine; vaultEnv: string }) {
+function MachineLine({ machine }: { machine: Machine }) {
   const Icon = machine.envId === LOCAL ? LaptopIcon : ServerIcon;
-  const line = needsTailscale(machine.envId) ? "Needs Tailscale" : standing(machine, vaultEnv);
+  const line = needsTailscale(machine.envId) ? "Needs Tailscale" : standing(machine);
   return (
     <>
       <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface shadow-[0_0_0_1px_var(--color-hairline)]">
@@ -50,8 +45,8 @@ function MachineLine({ machine, vaultEnv }: { machine: Machine; vaultEnv: string
   );
 }
 
-/** The dialog's box, the picked machine in it: a click drops the others below it. */
-function MachinePicker({ machines, vaultEnv, value, onChange }: { machines: Machine[]; vaultEnv: string; value: string; onChange: (envId: string) => void }) {
+/** The dialog's box, the picked machine in it: a click drops the machines that could be Central below it. */
+function MachinePicker({ machines, value, onChange }: { machines: Machine[]; value: string | null; onChange: (envId: string) => void }) {
   const current = machines.find((m) => m.envId === value);
   return (
     <BaseSelect.Root value={value} onValueChange={(next) => next !== null && onChange(next)}>
@@ -59,7 +54,7 @@ function MachinePicker({ machines, vaultEnv, value, onChange }: { machines: Mach
         aria-label="Central"
         className="flex min-h-14 w-full items-center gap-3 rounded-xl bg-card px-3 py-2 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/50 data-popup-open:bg-hover"
       >
-        {current && <MachineLine machine={current} vaultEnv={vaultEnv} />}
+        {current ? <MachineLine machine={current} /> : <span className="min-w-0 flex-1 truncate text-text-muted">Choose a machine</span>}
         <ChevronDownIcon className="size-4 shrink-0 text-icon" />
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
@@ -69,10 +64,10 @@ function MachinePicker({ machines, vaultEnv, value, onChange }: { machines: Mach
               <BaseSelect.Item
                 key={m.envId}
                 value={m.envId}
-                disabled={!(m.envId === vaultEnv || (m.online && !needsTailscale(m.envId) && (m.envId === LOCAL || !!m.address)))}
+                disabled={!(m.online && !needsTailscale(m.envId) && (m.envId === LOCAL || !!m.address))}
                 className={`${ROW} h-auto! gap-3! py-1.5 data-disabled:opacity-50`}
               >
-                <MachineLine machine={m} vaultEnv={vaultEnv} />
+                <MachineLine machine={m} />
                 <BaseSelect.ItemIndicator>
                   <CheckIcon className="size-4 shrink-0" />
                 </BaseSelect.ItemIndicator>
@@ -91,8 +86,8 @@ export function VaultDialog({ onClose }: { onClose: () => void }) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   useEffect(() => void refreshVault(), []);
   const vault = v.machines.find((m) => m.envId === v.vaultEnv);
-  const selected = picked ?? v.vaultEnv;
-  const target = selected === v.vaultEnv ? undefined : v.machines.find((m) => m.envId === selected);
+  const others = v.machines.filter((m) => m.envId !== v.vaultEnv);
+  const target = others.find((m) => m.envId === picked);
   const change = () => {
     if (!target) return;
     const name = target.envId === LOCAL ? "this Mac" : target.name;
@@ -123,7 +118,7 @@ export function VaultDialog({ onClose }: { onClose: () => void }) {
         wrap
       />
       <div className="px-4 pb-5">
-        <MachinePicker machines={v.machines} vaultEnv={v.vaultEnv} value={selected} onChange={setPicked} />
+        <MachinePicker machines={others} value={target?.envId ?? null} onChange={setPicked} />
       </div>
       <DialogFooter start={target?.envId === LOCAL && <span className="min-w-0 truncate text-[12px] text-text-muted">Other machines need this Mac awake</span>}>
         <Button variant="ghost" onClick={onClose}>

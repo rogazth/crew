@@ -15,7 +15,7 @@ import { ServiceMark } from "./mark";
 import { accountOfFlow, actions, cancelFlow, connectorOf, familyIdentities, getState, subscribeConnectors, useIntegrations, type FlowStage, type Source } from "./store";
 import { CONTINUE_SIGN_IN } from "../../../lib/signInPage";
 import { InstallWorkspacesDialog } from "./workspaces";
-import { showFailure } from "../../../hooks/useSessions";
+import { showFailure } from "../../../lib/failure";
 
 const STAGE: Record<Exclude<FlowStage, "done" | "failed">, string> = {
   opening: "Opening sign-in…",

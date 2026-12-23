@@ -387,10 +387,18 @@ let again = false;
 let changing = false;
 /** Asked while the vault changed: a pass runs once it is done. */
 let missed = false;
+/**
+ * Machines the vault refused and that were joined again on their own, by vault: once each while the window
+ * lives. Two Macs on one vault go by the same name there, and would take each other's place forever.
+ */
+const rejoined = new Set<string>();
+/** Asks again about a machine still trying to reach the vault: a refusal is only known once it gets there. */
+let recheck: ReturnType<typeof setTimeout> | null = null;
+const RECHECK_MS = 30_000;
 
 /**
  * Every machine online uses the vault: one that holds no sign-ins of
- * its own, or uses another address, joins it. One that holds
+ * its own, uses another address, or whose token the vault doesn't know any more, joins it. One that holds
  * sign-ins of its own is left as it is: moving them is the person's call.
  * Asked while a pass runs, another follows it.
  */
@@ -421,6 +429,8 @@ export function ensureMembers(): Promise<void> {
 
 /** One pass of `ensureMembers`; it stops where the vault moved, or began to, since it read it. */
 async function ensurePass() {
+  if (recheck) clearTimeout(recheck);
+  recheck = null;
   if (unsure) {
     const before = getVaultEnv();
     if ((await loadVault()) !== before) onMove();
@@ -444,6 +454,7 @@ async function ensurePass() {
   // Read again: a move that just ended leaves its old vault on it.
   const retiring = await toRetire().catch(() => null);
   if (!retiring) return;
+  let unsettled = false;
   for (const member of others) {
     if (moved()) return;
     const old = retiring.find((r) => r.id === member.id);
@@ -456,9 +467,15 @@ async function ensurePass() {
     }
     const status = await vaultStatus(member.id).catch(() => null);
     if (!status || moved()) continue;
-    const stray = status.holds ? status.grants === 0 : status.vaultAddress !== address;
+    const once = `${member.id} ${vault.id}`;
+    // A copy of another computer's data is refused too: joining it is the person's call.
+    const forgotten = !status.holds && status.refused && status.lastDrop !== "copy" && !rejoined.has(once);
+    const stray = status.holds ? status.grants === 0 : status.vaultAddress !== address || forgotten;
+    if (forgotten) rejoined.add(once);
+    if (!stray && !status.holds && status.online === false && !status.refused && !rejoined.has(once)) unsettled = true;
     if (stray) await join(member, vault, address).catch((e) => console.warn(`vault: ${nameOf(member)} didn't join: ${message(e)}`));
   }
+  if (unsettled && !moved()) recheck = setTimeout(() => void ensureMembers(), RECHECK_MS);
   // A machine removed from Crew reaches the vault no more. Only the whole address book says it was.
   if (moved() || !remotesRead()) return;
   for (const gone of retiring.filter((r) => !links.some((l) => l.id === r.id))) {
@@ -469,6 +486,25 @@ async function ensurePass() {
   const names = new Set(links.map(nameOf));
   const known = (await vaultStatus(vault.id).catch(() => null))?.machines ?? [];
   for (const gone of known.filter((m) => !names.has(m.name))) await vaultRevoke(vault.id, gone.id).catch(() => {});
+}
+
+/** Joins one machine to the vault because the person asked, and waits a moment for it to get there. */
+export async function connectMember(envId: string): Promise<void> {
+  await ensuring?.catch(() => {});
+  if (changing) throw new Error("Central is changing. Try again in a moment.");
+  const vault = linkOf(getVaultEnv());
+  const member = linkOf(envId);
+  if (!vault || !member) throw new Error("That machine is gone.");
+  const address = await addressOf(vault);
+  if (!address) throw new Error(`It can’t reach ${nameOf(vault)}, which has no Tailscale address.`);
+  if (vault.id === LOCAL) await vaultListen(LOCAL, address);
+  await join(member, vault, address);
+  for (let tries = 0; tries < 10; tries++) {
+    const status = await vaultStatus(member.id).catch(() => null);
+    if (status?.online || status?.refused) break;
+    await new Promise((done) => setTimeout(done, 500));
+  }
+  await refreshVault();
 }
 
 let watching = false;
