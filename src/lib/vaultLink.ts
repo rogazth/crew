@@ -13,7 +13,7 @@ export const linkWell = (status: VaultStatus) => status.online && !status.refuse
 export function linkLine(status: VaultStatus, now = Date.now()): string {
   const vault = status.vaultName ?? "Central";
   if (status.refused && status.lastDrop === "copy") return `Another computer is using this machine’s connection to ${vault}. Connect it again.`;
-  if (status.refused) return `${vault} no longer accepts this machine.`;
+  if (status.refused) return `Not connected to ${vault}`;
   if (!status.online) {
     const since = status.offlineSince;
     if (since !== null && now - since < RECONNECTING_MS) return `Reconnecting to ${vault}…`;

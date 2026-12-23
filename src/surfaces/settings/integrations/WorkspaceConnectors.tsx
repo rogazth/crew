@@ -294,7 +294,7 @@ function AddConnector({
                     <SettingsIcon className="size-4" />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[13px] leading-[18px]">New connector or account…</span>
+                    <span className="truncate text-[13px] leading-[18px]">New connector or account</span>
                     <span className="truncate text-[11.5px] leading-4 text-text-muted">Opens Settings › Connectors.</span>
                   </span>
                 </div>

@@ -15,6 +15,8 @@ const net = vi.hoisted(() => {
     reread: () => {},
     /** Whose accounts each machine waits for. */
     waits: new Map<string, string>(),
+    /** Machines the vault refuses, and why. */
+    refused: new Map<string, string>(),
     /** The machines each vault has given a token to. */
     known: [] as { id: string; name: string }[],
     /** Each machine's status read; held where a test parks it. */
@@ -58,6 +60,7 @@ const api = vi.hoisted(() => ({
   vaultConfig: async () => ({ connectors: [] }),
   vaultJoin: vi.fn(async (member: string, join: { address: string }) => {
     net.joins.push({ member, address: join.address });
+    net.refused.delete(member);
   }),
   vaultListen: async () => {},
   vaultMint: async () => ({ token: "t" }),
@@ -106,7 +109,10 @@ const api = vi.hoisted(() => ({
       holds: id === net.vaultEnv || net.grants.has(id),
       grants: net.grants.get(id) ?? 0,
       vaultAddress: joined,
+      online: joined !== null && !net.refused.has(id),
       machines: net.known,
+      refused: net.refused.has(id),
+      lastDrop: net.refused.get(id) ?? null,
       waitingOn: net.waits.get(id),
       moving: key ? { key, to: "" } : null,
     };
@@ -126,7 +132,7 @@ vi.mock("./client/route", () => ({ LOCAL: "local" }));
 vi.mock("./host", () => ({ remotesHost: () => null }));
 vi.mock("./remotes", () => ({ DEFAULT_PORT: 17877, isLoopback: () => false }));
 
-const { awaitedBy, changeVault, ensureMembers, finishMove, loadVault, waitedFor } = await import("../surfaces/settings/integrations/vault");
+const { awaitedBy, changeVault, connectMember, ensureMembers, finishMove, loadVault, waitedFor } = await import("../surfaces/settings/integrations/vault");
 
 const settle = () => new Promise((done) => setTimeout(done, 0));
 const hold = (id: string) => {
@@ -141,6 +147,7 @@ beforeEach(async () => {
   net.read = true;
   net.reread = () => {};
   net.waits.clear();
+  net.refused.clear();
   net.known = [];
   net.state.clear();
   await loadVault();
@@ -190,6 +197,33 @@ describe("joining machines to the vault", () => {
     await moving;
     await settle();
     expect(joinsOf("atlas")).toEqual(["100.64.0.4:17877"]);
+  });
+});
+
+describe("a machine the vault doesn't know any more", () => {
+  const pair = (member: string) => {
+    net.links = [net.machine("falcon", "100.64.0.1"), net.machine(member, "100.64.0.2")];
+    net.joins = [{ member, address: "100.64.0.1:17877" }];
+  };
+
+  it("is joined again on its own, once", async () => {
+    pair("dogwood");
+    net.refused.set("dogwood", "refused");
+    await ensureMembers();
+    expect(joinsOf("dogwood")).toHaveLength(2);
+    // Refused again, as when another Mac takes the same name: left for the person.
+    net.refused.set("dogwood", "refused");
+    await ensureMembers();
+    expect(joinsOf("dogwood")).toHaveLength(2);
+    await connectMember("dogwood");
+    expect(joinsOf("dogwood")).toHaveLength(3);
+  });
+
+  it("is left alone when another computer uses its connection", async () => {
+    pair("elder");
+    net.refused.set("elder", "copy");
+    await ensureMembers();
+    expect(joinsOf("elder")).toHaveLength(1);
   });
 });
 

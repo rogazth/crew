@@ -2,7 +2,7 @@
 // a device on the tailnet (reached through its Host in ~/.ssh/config when it has
 // one), then the setup walking live through the backend's own steps (reach,
 // sign in, look for a crewd, upload, service, pair, agent CLIs) with a clear
-// way past each failure, ending on that it is ready. It goes by its host's name, which Edit… changes. Everything here is real: ~/.ssh/config and Tailscale are read on
+// way past each failure, ending on that it is ready. It goes by its host's name, which Edit changes. Everything here is real: ~/.ssh/config and Tailscale are read on
 // open, and the install is `remotesHost().install` with its progress events.
 import {
   CheckIcon,
@@ -54,7 +54,7 @@ type Choice = {
   user: string;
   /** The SSH port ~/.ssh/config sets for it. */
   sshPort: number | null;
-  /** The name the machine gets; Edit… in its menu changes it. */
+  /** The name the machine gets; Edit in its menu changes it. */
   label: string;
   icon: LucideIcon;
   relay?: boolean;
@@ -89,7 +89,7 @@ export function AddMachineFlow({
   const [looking, setLooking] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   // The machine the install runs on, fixed when it starts: `chosen` follows the list, which changes under a
-  // running install (the machine shows as added once it pairs, and the first free one is then another).
+  // running install (the machine leaves it once it pairs, and the first free one is then another).
   const [target, setTarget] = useState<Choice | null>(null);
   const [advanced, setAdvanced] = useState<Advanced>(FRESH);
   const [stage, setStage] = useState<Stage>("connect");
@@ -138,14 +138,17 @@ export function AddMachineFlow({
   );
   const isAdded = (...values: string[]) => values.some((value) => added.has(value));
 
-  const list: Choice[] = devices.filter((device) => !device.self).map((device) => {
+  const addable = devices.filter(
+    (device) => !device.self && device.reason !== "Added" && !isAdded(device.ip, device.host, aliasOf(device)?.alias ?? ""),
+  );
+  const list: Choice[] = addable.map((device) => {
     const alias = aliasOf(device);
     return {
       key: `tailnet:${device.ip}`,
       title: device.host,
       detail: device.ip,
       note: device.os,
-      blocked: device.reason ?? (isAdded(device.ip, device.host, alias?.alias ?? "") ? "Added" : null),
+      blocked: device.reason,
       destination: alias?.alias ?? device.ip,
       user: alias?.user ?? "",
       sshPort: alias?.port ?? null,
@@ -280,6 +283,7 @@ export function AddMachineFlow({
         {host && stage === "connect" && (
           <ConnectStep
             choices={list}
+            allAdded={devices.some((device) => !device.self)}
             chosenKey={chosenKey}
             onPick={choose}
             tailnet={tailnet}
@@ -337,6 +341,7 @@ function foundClis(steps: Steps): string[] {
 
 function ConnectStep({
   choices,
+  allAdded,
   chosenKey,
   onPick,
   tailnet,
@@ -344,6 +349,8 @@ function ConnectStep({
   looking,
 }: {
   choices: Choice[];
+  /** There are other devices: with no choices, every one is in Crew already. */
+  allAdded: boolean;
   chosenKey: string | null;
   onPick: (key: string) => void;
   tailnet: Tailnet | null;
@@ -379,8 +386,8 @@ function ConnectStep({
         )}
         {tailnet?.state === "running" && choices.length === 0 && (
           <TailscaleNeeded
-            title="No other devices yet"
-            line="Install Tailscale on the machine you want to add and sign in with the same account."
+            title={allAdded ? "All your devices are already added" : "No other devices yet"}
+            line={`Install Tailscale on ${allAdded ? "another machine" : "the machine you want to add"} and sign in with the same account.`}
             action="Add a device"
             url={TAILSCALE_ADD_DEVICE}
           />

@@ -1,11 +1,12 @@
 // Machines: this Mac and every machine sessions can run on, each a raised card
 // with whether it is on, where it is and its load as small charts, then the
-// network switches. With more than one, Central comes first: the machine that
-// keeps the accounts for all of them. Everything is real: the links come from
+// network switches. With more than one, Central comes first and wears a badge: the
+// machine that keeps the accounts for all of them, changed from its menu. Everything is real: the links come from
 // the registry, the actions through remotesHost(), the charts from the
 // daemon's own samples.
 import { Menu } from "@base-ui/react/menu";
 import {
+  ArrowLeftRightIcon,
   ArrowUpCircleIcon,
   BotIcon,
   CircleAlertIcon,
@@ -45,9 +46,9 @@ import { Dot, RowAction } from "./integrations/bits";
 import type { Tone } from "./integrations/lib";
 import { useIntegrations } from "./integrations/store";
 import { VaultDialog } from "./integrations/vault-dialog";
-import { changeVault, finishMove, needsTailscale, refreshVault, sentence, unfinishedLine, useVault, waitedFor, type Machine } from "./integrations/vault";
+import { connectMember, finishMove, needsTailscale, refreshVault, sentence, unfinishedLine, useVault, waitedFor, type Machine } from "./integrations/vault";
 import { DialogFooter, DialogHeader } from "../../chrome/DialogParts";
-import { Chip, Group, Heading, Row, SettingsPage, toast } from "./ui";
+import { Chip, Group, Row, SettingsPage, toast } from "./ui";
 
 type Props = {
   workspaces: Workspace[];
@@ -183,31 +184,38 @@ export function EnvironmentsPage({ workspaces }: Props) {
     const newer = isLocal ? null : updateFor(link, local);
     const waiting = pending[link.id] ?? null;
     const job =
-      busy[link.id] ?? (waiting?.state === "updating" ? { label: "Updating" } : null);
+      busy[link.id] ??
+      (waiting?.state === "updating" ? { label: "Updating" } : link === central && vault.busy ? { label: "Changing Central" } : null);
     const manage = { label: "Manage providers", icon: BotIcon, run: () => manageProviders(link.id) };
+    const change: Action[] =
+      link === central
+        ? [{ label: "Change Central", icon: ArrowLeftRightIcon, run: () => setChanging(true), disabled: vault.busy !== null }]
+        : [];
     const actions: Action[] = isLocal
       ? [
+          ...change,
           manage,
           { label: "Restart", icon: RotateCwIcon, run: () => void ask(link, "restart"), disabled: !host || job !== null },
           { label: "View logs", icon: ScrollTextIcon, run: () => setLogs(link), disabled: !host },
         ]
       : [
+          ...change,
           { label: "Reconnect", icon: RefreshCwIcon, run: () => reconnect(link.id), disabled: job !== null },
           // A newer version is offered on the card itself; the menu keeps only a reinstall of the same one.
           ...(newer ? [] : [{ label: "Reinstall", icon: ArrowUpCircleIcon, run: () => void ask(link, "reinstall"), disabled: !host || job !== null }]),
           { label: "Restart", icon: RotateCwIcon, run: () => void ask(link, "restart"), disabled: !host || job !== null },
           { label: "View logs", icon: ScrollTextIcon, run: () => setLogs(link), disabled: !host },
-          { label: "Edit…", icon: PencilIcon, run: () => setEditing(link) },
-          { label: "Remove…", icon: Trash2Icon, run: () => setRemoving(link), danger: true, disabled: !host },
+          { label: "Edit", icon: PencilIcon, run: () => setEditing(link) },
+          { label: "Remove", icon: Trash2Icon, run: () => setRemoving(link), danger: true, disabled: !host },
         ];
     return (
       <MachineCard
         key={link.id}
         link={link}
+        central={link === central}
         newer={newer}
         standing={standingOf(link, {
           relay: !isLocal && relayed(link),
-          newer,
           alone: central === null,
           seen: seenBy(link, link === central, vault.machines, nodes),
           now,
@@ -233,7 +241,12 @@ export function EnvironmentsPage({ workspaces }: Props) {
       <>
         {vault.unfinished && <Unfinished line={unfinishedLine(vault.unfinished)} changing={vault.busy !== null} />}
         {!vault.unfinished && off && missed && (
-          <CardNote title="Your accounts are paused until it’s back on">To go on without it, change Central and sign in again there.</CardNote>
+          <CardNote
+            title="Your accounts are paused until it’s back on"
+            action={vault.busy === null && <RowAction label="Change Central" onClick={() => setChanging(true)} />}
+          >
+            To go on without it, change Central and sign in again there.
+          </CardNote>
         )}
         {!vault.unfinished &&
           [...waiting].map(([id, name]) => (
@@ -248,22 +261,21 @@ export function EnvironmentsPage({ workspaces }: Props) {
   /** What keeps another machine from using Central, when something does. */
   function tieOf(link: EnvLink) {
     if (link.id !== LOCAL && (link.status !== "online" || link.mismatch)) return null;
-    if (vault.busy || vault.unfinished || central?.status === "offline") return null;
+    if (busy[link.id] || vault.busy || vault.unfinished || central?.status === "offline") return null;
     if (needsTailscale(link.id)) return <CardNote title="It can’t use your accounts without Tailscale" />;
     const status = vault.machines.find((m) => m.envId === link.id)?.status;
     if (!status || (!status.holds && linkWell(status))) return null;
     if (status.holds && status.grants > 0) return <CardNote title="It keeps its own accounts, so it isn’t using Central" />;
-    // Joining takes in every machine that is on, so it waits while one of them would lose accounts of its own.
-    const keeper = vault.machines.some((m) => m.envId !== central?.id && m.status?.holds && m.status.grants > 0);
-    const joins = (status.holds || status.refused) && !keeper;
+    const joins = status.holds || status.refused;
+    const apart = status.holds || (status.refused && status.lastDrop !== "copy");
     return (
       <CardNote
-        title={status.holds ? "It isn’t connected to Central, so it can’t use your accounts" : sentence(linkLine(status))}
+        title={apart ? "It isn’t connected to Central, so it can’t use your accounts" : sentence(linkLine(status))}
         action={
           joins && (
             <RowAction
               label="Connect"
-              onClick={() => void changeVault(vault.vaultEnv).catch((reason: unknown) => toast(message(reason), "danger"))}
+              onClick={() => void run(link, "Connecting", () => connectMember(link.id))}
             />
           )
         }
@@ -290,25 +302,10 @@ export function EnvironmentsPage({ workspaces }: Props) {
       {remotes.length > 0 && <JoinSuggestions workspaces={workspaces} />}
       {/* Which one is Central is read right after the machines are: drawn before, the cards would trade places. */}
       {central && vault.known && (
-        <>
-          <section className="flex flex-col gap-2" data-setting="central" aria-labelledby="central-heading">
-            <Heading
-              id="central-heading"
-              title="Central"
-              description="Keeps your accounts and workspaces for every machine. Pick one that stays on."
-              action={
-                <Button size="sm" aria-label="Change Central" disabled={vault.busy !== null} onClick={() => setChanging(true)}>
-                  {vault.busy ? "Changing…" : "Change"}
-                </Button>
-              }
-            />
-            {cardFor(central)}
-          </section>
-          <section className="flex flex-col gap-2" data-setting="machines" aria-labelledby="machines-heading">
-            <Heading id="machines-heading" title="Other machines" />
-            <div className="flex flex-col gap-3">{others.map(cardFor)}</div>
-          </section>
-        </>
+        <section className="flex flex-col gap-3" data-setting="machines">
+          <div data-setting="central">{cardFor(central)}</div>
+          {others.map(cardFor)}
+        </section>
       )}
       {changing && <VaultDialog onClose={() => setChanging(false)} />}
 
@@ -428,7 +425,7 @@ type Standing = { tone: Tone; text: string; why?: string | undefined; pulse?: bo
 /** How a machine is, in the words its card says it with; null when there is nothing to tell. */
 function standingOf(
   link: EnvLink,
-  { relay, newer, alone, seen, now }: { relay: boolean; newer: string | null; alone: boolean; seen: Seen; now: number },
+  { relay, alone, seen, now }: { relay: boolean; alone: boolean; seen: Seen; now: number },
 ): Standing | null {
   if (link.mismatch) return { tone: "warning", text: "Needs an update before Crew can use it" };
   if (link.status === "connecting") return { tone: "neutral", text: "Connecting…", pulse: true };
@@ -440,7 +437,7 @@ function standingOf(
   }
   if (relay) return { tone: "warning", text: "On, slow connection", why: "Terminals may lag." };
   if (alone) return null;
-  return { tone: "success", text: newer ? "On, update available" : "On" };
+  return { tone: "success", text: "On" };
 }
 
 /** How each machine stands with Central, read again as they come and go, and often while one can't reach it. */
@@ -486,6 +483,7 @@ function StartingCard() {
  */
 function MachineCard({
   link,
+  central,
   newer,
   standing,
   busy,
@@ -495,6 +493,8 @@ function MachineCard({
   children,
 }: {
   link: EnvLink;
+  /** It is Central, among several machines. */
+  central: boolean;
   newer: string | null;
   standing: Standing | null;
   busy: Busy | null;
@@ -524,6 +524,11 @@ function MachineCard({
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center gap-2">
             <h3 className="truncate text-[14px] leading-5 font-semibold tracking-[-0.01em]" title={link.name}>{link.name}</h3>
+            {central && (
+              <span className="flex shrink-0" title="Keeps your accounts and workspaces for every machine">
+                <Chip tone="neutral" dot={false}>Central</Chip>
+              </span>
+            )}
           </div>
           <p className="flex min-w-0 items-center gap-x-3 text-[12px] text-text-muted">
             {standing && (
@@ -996,7 +1001,7 @@ function LogsDialog({ link, onClose }: { link: EnvLink; onClose: () => void }) {
     setCopied(false);
     void read();
   };
-  const state = standingOf(link, { relay: false, newer: null, alone: false, seen: { online: null, at: null }, now });
+  const state = standingOf(link, { relay: false, alone: false, seen: { online: null, at: null }, now });
 
   return (
     <Overlay onClose={onClose} width="w-[760px]" label={`${link.name} logs`}>

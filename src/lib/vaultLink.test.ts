@@ -29,10 +29,8 @@ describe("linkLine", () => {
     expect(linkLine(status({ online: false, offlineSince: now - 5_000 }), now)).toBe("Reconnecting to falcon…");
     expect(linkLine(status({ online: false, offlineSince: now - 60_000 }), now)).toMatch(/^Can’t reach falcon since /);
   });
-  it("tells a refused machine to connect again", () => {
-    expect(linkLine(status({ online: false, refused: true, offlineSince: now - 60_000 }), now)).toBe(
-      "falcon no longer accepts this machine.",
-    );
+  it("says a refused machine isn't connected", () => {
+    expect(linkLine(status({ online: false, refused: true, offlineSince: now - 60_000 }), now)).toBe("Not connected to falcon");
   });
   it("tells apart a machine whose connection another computer uses", () => {
     expect(linkLine(status({ online: false, refused: true, lastDrop: "copy" }), now)).toBe(
