@@ -848,15 +848,6 @@ pub struct BotRulesSave {
     pub own: Option<Vec<String>>,
 }
 
-// TODO: remove before release, temporary for testing the overnight tidy.
-/// `bot_dream_run`: which bot.
-#[derive(Serialize, Deserialize, Clone, Debug, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/lib/protocol.ts")]
-pub struct BotDream {
-    pub bot_id: String,
-}
-
 /// A rule's new text.
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export, export_to = "../../../src/lib/protocol.ts")]

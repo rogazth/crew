@@ -341,11 +341,6 @@ export type BlockRole = "user" | "assistant" | "reasoning" | "tool" | "approval"
 export type BlockTool = { callId: string, name: string, title: string, status: ToolStatus, detail?: ToolDetail, };
 
 /**
- * `bot_dream_run`: which bot.
- */
-export type BotDream = { botId: string, };
-
-/**
  * Who wrote a message, when it was not the user. Bots address each other by
  * name; the id is what the UI opens when you click it.
  */

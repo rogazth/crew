@@ -32,7 +32,7 @@ impl TurnHost {
     fn dream_these(&self, bots: Vec<String>) {
         let _one = match self.dreaming.gate.try_lock() {
             Ok(one) => one,
-            // A run that panicked poisoned it: the next tick goes on, as `dream_now` does.
+            // A run that panicked poisoned it: the next tick goes on.
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
@@ -44,12 +44,11 @@ impl TurnHost {
         }
     }
 
-    // TODO: remove before release, temporary for testing the overnight tidy (`bot_dream_run`; the
-    /// tests here use it too, so it can stay under `cfg(test)` once the button goes).
-    /// Tidies `bot_id`'s memory now, whatever the hour and the user's silence: the
-    /// button, and a real test. Refused when the bot has a turn running or its
-    /// user wrote nothing since the last run.
-    pub fn dream_now(&self, bot_id: &str) -> Result<Pass, String> {
+    /// Tidies `bot_id`'s memory now, whatever the hour and the user's silence.
+    /// Refused when the bot has a turn running or its user wrote nothing since
+    /// the last run.
+    #[cfg(test)]
+    fn dream_now(&self, bot_id: &str) -> Result<Pass, String> {
         let _one = self.dreaming.gate.lock().unwrap_or_else(|e| e.into_inner());
         if self.is_running(bot_id) {
             return Err("The bot is in the middle of a turn. Try again when it is done.".into());
