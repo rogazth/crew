@@ -1,0 +1,3 @@
+import { launch } from "./browser.mjs";
+const [out, ...specs] = process.argv.slice(2); const b = await launch();
+await Promise.all(specs.map(async (s) => { const [n, q, w, h, click] = s.split("|"); const p = await b.newPage({ viewport: { width: +(w || 1440), height: +(h || 900) }, deviceScaleFactor: 1.25 }); p.on("pageerror", (e) => console.log(n, "ERR", e.message)); await p.goto(new URL("../index.html", import.meta.url).href + "?" + q); if (click) for (const c of click.split(">>")) { await p.locator(c).first().click({ timeout: 3000 }).catch((e) => console.log(n, c, e.message.split("\n")[0])); await p.waitForTimeout(250); } await p.waitForTimeout(700); await p.screenshot({ path: `${out}/${n}.png` }); })); await b.close();

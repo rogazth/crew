@@ -1,0 +1,153 @@
+/* System states (R2e): the row above the composer, the first run, the sidebar's off machines and the update's progress. */
+
+/* What stands in the way of writing here, and what to do: above the composer, or in its place. */
+.sysrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 6px 6px 14px;
+  margin-bottom: 8px;
+  border-radius: var(--r4);
+  background: var(--well);
+  box-shadow: var(--lift);
+  color: var(--t2);
+  font-size: var(--fs-body);
+  line-height: 18px;
+}
+
+.sysrow > .lead {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  color: var(--t3);
+}
+
+/* Out of usage is the usage ring's red; a failed setup is red too. */
+.sysrow[data-k="quota"] > .lead,
+.sysrow[data-k="fail"] > .lead {
+  color: var(--bad);
+}
+
+.syst {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+  overflow-wrap: anywhere;
+}
+
+.sysacts {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+/* Without anything to do, the row keeps the height it has with a button. */
+.sysrow:not(:has(.sysacts)) {
+  padding-right: 14px;
+}
+
+[data-sys="block"] .writer > .composer {
+  display: none;
+}
+
+[data-sys="block"] .sysrow {
+  margin-bottom: 0;
+}
+
+/* A new session's notice in the composer's chip line, beside the machine it is about: no height of its own. */
+/* No width of its own, so the composer keeps its size: it takes the line's free room, cut when that is short. */
+.sysnote {
+  flex: 1000 1 0;
+  width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin-left: 4px;
+  color: var(--t2);
+}
+
+.sysnt {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sysnote[data-k="fail"] > .sysnt {
+  color: var(--bad);
+}
+
+.sysnote > .spin {
+  flex: none;
+  margin: 0 4px 0 2px;
+}
+
+.sysnote > .chip {
+  flex: none;
+}
+
+/* The sidebar: a session whose machine is off says how long. */
+.systail {
+  color: var(--t3);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The update's progress, in neutral ink: nothing waits for you while it downloads. KIT? a meter of what is done, not of what is left. */
+.sysbar {
+  flex: none;
+  display: block;
+  width: 64px;
+  height: 5px;
+  border-radius: var(--r1);
+  background: var(--track);
+  overflow: hidden;
+}
+
+.sysbar i {
+  display: block;
+  width: var(--p);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--t2);
+  transition: width 300ms var(--ease);
+}
+
+.card.up .sysbar {
+  margin-right: 8px;
+}
+
+.card.sysnet svg {
+  color: var(--t3);
+}
+
+/* The first run: Crew's mark, the welcome, the agents to connect or the composer, and the ways to begin. */
+.sysfirst .sysmark {
+  display: block;
+  width: 72px;
+  margin-bottom: 14px;
+}
+
+.sysfirst .sysmark svg {
+  display: block;
+  width: 100%;
+}
+
+.sysstep {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+}
+
+.sysstep > .sec {
+  width: min(420px, 100%);
+  margin-top: 4px;
+}
+
+.sysstep > #starter {
+  width: 100%;
+}

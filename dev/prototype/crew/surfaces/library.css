@@ -1,0 +1,209 @@
+/* Library. Its cards are still: on hover only the sheet or the folder inside moves, a little, as affectUI's files. */
+
+/* Folders and files share their columns: four at the usual width. */
+.dirs,
+.shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.shots {
+  row-gap: 20px;
+}
+
+/* A folder: its mark, its name and when it last changed. */
+.dirs .card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 14px 0 12px;
+}
+
+.dirs .card:hover {
+  background: var(--card);
+}
+
+.dirs .kind {
+  flex: none;
+  transition: transform 320ms var(--ease);
+}
+
+.dirs .card:hover .kind {
+  transform: translateY(-1px) scale(1.04);
+}
+
+.dirs b,
+.cap b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-label);
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--t1);
+}
+
+.dirs small,
+.cap small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-mini);
+  line-height: 16px;
+  color: var(--t4);
+}
+
+/* A file: its sheet in a frame, then its name, what it is and when. */
+.shots button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-content: start;
+}
+
+.cover {
+  display: grid;
+  place-items: center;
+  height: 152px;
+  overflow: hidden;
+}
+
+/* The one that is open: an ink edge, drawn inside so the card keeps its size. */
+.shots [aria-current] .cover {
+  box-shadow:
+    var(--lift),
+    inset 0 0 0 1.5px var(--ink);
+}
+
+/* The keys' edge goes round the cover, which has the corners, not round cover and name. */
+.shots button:focus-visible {
+  box-shadow: none !important;
+}
+
+.shots button:focus-visible .cover {
+  box-shadow: var(--lift), var(--focusring);
+}
+
+.cap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 0 2px;
+}
+
+.cap > small {
+  grid-column: 1;
+}
+
+.cap > .who {
+  grid-area: 1 / 2 / 3;
+}
+
+/* The sheet: a corner cut, its first lines, and its kind on the lower corner. */
+.leaf {
+  position: relative;
+  display: block;
+}
+
+.leaf-in {
+  display: block;
+  width: 92px;
+  height: 112px;
+  overflow: hidden;
+  border-radius: var(--r1) var(--r3) var(--r1) var(--r1);
+  corner-top-right-shape: bevel;
+  background: light-dark(#fff, #2b2b2e);
+  box-shadow:
+    0 0 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.14)),
+    0 4px 8px -2px rgb(0 0 0 / 0.065),
+    0 2px 3px -2px rgb(0 0 0 / 0.065);
+}
+
+.leaf-in[data-pic] {
+  width: 144px;
+  height: 108px;
+  border-radius: var(--r1);
+  corner-shape: round;
+}
+
+.leaf-in > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.leaf-k {
+  position: absolute;
+  left: -8px;
+  bottom: 11px;
+  padding: 3.5px 4px;
+  border-radius: 3px;
+  background: var(--c);
+  box-shadow: 0 4px 8px -3px color-mix(in srgb, var(--c), transparent 70%);
+  font-size: 9px;
+  line-height: 9px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #fff;
+}
+
+.leaf-in,
+.leaf-k {
+  transition: transform 420ms var(--ease);
+}
+
+.shots button:hover .leaf-in {
+  transform: translateY(-2px);
+}
+
+.shots button:hover .leaf-k {
+  transform: translate(-1px, -3px);
+}
+
+.lines {
+  display: grid;
+  gap: 2.5px;
+  padding: 12px 10px 0;
+  font-size: 5px;
+  line-height: 7px;
+  color: var(--t2);
+}
+
+.lines i {
+  overflow-wrap: anywhere;
+}
+
+.lines i[data-t="h1"] {
+  padding-right: 6px;
+  font-size: 7px;
+  line-height: 9px;
+  font-weight: 600;
+  color: var(--t1);
+}
+
+.lines i[data-t="h2"] {
+  margin-top: 2px;
+  font-weight: 600;
+  color: var(--t1);
+}
+
+.cells {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-top: 8px;
+  font-size: 5px;
+  line-height: 6px;
+  color: var(--t2);
+}
+
+.cells i {
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 3px 8px 3px 9px;
+  box-shadow: inset 0 -0.5px var(--line);
+}

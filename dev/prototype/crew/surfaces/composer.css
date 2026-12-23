@@ -1,0 +1,412 @@
+/* The composer: where you write, on the tray that says where it happens. Its popovers too. */
+
+#low:empty {
+  display: none;
+}
+
+#low {
+  flex: none;
+  padding: 0 20px 18px;
+}
+
+.writer {
+  position: relative;
+  width: 100%;
+  max-width: 696px;
+  margin: 0 auto;
+}
+
+.composer {
+  position: relative;
+  border-radius: var(--r4);
+  background: var(--well);
+  box-shadow: var(--lift);
+  color: var(--t1);
+}
+
+/* affectUI's composer, measured: 14 over the text, a field of two lines, 14 to the toolbar of 28, 10 at the edges. */
+.write {
+  padding: 14px 10px 10px 14px;
+  border-radius: var(--r4);
+  background: var(--card);
+  box-shadow:
+    var(--ring),
+    0 1px 2px rgb(0 0 0 / 0.035);
+  transition: box-shadow 120ms;
+}
+
+/* You are nearly always in it: its hairline firms up a little, less than a field's edge, and no halo. */
+.write:has(textarea:focus) {
+  box-shadow:
+    0 0 0 0.5px color-mix(in srgb, var(--t1) 17%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.035);
+}
+
+.grow {
+  overflow: clip;
+  transition: height 220ms var(--ease);
+}
+
+.composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  resize: none;
+  font-size: var(--fs-read);
+  line-height: 22px;
+  scrollbar-width: none;
+}
+
+/* A long name in "Message …" ends in an ellipsis on the first line. */
+.composer textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 14px 0 0 -6px;
+}
+
+.send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--h-sm);
+  height: var(--h-sm);
+  margin-left: 6px;
+  border-radius: var(--r2);
+  background: var(--btn);
+  color: var(--onbtn);
+  box-shadow: var(--btnring);
+  transition:
+    background-color 180ms,
+    color 180ms,
+    scale 160ms var(--ease);
+}
+
+.send:active {
+  scale: 0.94;
+}
+
+.composer[data-full="false"] .send:not([type="button"]) {
+  background: var(--on);
+  color: var(--t4);
+  box-shadow: none;
+}
+
+.halt {
+  width: 10px;
+  height: 10px;
+  border-radius: 2.5px;
+  background: currentColor;
+}
+
+.atts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 106px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.atts:not(:empty) {
+  padding-bottom: 10px;
+  margin: -2px 0 0 -4px;
+}
+
+.att {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  height: 28px;
+  padding: 0 10px 0 5px;
+  border-radius: var(--r2);
+  background: var(--box);
+  font-size: var(--fs-label);
+}
+
+.att[data-in] {
+  animation: rise 200ms var(--ease);
+}
+
+.att.q {
+  color: var(--t2);
+}
+
+/* A picture you are about to send: its thumbnail, with the way to take it back on its corner. */
+.att[data-img] {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.att[data-img] img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.att[data-img] .swap {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  background: var(--pop);
+  color: var(--t1);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.att[data-img] .swap > svg {
+  opacity: 1;
+}
+
+.att[data-img]:hover .swap,
+.att[data-img] .swap:focus-visible {
+  opacity: 1;
+}
+
+.swap {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r1);
+  color: var(--t3);
+}
+
+.swap > * {
+  grid-area: 1 / 1;
+}
+
+.swap > :last-child {
+  opacity: 0;
+}
+
+.att:hover .swap > :first-child {
+  opacity: 0;
+}
+
+.att:hover .swap > :last-child {
+  opacity: 1;
+}
+
+.swap:hover {
+  background: var(--on);
+  color: var(--t1);
+}
+
+.above {
+  position: absolute;
+  inset: auto 0 calc(100% + 8px);
+  z-index: 4;
+}
+
+/* What +, @ and / open: the composer's own width, about six rows, then it scrolls. */
+.sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+}
+
+.sheet > .scroll {
+  position: relative;
+  min-height: 0;
+  max-height: calc(var(--h-item) * 6.7);
+}
+
+/* The row the keys are on stops short of the fade. */
+.sheet > .scroll,
+[data-p="model"] > .scroll {
+  scroll-padding-block: 12px;
+}
+
+.sheet .item b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A session's mark is drawn as in the sidebar: gray, in color on the one you are on. */
+.above .sheet .mk {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.above .sheet [data-at] .mk {
+  filter: none;
+  opacity: 1;
+}
+
+.sheet[data-in] {
+  animation: sheet 220ms var(--ease);
+}
+
+@keyframes sheet {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.under {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 8px 5px 7px;
+  font-size: var(--fs-label);
+}
+
+.under .chip[data-k="on"] {
+  flex: none;
+}
+
+.under .spin {
+  width: 12px;
+  height: 12px;
+}
+
+.under .chip:is([data-k="helpers"], [data-k="procs"]) {
+  flex: 0 1 auto;
+}
+
+.done {
+  display: grid;
+  color: var(--t3);
+}
+
+.under .chip[data-in] {
+  animation: seen 240ms;
+}
+
+.apps {
+  flex: none;
+  gap: 9px;
+}
+
+.stack {
+  display: flex;
+}
+
+.stack > * + * {
+  margin-left: 3px;
+}
+
+[data-p="access"] {
+  max-width: 330px;
+}
+
+/* As wide as the longest model, five and a half of them tall; popAt() cuts the list further where the window is short. */
+[data-p="model"] {
+  width: max-content;
+  min-width: 248px;
+}
+
+[data-p="model"] .scroll {
+  max-height: calc(var(--h-item) * 5.5);
+  padding-bottom: 4px;
+}
+
+[data-p="model"] small {
+  max-width: 50%;
+}
+
+.nil {
+  padding: 18px 8px;
+  text-align: center;
+  color: var(--t3);
+}
+
+.effort {
+  margin: 4px 0 0;
+  padding: 9px 8px 8px;
+  border-top: 1px solid var(--line);
+  transition: opacity 160ms;
+}
+
+.effort > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 0 8px;
+}
+
+.effort b {
+  color: var(--t1);
+  font-weight: 500;
+}
+
+.effort[data-no] .dial {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.effort .dial {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 22px;
+  padding: 0 9.5px;
+  border-radius: 999px;
+  background: var(--on);
+  outline: none;
+  touch-action: none;
+}
+
+/* The part you chose: ink from the start up to around the thumb. */
+.effort .dial i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(22px + (100% - 22px) * var(--e) / 4);
+  border-radius: 999px;
+  background: var(--btn);
+  transition: width 260ms var(--ease);
+}
+
+.effort .dial u {
+  position: relative;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  /* One grey that reads on the ink and on the track, in light and in dark. */
+  background: #8e8e90;
+}
+
+.effort .dial s {
+  position: absolute;
+  left: calc(2px + (100% - 22px) * var(--e) / 4);
+  top: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+  transition: left 260ms var(--ease);
+}
+
+[data-theme="dark"] .effort .dial s {
+  background: #161617;
+}
+
+/* A machine that is off: it shows, paler, with how long it has been off, and takes no click. */
+#over [data-off] {
+  color: var(--t3);
+  cursor: default;
+  background: none;
+}
+
+#over [data-off] .offt {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--t3);
+}

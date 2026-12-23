@@ -1,0 +1,73 @@
+/* The one search (search.js): the dialogs' sheet and veil, in the middle of the window, under the top, as wide as two-line results need. */
+.float[data-p="find"] {
+  left: 50%;
+  translate: -50% 0;
+  top: 13vh;
+  width: min(560px, calc(100% - 32px));
+  max-width: none;
+  max-height: min(560px, 70vh);
+  border-radius: var(--r3);
+  background: var(--sheet);
+  box-shadow: var(--dlg-edge);
+}
+
+/* Its veil. A press on it only closes the search. */
+#over::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--veil);
+  opacity: 0;
+  transition: opacity 200ms;
+}
+
+#over:has(> .float[data-p="find"]:not(.out))::before {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.float[data-p="find"] > .scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.float[data-p="find"] .find[data-z="top"] {
+  padding-right: 44px;
+}
+
+/* Its way out, in the field's row. */
+.float[data-p="find"] > [data-sr-x] {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+}
+
+/* A chat's maker, as in the sidebar: grey, in colour only on the chat that is open. */
+.float[data-p="find"] .item .mk {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.float[data-p="find"] .item[data-now] .mk {
+  filter: none;
+  opacity: 1;
+}
+
+.float[data-p="find"] .srnone {
+  padding: 10px 10px 6px;
+  color: var(--t3);
+}
+
+/* The line a search opened a chat at, lit for a moment. */
+#view .talk [data-sr-found] {
+  animation: srFound 1.6s var(--ease);
+}
+
+@keyframes srFound {
+  0%,
+  40% {
+    background: var(--on);
+    box-shadow: 0 0 0 6px var(--on);
+  }
+}

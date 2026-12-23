@@ -1,0 +1,8 @@
+# The repository is public: captures, references of other products and the working copies stay out of it.
+refs/
+shots/
+work/*
+!work/briefs/
+!work/legacy/
+!work/PROGRESO.md
+!work/PENDIENTE.md

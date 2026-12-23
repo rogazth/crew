@@ -1,0 +1,595 @@
+
+#side {
+  padding: 0 10px;
+  overflow: clip;
+}
+
+#top {
+  flex: none;
+  height: var(--top-h);
+}
+
+#win[data-side="off"] #top {
+  height: 44px;
+}
+
+#who {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--who-gap);
+  padding: 0 0 10px;
+}
+
+.line {
+  display: flex;
+  gap: 6px;
+}
+
+/* The workspace: as wide as its name, its settings at the row's other end. */
+.whose {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: var(--who-h);
+  padding: 0 2px 0 var(--who-in);
+}
+
+.proj {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px 0 4px;
+  border-radius: var(--r2);
+  color: var(--t1);
+  font-size: var(--fs-head);
+  font-weight: var(--w-strong);
+  transition: background-color 120ms;
+}
+
+.proj > b {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 20px;
+}
+
+.proj > svg:last-child {
+  flex: none;
+  margin-left: -2px;
+  color: var(--t4);
+  transition: color 120ms;
+}
+
+.proj:hover,
+.proj[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.proj:hover > svg:last-child,
+.proj[aria-expanded="true"] > svg:last-child {
+  color: var(--t2);
+}
+
+.proj .tile {
+}
+
+.field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--h-md);
+  padding: 0 10px;
+  border-radius: var(--r2);
+  background: var(--card);
+  box-shadow: var(--lift);
+  color: var(--t3);
+}
+
+.field:hover {
+  color: var(--t2);
+}
+
+.add {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--h-md);
+  height: var(--h-md);
+  border-radius: var(--r2);
+  background: var(--card);
+  color: var(--t2);
+  box-shadow: var(--lift);
+}
+
+.add:hover,
+.add[aria-expanded="true"] {
+  color: var(--t1);
+}
+
+#nav {
+  flex: none;
+}
+
+#list {
+  flex: 1;
+  margin: 0 -10px;
+  padding: 0 10px 14px;
+  /* R2b. The top 6px stay clear and the fade starts under them, so a scrolled list keeps a gap under the places.
+     At rest that band is the first heading's own empty padding, so nothing moves. */
+  mask-image: linear-gradient(transparent 6px, #000 16px, #000 calc(100% - 14px), transparent);
+}
+
+/* As affectUI: 16 above a group's label, 4 under it. */
+#list .hd {
+  padding: 16px 6px 4px;
+}
+
+.faces {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px 0;
+  margin: 0 -4px;
+}
+
+.faces button {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 5px;
+  padding: 8px 0 6px;
+  border-radius: var(--r2);
+  min-width: 0;
+  font-size: var(--fs-mini);
+  line-height: 15px;
+}
+
+.faces button:hover {
+  background: var(--hover);
+  color: var(--t1);
+}
+
+.faces [aria-current] {
+  background: var(--sel) !important;
+  box-shadow: var(--selring);
+  color: var(--t1);
+}
+
+/* A name takes one line under its face. Three to a row leave room for a normal name whole in the narrowest column (Home server is 72px);
+   only a very long one is cut, with an ellipsis, and the tooltip holds it. */
+.faces button > span:last-child {
+  max-width: calc(100% - 2px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.f {
+  position: relative;
+}
+
+.f > .dot {
+  position: absolute;
+  right: -4px;
+  top: -1px;
+  width: 8px;
+  height: 8px;
+}
+
+#foot {
+  flex: none;
+  padding: 6px 0 10px;
+}
+
+.card.up {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 6px 0 10px;
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+
+.up svg {
+  color: var(--t3);
+}
+
+.up b {
+  flex: 1;
+}
+
+.last {
+  display: flex;
+  align-items: center;
+  margin-right: -2px;
+}
+
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 34px;
+  margin-left: -2px;
+  padding: 0 8px 0 4px;
+  border-radius: var(--r2);
+  transition: background-color 120ms;
+}
+
+.usage:hover,
+.usage[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.usage.up {
+  flex-direction: column;
+  gap: 8px;
+  height: auto;
+  width: 34px;
+  margin: 0 0 4px;
+  padding: 6px 0;
+}
+
+.use1 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.use1 em {
+  min-width: 3ch;
+  font-size: var(--fs-small);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--low, var(--t2));
+}
+
+[data-p="usage"] {
+  width: 240px;
+  max-width: none;
+}
+
+.prov {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 9px 10px 10px;
+}
+
+.prov + .prov {
+  box-shadow: 0 -1px var(--line);
+}
+
+.ph {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+  font-size: var(--fs-small);
+}
+
+.ph > :first-child {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.ph :is(b, small) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ph b {
+  flex: 0 1 auto;
+  font-weight: var(--w-medium);
+  color: var(--t1);
+}
+
+.ph small {
+  flex: 0 100 auto;
+  color: var(--t3);
+}
+
+.ph em {
+  flex: none;
+  margin-left: auto;
+  font-weight: var(--w-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--low, var(--t1));
+}
+
+.pf {
+  display: grid;
+  font-size: var(--fs-small);
+  line-height: 16px;
+  color: var(--t3);
+}
+
+.pf [data-warn] {
+  color: var(--warn);
+}
+
+/* As wide as its longest name, within reason; a longer one is cut. */
+[data-p="spaces"] {
+  min-width: 200px;
+  max-width: 280px;
+}
+
+[data-p="spaces"] .scroll {
+  max-height: 388px;
+}
+
+.ws .tile {
+  position: relative;
+}
+
+/* Workspaces can be put in order: the hand says so, and while one is held it lifts above the rest. */
+[data-sort] .ws {
+  cursor: grab;
+}
+
+body[data-grabbing],
+body[data-grabbing] * {
+  cursor: grabbing !important;
+}
+
+[data-sort][data-moving] .ws {
+  transition: transform 200ms var(--ease);
+}
+
+[data-sort] .ws[data-held] {
+  z-index: 2;
+  background: var(--pop);
+  box-shadow: var(--float);
+  transition: none;
+}
+
+[data-sort][data-moving] .ws:not([data-held]) {
+  color: var(--t2);
+}
+
+[data-sort][data-moving] .hl {
+  opacity: 0;
+}
+
+[data-p="spaces"] .item .lead {
+  width: 24px;
+}
+
+/* Hover is not lit under a pointer that has not moved since the place changed (see sidebar.js). */
+[data-still] :is(.row, .faces button):not([aria-current]):hover {
+  background: transparent;
+}
+
+[data-still] :is(.row, .faces button):not([aria-current], [data-new]):hover {
+  color: var(--t2);
+}
+
+/* R2b. A bot or session row: its ⋯ comes over the end on hover and the light under it fades, so nothing moves.
+   A row with subagents shows a fold over its mark on hover; its subagents hang under it on a thin line.
+   Every rule here is scoped under #side: .row, .fold and the like are kit names used elsewhere. */
+#side .sr,
+#side .rh {
+  position: relative;
+}
+
+#side .rh > .row:not([aria-current]):is(:hover, :has(~ .sdots:hover, ~ .sfold:hover, ~ .sdots[aria-expanded="true"])) {
+  background: var(--hover);
+  color: var(--t1);
+}
+
+#side .rh > .row :is(.tail, .lead) {
+  transition: opacity 120ms;
+}
+
+#side :is(.sdots, .sfold) {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  color: var(--t3);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 120ms,
+    color 120ms;
+}
+
+#side .sdots {
+  top: 4px;
+  right: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r1);
+}
+
+#side .sfold {
+  top: 5px;
+  left: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r1);
+}
+
+#side .rh:is(:hover, :has(> :focus-visible)) > :is(.sdots, .sfold),
+#side .sdots[aria-expanded="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#side :is(.sdots, .sfold):hover,
+#side .sdots[aria-expanded="true"] {
+  color: var(--t1);
+}
+
+#side .rh:is(:hover, :has(> :focus-visible), :has(> .sdots[aria-expanded="true"])) > .row .tail,
+#side .rh:is(:hover, :has(> :focus-visible)):has(> .sfold) > .row .lead {
+  opacity: 0;
+}
+
+#side .kids {
+  position: relative;
+  padding-left: 20px;
+}
+
+#side .kids::before {
+  content: "";
+  position: absolute;
+  left: 13.5px;
+  top: 1px;
+  bottom: 7px;
+  width: 1px;
+  background: var(--line);
+}
+
+#side .row.kid {
+  height: 28px;
+  gap: 6px;
+  padding-left: 6px;
+}
+
+#side .row.kid .lead {
+  width: 16px;
+}
+
+#side .row.kid .mk {
+  width: 13px;
+  height: 13px;
+}
+
+#side .row.kid[data-done] {
+  color: var(--t3);
+}
+
+/* The name, as a field in its own place. */
+#side .rn {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  margin: 0 -5px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--r1);
+  background: var(--card);
+  box-shadow: var(--fieldring);
+  color: var(--t1);
+  font: inherit;
+  outline: none;
+}
+
+/* Sessions grouped by what they need: an in-list label under the one Sessions heading, as History's Today and Yesterday:
+   smaller, closer to its rows, and set in from the heading, so the groups read as parts of one list. */
+#list .sg {
+  padding: 8px 6px 3px 12px;
+  font-size: var(--fs-mini);
+  line-height: 15px;
+  font-weight: var(--w-medium);
+  color: var(--t3);
+}
+
+#list .sh + .sg {
+  padding-top: 2px;
+}
+
+/* Sessions picked together (⌘ or Shift click): the selected fill without the ring the open one has. */
+#side .rh > .row[data-sel]:not([aria-current]) {
+  background: var(--sel);
+  color: var(--t1);
+}
+
+/* How sessions are grouped and ordered: a quiet button at the end of their heading, seen on the list's hover or when the view is not the usual. */
+#list .sh {
+  position: relative;
+}
+
+#list .sh > .vw {
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r1);
+  color: var(--t4);
+  opacity: 0;
+  transition:
+    opacity 120ms,
+    color 120ms;
+}
+
+#list:hover .sh > .vw,
+#list .sh > .vw:is(:focus-visible, [aria-expanded="true"], [data-odd]) {
+  opacity: 1;
+}
+
+#list .sh > .vw:is(:hover, [aria-expanded="true"], [data-odd]) {
+  color: var(--t1);
+}
+
+#side[data-still] .rh:hover > .row:not([aria-current]) {
+  background: transparent;
+}
+
+#side[data-still] .rh:hover > .row:not([aria-current], [data-new]) {
+  color: var(--t2);
+}
+
+#side[data-still] .rh:hover:not(:has(> :focus-visible), :has(> .sdots[aria-expanded="true"])) > :is(.sdots, .sfold) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#side[data-still] .rh:hover:not(:has(> :focus-visible), :has(> .sdots[aria-expanded="true"])) > .row :is(.tail, .lead) {
+  opacity: 1;
+}
+
+/* A bot being put in order lifts above the rest, which make room where it will land. */
+#side :is(#list, .faces)[data-moving] > [data-bot] {
+  transition: transform 200ms var(--ease);
+}
+
+#side :is(#list, .faces)[data-moving] > [data-bot]:is([data-held], [data-landing]) {
+  z-index: 2;
+}
+
+#side :is(#list, .faces)[data-moving] > [data-bot][data-held] {
+  transition: none;
+}
+
+#list > .sr[data-bot]:is([data-held], [data-landing]) > .rh > .row,
+#side .faces > [data-bot]:is([data-held], [data-landing]) {
+  background: var(--pop);
+  box-shadow: var(--float);
+  color: var(--t1);
+}
+
+#list > .sr[data-bot]:is([data-held], [data-landing]) {
+  border-radius: var(--r2);
+}
+
+#side :is(#list, .faces)[data-moving] :is(.sdots, .sfold) {
+  opacity: 0 !important;
+}
+
+#side :is(#list, .faces)[data-moving] > [data-bot]:not([data-held], [data-landing]) .row {
+  background: transparent;
+}
+/* End of R2b. */
+
+/* R2b. A bot whose machine is off: its face greys and its name quiets, in place. The tooltip says which machine and since when. */
+#side .faces [data-away] .f > :first-child {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+#side .faces [data-away]:not([aria-current]) > span:last-child {
+  color: var(--t3);
+}

@@ -1,0 +1,969 @@
+/* App settings: the nav that takes the sidebar, and its pages. */
+
+/* Settings comes in from the right as what was there leaves to the left; only the column moves. */
+
+#side > :is(#who, #nav, #list, #foot),
+#prefs {
+  transition:
+    transform 340ms var(--ease),
+    opacity 200ms,
+    visibility 0s;
+}
+
+#prefs {
+  position: absolute;
+  inset: calc(var(--cy) * 2 - var(--m) * 2) 0 0;
+  padding: 0 10px 14px;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  transform: translateX(44px);
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 0s, 340ms;
+}
+
+[data-prefs="on"] #prefs {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+[data-prefs="on"] #side > :is(#who, #nav, #list, #foot) {
+  transform: translateX(-44px);
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 0s, 340ms;
+}
+
+#win[data-side="off"] #prefs {
+  top: 44px;
+}
+
+/* The page fades in and settles as the column slides; going page to page inside Settings is instant. */
+[data-ready] #win[data-prefs="on"] #view > .page.penter {
+  animation: settle 340ms var(--ease) both;
+}
+
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+#prefs .back {
+  color: var(--t1);
+  font-weight: var(--w-strong);
+}
+
+kbd {
+  font: 500 var(--fs-small)/20px var(--font);
+  padding: 2px 7px;
+  border-radius: var(--r1);
+  background: var(--card);
+  box-shadow: var(--lift);
+  color: var(--t1);
+}
+
+input[type="range"] {
+  appearance: none;
+  width: 160px;
+  height: 20px;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--ink) var(--v), var(--on) 0);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.14),
+    0 1px 3px rgb(0 0 0 / 0.25);
+}
+
+input[type="range"]:disabled {
+  opacity: 0.4;
+}
+
+.meter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.meter .track {
+  width: 150px;
+}
+
+.meter em {
+  width: 58px;
+  text-align: right;
+  color: var(--t2);
+}
+
+[data-prefs="on"] #view .shot svg {
+  width: 100%;
+  height: 100%;
+  background: light-dark(#fff, #1c1c1e);
+}
+
+[data-prefs="on"] #view .shot .g {
+  fill: light-dark(#ececed, #0c0c0d);
+}
+
+[data-prefs="on"] #view .shot .s {
+  fill: light-dark(#fff, #29292c);
+}
+
+[data-prefs="on"] #view .shot .l {
+  stroke: light-dark(#e2e2e4, #333336);
+}
+
+[data-prefs="on"] #view .shot:has(i) {
+  background: var(--silk) center / cover;
+  display: grid;
+  place-items: center;
+}
+
+[data-prefs="on"] #view .shot i {
+  width: 58%;
+  height: 56%;
+  border-radius: var(--r1);
+  background: rgb(255 255 255 / 0.5);
+  backdrop-filter: blur(5px);
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.1),
+    0 4px 12px -4px rgb(0 0 0 / 0.3);
+}
+
+[data-prefs="on"] #view .shot[data-of="solid"] {
+  background: light-dark(#ececed, #0c0c0d);
+}
+
+[data-prefs="on"] #view .shot[data-of="solid"] i {
+  background: light-dark(#fff, #29292c);
+  backdrop-filter: none;
+}
+
+[data-prefs="on"] #view .shot[data-of="liquid"] {
+  background-image: var(--dunes);
+}
+
+[data-prefs="on"] #view .shot[data-of="liquid"] i {
+  background: rgb(255 255 255 / 0.22);
+  backdrop-filter: blur(1px);
+  box-shadow:
+    inset 1px 1px 1px #fff,
+    inset -1px -1px 1px rgb(255 255 255 / 0.8),
+    0 4px 12px -4px rgb(0 0 0 / 0.4);
+}
+
+[data-prefs="on"] #view .shot[data-of="grain"] {
+  filter: sepia(0.2);
+}
+
+[data-prefs="on"] #view .shot[data-of="grain"] i {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .27 0 0 0 0 .24 0 0 0 .6 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+    rgb(246 243 238 / 0.6);
+}
+
+.bgs {
+  display: flex;
+  gap: 8px;
+}
+
+.bgs button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 28px;
+  border-radius: var(--r2);
+  background: var(--box) center / cover;
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--t3);
+}
+
+.bgs [data-bgs="silk"] {
+  background-image: var(--silk);
+}
+
+.bgs [data-bgs="dunes"] {
+  background-image: var(--dunes);
+}
+
+.bgs [data-bgs="plain"] {
+  background-image: var(--plain);
+}
+
+.bgs [aria-pressed="true"] {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.hero {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 16px 0 4px;
+}
+
+.hero svg {
+  width: 84px;
+}
+
+/* Nav: search, then its hits */
+.pfind .find {
+  width: 100%;
+}
+
+#prefs {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.phits {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.phits .row b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.phits .tail {
+  flex: 0 1 auto;
+  max-width: 45%;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.phits .tail small,
+.pnone {
+  color: var(--t3);
+  font-size: var(--fs-small);
+}
+
+.pnone {
+  padding: 6px 10px;
+}
+
+/* A line's end: what it says, then its controls */
+.pend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.pmut {
+  min-width: 0;
+  color: var(--t3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pchev {
+  display: flex;
+  color: var(--t4);
+}
+
+[data-prefs="on"] #view .ln .t {
+  min-width: 0;
+}
+
+[data-prefs="on"] #view .ln .t b {
+  overflow-wrap: anywhere;
+}
+
+/* A setting that does not apply now: only in Settings. */
+[data-prefs="on"] #view .ln[data-off] :is(.bgs, .bt, .sw, input[type="range"]) {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+[data-prefs="on"] #view .ln .bt[data-pop] {
+  max-width: 260px;
+}
+
+[data-prefs="on"] #view .ln .bt[data-pop] b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A setting found from the nav lights once, past its edges as a row's hover does. */
+.ln.lit {
+  position: relative;
+}
+
+.ln.lit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r2);
+  pointer-events: none;
+  animation: lit 1600ms var(--ease) both;
+}
+
+@keyframes lit {
+  0%,
+  40% {
+    background: var(--hover);
+  }
+}
+
+/* The search above a list, and what shows when it finds nothing */
+.ptool {
+  margin-top: 24px;
+}
+
+.ptool .find {
+  width: 100%;
+}
+
+.ptool + .sec {
+  margin-top: 24px;
+}
+
+.pempty {
+  padding: 28px 0;
+  text-align: center;
+}
+
+/* Keys */
+.caps {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.caps kbd {
+  min-width: 26px;
+  text-align: center;
+}
+
+.caps[data-rec] {
+  padding: 2px 10px;
+  border-radius: var(--r1);
+  font: 500 var(--fs-small)/20px var(--font);
+  color: var(--ink);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.caps[data-err] {
+  color: var(--bad);
+  box-shadow: 0 0 0 1.5px var(--bad);
+}
+
+.picons {
+  display: flex;
+  gap: 8px;
+  color: var(--t3);
+}
+
+.picons [data-no] {
+  color: var(--t4);
+}
+
+/* Agents: each one is a tray, its accounts under its name. */
+.pagent .ln + .ln {
+  min-height: 36px;
+  padding-block: 2px;
+}
+
+.pagent .ln.pin {
+  padding-left: 48px;
+}
+
+/* One of two, large: the choice (.seg) at a section's size. The chosen one is raised out of the tray. */
+.ptiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r3);
+  background: var(--tray);
+}
+
+.ptiles button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  border-radius: var(--r2);
+  color: var(--t2);
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+
+.ptiles button:hover {
+  color: var(--t1);
+}
+
+.ptiles b {
+  font-weight: var(--w-medium);
+}
+
+.ptiles [aria-checked="true"] {
+  background: var(--card);
+  box-shadow: var(--lift);
+  color: var(--t1);
+}
+
+/* Quiet buttons under the rows: the icon, not the button's edge, lines up with them */
+.ln.pact {
+  padding-left: 2px;
+}
+
+.pmore {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pws b {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+}
+
+.plogos {
+  display: flex;
+  gap: 6px;
+  opacity: 0.8;
+}
+
+.fld.pwide {
+  width: 300px;
+}
+
+.pfoot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.pok {
+  display: flex;
+  color: var(--t2);
+}
+
+/* Machines: the load, moving */
+.spark {
+  flex: none;
+  fill: none;
+  stroke: var(--t3);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.pnum {
+  min-width: 92px;
+  text-align: right;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--t2);
+}
+
+/* Usage */
+.pplan {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-small);
+  font-weight: 400;
+  color: var(--t3);
+}
+
+/* Narrow: the arrow out and the page picker, in front of the title */
+.pnarrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+}
+
+[data-prefs="on"] #view .pgin > header > .lead:has(.pnarrow) {
+  width: auto;
+}
+
+/* Notifications > Send a test: the system's banner, at the top right of the screen, not an app toast */
+.osnote {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 1000;
+  width: 344px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px 10px 10px;
+  border-radius: var(--r4);
+  background: rgb(246 246 246 / 0.78);
+  backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 10px 30px rgb(0 0 0 / 0.18);
+  font: 400 13px/17px -apple-system, system-ui, sans-serif;
+  color: #1d1d1f;
+  cursor: default;
+  opacity: 0;
+  transform: translateX(24px);
+  transition: opacity 240ms, transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.osnote[data-on="yes"] {
+  opacity: 1;
+  transform: none;
+}
+
+.osicon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r2);
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.1);
+}
+
+.osicon svg {
+  width: 28px;
+}
+
+.ost {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ost b {
+  font-weight: 600;
+}
+
+.osnote small {
+  align-self: flex-start;
+  font-size: 12px;
+  color: rgb(0 0 0 / 0.45);
+}
+
+[data-theme="dark"] .osnote {
+  background: rgb(40 40 40 / 0.75);
+  box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 10px 30px rgb(0 0 0 / 0.4);
+  color: #f5f5f7;
+}
+
+[data-theme="dark"] .osnote small {
+  color: rgb(255 255 255 / 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .osnote {
+    transition: none;
+  }
+}
+
+/* Layout, Style and Theme: a small picture for each */
+.ln.ppics {
+  align-items: start;
+  padding: 14px 12px 10px;
+}
+
+.ppics > .picks {
+  flex: 0 1 auto;
+  grid-template-columns: repeat(var(--n), minmax(0, 104px));
+  gap: 12px;
+  padding: 0;
+}
+
+.ppics .picks button {
+  gap: 6px;
+  font-weight: 400;
+}
+
+.ppics .shot {
+  aspect-ratio: 104 / 65;
+}
+
+[data-prefs="on"] #view .shot .wshot {
+  position: absolute;
+  inset: 0;
+}
+
+[data-prefs="on"] #view .shot .wshot[data-th="light"] {
+  color-scheme: light;
+}
+
+[data-prefs="on"] #view .shot .wshot[data-th="dark"] {
+  color-scheme: dark;
+}
+
+[data-prefs="on"] #view .shot .wshot + .wshot {
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.wshot .k {
+  fill: light-dark(#cfcfd3, #56565b);
+}
+
+.wshot .b {
+  fill: light-dark(#e0e0e4, #3c3c40);
+}
+
+[data-prefs="on"] #view .wshot .g {
+  fill: light-dark(#f0f0f1, #0c0c0d);
+}
+
+[data-prefs="on"] #view .wshot .s {
+  fill: light-dark(#fff, #232326);
+}
+
+.pleft {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: 8px;
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
+
+.plims {
+  padding: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
+}
+
+.plim {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.plim > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plim b {
+  font-weight: 400;
+  color: var(--t1);
+}
+
+.plim em {
+  font-style: normal;
+  font-weight: var(--w-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--low, var(--t1));
+}
+
+.plim small {
+  font-size: var(--fs-small);
+  color: var(--t3);
+}
+
+.plim small[data-warn] {
+  color: var(--warn);
+}
+
+/* The chosen part of a switch is lighter than the sheet it sits on, also in the dark. */
+[data-prefs="on"] #view .seg > i {
+  background: light-dark(#fff, rgb(255 255 255 / 0.12));
+}
+
+/* The last 30 days. The providers' colours, a little deeper than their marks so each holds 3:1 on the page, light and dark. */
+.uby {
+  background: var(--by);
+}
+
+.uby[data-by="claude"] {
+  --by: light-dark(#c9623f, #d97757);
+}
+
+.uby[data-by="codex"] {
+  --by: light-dark(#5b63e8, #6a72f0);
+}
+
+.uby[data-by="grok"] {
+  --by: #1f9d6b;
+}
+
+.umonth {
+  --gut: 40px;
+  padding: 12px;
+}
+
+.ukeys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 22px;
+}
+
+.ukey {
+  padding: 0 10px 0 9px;
+  gap: 7px;
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+
+.ukey b {
+  font-weight: var(--w-medium);
+}
+
+.ukey span {
+  font-variant-numeric: tabular-nums;
+}
+
+.ukey .uby,
+.utip .uby {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+
+.ukey[aria-checked="false"] {
+  background: none;
+  box-shadow: none;
+  color: var(--t3);
+}
+
+.ukey[aria-checked="false"] .uby {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--by);
+}
+
+.ukey[aria-disabled="true"] {
+  cursor: default;
+}
+
+button.ukey[aria-disabled="true"]:hover {
+  background: none;
+}
+
+.usum {
+  margin-left: auto;
+  font-weight: var(--w-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.uplot {
+  position: relative;
+  height: 168px;
+}
+
+.ugrid {
+  position: absolute;
+  inset: auto 0 var(--y) var(--gut);
+  height: 1px;
+  background: var(--line);
+}
+
+.ugrid small {
+  position: absolute;
+  right: calc(100% + 10px);
+  bottom: -8px;
+  font-size: var(--fs-mini);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t3);
+}
+
+.udays {
+  position: absolute;
+  inset: 0 0 0 var(--gut);
+  display: flex;
+}
+
+/* The whole column answers, up to its neighbours. */
+.uday {
+  flex: 1;
+  min-width: 0;
+  padding: 0 2px;
+  display: flex;
+  flex-direction: column-reverse;
+  border-radius: var(--r1);
+  outline-offset: 1px;
+  transition: opacity 120ms;
+}
+
+.udays:has([data-lit]) .uday:not([data-lit]) {
+  opacity: 0.4;
+}
+
+/* The gap over the part below comes out of its own height, so a day still adds up. */
+.uday i {
+  flex: none;
+  height: var(--h);
+  transition:
+    height 320ms var(--ease),
+    border-radius 320ms;
+}
+
+.uday i[data-over] {
+  background-clip: content-box;
+  padding-bottom: 2px;
+}
+
+.uday i[data-top] {
+  border-radius: 4px 4px 0 0;
+}
+
+.uaxis {
+  position: relative;
+  height: 16px;
+  margin: 8px 0 0 var(--gut);
+  color: var(--t3);
+}
+
+.uaxis small {
+  position: absolute;
+  left: var(--x);
+  transform: translateX(-50%);
+  font-size: var(--fs-mini);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.uaxis [data-end] {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.utip {
+  position: absolute;
+  z-index: 60;
+  padding: 12px 14px;
+  font-size: var(--fs-small);
+  line-height: 20px;
+  pointer-events: none;
+}
+
+.utip header {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 6px;
+  font-size: var(--fs-label);
+}
+
+.utip header b {
+  font-weight: var(--w-medium);
+}
+
+.utip table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.utip :is(th, td) {
+  padding: 0 0 0 18px;
+  font-weight: 400;
+  text-align: right;
+  color: var(--t2);
+}
+
+.utip :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.utip thead th {
+  color: var(--t3);
+}
+
+.utip tbody th:first-child {
+  padding-left: 16px;
+  text-align: left;
+}
+
+.utip .utp :is(th, td) {
+  padding-top: 6px;
+  color: var(--t1);
+  font-weight: var(--w-medium);
+}
+
+.utip tbody .utp th:first-child {
+  padding-left: 0;
+}
+
+.utip .utp .uby {
+  display: inline-block;
+  margin-right: 7px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uday i {
+    transition: none;
+  }
+}
+
+/* Connectors: the filter, search and your own on one line, then two to a row */
+.pctool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pctool .find {
+  flex: 1;
+  min-width: 0;
+}
+
+.pconns {
+  container-type: inline-size;
+}
+
+.pconns .card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 4px;
+}
+
+.pconns .ln .t b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pconns .card:has(> .ln:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (max-width: 500px) {
+  .pconns .card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

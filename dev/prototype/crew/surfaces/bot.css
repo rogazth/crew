@@ -1,0 +1,88 @@
+/* A bot's dialog: its faces, its memory, its foot. The frame, the first column and every line are the kit's. */
+
+/* Faces to choose from: the one it has is raised, the rest show it on hover; none changes size. */
+.bhand {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.bhand [role="radio"] {
+  display: grid;
+  place-items: center;
+  width: var(--h-sm);
+  height: var(--h-sm);
+  border-radius: var(--r2);
+  transition: background-color 120ms var(--ease);
+}
+
+.bhand [role="radio"]:hover {
+  background: var(--hover);
+}
+
+.bhand [role="radio"][aria-checked="true"] {
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+
+/* A memory: its words, when it was learned, and the way to forget it, seen on hover in a place it always holds. */
+.bmem .wend {
+  flex: none;
+}
+
+.bmem .sq {
+  opacity: 0;
+}
+
+.bmem:hover .sq,
+.bmem .sq:focus-visible {
+  opacity: 1;
+}
+
+.bmt {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bmt .inp {
+  flex: none;
+}
+
+.bmt:has(small) {
+  padding: 4px 0 6px;
+}
+
+.bmt:has(small) .inp {
+  height: 26px;
+}
+
+.bmt small {
+  color: var(--t3);
+  line-height: 16px;
+}
+
+.berr {
+  max-width: 260px;
+  overflow: hidden;
+  color: var(--bad);
+  font-size: var(--fs-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* While it is made the words make way for the turning mark, so the button keeps its size. */
+.bmake {
+  position: relative;
+}
+
+.bmake[aria-busy] .bl {
+  visibility: hidden;
+}
+
+.bmake .spin {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}

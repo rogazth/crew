@@ -1,0 +1,528 @@
+/* PROTOTYPE, throwaway. The shell: the window, the four layouts, the sheets, the selector bar, toast and tooltip. The Default style; materials.css changes the material. */
+
+/* The window. Both sides lie at a fixed place and only slide; the middle gives or takes the room. The traffic lights and the two switches never move. */
+
+#win {
+  position: fixed;
+  inset: 0 0 44px;
+  overflow: clip;
+  isolation: isolate;
+  --m: 0px;
+  --cy: 24px;
+  --sw: 272px;
+  --so: var(--sw);
+  --sx: var(--m);
+  --sl: var(--so);
+  --pr: calc(var(--pw) + var(--m) * 2);
+  /* How far a column goes past its edge when it leaves, and where the right switch's left edge is, from the window's right. */
+  --gone: calc(var(--m) * 1.5);
+  --trx: calc(10px + var(--m));
+  --pm: var(--m);
+  /* What the surfaces read, set per layout below, so no surface asks which layout it is in. */
+  --head-at: 0px;
+  --top-h: calc(var(--cy) * 2 - var(--m) * 2);
+  --strip-off: 122px;
+  /* The workspace's row at the head of the column: its height, the room kept clear at its start, and the gap to what follows. */
+  --who-h: 38px;
+  --who-in: 0px;
+  --who-gap: 8px;
+}
+
+[data-narrow="true"] #win {
+  inset: 0 auto 44px 50%;
+  width: 700px;
+  translate: -50% 0;
+}
+
+/* Every layout has one header line, 48 high: from the window's top in Flat, from the 8 px margin in the others. */
+#win:is([data-v="B"], [data-v="D"]) {
+  --m: 8px;
+  --cy: 32px;
+  --head-at: 8px;
+}
+
+#win[data-v="C"] {
+  --cy: 32px;
+  --top-h: 56px;
+  --strip-off: 108px;
+  --body-fill: var(--panelbg);
+  --body-r: 12px 12px 0 0;
+  --body-edge: 0 0 0 0.5px var(--line), 0 -1px 2px rgb(0 0 0 / 0.02);
+}
+#win[data-side="off"] {
+  --sl: 0px;
+}
+
+#win:is([data-panel="off"], [data-panel="over"]) {
+  --pr: 0px;
+}
+
+/* Inset: the panel is a sheet of its own, 8 from the window and 4 of ground from main. */
+#win[data-v="C"][data-panel="on"] {
+  --pr: calc(var(--pw) + 12px);
+}
+
+#back {
+  display: none;
+}
+
+#base {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--ground);
+}
+
+[data-v="D"] #base {
+  background: var(--sheet);
+}
+
+#side,
+#panel {
+  position: absolute;
+  inset-block: var(--m);
+  display: flex;
+  flex-direction: column;
+  z-index: 3;
+  transition:
+    transform 420ms var(--ease),
+    opacity 260ms,
+    visibility 0s;
+}
+
+#side {
+  left: var(--sx);
+  width: calc(var(--so) - var(--sx));
+}
+
+#panel {
+  right: var(--m);
+  width: var(--pw);
+}
+
+#main {
+  position: absolute;
+  inset-block: 0;
+  left: var(--sl);
+  right: var(--pr);
+  padding-top: var(--head-at);
+  display: flex;
+  flex-direction: column;
+}
+
+/* While a side opens or closes, the middle's edges, and the sheet's with them, move on the side's curve and time (shell.js sets it). */
+#win[data-moving] #main,
+#win[data-moving] #base::after {
+  transition:
+    left 420ms var(--ease),
+    right 420ms var(--ease);
+}
+
+/* The right panel's tabs never pass under the right switch: what reaches its left edge is cut, all the way out and back. */
+#win #ptabs {
+  clip-path: polygon(-20px -20px, calc(100% + var(--pm) - var(--trx) - var(--h-sm)) -20px, calc(100% + var(--pm) - var(--trx) - var(--h-sm)) 100%, calc(100% + 20px) 100%, calc(100% + 20px) calc(100% + 20px), -20px calc(100% + 20px));
+  transition:
+    padding 420ms var(--ease),
+    clip-path 420ms var(--ease);
+}
+
+#win[data-panel="off"] #ptabs {
+  clip-path: polygon(-20px -20px, calc(var(--pm) - var(--trx) - var(--h-sm) - var(--gone)) -20px, calc(var(--pm) - var(--trx) - var(--h-sm) - var(--gone)) 100%, calc(100% + 20px) 100%, calc(100% + 20px) calc(100% + 20px), -20px calc(100% + 20px));
+}
+
+#win[data-side="off"] #side {
+  transform: translateX(calc(-100% - var(--gone)));
+  visibility: hidden;
+  transition-delay: 0s, 0s, 420ms;
+}
+
+/* What a leaving column holds is gone before it has moved far (shell.js fades it), so nothing in it passes over the sheet or under the
+   window's buttons. */
+#win[data-side="off"]:not([data-peek="yes"], [data-peek="was"]) #side > *,
+#win[data-panel="off"] #panel > * {
+  opacity: 0;
+}
+#win[data-panel="off"] #panel {
+  transform: translateX(calc(100% + var(--gone)));
+  visibility: hidden;
+  transition-delay: 0s, 0s, 420ms;
+}
+
+#win[data-side="off"]:is([data-peek="yes"], [data-peek="was"]) #side {
+  left: 8px;
+  clip-path: none !important;
+  inset-block: 8px;
+  width: 264px;
+  z-index: 8;
+  border-radius: var(--r3);
+  background: var(--pop);
+  box-shadow: var(--float);
+  opacity: 1;
+}
+#win[data-side="off"][data-peek="yes"] #side {
+  transform: none;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+#win[data-side="off"][data-peek="was"] #side {
+  transition-duration: 300ms, 0s, 0s;
+  transition-delay: 0s, 0s, 300ms;
+}
+
+#win[data-panel="over"] {
+  --pm: 8px;
+}
+
+#win[data-panel="over"] #panel {
+  right: 8px;
+  inset-block: 8px;
+  z-index: 6;
+  border-radius: var(--r3);
+  background: var(--pop);
+  box-shadow: var(--float);
+  overflow: hidden;
+}
+
+html:not([data-ready]) *,
+html:not([data-ready]) #base::after,
+[data-still] :is(#main, #side, #panel, #strip, #ptabs),
+[data-still] #base::after,
+[data-drag] :is(#main, #panel),
+[data-drag] #base::after {
+  transition: none !important;
+}
+
+[data-drag] * {
+  cursor: col-resize !important;
+}
+
+[data-v="A"] #main {
+  background: var(--sheet);
+  box-shadow: -1px 0 var(--line);
+}
+
+/* Its tabs lie on the ground, as the sidebar does, and the work under them on the sheet. The panel paints both itself,
+   so neither changes colour when what it holds fades on the way in and out. */
+[data-v="A"] #panel {
+  background: linear-gradient(var(--tabground, var(--ground)) var(--top-h), var(--panelbg) 0);
+  box-shadow: -1px 0 var(--line);
+}
+
+/* Flat: a line under the panel's tabs only, as the page beside it runs on from its own. */
+#win[data-v="A"] #panel {
+  --head-line: 0 1px var(--line);
+}
+
+[data-v="B"] :is(#side, #panel) {
+  border-radius: var(--r3);
+  background: var(--panelbg);
+  box-shadow: var(--lift);
+}
+
+/* Floating Settings: the page is a card like the sidebar, so it never lies on the wallpaper. Its top stays where every page's is. */
+#win[data-v="B"][data-prefs="on"] #main {
+  inset-block: var(--m);
+  left: calc(var(--sl) + var(--m));
+  right: var(--m);
+  --head-at: 0px;
+  border-radius: var(--r3);
+  background: var(--panelbg);
+  box-shadow: var(--lift);
+  overflow: hidden;
+}
+
+[data-v="C"] #main {
+  background: var(--sheet);
+  border-radius: var(--r3);
+  inset-block: 8px;
+  overflow: hidden;
+}
+
+/* Inset's sheet has one edge, drawn once around all of it: around main.
+   It lies on the ground under them, so the parts never draw their own and nothing doubles at the seam. */
+[data-v="C"] {
+  --sheetedge: var(--ring);
+}
+
+#win[data-v="C"] {
+  --sheetx: var(--sl);
+}
+
+[data-v="C"] #base::after {
+  content: "";
+  position: absolute;
+  inset-block: 8px;
+  left: var(--sheetx);
+  right: var(--pr);
+  border-radius: var(--r3);
+  box-shadow: var(--sheetedge);
+  pointer-events: none;
+}
+
+#win[data-v="C"][data-side="off"] {
+  --sl: 8px;
+}
+
+#win[data-v="C"]:is([data-panel="off"], [data-panel="over"]) {
+  --pr: 8px;
+}
+
+#win[data-v="C"] {
+  --pm: 8px;
+  --trx: 16px;
+  --gone: 12px;
+}
+
+[data-v="C"] #panel {
+  inset-block: 8px;
+  right: 8px;
+  border-radius: var(--r3);
+  background: var(--ground);
+  box-shadow: var(--ring);
+  overflow: hidden;
+}
+
+[data-v="D"] :is(#side, #panel) {
+  border-radius: var(--r3);
+  background: var(--isle);
+  box-shadow: inset var(--ring);
+}
+
+/* Island: the panel stays the grey island, and what you read in it lies on a sheet of its own, so no picture is behind it. */
+[data-v="D"] #panel > #body:is([data-kind="doc"], [data-kind="file"], [data-kind="page"]) {
+  --panelbg: var(--sheet);
+  margin: 0 6px 6px;
+  border-radius: var(--r2);
+  background: var(--sheet);
+  box-shadow: var(--ring);
+  overflow: hidden;
+}
+
+#lights,
+.fixed {
+  position: absolute;
+  z-index: 9;
+  top: var(--cy);
+  translate: 0 -50%;
+}
+
+#lights {
+  left: calc(16px + var(--m) / 2);
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+
+#lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff5f57;
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.14);
+}
+
+#lights i:nth-child(2) {
+  background: #febc2e;
+}
+
+#lights i:nth-child(3) {
+  background: #28c840;
+}
+
+#tl {
+  left: calc(80px + var(--m) / 2);
+}
+
+#tr {
+  right: var(--trx);
+}
+
+#win[data-works="no"] :is(#tr) {
+  display: none;
+}
+
+#edge {
+  position: absolute;
+  left: 0;
+  top: 60px;
+  bottom: 0;
+  width: 7px;
+  z-index: 5;
+  display: none;
+}
+
+#win[data-side="off"] #edge {
+  display: block;
+}
+
+#grip {
+  position: absolute;
+  z-index: 7;
+  inset-block: calc(var(--m) + 60px) 20px;
+  right: calc(var(--pr) - 5px);
+  width: 10px;
+  cursor: col-resize;
+  display: none;
+}
+
+#win[data-panel="on"] #grip {
+  display: grid;
+  place-items: center;
+}
+
+#win:is([data-v="B"], [data-v="D"]) #grip {
+  right: calc(var(--pr) - 11px);
+}
+
+#win[data-v="C"] #grip {
+  right: calc(var(--pr) - 7px);
+}
+
+#grip::after {
+  content: "";
+  width: 3px;
+  height: 40px;
+  border-radius: 3px;
+  background: var(--t4);
+  opacity: 0;
+  transition: opacity 160ms;
+}
+
+#grip:hover::after,
+[data-drag] #grip::after {
+  opacity: 1;
+}
+
+#view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Floating: your messages float too. */
+#win[data-v="B"] #view {
+  --me-fill: var(--card);
+  --me-lift: var(--lift);
+}
+
+/* READ BY SURFACES. The tokens above, read here until each owner takes its line into its own file and deletes it here:
+   settings #prefs top: var(--top-h). */
+#win #prefs {
+  top: var(--top-h);
+}
+#win #prefs > .back {
+  margin-left: var(--who-in);
+}
+
+#over {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+#toast,
+#tip {
+  position: absolute;
+  z-index: 30;
+  opacity: 0;
+  transition: opacity 140ms;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* As the app's Toaster: the main panel's top right corner, under its tab strip (kit.js toastPlace sets both). */
+#toast {
+  top: var(--toast-top, 56px);
+  right: var(--toast-right, 12px);
+  max-width: min(320px, calc(100% - 24px));
+  padding: 8px 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#tip[data-on="yes"][data-now] {
+  transition-duration: 70ms;
+}
+
+#tip {
+  padding: 4px 8px;
+  border-radius: var(--r2);
+  font-size: var(--fs-small);
+  line-height: 16px;
+  font-weight: 500;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:is(#toast, #tip)[data-on="yes"] {
+  opacity: 1;
+}
+
+/* The prototype's own strip, no part of the window. */
+
+#bar {
+  position: fixed;
+  z-index: 50;
+  inset: auto 0 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #111;
+  color: #fff;
+  font: 500 12px/1 var(--font);
+  white-space: nowrap;
+}
+
+#bar :is(button, select) {
+  height: 26px;
+  min-width: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  text-align: center;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+}
+
+#bar :is(button, select):hover {
+  background: #333;
+}
+
+.set {
+  display: flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: #262626;
+}
+
+#bar .set button {
+  height: 24px;
+  color: #a8a8a8;
+}
+
+#bar .set [aria-checked="true"] {
+  background: #fff;
+  color: #111;
+}
+
+#bar > * {
+  flex: none;
+}
+
+/* Under 1000 wide the strip tightens, so every option stays whole at 900. */
+@media (max-width: 1000px) {
+  #bar {
+    gap: 4px;
+  }
+
+  #bar :is(button, select) {
+    padding: 0 6px;
+  }
+}

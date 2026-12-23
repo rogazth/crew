@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway. Never commit.
+     Question: which layout and which material suit Crew? Four shells after affectUI (flat, floating, inset, island), each in four styles that only change the material.
+     ?layout=A|B|C|D  ?style=solid|frosted|liquid|grain  ?state=usual|busy|new|stress  ?theme=light|dark  ?bg=silk|dunes|plain  ?place=library|routines|services  ?bots=list|faces  ?narrow=1  ?page=general (settings) or ws-general (the workspace).
+     System states (surfaces/system.js): ?sys=offline (no connection)  ?sys=machine-off (Studio drops: Home server and Rename the photo folders; House is on Attic server, off in every state but new)  ?sys=not-here (Crew taken off Studio, where Home server lives: Set up)  ?sys=setup-fail (the same, the first setup fails)  ?sys=quota (Claude out of usage; Redesign the app layout paused)  ?sys=first (the first run, as ?state=new)  ?sys=notify (a session asks, another fails: the toasts)  ?sys=notify-os (the same, as macOS shows them with Crew behind)  ?sys=update (0.43 available, to download). Photo book for Grandma is a retired model's chat. Nothing is saved. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Layouts and styles prototype</title>
+<link rel="stylesheet" href="kit/kit.css" />
+<link rel="stylesheet" href="app/shell.css" />
+<link rel="stylesheet" href="surfaces/sidebar.css" />
+<link rel="stylesheet" href="surfaces/tabs.css" />
+<link rel="stylesheet" href="surfaces/chat.css" />
+<link rel="stylesheet" href="surfaces/composer.css" />
+<link rel="stylesheet" href="surfaces/panel.css" />
+<link rel="stylesheet" href="surfaces/settings.css" />
+<link rel="stylesheet" href="surfaces/workspace.css" />
+<link rel="stylesheet" href="surfaces/newworkspace.css" />
+<link rel="stylesheet" href="surfaces/bot.css" />
+<link rel="stylesheet" href="surfaces/places.css" />
+<link rel="stylesheet" href="surfaces/routines.css" />
+<link rel="stylesheet" href="surfaces/services.css" />
+<link rel="stylesheet" href="surfaces/library.css" />
+<link rel="stylesheet" href="surfaces/search.css" />
+<link rel="stylesheet" href="surfaces/system.css" />
+<link rel="stylesheet" href="app/materials.css" />
+</head>
+<body>
+<svg id="lenses" width="0" height="0" aria-hidden="true"></svg>
+<div id="win">
+  <div id="back"></div><div id="base"></div>
+  <main id="main"><div id="strip"></div><div id="view"></div><div id="low"></div></main>
+  <div id="edge"></div>
+  <aside id="side" aria-label="Sidebar">
+    <div id="top"></div>
+    <div id="who"></div><div id="nav"></div><div id="list" class="scroll"></div><div id="foot"></div><nav id="prefs" aria-label="Settings"></nav>
+  </aside>
+  <aside id="panel" aria-label="The work"><div id="ptabs"></div><div id="body"></div></aside>
+  <div id="grip"></div>
+  <div id="lights" aria-hidden="true"><i></i><i></i><i></i></div><button id="tl" class="sq fixed"></button><button id="tr" class="sq fixed"></button>
+  <div id="over"></div><div id="hint" class="pop" data-on="no"></div><button id="ask" class="pop" type="button" data-on="no"></button>
+  <div id="dialog"></div>
+  <div id="toast" class="pop" data-ink role="status"></div><div id="tip" class="pop" data-ink role="tooltip"></div>
+</div>
+<div id="bar"></div>
+<script src="assets.js"></script>
+<script src="icons.js"></script>
+<script src="kit/kit.js"></script>
+<script src="app/data.js"></script>
+<script src="app/content.js"></script>
+<script src="app/lens.js"></script>
+<script src="app/state.js"></script>
+<script src="app/patch.js"></script>
+<script src="app/shell.js"></script>
+<script src="app/values.js"></script>
+<script src="surfaces/sidebar.js"></script>
+<script src="surfaces/tabs.js"></script>
+<script src="surfaces/chat.js"></script>
+<script src="surfaces/composer.js"></script>
+<script src="surfaces/panel.js"></script>
+<script src="surfaces/settings.js"></script>
+<script src="surfaces/workspace.js"></script>
+<script src="surfaces/newworkspace.js"></script>
+<script src="surfaces/bot.js"></script>
+<script src="surfaces/places.js"></script>
+<script src="surfaces/routines.js"></script>
+<script src="surfaces/services.js"></script>
+<script src="surfaces/library.js"></script>
+<script src="surfaces/search.js"></script>
+<script src="surfaces/system.js"></script>
+<script src="app/events.js"></script>
+<script src="app/tip.js"></script>
+<script src="app/boot.js"></script>
+</body>
+</html>

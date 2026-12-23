@@ -1,0 +1,142 @@
+/* New workspace: the dialogs' own frame and lines (kit.css). Only what is held over it, and GitHub's page, are its own. */
+
+#dialog {
+  container: dialog / size;
+  /* One top for every dialog here (the workspace's, a bot's, New workspace): one after another, nothing jumps. */
+  --dlg-top: max(20px, calc(50% - 280px));
+}
+
+#dialog[data-k="new"] .win:not(.nwwin),
+#dialog:not([data-k="new"]) .nwwin {
+  display: none;
+}
+
+/* What it takes to make one is little: a shorter window, from the same top. */
+.nwwin {
+  height: min(488px, calc(100% - 40px));
+}
+
+/* A folder or an image held over the window. */
+.nwwin[data-over] {
+  box-shadow: 0 0 0 2px var(--info), var(--dlg-edge);
+}
+
+.nwsheet {
+  position: relative;
+}
+
+.nwin,
+.ghpage {
+  display: flex;
+  width: 100%;
+  min-height: 0;
+}
+
+.nwin > .page,
+.ghpage > .page {
+  width: 100%;
+}
+
+.nwadd {
+  gap: 8px;
+  padding-left: 8px;
+}
+
+/* GitHub: a page over the sheet. */
+.ghpage {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  animation: ghin 140ms var(--ease);
+}
+
+/* It takes the sheet's place, so nothing is behind it on glass. */
+.nwsheet:has(> .ghpage) > .nwin {
+  visibility: hidden;
+}
+
+@keyframes ghin {
+  from {
+    opacity: 0;
+  }
+}
+
+.ghpage .phead .lead {
+  width: auto;
+  margin: 0 -4px 0 -6px;
+}
+
+.ghfind {
+  margin-top: 12px;
+}
+
+.ghl .hd {
+  padding: 12px 8px 6px 12px;
+}
+
+.ghopt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 5px 12px;
+  border-radius: var(--r2);
+  color: var(--t1);
+}
+
+.ghopt > svg {
+  color: var(--t3);
+}
+
+.ghopt[data-at] {
+  background: var(--on);
+}
+
+.ghopt b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ghopt .ok {
+  width: 16px;
+  color: var(--t1);
+}
+
+.ghnote {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  color: var(--t2);
+  line-height: 20px;
+}
+
+.ghnote code {
+  padding: 1px 5px;
+  border-radius: var(--r1);
+  background: var(--card);
+  box-shadow: var(--lift);
+  color: var(--t1);
+  font: var(--mono);
+}
+
+.ghnote .wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--t3);
+}
+
+/* Narrow: the first column gives way before the fields do. */
+@container dialog (max-width: 620px) {
+  #dialog .win {
+    grid-template-columns: 148px minmax(0, 1fr);
+  }
+
+  #dialog .fld:not(textarea, .addln > .fld) {
+    width: 170px;
+  }
+}

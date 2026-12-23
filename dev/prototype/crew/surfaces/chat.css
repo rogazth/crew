@@ -1,0 +1,958 @@
+/* The talk, and the empty start of a session.
+   Scoped: the talk sits in the center (#view) and in the panel's helper (#panel). Inside it, :where(.talk) keeps each rule
+   as strong as it was bare, so the Window's materials still win over it; and a class of the kit's is never restyled here. */
+
+:where(#view, #panel) .talk {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 28px 30px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent, #000 16px calc(100% - 26px), transparent);
+}
+
+:where(#view, #panel) .talk > article {
+  max-width: 672px;
+  min-height: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: var(--fs-read);
+  line-height: 22px;
+  color: var(--t1);
+  overflow-wrap: anywhere;
+}
+
+:where(.talk) .m {
+  flex: none;
+}
+
+:where(.talk) .m.t {
+  display: block;
+}
+
+:where(.talk) .m.t p + p,
+:where(.talk) .m.t p + ul,
+:where(.talk) .m.t ul + p {
+  margin-top: 10px;
+}
+
+:where(.talk) .m.t ul,
+:where(.talk) blockquote ul {
+  padding-left: 20px;
+  display: grid;
+  gap: 3px;
+}
+
+:where(.talk) .m.t code {
+  font: var(--mono);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: var(--r1);
+  background: var(--box);
+}
+
+:where(.talk) .m[data-in] {
+  animation: rise 260ms var(--ease);
+}
+
+/* Your message's fill and lift come from the Window's tokens: Floating sets them for its view. */
+:where(.talk) .m.me {
+  background: var(--me-fill, var(--box));
+  box-shadow: var(--me-lift, none);
+}
+
+:where(.talk) .me {
+  align-self: flex-end;
+  max-width: 82%;
+  margin: 6px 0;
+  padding: 8px 13px;
+  border-radius: var(--r3);
+  background: var(--box);
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 6px;
+}
+
+/* What you wrote keeps its lines. */
+:where(.talk) .me .words {
+  white-space: pre-line;
+}
+
+/* Pictures you sent sit in the bubble, small; a click opens them big. */
+:where(.talk) .me .pics {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Files you sent: the same chips as the agent's, above the bubble. */
+:where(.talk) .me > .sent {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* With pictures or files, they sit above the bubble on their own, and only the words keep its fill. */
+:where(.talk) .m.me:has(> :is(.pics, .sent, .said)) {
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  justify-items: end;
+}
+
+:where(.talk) .me > .said {
+  display: grid;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: var(--r3);
+  background: var(--me-fill, var(--box));
+  box-shadow: var(--me-lift, none);
+}
+
+:where(.talk) .me .pics .pv {
+  width: 132px;
+}
+
+/* What you sent while it worked: it waits, paler, and can still be changed or taken back. */
+:where(.talk) .me.wait {
+  position: relative;
+  color: var(--t2);
+}
+
+:where(.talk) .me.wait > :not(.qacts) {
+  opacity: 0.6;
+  transition: opacity 160ms;
+}
+
+:where(.talk) .me.wait:hover > *,
+:where(.talk) .me.wait:focus-within > * {
+  opacity: 1;
+}
+
+/* Your last message: Edit and Copy beside it, with the pointer. */
+:where(.talk) .m.me,
+:where(.talk) .me > .said {
+  position: relative;
+}
+
+:where(.talk) .macts {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 50%;
+  translate: 0 -50%;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 160ms;
+}
+
+:where(.talk) .me:hover .macts,
+:where(.talk) .macts:focus-within {
+  opacity: 1;
+}
+
+/* Send now shows on the first; Edit and Remove come with the pointer. */
+:where(.talk) .qacts {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 50%;
+  translate: 0 -50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+:where(.talk) .qacts > .sq {
+  opacity: 0;
+  transition: opacity 160ms;
+}
+
+:where(.talk) .wait:hover .qacts > .sq,
+:where(.talk) .qacts:focus-within > .sq {
+  opacity: 1;
+}
+
+:where(.talk) .qacts > .bt {
+  white-space: nowrap;
+}
+
+:where(.talk) .cite {
+  font-size: var(--fs-body);
+  line-height: 19px;
+  color: var(--t3);
+  padding-left: 9px;
+  box-shadow: inset 2px 0 var(--t4);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+:where(.talk) .did > button {
+  width: max-content;
+  margin: -5px 0 -5px -10px;
+}
+
+/* Open is said by the chevron; the tint is only for hover. */
+:where(.talk) .did > .bt[aria-expanded="true"]:not(:hover) {
+  background: none;
+  color: var(--t2);
+}
+
+:where(.talk) .did > button svg,
+:where(.talk) .det > button > svg:last-child,
+:where(.talk) .beat > button > svg:last-child {
+  transition: rotate 200ms var(--ease);
+  rotate: -90deg;
+}
+
+:where(.talk) .did > [aria-expanded="true"] svg,
+:where(.talk) .det > [aria-expanded="true"] > svg:last-child,
+:where(.talk) .beat > [aria-expanded="true"] > svg:last-child {
+  rotate: none;
+}
+
+:where(.talk) .did ul {
+  list-style: none;
+  padding: 8px 0 2px;
+  display: grid;
+  gap: 7px;
+  font-size: var(--fs-body);
+  line-height: 18px;
+  color: var(--t2);
+}
+
+:where(.talk) .did li,
+:where(.talk) .det > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+:where(.talk) .did li svg {
+  flex: none;
+  color: var(--t3);
+}
+
+/* Stopped: the stop button's own square, filled (chStopIc). */
+:where(.talk) svg.halted {
+  color: var(--t2);
+}
+
+/* A step with more to it opens in place: what the command printed, what the search found. */
+:where(.talk) .did li.det {
+  display: block;
+}
+
+:where(.talk) .det > button {
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  transition: color 120ms;
+}
+
+:where(.talk) .det > button:hover {
+  color: var(--t1);
+}
+
+:where(.talk) .det[data-bad] > button > svg:first-child {
+  color: var(--bad);
+}
+
+:where(.talk) .det .fold > div > * {
+  margin: 8px 0 4px 23px;
+}
+
+:where(.talk) .det .code {
+  max-height: 220px;
+  overflow: auto;
+  padding: 9px 14px;
+  font-size: var(--fs-mini);
+  line-height: 18px;
+}
+
+:where(.talk) .hits {
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+:where(.talk) .hits li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+:where(.talk) .hits b {
+  font-weight: 400;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.talk) .hits span {
+  flex: none;
+  color: var(--t3);
+}
+
+:where(.talk) .files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+:where(.talk) .now {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--fs-body);
+  min-height: 22px;
+}
+
+:where(.talk) .did > .now {
+  margin-top: 10px;
+}
+
+/* One line of what happened: a step on its own, a decision you made. */
+:where(.talk) .m.step {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--fs-body);
+  line-height: 18px;
+  color: var(--t2);
+}
+
+:where(.talk) .m.step svg {
+  flex: none;
+  color: var(--t3);
+}
+
+/* Agents writing to each other: one line, and the words they sent when opened. */
+:where(.talk) .beat > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: max-content;
+  max-width: 100%;
+  font-size: var(--fs-body);
+  line-height: 18px;
+  color: var(--t2);
+  transition: color 120ms;
+}
+
+:where(.talk) .beat > button:hover {
+  color: var(--t1);
+}
+
+:where(.talk) .beat > button > svg:last-child {
+  color: var(--t3);
+}
+
+:where(.talk) .beat blockquote {
+  margin: 8px 0 2px 4px;
+  padding-left: 14px;
+  box-shadow: inset 2px 0 var(--t4);
+  color: var(--t1);
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+:where(.talk) .beat blockquote .bt {
+  margin-left: -10px;
+}
+
+/* A card you answered: one line, what it asked and what you said; it opens onto the rest. */
+:where(.talk) .settled > :is(button, p) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: max-content;
+  max-width: 100%;
+  font-size: var(--fs-body);
+  line-height: 18px;
+  color: var(--t2);
+}
+
+:where(.talk) .settled > :is(button, p) > svg:first-child {
+  flex: none;
+  color: var(--t3);
+}
+
+:where(.talk) .settled > :is(button, p) > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.talk) .settled > :is(button, p) > b {
+  font-weight: 400;
+  color: var(--t1);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.talk) .settled .more {
+  margin: 8px 0 2px 24px;
+  display: grid;
+  gap: 8px;
+  font-size: var(--fs-body);
+}
+
+:where(.talk) .settled .more .code {
+  overflow-x: auto;
+}
+
+:where(.talk) .settled .more .mail {
+  margin: 0;
+}
+
+:where(.talk) .settled .more ul {
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+:where(.talk) .settled .more li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--t2);
+}
+
+:where(.talk) .settled .more li b {
+  font-weight: 400;
+  color: var(--t1);
+}
+
+:where(.talk) .settled .more li svg {
+  flex: none;
+  color: var(--t3);
+}
+
+/* Code, a diff, a draft: a box with its name, and Copy. */
+:where(.talk) .src,
+:where(.talk) .draft {
+  border-radius: var(--r3);
+  background: var(--box);
+  overflow: hidden;
+}
+
+:where(.talk) .src > header,
+:where(.talk) .draft > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 5px 0 14px;
+  font-size: var(--fs-body);
+  color: var(--t2);
+}
+
+:where(.talk) .src > header > span,
+:where(.talk) .draft > header > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.talk) .src > header svg,
+:where(.talk) .draft > header > svg {
+  flex: none;
+}
+
+:where(.talk) .src .code {
+  padding: 2px 16px 13px;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+/* A diff in the talk is quiet: added lines are filled, removed ones pale. Red and green would say "failed" and "done". */
+:where(.talk) .cdiff {
+  padding: 2px 0 10px !important;
+}
+
+:where(.talk) .cdiff span {
+  display: block;
+  padding: 0 16px 0 30px;
+  position: relative;
+  min-width: max-content;
+}
+
+:where(.talk) .cdiff [data-d]::before {
+  position: absolute;
+  left: 14px;
+  color: var(--t3);
+}
+
+:where(.talk) .cdiff [data-d="add"] {
+  background: color-mix(in srgb, var(--t1) 6%, transparent);
+  color: var(--t1);
+}
+
+:where(.talk) .cdiff [data-d="add"]::before {
+  content: "+";
+}
+
+:where(.talk) .cdiff [data-d="del"] {
+  color: var(--t3);
+}
+
+:where(.talk) .cdiff [data-d="del"]::before {
+  content: "−";
+}
+
+:where(.talk) .cdiff [data-d="at"] {
+  padding-left: 14px;
+  color: var(--t3);
+}
+
+:where(.talk) .draft .dr {
+  padding: 0 16px 14px;
+  user-select: text;
+}
+
+:where(.talk) .dr p + p {
+  margin-top: 10px;
+}
+
+/* A table the agent made: in a thin frame, the same room on every side of every cell, a line between rows only.
+   It sets everything a cell has, since the grid in the panel styles bare th and td. */
+:where(.talk) .tbl {
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--r2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+:where(.talk) .tbl table {
+  width: auto;
+  table-layout: auto;
+  border-collapse: collapse;
+  font-size: var(--fs-body);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.talk) .tbl :is(th, td) {
+  height: auto;
+  padding: 8px 14px;
+  border: 0;
+  background: none;
+  font-size: inherit;
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+  overflow: visible;
+}
+
+:where(.talk) .tbl th {
+  font-weight: 500;
+  color: var(--t3);
+}
+
+:where(.talk) .tbl tr + tr {
+  box-shadow: 0 -1px var(--line);
+}
+
+/* Pictures: a grid in the talk, big in the lightbox. */
+:where(.talk) .m.imgs {
+  display: grid;
+  grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr));
+  gap: 6px;
+}
+
+:where(.talk) .m.imgs[style*="--n:1"] {
+  max-width: 360px;
+}
+
+:where(.talk) .imgs figure {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+:where(.talk) .imgs figcaption {
+  font-size: var(--fs-body);
+  line-height: 18px;
+  color: var(--t2);
+}
+
+:where(.talk) .pv {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--r2);
+  overflow: hidden;
+  background: var(--box);
+  cursor: zoom-in;
+}
+
+:where(.talk) .pv img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* A hairline edge, so a white page (a screenshot, an email) doesn't melt into the chat. */
+:where(.talk) .pv {
+  position: relative;
+}
+
+:where(.talk) .pv::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--line);
+  pointer-events: none;
+}
+
+/* It failed: red, with the way to try again under it. */
+:where(.talk) .m.fail {
+  display: flex;
+  gap: 10px;
+}
+
+:where(.talk) .fail > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--bad);
+}
+
+:where(.talk) .fail > div > div {
+  margin-top: 8px;
+}
+
+:where(.talk) .acts {
+  display: flex;
+  gap: 2px;
+  height: var(--h-sm);
+  margin: -7px 0 -9px -7px;
+  opacity: 0;
+  transition: opacity 160ms;
+}
+
+:where(#view, #panel) .talk:hover .acts,
+:where(.talk) .acts:focus-within {
+  opacity: 1;
+}
+
+:where(.talk) .pick {
+  border-radius: var(--r3);
+  background: var(--card);
+  box-shadow: var(--lift);
+  padding: 4px;
+  font-size: var(--fs-body);
+  line-height: 18px;
+}
+
+:where(.talk) .pick button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 9px 9px 9px 11px;
+  border-radius: var(--r2);
+  transition: background-color 120ms;
+}
+
+:where(.talk) .pick button:not(:disabled):hover {
+  background: var(--hover);
+}
+
+:where(.talk) .pick time {
+  width: 46px;
+  font-size: 16px;
+  font-weight: var(--w-strong);
+  letter-spacing: var(--ls-title);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.talk) .pick em {
+  color: var(--t2);
+}
+
+:where(.talk) .pick .bt,
+:where(.talk) .took {
+  width: 58px;
+}
+
+:where(.talk) .took {
+  flex: none;
+  height: var(--h-sm);
+  display: grid;
+  place-items: center;
+  color: var(--info);
+}
+
+:where(.talk) .took[data-in] {
+  animation: pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes pop {
+  from {
+    scale: 0.6;
+    opacity: 0;
+  }
+}
+
+/* The card that waits for you: a question, or something it asks to do. places.css has its own .ask, a popover question. */
+:where(.talk) .m.ask {
+  max-width: none;
+  padding: 16px;
+  border-radius: var(--r3);
+  background: var(--card);
+  box-shadow: var(--lift);
+  display: grid;
+  gap: 4px;
+}
+
+:where(.talk) .ask > b {
+  font-weight: 500;
+  white-space: normal;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+:where(.talk) .ask > b .of {
+  margin-left: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  font-size: var(--fs-body);
+  font-weight: 400;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.talk) .ask > div {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+:where(.talk) .ask > .code {
+  margin-top: 8px;
+  overflow-x: auto;
+}
+
+:where(.talk) .ask .qpic {
+  display: block;
+  width: 200px;
+  margin-top: 8px;
+}
+
+:where(.talk) .ask .qpic .pv {
+  aspect-ratio: 5 / 6;
+}
+
+:where(.talk) :is(.ask, .settled) .mail {
+  margin-top: 8px;
+  padding: 11px 16px 13px;
+  border-radius: var(--r3);
+  background: var(--box);
+  font-size: var(--fs-body);
+  line-height: 19px;
+  display: grid;
+  gap: 3px;
+}
+
+:where(.talk) .mail > p > span {
+  display: inline-block;
+  width: 64px;
+  color: var(--t3);
+}
+
+:where(.talk) .mail .dr {
+  margin-top: 8px;
+  color: var(--t2);
+}
+
+:where(.talk) .mail .sent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* Something else: the answer in your words, sent with Enter or the arrow. The kit's field, its arrow inside. */
+:where(.talk) .ask .free {
+  margin-top: 10px;
+  padding-right: 2px;
+}
+
+/* Find in chat: over the talk's top corner, out of the way of the words. */
+#view:has(> .chfind) {
+  position: relative;
+}
+
+#view > .chfind {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 2px;
+  border-radius: var(--r2);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  animation: rise 200ms var(--ease);
+}
+
+[data-style="liquid"] #view > .chfind {
+  top: 58px;
+}
+
+#view > .chfind .find {
+  width: 230px;
+  background: none;
+  box-shadow: none;
+}
+
+#view > .chfind .n {
+  min-width: 54px;
+  padding-right: 4px;
+  font-size: var(--fs-body);
+  color: var(--t3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Found words: a neutral tint, darker on the one you are at. Blue is for what waits for you. */
+::highlight(ch-find) {
+  background: color-mix(in srgb, var(--t1) 12%, transparent);
+  color: var(--t1);
+}
+
+::highlight(ch-find-at) {
+  background: color-mix(in srgb, var(--t1) 26%, transparent);
+  color: var(--t1);
+}
+
+/* While it is open, the top of the talk keeps room for it: nothing found sits under it. */
+#view:has(> .chfind) > .talk > article {
+  padding-top: 44px;
+}
+
+/* A picture big: over everything, dark around it. Escape, the X or a click outside closes it. */
+#chLook > .look {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 56px 72px;
+  background: rgb(10 10 12 / 0.9);
+  animation: chFade 180ms var(--ease);
+}
+
+#chLook figure {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+}
+
+#chLook img {
+  height: min(calc(100vh - 150px), 760px);
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: var(--r2);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.4);
+}
+
+#chLook figcaption {
+  font-size: var(--fs-body);
+  color: rgb(255 255 255 / 0.8);
+}
+
+#chLook .sq {
+  position: absolute;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--r2);
+  color: rgb(255 255 255 / 0.75);
+}
+
+#chLook .sq:hover {
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
+}
+
+#chLook [data-k="x"] {
+  top: 14px;
+  right: 14px;
+}
+
+#chLook [data-k="prev"],
+#chLook [data-k="next"] {
+  top: 50%;
+  translate: 0 -50%;
+}
+
+#chLook [data-k="prev"] {
+  left: 16px;
+}
+
+#chLook [data-k="next"] {
+  right: 16px;
+}
+
+@keyframes chFade {
+  from {
+    opacity: 0;
+  }
+}
+
+:where(#view) .start {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
+  padding: 0 20px 10vh;
+}
+
+/* A new chat's composer is as wide as in a chat: the writer sets its own top (composer.css). */
+:where(#view) .start > #starter {
+  width: 100%;
+}
+
+:where(#view) .start h1 {
+  margin-bottom: 20px;
+}
+
+:where(#view) .folk {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 16px;
+  min-height: 32px;
+}

@@ -1,0 +1,567 @@
+/* PROTOTYPE, throwaway. What the surfaces are made of. Nothing here moves or resizes anything: the shells stay as they are. */
+
+/* All three glasses: the app's own picture behind, never the desktop's. */
+:where([data-style]:not([data-style="solid"])) #back {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: #dcdcdc center / cover;
+}
+:root {
+  --silk: url(../bg/silk-light.webp);
+  --dunes: url(../bg/dunes-light.webp);
+  --plain: linear-gradient(160deg, #ececeb, #cfcfcf);
+}
+[data-theme="dark"] {
+  --silk: url(../bg/silk-dark.webp);
+  --dunes: url(../bg/dunes-dark.webp);
+  --plain: linear-gradient(160deg, #2a2a2c, #111113);
+}
+[data-bg="silk"] #win {
+  --pic: var(--silk);
+}
+[data-bg="dunes"] #win {
+  --pic: var(--dunes);
+}
+[data-bg="plain"] #win {
+  --pic: var(--plain);
+}
+[data-bg="picture"] #win {
+  --pic: var(--photo);
+}
+#back {
+  background-image: var(--pic) !important;
+}
+:root:where([data-style]:not([data-style="solid"])) {
+  --dotring: transparent;
+  --t2: rgb(0 0 0 / 0.7);
+  --t3: rgb(0 0 0 / 0.62);
+  --t4: rgb(0 0 0 / 0.6);
+  --info: #005fb8;
+  --hover: rgb(0 0 0 / 0.05);
+  --sel: linear-gradient(rgb(255 255 255 / 0.92), rgb(255 255 255 / 0.7));
+  --selring: inset 0 0.5px 0 #fff, 0 0 0 0.5px rgb(0 0 0 / 0.05), 0 1px 3px rgb(0 0 0 / 0.12);
+  --card: rgb(255 255 255 / 0.78);
+  --lift: inset 0 0.5px 0 #fff, 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.08);
+  --rim: inset 0 0 0 1px rgb(255 255 255 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --edge: 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 12px 30px -16px rgb(0 0 0 / 0.28);
+  --popfill: linear-gradient(rgb(252 252 253 / 0.72), rgb(252 252 253 / 0.72));
+}
+[data-theme="dark"]:where([data-style]:not([data-style="solid"])) {
+  --t2: rgb(255 255 255 / 0.76);
+  --t3: rgb(255 255 255 / 0.63);
+  --t4: rgb(255 255 255 / 0.56);
+  --info: #74b9ff;
+  --hover: rgb(255 255 255 / 0.07);
+  --sel: linear-gradient(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.1));
+  --selring: inset 0 0.5px 0 rgb(255 255 255 / 0.28), 0 1px 3px rgb(0 0 0 / 0.35);
+  --card: rgb(255 255 255 / 0.09);
+  --lift: inset 0 0.5px 0 rgb(255 255 255 / 0.2), 0 0 0 0.5px rgb(255 255 255 / 0.07), 0 1px 3px rgb(0 0 0 / 0.3);
+  --rim: inset 0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.15);
+  --edge: 0 0 0 0.5px rgb(0 0 0 / 0.6), 0 16px 36px -16px rgb(0 0 0 / 0.8);
+  --popfill: linear-gradient(rgb(32 32 35 / 0.74), rgb(32 32 35 / 0.74));
+}
+/* Two surfaces and no more, as in the references: the ground (the picture, through this style's glass) and the sheet (plain, no picture through it).
+   Flat: the ground is the sidebar and the strip of the panel's tabs. Floating: the ground is the window, the cards are sheets. Inset: the ground is the window, main and the panel's page are sheets. Island: the window is the sheet, the ground lives only inside the islands. */
+:where([data-style]:not([data-style="solid"])) :is([data-v="A"], [data-v="B"], [data-v="C"]) #base {
+  background: var(--gfill);
+  -webkit-backdrop-filter: var(--gblur);
+  backdrop-filter: var(--gblur);
+}
+:where([data-style]:not([data-style="solid"])) :is([data-v="B"] #side, [data-v]:not([data-v="A"], [data-v="C"]) #panel, [data-v="B"][data-prefs="on"] #main) {
+  background: var(--panelbg);
+}
+:where([data-style]:not([data-style="solid"])) [data-v="B"] :is(#side, #panel, [data-prefs="on"] #main) {
+  box-shadow: var(--edge);
+}
+:where([data-style]:not([data-style="solid"])) [data-v="C"] {
+  --sheetedge: var(--edge);
+}
+:where([data-style]:not([data-style="solid"])) [data-v="A"] {
+  --tabground: transparent;
+}
+:where([data-style]:not([data-style="solid"])) [data-v="C"] #panel {
+  background: var(--stripfill);
+  box-shadow: var(--rim), var(--edge);
+}
+/* What opens over the window is one pane of the style's own glass: every popover, the search, a dialog, a question, and a side that peeks.
+   The pane is the material, edge to edge: no frame around it, no halo. Its tones (a dialog's first column, its trays) are laid on the glass,
+   and its controls are the style's own. Nothing under it reads through: what shows in
+   the glass is the style's own picture, as in the sidebar, for the window is mostly white and glass over white is only grey. */
+:where([data-style]:not([data-style="solid"]))
+  :is(
+    .pop:not([data-ink]),
+    .win,
+    .askbox,
+    #win[data-side="off"]:is([data-peek="yes"], [data-peek="was"]) #side,
+    #win[data-panel="over"] #panel
+  ) {
+  isolation: isolate;
+  background: none !important;
+  box-shadow: var(--rim), var(--popedge) !important;
+}
+:where([data-style]:not([data-style="solid"]))
+  :is(
+    .pop:not([data-ink]),
+    .win,
+    .askbox,
+    #win[data-side="off"]:is([data-peek="yes"], [data-peek="was"]) #side,
+    #win[data-panel="over"] #panel
+  )::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--popfill), var(--pic) center / cover;
+  pointer-events: none;
+}
+/* A dialog is the window in small: its first column is the ground, its pages lie on the sheet. */
+:where([data-style]:not([data-style="solid"])) .win::before {
+  background: var(--gfill2, var(--gfill)), var(--pic) center / cover;
+}
+:where([data-style]:not([data-style="solid"])) .win > .pane {
+  background: var(--panefill2);
+}
+:root:where([data-style]:not([data-style="solid"])) {
+  --veil: rgb(0 0 0 / 0.2);
+  --side: transparent;
+  --tray: rgb(0 0 0 / 0.042);
+  --panefill2: rgb(255 255 255 / 0.74);
+  --popedge: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 18px 44px -14px rgb(0 0 0 / 0.32), 0 2px 8px -2px rgb(0 0 0 / 0.08);
+}
+[data-theme="dark"]:where([data-style]:not([data-style="solid"])) {
+  --veil: rgb(0 0 0 / 0.42);
+  --side: transparent;
+  --tray: rgb(255 255 255 / 0.05);
+  --panefill2: rgb(28 28 31 / 0.74);
+  --popedge: 0 0 0 0.5px rgb(0 0 0 / 0.7), 0 20px 48px -14px rgb(0 0 0 / 0.8);
+}
+/* Floating is read on the ground itself, so there the picture steps back to a tone. */
+:where([data-style]:not([data-style="solid"])) [data-v="B"] #base {
+  background: var(--openfill);
+  -webkit-backdrop-filter: var(--frost, blur(36px) saturate(1.3));
+  backdrop-filter: var(--frost, blur(36px) saturate(1.3));
+}
+/* An island is a window onto the same picture: both show their own part of it. */
+:where([data-style]:not([data-style="solid"])) #win {
+  --ww: 100vw;
+  --wh: calc(100vh - 44px);
+  --iw: max(var(--ww), var(--wh) * var(--ratio, 1.6));
+  --ih: calc(var(--iw) / var(--ratio, 1.6));
+  --out: 40px;
+  --flip: 1;
+}
+[data-narrow="true"] #win {
+  --ww: 700px !important;
+}
+:where([data-style]:not([data-style="solid"])) [data-v="D"] :is(#side, #panel) {
+  background: none;
+  box-shadow: var(--rim), var(--isleedge, 0 0 #0000);
+}
+:where([data-style]:not([data-style="solid"])) [data-v="D"] #side {
+  --bx: var(--sx);
+}
+:where([data-style]:not([data-style="solid"])) [data-v="D"] #panel {
+  --bx: calc(var(--ww) - var(--pw) - 8px);
+}
+:where([data-style]:not([data-style="solid"])) [data-v="D"] :is(#side, #panel)::before {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset: calc(var(--out) * -1);
+  background: var(--pic) calc((var(--ww) - var(--iw)) / 2 - var(--bx) + var(--out))
+    calc((var(--wh) - var(--ih)) / 2 - 8px + var(--out)) / var(--iw) var(--ih) no-repeat;
+  filter: var(--islefilter, blur(16px));
+  clip-path: inset(var(--out) round 12px);
+  transform: scaleX(var(--flip));
+}
+:where([data-style]:not([data-style="solid"])) [data-v="D"] :is(#side, #panel)::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: var(--r3);
+  background: var(--islefill, var(--gfill));
+  box-shadow: var(--rim);
+  pointer-events: none;
+}
+/* What lies on a sheet is drawn as in Default: grey for the selected row, a white card with a hairline for a tab. */
+:where([data-style]:not([data-style="solid"]))
+  :is(
+    [data-v="A"] :is(#main, #body),
+    [data-v="B"] :is(#side, #panel, [data-prefs="on"] #main),
+    [data-v="C"] :is(#main, #body),
+    [data-v="D"] #main,
+    [data-v="D"] #body:is([data-kind="doc"], [data-kind="file"], [data-kind="page"])
+  ) {
+  --card: #fff;
+  --sel: rgb(0 0 0 / 0.055);
+  --selring: none;
+  --lift: 0 0 0 0.5px rgb(0 0 0 / 0.09), 0 1px 2px rgb(0 0 0 / 0.07);
+  --btn: var(--ink);
+  --onbtn: var(--onink);
+  --btnring: none;
+  --dotring: var(--panelbg);
+}
+[data-theme="dark"]:where([data-style]:not([data-style="solid"]))
+  :is(
+    [data-v="A"] :is(#main, #body),
+    [data-v="B"] :is(#side, #panel, [data-prefs="on"] #main),
+    [data-v="C"] :is(#main, #body),
+    [data-v="D"] #main,
+    [data-v="D"] #body:is([data-kind="doc"], [data-kind="file"], [data-kind="page"])
+  ) {
+  --card: rgb(255 255 255 / 0.07);
+  --sel: rgb(255 255 255 / 0.09);
+  --lift: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
+/* Frosted: its one property is blur. What lies behind shows through as soft light and shape, the way frosted glass does: a thin
+   milky fill, a light inner edge, a hairline outside. No sheen (Liquid's), no speckle (Grain's). */
+[data-style="frosted"] {
+  --frost: blur(22px) saturate(1.5) brightness(1.04);
+  --sheen: linear-gradient(#0000, #0000);
+  --openfill: rgb(250 250 251 / 0.6);
+  --islefill: rgb(255 255 255 / 0.3);
+  --islefilter: var(--frost);
+  --gfill: rgb(255 255 255 / 0.24);
+  --gfill2: linear-gradient(rgb(255 255 255 / 0.34), rgb(255 255 255 / 0.34));
+  --gblur: var(--frost);
+  --stripfill: rgb(255 255 255 / 0.3);
+  --rim: inset 0 0 0 1px rgb(255 255 255 / 0.7), inset 0 1px 0 #fff;
+  --isleedge: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 10px 26px -18px rgb(0 0 0 / 0.25);
+}
+[data-theme="dark"][data-style="frosted"] {
+  --frost: blur(22px) saturate(1.4) brightness(0.8);
+  --openfill: rgb(18 18 20 / 0.64);
+  --gfill: rgb(30 30 33 / 0.4);
+  --gfill2: linear-gradient(rgb(24 24 27 / 0.46), rgb(24 24 27 / 0.46));
+  --stripfill: rgb(255 255 255 / 0.04);
+  --islefill: rgb(32 32 35 / 0.46);
+  --rim: inset 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 1px 0 rgb(255 255 255 / 0.18);
+  --isleedge: 0 0 0 0.5px rgb(0 0 0 / 0.6), 0 12px 30px -16px rgb(0 0 0 / 0.7);
+}
+/* Floating: the sidebar card is a pane of the same glass, so the picture comes through it as well as around it. */
+[data-style="frosted"] [data-v="B"] #side {
+  background: var(--islefill);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
+  box-shadow: var(--rim), var(--isleedge);
+}
+[data-style="frosted"]:not([data-bg="picture"]) #back {
+  transform: scaleX(-1);
+}
+[data-style="frosted"]:not([data-bg="picture"]) [data-v="D"] {
+  --flip: -1;
+}
+[data-style="frosted"]:not([data-bg="picture"]) [data-v="D"] #side {
+  --bx: calc(var(--ww) - var(--so));
+}
+[data-style="frosted"]:not([data-bg="picture"]) [data-v="D"] #panel {
+  --bx: 8px;
+}
+
+/* Liquid: its one property is the lit, bending rim. The glass is clear (the picture's shapes stay sharp under it) and every pane's
+   edge catches light and bends what passes under it. The conversation goes under the tabs and the composer. */
+[data-style="liquid"] {
+  --openfill: rgb(247 247 248 / 0.62);
+  --gfill: rgb(255 255 255 / 0.34);
+  --gfill2: linear-gradient(rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.42));
+  --panefill2: rgb(255 255 255 / 0.68);
+  --gblur: none;
+  --stripfill: var(--panefill);
+  --panefill: rgb(255 255 255 / 0.24);
+  --islefill: rgb(255 255 255 / 0.56);
+  --islefilter: var(--lens, blur(8px)) saturate(1.5);
+  --pblur: var(--lens, blur(8px)) saturate(1.5);
+  --bar: linear-gradient(rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.42));
+  --popfill: linear-gradient(160deg, rgb(255 255 255 / 0.88), rgb(250 250 251 / 0.74));
+  --rim:
+    inset 0 0 0 0.5px rgb(255 255 255 / 0.8), inset 1.5px 1.5px 1px -0.5px #fff,
+    inset -1.5px -1.5px 1px -0.5px rgb(255 255 255 / 0.95), inset 0 0 14px rgb(255 255 255 / 0.5);
+  --edge: 0 0 0 0.5px rgb(0 0 0 / 0.13), 0 16px 36px -18px rgb(0 0 0 / 0.36), 0 2px 8px rgb(0 0 0 / 0.05);
+  --isleedge: 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 10px 26px -18px rgb(0 0 0 / 0.3);
+  --btn: linear-gradient(#3a3a3c, #111112);
+  --btnring:
+    inset 0 1px 0.5px rgb(255 255 255 / 0.45), inset 0 -1px 1px rgb(255 255 255 / 0.14), 0 2px 6px -1px rgb(0 0 0 / 0.4);
+  --lift:
+    inset 0 1px 0.5px #fff, inset 0 -1px 0.5px rgb(255 255 255 / 0.9), 0 0 0 0.5px rgb(0 0 0 / 0.1),
+    0 2px 5px -1px rgb(0 0 0 / 0.14);
+}
+[data-theme="dark"][data-style="liquid"] {
+  --openfill: rgb(14 14 16 / 0.6);
+  --islefill: rgb(34 34 37 / 0.74);
+  --gfill: rgb(15 15 17 / 0.46);
+  --gfill2: linear-gradient(rgb(15 15 17 / 0.5), rgb(15 15 17 / 0.5));
+  --panefill2: rgb(26 26 29 / 0.72);
+  --panefill: rgb(32 32 35 / 0.6);
+  --bar: rgb(30 30 32 / 0.62);
+  --popfill: linear-gradient(160deg, rgb(46 46 50 / 0.72), rgb(28 28 31 / 0.66));
+  --rim: inset 1.5px 1.5px 1px -1px rgb(255 255 255 / 0.36), inset -1.5px -1.5px 1px -1px rgb(255 255 255 / 0.12);
+  --edge: 0 18px 40px -18px #000;
+  --btn: linear-gradient(#fff, #d6d6d8);
+  --btnring: inset 0 1px 0 #fff, 0 2px 8px rgb(0 0 0 / 0.5);
+  --lift:
+    inset 0 1px 0.5px rgb(255 255 255 / 0.32), inset 0 -1px 0.5px rgb(255 255 255 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.5),
+    0 2px 6px rgb(0 0 0 / 0.35);
+}
+[data-style="liquid"] :is([data-v="A"], [data-v="C"])[data-side="on"] #side {
+  background: var(--panefill);
+  -webkit-backdrop-filter: var(--pblur);
+  backdrop-filter: var(--pblur);
+  box-shadow: var(--rim);
+}
+[data-style="liquid"] [data-v="D"] {
+  --out: 0px;
+}
+[data-style="liquid"] [data-v="B"] :is(#side, #panel) {
+  background: color-mix(in srgb, var(--panelbg) 90%, transparent);
+  -webkit-backdrop-filter: var(--pblur);
+  backdrop-filter: var(--pblur);
+  box-shadow: var(--rim), var(--edge);
+}
+[data-style="liquid"] #view > .talk {
+  padding-top: 66px;
+  padding-bottom: 150px;
+  mask-image: linear-gradient(transparent 4px, #000 34px calc(100% - 46px), transparent calc(100% - 10px));
+}
+/* The strip floats over the page here, so the page makes room for exactly what the strip takes in the other styles: its title sits where theirs does. */
+[data-style="liquid"] #view > .page {
+  padding-top: 48px;
+}
+[data-style="liquid"] #low {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 0;
+}
+#win #strip:empty {
+  background: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  pointer-events: none;
+}
+[data-style="liquid"] #strip {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  margin: 0 !important;
+  background: var(--bar) !important;
+  -webkit-backdrop-filter: var(--lens, blur(6px)) saturate(1.5);
+  backdrop-filter: var(--lens, blur(6px)) saturate(1.5);
+}
+[data-style="liquid"] :is([data-v="B"], [data-v="D"]) #strip {
+  top: 8px !important;
+  left: 8px;
+  right: 8px;
+  padding: 0 2px 0 0;
+  border-radius: var(--r3);
+  box-shadow: var(--rim), var(--edge);
+}
+[data-style="liquid"] :is([data-v="B"], [data-v="D"])[data-side="off"] #strip {
+  padding-left: 0;
+}
+[data-style="liquid"] [data-v="B"] #strip {
+  background: color-mix(in srgb, var(--panelbg) 78%, transparent) !important;
+}
+[data-style="liquid"] #low .composer {
+  background: var(--bar);
+  -webkit-backdrop-filter: var(--lens, blur(6px)) saturate(1.5);
+  backdrop-filter: var(--lens, blur(6px)) saturate(1.5);
+  box-shadow: var(--rim), var(--edge);
+}
+[data-style="liquid"] [data-v="B"] #low .composer {
+  background: color-mix(in srgb, var(--panelbg) 78%, transparent);
+}
+
+/* Grain: the calm-tech glass. Warm, dim, with its fine speckle over everything that is chrome; the sheet is clean paper in a bezel. */
+[data-style="grain"] {
+  --speck: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .32 0 0 0 0 .29 0 0 0 0 .26 0 0 0 .3 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --ink: #2b2824;
+  --onink: #fdfcfa;
+  --islefilter: blur(16px) brightness(0.94) sepia(0.16);
+  --t1: oklch(24% 0.01 70);
+  --well: #f3f0ea;
+  --pop: #fdfcfa;
+  --t2: oklch(24% 0.01 70 / 0.78);
+  --t3: oklch(24% 0.01 70 / 0.7);
+  --t4: oklch(24% 0.01 70 / 0.67);
+  --box: rgb(60 45 30 / 0.06);
+  --hover: rgb(60 45 30 / 0.07);
+  --line: rgb(60 45 30 / 0.1);
+  --gfill: var(--speck), rgb(246 243 238 / 0.6);
+  --openfill: var(--speck), rgb(245 242 237 / 0.8);
+  --islefill: var(--speck), rgb(246 243 238 / 0.7);
+  --gblur: blur(30px);
+  --sheet: #fdfcfa;
+  --panelbg: #fdfcfa;
+  --stripfill: var(--speck), rgb(246 243 238 / 0.6);
+  --sel: rgb(255 255 255 / 0.6);
+  --selring: inset 0 0.5px 0 rgb(255 255 255 / 0.9), 0 1px 3px rgb(0 0 0 / 0.1);
+  --card: rgb(255 255 255 / 0.42);
+  --lift:
+    inset 0 0.5px 0 rgb(255 255 255 / 0.85), 0 0 0 0.5px rgb(40 30 20 / 0.08), 0 3px 10px -5px rgb(40 30 20 / 0.28);
+  /* --btn is the filled primary in every style and layout: ink here too. */
+  --btn: var(--ink);
+  --onbtn: var(--onink);
+  --btnring: none;
+  --rim: inset 0 0.5px 0 rgb(255 255 255 / 0.6);
+  --edge: 0 0 0 0.5px rgb(40 30 20 / 0.14), 0 12px 30px -16px rgb(40 30 20 / 0.4);
+  --popfill: var(--speck), linear-gradient(rgb(250 248 244 / 0.8), rgb(250 248 244 / 0.8));
+  --gfill2: var(--speck), linear-gradient(rgb(246 243 238 / 0.55), rgb(246 243 238 / 0.55));
+  --panefill2: rgb(253 252 250 / 0.8);
+}
+[data-style="grain"] #back {
+  filter: brightness(0.94) sepia(0.16);
+}
+[data-style="grain"] [data-v="C"] #panel {
+  box-shadow: none;
+  background: none;
+}
+[data-style="grain"] [data-v="C"] #body {
+  border-radius: var(--r2);
+  margin-bottom: 0;
+  box-shadow: 0 0 0 0.5px rgb(40 30 20 / 0.12);
+}
+[data-theme="dark"][data-style="grain"] {
+  --speck: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .62 0 0 0 0 .59 0 0 0 0 .55 0 0 0 .12 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --ink: #f1eee9;
+  --onink: #1d1c1a;
+  --islefilter: blur(16px) brightness(1) sepia(0.22);
+  --t1: oklch(95% 0.005 70);
+  --well: oklch(23% 0.004 70);
+  --t2: oklch(95% 0.005 70 / 0.76);
+  --t3: oklch(95% 0.005 70 / 0.7);
+  --t4: oklch(95% 0.005 70 / 0.64);
+  --box: rgb(255 250 240 / 0.07);
+  --hover: rgb(255 250 240 / 0.07);
+  --line: rgb(255 250 240 / 0.1);
+  --gfill: var(--speck), rgb(24 23 21 / 0.7);
+  --openfill: var(--speck), rgb(20 19 17 / 0.62);
+  --sheet: oklch(21% 0.004 70);
+  --panelbg: oklch(25% 0.005 70);
+  --islefill: var(--speck), rgb(36 34 31 / 0.8);
+  --stripfill: var(--speck), rgb(24 23 21 / 0.4);
+  --sel: rgb(255 255 255 / 0.15);
+  --selring: inset 0 0.5px 0 rgb(255 255 255 / 0.2), 0 1px 3px rgb(0 0 0 / 0.3);
+  --card: rgb(255 255 255 / 0.08);
+  --lift: inset 0 0.5px 0 rgb(255 255 255 / 0.14), 0 0 0 0.5px rgb(0 0 0 / 0.25), 0 3px 10px -5px rgb(0 0 0 / 0.5);
+  --rim: inset 0 0.5px 0 rgb(255 255 255 / 0.12);
+  --edge: 0 0 0 0.5px rgb(0 0 0 / 0.5), 0 12px 30px -16px #000;
+  --popfill: var(--speck), linear-gradient(rgb(37 35 32 / 0.84), rgb(37 35 32 / 0.84));
+  --gfill2: var(--speck), linear-gradient(rgb(24 23 21 / 0.62), rgb(24 23 21 / 0.62));
+  --panefill2: rgb(36 34 31 / 0.78);
+}
+[data-theme="dark"][data-style="grain"] #back {
+  filter: brightness(1) sepia(0.22);
+}
+[data-theme="dark"][data-style="grain"] [data-v="C"] #body {
+  box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.08);
+}
+
+[data-style="grain"] :is([data-v="A"], [data-v="C"], [data-v="D"]) :is(.me, .ask) {
+  background: rgb(60 45 30 / 0.06);
+  box-shadow: none;
+}
+[data-theme="dark"][data-style="grain"] :is([data-v="A"], [data-v="C"], [data-v="D"]) :is(.me, .ask) {
+  background: rgb(255 250 240 / 0.08);
+}
+[data-style="grain"] [data-v="B"] #main {
+  --card: #fdfcfa;
+  --btn: var(--ink);
+  --onbtn: var(--onink);
+  --btnring: none;
+}
+[data-theme="dark"][data-style="grain"] [data-v="B"] #main {
+  --card: rgb(255 255 255 / 0.1);
+}
+
+:root:where([data-style]:not([data-style="solid"])) {
+  --pop: var(--panelbg);
+}
+
+/* In Floating what floats is white: the composer, your messages and the open tab too. */
+[data-theme="light"]:is([data-style="frosted"], [data-style="liquid"]) [data-v="B"] #main {
+  --card: #fff;
+}
+[data-style="grain"] [data-v="B"] :is(.me, .ask) {
+  background: var(--card) !important;
+}
+
+/* A picture of the user's can be anything: more glass over it wherever text lies on it. */
+[data-bg="picture"]:not([data-style="solid"]) {
+  --openfill: rgb(247 246 245 / 0.76);
+  --gfill: rgb(247 246 245 / 0.68);
+  --islefill: rgb(247 246 245 / 0.68);
+  --stripfill: rgb(247 246 245 / 0.5);
+  --panefill: rgb(247 246 245 / 0.62);
+}
+[data-theme="dark"][data-bg="picture"]:not([data-style="solid"]) {
+  --openfill: rgb(18 18 20 / 0.76);
+  --gfill: rgb(24 24 26 / 0.7);
+  --islefill: rgb(36 36 39 / 0.74);
+  --stripfill: rgb(24 24 26 / 0.55);
+  --panefill: rgb(30 30 33 / 0.66);
+}
+[data-bg="picture"]:is([data-style="frosted"], [data-style="grain"]) {
+  --islefilter: blur(18px) saturate(1.3) contrast(0.62) brightness(1.15);
+}
+[data-theme="dark"][data-bg="picture"]:is([data-style="frosted"], [data-style="grain"]) {
+  --islefilter: blur(18px) saturate(1.3) contrast(0.62) brightness(0.72);
+}
+[data-bg="picture"][data-style="liquid"] {
+  --islefilter: var(--lens, blur(8px)) saturate(1.5) contrast(0.62) brightness(1.15);
+}
+[data-theme="dark"][data-bg="picture"][data-style="liquid"] {
+  --islefilter: var(--lens, blur(8px)) saturate(1.5) contrast(0.62) brightness(0.72);
+}
+/* Its brightest and darkest parts are drawn closer together, so no sun and no night sky ever sits right under the text. */
+[data-bg="picture"] #back {
+  filter: contrast(0.62) brightness(1.15);
+}
+[data-theme="dark"][data-bg="picture"] #back {
+  filter: contrast(0.62) brightness(0.72);
+}
+
+/* Dark: a sheet stands one clear step above the ground (about 4% lighter), so the four layouts read apart as they do in light.
+   Floating: the cards are the step, and the ground between them is the gap. Island mirrors it: the page is the sheet, and the
+   islands are set into it in the ground's tone, darker, as in light they are the grey ground set into the white page. Grain keeps its own warm tones. */
+[data-theme="dark"]:not([data-style="grain"]) #win:is([data-v="B"], [data-v="C"], [data-v="D"]) {
+  --sheet: #1e1e20;
+  --panelbg: #1e1e20;
+  --card: #29292b;
+  --well: #19191b;
+}
+[data-theme="dark"]:not([data-style="grain"]) #win[data-v="D"] {
+  --isle: var(--ground);
+}
+/* In light the island is one step greyer than the page around it, so it reads as a grey panel set into white, not as more white. */
+[data-theme="light"]:not([data-style="grain"]) #win[data-v="D"] {
+  --isle: #f1f1f2;
+}
+/* The tray under the composer, and the box you write in. */
+:where([data-style]:not([data-style="solid"])) .composer {
+  background: var(--well);
+}
+[data-style="grain"] .write {
+  background: #fffefc;
+}
+/* Grain dark: the tray and the box stand off the page by a step each, with a warm edge, so the composer never sinks into the paper. */
+[data-theme="dark"][data-style="grain"] .composer {
+  background: oklch(25.5% 0.005 70);
+  box-shadow: inset 0 0 0 0.5px rgb(255 250 240 / 0.1), 0 6px 18px -10px #000;
+}
+[data-theme="dark"][data-style="grain"] .write {
+  background: oklch(31% 0.006 70);
+}
+[data-theme="dark"]:is([data-style="frosted"], [data-style="liquid"]) .write {
+  background: rgb(255 255 255 / 0.07);
+}
+.review,
+#ask {
+  --btn: var(--ink);
+  --onbtn: var(--onink);
+  --btnring: none;
+}

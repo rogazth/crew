@@ -1,0 +1,8 @@
+# Round 3: the user's own review
+
+Read `work/briefs/common.md` (ownership, traps, tools) and `BRIEF.md` first; BRIEF was updated today and wins over the audit, older briefs and critics. The user looked at the prototype and rejected things we had accepted. Most were changes **we** made without being asked. So:
+- Do what your brief says and nothing else. Anything outside it that you'd like to change goes in the report, not in the code (BRIEF rule 10).
+- `work/snap-r2/` is the state before this round, `work/orig/` the prototype the user liked before we touched it, `work/r3/user/*.png` the user's own screenshots, `refs/affect/*.png` the references they linked. The previews there are drawn at 0.62 scale: divide measured boxes by 0.62 for real sizes. `work/r3/measure-ref.mjs` shows how to measure live DOM/CSS at `https://www.affectui.com/screens/<slug>` (read only, no logins, no personal data).
+- Five agents work at once. Stay in your files; `kit/kit.css`, `app/events.js`, `app/data.js`: small local edits, re-read just before editing.
+- The user's window is **1418x852**. `node work/r3/shots.mjs <outdir> "$PWD" "name|query|selector to click|hover sel|type text"` uses it by default (W= H= env to change). Judge every screen there first, then 1650x990 and `narrow=1`, light and dark, 4 layouts, One and Places. Open your captures full size next to the reference before you say it's done.
+- Captures in `work/r3/<your-name>/`. End by running tools/globals.mjs, acts.mjs, cssclash.mjs and `check.mjs <regex of your screens>`. Report short: per point what changed (measured, before and after) and a capture path; anything you touched outside your files; doubts for the user. No commits.

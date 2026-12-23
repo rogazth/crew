@@ -1,0 +1,126 @@
+/* Places: routines, services and the library share these. */
+
+/* Where you are, in the strip on top of the center: 16px from the panel's edge. */
+.way {
+  flex: 1;
+  min-width: 0;
+  padding-left: 6px;
+}
+
+/* The library's search ends the title's row. */
+.pgin.placed > header .find {
+  width: 236px;
+}
+
+/* Nothing here, or nothing found: in the middle of what is left under the header. */
+.nofind .none {
+  padding: 96px 0 64px;
+}
+
+/* A list row is one line at one height: its name, then its line in grey right after it, then what ends it.
+   The line gives way before the name does; both end in an ellipsis. */
+.pls {
+  container-type: inline-size;
+}
+
+.ln.pl {
+  gap: 16px;
+}
+
+.ln.pl .t {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ln.pl .t > * {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ln.pl .t b {
+  flex: 0 1 auto;
+}
+
+.ln.pl .t small {
+  flex: 0 1000 auto;
+  min-width: 72px;
+}
+
+.ln.pl > :not(.hit, .t, .box) {
+  flex: none;
+}
+
+/* Routines: the schedule is a column of its own, so schedules and next runs line up across rows. */
+.pls[data-k="routines"] .ln.pl .t small {
+  flex: none;
+  width: 210px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+/* Narrow: the line goes under the name, and every row is two lines. */
+@container (max-width: 600px) {
+  .ln.pl .t {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) auto;
+    justify-content: start;
+    align-items: baseline;
+    gap: 0 8px;
+    align-content: center;
+  }
+
+  .ln.pl .t small,
+  .pls[data-k="routines"] .ln.pl .t small {
+    width: auto;
+    min-width: 0;
+    margin-left: 0;
+  }
+
+  .ln.pl .t small {
+    grid-column: 1 / -1;
+  }
+
+  .ln.pl .when.nx {
+    min-width: 0;
+  }
+}
+
+/* When it runs next, or a word on how a run went. */
+.when {
+  font-size: var(--fs-small);
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+/* Asking first, inside a popover: the question, then its two answers. */
+.pl-ask {
+  display: grid;
+  gap: 4px;
+  padding: 2px 4px 6px;
+  max-width: 300px;
+}
+
+.pl-ask .hd {
+  overflow-wrap: anywhere;
+}
+
+.pl-ask > span {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 4px 4px 0;
+}
+
+.when[data-bad] {
+  color: var(--bad);
+}
+
+/* What is in it lays itself out by the page's width, not the window's. */
+.pgin.placed > .placebody {
+  container-type: inline-size;
+}

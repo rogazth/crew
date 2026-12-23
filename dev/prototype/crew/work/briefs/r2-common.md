@@ -1,0 +1,7 @@
+# Round 2 (AUDITORIA section 3): common
+
+Read `work/briefs/common.md` first: same prototype, rules, tools and traps. Round 1 closed sections 1 and 2 of AUDITORIA; now section 3: what the real app has and the prototype doesn't show yet. The prototype is of the **whole app**: each piece must exist, work in the prototype's fake data, and look like it belongs (kit pieces, same rhythm as round 1). Read AUDITORIA section 3 and section 4 (when it's done).
+- Start from the real app's source in `refs/app-src/` (named per brief): reproduce the behavior and states, not the code, and present it better. If something needs a product decision, propose a version, build it, and list it in your report under "For the user".
+- Don't regress round 1: `work/snap-r1c/` is the accepted state; compare your screens against it with `work/compare/compare.mjs`, and every visual change outside your feature must be intended and reported.
+- Data: add what you need to `app/data.js`/`app/state.js` with small local edits (usual, busy, new and stress). A demo control in the black selector bar is NOT the way to reach a state: states must be reachable in the app itself (a session that is asking, a machine that is off...). If a state can only be shown by a URL param for review (e.g. `?sys=offline`), add the param and document it at the top of index.html.
+- Captures in `work/r2/<you>/`. Report: per feature, what exists now and capture path; what you changed outside your files; For the user.

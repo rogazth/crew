@@ -1,0 +1,45 @@
+/* Routines. */
+
+/* A word on a run or a routine, plain: red when it failed, blue when it waits on you, grey otherwise. */
+.rtag {
+  flex: none;
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+.rtag[data-k="bad"] {
+  color: var(--bad);
+}
+
+.rtag[data-k="wait"] {
+  color: var(--info);
+}
+
+/* When it runs next: a column of its own, so the times line up. */
+.when.nx {
+  min-width: 128px;
+  text-align: right;
+}
+
+/* What it does, and beside it what it did. They stack when the page is under 900px (its body, 836). */
+.beside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 0 56px;
+}
+
+.beside .sec:first-child {
+  margin-top: 20px;
+}
+
+@container (max-width: 835px) {
+  .beside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .beside > aside > .sec:first-child {
+    margin-top: 36px;
+  }
+}

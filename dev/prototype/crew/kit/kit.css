@@ -1,0 +1,2041 @@
+/* PROTOTYPE, throwaway. The kit: every piece kit.js draws, and the tokens they read. Hover and selection only change colour, never a size or a place. */
+
+/* Tokens: fonts, colour, ink, surfaces, shadows. Light first, then dark. */
+
+@font-face {
+  font-family: "Hanken Grotesk";
+  src: url(../fonts/hanken.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+}
+
+:root {
+  --ground: #f7f7f7;
+  --sheet: #fff;
+  --panelbg: #fff;
+  --card: #fff;
+  --well: #f4f4f4;
+  /* Depth, three steps: the sheet; the tray, a group sunk into it (a tone, no edge, no rules); and what you can press or type in, raised in --card. */
+  --tray: rgb(0 0 0 / 0.036);
+  --side: #f7f7f7; /* a dialog's first column, as the window's sidebar */
+  --t1: rgb(0 0 0 / 0.88);
+  --t2: rgb(0 0 0 / 0.62);
+  /* t3 and t4 clear AA (4.5:1) on white, on the ground and on every material: under 0.54 black, grey text on white fails. */
+  --t3: rgb(0 0 0 / 0.56);
+  --t4: rgb(0 0 0 / 0.55);
+  --on: rgb(0 0 0 / 0.055);
+  --hover: rgb(0 0 0 / 0.035);
+  --box: rgb(0 0 0 / 0.04);
+  --quiet: rgb(0 0 0 / 0.45); /* the way back: a breadcrumb's steps, a back link */
+  --line: rgb(0 0 0 / 0.065);
+  --imgline: rgb(0 0 0 / 0.1);
+  --ring: 0 0 0 0.5px rgb(0 0 0 / 0.08);
+  --lift: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 1px 1px -1px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.05);
+  --float: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 10px 28px -8px rgb(0 0 0 / 0.16), 0 2px 6px -2px rgb(0 0 0 / 0.06);
+  --ink: #1c1c1d;
+  --onink: #fff;
+  --info: #0070d6;
+  --tint: rgb(1 144 254 / 0.07);
+  --tint2: rgb(1 144 254 / 0.17);
+  --bad: #d92d20;
+  --warn: #c77700;
+  --sel: rgb(0 0 0 / 0.055);
+  --selring: none;
+  --btn: var(--ink);
+  --onbtn: var(--onink);
+  --btnring: none;
+  --pop: #fff;
+  --isle: var(--ground);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --font: "Hanken Grotesk", -apple-system, system-ui, sans-serif;
+  /* Type, for Hanken: at the same px it reads smaller than Inter (x-height 0.49 against 0.55), so each step is half a px to a px above affectUI's Inter and weighs the same.
+     Measured as ink and width of the same line against Inter: Hanken 13.5 / 400 matches Inter 13 / 400, 13.5 / 500 matches 13 / 500, 25 / 560 matches 24 / 500. Line heights stay on affectUI's grid. */
+  --fs-mini: 12px; /* Inter 11.5: faces, table heads */
+  --fs-small: 12.5px; /* Inter 12: small data, tooltips, panel headings */
+  --fs-label: 13px; /* Inter 12.5: list group labels, segmented choices, the tray */
+  --fs-body: 13.5px; /* Inter 13: rows, buttons, fields, menus */
+  --fs-read: 14.5px; /* Inter 14: the conversation, the composer, documents */
+  --fs-head: 14.5px; /* Inter 14: section headings, the workspace name */
+  --fs-dialog: 19px; /* Inter 18: a dialog's title */
+  --fs-h1: 23px; /* Inter 22 */
+  --fs-title: 25px; /* Inter 24: a page's title */
+  --w-medium: 500;
+  --w-strong: 560; /* where Inter had 600: Hanken 600 at body size turns heavy */
+  --ls-title: -0.01em;
+  /* The page: one column and one title for Settings, the workspace dialog and a place's detail. As affectUI's settings:
+     a 696 column, the title 24/32 (Hanken 25) at the top of the sheet, 47px under its edge (the strip's 48 is that gap). */
+  --page-w: 696px;
+  --page-w-wide: 816px; /* a list that wants more room (pageOf/pageIn wide) */
+  --page-pad: 32px; /* each side, when the window is narrow */
+  --page-top: 0px; /* under the strip */
+  --title-fs: var(--fs-title);
+  --title-lh: 32px;
+  --title-w: var(--w-strong);
+  --title-fs-dialog: var(--fs-dialog); /* a dialog's page, one step down the same scale */
+  --title-lh-dialog: 28px;
+  /* What a meter has left to fill: firm enough to read on glass. */
+  --track: color-mix(in srgb, var(--t1) 13%, transparent);
+  /* Focus, one shape for all: a 1px edge and a 3px halo of ink, never blue (blue is "waits for you"). A field, a search or a select
+     is lit softly, 18% and 5.5% (--fieldring); a button the keys are on has only the edge to say so, 3:1 on what is behind
+     (--focusring). A page's name has the caret alone. In menus the active item is the pointer's grey instead. */
+  --focus: color-mix(in srgb, var(--t1) 50%, transparent);
+  --focus-field: color-mix(in srgb, var(--t1) 20.5%, transparent);
+  --halo: color-mix(in srgb, var(--t1) 6.3%, transparent);
+  --focusring: 0 0 0 1px var(--focus), 0 0 0 4px var(--halo);
+  --fieldring: 0 0 0 1px var(--focus-field), 0 0 0 4px var(--halo);
+  --col: #fcfcfc;
+  /* Containers (B4b). The popover surface: every popover, pill, hint, toast and tip reads these, and app/materials.css restyles them here and nowhere else. */
+  --pop-shadow: var(--float);
+  /* Dialogs and the search: one opaque sheet (--sheet), one hairline and one soft shadow, one radius, over a plain veil. */
+  --veil: rgb(0 0 0 / 0.35);
+  --dlg-edge: 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 16px 40px -12px rgb(0 0 0 / 0.24);
+  /* Corners: one scale for the whole app, and nothing outside it (tools/system.mjs checks it).
+     r1 what sits inside a control (a key, a tag, a check). r2 a control and a row. r3 a surface: a sheet, a group, a card, a popover, a
+     dialog. r4 the composer alone. A thing inside another follows it: outer corner = inner corner + the room between them (12 = 8 + 4). */
+  --r1: 5px;
+  --r2: 8px;
+  --r3: 12px;
+  --r4: 16px;
+  --pop-ink: #1c1c1d; /* the dark surface of a toast and a tip */
+  --mono: 12.5px/20px ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0e0e0f;
+  --sheet: #151516;
+  --panelbg: #1a1a1c;
+  --card: #232325;
+  --well: #1c1c1e;
+  --tray: rgb(255 255 255 / 0.04);
+  --side: #101011;
+  --t1: rgb(255 255 255 / 0.92);
+  --t2: rgb(255 255 255 / 0.66);
+  --t3: rgb(255 255 255 / 0.52);
+  --t4: rgb(255 255 255 / 0.47);
+  --on: rgb(255 255 255 / 0.09);
+  --hover: rgb(255 255 255 / 0.05);
+  --box: rgb(255 255 255 / 0.06);
+  --quiet: rgb(255 255 255 / 0.5);
+  --line: rgb(255 255 255 / 0.075);
+  --imgline: rgb(255 255 255 / 0.12);
+  --ring: 0 0 0 0.5px rgb(255 255 255 / 0.1);
+  --focus: color-mix(in srgb, var(--t1) 42%, transparent);
+  --lift: 0 0 0 0.5px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.4);
+  --float: 0 0 0 0.5px rgb(255 255 255 / 0.13), 0 16px 40px -8px rgb(0 0 0 / 0.7);
+  --veil: rgb(0 0 0 / 0.6);
+  --dlg-edge: 0 0 0 0.5px rgb(255 255 255 / 0.16), 0 16px 40px -12px rgb(0 0 0 / 0.7);
+  --ink: #f1f1f2;
+  --onink: #161617;
+  --info: #4ba3f5;
+  --tint: rgb(75 163 245 / 0.13);
+  --tint2: rgb(75 163 245 / 0.26);
+  --bad: #f2685e;
+  --warn: #f0a63c;
+  --sel: rgb(255 255 255 / 0.09);
+  --isle: #1a1a1c;
+  --pop: #222224;
+  --col: #121213;
+  --pop-ink: #3a3a3d;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* Base: the reset and the bare elements every surface shares. */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #ddd;
+}
+
+[data-theme="dark"],
+[data-theme="dark"] body {
+  background: #000;
+}
+
+body {
+  font: 400 var(--fs-body)/18px var(--font);
+  color: var(--t2);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.talk,
+.doc,
+.site,
+.term,
+table,
+input,
+textarea {
+  user-select: text;
+}
+
+::selection {
+  background: rgb(1 144 254 / 0.2);
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+  outline: none;
+  text-align: left;
+}
+
+button {
+  cursor: default;
+}
+
+button:focus-visible,
+.dial:focus-visible {
+  box-shadow: var(--focusring) !important;
+}
+
+/* A select, and the sidebar's search, are fields that happen to be buttons: a field's focus. */
+:is(.bt[data-pop="sel"], .field):focus-visible {
+  box-shadow: var(--fieldring) !important;
+}
+
+/* What is filled with ink would swallow the edge: there it stands off a hair. */
+:is(.bt[data-bt="main"], .send, .sw[aria-checked="true"]):focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: 1.5px;
+  box-shadow: 0 0 0 5.5px var(--halo) !important;
+}
+
+/* In a menu the item the keys are on is lit as the pointer lights it: a grey fill, no ring. The one light (.hl) goes to it;
+   where there is no light, the item fills itself. A list's row is lit the same and has the edge, inside, where nothing cuts it. */
+:is(.item, .row, [role="menuitem"], [role="option"]):focus-visible {
+  box-shadow: none !important;
+}
+
+.item:focus-visible,
+[role="menuitem"]:focus-visible,
+[role="option"]:focus-visible {
+  background: var(--on);
+}
+
+.hl[data-on] ~ :focus-visible {
+  background: none;
+}
+
+.row:focus-visible {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--focus) !important;
+  color: var(--t1);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--t3);
+  opacity: 1;
+}
+
+svg,
+img {
+  display: block;
+  flex: none;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+pre {
+  margin: 0;
+  padding: 0;
+}
+
+b {
+  font-weight: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+em,
+i {
+  font-style: normal;
+}
+
+/* Numbers that line up or change in place: usage, prices, times, sizes, table cells, timers, zoom. Hanken's figures are already one width each (it has no tnum feature to turn on); this keeps it true for the fallback fonts. */
+em,
+time,
+small,
+td,
+th,
+kbd,
+.fx,
+.sum,
+[data-n] {
+  font-variant-numeric: tabular-nums;
+}
+
+hr {
+  border: 0;
+  height: 1px;
+  background: var(--line);
+  margin: 4px 8px;
+  flex: none;
+}
+
+small {
+  font-size: var(--fs-small);
+  color: var(--t3);
+}
+
+.gap {
+  flex: 1;
+}
+
+.scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  min-height: 0;
+}
+
+/* Titles, by role. A bare h1 is a document's title (a file, a site, the start of a session). A page's title is .page h1; a frame that holds pages (the dialog) sets --pt and --pt-lh. */
+h1 {
+  font-size: var(--fs-h1);
+  line-height: 28px;
+  font-weight: var(--w-strong);
+  letter-spacing: var(--ls-title);
+  color: var(--t1);
+}
+
+.fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 260ms var(--ease),
+    opacity 160ms;
+}
+
+.fold > div {
+  min-height: 0;
+  overflow: clip;
+  visibility: hidden;
+  transition: visibility 0s 260ms;
+}
+
+[data-open] > .fold,
+.fold[data-open],
+[aria-expanded="true"] + .fold {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+:is([data-open] > .fold, .fold[data-open], [aria-expanded="true"] + .fold) > div {
+  visibility: visible;
+  transition: none;
+  overflow-clip-margin: 4px; /* a focus halo */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Pieces: what kit.js draws. Buttons, dots, marks, tiles, lines, sections, cards, pages, fields, switches, segmented choices. */
+
+.spin {
+  color: var(--t3);
+  animation: turn 1.1s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    rotate: 360deg;
+  }
+}
+
+.mk {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+i.mk {
+  background: var(--t1);
+  -webkit-mask: var(--m) center / contain no-repeat;
+  mask: var(--m) center / contain no-repeat;
+}
+
+.tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--z);
+  height: var(--z);
+  border-radius: calc(var(--z) * 0.28);
+  background: var(--box);
+  color: var(--t1);
+  font: 600 calc(var(--z) * 0.42) / 1 var(--font);
+}
+
+.tile[data-mark] svg {
+  width: 76%;
+}
+
+/* A picture has a hairline inside its edge, so one with a white (or black) ground still has a shape. It takes no room. */
+.tile[data-img] {
+  overflow: hidden;
+  background: none;
+  outline: 1px solid var(--imgline);
+  outline-offset: -1px;
+}
+
+.tile[data-img] img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lead {
+  flex: none;
+  width: 20px;
+  display: grid;
+  place-items: center;
+}
+
+/* The card: the surface of a card you press (a folder, a cover, the update) and of a group in the panel. In a page's section it draws nothing (.sec, below). */
+.card {
+  border-radius: var(--r3);
+  background: var(--card);
+  box-shadow: var(--lift);
+  color: var(--t1);
+}
+
+button.card {
+  transition: background-color 120ms;
+}
+
+button.card:hover {
+  background: color-mix(in srgb, var(--card), var(--t1) 3%);
+}
+
+.t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.t b {
+  font-weight: 500;
+}
+
+.t small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 17px;
+}
+
+/* The holder: an icon or a face on a soft square, any size (--z, 28px by default), or round. */
+.box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--z, 28px);
+  height: var(--z, 28px);
+  border-radius: calc(var(--z, 28px) * 0.28);
+  background: var(--box);
+  color: var(--t2);
+}
+
+.box[data-round] {
+  border-radius: 50%;
+}
+
+.page {
+  flex: 1;
+  user-select: none;
+}
+
+.pgin {
+  max-width: calc(var(--page-w) + 2 * var(--page-pad));
+  margin: 0 auto;
+  padding: var(--page-top) var(--page-pad) 72px;
+}
+
+.pgin.wide {
+  max-width: calc(var(--page-w-wide) + 2 * var(--page-pad));
+}
+
+.pgin > header {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 32px;
+}
+
+.pgin > header > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.page h1 {
+  font-size: var(--pt, var(--title-fs));
+  line-height: var(--pt-lh, var(--title-lh));
+  font-weight: var(--title-w);
+  letter-spacing: var(--ls-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+header p {
+  margin-top: 3px;
+  color: var(--t2);
+}
+
+header > .lead {
+  width: 38px;
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The small heading, by role (hd() in kit.js). A group's label: small, medium, grey. nav: the sidebar's, lighter. head: a page section's, in ink. Where it sits sets its spacing. */
+.hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-small);
+  line-height: 16px;
+  font-weight: var(--w-medium);
+  color: var(--t3);
+}
+
+.hd[data-as="nav"] {
+  font-size: var(--fs-label);
+  font-weight: 400;
+  color: var(--t4);
+}
+
+.hd[data-as="head"] {
+  font-size: var(--fs-head);
+  line-height: 20px;
+  color: var(--t1);
+}
+
+/* The section and its tray. The tray is the one way to group lines, in Settings, the dialogs, a place and the panel: a tone sunk into the
+   sheet, with no edge and no rules between lines. What you can press or type in stands on it, raised and white. */
+.sec {
+  margin-top: 28px;
+}
+
+.sec + .sec {
+  margin-top: 32px;
+}
+
+.sec + .sec:not(:has(> .hd)) {
+  margin-top: 12px;
+}
+
+.win .sec {
+  margin-top: 12px;
+}
+
+.win .sec + .sec:has(> .hd) {
+  margin-top: 24px;
+}
+
+.sec > .hd {
+  margin-bottom: 10px;
+}
+
+.sec > .hd > img,
+.sec > .hd > .mk {
+  flex: none;
+}
+
+.sec > .hd + p {
+  margin: -6px 0 10px;
+  color: var(--t3);
+}
+
+.sec > .card {
+  padding: 4px;
+  border-radius: var(--r3);
+  background: var(--tray);
+  box-shadow: none;
+}
+
+/* In the dark a tone gives less, so what stands on one is lit more. */
+[data-theme="dark"] :is(.sec > .card, .ptiles, .win nav) {
+  --card: rgb(255 255 255 / 0.105);
+}
+
+.sec > .card + .card {
+  margin-top: 8px;
+}
+
+/* A line: 44px, its words 12px in from the tray's edge. Its name is regular; beside a mark, medium. */
+.ln {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 8px 6px 12px;
+}
+
+.ln > .t:last-child,
+.ln > .sw:last-child,
+.ln > .pend:has(> .sw:last-child, > .pchev:last-child),
+.ln > .pchev:last-child,
+.ln > .pmut:last-child {
+  margin-right: 4px;
+}
+
+.ln .t {
+  flex: 1;
+}
+
+.ln .t b {
+  color: var(--t1);
+  line-height: 20px;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.ln:has(> .box) .t b {
+  font-weight: var(--w-medium);
+}
+
+.ln .t small {
+  white-space: normal;
+  line-height: 16px;
+}
+
+.ln[data-off] .t b {
+  color: var(--t3);
+}
+
+.ln.tall {
+  display: grid;
+  gap: 6px;
+  padding: 10px 8px 8px 12px;
+}
+
+.ln.tall > .fld,
+.ln.tall > textarea {
+  width: calc(100% + 4px);
+  margin-left: -4px;
+}
+
+/* What leads a line. A logo, a letter or a line icon stands on a small raised tile; a face or one of the app's own objects (a file, a
+   service) is already a shape of its own, and stands bare. Both take the same room. */
+.ln .box {
+  --z: 28px;
+  margin-left: -4px;
+  border-radius: var(--r2);
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+
+.ln .box:has(> :is(.face, .kind, .ring)) {
+  background: none;
+  box-shadow: none;
+}
+
+.ln .box > img:not(.face) {
+  max-width: 17px;
+  max-height: 17px;
+  object-fit: contain;
+}
+
+[data-theme="dark"] img[data-mono] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+.ln .box b {
+  font-weight: var(--w-strong);
+  font-size: var(--fs-small);
+}
+
+.ln:has(.hit) > :not(.hit, .t, .box) {
+  position: relative;
+  z-index: 1;
+}
+
+/* A line you can press lights under the pointer, inside the tray's 4px, its corners following the tray's. */
+.hit {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r2);
+  transition: background-color 120ms;
+}
+
+.hit:hover {
+  background: var(--hover);
+}
+
+/* The panel's sections are the same trays, a step tighter. */
+.sec[data-side],
+.sec[data-side] + .sec[data-side] {
+  margin-top: 22px;
+}
+
+.sec[data-side] > .hd {
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+
+:is(.sec[data-side], .xchg) .ln {
+  gap: 10px;
+  min-height: 40px;
+}
+
+[data-bad] {
+  color: var(--bad);
+}
+
+/* What you type in is one thing (.fld), a name like any other text: the select's height, corner, white and hairline, with its label beside
+   it or over it. .find is the same with something beside the words (an icon). The only other shape is the search that heads a popover.
+   Focus is one soft light, and it never moves anything. */
+.fld {
+  width: 240px;
+  height: var(--h-md);
+  padding: 0 10px;
+  border-radius: var(--r2);
+  background: var(--card);
+  box-shadow: var(--lift);
+  color: var(--t1);
+  transition: box-shadow 120ms;
+}
+
+textarea.fld {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 6px 10px;
+  line-height: 20px;
+  resize: none;
+  field-sizing: content;
+  min-height: 56px;
+}
+
+.fld:focus {
+  box-shadow: var(--fieldring);
+}
+
+.none {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  padding-bottom: 8vh;
+  color: var(--t3);
+}
+
+/* In a dialog it stands in the middle of the sheet. */
+.win .none {
+  min-height: 380px;
+  padding-bottom: 0;
+}
+
+.none .box {
+  margin-bottom: 8px;
+}
+
+.none b {
+  font-weight: 500;
+  color: var(--t1);
+}
+
+.none .bt {
+  margin-top: 12px;
+}
+
+/* Frames: popovers, menu items and the dialog. */
+
+/* The popover surface: a menu or popover (.float), the composer's sheet, a pill (.review), the hint, Ask, and with data-ink the toast and the tip. */
+.pop {
+  border-radius: var(--r3);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  color: var(--t1);
+}
+
+.pop[data-ink] {
+  background: var(--pop-ink);
+  box-shadow: none;
+  color: #fff;
+}
+
+.float {
+  position: absolute;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 132px;
+  max-width: 300px;
+  padding: 4px;
+  animation: in 200ms var(--ease);
+}
+
+@keyframes in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+
+.float.out {
+  opacity: 0;
+  transition: opacity 100ms;
+  pointer-events: none;
+}
+
+.float .scroll {
+  position: relative;
+}
+
+.float .hd {
+  padding: 8px 8px 4px;
+}
+
+#dialog {
+  position: absolute;
+  inset: 0;
+  z-index: 18;
+  pointer-events: none;
+}
+
+.veil {
+  position: absolute;
+  inset: 0;
+  background: var(--veil);
+  opacity: 0;
+  transition: opacity 200ms;
+}
+
+.win {
+  position: absolute;
+  left: 50%;
+  top: var(--dlg-top);
+  display: grid;
+  grid-template-columns: 212px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: min(780px, calc(100% - 40px));
+  height: min(560px, calc(100% - 40px));
+  border-radius: var(--r3);
+  background: var(--sheet);
+  box-shadow: var(--dlg-edge);
+  overflow: hidden;
+  outline: none;
+  --title-fs: var(--title-fs-dialog);
+  --title-lh: var(--title-lh-dialog);
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, 8px);
+  transition:
+    opacity 160ms,
+    transform 240ms var(--ease),
+    visibility 0s 240ms;
+}
+
+#dialog[data-on="yes"] {
+  pointer-events: auto;
+}
+
+#dialog[data-on="yes"] .veil {
+  opacity: 1;
+}
+
+#dialog[data-on="yes"] .win {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition-delay: 0s;
+}
+
+/* A question before something that matters (askFirst in kit.js): the dialogs' veil and sheet, over everything. */
+.asking {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+}
+
+.asking:not([data-on]) {
+  pointer-events: none;
+}
+
+.askbox {
+  position: relative;
+  width: min(400px, calc(100% - 32px));
+  padding: 20px;
+  border-radius: var(--r3);
+  background: var(--sheet);
+  box-shadow: var(--dlg-edge);
+  outline: none;
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 160ms,
+    transform 240ms var(--ease);
+}
+
+.asking[data-on] :is(.veil, .askbox) {
+  opacity: 1;
+  transform: none;
+}
+
+.askbox h2 {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: var(--w-strong);
+}
+
+.askbox p {
+  margin-top: 4px;
+  color: var(--t2);
+  line-height: 20px;
+}
+
+.askbox footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .askbox {
+    transition: none;
+  }
+}
+
+/* Inside the frame (frame() in kit.js): who it is about in the first column, on the sidebar's tone, and what you change on the sheet.
+   The same two columns in every dialog: a workspace's, a bot's, and making either. */
+.win nav {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px;
+  overflow: auto;
+  scrollbar-width: none;
+  background: var(--side);
+  box-shadow: inset -1px 0 0 var(--line);
+}
+
+/* idPane(): its picture, its name, and what can be done with the picture. */
+.idp {
+  flex: none;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 30px 8px 20px;
+  text-align: center;
+}
+
+.idpic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+}
+
+.idpic > button {
+  display: grid;
+  border-radius: calc(88px * 0.28);
+  transition: scale 200ms var(--ease);
+}
+
+.idpic > button:active {
+  scale: 0.97;
+}
+
+/* Without an image it is a raised tile, as every mark on a tone is. */
+.idpic .tile:not([data-img]) {
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+
+.idpic .tile > svg[stroke] {
+  color: var(--t3);
+}
+
+.idname {
+  max-width: 100%;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: var(--w-strong);
+  color: var(--t1);
+}
+
+.idname[data-empty] {
+  color: var(--t3);
+}
+
+.win > .pane {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* A switch that can't change now (a connector signed out) is off and still. */
+.win .sw:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.win > .pane > .page {
+  width: 100%;
+}
+
+.win .pgin {
+  padding: 20px 24px 28px;
+}
+
+/* Shared, not yet in kit.js: drawn by hand in more than one surface (see KIT.md, "The same thing, drawn two ways"). */
+
+:is(.row, .tab) .mk {
+  filter: grayscale(1);
+  opacity: 0.6;
+  transition: opacity 120ms;
+}
+
+:is(.row[aria-current], .tab[data-on]) .mk {
+  filter: none;
+  opacity: 1;
+}
+
+.shine {
+  background: linear-gradient(90deg, var(--t3) 35%, var(--t1) 50%, var(--t3) 65%) 100% 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shine 2.2s linear infinite;
+}
+
+@keyframes shine {
+  to {
+    background-position: -50% 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+@keyframes seen {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Containers (B4b), the rest: the badge, the meters, code. */
+
+/* byFace(): who made or changed it. */
+.who {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+/* Meters (meter() and ring() in kit.js). What is left in ink; amber when it runs low, red when it is about out. */
+[data-low="soon"] {
+  --low: var(--warn);
+}
+
+[data-low="stop"] {
+  --low: var(--bad);
+}
+
+em[data-low] {
+  color: var(--low) !important;
+}
+
+.track {
+  position: relative;
+  display: block;
+  height: 5px;
+  border-radius: var(--r1);
+  background: linear-gradient(90deg, var(--low, var(--t2)) var(--p), var(--track) 0);
+}
+
+.track i {
+  position: absolute;
+  left: var(--at);
+  top: -2.5px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  border-radius: var(--r1);
+  background: var(--t1);
+  box-shadow: 0 0 0 1.5px var(--pop);
+}
+
+.ring {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--ring-z, 28px);
+  height: var(--ring-z, 28px);
+}
+
+.ring svg {
+  grid-area: 1 / 1;
+  rotate: -90deg;
+  fill: none;
+  stroke: var(--low, var(--t2));
+  stroke-width: 2.6;
+}
+
+.ring circle:first-child {
+  stroke: var(--track);
+}
+
+.ring circle:last-child {
+  transition: stroke-dashoffset 500ms var(--ease);
+}
+
+.ring > :not(svg) {
+  grid-area: 1 / 1;
+  width: calc(var(--ring-z, 28px) * 0.46);
+  height: calc(var(--ring-z, 28px) * 0.46);
+}
+
+/* crumbs(): where you are, as plain words with a slash between: the steps back in grey, where you are in ink. One button (data-one) when it opens a menu. */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-label);
+  line-height: 20px;
+  color: var(--quiet);
+}
+
+.crumbs > i {
+  flex: none;
+  font-style: normal;
+  opacity: 0.6;
+}
+
+.crumbs > svg {
+  flex: none;
+  color: var(--t4);
+}
+
+.crumbs > :not(svg, i) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+nav.crumbs > :not(b, i) {
+  flex: none;
+  max-width: 40%;
+}
+
+nav.crumbs > button {
+  transition: color 120ms;
+}
+
+nav.crumbs > button:hover {
+  color: var(--t1);
+}
+
+.crumbs b {
+  color: var(--t1);
+  font-weight: var(--w-medium);
+}
+
+button.crumbs {
+  height: var(--h-sm);
+  padding: 0 8px;
+  border-radius: var(--r2);
+  transition: background-color 120ms;
+}
+
+button.crumbs > svg {
+  margin-left: -4px;
+}
+
+button.crumbs:is(:hover, [aria-expanded="true"]) {
+  background: var(--on);
+}
+
+/* code(): what a program printed. Bare in the terminal, in a box on a page. .mono sets a field in the same type. */
+.mono,
+.code {
+  font: var(--mono);
+}
+
+.code {
+  color: var(--t2);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.code:not([data-bare]) {
+  padding: 12px 16px;
+  border-radius: var(--r3);
+  background: var(--tray);
+}
+
+/* End of containers (B4b). */
+
+.more {
+  margin-top: 10px;
+}
+
+/* Controls (B4a): what kit.js draws in "Controls (B4a)". Buttons, chips, menu items, rows, switches, choices,
+   search fields and the status dot. Two heights and one radius for each; hover and selection only change colour. */
+
+:root {
+  --h-sm: 28px; /* small buttons, the icon square, chips, segments */
+  --h-md: 32px; /* buttons, fields, choices, chips that stand alone */
+  --h-row: 30px; /* a row in a list */
+  --h-item: 32px; /* an item in a menu */
+  --pad-sm: 10px;
+  --pad-md: 12px;
+}
+
+/* The icon square. */
+.sq {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--h-sm);
+  height: var(--h-sm);
+  border-radius: var(--r2);
+  color: var(--t3);
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+
+.sq:hover,
+.sq[aria-expanded="true"] {
+  background: var(--on);
+  color: var(--t1);
+}
+
+/* Raised, for the one thing a line is there to do (connect). It is seen, so its edge ends the line, not its glyph. */
+.sq[data-look="raise"],
+.sq[data-look="raise"]:hover {
+  background: var(--card);
+  box-shadow: var(--lift);
+  color: var(--t2);
+}
+
+.sq[data-look="raise"]:hover {
+  background: color-mix(in srgb, var(--card), var(--t1) 4%);
+  color: var(--t1);
+}
+
+.sq:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Buttons with words: raised (the default), main (filled), quiet (text). */
+.bt {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: var(--h-md);
+  padding: 0 var(--pad-md);
+  border-radius: var(--r2);
+  background: var(--card);
+  box-shadow: var(--lift);
+  color: var(--t1);
+  font-weight: var(--w-medium);
+  white-space: nowrap;
+  transition:
+    background-color 120ms,
+    color 120ms,
+    opacity 120ms;
+}
+
+.bt[data-z="sm"] {
+  gap: 6px;
+  height: var(--h-sm);
+  padding: 0 var(--pad-sm);
+  border-radius: var(--r2);
+}
+
+.bt:hover,
+.bt[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--card), var(--t1) 4%);
+}
+
+.bt svg:not(.kind) {
+  color: var(--t3);
+}
+
+.bt[data-pop] {
+  justify-content: start;
+  min-width: 132px;
+  font-weight: 400;
+}
+
+.bt[data-pop] b {
+  flex: 1;
+}
+
+.bt[data-bt="main"],
+.bt[data-bt="main"]:hover {
+  background: var(--btn);
+  color: var(--onbtn);
+  box-shadow: var(--btnring);
+}
+
+.bt[data-bt="main"]:hover {
+  opacity: 0.86;
+}
+
+.bt[data-bt="main"] svg:not(.kind) {
+  color: inherit;
+}
+
+.bt[data-bt="quiet"] {
+  background: none;
+  box-shadow: none;
+  color: var(--t2);
+}
+
+.bt[data-bt="quiet"]:hover,
+.bt[data-bt="quiet"][aria-expanded="true"] {
+  background: var(--on);
+  color: var(--t1);
+}
+
+.bt[data-tone="bad"] {
+  color: var(--bad);
+}
+
+.bt[data-tone="info"] {
+  color: var(--info);
+}
+
+.bt[data-tone] svg:not(.kind) {
+  color: inherit;
+}
+
+.bt:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Chips: small things to open, or facts (a span). */
+.chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: var(--h-sm);
+  padding: 0 9px 0 8px;
+  border-radius: var(--r2);
+  color: var(--t1);
+  white-space: nowrap;
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+
+.chip[data-z="md"] {
+  gap: 7px;
+  height: var(--h-md);
+  padding: 0 11px 0 8px;
+  border-radius: var(--r2);
+}
+
+.chip > span:not(.face),
+.chip > svg:last-child:not(:only-child):not(.kind) {
+  color: var(--t3);
+}
+
+.chip[data-look="soft"] {
+  color: var(--t3);
+}
+
+button.chip:hover,
+.chip[aria-expanded="true"] {
+  background: var(--on);
+  color: var(--t1);
+}
+
+.chip[data-look="raise"] {
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+
+button.chip[data-look="raise"]:hover {
+  background: color-mix(in srgb, var(--card), var(--t1) 4%);
+}
+
+.chip[data-tone="bad"],
+button.chip[data-tone="bad"]:hover {
+  color: var(--bad);
+}
+
+/* The status dot: blue waits for you, red stopped. */
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--info);
+}
+
+.dot[data-w="stop"] {
+  background: var(--bad);
+}
+
+/* Menu items. One height; the short fact comes right after the name; check, dot or chevron in the one column at the end. */
+.item {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: var(--h-item);
+  padding: 0 9px 0 6px;
+  border-radius: var(--r2);
+  color: var(--t1);
+}
+
+.item:not(:has(.lead)) {
+  padding-left: 10px;
+}
+
+.item .lead {
+  color: var(--t3);
+}
+
+.item b {
+  flex: 1;
+}
+
+.item b:has(+ small) {
+  flex: 0 1 auto;
+}
+
+.item small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ok {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  align-items: center;
+  min-width: 14px;
+  margin-left: 8px;
+  color: var(--t2);
+}
+
+.hl {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: var(--r2);
+  background: var(--on);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 150ms var(--ease),
+    height 150ms var(--ease),
+    opacity 100ms;
+}
+
+.hl[data-on] {
+  opacity: 1;
+}
+
+/* Rows in a list. The one shown has the selected fill; nothing changes weight. */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: var(--h-row);
+  padding: 0 8px 0 4px;
+  border-radius: var(--r2);
+  color: var(--t2);
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+
+.row b {
+  flex: 1;
+}
+
+.row .lead {
+  color: var(--t3);
+}
+
+.row[aria-current] .lead {
+  color: var(--t1);
+}
+
+.row:hover {
+  background: var(--hover);
+  color: var(--t1);
+}
+
+/* Unread is ink alone: full ink until it is read, then the row's own. One weight, so nothing moves when it is opened. */
+.row[data-new] {
+  color: var(--t1);
+}
+
+.row[aria-current] {
+  background: var(--sel);
+  box-shadow: var(--selring);
+  color: var(--t1);
+}
+
+.row.more {
+  color: var(--t3);
+}
+
+.tail {
+  flex: none;
+  min-width: 16px;
+  height: 18px;
+  display: grid;
+  justify-items: end;
+  align-items: center;
+}
+
+/* The switch. */
+.sw {
+  flex: none;
+  width: 32px;
+  height: 20px;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--t1) 16%, transparent);
+  transition: background-color 180ms;
+}
+
+.sw i {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  transition: transform 180ms var(--ease);
+}
+
+.sw[aria-checked="true"] {
+  background: var(--ink);
+}
+
+.sw[aria-checked="true"] i {
+  transform: translateX(12px);
+  background: var(--onink);
+}
+
+/* One of a few: words (seg, 32 in all) or pictures (picks). The chosen one is raised, or ringed; the words never change weight. */
+.seg {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(var(--n), 1fr);
+  padding: 2px;
+  border-radius: calc(var(--r2) + 2px);
+  background: var(--box);
+}
+
+.seg > i {
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: calc((100% - 4px) / var(--n));
+  border-radius: var(--r2);
+  background: var(--card);
+  box-shadow: var(--lift);
+  transform: translateX(calc(100% * var(--at)));
+  transition: transform 220ms var(--ease);
+}
+
+.seg button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--h-sm);
+  padding: 0 11px;
+  border-radius: var(--r2);
+  font-size: var(--fs-label);
+  font-weight: var(--w-medium);
+  color: var(--t2);
+}
+
+.seg button:hover,
+.seg [aria-checked="true"] {
+  color: var(--t1);
+}
+
+.seg svg {
+  color: var(--t3);
+}
+
+.picks {
+  display: grid;
+  grid-template-columns: repeat(var(--n), 1fr);
+  gap: 10px;
+  padding: 12px;
+}
+
+.picks button {
+  border-radius: var(--r2);
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding-bottom: 2px;
+  font-size: var(--fs-label);
+  font-weight: var(--w-medium);
+  color: var(--t2);
+}
+
+/* The keys' edge stands off the picture and its name, so it never reads as the picked one's. */
+.picks button:focus-visible {
+  box-shadow: 0 0 0 4px var(--halo) !important;
+  outline: 1px solid var(--focus);
+  outline-offset: 4px;
+}
+
+.picks button:hover,
+.picks [aria-pressed="true"] {
+  color: var(--t1);
+}
+
+.shot {
+  display: block;
+  width: 100%;
+  aspect-ratio: 76 / 48;
+  position: relative;
+  border-radius: var(--r2);
+  overflow: hidden;
+}
+
+/* Its edge is drawn over the picture, inside it: a hairline, and 1.5px of ink on the chosen one, so nothing changes size. */
+.shot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.picks [aria-pressed="true"] .shot::after {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+/* A framed field with something beside its words: a search, an address, an answer with its arrow. At the head of a popover,
+   flat with a line under it. */
+.find {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--h-md);
+  padding: 0 10px;
+  border-radius: var(--r2);
+  background: var(--card);
+  box-shadow: var(--lift);
+  font-size: var(--fs-body);
+  color: var(--t3);
+  transition: box-shadow 120ms;
+}
+
+.find input {
+  flex: 1;
+  min-width: 0;
+  color: var(--t1);
+}
+
+.find:where(:has(input:focus)) {
+  box-shadow: var(--fieldring);
+}
+
+.find[data-z="top"] {
+  gap: 9px;
+  height: 42px;
+  margin: -4px -4px 4px;
+  padding: 0 13px;
+  border-radius: 0;
+  background: none;
+  box-shadow: 0 1px var(--line);
+  font-size: var(--fs-read);
+}
+
+/* End of controls (B4a). */
+
+/* Places (routines, services, library). */
+/* The frame every view of a place shares (pageIn), as affectUI's folder page: the way back, the title's row, then the body, all from one left edge. */
+.pgin.placed {
+  --pt: 24px;
+  --title-w: 500;
+  max-width: none;
+  padding-top: 12px;
+}
+
+.wayback {
+  display: flex;
+  height: 20px;
+  margin-bottom: 20px;
+}
+
+.wayback button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-label);
+  line-height: 20px;
+  color: var(--quiet);
+  transition: color 120ms;
+}
+
+.wayback button:hover {
+  color: var(--t1);
+}
+
+.wayback span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.placed > header {
+  gap: 12px;
+}
+
+.placed > header > .lead {
+  width: 24px;
+}
+
+.placed > header > .right {
+  gap: 8px;
+}
+
+.placebody > .sec:first-child,
+.placebody > .pls > .sec:first-child {
+  margin-top: 20px;
+}
+
+.placed[data-form] {
+  max-width: calc(var(--page-w) + 2 * var(--page-pad));
+  margin: 0;
+}
+
+/* A line of a list you can write over (a rule, a memory): its words read as the line's until you go to it, then it is the field. */
+.inp {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: var(--h-md);
+  margin-left: -8px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--r2);
+  background: none;
+  color: var(--t1);
+  text-overflow: ellipsis;
+  transition:
+    background 120ms,
+    box-shadow 120ms;
+}
+
+.inp:hover {
+  background: var(--hover);
+}
+
+.inp:focus {
+  background: var(--card);
+  box-shadow: var(--fieldring);
+}
+
+/* End of places. */
+
+/* R1f: a dialog's page whose head and foot stay put (pageFixed in kit.js): only the middle scrolls, and it fades where it is cut,
+   no more than the space above a row's name. [data-fade] works on any .scroll. */
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes fade-top {
+  from {
+    --fade-top: 0px;
+  }
+  to {
+    --fade-top: 12px;
+  }
+}
+
+@keyframes fade-end {
+  from {
+    --fade-end: 12px;
+  }
+  to {
+    --fade-end: 0px;
+  }
+}
+
+.scroll[data-fade] {
+  mask-image: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent);
+  animation:
+    fade-top 1ms linear both,
+    fade-end 1ms linear both;
+  animation-timeline: scroll(self);
+  animation-range:
+    0% 12px,
+    calc(100% - 12px) 100%;
+}
+
+.page.dpage {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.page.dpage > .phead {
+  flex: none;
+  width: 100%;
+  padding-bottom: 0;
+}
+
+.page.dpage > .scroll {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.page.dpage > .scroll > .pgin {
+  padding-top: 0;
+}
+
+.page.dpage > .pfoot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px 20px;
+}
+
+/* Search (R2d): the menu item with a second line (miTwo). The lead and the end sit on the first line; the second is quieter. */
+.item[data-two] {
+  align-items: flex-start;
+  height: auto;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.item[data-two] :is(.lead, .ok) {
+  height: 18px;
+}
+
+.item .two {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.item .one {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.item .one b {
+  flex: 0 1 auto;
+}
+
+.item .one small {
+  flex: 0 1 auto;
+}
+
+.item .said {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-small);
+  line-height: 16px;
+  color: var(--t3);
+}
+
+.item .said mark {
+  background: none;
+  color: var(--t1);
+}
+/* End of search. */
+
+/* Sidebar r2: the toasts you can act on (toastAct). #toast becomes a clear column of them, stacking downward, each its own pill
+   and as wide as the app's Toaster's. Only their insides take the pointer, and only while they show. */
+#toast:has(> .tact) {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: min(320px, calc(100% - 24px));
+  padding: 0;
+  overflow: visible;
+  background: none;
+  white-space: normal;
+}
+
+#toast[data-on="yes"] > .tact:not([data-out]) {
+  pointer-events: auto;
+}
+
+.tact {
+  --focus: rgb(255 255 255 / 0.7);
+  --halo: rgb(255 255 255 / 0.16);
+  --focusring: 0 0 0 1px var(--focus), 0 0 0 4px var(--halo);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 4px 4px 13px;
+  animation: tact-in 200ms var(--ease);
+  transition: opacity 160ms;
+}
+
+.tact[data-out] {
+  opacity: 0;
+}
+
+@keyframes tact-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+
+.tact:not(:has(.tbt)) {
+  padding-right: 13px;
+}
+
+.tact[data-two] {
+  padding-block: 8px;
+}
+
+.tact[data-go] .tx {
+  cursor: pointer;
+}
+
+.tact > .lead {
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-left: -3px;
+}
+
+.tact .tx {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tact[data-two] .tx {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+}
+
+.tact .tx > span,
+.tact .tx b > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tact[data-two] .tx > span {
+  font-size: var(--fs-small);
+  line-height: 16px;
+  color: rgb(255 255 255 / 0.7);
+}
+
+.tact .tx b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: var(--w-strong);
+}
+
+.tact .tx :is(.dot, .spin) {
+  flex: none;
+}
+
+.tact .tbt {
+  flex: none;
+  height: var(--h-sm);
+  padding: 0 10px;
+  border-radius: var(--r2);
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
+  font-weight: var(--w-strong);
+  transition: background 120ms;
+}
+
+.tact .tbt:hover {
+  background: rgb(255 255 255 / 0.2);
+}
+/* End of sidebar r2. */

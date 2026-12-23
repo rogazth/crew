@@ -1,0 +1,391 @@
+/* Tabs, in the middle and in the right panel. Each is as wide as its name, up to a cap, with one slot at its end
+   that holds its status or its X: hovering changes what the slot shows, never the size of anything. */
+
+#strip,
+#ptabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 48px;
+  padding: 0 12px 0 10px;
+  transition: padding 420ms var(--ease);
+}
+
+/* With the sidebar off the strip starts past the window's controls: how far is the window's (--strip-off). */
+#win[data-side="off"] #strip {
+  padding-left: var(--strip-off, 122px);
+}
+
+#win:not([data-panel="on"]) #strip {
+  padding-right: 48px;
+}
+
+#ptabs {
+  padding-right: 44px !important;
+}
+
+/* The line under each strip, where the layout draws one (--head-line, from the window). */
+:where(#win) :is(#strip, #ptabs) {
+  box-shadow: var(--head-line, none);
+}
+
+/* The strip: pinned tabs, then the ones that scroll between two arrows. */
+.lane {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.pins {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 9px 0;
+}
+
+.run {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.tabs {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
+  padding: 9px 3px;
+  margin: 0 -1px 0 -3px;
+  overflow: hidden;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* Tabs that don't fit are paged by whole tabs (fits() in tabs.js): the hidden ones take no room, and each arrow keeps its own. */
+.tabs > [data-off] {
+  display: none;
+}
+
+.tabs:is([data-more="left"], [data-more="both"]) {
+  padding-left: 27px;
+}
+
+.tabs:is([data-more="right"], [data-more="both"]) {
+  padding-right: 27px;
+}
+
+.run > .more {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: -11px;
+  border-radius: var(--r1);
+  color: var(--t2);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 120ms,
+    background-color 120ms;
+}
+
+.run > .more:first-of-type {
+  left: -2px;
+}
+
+.run > .more:first-of-type svg {
+  transform: scaleX(-1);
+}
+
+.run > .more:last-of-type {
+  right: -2px;
+}
+
+.run > .more:hover {
+  background: var(--on);
+  color: var(--t1);
+}
+
+.run:is([data-more="left"], [data-more="both"]) > .more:first-of-type,
+.run:is([data-more="right"], [data-more="both"]) > .more:last-of-type {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* A tab is as wide as its name; fits() gives each its width when they don't all fit, the longest names shrinking first. */
+.tab {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  max-width: 400px;
+  height: 28px;
+  border-radius: var(--r2);
+  transition: background-color 120ms;
+}
+
+.tab > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 100%;
+  padding: 0 9px 0 8px;
+  border-radius: var(--r2);
+  color: var(--t2);
+  white-space: nowrap;
+  transition: color 120ms;
+}
+
+/* Every closable tab keeps one slot at its end, as wide as the X: its status at rest, the X on hover. Nothing covers the name or moves. */
+.tab:is([data-x], [data-end-on]) > button:first-child {
+  padding-right: 26px;
+}
+
+.tab .lead {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+}
+
+.tab b {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: inherit;
+}
+
+.tab b.cut {
+  display: flex;
+}
+
+.tab b.cut > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab b.cut > span:last-child {
+  flex: none;
+}
+
+/* The worktree a chat runs in. */
+.tab .tag {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 88px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0 5px 0 4px;
+  border-radius: var(--r1);
+  background: var(--on);
+  color: var(--t3);
+  font-size: var(--fs-mini);
+}
+
+.tab[data-cut="name"] .tag {
+  padding: 0 4px;
+}
+
+.tab[data-cut="name"] .tag > span {
+  display: none;
+}
+
+.tab .tag > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab:hover:not([data-on]) {
+  background: var(--hover);
+}
+
+.tab:hover > button:first-child {
+  color: var(--t1);
+}
+
+.tab[data-on] {
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+
+.tab[data-on] > button:first-child {
+  color: var(--t1);
+}
+
+.tab[data-look] b {
+  font-style: italic;
+  padding-right: 2px;
+}
+
+.end {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  transition: opacity 120ms;
+}
+
+.x {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r1);
+  color: var(--t2);
+  opacity: 0;
+  transition:
+    opacity 120ms,
+    background-color 120ms;
+}
+
+.x:hover {
+  background: var(--on);
+  color: var(--t1);
+}
+
+/* The X shows on hover only, the open tab's too, in the slot it always keeps. */
+.tab:hover .x,
+.x:focus-visible {
+  opacity: 1;
+}
+
+.tab[data-x]:not([data-icon]):hover .end {
+  opacity: 0;
+}
+
+/* Pinned: the icon alone, its status on its corner. */
+#strip .tab[data-pin] {
+  flex: none;
+  width: 34px;
+  min-width: 0;
+}
+
+.tab[data-pin] > button:first-child {
+  padding: 0 !important;
+  justify-content: center;
+}
+
+.tab[data-pin] .end {
+  right: -3px;
+  top: -5px;
+}
+
+/* A panel tab with no room for its name: its icon alone, the name in the tooltip.
+   Like a pinned tab, its status sits on its corner. No X: a click always opens it, and it closes with a middle click,
+   from its menu, or once it is open, with its name and X back. */
+#ptabs .tab[data-icon] {
+  width: 32px;
+}
+
+#ptabs .tab[data-icon] > button:first-child {
+  padding: 0;
+  justify-content: center;
+}
+
+#ptabs .tab[data-icon] :is(b, .x) {
+  display: none;
+}
+
+#ptabs .tab[data-icon] .end {
+  right: -3px;
+  top: -5px;
+}
+
+/* A worktree folded into one chip. */
+.pack {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 168px;
+  height: 28px;
+  padding: 0 10px 0 9px;
+  border-radius: var(--r2);
+  background: var(--on);
+  color: var(--t2);
+  white-space: nowrap;
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+
+.pack:hover {
+  background: color-mix(in srgb, var(--on), var(--t1) 6%);
+  color: var(--t1);
+}
+
+.pack b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: inherit;
+}
+
+.pack svg {
+  flex: none;
+}
+
+.wall {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+.tab[draggable="true"] > button {
+  -webkit-user-drag: none;
+}
+
+[data-ready] .tab[data-in] {
+  animation: born 240ms var(--ease);
+}
+
+[data-ready] :is(#ptabs, #strip) .tab[data-in] > * {
+  animation: seen 240ms;
+}
+
+@keyframes born {
+  from {
+    min-width: 0;
+    max-width: 0;
+    opacity: 0;
+  }
+}
+
+.tab.bye {
+  min-width: 0 !important;
+  width: 0 !important;
+  flex: none !important;
+  opacity: 0;
+  margin-right: -2px;
+  transition:
+    width 170ms var(--ease),
+    opacity 110ms !important;
+  overflow: hidden;
+  pointer-events: none;
+}
