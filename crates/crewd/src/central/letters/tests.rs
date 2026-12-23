@@ -220,10 +220,10 @@ async fn net() -> Net {
     for on in [&a, &b] {
         until!("in the list", named(on.handle(), &shop).await, |name: &Option<String>| name.is_some());
     }
+    placed(&central, &shop, 3).await;
     let on_central = central.agent(&shop, "Keeper", "terminal", "full").await;
     let on_a = a.agent(&shop, "Writer", "terminal", "full").await;
     let on_b = b.agent(&shop, "Builder", "bot", "full").await;
-    placed(&central, &shop, 3).await;
     Net { central, a, b, road_a, road_b, shop, on_central, on_a, on_b }
 }
 
@@ -750,10 +750,10 @@ async fn home_and_two_workspaces_made_one_reach_the_same_agents() {
     for on in [&n.a, &n.b] {
         until!("in the list", named(on.handle(), &store).await, |name: &Option<String>| name.is_some());
     }
+    placed(&n.central, &store, 3).await;
     let seller = n.b.agent(&store, "Seller", "bot", "full").await;
     let buyer = n.a.agent(&store, "Buyer", "terminal", "full").await;
     n.b.pause(&seller);
-    placed(&n.central, &store, 2).await;
     n.a.peers(&buyer).await;
     n.b.turn_off();
     until!("off", n.a.peers(&buyer).await, |peers: &Value| row(peers, &seller)["machine_off"] == true);
@@ -771,18 +771,23 @@ async fn home_and_two_workspaces_made_one_reach_the_same_agents() {
     n.done();
 }
 
-/// A machine makes a workspace's folder with its first message: until then its
-/// sessions are there, and Central has heard of no folder.
+/// A workspace taken off a machine leaves its sessions there, to read and not to write to.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_session_is_reached_before_its_machine_has_a_folder_for_it() {
+async fn a_session_of_a_workspace_taken_off_its_machine_is_only_read() {
     let n = net().await;
-    let shop = &n.shop;
-    n.b.sql(&format!("UPDATE workspaces SET path = '', root = '' WHERE id = '{shop}'"));
-    n.central.sql(&format!("DELETE FROM central_placements WHERE workspace_id = '{shop}' AND node_id = (SELECT node_id FROM vault_machines WHERE name = 'Mac mini')"));
+    let shop = n.shop.clone();
+    let mini = status_of(n.b.handle()).await.node;
+    let set = |on: bool| json!({ "workspaceId": shop, "node": mini, "on": on });
+    ask(n.central.handle(), "workspace_machine_set", set(false)).await.unwrap();
+    until!("told", n.a.peers(&n.on_a).await, |peers: &Value| row(peers, &n.on_b)["write"] == false);
+    let why = n.a.write(&n.on_a, &n.on_b, "first").await.unwrap_err();
+    assert!(why.contains("isn’t set up on this machine"), "{why}");
+    n.a.call(&n.on_a, "read_session", json!({ "session": n.on_b })).await.unwrap();
+    assert_eq!(n.b.texts(&n.on_b), Vec::<String>::new());
+    ask(n.central.handle(), "workspace_machine_set", set(true)).await.unwrap();
+    until!("back", n.a.peers(&n.on_a).await, |peers: &Value| row(peers, &n.on_b)["write"] != false);
     n.a.write(&n.on_a, &n.on_b, "first").await.unwrap();
     until!("there", n.b.texts(&n.on_b), |texts: &Vec<String>| texts.len() == 1);
-    assert_eq!(row(&n.a.peers(&n.on_a).await, &n.on_b)["machine"], "Mac mini");
-    n.a.call(&n.on_a, "read_session", json!({ "session": n.on_b })).await.unwrap();
     // It has been asked, so one that nobody has is refused at once.
     let why = n.a.write(&n.on_a, &some_id(), "hi").await.unwrap_err();
     assert!(why.contains("There is no bot or session"), "{why}");

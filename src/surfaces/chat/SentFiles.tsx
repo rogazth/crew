@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { useImageSrc } from "../../hooks/useImageSrc";
+import { useImage } from "../../hooks/useImage";
 import { isImage } from "../../lib/attachments";
 import type { AttachedFile } from "../../lib/blocks";
-import { FileCard, Lightbox } from "./Attachments";
+import { titleOf } from "../../lib/goneFile";
+import { FileCard, GoneImage, Lightbox } from "./Attachments";
 import { useChatEnv } from "./context";
 import { FilePreview } from "./FilePreview";
 
@@ -43,10 +44,10 @@ export function SentFiles({ files }: { files: AttachedFile[] }) {
 }
 
 function SentImage({ file, onOpen }: { file: AttachedFile; onOpen: () => void }) {
-  const src = useImageSrc(file.path, useChatEnv());
+  const { src, gone } = useImage(file.path, useChatEnv());
   return (
-    <button type="button" title={file.name} aria-label={`Open ${file.name}`} data-file-chip className="crew-md-image" onClick={onOpen}>
-      {src && <img src={src} alt={file.name} draggable={false} />}
+    <button type="button" title={titleOf(file, gone)} aria-label={`Open ${titleOf(file, gone)}`} data-file-chip className="crew-md-image" onClick={onOpen}>
+      {src ? <img src={src} alt={file.name} draggable={false} /> : gone ? <GoneImage path={file.path} /> : null}
     </button>
   );
 }

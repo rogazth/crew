@@ -29,7 +29,7 @@ import type {
   WorkspaceProfileSave,
   RepoInspected,
   RepoSource,
-  WorkspaceBringIn,
+  WorkspaceMachineSet,
   WorkspaceRepo,
   WorkspaceIcon,
   WorkspaceIconSet,
@@ -114,27 +114,28 @@ export const createNewWorkspace = (name: string, repos: RepoSource[], envId = "l
 export const centralSources = (repos: RepoSource[]): Promise<CentralRepo[]> =>
   client.request("central_sources", { repos } satisfies CentralSources, LOCAL);
 
-/** A workspace in the list every machine shares, on the machine that keeps it. No machine has a folder for it yet. */
-export const createCentralWorkspace = (centralEnv: string, name: string, repos: CentralRepo[]): Promise<Workspace> =>
-  client.request("central_workspace_create", { name, repos } satisfies CentralWorkspaceCreate, centralEnv);
+/**
+ * A workspace in the list every machine shares, on the machine that keeps it. No machine has a folder for it yet: each
+ * of `machines`, by the ids they give themselves, gets it ready by itself.
+ */
+export const createCentralWorkspace = (centralEnv: string, name: string, repos: CentralRepo[], machines: string[]): Promise<Workspace> =>
+  client.request("central_workspace_create", { name, repos, machines } satisfies CentralWorkspaceCreate, centralEnv);
+
+/** Puts the workspace on the machine that calls itself `node`, or takes it off, leaving all it has there. `envId`: who is told. */
+export const setWorkspaceMachine = (workspaceId: string, node: string, on: boolean, envId: string): Promise<void> =>
+  client.request("workspace_machine_set", { workspaceId, node, on } satisfies WorkspaceMachineSet, envId);
 
 /** What an address or a folder would be added as, without adding it. */
 export const inspectRepo = (source: RepoSource, envId = "local"): Promise<RepoInspected> =>
   client.request("workspace_repo_inspect", source, envId);
 
-/**
- * Copies the folders a workspace from before still links to into it (all, or `key`'s), in the background:
- * `workspace-changed` says how each went. Returns the keys being copied.
- */
-export const bringIn = (id: string, key?: string): Promise<string[]> =>
-  client.request("workspace_bring_in", { id, ...(key ? { key } : {}) } satisfies WorkspaceBringIn);
-
-/** An address is cloned and a folder copied in the background: `workspace-changed` says when it is done. */
+/** A folder is linked at once; an address is cloned in the background: `workspace-changed` says when it is done. */
 export const addRepo = (id: string, source: RepoSource): Promise<WorkspaceRepo> =>
   client.request("workspace_repo_add", { id, ...source });
 
-/** Takes it out of the workspace; the folder stays on disk. */
-export const removeRepo = (id: string, key: string): Promise<void> => client.request("workspace_repo_remove", { id, key });
+/** Takes it out of the workspace, on every machine that shares it; the folders stay on disk. `envId`: the machine asked. */
+export const removeRepo = (id: string, key: string, envId?: string): Promise<void> =>
+  client.request("workspace_repo_remove", { id, key }, envId);
 
 /**
  * Whether GitHub CLI on the workspace's machine can list the person's repositories. With no workspace (one being
@@ -156,14 +157,15 @@ export const githubSearch = (query: string, workspaceId?: string, envId?: string
 export const prepareWorkspace = (id: string, envId: string): Promise<Workspace> =>
   client.request("workspace_prepare", { id }, envId);
 
-export const retryRepo = (id: string, key: string): Promise<WorkspaceRepo> => client.request("workspace_repo_retry", { id, key });
+export const retryRepo = (id: string, key: string, envId?: string): Promise<WorkspaceRepo> =>
+  client.request("workspace_repo_retry", { id, key }, envId);
 
 export const listWorktrees = (path: string, envId: string): Promise<Worktree[]> =>
   client.request("worktree_list", { path }, envId);
 
-/** A new worktree for `branch`, beside the repo in crew's folder; the branch is made if it does not exist. */
-export const addWorktree = (path: string, branch: string, envId: string): Promise<Worktree> =>
-  client.request("worktree_add", { path, branch }, envId);
+/** A new worktree for `branch`, in the folder of the workspace it is for; the branch is made if it does not exist. */
+export const addWorktree = (path: string, branch: string, workspaceId: string | undefined, envId: string): Promise<Worktree> =>
+  client.request("worktree_add", { path, branch, ...(workspaceId && { workspaceId }) }, envId);
 
 /**
  * Refuses the main checkout, and uncommitted work or a lock unless forced. Its sessions go with it.
@@ -510,23 +512,28 @@ export const listedModels = (provider: string): Promise<ListedModel[]> =>
 export const readFileBase64 = (path: string, envId: string): Promise<{ mime: string; data: string }> =>
   client.request("read_file_base64", { path }, envId);
 
-/** Clipboard and drops have no path yet. On a remote workspace the bytes land on that machine. */
+/**
+ * Clipboard and drops have no path yet. On a remote workspace the bytes land on that machine.
+ * `name` is what the file goes by there; a terminal, which pastes the path, leaves it out.
+ */
 export async function writeTempFile(
   file: File,
   envId = focusEnv(),
   onProgress?: (sent: number) => void,
   signal?: AbortSignal,
+  name?: string,
 ): Promise<string> {
+  const named = name ? { name } : {};
   const extension = extensionFor(file.name, file.type);
   // A small one is a single call, which a daemon from before pieces still answers.
   if (file.size <= SINGLE_CALL) {
     signal?.throwIfAborted();
     const base64Contents = await base64OfFile(file);
-    const path = await retried(() => client.request<string>("write_temp_file", { extension, base64Contents }, envId), signal);
+    const path = await retried(() => client.request<string>("write_temp_file", { extension, base64Contents, ...named }, envId), signal);
     onProgress?.(file.size);
     return path;
   }
-  return upload(fileSource(file), envId, extension, onProgress, signal);
+  return upload(fileSource(file), envId, extension, onProgress, signal, name);
 }
 
 /** A new file at `path`, parent folders included. Fails rather than overwrite. */

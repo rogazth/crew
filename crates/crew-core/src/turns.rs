@@ -27,7 +27,7 @@ use crate::providers::claude::{
     stop_task_request, stream_text_delta, to_permission_result, to_question_result, tool_detail as claude_tool_detail,
     tool_label as claude_tool_label, tool_result_detail as claude_tool_result_detail,
     tool_result_files as claude_tool_result_files, tool_results_from_user_message, tool_start_from_event, try_parse_json_record,
-    turn_failed as claude_turn_failed, turn_usage as claude_turn_usage, ClaudeControlRequest, ClaudeSpawn, Subagents,
+    turn_failed as claude_turn_failed, turn_usage as claude_turn_usage, ClaudeControlRequest, ClaudeSpawn, Subagents, SHARE_TOOL,
 };
 use crate::providers::parse_json_line;
 use crate::providers::{string_field, Autonomy};
@@ -354,6 +354,9 @@ struct Launch {
     /// its provider. Neither CLI takes a change of them while it runs, so a
     /// kept process that has another set is launched again.
     off: Vec<String>,
+    /// The folders it may work in besides its own (`TurnHost::folders_of`).
+    /// Claude and Codex take them at launch.
+    folders: Vec<String>,
     /// The connector servers bound to the session. Claude takes a new set
     /// while it idles; Codex has them in its thread's config.
     connectors: Vec<String>,
@@ -384,6 +387,7 @@ impl Launch {
             self.service_tier.as_deref(),
             &self.autonomy,
             &self.cwd,
+            &self.folders,
         );
         let same = [
             ("model", self.model == since.model),
@@ -472,7 +476,7 @@ enum Plan {
 /// The one place that says which differences a kept Claude process takes in
 /// place. `fast_allowed` is whether the account may use fast mode.
 fn claude_plan(old: &Launch, new: &Launch, fast_allowed: bool) -> Plan {
-    if old.cwd != new.cwd || old.off != new.off {
+    if old.cwd != new.cwd || old.off != new.off || old.folders != new.folders {
         return Plan::Relaunch;
     }
     let mut changes = Vec::new();
@@ -517,6 +521,7 @@ impl Launch {
             autonomy: Autonomy::Auto,
             cwd: String::new(),
             off: Vec::new(),
+            folders: Vec::new(),
             connectors: Vec::new(),
             mcp_config: String::new(),
         }
@@ -1712,7 +1717,10 @@ impl TurnHost {
         params.letter_id = None;
         let session = session::get(&self.store, params.session_id.clone())?.ok_or_else(|| "Session not found".to_string())?;
         // Read only: nothing is queued or written for a retired provider's session.
-        session::refuse_retired(&session)?;
+        session::refuse_closed(&self.store, &session)?;
+        // A window goes by the workspace's folder, which the session may be older than: a provider
+        // keeps a conversation by the folder it runs in, and would not find it in another.
+        params.cwd = session::cwd(&self.store, &session)?;
         let drive = driven(&session);
         if drive.is_none() || params.hidden == Some(true) || params.from_bot.is_some() {
             return self.start(params);
@@ -1724,6 +1732,8 @@ impl TurnHost {
             Some("queue") => SendMode::Queue,
             Some(other) => return Err(format!("mode is auto, steer or queue, not \"{other}\"")),
         };
+        // Before anything holds the message: its letter, the chat and the provider all name the same paths.
+        params.files = params.files.map(|files| crate::library::received(&self.store, &session, files));
         // Steers the last turn ended without reading, still held while the CLI
         // might start its own turn on them, go back in the box ahead of this
         // message: they go first, in the same turn as it or before it. A CLI
@@ -1839,7 +1849,7 @@ impl TurnHost {
     /// behind it, only later.
     pub fn send_now(&self, session_id: &str, letter_id: &str) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or_else(|| "Session not found".to_string())?;
-        session::refuse_retired(&session)?;
+        session::refuse_closed(&self.store, &session)?;
         if driven(&session).is_none() {
             return Err(format!("{} has no queue of the user's to send from.", session.name));
         }
@@ -1852,7 +1862,7 @@ impl TurnHost {
     /// one turn headed by it, as for Send now.
     pub fn interrupt_with(&self, session_id: &str, letter_id: &str) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or_else(|| "Session not found".to_string())?;
-        session::refuse_retired(&session)?;
+        session::refuse_closed(&self.store, &session)?;
         if driven(&session).is_none() {
             return Err(format!("{} is not a session Crew drives.", session.name));
         }
@@ -1907,7 +1917,7 @@ impl TurnHost {
     fn begin(&self, mut params: TurnStart, letters: Vec<mailbox::Letter>, by_user: bool) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, params.session_id.clone())?.ok_or_else(|| "Session not found".to_string())?;
         // Every turn starts here, whoever asked: a retired provider's session takes none.
-        session::refuse_retired(&session)?;
+        session::refuse_closed(&self.store, &session)?;
         let Some(drive) = driven(&session) else {
             return Err(format!("{} is not a session Crew drives.", session.name));
         };
@@ -1963,6 +1973,10 @@ impl TurnHost {
                 session
             } else {
                 let (session, cutting) = self.bot_episode_start(session, &params.cwd);
+                if let Some(turn) = self.episode_turns.lock().unwrap_or_else(|e| e.into_inner()).get(&session.id) {
+                    // Its new conversation may start in another folder.
+                    params.cwd = turn.cwd.clone();
+                }
                 cut = cutting;
                 session
             }
@@ -2337,7 +2351,7 @@ impl TurnHost {
     /// restart's own (see `turns/sign_in.rs`).
     fn restart(&self, session_id: &str, force: bool, signed_in: Option<&str>) -> Result<(), String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or("No such session")?;
-        session::refuse_retired(&session)?;
+        session::refuse_closed(&self.store, &session)?;
         let running: Vec<String> = self
             .background
             .list(session_id)
@@ -3274,6 +3288,15 @@ impl TurnHost {
             .map(|folder| folder.to_string_lossy().into_owned())
     }
 
+    /// The folders a session works in besides `cwd`, where it runs: a bot's
+    /// own, and the user's its workspace links to. A link leads out of `cwd`,
+    /// and a provider goes by where a file really is.
+    pub(crate) fn folders_of(&self, session: &crate::session::Session, cwd: &str) -> Vec<String> {
+        let linked = self.store.with(|conn| crate::placement::linked_folders(conn, &session.workspace_id)).unwrap_or_default();
+        let linked = linked.into_iter().map(|folder| folder.path).filter(|path| path != cwd);
+        self.bot_folder(session).into_iter().chain(linked).collect()
+    }
+
     fn mcp(&self) -> Option<(String, Vec<String>)> {
         let info = self.bridge.info().ok()?;
         #[cfg(test)]
@@ -3813,7 +3836,7 @@ impl TurnHost {
             return false;
         };
         // Read only: what waits for a retired provider's session stays as it is.
-        if session::refuse_retired(&session).is_err() {
+        if session::refuse_closed(&self.store, &session).is_err() {
             return false;
         }
         if drive == Driven::Bot {
@@ -4903,6 +4926,7 @@ impl TurnHost {
             autonomy: self.autonomy(session),
             cwd: cwd.to_string(),
             off: crate::provider_servers::off_names(&self.store, &session.provider).into_iter().collect(),
+            folders: self.folders_of(session, cwd),
             connectors: self.connector_servers(session, self.mcp().as_ref()).into_iter().map(|server| server.name).collect(),
             mcp_config: self.mcp_config_of(session, cwd),
         }
@@ -5114,7 +5138,7 @@ impl TurnHost {
             // account that cannot use fast mode for it.
             fast: session.service_tier == "fast"
                 && crate::provider_session::claude_fast_mode().availability != crew_protocol::FastModeAvailability::Hidden,
-            add_dirs: self.bot_folder(session).into_iter().collect(),
+            add_dirs: self.folders_of(session, &params.cwd),
             denied_mcp: crate::provider_servers::spawn_off(&self.store, "claude", &kept_servers(&connectors)),
             compact_hook,
         };
@@ -5413,6 +5437,8 @@ impl TurnHost {
         }
 
         let mut events = Vec::new();
+        // Calls whose files Claude handed the person itself.
+        let mut handed: Vec<String> = Vec::new();
         let mut bind: Option<String> = None;
         // A result held on background work: its count, and the process and
         // turn it was held on.
@@ -5728,7 +5754,8 @@ impl TurnHost {
                     let tool = live.tools_by_id.get(&result.tool_use_id);
                     let detail = tool
                         .and_then(|tool| claude_tool_result_detail(&tool.name, &tool.input, &result.content, result.is_error));
-                    let files = tool.map(|tool| claude_tool_result_files(&tool.name, &tool.input, &result)).unwrap_or_default();
+                    let files =
+                        tool.map(|tool| claude_tool_result_files(&tool.name, &tool.input, &result, None)).unwrap_or_default();
                     events.push(HarnessEvent::ToolUpdated {
                         call_id: result.tool_use_id.clone(),
                         title: None,
@@ -5736,6 +5763,9 @@ impl TurnHost {
                         detail,
                     });
                     if !files.is_empty() {
+                        if tool.is_some_and(|tool| tool.name == SHARE_TOOL) && !result.is_error {
+                            handed.push(result.tool_use_id.clone());
+                        }
                         events.push(HarnessEvent::ToolFiles { call_id: result.tool_use_id, files });
                     }
                 }
@@ -5799,6 +5829,9 @@ impl TurnHost {
         if let Some(id) = bind {
             self.transcripts.apply(session_id, HarnessEvent::SessionProviderBound { provider_session_id: id });
         }
+        if !handed.is_empty() {
+            self.keep_handed(session_id, &handed, &mut events);
+        }
         self.apply_all(session_id, events);
         if let Some(used) = used {
             self.publish_context(session_id, |_| Some(ContextReading { used, window: None, auto_compact_at: None, stale: None }));
@@ -5828,6 +5861,24 @@ impl TurnHost {
                     host.background.touch(&id, |board| board.set_waiting(false));
                 }
             });
+        }
+    }
+
+    /// The files Claude handed over with a tool of its own (`SendUserFile`),
+    /// taken into the library like the ones sent with `send_message`. One that
+    /// cannot be is shown where it is.
+    fn keep_handed(&self, session_id: &str, calls: &[String], events: &mut [HarnessEvent]) {
+        let Ok(Some(session)) = session::get(&self.store, session_id.to_string()) else { return };
+        for event in events {
+            let HarnessEvent::ToolFiles { call_id, files } = event else { continue };
+            if !calls.contains(call_id) {
+                continue;
+            }
+            for file in files {
+                if let Ok(kept) = crate::library::sent(&self.store, &session, std::slice::from_ref(&file.path), false) {
+                    *file = kept.into_iter().next().unwrap_or_else(|| file.clone());
+                }
+            }
         }
     }
 
@@ -7281,7 +7332,7 @@ mod mailbox_tests {
         let folder = crate::bot_folder::get(world.host.test_store(), &keeper.id).unwrap().expect("a folder");
         assert!(folder.is_dir(), "{}", folder.display());
         let root = crate::workspace::get(world.host.test_store(), ws.clone()).unwrap().expect("workspace").root;
-        assert_eq!(folder, std::path::Path::new(&root).join("bots/keeper"), "in its workspace's own folder");
+        assert_eq!(folder, std::path::Path::new(&root).join(".crew/bots/keeper"), "in its workspace's own folder");
         let system = launch["system"].as_str().unwrap();
         assert!(system.contains(&format!("\nYour folder, for files you want to keep: {}\n", folder.display())), "{system}");
         assert_eq!(launch["env"][crate::bot_folder::ENV], json!(folder.to_string_lossy()), "{launch}");
@@ -8630,6 +8681,61 @@ mod mailbox_tests {
         assert_eq!(episode.turns, 3);
     }
 
+    /// Its workspace moved to its own folder: a bot's conversation goes on in the folder it began in, and
+    /// the next one, cut for any other reason, starts in the workspace's. A routine's starts there at once.
+    #[test]
+    fn a_bot_moves_to_its_workspace_folder_between_conversations_and_not_during_one() {
+        let world = world();
+        let store = world.host.test_store();
+        let made = crate::workspace::create(store, "Bot moves".into(), world.dir.to_string_lossy().into()).unwrap();
+        let old = std::fs::canonicalize(&world.dir).unwrap();
+        let coder = bot(&world, &made.id, "Coder");
+        let works_in = || {
+            let row = session::get(store, coder.id.clone()).unwrap().unwrap();
+            std::fs::canonicalize(session::cwd(store, &row).unwrap()).unwrap()
+        };
+        turn(&world, &coder, "one");
+        assert_eq!(crate::placement::start_in_own_folders(store), Ok(1));
+        let root = std::fs::canonicalize(&made.root).unwrap();
+        assert_eq!(works_in(), old);
+        let run = session::create_run(store, &coder, "moved", "routine").unwrap();
+        assert_eq!(session::cwd(store, &run).unwrap(), made.root, "a routine's conversation is a new one");
+
+        typed_turn(&world, &coder, "two");
+        assert_eq!(works_in(), old, "the conversation goes on where it is");
+        session::set_options(store, coder.id.clone(), "another".into(), String::new(), String::new(), "full".into()).unwrap();
+        assert_eq!(works_in(), old, "nothing moves before its next turn");
+        typed_turn(&world, &coder, "three");
+        assert_eq!(works_in(), root);
+        typed_turn(&world, &coder, "four");
+        let all: Vec<Value> = launches(&world).iter().map(|launch| launch["session"].clone()).collect();
+        assert_eq!((&all[0], &all[2]), (&all[1], &all[3]), "{all:?}");
+        assert_ne!(all[1], all[2], "{all:?}");
+        assert_eq!(crate::bot_episode::get(store, &coder.id).unwrap().unwrap().cwd, made.root);
+        let said =
+            world.host.transcripts().read(&coder.id, |blocks| blocks.iter().any(|block| block.text.contains("another folder")));
+        assert!(!said, "the model is why it started fresh, and what the chat says");
+    }
+
+    /// The folder it worked in is gone: there is no conversation to go on with there.
+    #[test]
+    fn a_bot_whose_folder_is_gone_goes_on_in_its_workspace_folder() {
+        let world = world();
+        let store = world.host.test_store();
+        let folder = world.dir.join("gone");
+        std::fs::create_dir_all(&folder).unwrap();
+        let made = crate::workspace::create(store, "Bot gone".into(), folder.to_string_lossy().into()).unwrap();
+        let coder = bot(&world, &made.id, "Coder");
+        typed_turn(&world, &coder, "one");
+        crate::placement::start_in_own_folders(store).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        typed_turn(&world, &coder, "two");
+        let row = session::get(store, coder.id.clone()).unwrap().unwrap();
+        assert_eq!(session::cwd(store, &row).unwrap(), made.root);
+        assert!(!folder.exists());
+        assert_eq!(launches(&world).len(), 2);
+    }
+
     #[test]
     fn a_bot_has_answered_only_with_a_reply_the_user_can_read_after_their_message() {
         let user = || crate::blocks::new_block(crew_protocol::BlockRole::User, "hola");
@@ -8669,6 +8775,71 @@ mod mailbox_tests {
             })
             .expect("start");
         settle(world, &session.id);
+    }
+
+    /// What the user pasted is read from the workspace's library, by the provider and by the chat, and their own
+    /// file from where it is.
+    #[test]
+    fn a_message_names_a_paste_by_its_place_in_the_library() {
+        let world = world();
+        let ws = workspace(&world);
+        let session = bot(&world, &ws, "Reader");
+        let paste = crate::files::write_temp("png", crate::media::TEST_PNG, Some("Menu board.png")).unwrap();
+        // The workspace starts in `world.dir`, so the file goes beside it.
+        let own = std::env::temp_dir().join(format!("crew-own-{}.csv", uuid::Uuid::new_v4()));
+        std::fs::write(&own, "a,b").unwrap();
+        let own = own.to_string_lossy().into_owned();
+        world
+            .host
+            .start_by_user(TurnStart {
+                session_id: session.id.clone(),
+                cwd: world.dir.to_string_lossy().into_owned(),
+                text: "look".into(),
+                files: Some(vec![mailbox::file_at(&paste), mailbox::file_at(&own)]),
+                mentions: None,
+                hidden: None,
+                from_bot: None,
+                sent_at: None,
+                nonce: None,
+                letter_id: None,
+                mode: None,
+                command: None,
+                skills: None,
+            })
+            .expect("start");
+        settle(&world, &session.id);
+        let files = world.host.transcripts().read(&session.id, |blocks| blocks[0].files.clone()).expect("files");
+        let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+        assert!(paths[0].ends_with("/.crew/library/Menu board.png"), "{paths:?}");
+        assert_eq!(paths[1], own);
+        let prompt = launches(&world)[0]["prompt"].as_str().unwrap().to_string();
+        assert!(prompt.contains(paths[0]) && prompt.contains(&own) && !prompt.contains(&paste), "{prompt}");
+    }
+
+    /// Claude's own way of handing a file over ends in the library too; one that cannot be copied is shown where it is.
+    #[test]
+    fn what_claude_hands_over_itself_goes_to_the_library() {
+        let world = world();
+        let ws = workspace(&world);
+        let session = bot(&world, &ws, "Sender");
+        let made = world.dir.join("handed.pdf");
+        std::fs::write(&made, "%PDF").unwrap();
+        let shown = |call: &str, path: &str| HarnessEvent::ToolFiles {
+            call_id: call.into(),
+            files: vec![crate::media::local(path).expect("a path")],
+        };
+        let made = made.to_string_lossy().into_owned();
+        let mut events = vec![shown("c1", &made), shown("c1", "/no/such/file.pdf"), shown("c2", &made)];
+        world.host.keep_handed(&session.id, &["c1".to_string()], &mut events);
+        let paths: Vec<String> = events
+            .iter()
+            .map(|event| match event {
+                HarnessEvent::ToolFiles { files, .. } => files[0].path.clone(),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert!(paths[0].ends_with("/.crew/library/handed.pdf"), "{paths:?}");
+        assert_eq!(paths[1..], ["/no/such/file.pdf".to_string(), made], "another call's files are only shown");
     }
 
     /// A bot the user just made opens its chat: a hidden turn with the app's note, in the variant its description
@@ -9443,6 +9614,7 @@ mod plan_tests {
             autonomy: Autonomy::Auto,
             cwd: "/w".into(),
             off: Vec::new(),
+            folders: Vec::new(),
             connectors: Vec::new(),
             mcp_config: String::new(),
         }
@@ -9567,6 +9739,7 @@ mod plan_tests {
                 autonomy: Autonomy::Auto,
                 cwd: "/w".into(),
                 off: Vec::new(),
+                folders: Vec::new(),
                 connectors: Vec::new(),
                 mcp_config: "moved".into(),
             }

@@ -3,20 +3,24 @@
 //! Every workspace has a slug, fixed when it is made, and a root:
 //! `<workspaces>/<slug>/` (see `paths::workspaces`), with
 //!
-//! - `repos/`: the repositories it cloned, the folders it imported, and (in
-//!   a workspace from before imports) a link to each folder of the user's it
-//!   still works with;
-//! - `worktrees/`: its branches (phase L2);
-//! - `scratch/`: whatever a session wants to keep that is no repository's;
-//! - `bots/`: its bots' folders.
+//! - the repositories it cloned, and a link to each folder of the user's it
+//!   works with, by their names: what a terminal opened there shows;
+//! - `.crew/` (`OWN`), hidden: what Crew keeps of it, each folder made by who
+//!   first needs it (`own_dir`): `worktrees/`, `bots/`, `screenshots/` and
+//!   `library/`.
 //!
+//! Earlier builds had `repos/`, `worktrees/`, `scratch/` and `bots/` in the
+//! root; `flat` takes a workspace out of that.
+//!
+//! Everything the workspace runs starts in its root, wherever its folders are.
 //! Home is one more workspace, with a root of its own like any other.
 //!
 //! A repo is a row of `placement_repos`, keyed by its remote (`repo_key`): the
 //! same repository has the same key on any machine. A folder of the user's is
-//! only ever read: importing one copies it in (`import`), bringing one in
-//! copies it and leaves it where it was (`bring_in`), and removing a linked
-//! one, or deleting the workspace, only takes the row and the link.
+//! linked, never copied: adding it writes nothing in it, and removing it, or
+//! deleting the workspace, only takes the row and the link. Earlier builds
+//! copied one in (`imported`): those copies stay, and one that failed can
+//! still be made again.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,8 +31,36 @@ use serde::{Deserialize, Serialize};
 
 use crate::store::{now_millis, read_state, write_state, Store};
 
-/// The folders a workspace's root holds.
-pub const SUBFOLDERS: [&str; 4] = ["repos", "worktrees", "scratch", "bots"];
+mod flat;
+mod links;
+pub use flat::lay_out;
+pub use links::look_again;
+pub(crate) use links::unlink_all;
+
+/// Crew's own folder in a workspace's root. Hidden, so the person's folders are what a terminal shows.
+pub const OWN: &str = ".crew";
+
+/// Where Crew keeps `what` of a workspace (`worktrees`, `bots`, `screenshots`, `library`): made by who first needs it.
+pub fn own_dir(root: &Path, what: &str) -> PathBuf {
+    root.join(OWN).join(what)
+}
+
+/// Whether `folder` is some workspace's own: what is right in it is the
+/// person's, its links lead to their folders, and `.crew` is Crew's.
+pub fn is_root(folder: &Path) -> bool {
+    let holds = |parent: &Path| parent == crate::paths::workspaces() || real(parent) == real(&crate::paths::workspaces());
+    folder.parent().is_some_and(holds)
+}
+
+/// Where earlier builds kept a workspace's clones and links.
+fn old_repos(root: &Path) -> PathBuf {
+    root.join("repos")
+}
+
+/// Whether `folder` is where Crew puts a clone of the workspace: a folder it may clear.
+fn is_ours(root: &Path, folder: &Path) -> bool {
+    folder.parent().is_some_and(|parent| parent == root || parent == old_repos(root))
+}
 
 const NODE_KEY: &str = "node:id";
 const HOME_WORKSPACE_KEY: &str = "home_workspace_id";
@@ -63,26 +95,25 @@ pub struct Repo {
     pub key: String,
     /// The keys of its other remotes: a fork's upstream, say.
     pub also: Vec<String>,
-    /// Its folder's name under `repos/`.
+    /// Its folder's name in the workspace's own.
     pub name: String,
-    /// Where it is: under `repos/` for a clone, the user's own folder for a link.
+    /// Where it is: in the workspace's folder for a clone, the user's own folder for a link.
     pub path: String,
-    /// `cloned`, `imported` (a copy of a folder of the user's, made by
-    /// `import` or `bring_in`), or, for a folder of the user's a workspace from
-    /// before imports still links to: `linked` (a repo with a remote), `local`
-    /// (one with none) or `folder` (no repository at all).
+    /// `cloned`, `imported` (a copy of a folder of the user's, which Crew no
+    /// longer makes), or, for a folder of the user's it links to: `linked` (a
+    /// repo with a remote), `local` (one with none) or `folder` (no repository
+    /// at all).
     pub origin: String,
-    /// `ready`, `cloning` (a clone or a copy under way, or a linked folder
-    /// being brought in), `no-access` (the clone or copy failed), `missing`,
+    /// `ready`, `cloning` (a clone or a copy under way), `no-access` (the
+    /// clone or copy failed), `missing`,
     /// or `overlap`: a folder that holds the workspace's own folder (`error`
-    /// is `holds`) or is inside it (`inside`), so it gets no link in `repos/`.
+    /// is `holds`) or is inside it (`inside`), so it gets no link.
     pub state: String,
     /// What it was cloned from, never with the name and password it may
     /// have been given with (see `without_credentials`); for an imported
     /// one, the folder it was copied from.
     pub url: Option<String>,
     /// Why the clone or copy failed, as git said it, credentials taken out.
-    /// On a linked folder that is `ready`, why bringing it in failed.
     pub error: Option<String>,
 }
 
@@ -118,8 +149,8 @@ pub fn renew_node_id(conn: &Connection, taken: &str) -> rusqlite::Result<String>
 ///   them; a name already taken gets `-2`, `-3`, ….
 /// - Its root is `<workspaces>/<slug>`.
 /// - Its folder (`path`) becomes its first repo, linked: the sessions that
-///   worked there keep doing so (`sessions.cwd`), until the person brings it
-///   in (`bring_in`).
+///   worked there keep doing so (`sessions.cwd`), and new ones start in the
+///   root once crewd starts (`start_in_own_folders`).
 /// - Home's folder was Crew's own, not a project: Home starts in its root
 ///   from now on, as a workspace made from a name does, and its sessions and
 ///   processes go on in the folder they started in (`home_in_own_folder`).
@@ -237,14 +268,13 @@ pub fn preview_root(store: &Store, name: &str) -> Result<String, String> {
 }
 
 /// What `preview_root` says, and the name each source would be saved under
-/// in `repos/`, by the same rule `add_clone` and `link` follow, in order.
+/// in the workspace's folder, by the same rule `add_clone` and `link` follow, in order.
 pub fn preview(
     store: &Store,
     name: &str,
     sources: &[crew_protocol::RepoSource],
 ) -> Result<crew_protocol::WorkspacePreview, String> {
     let root = preview_root(store, name)?;
-    let repos = Path::new(&root).join("repos");
     let mut used: Vec<String> = Vec::new();
     let names = sources
         .iter()
@@ -257,7 +287,7 @@ pub fn preview(
                 _ => None,
             }?;
             let name = next_free(&wanted, |candidate| {
-                used.iter().any(|taken| taken == candidate) || std::fs::symlink_metadata(repos.join(candidate)).is_ok()
+                used.iter().any(|taken| taken == candidate) || std::fs::symlink_metadata(Path::new(&root).join(candidate)).is_ok()
             });
             used.push(name.clone());
             Some(name)
@@ -287,7 +317,7 @@ pub fn repos(store: &Store, workspace_id: &str) -> Result<Vec<Repo>, String> {
     store.with(|conn| repos_in(conn, workspace_id))
 }
 
-fn repos_in(conn: &Connection, workspace_id: &str) -> rusqlite::Result<Vec<Repo>> {
+pub(crate) fn repos_in(conn: &Connection, workspace_id: &str) -> rusqlite::Result<Vec<Repo>> {
     conn.prepare_cached(
         "SELECT key, also, name, path, origin, state, url, error FROM placement_repos
          WHERE workspace_id = ?1 ORDER BY created_at ASC, rowid ASC",
@@ -331,12 +361,21 @@ fn describe(path: &Path, node: &str) -> Described {
     }
 }
 
-/// A name under `repos/` no other repo of the workspace has, from `wanted`.
+/// `describe`, for a folder the person picks now: one inside a repository is
+/// that folder alone, not the whole repository around it.
+fn describe_chosen(path: &Path, node: &str) -> Described {
+    if path.is_dir() && !is_top_of_repo(path) {
+        return (crate::repo_key::folder(node), Vec::new(), "folder", "ready");
+    }
+    describe(path, node)
+}
+
+/// A name in the workspace's folder nothing there and no other repo of it has, from `wanted`.
 fn free_name(conn: &Connection, workspace_id: &str, root: &Path, wanted: &str) -> rusqlite::Result<String> {
     let mut stmt = conn.prepare_cached("SELECT 1 FROM placement_repos WHERE workspace_id = ?1 AND name = ?2")?;
     let mut failure = None;
     let name = next_free(wanted, |candidate| match stmt.exists(params![workspace_id, candidate]) {
-        Ok(used) => used || std::fs::symlink_metadata(root.join("repos").join(candidate)).is_ok(),
+        Ok(used) => used || std::fs::symlink_metadata(root.join(candidate)).is_ok(),
         Err(error) => {
             failure = Some(error);
             false
@@ -346,7 +385,7 @@ fn free_name(conn: &Connection, workspace_id: &str, root: &Path, wanted: &str) -
 }
 
 /// `wanted` as one folder name, or with `-2`, `-3`, … while `used` says it
-/// is taken: the one rule `free_name` and `preview` share.
+/// is taken: the one rule `free_name` and `preview` share. `.crew` always is.
 fn next_free(wanted: &str, mut used: impl FnMut(&str) -> bool) -> String {
     let clean: String = wanted.trim().chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '-' } else { c }).collect();
     let base = match clean.trim_matches('.').trim() {
@@ -355,7 +394,7 @@ fn next_free(wanted: &str, mut used: impl FnMut(&str) -> bool) -> String {
     };
     let mut candidate = base.clone();
     let mut n = 2;
-    while used(&candidate) {
+    while candidate.eq_ignore_ascii_case(OWN) || used(&candidate) {
         candidate = format!("{base}-{n}");
         n += 1;
     }
@@ -468,9 +507,9 @@ fn root_of(conn: &Connection, workspace_id: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Whether a repo with any of these keys is already in the workspace.
-fn already_in(conn: &Connection, workspace_id: &str, keys: &[&str]) -> rusqlite::Result<Option<String>> {
-    for repo in repos_in(conn, workspace_id)? {
+/// Whether a repo with any of these keys is already in the workspace, `but` one of them aside.
+fn already_in(conn: &Connection, workspace_id: &str, keys: &[&str], but: Option<&str>) -> rusqlite::Result<Option<String>> {
+    for repo in repos_in(conn, workspace_id)?.into_iter().filter(|repo| Some(repo.key.as_str()) != but) {
         let theirs: Vec<&str> = std::iter::once(repo.key.as_str()).chain(repo.also.iter().map(String::as_str)).collect();
         if keys.iter().any(|key| theirs.contains(key)) {
             return Ok(Some(repo.name));
@@ -490,20 +529,21 @@ pub struct Inspected {
     pub origin: String,
 }
 
-/// Checks a folder to import (or, for `link`, to link): it must be there and
-/// be a folder. Its key is its repository's when it is the top of one with a
-/// remote, as `import` keys it; a folder inside a repository comes alone.
+/// Checks a folder to link: it must be there and be a folder. Its key is its
+/// repository's when it is the top of one with a remote; a folder inside a
+/// repository is linked alone.
 pub fn inspect_folder(path: &str) -> Result<Inspected, String> {
     let folder = Path::new(path.trim());
     let name = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "folder".into());
     if !folder.is_absolute() || !folder.exists() {
-        return Err(format!("{name} isn't there anymore: remove it, or import it again from where it is now"));
+        return Err(format!("{name} isn't there anymore: remove it, or link it again from where it is now"));
     }
     if !folder.is_dir() {
         return Err(format!("{name} is a file, not a folder"));
     }
-    let key = if is_top_of_repo(folder) { crate::repo_key::remotes(folder).into_iter().next() } else { None };
-    Ok(Inspected { name, key, origin: "imported".into() })
+    let (key, _, origin, _) = describe_chosen(folder, "");
+    let key = Some(key).filter(|_| origin == "linked");
+    Ok(Inspected { name, key, origin: origin.into() })
 }
 
 /// Checks an address to clone: it must name a repository.
@@ -517,91 +557,76 @@ pub fn inspect_url(url: &str) -> Result<Inspected, String> {
 }
 
 /// Links a folder of the user's to the workspace: a row, and a link to it in
-/// `repos/`. The folder must not be the workspace's own, nor hold it.
+/// the workspace's. Nothing is copied, and nothing is written in the folder. It must
+/// not be the workspace's own, nor hold it.
 pub fn link(store: &Store, workspace_id: &str, path: &str) -> Result<Repo, String> {
     inspect_folder(path)?;
     let folder = std::fs::canonicalize(path.trim()).map_err(|e| format!("{}: {e}", path.trim()))?;
     let node = store.with_tx(|conn| node_id(conn).map_err(|e| e.to_string()))?;
-    let described = describe(&folder, &node);
-    let repo = store.with_tx(|conn| {
+    let described = describe_chosen(&folder, &node);
+    let (root, repo) = store.with_tx(|conn| {
         let root = root_of(conn, workspace_id)?;
-        match overlap(&folder, &root) {
-            Some("inside") => return Err("That folder is inside this workspace's own folder".into()),
-            Some(_) => return Err("That folder holds this workspace's own folder".into()),
-            None => {}
-        }
-        let mut keys = vec![described.0.as_str()];
-        keys.extend(described.1.iter().map(String::as_str));
-        if let Some(name) = already_in(conn, workspace_id, &keys).map_err(|e| e.to_string())? {
-            return Err(format!("This repository is already in the workspace as \"{name}\""));
-        }
-        let taken: bool = conn
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM placement_repos WHERE workspace_id = ?1 AND path = ?2)",
-                params![workspace_id, folder.to_string_lossy()],
-                |row| row.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        if taken {
-            return Err("This folder is already in the workspace".into());
-        }
-        insert_described(conn, workspace_id, &folder, described, &root).map_err(|e| e.to_string())
+        may_link(conn, workspace_id, &root, &folder, &described)?;
+        insert_described(conn, workspace_id, &folder, described, &root).map(|repo| (root, repo)).map_err(|e| e.to_string())
     })?;
-    ensure(store, workspace_id)?;
+    // Without its link the workspace's sessions would not find it: no row says it is there.
+    if let Err(why) = ensure(store, workspace_id).and_then(|()| linked_at(&root, &repo)) {
+        remove(store, workspace_id, &repo.key)?;
+        return Err(why);
+    }
     Ok(repo)
 }
 
-/// Copies a folder of the user's into `repos/`: a row in `cloning`, which
-/// `clone` then fills (`copy_in`), the folder it came from in `url`. The
-/// folder is only read. A repository comes with all its history, its branches
-/// and its remotes (`origin` still the original's), and without what was
-/// never committed; any other folder comes as it is. One that holds the
-/// workspace's own folder, or is inside it, is refused.
-pub fn import(store: &Store, workspace_id: &str, path: &str) -> Result<Repo, String> {
-    inspect_folder(path)?;
+/// Why `folder` can't be added to the workspace, in words for the person.
+fn may_link(
+    conn: &Connection,
+    workspace_id: &str,
+    root: &Path,
+    folder: &Path,
+    (key, also, ..): &Described,
+) -> Result<(), String> {
+    match overlap(folder, root) {
+        Some("inside") => return Err("That folder is already inside this workspace's folder. Pick one from outside it".into()),
+        Some(_) => return Err("This workspace's folder is inside that one. Pick a smaller folder in it".into()),
+        None => {}
+    }
+    let keys: Vec<&str> = std::iter::once(key).chain(also).map(String::as_str).collect();
+    if let Some(name) = already_in(conn, workspace_id, &keys, None).map_err(|e| e.to_string())? {
+        return Err(format!("This repository is already in the workspace as \"{name}\""));
+    }
+    let added: Option<String> = conn
+        .query_row(
+            "SELECT name FROM placement_repos WHERE workspace_id = ?1 AND (path = ?2 OR (origin = 'imported' AND url = ?2))",
+            params![workspace_id, folder.to_string_lossy()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    added.map_or(Ok(()), |name| Err(format!("This folder is already in the workspace as \"{name}\"")))
+}
+
+/// A folder copied into the workspace's as earlier builds added one: a row in
+/// `cloning`, which `clone` fills (`copy_in`), the folder it came from in
+/// `url`. Nothing adds one now; the ones there are must go on working.
+#[cfg(test)]
+pub(crate) fn import(store: &Store, workspace_id: &str, path: &str) -> Result<Repo, String> {
     let folder = std::fs::canonicalize(path.trim()).map_err(|e| format!("{}: {e}", path.trim()))?;
-    let source = folder.to_string_lossy().into_owned();
-    let top = is_top_of_repo(&folder);
-    let remotes = if top { crate::repo_key::remotes(&folder) } else { Vec::new() };
     let repo = store.with_tx(|conn| {
         let root = root_of(conn, workspace_id)?;
-        match overlap(&folder, &root) {
-            Some("inside") => return Err("That folder is inside this workspace's own folder".into()),
-            Some(_) => return Err("That folder holds this workspace's own folder".into()),
-            None => {}
-        }
-        let keys: Vec<&str> = remotes.iter().map(String::as_str).collect();
-        if let Some(name) = already_in(conn, workspace_id, &keys).map_err(|e| e.to_string())? {
-            return Err(format!("This repository is already in the workspace as \"{name}\""));
-        }
-        let copied: Option<String> = conn
-            .query_row(
-                "SELECT name FROM placement_repos WHERE workspace_id = ?1 AND (url = ?2 OR path = ?2)",
-                params![workspace_id, source],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        if let Some(name) = copied {
-            return Err(format!("This folder is already in the workspace as \"{name}\""));
-        }
         let node = node_id(conn).map_err(|e| e.to_string())?;
-        let mut also = remotes.clone();
-        let key = match (top, also.is_empty()) {
-            (true, false) => also.remove(0),
-            (true, true) => crate::repo_key::local(&node),
-            (false, _) => crate::repo_key::folder(&node),
-        };
-        let wanted = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "folder".into());
-        let name = free_name(conn, workspace_id, &root, &wanted).map_err(|e| e.to_string())?;
+        let described = describe_chosen(&folder, &node);
+        may_link(conn, workspace_id, &root, &folder, &described)?;
+        let (key, also, ..) = described;
+        let name = free_name(conn, workspace_id, &root, &folder.file_name().expect("a name").to_string_lossy())
+            .map_err(|e| e.to_string())?;
         let repo = Repo {
             key,
             also,
-            path: root.join("repos").join(&name).to_string_lossy().into_owned(),
+            path: root.join(&name).to_string_lossy().into_owned(),
             name,
             origin: "imported".into(),
             state: "cloning".into(),
-            url: Some(source.clone()),
+            url: Some(folder.to_string_lossy().into_owned()),
             error: None,
         };
         insert_repo(conn, workspace_id, &repo).map_err(|e| e.to_string())?;
@@ -612,7 +637,7 @@ pub fn import(store: &Store, workspace_id: &str, path: &str) -> Result<Repo, Str
 }
 
 /// Whether `folder` is the top of a git checkout: a folder inside one is
-/// copied as a folder, not as the whole repository around it.
+/// taken as a folder, not as the whole repository around it.
 fn is_top_of_repo(folder: &Path) -> bool {
     crate::worktree::run_within(&folder.to_string_lossy(), &["rev-parse", "--show-toplevel"], std::time::Duration::from_secs(30))
         .ok()
@@ -620,7 +645,7 @@ fn is_top_of_repo(folder: &Path) -> bool {
         .is_some_and(|top| std::fs::canonicalize(folder).is_ok_and(|folder| folder == top))
 }
 
-/// Where a copy is made before it takes its name in `repos/`: beside it,
+/// Where a copy is made before it takes its name: beside it,
 /// hidden, Crew's own. One that is there when no copy runs was cut short.
 fn staging(dest: &Path) -> PathBuf {
     let name = dest.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -690,7 +715,7 @@ fn make_writable(folder: &Path) -> Option<std::fs::Permissions> {
     Some(had)
 }
 
-/// Gives a finished copy its name in `repos/`, which must be free. What it is
+/// Gives a finished copy its name, which must be free. What it is
 /// is written down first (`COPY_KEY`): crewd may stop before its row says so.
 /// A copy that can't take its name goes.
 fn take_name(store: &Store, workspace_id: &str, key: &str, source: &Path, staging: &Path, dest: &Path) -> Result<(), String> {
@@ -873,7 +898,7 @@ fn fetch_history(source: &Path, into: &Path) -> Result<(), String> {
         .args(["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", "+refs/remotes/*:refs/remotes/*"])
         // A detached `HEAD` may be on a commit no branch has.
         .arg("HEAD");
-    match run_watched(fetch, STALL) {
+    match run_watched(fetch, STALL, &|| true) {
         Ok((Some(true), _)) => Ok(()),
         Ok((None, _)) => Err(STALLED.into()),
         Ok((Some(false), said)) => {
@@ -950,8 +975,8 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes the copy `import` added: `ready` in `repos/` once all of it is
-/// there, or `no-access` with why, and nothing left of it in `repos/`.
+/// Makes the copy of an `imported` repo: `ready` once all of it is there, or
+/// `no-access` with why, and nothing left of it.
 fn copy_in(store: &Store, workspace_id: &str, repo: Repo) -> Result<Repo, String> {
     let source = PathBuf::from(repo.url.clone().ok_or("This folder was not imported by Crew")?);
     let dest = PathBuf::from(&repo.path);
@@ -987,7 +1012,7 @@ fn in_the_way(dest: &Path) -> String {
     format!("Something else is already in {}. Move it or rename it, and try again", dest.display())
 }
 
-/// Writes down that the copy `import` added is whole at `dest`.
+/// Writes down that the copy of an `imported` repo is whole at `dest`.
 fn imported(store: &Store, workspace_id: &str, repo: &Repo, dest: &Path) -> Result<(), String> {
     let also: Vec<String> = crate::repo_key::remotes(dest).into_iter().filter(|other| *other != repo.key).collect();
     store.with_tx(|conn| {
@@ -1003,163 +1028,12 @@ fn imported(store: &Store, workspace_id: &str, repo: &Repo, dest: &Path) -> Resu
     Ok(())
 }
 
-/// Starts bringing in the folders of the user's a workspace from before
-/// imports still links to (all, or `key`'s): each is marked `cloning`, and
-/// its key returned for `bring_in_copy` to copy. Its link stays, and its
-/// sessions go on there, until its copy is whole.
-///
-/// A workspace whose own folder can't come in (it holds the workspace's
-/// folder, as `~` does, or it is gone) starts in its own folder from now on.
-pub fn bring_in(store: &Store, workspace_id: &str, key: Option<&str>) -> Result<Vec<String>, String> {
-    let claimed = store.with_tx(|conn| {
-        let root = root_of(conn, workspace_id)?;
-        let keys: Vec<String> = conn
-            .prepare(
-                "SELECT key FROM placement_repos
-                 WHERE workspace_id = ?1 AND origin IN ('linked', 'local', 'folder') AND state = 'ready'
-                   AND (?2 IS NULL OR key = ?2)",
-            )
-            .and_then(|mut stmt| stmt.query_map(params![workspace_id, key], |row| row.get(0))?.collect())
-            .map_err(|e| e.to_string())?;
-        for one in &keys {
-            conn.execute(
-                "UPDATE placement_repos SET state = 'cloning', error = NULL WHERE workspace_id = ?1 AND key = ?2",
-                params![workspace_id, one],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        if key.is_none() {
-            let path: String = conn
-                .query_row("SELECT path FROM workspaces WHERE id = ?1", params![workspace_id], |row| row.get(0))
-                .map_err(|e| e.to_string())?;
-            let coming: bool = conn
-                .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM placement_repos WHERE workspace_id = ?1 AND path = ?2 AND state = 'cloning')",
-                    params![workspace_id, path],
-                    |row| row.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            if !coming && Path::new(&path) != root {
-                crate::process::pin_cwds(conn, workspace_id, &path).map_err(|e| e.to_string())?;
-                conn.execute("UPDATE workspaces SET path = root WHERE id = ?1", params![workspace_id])
-                    .map_err(|e| e.to_string())?;
-            }
-        }
-        Ok(keys)
-    })?;
-    if key.is_some() && claimed.is_empty() {
-        return Err("Only a folder still outside the workspace can be brought in".into());
-    }
-    store.workspace_changed(workspace_id);
-    Ok(claimed)
-}
-
-/// Copies one folder `bring_in` marked into `repos/<name>`, where its link
-/// was: it becomes `imported`, and the workspace's sessions start in the
-/// workspace's own folder from now on if this was the folder they started
-/// in. The folder is only read; sessions that worked there go on there.
-/// A copy that fails leaves the link as it was, `ready`, and says why.
-pub fn bring_in_copy(store: &Store, workspace_id: &str, key: &str) -> Result<Repo, String> {
-    let repo = repos(store, workspace_id)?.into_iter().find(|repo| repo.key == key).ok_or("Repository not found")?;
-    let root = store.with(|conn| Ok(root_of(conn, workspace_id)))?.map_err(|e: String| e)?;
-    let source = PathBuf::from(&repo.path);
-    let dest = root.join("repos").join(&repo.name);
-    let fail = |why: String| -> Result<Repo, String> {
-        store.with(|conn| {
-            conn.execute(
-                "UPDATE placement_repos SET state = 'ready', error = ?3, checked_at = ?4
-                 WHERE workspace_id = ?1 AND key = ?2 AND state = 'cloning'",
-                params![workspace_id, key, why, now_millis()],
-            )
-        })?;
-        tracing::warn!(workspace_id, error = %crate::trace::error_text(&why), "placement.bring_in_failed");
-        store.workspace_changed(workspace_id);
-        Err(why)
-    };
-    if !finished_copy(store, workspace_id, key, &source, &dest)? {
-        // Its link goes for the copy to take its place; anything else there stays.
-        let link = || std::fs::symlink_metadata(&dest).ok().map(|meta| meta.file_type().is_symlink());
-        if link() == Some(false) {
-            return fail(in_the_way(&dest));
-        }
-        let staging = match copy_to_staging(&source, &dest) {
-            Ok(staging) => staging,
-            Err(why) => return fail(why),
-        };
-        let linked = link();
-        if linked == Some(false) {
-            let _ = clear_staging(&staging);
-            return fail(in_the_way(&dest));
-        }
-        if linked == Some(true) {
-            if let Err(error) = std::fs::remove_file(&dest) {
-                let _ = clear_staging(&staging);
-                return fail(format!("{}: {error}", dest.display()));
-            }
-        }
-        if let Err(why) = take_name(store, workspace_id, key, &source, &staging, &dest) {
-            if linked == Some(true) {
-                let _ = std::os::unix::fs::symlink(&source, &dest);
-            }
-            return fail(why);
-        }
-    }
-    // Tried again, it finds the copy already there.
-    if let Err(why) = brought_in(store, workspace_id, &repo, &dest) {
-        return fail(why);
-    }
-    store.workspace_changed(workspace_id);
-    repos(store, workspace_id)?.into_iter().find(|one| one.key == key).ok_or_else(|| "Repository not found".into())
-}
-
-/// Writes down that `repo`, a folder of the user's, is copied whole at `dest`:
-/// it is `imported`, and what starts in the workspace's folder starts in the
-/// workspace's own from now on if this was it.
-///
-/// Its processes go with it to its copy while that is the workspace's one
-/// repository, where they start (`workspace::branch_base`) and in whose
-/// worktrees they run. Without one they go on in the folder they ran in.
-fn brought_in(store: &Store, workspace_id: &str, repo: &Repo, dest: &Path) -> Result<(), String> {
-    let also: Vec<String> = crate::repo_key::remotes(dest).into_iter().filter(|other| *other != repo.key).collect();
-    store.with_tx(|conn| {
-        let write = || -> rusqlite::Result<()> {
-            conn.execute(
-                "UPDATE placement_repos SET origin = 'imported', path = ?3, url = ?4, state = 'ready', error = NULL,
-                     also = ?5, checked_at = ?6
-                 WHERE workspace_id = ?1 AND key = ?2",
-                params![
-                    workspace_id,
-                    repo.key,
-                    dest.to_string_lossy(),
-                    repo.path,
-                    serde_json::to_string(&also).unwrap_or_else(|_| "[]".into()),
-                    now_millis()
-                ],
-            )?;
-            let moved =
-                conn.execute("UPDATE workspaces SET path = root WHERE id = ?1 AND path = ?2", params![workspace_id, repo.path])?;
-            let others: bool = conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM placement_repos WHERE workspace_id = ?1 AND key <> ?2)",
-                params![workspace_id, repo.key],
-                |row| row.get(0),
-            )?;
-            if moved > 0 && (others || repo.key.starts_with("folder:")) {
-                crate::process::pin_cwds(conn, workspace_id, &repo.path)?;
-            }
-            write_state(conn, &copy_key(workspace_id, &repo.key), None)
-        };
-        write().map_err(|e| e.to_string())
-    })?;
-    tracing::info!(workspace_id, "placement.brought_in");
-    Ok(())
-}
-
-/// Adds a repository to clone into `repos/`: a row in `cloning`, which
+/// Adds a repository to clone into the workspace's folder: a row in `cloning`, which
 /// `clone` then fills. The window shows it at once.
 ///
 /// An address with a name and password in it (`https://token@host/…`) is
 /// kept without them; they stay in memory for the clone alone (`SECRETS`).
-/// A copy already in `repos/` (one removed from the workspace, whose folder
+/// A copy already there (one removed from the workspace, whose folder
 /// stayed) is taken back as it is, under its own name.
 pub fn add_clone(store: &Store, workspace_id: &str, url: &str) -> Result<Repo, String> {
     let inspected = inspect_url(url)?;
@@ -1171,13 +1045,13 @@ pub fn add_clone(store: &Store, workspace_id: &str, url: &str) -> Result<Repo, S
     // credentials its `origin` kept; one cut short goes, and its name is free.
     let (kept, reuse) = match left_copy(store, workspace_id, &root, &key)? {
         Left::Finished { name, also } => {
-            let folder = root.join("repos").join(&name);
+            let folder = root.join(&name);
             let error = clear_credentials(workspace_id, &folder);
             renew_helper(workspace_id, &folder, Some(&clean));
             (Some((name, also, error)), None)
         }
         Left::Unfinished(name) => {
-            let folder = root.join("repos").join(&name);
+            let folder = root.join(&name);
             stop_clones_into(&folder);
             match std::fs::remove_dir_all(&folder) {
                 Ok(()) => (None, Some(name)),
@@ -1191,7 +1065,7 @@ pub fn add_clone(store: &Store, workspace_id: &str, url: &str) -> Result<Repo, S
     };
     let repo = store.with_tx(|conn| {
         let root = root_of(conn, workspace_id)?;
-        if let Some(name) = already_in(conn, workspace_id, &[key.as_str()]).map_err(|e| e.to_string())? {
+        if let Some(name) = already_in(conn, workspace_id, &[key.as_str()], None).map_err(|e| e.to_string())? {
             return Err(format!("This repository is already in the workspace as \"{name}\""));
         }
         let mut taken = conn
@@ -1202,7 +1076,7 @@ pub fn add_clone(store: &Store, workspace_id: &str, url: &str) -> Result<Repo, S
             Some((name, also, error)) if unused(&name)? => (name, "ready", also, error),
             _ => {
                 let name = match reuse {
-                    Some(name) if unused(&name)? && std::fs::symlink_metadata(root.join("repos").join(&name)).is_err() => name,
+                    Some(name) if unused(&name)? && std::fs::symlink_metadata(root.join(&name)).is_err() => name,
                     _ => free_name(conn, workspace_id, &root, &inspected.name).map_err(|e| e.to_string())?,
                 };
                 (name, "cloning", Vec::new(), None)
@@ -1211,7 +1085,7 @@ pub fn add_clone(store: &Store, workspace_id: &str, url: &str) -> Result<Repo, S
         let repo = Repo {
             key: key.clone(),
             also,
-            path: root.join("repos").join(&name).to_string_lossy().into_owned(),
+            path: root.join(&name).to_string_lossy().into_owned(),
             name,
             origin: "cloned".into(),
             state: state.into(),
@@ -1228,7 +1102,7 @@ pub fn add_clone(store: &Store, workspace_id: &str, url: &str) -> Result<Repo, S
     Ok(repo)
 }
 
-/// What removing a clone may have left in `repos/` for `key`: a folder no
+/// What removing a clone may have left in the workspace's folder for `key`: a folder no
 /// row has, with a `.git` of its own whose remotes include `key`.
 enum Left {
     /// A copy that holds work (`holds_work`): taken back as it is, its
@@ -1244,10 +1118,10 @@ enum Left {
     Nothing,
 }
 
-/// The copy of `key` removing it left in `root`'s `repos/`; a finished one
-/// over one cut short.
+/// The copy of `key` removing it left in `root`; a finished one over one cut
+/// short.
 fn left_copy(store: &Store, workspace_id: &str, root: &Path, key: &str) -> Result<Left, String> {
-    let Ok(entries) = std::fs::read_dir(root.join("repos")) else { return Ok(Left::Nothing) };
+    let Ok(entries) = std::fs::read_dir(root) else { return Ok(Left::Nothing) };
     let used: std::collections::HashSet<String> = store.with(|conn| {
         conn.prepare("SELECT name FROM placement_repos WHERE workspace_id = ?1")?
             .query_map(params![workspace_id], |row| row.get(0))?
@@ -1263,7 +1137,7 @@ fn left_copy(store: &Store, workspace_id: &str, root: &Path, key: &str) -> Resul
     names.sort();
     let mut unfinished = None;
     for name in names {
-        let folder = root.join("repos").join(&name);
+        let folder = root.join(&name);
         if std::fs::symlink_metadata(folder.join(".git")).is_err() {
             continue;
         }
@@ -1432,12 +1306,22 @@ fn redact(text: &str, given: Option<&str>) -> String {
 /// went on its row: `ready`, or `no-access` with git's reason. An imported
 /// one is copied from its folder instead (`copy_in`). Blocks for as
 /// long as git does; never asks for a password (it would wait forever with
-/// no one to answer).
+/// no one to answer). One taken out meanwhile is stopped, and says nothing of
+/// another added since under the same key.
 pub fn clone(store: &Store, workspace_id: &str, key: &str) -> Result<Repo, String> {
-    let repo = repos(store, workspace_id)?.into_iter().find(|repo| repo.key == key).ok_or("Repository not found")?;
+    const NOT_FOUND: &str = "Repository not found";
+    let row = made_at(store, workspace_id, key)?;
+    let repo = repos(store, workspace_id)?.into_iter().find(|repo| repo.key == key).ok_or(NOT_FOUND)?;
     if repo.origin == "imported" {
         return copy_in(store, workspace_id, repo);
     }
+    let root = store.with(|conn| Ok(root_of(conn, workspace_id)))??;
+    // It may have been joined into another while git works, or taken off this machine.
+    let away = || crate::workspace::not_here_yet(store, &crate::central_join::here_of(store, workspace_id)).unwrap_or(false);
+    let still = || {
+        let now = made_at(store, &crate::central_join::here_of(store, workspace_id), key);
+        now.map_or(true, |now| now.is_some() && now == row) && !away()
+    };
     let clean = repo.url.clone().ok_or("This repository was not cloned by Crew")?;
     let secret = secrets().get(&(workspace_id.to_string(), key.to_string())).cloned();
     let url = secret.clone().unwrap_or_else(|| clean.clone());
@@ -1459,12 +1343,17 @@ pub fn clone(store: &Store, workspace_id: &str, key: &str) -> Result<Repo, Strin
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=20")
         .env("GCM_INTERACTIVE", "never")
         .stdin(std::process::Stdio::null());
-    let (state, mut error) = match run_watched(command, STALL) {
+    if !still() {
+        return Err(NOT_FOUND.into());
+    }
+    let (state, mut error) = match run_watched(command, STALL, &still) {
         Ok((Some(true), _)) => ("ready", None),
         Ok((None, _)) => {
             tracing::warn!(workspace_id, "placement.clone_stalled");
             ("no-access", Some(STALLED.to_string()))
         }
+        // It is begun again if the workspace comes back.
+        Ok((Some(false), _)) if away() => ("no-access", Some(INTERRUPTED.to_string())),
         Ok((Some(false), said)) => {
             // All of it: the useful line is not always the last one (ssh says
             // "Permission denied" first, then git adds a generic paragraph).
@@ -1480,7 +1369,9 @@ pub fn clone(store: &Store, workspace_id: &str, key: &str) -> Result<Repo, Strin
             tracing::warn!(workspace_id, error = %crate::trace::error_text(&redact(&why, secret.as_deref())), "placement.credentials_kept");
             error = Some(KEPT_CREDENTIALS.into());
         }
-        secrets().remove(&(workspace_id.to_string(), key.to_string()));
+        if still() {
+            secrets().remove(&(workspace_id.to_string(), key.to_string()));
+        }
     }
     if let (true, Some(gh)) = (state == "ready", gh.as_deref()) {
         if let Err(why) = crate::github::keep_helper(&dest, gh) {
@@ -1492,18 +1383,62 @@ pub fn clone(store: &Store, workspace_id: &str, key: &str) -> Result<Repo, Strin
     } else {
         Vec::new()
     };
-    // It may have been joined into another while git worked.
     let workspace_id = crate::central_join::here_of(store, workspace_id);
     let workspace_id = workspace_id.as_str();
-    store.with(|conn| {
+    let said = store.with(|conn| {
         conn.execute(
-            "UPDATE placement_repos SET state = ?3, error = ?4, also = ?5, checked_at = ?6 WHERE workspace_id = ?1 AND key = ?2",
-            params![workspace_id, key, state, error, serde_json::to_string(&also).unwrap_or_else(|_| "[]".into()), now_millis()],
+            "UPDATE placement_repos SET state = ?3, error = ?4, also = ?5, checked_at = ?6
+             WHERE workspace_id = ?1 AND key = ?2 AND created_at = ?7",
+            params![
+                workspace_id,
+                key,
+                state,
+                error,
+                serde_json::to_string(&also).unwrap_or_else(|_| "[]".into()),
+                now_millis(),
+                row
+            ],
         )
     })?;
+    if said == 0 {
+        clear_partial(store, &root, &dest)?;
+        return Err(NOT_FOUND.into());
+    }
     tracing::info!(workspace_id, state, "placement.cloned");
     store.workspace_changed(workspace_id);
     repos(store, workspace_id)?.into_iter().find(|repo| repo.key == key).ok_or_else(|| "Repository not found".into())
+}
+
+/// When the row of `key` was made: which one it is, of two under one key.
+fn made_at(store: &Store, workspace_id: &str, key: &str) -> Result<Option<i64>, String> {
+    store.with(|conn| {
+        conn.prepare_cached("SELECT created_at FROM placement_repos WHERE workspace_id = ?1 AND key = ?2")?
+            .query_row(params![workspace_id, key], |row| row.get(0))
+            .optional()
+    })
+}
+
+/// What a clone taken out left in `folder`, unless it may hold work or
+/// another repository is to go there.
+fn clear_partial(store: &Store, root: &Path, folder: &Path) -> Result<(), String> {
+    let _one = one_at_a_time();
+    let taken = store
+        .with(|conn| conn.prepare_cached("SELECT 1 FROM placement_repos WHERE path = ?1")?.exists([folder.to_string_lossy()]))?;
+    if taken || !is_ours(root, folder) || std::fs::symlink_metadata(folder).is_err() || holds_work(folder) {
+        return Ok(());
+    }
+    if let Err(error) = std::fs::remove_dir_all(folder) {
+        tracing::warn!(error = %crate::trace::error_text(&error.to_string()), "placement.leftover_kept");
+    }
+    Ok(())
+}
+
+/// Held by whoever adds repositories to a workspace or takes them out, over
+/// all it does: the folder one leaves while its git is stopped may be the one
+/// the next goes in, and what the list says of it is written apart from its row.
+pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static HANDS: Mutex<()> = Mutex::new(());
+    HANDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// `error` of a ready clone whose checkout still has the credentials it was
@@ -1521,7 +1456,14 @@ pub const STALLED: &str = "stalled";
 /// Runs `command`, stopping it (and what it started) when it writes nothing
 /// to stderr for `stall`. How it ended, `None` when stopped, and the last of
 /// what it wrote there.
-fn run_watched(mut command: std::process::Command, stall: std::time::Duration) -> std::io::Result<(Option<bool>, String)> {
+///
+/// It is stopped too when it is no longer `wanted` right after it starts: until
+/// then, who looks for it to stop it finds nothing (`stop_clones_into`).
+fn run_watched(
+    mut command: std::process::Command,
+    stall: std::time::Duration,
+    wanted: &dyn Fn() -> bool,
+) -> std::io::Result<(Option<bool>, String)> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     const KEPT: usize = 64 * 1024;
@@ -1542,10 +1484,11 @@ fn run_watched(mut command: std::process::Command, stall: std::time::Duration) -
             said
         })
     };
+    let unwanted = !wanted();
     let ended = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status.success()),
-            Ok(None) if heard.lock().unwrap_or_else(|e| e.into_inner()).elapsed() < stall => {
+            Ok(None) if !unwanted && heard.lock().unwrap_or_else(|e| e.into_inner()).elapsed() < stall => {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             _ => {
@@ -1666,7 +1609,7 @@ fn forget_credentials(dest: &Path, clean: &str) -> Result<(), String> {
 }
 
 /// Marks a failed clone to be tried again, after removing what it left. Only
-/// a folder under the workspace's own `repos/` is removed, and never one that
+/// a folder Crew clones into is removed, and never one that
 /// may hold work (`holds_work`: a commit, or anything beside `.git`): a copy
 /// whose folder came back (a disk plugged in again, put back from the Trash)
 /// is taken back as it is, `ready`. An imported copy is made again from its
@@ -1708,7 +1651,7 @@ pub fn retry(store: &Store, workspace_id: &str, key: &str) -> Result<Repo, Strin
         }
         return Ok(Repo { state: "cloning".into(), error: None, ..repo });
     }
-    let ours = folder.parent() == Some(root.join("repos").as_path());
+    let ours = is_ours(&root, &folder);
     if ours {
         stop_clones_into(&folder);
     }
@@ -1775,6 +1718,18 @@ fn take_back(store: &Store, workspace_id: &str, repo: Repo, folder: &Path) -> Re
     secrets().remove(&(workspace_id.to_string(), repo.key.clone()));
     tracing::info!(workspace_id, "placement.taken_back");
     Ok(Repo { state: "ready".into(), error, also, ..repo })
+}
+
+/// The clones under way of a workspace that is going, for `stop_clones` once
+/// its rows are gone: one about to start then doesn't.
+pub(crate) fn clones_of(store: &Store, workspace_id: &str) -> Result<Vec<Repo>, String> {
+    let mut under_way = repos(store, workspace_id)?;
+    under_way.retain(|repo| repo.state == "cloning" && repo.origin == "cloned");
+    Ok(under_way)
+}
+
+pub(crate) fn stop_clones(under_way: &[Repo]) {
+    under_way.iter().for_each(|repo| stop_clones_into(Path::new(&repo.path)));
 }
 
 /// Stops a `git clone` still writing into `dest`: one a crewd that stopped
@@ -1879,29 +1834,33 @@ fn still_running(listed: &[&Process]) -> Vec<i32> {
     listed.iter().filter(|one| table.iter().any(|now| one.same_as(now))).map(|one| one.pid).collect()
 }
 
-/// Takes a repo out of the workspace: its row, and its link in `repos/`. The
+/// A clone can be stopped. A copy of a folder, from an earlier build, can't.
+pub(crate) fn may_remove(repo: &Repo) -> Result<(), String> {
+    if repo.state == "cloning" && repo.origin != "cloned" {
+        return Err("Wait for the copy to finish first".into());
+    }
+    Ok(())
+}
+
+/// Takes a repo out of the workspace: its row, and its link. The
 /// folder stays: a linked one is the user's, and a clone or an imported copy
-/// may hold work. A
+/// may hold work. A clone still under way is stopped. A
 /// copy that never finished and holds no work (`holds_work`: no commit, and
 /// nothing beside `.git`) goes too, its folder being Crew's own, after any
 /// `git clone` still writing in it. One that may hold work stays whatever
 /// its state says (a `missing` one whose folder came back).
 pub fn remove(store: &Store, workspace_id: &str, key: &str) -> Result<(), String> {
     let repo = repos(store, workspace_id)?.into_iter().find(|repo| repo.key == key).ok_or("Repository not found")?;
-    if repo.state == "cloning" {
-        return Err("Wait for the copy to finish first".into());
-    }
-    if !matches!(repo.origin.as_str(), "cloned" | "imported") {
-        if let Ok(root) = store.with(|conn| Ok(root_of(conn, workspace_id)))? {
-            let link = root.join("repos").join(&repo.name);
-            if std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()) {
-                let _ = std::fs::remove_file(&link);
-            }
+    may_remove(&repo)?;
+    if let Ok(root) = store.with(|conn| Ok(root_of(conn, workspace_id)))? {
+        // One left in an earlier build's `repos/` has a link too (`ensure`).
+        if linked_at(&root, &repo).is_ok() {
+            let _ = std::fs::remove_file(root.join(&repo.name));
         }
     }
     let gone = store.with(|conn| {
         conn.execute(
-            "DELETE FROM placement_repos WHERE workspace_id = ?1 AND key = ?2 AND state <> 'cloning'",
+            "DELETE FROM placement_repos WHERE workspace_id = ?1 AND key = ?2 AND (state <> 'cloning' OR origin = 'cloned')",
             params![workspace_id, key],
         )
     })?;
@@ -1919,7 +1878,7 @@ pub fn remove(store: &Store, workspace_id: &str, key: &str) -> Result<(), String
     if repo.origin == "cloned" && repo.state != "ready" {
         if let Ok(root) = store.with(|conn| Ok(root_of(conn, workspace_id)))? {
             let partial = PathBuf::from(&repo.path);
-            if partial.parent() == Some(root.join("repos").as_path()) {
+            if is_ours(&root, &partial) {
                 stop_clones_into(&partial);
                 if std::fs::symlink_metadata(&partial).is_ok() && !holds_work(&partial) {
                     if let Err(error) = std::fs::remove_dir_all(&partial) {
@@ -1937,20 +1896,28 @@ pub fn remove(store: &Store, workspace_id: &str, key: &str) -> Result<(), String
     Ok(())
 }
 
-/// Makes the workspace's root and its folders, and a link in `repos/` to each
-/// folder it links to, where they are missing. Never anything inside a linked
-/// folder.
+/// Makes the workspace's root, and in it a link to each folder it links to,
+/// where they are missing. Never anything inside a linked folder.
 pub fn ensure(store: &Store, workspace_id: &str) -> Result<(), String> {
     let (root, repos) =
         match store.with(|conn| Ok(root_of(conn, workspace_id).map(|root| (root, repos_in(conn, workspace_id)))))? {
             Ok((root, repos)) => (root, repos.map_err(|e| e.to_string())?),
             Err(_) => return Ok(()),
         };
-    for sub in SUBFOLDERS {
-        std::fs::create_dir_all(root.join(sub)).map_err(|e| format!("{}: {e}", root.join(sub).display()))?;
+    std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let (copies, links): (Vec<Repo>, Vec<Repo>) =
+        repos.into_iter().partition(|repo| matches!(repo.origin.as_str(), "cloned" | "imported"));
+    // One an earlier build made in `repos/`, still in use there (`flat`), is seen in the root all the same.
+    for repo in copies.iter().filter(|repo| Path::new(&repo.path).parent() == Some(old_repos(&root).as_path())) {
+        let link = root.join(&repo.name);
+        if Path::new(&repo.path).is_dir() && std::fs::symlink_metadata(&link).is_err() {
+            if let Err(error) = std::os::unix::fs::symlink(&repo.path, &link) {
+                tracing::warn!(link = %link.display(), error = %crate::trace::error_text(&error.to_string()), "placement.link_failed");
+            }
+        }
     }
-    for repo in repos.iter().filter(|repo| !matches!(repo.origin.as_str(), "cloned" | "imported")) {
-        let link = root.join("repos").join(&repo.name);
+    for mut repo in links {
+        let link = root.join(&repo.name);
         if let Some(why) = overlap(Path::new(&repo.path), &root) {
             // A link made before this was checked (the migration, a workspace opened on `~`) goes.
             if std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()) {
@@ -1966,13 +1933,165 @@ pub fn ensure(store: &Store, workspace_id: &str) -> Result<(), String> {
             }
             continue;
         }
-        if std::fs::symlink_metadata(&link).is_err() {
-            if let Err(error) = std::os::unix::fs::symlink(&repo.path, &link) {
-                tracing::warn!(link = %link.display(), error = %crate::trace::error_text(&error.to_string()), "placement.link_failed");
-            }
+        if linked_at(&root, &repo).is_ok() {
+            continue;
+        }
+        if std::fs::symlink_metadata(&link).is_ok() {
+            // Something else has its name, and may be the person's work: the link takes another one.
+            repo.name = store.with(|conn| {
+                let name = free_name(conn, workspace_id, &root, &repo.name)?;
+                conn.execute(
+                    "UPDATE placement_repos SET name = ?3 WHERE workspace_id = ?1 AND key = ?2",
+                    params![workspace_id, repo.key, name],
+                )?;
+                Ok(name)
+            })?;
+        }
+        let link = root.join(&repo.name);
+        if let Err(error) = std::os::unix::fs::symlink(&repo.path, &link) {
+            tracing::warn!(link = %link.display(), error = %crate::trace::error_text(&error.to_string()), "placement.link_failed");
         }
     }
     Ok(())
+}
+
+/// Whether `repo`, a folder of the user's, has its link in the workspace's folder, or why not.
+fn linked_at(root: &Path, repo: &Repo) -> Result<(), String> {
+    let link = root.join(&repo.name);
+    match std::fs::read_link(&link) {
+        Ok(target) if target == Path::new(&repo.path) => Ok(()),
+        _ => Err(format!("Crew couldn’t link the folder in {}", link.display())),
+    }
+}
+
+/// The repository whose branches a workspace had when it still started in a
+/// folder of the user's, by its key: they stay its branches with others beside
+/// it (`workspace::base_of`).
+const BRANCH_REPO_KEY: &str = "branch_repo:";
+
+/// The key of the repository `workspace_id`'s branches come from, of several.
+pub(crate) fn branch_repo(conn: &Connection, workspace_id: &str) -> rusqlite::Result<Option<String>> {
+    read_state(conn, &format!("{BRANCH_REPO_KEY}{workspace_id}"))
+}
+
+pub(crate) fn set_branch_repo(conn: &Connection, workspace_id: &str, key: Option<&str>) -> rusqlite::Result<()> {
+    write_state(conn, &format!("{BRANCH_REPO_KEY}{workspace_id}"), key)
+}
+
+/// Forgets what is kept of a workspace outside its rows.
+pub(crate) fn forget(conn: &Connection, workspace_id: &str) -> rusqlite::Result<()> {
+    flat::forget(conn, workspace_id)?;
+    set_branch_repo(conn, workspace_id, None)
+}
+
+/// At startup: a workspace opened on a folder of the user's, from before every
+/// workspace worked in its own folder, starts in its own from now on, with the
+/// one it had linked in it. Nothing is copied, and nothing in that folder
+/// changes. One that can't (no room for its folder, say) stays as it was, and
+/// the next start tries again. How many moved.
+pub fn start_in_own_folders(store: &Store) -> Result<usize, String> {
+    let rows: Vec<(String, String, String)> = store.with(|conn| {
+        conn.prepare("SELECT id, path, root FROM workspaces WHERE path <> '' AND COALESCE(root, '') <> '' AND path <> root")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+    })?;
+    let mut moved = 0;
+    for (id, path, root) in rows {
+        match start_in_own_folder(store, &id, &path, Path::new(&root)) {
+            Ok(()) => {
+                moved += 1;
+                tracing::info!(workspace_id = %id, "placement.starts_in_own_folder");
+                store.workspace_changed(&id);
+            }
+            Err(why) => {
+                tracing::warn!(workspace_id = %id, error = %crate::trace::error_text(&why), "placement.not_in_own_folder")
+            }
+        }
+    }
+    Ok(moved)
+}
+
+/// Whether a linked folder has been away since Crew first had it: it may be a
+/// repository, and is a plain folder only until it is back (`links`).
+fn never_seen(repo: &Repo) -> bool {
+    repo.origin == "folder" && repo.state == "missing"
+}
+
+/// The folder and the link are made first, and the row says it last, in one
+/// write: stopped anywhere before it, the workspace is as it was.
+fn start_in_own_folder(store: &Store, workspace_id: &str, path: &str, root: &Path) -> Result<(), String> {
+    let old = || Ok::<_, String>(repos(store, workspace_id)?.into_iter().find(|repo| repo.path == path));
+    if links::is_there(Path::new(path)).is_none() {
+        return Err(format!("{path}: its disk doesn't answer"));
+    }
+    // One that wasn't there the last time, and may be now: it is not known what it is until it is seen.
+    if let Some(unseen) = old()?.filter(never_seen) {
+        store.with(|conn| set_branch_repo(conn, workspace_id, Some(&unseen.key)))?;
+        look_again(store, Some(workspace_id))?;
+    }
+    if old()?.is_none() {
+        let node = store.with_tx(|conn| node_id(conn).map_err(|e| e.to_string()))?;
+        let described = describe(Path::new(path), &node);
+        store.with(|conn| {
+            // The repository may be in the workspace already, as a clone: the folder is then one more.
+            let keys: Vec<&str> = std::iter::once(&described.0).chain(&described.1).map(String::as_str).collect();
+            let described = match already_in(conn, workspace_id, &keys, None)? {
+                Some(_) => (crate::repo_key::local(&node), Vec::new(), "local", described.3),
+                None => described,
+            };
+            insert_described(conn, workspace_id, Path::new(path), described, root)
+        })?;
+    }
+    ensure(store, workspace_id)?;
+    let repo = old()?.ok_or("Its folder is no longer in the workspace")?;
+    if repo.state != "overlap" {
+        linked_at(root, &repo)?;
+    }
+    if !root.is_dir() {
+        return Err(format!("{}: not a folder", root.display()));
+    }
+    store.with_tx(|conn| {
+        let write = || -> rusqlite::Result<()> {
+            // A conversation is kept by folder: the ones there are go on where they were. A bot's too,
+            // until its next one (`TurnHost::bot_episode_start`).
+            conn.execute(
+                "UPDATE sessions SET cwd = ?2 WHERE workspace_id = ?1 AND COALESCE(cwd, '') = ''",
+                params![workspace_id, path],
+            )?;
+            if repo.origin == "folder" && !never_seen(&repo) {
+                // With no repository to run in, its processes would start in the workspace's folder.
+                crate::process::pin_cwds(conn, workspace_id, path)?;
+                set_branch_repo(conn, workspace_id, None)?;
+            } else {
+                set_branch_repo(conn, workspace_id, Some(&repo.key))?;
+            }
+            conn.execute("UPDATE workspaces SET path = root WHERE id = ?1 AND path = ?2", params![workspace_id, path]).map(drop)
+        };
+        write().map_err(|e| e.to_string())
+    })
+}
+
+/// A folder of the user's a workspace works with, which its agents must be let into: they start beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Linked {
+    /// Its link's name in the workspace's folder; none for one that holds the workspace's own folder, which has no link.
+    pub name: Option<String>,
+    pub path: String,
+}
+
+/// The folders of the user's a workspace that starts in its own folder works with.
+pub fn linked_folders(conn: &Connection, workspace_id: &str) -> rusqlite::Result<Vec<Linked>> {
+    conn.prepare_cached(
+        "SELECT r.name, r.path, r.state FROM placement_repos r JOIN workspaces w ON w.id = r.workspace_id
+         WHERE r.workspace_id = ?1 AND w.path = w.root AND r.origin IN ('linked', 'local', 'folder')
+           AND (r.state = 'ready' OR (r.state = 'overlap' AND r.error = 'holds'))
+         ORDER BY r.created_at ASC, r.rowid ASC",
+    )?
+    .query_map(params![workspace_id], |row| {
+        let linked = row.get::<_, String>(2)? == "ready";
+        Ok(Linked { name: linked.then(|| row.get(0)).transpose()?, path: row.get(1)? })
+    })?
+    .collect()
 }
 
 /// At startup, before crewd takes any request: a clone that was still
@@ -1980,10 +2099,10 @@ pub fn ensure(store: &Store, workspace_id: &str) -> Result<(), String> {
 /// crewd waits for it; a retry that came first would find it `cloning`, and
 /// this, run later, would mark a new clone as cut short.
 ///
-/// A copy cut short (an import, or a folder being brought in) leaves only
-/// its staging folder, which goes. A folder being brought in stays linked,
-/// `ready`, saying it was interrupted. A copy that was whole, and only its row
-/// didn't say so yet, is taken as it is (`finished_copy`).
+/// A copy cut short leaves only its staging folder, which goes. One that was
+/// whole, and only its row didn't say so yet, is taken as it is
+/// (`finished_copy`). A linked folder an earlier build was copying in stays
+/// the link it was.
 pub fn settle_interrupted(store: &Store) -> Result<usize, String> {
     let copies: Vec<(String, String, Repo)> = store.with(|conn| {
         conn.prepare(
@@ -1995,28 +2114,24 @@ pub fn settle_interrupted(store: &Store) -> Result<usize, String> {
         .collect()
     })?;
     for (workspace_id, root, repo) in copies {
-        let dest = Path::new(&root).join("repos").join(&repo.name);
-        let bringing = repo.origin != "imported";
-        let source = PathBuf::from(if bringing { repo.path.clone() } else { repo.url.clone().unwrap_or_default() });
-        let settled = finished_copy(store, &workspace_id, &repo.key, &source, &dest).and_then(|finished| {
-            if !finished {
-                return clear_staging(&staging(&dest));
-            }
-            if bringing {
-                brought_in(store, &workspace_id, &repo, &dest)
-            } else {
-                imported(store, &workspace_id, &repo, &dest)
-            }
-        });
+        // A link's was being made where that build kept them.
+        let dest =
+            if repo.origin == "imported" { PathBuf::from(&repo.path) } else { old_repos(Path::new(&root)).join(&repo.name) };
+        let source = PathBuf::from(repo.url.clone().unwrap_or_default());
+        let settled = if repo.origin == "imported" && finished_copy(store, &workspace_id, &repo.key, &source, &dest)? {
+            imported(store, &workspace_id, &repo, &dest)
+        } else {
+            clear_staging(&staging(&dest))
+        };
         if let Err(why) = settled {
             tracing::warn!(error = %crate::trace::error_text(&why), "placement.copy_unsettled");
         }
     }
     store.with(|conn| {
         let linked = conn.execute(
-            "UPDATE placement_repos SET state = 'ready', error = ?1
-             WHERE state = 'cloning' AND origin IN ('linked', 'local', 'folder')",
-            params![INTERRUPTED],
+            "UPDATE placement_repos SET state = 'ready', error = NULL
+             WHERE origin IN ('linked', 'local', 'folder') AND (state = 'cloning' OR (state = 'ready' AND error IS NOT NULL))",
+            [],
         )?;
         let copies = conn.execute(
             "UPDATE placement_repos SET state = 'no-access', error = ?1 WHERE state = 'cloning'",
@@ -2026,22 +2141,17 @@ pub fn settle_interrupted(store: &Store) -> Result<usize, String> {
     })
 }
 
-/// `error` of a copy, or a bringing in, that crewd stopping cut short.
+/// `error` of a copy that crewd stopping cut short.
 pub const INTERRUPTED: &str = "The copy was interrupted";
 
 /// At startup, after `settle_interrupted` and while crewd already answers:
 /// every workspace's root made, and a repo whose folder went away (a link's,
-/// or a clone's) marked `missing` (and `ready` again once it is back). It
+/// or a clone's) marked `missing` (and `ready` again once it is back). A link
+/// is also known by the remotes it has now: the folder is the user's. It
 /// never touches a clone in `cloning`, so it can't race one a request started.
 pub fn ensure_all(store: &Store) -> Result<(), String> {
-    let rows: Vec<(String, String, String, String)> = store.with(|conn| {
-        conn.prepare("SELECT workspace_id, key, path, state FROM placement_repos WHERE state IN ('ready', 'missing')")?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
-            .collect()
-    })?;
-    for (workspace, key, path, state) in rows {
-        settle_folder(store, &workspace, &key, &path, &state)?;
-    }
+    links::look_at_all(store)?;
+    settle_copies(store, None)?;
     let ids: Vec<String> =
         store.with(|conn| conn.prepare("SELECT id FROM workspaces")?.query_map([], |row| row.get(0))?.collect())?;
     for id in ids {
@@ -2052,7 +2162,31 @@ pub fn ensure_all(store: &Store) -> Result<(), String> {
     Ok(())
 }
 
-/// A repo `ensure_all` read as `state` at `path`, marked `ready` when its
+/// The workspace's own folder made again when someone deleted it, with the
+/// links it had. The copies that were in it are gone, and say so.
+pub fn restore(store: &Store, workspace_id: &str) -> Result<(), String> {
+    ensure(store, workspace_id)?;
+    settle_copies(store, Some(workspace_id))?;
+    store.workspace_changed(workspace_id);
+    Ok(())
+}
+
+fn settle_copies(store: &Store, workspace: Option<&str>) -> Result<(), String> {
+    let rows: Vec<(String, String, String, String)> = store.with(|conn| {
+        conn.prepare(
+            "SELECT workspace_id, key, path, state FROM placement_repos
+             WHERE state IN ('ready', 'missing') AND origin IN ('cloned', 'imported') AND (?1 IS NULL OR workspace_id = ?1)",
+        )?
+        .query_map(params![workspace], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+        .collect()
+    })?;
+    for (workspace, key, path, state) in rows {
+        settle_folder(store, &workspace, &key, &path, &state)?;
+    }
+    Ok(())
+}
+
+/// A copy `ensure_all` read as `state` at `path`, marked `ready` when its
 /// folder is there and holds it, `missing` when the folder is gone or holds
 /// another repository (`OTHER_REPOSITORY`, as `take_back` says it). Only
 /// while its row still says what was read: a retry, a removal or a new path
@@ -2129,6 +2263,35 @@ mod tests {
         git(dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "first"]);
     }
 
+    /// `.crew` is where Crew keeps its own of a workspace, whoever brings that name.
+    #[test]
+    fn nothing_brought_in_is_named_as_crews_own_folder() {
+        let dir = temp("reserved");
+        let store = Store::open(dir.join("crew.sqlite3")).unwrap();
+        let workspace = crate::workspace::create_new(&store, "Reserved".into()).unwrap();
+        let root = PathBuf::from(&workspace.root);
+        let names = ["one/.crew", "two/.Crew", "three/.crew"].map(|at| {
+            std::fs::create_dir_all(dir.join(at)).unwrap();
+            dir.join(at)
+        });
+        let sources: Vec<crew_protocol::RepoSource> =
+            [json_source("url", "https://github.com/acme/.crew"), json_source("path", names[0].to_str().unwrap())].into();
+        assert_eq!(preview(&store, "Other", &sources).unwrap().names, [Some(".crew-2".into()), Some(".crew-3".into())]);
+
+        assert_eq!(link(&store, &workspace.id, names[0].to_str().unwrap()).unwrap().name, ".crew-2");
+        assert_eq!(import(&store, &workspace.id, names[2].to_str().unwrap()).unwrap().name, ".crew-3");
+        assert_eq!(add_clone(&store, &workspace.id, "https://github.com/acme/.crew").unwrap().name, ".crew-4");
+        // The same folder where a disk does not tell capitals apart.
+        assert!(link(&store, &workspace.id, names[1].to_str().unwrap()).unwrap().name.starts_with(".Crew-"));
+        assert!(std::fs::symlink_metadata(root.join(OWN)).is_err());
+        assert_eq!(std::fs::read_link(root.join(".crew-2")).unwrap(), names[0]);
+        assert_eq!(own_dir(&root, "bots"), root.join(".crew/bots"));
+    }
+
+    fn json_source(field: &str, value: &str) -> crew_protocol::RepoSource {
+        serde_json::from_value(serde_json::json!({ field: value })).unwrap()
+    }
+
     #[test]
     fn a_new_slug_steps_past_another_workspace_and_an_orphan_folder() {
         let dir = temp("slug");
@@ -2164,16 +2327,19 @@ mod tests {
         assert_eq!((repo.key.as_str(), repo.origin.as_str()), ("github.com/acme/shop", "linked"));
         assert_eq!(repo.also, vec!["github.com/up/shop".to_string()]);
         let root = PathBuf::from(&workspace.root);
-        assert_eq!(std::fs::read_link(root.join("repos/mine")).unwrap(), mine);
+        assert_eq!(std::fs::read_link(root.join("mine")).unwrap(), mine);
         let after: Vec<_> = std::fs::read_dir(&mine).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(before, after, "nothing was made inside the user's folder");
         assert!(link(&store, &workspace.id, mine.to_str().unwrap()).is_err_and(|e| e.contains("already")));
-        assert!(link(&store, &workspace.id, root.join("scratch").to_str().unwrap()).is_err_and(|e| e.contains("inside")));
-        assert!(link(&store, &workspace.id, root.parent().unwrap().to_str().unwrap()).is_err_and(|e| e.contains("holds")));
+        std::fs::create_dir(root.join("inside")).unwrap();
+        assert!(link(&store, &workspace.id, root.join("inside").to_str().unwrap()).is_err_and(|e| e.contains("inside")));
+        assert!(
+            link(&store, &workspace.id, root.parent().unwrap().to_str().unwrap()).is_err_and(|e| e.contains("smaller folder"))
+        );
         assert!(link(&store, &workspace.id, dir.join("nope").to_str().unwrap()).is_err());
 
         remove(&store, &workspace.id, &repo.key).unwrap();
-        assert!(std::fs::symlink_metadata(root.join("repos/mine")).is_err(), "the link went");
+        assert!(std::fs::symlink_metadata(root.join("mine")).is_err(), "the link went");
         assert!(mine.join("README.md").exists(), "the folder stayed");
     }
 
@@ -2191,7 +2357,7 @@ mod tests {
         assert!(add_clone(&store, &workspace.id, &url).is_err_and(|e| e.contains("already")));
         let done = clone(&store, &workspace.id, &added.key).unwrap();
         assert_eq!(done.state, "ready");
-        assert!(Path::new(&workspace.root).join("repos/site/README.md").exists());
+        assert!(Path::new(&workspace.root).join("site/README.md").exists());
 
         let bad = add_clone(&store, &workspace.id, &format!("file://{}/nope.git", dir.display())).unwrap();
         let failed = clone(&store, &workspace.id, &bad.key).unwrap();
@@ -2224,15 +2390,15 @@ mod tests {
             command
         };
         let started = std::time::Instant::now();
-        let (ended, said) = run_watched(sh("echo 'Receiving objects: 1%' >&2; sleep 10"), quick).unwrap();
+        let (ended, said) = run_watched(sh("echo 'Receiving objects: 1%' >&2; sleep 10"), quick, &|| true).unwrap();
         assert_eq!(ended, None, "silent past the limit");
         assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
         assert!(said.contains("Receiving objects"));
         let slow = "i=0; while [ $i -lt 8 ]; do printf 'Receiving objects: %s%%\\r' $i >&2; sleep 0.15; i=$((i+1)); done; echo 'fatal: done' >&2; exit 3";
-        let (ended, said) = run_watched(sh(slow), quick).unwrap();
+        let (ended, said) = run_watched(sh(slow), quick, &|| true).unwrap();
         assert_eq!(ended, Some(false), "longer than the limit, but always saying something");
         assert_eq!(without_progress(&said), "fatal: done");
-        assert_eq!(run_watched(sh("true"), quick).unwrap().0, Some(true));
+        assert_eq!(run_watched(sh("true"), quick, &|| true).unwrap().0, Some(true));
     }
 
     #[test]
@@ -2358,7 +2524,10 @@ mod tests {
         settle_interrupted(&store).unwrap();
         assert_eq!(retry(&store, &workspace.id, &added.key).unwrap().state, "cloning");
         assert!(retry(&store, &workspace.id, &added.key).is_err(), "the second ask finds it taken");
-        assert!(remove(&store, &workspace.id, &added.key).is_err(), "nor removed while copying");
+        // Taken out while it copies: its row goes, and what comes of the copy marks nothing.
+        remove(&store, &workspace.id, &added.key).unwrap();
+        assert!(clone(&store, &workspace.id, &added.key).is_err());
+        assert!(repos(&store, &workspace.id).unwrap().is_empty());
     }
 
     /// A `git clone` left running by a crewd that stopped is stopped before
@@ -2366,7 +2535,7 @@ mod tests {
     #[test]
     fn an_orphan_clone_into_the_folder_is_stopped() {
         let dir = temp("orphan");
-        let dest = dir.join("repos/shop");
+        let dest = dir.join("shop");
         // A stand-in for git, so the command line reads as a clone's does.
         let fake = dir.join("bin/git");
         std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
@@ -2401,6 +2570,48 @@ mod tests {
         let mut other = other.unwrap();
         assert!(other.try_wait().unwrap().is_none(), "nothing else was");
         let _ = other.kill();
+    }
+
+    /// Whatever moment a clone is taken out at, or its workspace deleted, its git doesn't stay behind, and
+    /// what comes of it is not said of one added again meanwhile.
+    #[test]
+    fn no_git_outlives_the_row_it_clones_for() {
+        let dir = temp("escape");
+        let store = Store::open(dir.join("crew.sqlite3")).unwrap();
+        // It takes whoever calls, and never says a word.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("git://{}/acme/endless.git", listener.local_addr().unwrap());
+        let mut clones = Vec::new();
+        for n in 0..24u64 {
+            let id = crate::workspace::create_new(&store, format!("Escape {n}")).unwrap().id;
+            let repo = add_clone(&store, &id, &url).unwrap();
+            let (on, workspace, key) = (store.clone(), id.clone(), repo.key.clone());
+            let cloning = std::thread::spawn(move || clone(&on, &workspace, &key));
+            std::thread::sleep(std::time::Duration::from_micros(n * 700));
+            if n % 2 == 0 {
+                remove(&store, &id, &repo.key).unwrap();
+                add_clone(&store, &id, &url).unwrap();
+            } else {
+                crate::workspace::delete(&store, id.clone()).unwrap();
+            }
+            clones.push((n, id, repo.path, cloning));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let left: Vec<u64> = clones
+            .iter()
+            .filter(|(_, _, path, cloning)| {
+                !cloning.is_finished() || processes().iter().any(|one| !one.zombie && one.command.trim_end().ends_with(path))
+            })
+            .map(|(n, ..)| *n)
+            .collect();
+        clones.iter().for_each(|(_, _, path, _)| stop_clones_into(Path::new(path)));
+        assert_eq!(left, Vec::<u64>::new());
+        for (n, id, _, cloning) in clones {
+            assert!(cloning.join().unwrap().is_err(), "{n}");
+            if n % 2 == 0 {
+                assert_eq!(repos(&store, &id).unwrap()[0].state, "cloning", "{n}: the new one waits for its own");
+            }
+        }
     }
 
     /// Taking the credentials out of a checkout's address says when it couldn't.
@@ -2444,7 +2655,7 @@ mod tests {
         assert!(Path::new(&done.path).join("README.md").exists(), "a finished copy may hold work: it stays");
     }
 
-    /// A folder in `repos/` with the repository's remote but no commit is a
+    /// A folder in the workspace's with the repository's remote but no commit is a
     /// copy cut short, not one to take back: the repository is copied anew.
     #[test]
     fn a_copy_cut_short_is_not_taken_back() {
@@ -2454,7 +2665,7 @@ mod tests {
         repo_with_commit(&remote);
         let url = format!("file://{}", remote.display());
         let workspace = crate::workspace::create_new(&store, "Cut".into()).unwrap();
-        let left = Path::new(&workspace.root).join("repos/site");
+        let left = Path::new(&workspace.root).join("site");
         std::fs::create_dir_all(&left).unwrap();
         git(&left, &["init", "-q"]);
         git(&left, &["remote", "add", "origin", &url]);
@@ -2504,7 +2715,7 @@ mod tests {
         let dir = temp("takeback");
         let store = Store::open(dir.join("crew.sqlite3")).unwrap();
         let workspace = crate::workspace::create_new(&store, "Keep".into()).unwrap();
-        let left = Path::new(&workspace.root).join("repos/shop");
+        let left = Path::new(&workspace.root).join("shop");
         repo_with_commit(&left);
         git(&left, &["remote", "add", "origin", "https://ghp_secret@github.com/acme/shop.git"]);
         let back = add_clone(&store, &workspace.id, "https://github.com/acme/shop.git").unwrap();
@@ -2856,12 +3067,12 @@ mod tests {
             })
             .unwrap();
         assert_eq!((repo.state.as_str(), repo.error.as_deref()), ("overlap", Some("holds")));
-        std::os::unix::fs::symlink(&above, root.join("repos").join(&repo.name)).unwrap();
+        std::os::unix::fs::symlink(&above, root.join(&repo.name)).unwrap();
         ensure(&store, &workspace.id).unwrap();
-        assert!(std::fs::symlink_metadata(root.join("repos").join(&repo.name)).is_err(), "the looping link went");
+        assert!(std::fs::symlink_metadata(root.join(&repo.name)).is_err(), "the looping link went");
         ensure_all(&store).unwrap();
         assert_eq!(repos(&store, &workspace.id).unwrap()[0].state, "overlap", "startup leaves it as it is");
-        assert_eq!(overlap(&root.join("scratch/new"), &root), Some("inside"), "a folder not made yet is checked too");
+        assert_eq!(overlap(&root.join("some/new"), &root), Some("inside"), "a folder not made yet is checked too");
     }
 
     fn listing(dir: &Path) -> Vec<(String, String)> {
@@ -2935,7 +3146,7 @@ mod tests {
         let done = clone(&store, &workspace.id, &added.key).unwrap();
         assert_eq!((done.state.as_str(), done.error.as_deref()), ("ready", None));
 
-        let copy = PathBuf::from(&workspace.root).join("repos/mine");
+        let copy = PathBuf::from(&workspace.root).join("mine");
         assert!(!copy.is_symlink(), "a copy, not a link");
         assert_eq!(out(&copy, &["symbolic-ref", "--short", "HEAD"]), "feature");
         assert_eq!(out(&copy, &["log", "-1", "--format=%s"]), "not pushed");
@@ -2946,15 +3157,15 @@ mod tests {
         assert!(!copy.join("draft.txt").exists(), "what was never committed stays behind");
         assert!(out(&copy, &["status", "--porcelain"]).is_empty(), "the copy starts clean");
         assert_eq!(listing(&mine), before, "nothing changed in the original");
-        assert!(std::fs::read_dir(PathBuf::from(&workspace.root).join("repos"))
-            .unwrap()
-            .flatten()
-            .all(|e| !e.file_name().to_string_lossy().starts_with('.')));
+        assert!(std::fs::read_dir(&workspace.root).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.')));
 
         assert!(import(&store, &workspace.id, mine.to_str().unwrap()).is_err_and(|e| e.contains("already")));
         let root = PathBuf::from(&workspace.root);
-        assert!(import(&store, &workspace.id, root.join("scratch").to_str().unwrap()).is_err_and(|e| e.contains("inside")));
-        assert!(import(&store, &workspace.id, root.parent().unwrap().to_str().unwrap()).is_err_and(|e| e.contains("holds")));
+        std::fs::create_dir(root.join("inside")).unwrap();
+        assert!(import(&store, &workspace.id, root.join("inside").to_str().unwrap()).is_err_and(|e| e.contains("inside")));
+        assert!(
+            import(&store, &workspace.id, root.parent().unwrap().to_str().unwrap()).is_err_and(|e| e.contains("smaller folder"))
+        );
 
         remove(&store, &workspace.id, &added.key).unwrap();
         assert!(mine.join("draft.txt").exists(), "removing the copy leaves the original");
@@ -2994,7 +3205,7 @@ mod tests {
         assert_eq!(std::fs::read_link(PathBuf::from(&made[0].path).join("link.md")).unwrap(), Path::new("top.md"));
         assert!(PathBuf::from(&made[1].path).is_dir() && listing(&PathBuf::from(&made[1].path)).is_empty());
         assert_eq!(made[2].name, "docs");
-        assert!(root.join("repos/docs/guide.md").exists() && !root.join("repos/docs/.git").exists());
+        assert!(root.join("docs/guide.md").exists() && !root.join("docs/.git").exists());
 
         let base = crate::workspace::list(&store).unwrap().into_iter().find(|w| w.id == workspace.id).unwrap().branch_base;
         assert!(base.path.is_none(), "folders are no repositories: no branches here");
@@ -3054,12 +3265,6 @@ mod tests {
         store.with(|conn| conn.query_row("SELECT cwd FROM processes WHERE id = ?1", params![id], |row| row.get(0))).unwrap()
     }
 
-    /// What a bringing in ends with: its rows, once `bring_in` took them all.
-    fn brought(store: &Store, workspace_id: &str) -> Repo {
-        let key = bring_in(store, workspace_id, None).unwrap().remove(0);
-        bring_in_copy(store, workspace_id, &key).unwrap()
-    }
-
     /// A clone made with `--depth` has no beginning to its history: its copy
     /// has the same commits, says it is as shallow, and can fetch the rest.
     #[test]
@@ -3072,45 +3277,24 @@ mod tests {
         git(&far, &["add", "."]);
         git(&far, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "second"]);
         let from = format!("file://{}", far.display());
-        for name in ["mine", "linked"] {
-            git(&dir, &["clone", "-q", "--depth", "1", &from, name]);
-        }
+        git(&dir, &["clone", "-q", "--depth", "1", &from, "mine"]);
         let mine = dir.join("mine");
         let before = listing(&mine);
 
         let workspace = crate::workspace::create_new(&store, "Shallow".into()).unwrap();
         let added = import(&store, &workspace.id, mine.to_str().unwrap()).unwrap();
         let done = clone(&store, &workspace.id, &added.key).unwrap();
-        let old = crate::workspace::create(&store, "Shallow old".into(), dir.join("linked").to_string_lossy().into()).unwrap();
-        let brought = brought(&store, &old.id);
 
-        for copy in [&done, &brought] {
-            let path = Path::new(&copy.path);
-            assert_eq!((copy.state.as_str(), copy.error.as_deref()), ("ready", None));
-            assert_eq!(out(path, &["log", "--format=%s"]), "second");
-            assert_eq!(out(path, &["rev-parse", "HEAD"]), out(&far, &["rev-parse", "HEAD"]));
-            assert_eq!(std::fs::read_to_string(path.join("second.md")).unwrap(), "2");
-            assert_eq!(out(path, &["status", "--porcelain"]), "");
-            assert_eq!(out(path, &["rev-parse", "--is-shallow-repository"]), "true");
-            git(path, &["fetch", "-q", "--unshallow"]);
-            assert_eq!(out(path, &["log", "--format=%s"]), "second\nfirst");
-        }
-        assert_eq!(listing(&mine), before, "nothing changed in the original");
-    }
-
-    /// Bringing in a repository with no commit yet brings its files.
-    #[test]
-    fn a_repo_with_no_commit_is_brought_in_with_its_files() {
-        let dir = temp("bring-fresh");
-        let store = Store::open(dir.join("crew.sqlite3")).unwrap();
-        let mine = dir.join("mine");
-        std::fs::create_dir_all(&mine).unwrap();
-        git(&mine, &["init", "-q", "-b", "main"]);
-        std::fs::write(mine.join("idea.md"), "x").unwrap();
-        let workspace = crate::workspace::create(&store, "Bring fresh".into(), mine.to_string_lossy().into()).unwrap();
-        let done = brought(&store, &workspace.id);
+        let path = Path::new(&done.path);
         assert_eq!((done.state.as_str(), done.error.as_deref()), ("ready", None));
-        assert_eq!(std::fs::read_to_string(Path::new(&done.path).join("idea.md")).unwrap(), "x");
+        assert_eq!(out(path, &["log", "--format=%s"]), "second");
+        assert_eq!(out(path, &["rev-parse", "HEAD"]), out(&far, &["rev-parse", "HEAD"]));
+        assert_eq!(std::fs::read_to_string(path.join("second.md")).unwrap(), "2");
+        assert_eq!(out(path, &["status", "--porcelain"]), "");
+        assert_eq!(out(path, &["rev-parse", "--is-shallow-repository"]), "true");
+        git(path, &["fetch", "-q", "--unshallow"]);
+        assert_eq!(out(path, &["log", "--format=%s"]), "second\nfirst");
+        assert_eq!(listing(&mine), before, "nothing changed in the original");
     }
 
     /// A clone downloaded in part, and the repository it came from: its
@@ -3168,8 +3352,7 @@ mod tests {
         let failed = clone(&store, &workspace.id, &added.key).unwrap();
         assert_eq!(failed.state, "no-access");
         assert!(failed.error.as_deref().is_some_and(|why| why.starts_with(IN_PART)), "{:?}", failed.error);
-        let repos_dir = PathBuf::from(&workspace.root).join("repos");
-        assert!(std::fs::read_dir(repos_dir).unwrap().next().is_none(), "nothing is left in repos/");
+        assert!(std::fs::read_dir(&workspace.root).unwrap().next().is_none(), "nothing is left in the workspace's folder");
 
         std::fs::rename(dir.join("away"), &far).unwrap();
         retry(&store, &workspace.id, &added.key).unwrap();
@@ -3178,69 +3361,27 @@ mod tests {
         assert_eq!(std::fs::read_to_string(Path::new(&done.path).join("README.md")).unwrap(), "hi");
     }
 
-    /// Bringing a plain folder in moves the workspace into its own, which
-    /// isn't a copy of it: its processes go on in the folder they ran in. A
-    /// repository's go with it, and run in its copy and its worktrees.
-    #[test]
-    fn processes_stay_in_the_folder_they_ran_in_when_their_workspace_moves() {
-        let dir = temp("processes");
-        let store = Store::open(dir.join("crew.sqlite3")).unwrap();
-        let notes = dir.join("notes");
-        std::fs::create_dir_all(notes.join("site")).unwrap();
-        let workspace = crate::workspace::create(&store, "Notes with processes".into(), notes.to_string_lossy().into()).unwrap();
-        let ids = ["", "site", "/usr"].map(|cwd| process_in(&store, &workspace.id, cwd));
-        let elsewhere = crate::workspace::create_new(&store, "Elsewhere".into()).unwrap();
-        let other = process_in(&store, &elsewhere.id, "site");
-
-        assert_eq!(brought(&store, &workspace.id).state, "ready");
-        let at = |path: PathBuf| path.to_string_lossy().into_owned();
-        assert_eq!(ids.clone().map(|id| runs_in(&store, &id)), [at(notes.clone()), at(notes.join("site")), "/usr".into()]);
-        assert_eq!(runs_in(&store, &other), "site", "another workspace's are not touched");
-
-        let repo = dir.join("shop");
-        repo_with_commit(&repo);
-        let shop = crate::workspace::create(&store, "Shop with processes".into(), repo.to_string_lossy().into()).unwrap();
-        let dev = process_in(&store, &shop.id, "site");
-        assert_eq!(brought(&store, &shop.id).state, "ready");
-        assert_eq!(runs_in(&store, &dev), "site", "in its copy, and in any worktree");
-        let now = crate::workspace::list(&store).unwrap().into_iter().find(|w| w.id == shop.id).unwrap();
-        assert_eq!(now.branch_base.path, Some(at(PathBuf::from(&shop.root).join("repos/shop"))));
-    }
-
     /// crewd stopped after a copy took its name and before its row said so:
-    /// startup takes it as the copy it is, imported or brought in, with
-    /// nothing copied again.
+    /// startup takes it as the copy it is, with nothing copied again.
     #[test]
     fn a_whole_copy_whose_row_never_said_so_is_taken_at_startup() {
         let dir = temp("adopt");
         let store = Store::open(dir.join("crew.sqlite3")).unwrap();
-        let (mine, notes) = (dir.join("mine"), dir.join("notes"));
-        repo_with_commit(&mine);
+        let notes = dir.join("notes");
         std::fs::create_dir_all(&notes).unwrap();
         std::fs::write(notes.join("plan.md"), "x").unwrap();
-        let linked = crate::workspace::create(&store, "Adopt old".into(), mine.to_string_lossy().into()).unwrap();
         let fresh = crate::workspace::create_new(&store, "Adopt new".into()).unwrap();
-        let key = bring_in(&store, &linked.id, None).unwrap().remove(0);
         let added = import(&store, &fresh.id, notes.to_str().unwrap()).unwrap();
-        let brought = PathBuf::from(&linked.root).join("repos/mine");
-        let imported = PathBuf::from(&added.path);
-        std::fs::remove_file(&brought).unwrap();
-        for (id, key, source, dest) in [(&linked.id, &key, &mine, &brought), (&fresh.id, &added.key, &notes, &imported)] {
-            let staging = copy_to_staging(source, dest).unwrap();
-            take_name(&store, id, key, source, &staging, dest).unwrap();
-            std::fs::write(dest.join("since.md"), "the same folder").unwrap();
-        }
+        let dest = PathBuf::from(&added.path);
+        let staging = copy_to_staging(&notes, &dest).unwrap();
+        take_name(&store, &fresh.id, &added.key, &notes, &staging, &dest).unwrap();
+        std::fs::write(dest.join("since.md"), "the same folder").unwrap();
 
         settle_interrupted(&store).unwrap();
-        for (id, key, dest) in [(&linked.id, &key, &brought), (&fresh.id, &added.key, &imported)] {
-            let now = row(&store, id, key);
-            assert_eq!((now.origin.as_str(), now.state.as_str(), now.error.as_deref()), ("imported", "ready", None));
-            assert_eq!(now.path, dest.to_string_lossy());
-            assert!(dest.join("since.md").exists(), "not copied again");
-            assert_eq!(store.with(|conn| read_state(conn, &copy_key(id, key))).unwrap(), None, "its mark went");
-        }
-        let now = crate::workspace::list(&store).unwrap().into_iter().find(|w| w.id == linked.id).unwrap();
-        assert_eq!(now.path, now.root);
+        let now = row(&store, &fresh.id, &added.key);
+        assert_eq!((now.origin.as_str(), now.state.as_str(), now.error.as_deref()), ("imported", "ready", None));
+        assert!(dest.join("since.md").exists(), "not copied again");
+        assert_eq!(store.with(|conn| read_state(conn, &copy_key(&fresh.id, &added.key))).unwrap(), None, "its mark went");
     }
 
     /// Trying again takes it too. A folder that isn't that copy, for all it
@@ -3337,14 +3478,13 @@ mod tests {
         let mine = dir.join("mine");
         repo_with_commit(&mine);
         let workspace = crate::workspace::create_new(&store, "Import fail".into()).unwrap();
-        let repos_dir = PathBuf::from(&workspace.root).join("repos");
 
         let added = import(&store, &workspace.id, mine.to_str().unwrap()).unwrap();
         std::fs::rename(&mine, dir.join("moved")).unwrap();
         let failed = clone(&store, &workspace.id, &added.key).unwrap();
         assert_eq!(failed.state, "no-access");
         assert!(failed.error.as_deref().is_some_and(|e| e.contains("isn’t there anymore")), "{:?}", failed.error);
-        assert!(std::fs::read_dir(&repos_dir).unwrap().next().is_none(), "nothing is left in repos/");
+        assert!(std::fs::read_dir(&workspace.root).unwrap().next().is_none(), "nothing is left in the workspace's folder");
 
         std::fs::rename(dir.join("moved"), &mine).unwrap();
         assert_eq!(retry(&store, &workspace.id, &added.key).unwrap().state, "cloning");
@@ -3362,7 +3502,8 @@ mod tests {
     }
 
     /// A copy cut short by crewd stopping leaves no half copy: an import can
-    /// be tried again, and a folder being brought in stays linked, as it was.
+    /// be tried again, and a linked folder an earlier build was copying in, or
+    /// failed to, stays linked with nothing to say.
     #[test]
     fn a_copy_cut_short_is_cleared_at_startup() {
         let dir = temp("cut");
@@ -3373,7 +3514,13 @@ mod tests {
         std::fs::create_dir_all(&other).unwrap();
         let linked = crate::workspace::create(&store, "Cut short old".into(), mine.to_string_lossy().into()).unwrap();
         let fresh = crate::workspace::create_new(&store, "Cut short new".into()).unwrap();
-        let key = bring_in(&store, &linked.id, None).unwrap().remove(0);
+        let key = linked.repos[0].key.clone();
+        let set = |state: &str, error: Option<&str>| {
+            store.with(|conn| {
+                conn.execute("UPDATE placement_repos SET state = ?2, error = ?3 WHERE key = ?1", params![key, state, error])
+            })
+        };
+        set("cloning", None).unwrap();
         let imported = import(&store, &fresh.id, other.to_str().unwrap()).unwrap();
         let half = [staging(&PathBuf::from(&linked.root).join("repos/mine")), staging(Path::new(&imported.path))];
         for one in &half {
@@ -3384,98 +3531,231 @@ mod tests {
         let back = row(&store, &linked.id, &key);
         assert_eq!(
             (back.origin.as_str(), back.state.as_str(), back.error.as_deref()),
-            ("local", "ready", Some(INTERRUPTED)),
-            "a folder being brought in stays linked"
+            ("local", "ready", None),
+            "a folder being copied in stays linked"
         );
+        set("ready", Some("why it failed")).unwrap();
+        settle_interrupted(&store).unwrap();
+        assert_eq!(row(&store, &linked.id, &key).error, None);
         assert_eq!(row(&store, &fresh.id, &imported.key).state, "no-access");
         assert!(half.iter().all(|one| !one.exists()), "no half copy is left");
         assert!(mine.join("README.md").exists());
     }
 
-    /// Bringing a folder in: its link becomes a copy, sessions that started
-    /// there go on there, and new ones start in the workspace's own folder.
+    fn now(store: &Store, id: &str) -> crate::workspace::Workspace {
+        crate::workspace::get(store, id.into()).unwrap().unwrap()
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    /// Everything under `dir` byte for byte, with when each was last written.
+    fn exactly(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>, std::time::SystemTime)> {
+        let mut all = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(at) = stack.pop() {
+            let meta = std::fs::symlink_metadata(&at).unwrap();
+            all.push((at.clone(), meta.is_file().then(|| std::fs::read(&at).unwrap()), meta.modified().unwrap()));
+            if meta.is_dir() {
+                stack.extend(std::fs::read_dir(&at).unwrap().flatten().map(|entry| entry.path()));
+            }
+        }
+        all.sort();
+        all
+    }
+
+    /// One opened on a repository with work not committed: it starts in its own
+    /// folder, with the repository linked there and untouched. Its chats go on
+    /// where they were, what is new starts in its folder, and its
+    /// branches and processes are the repository's as before.
     #[test]
-    fn bringing_a_folder_in_copies_it_and_new_sessions_start_inside() {
-        let dir = temp("bring");
+    fn a_workspace_from_before_starts_in_its_own_folder_with_its_repo_linked() {
+        let dir = temp("own");
         let store = Store::open(dir.join("crew.sqlite3")).unwrap();
         let mine = dir.join("mine");
         repo_with_commit(&mine);
         git(&mine, &["remote", "add", "origin", "git@github.com:acme/shop.git"]);
+        std::fs::write(mine.join("README.md"), "edited, not committed").unwrap();
         std::fs::write(mine.join("wip.md"), "mine").unwrap();
-        let before = listing(&mine);
-        let workspace = crate::workspace::create(&store, "Bring shop".into(), mine.to_string_lossy().into()).unwrap();
-        let root = PathBuf::from(&workspace.root);
-        let old = session_in(&store, &workspace.id);
-        assert_eq!(old, mine.to_string_lossy());
+        let old = crate::workspace::create(&store, "Own shop".into(), text(&mine)).unwrap();
+        let root = PathBuf::from(&old.root);
+        let make = |kind: &str| {
+            let (workspace, name, model) = (old.id.clone(), "One".to_string(), "claude-opus-5-5".to_string());
+            crate::session::create(&store, workspace, kind.into(), name, "claude".into(), model, String::new(), "auto".into())
+        };
+        let (chat, early, bot) = (make("terminal").unwrap(), make("terminal").unwrap(), make("bot").unwrap());
+        store.with(|conn| conn.execute("UPDATE sessions SET cwd = NULL WHERE id = ?1", params![early.id])).unwrap();
+        crate::session::set_provider_session(&store, chat.id.clone(), "conversation".into()).unwrap();
+        let dev = process_in(&store, &old.id, "site");
+        assert_eq!(old.branch_base.path, Some(text(&mine)));
+        let before = exactly(&mine);
 
-        assert!(bring_in(&store, &workspace.id, Some("nope")).is_err());
-        let keys = bring_in(&store, &workspace.id, None).unwrap();
-        assert_eq!(keys, vec!["github.com/acme/shop".to_string()]);
-        assert_eq!(row(&store, &workspace.id, &keys[0]).state, "cloning");
-        assert_eq!(session_in(&store, &workspace.id), mine.to_string_lossy(), "until the copy is whole, the link is used");
+        assert_eq!(start_in_own_folders(&store), Ok(1));
 
-        let done = bring_in_copy(&store, &workspace.id, &keys[0]).unwrap();
-        assert_eq!((done.origin.as_str(), done.state.as_str()), ("imported", "ready"));
-        assert_eq!(done.path, root.join("repos/mine").to_string_lossy());
-        assert_eq!(done.url.as_deref(), mine.to_str());
-        assert!(!root.join("repos/mine").is_symlink() && root.join("repos/mine/README.md").exists());
-        assert!(!root.join("repos/mine/wip.md").exists());
+        assert_eq!(exactly(&mine), before, "not a byte of the original changed");
+        let after = now(&store, &old.id);
+        assert_eq!((after.path.as_str(), after.root.as_str()), (old.root.as_str(), old.root.as_str()));
+        assert_eq!(std::fs::read_link(root.join("mine")).unwrap(), mine);
+        assert_eq!((after.repos[0].origin.as_str(), after.repos[0].state.as_str()), ("linked", "ready"));
+        assert_eq!(after.branch_base.path, Some(text(&mine)), "its branches are the repository's, as before");
+        let cwd = |session: &crate::session::Session| crate::session::cwd(&store, session).unwrap();
+        assert_eq!(cwd(&chat), text(&mine), "a conversation goes on in the folder it is kept by");
+        let kept = crate::session::get(&store, chat.id.clone()).unwrap().unwrap();
+        assert_eq!(kept.folder, Some(text(&mine)), "and the window is told");
+        assert_eq!(kept.provider_session_id.as_deref(), Some("conversation"));
+        assert_eq!(cwd(&early), text(&mine), "one that said no folder too");
+        assert_eq!(cwd(&bot), text(&mine), "a bot's too, until its next one");
+        assert_eq!(cwd(&make("terminal").unwrap()), old.root, "what is new starts in the workspace's folder");
+        assert_eq!(runs_in(&store, &dev), "site", "in the repository, and in any worktree of it");
+        for asked in [&mine, &mine.join("src"), &root] {
+            assert_eq!(crate::workspace::resolve(&store, &text(asked)).unwrap(), Some(old.id.clone()));
+        }
 
-        let now = crate::workspace::list(&store).unwrap().into_iter().find(|w| w.id == workspace.id).unwrap();
-        assert_eq!(now.path, now.root, "the workspace starts in its own folder");
-        assert_eq!(now.branch_base.path.as_deref(), Some(done.path.as_str()));
-        let first = crate::session::list_all(&store).unwrap().into_iter().find(|s| s.workspace_id == workspace.id).unwrap();
-        assert_eq!(crate::session::cwd(&store, &first).unwrap(), old, "an old session goes on where it was");
-        assert_eq!(session_in(&store, &workspace.id), now.root);
-        assert_eq!(listing(&mine), before, "nothing changed in the original");
-        assert!(bring_in(&store, &workspace.id, None).unwrap().is_empty(), "nothing is left outside");
+        assert_eq!(start_in_own_folders(&store), Ok(0), "once");
+        settle_interrupted(&store).unwrap();
+        ensure_all(&store).unwrap();
+        assert_eq!(format!("{:?}", now(&store, &old.id)), format!("{after:?}"));
+        assert_eq!(cwd(&chat), text(&mine));
+
+        // Another repository beside it does not take its branches away.
+        let other = dir.join("other");
+        repo_with_commit(&other);
+        let added = link(&store, &old.id, &text(&other)).unwrap();
+        assert_eq!(now(&store, &old.id).branch_base.path, Some(text(&mine)));
+        // Its branches go in the workspace's folder, and git keeps note of them in the repository.
+        let tree = crate::workspace::add_worktree(&store, &text(&mine), "idea", Some(&old.id)).unwrap();
+        assert!(Path::new(&tree.path).starts_with(root.join(".crew/worktrees").canonicalize().unwrap()), "{}", tree.path);
+        assert!(mine.join(".git/worktrees/idea").is_dir());
+
+        // Out of the workspace, or the workspace gone: only links go.
+        let was = exactly(&other);
+        remove(&store, &old.id, &added.key).unwrap();
+        assert!(!root.join("other").is_symlink());
+        assert_eq!(exactly(&other), was);
+        let was = exactly(&mine);
+        crate::workspace::delete(&store, old.id.clone()).unwrap();
+        assert_eq!(exactly(&mine), was);
     }
 
-    /// A copy that fails leaves the link as it was, and says why.
+    /// A folder that is no repository, one that is gone, and two of the same
+    /// name: each workspace has its own folder and its own link.
     #[test]
-    fn bringing_a_folder_in_that_fails_keeps_its_link() {
-        let dir = temp("bring-fail");
+    fn plain_missing_and_same_named_folders_are_linked_too() {
+        let dir = temp("own-plain");
         let store = Store::open(dir.join("crew.sqlite3")).unwrap();
-        let mine = dir.join("mine");
-        repo_with_commit(&mine);
-        let workspace = crate::workspace::create(&store, "Bring fail".into(), mine.to_string_lossy().into()).unwrap();
-        let link = PathBuf::from(&workspace.root).join("repos/mine");
-        let key = bring_in(&store, &workspace.id, None).unwrap().remove(0);
-        std::fs::rename(&mine, dir.join("away")).unwrap();
+        let open = |name: &str, at: &str| {
+            let folder = dir.join(at);
+            std::fs::create_dir_all(folder.join("site")).unwrap();
+            std::fs::write(folder.join("plan.md"), name).unwrap();
+            (crate::workspace::create(&store, name.into(), text(&folder)).unwrap(), folder)
+        };
+        let (one, notes) = open("Own notes", "a/notes");
+        let (two, twin) = open("Own notes", "b/notes");
+        let (gone, away) = open("Own gone", "c/gone");
+        let ids = ["", "site", "/usr"].map(|cwd| process_in(&store, &one.id, cwd));
+        let before = (exactly(&notes), exactly(&twin));
+        std::fs::remove_dir_all(&away).unwrap();
 
-        assert!(bring_in_copy(&store, &workspace.id, &key).is_err());
-        let kept = row(&store, &workspace.id, &key);
-        assert_eq!((kept.origin.as_str(), kept.state.as_str()), ("local", "ready"));
-        assert!(kept.error.is_some());
-        assert!(link.is_symlink(), "the link stays");
-        let now = crate::workspace::list(&store).unwrap().into_iter().find(|w| w.id == workspace.id).unwrap();
-        assert_eq!(now.path, mine.to_string_lossy(), "sessions still start in the folder");
-
-        std::fs::rename(dir.join("away"), &mine).unwrap();
-        let again = bring_in(&store, &workspace.id, Some(&key)).unwrap();
-        assert_eq!(bring_in_copy(&store, &workspace.id, &again[0]).unwrap().origin, "imported");
+        assert_eq!(start_in_own_folders(&store), Ok(3));
+        ensure_all(&store).unwrap();
+        assert_eq!((exactly(&notes), exactly(&twin)), before);
+        for (workspace, folder) in [(&one, &notes), (&two, &twin), (&gone, &away)] {
+            let after = now(&store, &workspace.id);
+            assert_eq!(after.path, after.root);
+            let link = Path::new(&after.root).join(&after.repos[0].name);
+            assert_eq!(&std::fs::read_link(link).unwrap(), folder);
+        }
+        assert_ne!(one.root, two.root);
+        assert_eq!(now(&store, &gone.id).repos[0].state, "missing");
+        assert!(!away.exists(), "it is not made again");
+        // It has no branches to run in, so they say where they ran.
+        assert_eq!(ids.map(|id| runs_in(&store, &id)), [text(&notes), text(&notes.join("site")), "/usr".into()]);
     }
 
-    /// A workspace whose folder holds its own (one opened on `~`) can't bring
-    /// it in; it starts in its own folder from now on.
+    /// One opened on a folder that holds its own (`~`): no link, which would
+    /// loop, and its agents are told where that folder is.
     #[test]
-    fn a_folder_that_holds_the_workspace_is_left_and_the_workspace_moves_in() {
-        let dir = temp("bring-holds");
+    fn a_folder_that_holds_the_workspace_is_told_but_not_linked() {
+        let dir = temp("own-holds");
         let store = Store::open(dir.join("crew.sqlite3")).unwrap();
         let workspace = crate::workspace::create_new(&store, "Wide one".into()).unwrap();
         let above = PathBuf::from(&workspace.root).parent().unwrap().to_path_buf();
         store
-            .with(|conn| {
-                let node = node_id(conn)?;
-                insert_linked(conn, &workspace.id, &above, &node, Path::new(&workspace.root))?;
-                conn.execute("UPDATE workspaces SET path = ?2 WHERE id = ?1", params![workspace.id, above.to_string_lossy()])
-            })
+            .with(|conn| conn.execute("UPDATE workspaces SET path = ?2 WHERE id = ?1", params![workspace.id, text(&above)]))
             .unwrap();
         let dev = process_in(&store, &workspace.id, "site");
-        assert!(bring_in(&store, &workspace.id, None).unwrap().is_empty());
-        let now = crate::workspace::list(&store).unwrap().into_iter().find(|w| w.id == workspace.id).unwrap();
-        assert_eq!(now.path, now.root);
-        assert_eq!(runs_in(&store, &dev), above.join("site").to_string_lossy(), "its processes stay where they ran");
+
+        assert_eq!(start_in_own_folders(&store), Ok(1));
+        let after = now(&store, &workspace.id);
+        assert_eq!(after.path, after.root);
+        assert_eq!((after.repos[0].state.as_str(), after.repos[0].error.as_deref()), ("overlap", Some("holds")));
+        assert!(std::fs::read_dir(&after.root).unwrap().next().is_none());
+        assert_eq!(runs_in(&store, &dev), text(&above.join("site")), "its processes stay where they ran");
+        let told = store.with(|conn| linked_folders(conn, &workspace.id)).unwrap();
+        assert_eq!(told, [Linked { name: None, path: text(&above) }]);
+        assert_eq!(start_in_own_folders(&store), Ok(0));
+    }
+
+    /// Stopped half way, or with no way to make its folder, a workspace is as
+    /// it was, and the next start finishes it. What took the link's name stays.
+    #[test]
+    fn one_that_cannot_move_stays_and_the_next_start_tries_again() {
+        let dir = temp("own-retry");
+        let store = Store::open(dir.join("crew.sqlite3")).unwrap();
+        let mine = dir.join("mine");
+        repo_with_commit(&mine);
+        let workspace = crate::workspace::create(&store, "Own retry".into(), text(&mine)).unwrap();
+        let root = PathBuf::from(&workspace.root);
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::write(&root, "in the way").unwrap();
+        let chat = session_in(&store, &workspace.id);
+
+        assert_eq!(start_in_own_folders(&store), Ok(0));
+        assert_eq!(now(&store, &workspace.id).path, text(&mine));
+        assert_eq!(chat, text(&mine));
+
+        std::fs::remove_file(&root).unwrap();
+        // The folder and the link made, and crewd stopped before the row said so.
+        ensure(&store, &workspace.id).unwrap();
+        assert_eq!(now(&store, &workspace.id).path, text(&mine));
+        // And a folder of someone else's where the link was.
+        std::fs::remove_file(root.join("mine")).unwrap();
+        std::fs::create_dir(root.join("mine")).unwrap();
+        std::fs::write(root.join("mine/theirs.md"), "keep").unwrap();
+
+        assert_eq!(start_in_own_folders(&store), Ok(1));
+        let after = now(&store, &workspace.id);
+        assert_eq!((after.path.as_str(), after.repos[0].name.as_str()), (workspace.root.as_str(), "mine-2"));
+        assert_eq!(std::fs::read_link(root.join("mine-2")).unwrap(), mine);
+        assert!(root.join("mine/theirs.md").exists());
+    }
+
+    /// A folder inside a repository is linked alone; one copied by an earlier
+    /// Crew is not linked as well.
+    #[test]
+    fn a_part_of_a_repo_is_linked_alone_and_a_copied_folder_not_twice() {
+        let dir = temp("link-part");
+        let store = Store::open(dir.join("crew.sqlite3")).unwrap();
+        let repo = dir.join("repo");
+        repo_with_commit(&repo);
+        git(&repo, &["remote", "add", "origin", "git@github.com:acme/mono.git"]);
+        std::fs::create_dir_all(repo.join("docs")).unwrap();
+        let notes = dir.join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        let workspace = crate::workspace::create_new(&store, "Parts".into()).unwrap();
+        let docs = link(&store, &workspace.id, &text(&repo.join("docs"))).unwrap();
+        assert_eq!((docs.origin.as_str(), docs.state.as_str()), ("folder", "ready"));
+        assert_eq!(inspect_folder(&text(&repo.join("docs"))).unwrap().key, None);
+        assert_eq!(inspect_folder(&text(&repo)).unwrap().key.as_deref(), Some("github.com/acme/mono"));
+        assert_eq!(link(&store, &workspace.id, &text(&repo)).unwrap().origin, "linked");
+
+        let copied = import(&store, &workspace.id, &text(&notes)).unwrap();
+        clone(&store, &workspace.id, &copied.key).unwrap();
+        assert!(link(&store, &workspace.id, &text(&notes)).is_err_and(|why| why.contains("already in the workspace")));
+        settle_interrupted(&store).unwrap();
+        ensure_all(&store).unwrap();
+        assert_eq!(row(&store, &workspace.id, &copied.key).state, "ready", "the copies there are stay");
     }
 
     /// Home left in its old folder by an early v64 gets one of its own; its
@@ -3499,7 +3779,7 @@ mod tests {
         assert_eq!(home_in_own_folder(&store), Ok(true));
         let now = crate::workspace::home(&store).unwrap();
         assert_eq!(now.path, now.root);
-        assert!(Path::new(&now.root).starts_with(crate::paths::workspaces()) && Path::new(&now.root).join("repos").is_dir());
+        assert!(Path::new(&now.root).starts_with(crate::paths::workspaces()) && Path::new(&now.root).is_dir());
         let first = crate::session::list_all(&store).unwrap().into_iter().find(|s| s.workspace_id == home.id).unwrap();
         assert_eq!(crate::session::cwd(&store, &first).unwrap(), errands);
         assert_eq!(ids.map(|id| runs_in(&store, &id)), [errands.clone(), format!("{errands}/site"), "/usr".into()]);
@@ -3683,7 +3963,7 @@ mod migration_tests {
         // Its folders come at startup, beside the user's, and only links point back.
         ensure_all(&store).unwrap();
         assert_eq!(before, ["home", "a", "b", "c", "old"].iter().map(|dir| listing(&at(dir))).collect::<Vec<_>>());
-        assert_eq!(std::fs::read_link(workspaces.join("tienda/repos/a")).unwrap(), at("a"));
-        assert!(workspaces.join("tienda-4/scratch").is_dir());
+        assert_eq!(std::fs::read_link(workspaces.join("tienda/a")).unwrap(), at("a"));
+        assert!(workspaces.join("tienda-4").is_dir());
     }
 }

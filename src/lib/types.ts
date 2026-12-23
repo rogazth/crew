@@ -75,6 +75,8 @@ export type Session = {
   wakesAt?: number | null;
   /** Changes it asked for that wait on the user's confirmation in its chat. */
   pendingConfirms?: number;
+  /** The folder it works in, when its workspace starts sessions in another one now. */
+  folder?: string;
 };
 
 /** A git worktree of a workspace's repo. The main checkout comes first; outside git there is only it, branchless. */
@@ -89,6 +91,8 @@ export type Worktree = {
   dirty: number;
   /** Why a tool locked it, empty without a reason; null when it is not locked. */
   locked: string | null;
+  /** The workspace's name, on its own folder: what it is called there, and not by the folder's name on disk. */
+  workspace?: string;
 };
 
 export type ProjectFile = {
@@ -143,6 +147,8 @@ export type Tab = (
       title: string;
       worktree?: string | null;
       signIn?: SignInRun;
+      /** A shell to put a machine right with: it opens there even while the workspace can't be made ready. */
+      anywhere?: true;
       /** Typed into the shell once it is up, then Enter: a command someone asked Crew to start for them. Never written to disk. */
       input?: string;
     }

@@ -10,6 +10,7 @@ use crew_core::browser_leases::{Holder, Leases};
 use crew_core::browser_relay::BrowserRelay;
 use crew_core::browser_tools::BrowserTools;
 use crew_core::caller::Caller;
+use crew_core::central_repos;
 use crew_core::connectors::{self, flow::Connectors};
 use crew_core::file_search;
 use crew_core::files;
@@ -135,11 +136,22 @@ impl InWorkspaces {
         }
         Ok(())
     }
+
+    /// Stops what runs in a workspace just taken off this machine. All of it stays as it is, to read.
+    fn stop(&self, id: &str) -> Result<(), String> {
+        self.processes.stop_workspace(id);
+        self.browser.workspace_left(id);
+        for session in session::list(&self.store, id.to_string())? {
+            self.turns.stop(&session.id)?;
+            self.turns.release(&session.id);
+        }
+        Ok(())
+    }
 }
 
 impl Hosts {
     fn registry_hands(&self) -> central::registry::Hands {
-        let running = InWorkspaces::of(self);
+        let (running, leaving) = (InWorkspaces::of(self), InWorkspaces::of(self));
         let (told, connectors) = (self.hub.clone(), self.connectors.clone());
         let (icons, browser) = (self.icons.clone(), self.browser.clone());
         central::registry::Hands {
@@ -149,6 +161,7 @@ impl Hosts {
                 running.store.workspace_changed(id);
                 Ok(())
             }),
+            stop: Box::new(move |id| leaving.stop(id)),
             tell: Box::new(move |event, payload| told.emit(event, payload)),
             connectors_changed: Box::new(move || connectors.notify()),
             joined: Box::new(move |old, new| {
@@ -880,6 +893,7 @@ fn proto_session(row: &crew_core::session::Session) -> proto::Session {
         pending_confirms: row.pending_confirms,
         limit_until: row.limit_until,
         wakes_at: row.wakes_at,
+        folder: row.folder.clone(),
     }
 }
 
@@ -1243,12 +1257,23 @@ async fn run(
         if let Err(error) = placement::home_in_own_folder(&store) {
             tracing::warn!(error = %error, "placement.home_not_moved");
         }
-        placement::settle_interrupted(&store)
+        let settled = placement::settle_interrupted(&store);
+        // Every workspace in its own before a session, a terminal or a process starts in one.
+        if let Err(error) = placement::start_in_own_folders(&store) {
+            tracing::warn!(error = %error, "placement.start_in_own_folders_failed");
+        }
+        // Out of the folders an earlier build kept them in, while nothing runs in one yet.
+        if let Err(error) = placement::lay_out(&store) {
+            tracing::warn!(error = %error, "placement.lay_out_failed");
+        }
+        settled
     })
     .await;
     if let Ok(Err(error)) = settled {
         tracing::warn!(error = %error, "placement.settle_interrupted_failed");
     }
+    // From here on, what waits for this machine in the shared list comes by itself.
+    hosts.vault.central().registry.start_bringing();
     let store = hosts.store.clone();
     tokio::task::spawn_blocking(move || {
         if let Err(error) = placement::ensure_all(&store) {
@@ -1827,12 +1852,13 @@ async fn attach_pty(hosts: &Hosts, hub: &Arc<Hub>, client_id: u64, req_id: u32, 
     let host = hosts.pty.clone();
     let hub_c = hub.clone();
     let result = block(move || {
-        host.attach(&id, from, |attached, stream_id, tail| {
+        let attached = host.attach(&id, from, |attached, stream_id, tail| {
             hub_c.watch_pty(client_id, stream_id);
             let value = match serde_json::to_value(PtyAttached {
                 start: attached.start,
                 emitted: attached.emitted,
                 stream: Some(stream_id),
+                ended: None,
             }) {
                 Ok(value) => value,
                 Err(error) => {
@@ -1847,7 +1873,11 @@ async fn attach_pty(hosts: &Hosts, hub: &Arc<Hub>, client_id: u64, req_id: u32, 
                 frame.extend_from_slice(tail);
                 hub_c.send(client_id, Outgoing::Binary(frame));
             }
-        })
+        });
+        let Some(code) = attached.as_ref().err().and_then(|_| host.ended(&id)) else { return attached.map(|_| ()) };
+        let over = PtyAttached { start: from, emitted: from, stream: None, ended: Some(proto::PtyEnded { code }) };
+        hub_c.send(client_id, Outgoing::Text(encode(&proto::ok(req_id, json(over)?))));
+        Ok(())
     })
     .await;
     if let Err(error) = result {
@@ -2009,14 +2039,24 @@ fn json(value: impl serde::Serialize) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|e| e.to_string())
 }
 
+/// Told to a window from before folders were linked, which still offers to bring one in.
+const BRING_IN_GONE: &str = "Crew works with your folder where it is now, so there is nothing to bring in. \
+     This window is from an older version: update Crew, or quit it and open it again.";
+
 async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, String> {
     match method {
         "pty_spawn" => {
-            let PtySpawn { id, cwd, command, cols, rows, reuse, dark } = parse(params)?;
+            let PtySpawn { id, cwd, command, cols, rows, reuse, dark, anywhere } = parse(params)?;
             let host = hosts.pty.clone();
+            let store = hosts.store.clone();
             let options = SpawnOptions { dark, ..SpawnOptions::default() };
             json(
                 block(move || {
+                    // A CLI signing in, or a shell to repair one, does as well in the home folder.
+                    let stays = reuse == Some(true) && host.is_live(&id);
+                    if command.is_empty() && anywhere != Some(true) && !stays {
+                        workspace::open_terminal_in(&store, &cwd)?;
+                    }
                     if reuse == Some(true) {
                         host.open(id, cwd, command, cols, rows, options)
                     } else {
@@ -2127,6 +2167,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let crew_protocol::GithubSearchAsk { query, .. } = parse(params)?;
             json(block(move || crew_core::github::search(&query)).await?)
         }
+        "workspace_machine_set" => central::registry::dispatch(hosts, method, params).await,
         "workspace_prepare" => central::prepare::dispatch(hosts, params).await,
         "workspace_repo_inspect" => {
             let source: RepoSource = parse(params)?;
@@ -2135,24 +2176,28 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "workspace_repo_add" => {
             let WorkspaceRepoAdd { id, source } = parse(params)?;
             let store = hosts.store.clone();
+            let registry = hosts.vault.central().registry.clone();
             let repo = block(move || {
-                central::registry::prepare(&store, &id)?;
-                let repo = add_repo(&store, &id, &source)?;
+                central::registry::finish(&store, &id)?;
+                let repo = central_repos::add(&store, &id, || add_repo(&store, &id, &source))?;
                 if repo.state == "cloning" {
                     start_clone(store.clone(), id.clone(), repo.key.clone());
                 }
-                store.workspace_changed(&id);
+                registry.repos_changed(&id);
                 Ok(repo)
             })
             .await?;
             json(repo)
         }
+        // Folders were copied in before they were linked: a window open since then still offers it.
+        "workspace_bring_in" => Err(BRING_IN_GONE.into()),
         "workspace_repo_remove" => {
             let WorkspaceRepoKey { id, key } = parse(params)?;
             let store = hosts.store.clone();
+            let registry = hosts.vault.central().registry.clone();
             block(move || {
-                placement::remove(&store, &id, &key)?;
-                store.workspace_changed(&id);
+                central_repos::remove(&store, &id, &key)?;
+                registry.repos_changed(&id);
                 Ok(())
             })
             .await?;
@@ -2172,19 +2217,6 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             })
             .await?;
             json(repo)
-        }
-        "workspace_bring_in" => {
-            let crew_protocol::WorkspaceBringIn { id, key } = parse(params)?;
-            let store = hosts.store.clone();
-            let keys = block(move || {
-                let keys = placement::bring_in(&store, &id, key.as_deref())?;
-                for key in &keys {
-                    start_bring_in(store.clone(), id.clone(), key.clone());
-                }
-                Ok(keys)
-            })
-            .await?;
-            json(keys)
         }
         "workspace_rename" => {
             let IdName { id, name } = parse(params)?;
@@ -2253,7 +2285,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                         return Err("This session was meant for another computer".to_string());
                     }
                 }
-                central::registry::prepare(&store, &p.workspace_id)?;
+                central::registry::finish(&store, &p.workspace_id)?;
                 let mut row = session::create_in_worktree(
                     &store,
                     p.workspace_id,
@@ -2321,7 +2353,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let row = block(move || {
                 // A retired provider's session says so first: it is read only, talked to or not.
                 if let Some(row) = session::get(&store, p.id.clone())? {
-                    session::refuse_retired(&row)?;
+                    session::refuse_closed(&store, &row)?;
                 }
                 if session::has_conversation(&store, &p.id)? {
                     return Err("This session already has a conversation; start a new session for another provider".into());
@@ -2484,7 +2516,11 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "mailbox_edit" => {
             let proto::MailboxEdit { session_id, letter_id, text, files } = parse(params)?;
             let store = hosts.store.clone();
-            block(move || mailbox::edit(&store, &session_id, &letter_id, &text, files)).await?;
+            block(move || {
+                let files = files.map(|files| crew_core::library::received_paths(&store, &session_id, files)).transpose()?;
+                mailbox::edit(&store, &session_id, &letter_id, &text, files)
+            })
+            .await?;
             Ok(Value::Null)
         }
         "mailbox_reorder" => {
@@ -2654,8 +2690,9 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             )
         }
         "worktree_add" => {
-            let WorktreeAdd { path, branch } = parse(params)?;
-            json(block(move || worktree::add(&path, &branch)).await?)
+            let WorktreeAdd { path, branch, workspace_id } = parse(params)?;
+            let store = hosts.store.clone();
+            json(block(move || workspace::add_worktree(&store, &path, &branch, workspace_id.as_deref())).await?)
         }
         "worktree_remove" => {
             let WorktreeRemove { path, repo, force } = parse(params)?;
@@ -2711,8 +2748,8 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             Ok(Value::Null)
         }
         "write_temp_file" => {
-            let TempFile { extension, base64_contents } = parse(params)?;
-            json(block(move || files::write_temp(&extension, &base64_contents)).await?)
+            let TempFile { extension, base64_contents, name } = parse(params)?;
+            json(block(move || files::write_temp(&extension, &base64_contents, name.as_deref())).await?)
         }
         "upload_chunk" => {
             let proto::UploadChunk { id, extension, offset, base64_contents } = parse(params)?;
@@ -2724,8 +2761,8 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             Ok(Value::Null)
         }
         "upload_finish" => {
-            let proto::UploadFinish { id, extension, size } = parse(params)?;
-            json(block(move || files::finish_upload(&id, &extension, size)).await?)
+            let proto::UploadFinish { id, extension, size, name } = parse(params)?;
+            json(block(move || files::finish_upload(&id, &extension, size, name.as_deref())).await?)
         }
         "upload_abort" => {
             let Id { id } = parse(params)?;
@@ -3572,7 +3609,7 @@ fn inspect(source: &RepoSource) -> Result<placement::Inspected, String> {
 fn add_repo(store: &Store, workspace_id: &str, source: &RepoSource) -> Result<placement::Repo, String> {
     match (source.url.as_deref(), source.path.as_deref()) {
         (Some(url), None) => placement::add_clone(store, workspace_id, url),
-        (None, Some(path)) => placement::import(store, workspace_id, path),
+        (None, Some(path)) => placement::link(store, workspace_id, path),
         _ => Err("Give an address or a folder".into()),
     }
 }
@@ -3593,15 +3630,6 @@ fn start_clone(store: Store, workspace_id: String, key: String) {
     std::thread::spawn(move || {
         if let Err(error) = placement::clone(&store, &workspace_id, &key) {
             tracing::warn!(workspace_id = %workspace_id, error = %error, "placement.clone_failed");
-        }
-    });
-}
-
-/// Brings one folder in on a thread of its own, as `start_clone` clones.
-fn start_bring_in(store: Store, workspace_id: String, key: String) {
-    std::thread::spawn(move || {
-        if let Err(error) = placement::bring_in_copy(&store, &workspace_id, &key) {
-            tracing::warn!(workspace_id = %workspace_id, error = %error, "placement.bring_in_failed");
         }
     });
 }
@@ -3678,6 +3706,7 @@ mod tests {
                 rows: 24,
                 reuse: None,
                 dark: None,
+                anywhere: None,
             })
             .unwrap(),
         }
@@ -3913,6 +3942,32 @@ mod tests {
         handle.shutdown();
     }
 
+    /// A window away when a terminal finished hears how, and one it never had is an error.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pty_attach_says_a_terminal_ended_while_nobody_listened() {
+        let dir = test_dir("pty-ended");
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        send_json(&mut ws, &spawn_req(1, "t")).await;
+        wait_response(&mut ws, 1).await;
+        rpc(&mut ws, 2, "pty_write", serde_json::json!({ "id": "t", "data": "exit 4\n" })).await;
+        drop(ws);
+
+        let mut back = connect_authed(&handle).await;
+        let mut ended = None;
+        for id in 1..200 {
+            ended = attach_pty(&mut back, id, "t", 7).await.ended;
+            if ended.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert_eq!(ended.expect("it ended").code, Some(4));
+        let never = rpc(&mut back, 900, "pty_attach", serde_json::json!({ "id": "never", "from": 0 })).await;
+        assert_eq!(never.error.as_deref(), Some("Terminal is not running"));
+        handle.shutdown();
+    }
+
     #[tokio::test]
     async fn slow_rpc_does_not_delay_pty_ack() {
         let dir = test_dir("slow-rpc");
@@ -3978,6 +4033,7 @@ mod tests {
                     rows: 24,
                     reuse: None,
                     dark: None,
+                    anywhere: None,
                 })
                 .unwrap(),
             },
@@ -4044,6 +4100,7 @@ mod tests {
             rows: 24,
             reuse: None,
             dark: None,
+            anywhere: None,
         })
         .unwrap();
         let spawn = rpc(&mut ws, 1, "pty_spawn", params).await;
@@ -4082,6 +4139,7 @@ mod tests {
                     rows: 24,
                     reuse: None,
                     dark: None,
+                    anywhere: None,
                 })
                 .unwrap(),
             },
@@ -4578,7 +4636,7 @@ mod tests {
             serde_json::from_value(rpc(&mut ws, 4, "workspace_create_new", made).await.result.unwrap()).unwrap();
         assert_eq!(made.path, made.root, "its sessions start in its own folder");
         let names: Vec<_> = made.repos.iter().map(|repo| (repo.name.as_str(), repo.origin.as_str())).collect();
-        assert_eq!(names, [("shop", "cloned"), ("mine", "imported")]);
+        assert_eq!(names, [("shop", "cloned"), ("mine", "local")]);
 
         let mut done = None;
         for n in 0..200 {
@@ -4591,11 +4649,11 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let done = done.expect("the clone and the copy finished");
+        let done = done.expect("the clone finished");
         assert!(done.iter().all(|repo| repo.state == "ready"), "{done:?}");
         let root = std::path::Path::new(&made.root);
-        assert!(root.join("repos/shop/README.md").exists());
-        assert!(!root.join("repos/mine").is_symlink() && root.join("repos/mine/README.md").exists(), "a copy of the folder");
+        assert!(root.join("shop/README.md").exists());
+        assert_eq!(std::fs::read_link(root.join("mine")).unwrap(), mine.canonicalize().unwrap(), "a link to the folder");
 
         let removed = serde_json::json!({ "id": made.id, "key": made.repos[1].key });
         assert!(rpc(&mut ws, 300, "workspace_repo_remove", removed).await.error.is_none());
@@ -6936,6 +6994,7 @@ for line in sys.stdin:
                         rows: 24,
                         reuse: None,
                         dark: None,
+                        anywhere: None,
                     })
                     .unwrap(),
                 },
@@ -6996,6 +7055,45 @@ for line in sys.stdin:
             .output()
             .expect("git");
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// A terminal's folder that is gone: the workspace's own is made again, any other is refused in words,
+    /// and never opened somewhere else. A sign-in's command, or a shell to repair one, still opens.
+    #[tokio::test]
+    async fn a_terminal_never_opens_in_another_folder_without_a_word() {
+        let dir = std::fs::canonicalize(test_dir("pty-gone")).expect("dir");
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let made = rpc(&mut ws, 1, "workspace_create_new", serde_json::json!({ "name": "Pty gone", "repos": [] }))
+            .await
+            .result
+            .expect("workspace");
+        let root = made["root"].as_str().expect("root").to_string();
+        std::fs::remove_dir_all(&root).expect("removed");
+        let shell = |id: &str, cwd: &str| serde_json::json!({ "id": id, "cwd": cwd, "command": [], "cols": 80, "rows": 24, "reuse": true });
+        let opened = rpc(&mut ws, 2, "pty_spawn", shell("own", &root)).await;
+        assert!(opened.ok, "{:?}", opened.error);
+        assert!(std::path::Path::new(&root).is_dir());
+
+        let gone = dir.join("unplugged");
+        std::fs::create_dir_all(&gone).unwrap();
+        let gone = gone.to_string_lossy().into_owned();
+        assert!(rpc(&mut ws, 3, "pty_spawn", shell("live", &gone)).await.ok);
+        std::fs::remove_dir(&gone).unwrap();
+        assert!(rpc(&mut ws, 4, "pty_spawn", shell("live", &gone)).await.ok, "one still running is the window's again");
+        let refused = rpc(&mut ws, 5, "pty_spawn", shell("new", &gone)).await;
+        assert!(refused.error.is_some_and(|error| error.contains("can’t be found") && error.contains(&gone)));
+        let mut repair = shell("repair", &gone);
+        repair["anywhere"] = serde_json::json!(true);
+        assert!(rpc(&mut ws, 6, "pty_spawn", repair).await.ok);
+        let mut sign_in = shell("sign-in", &gone);
+        sign_in["command"] = serde_json::json!(["/bin/sh", "-c", "true"]);
+        assert!(rpc(&mut ws, 7, "pty_spawn", sign_in).await.ok);
+
+        // A window from before folders were linked still offers to bring one in.
+        let bring = rpc(&mut ws, 8, "workspace_bring_in", serde_json::json!({ "id": made["id"] })).await;
+        assert!(bring.error.is_some_and(|error| error.contains("update Crew") && !error.contains("Unknown")));
+        handle.shutdown();
     }
 
     /// A session's background entries outlive a daemon: the one that was

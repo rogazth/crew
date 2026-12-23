@@ -130,6 +130,9 @@ pub const CAP_REGISTRY: &str = "registry-v2";
 /// In `Hello::caps`: its bots and sessions take messages from other machines'
 /// (`central_letter`), and it answers what Central asks it (`central-ask`).
 pub const CAP_AGENTS: &str = "agents-v1";
+/// In `Hello::caps`: a workspace is on the machines someone put it on
+/// (`workspace_machine_set`).
+pub const CAP_MACHINES: &str = "workspace-machines-v1";
 
 /// `node-status`: a machine that uses this one connected, said who it is, or went.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -161,6 +164,44 @@ pub struct CentralStatus {
     pub central: Option<CentralMachine>,
     pub machines: Vec<CentralMachine>,
     pub placements: Vec<CentralPlacement>,
+    /// What each workspace works with, as the list has it: what every machine that gets it ready brings, and the folders
+    /// that are only on one. A workspace with none is not here.
+    #[serde(default)]
+    pub workspaces: Vec<CentralWorkspaceRepos>,
+    /// The machines someone put each workspace on, or took it off. One with a
+    /// folder there and no word is on it.
+    #[serde(default)]
+    pub words: Vec<CentralWord>,
+}
+
+/// What a person last said of a workspace on a machine. It is so there once the machine hears.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct CentralWord {
+    pub workspace_id: String,
+    pub node: String,
+    pub on: bool,
+}
+
+/// `workspace_machine_set`: puts a workspace on a machine, or takes it off,
+/// leaving all it has there. Central is told of any machine, and each machine of itself.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct WorkspaceMachineSet {
+    pub workspace_id: String,
+    pub node: String,
+    pub on: bool,
+}
+
+/// The repositories and folders of a workspace of the list.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct CentralWorkspaceRepos {
+    pub workspace_id: String,
+    pub repos: Vec<CentralRepo>,
 }
 
 /// A machine, by the id it gave itself (`Hello::node`) and the name it has on Central.
@@ -179,6 +220,27 @@ pub struct CentralPlacement {
     pub workspace_id: String,
     pub node: String,
     pub root: String,
+    /// What it has there by now, and how each came out.
+    #[serde(default)]
+    pub repos: Vec<CentralPlacedRepo>,
+}
+
+/// A repository or folder of a workspace on one machine: `state`, `origin` and
+/// `error` are `WorkspaceRepo`'s.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct CentralPlacedRepo {
+    pub key: String,
+    /// The keys of its other remotes.
+    pub also: Vec<String>,
+    pub name: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+    pub origin: String,
+    pub path: String,
 }
 
 /// A repository of a workspace no machine has yet: where each one gets it.
@@ -209,6 +271,9 @@ pub struct CentralWorkspaceCreate {
     pub name: String,
     #[serde(default)]
     pub repos: Vec<CentralRepo>,
+    /// The machines it is made for, by their ids: each gets it ready by itself.
+    #[serde(default)]
+    pub machines: Vec<String>,
 }
 
 /// `central-registry`: the list of workspaces, or where their folders are, changed.
@@ -460,6 +525,11 @@ pub struct PtySpawn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub dark: Option<bool>,
+    /// A shell that does as well in the home folder, when `cwd` is gone: one
+    /// opened to repair something. Any other one is refused, and says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub anywhere: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
@@ -516,6 +586,17 @@ pub struct PtyAttached {
     /// before this did not send it.
     #[serde(default)]
     pub stream: Option<u32>,
+    /// Its process ended on its own while nobody was told, and nothing runs
+    /// under this id: there is no stream and nothing to replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended: Option<PtyEnded>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct PtyEnded {
+    pub code: Option<i32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
@@ -934,10 +1015,16 @@ pub struct PathArg {
 
 /// A new worktree of the repo whose main checkout is `path`, on `branch`.
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
-#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
 pub struct WorktreeAdd {
     pub path: String,
     pub branch: String,
+    /// The workspace it is for, whose folder it goes in: several can link to
+    /// one repository. Without it, the first that has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workspace_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
@@ -975,6 +1062,10 @@ pub struct PathContents {
 pub struct TempFile {
     pub extension: String,
     pub base64_contents: String,
+    /// The file's own, when it came with one: what it goes by from here on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
 }
 
 /// One piece of a file too big for a single message. `id` names the upload,
@@ -1007,6 +1098,10 @@ pub struct UploadFinish {
     pub extension: String,
     #[ts(type = "number")]
     pub size: u64,
+    /// The file's own, when it came with one: what it goes by from here on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
 }
 
 /// `length` bytes of the file at `path`, from `offset`.
@@ -1096,28 +1191,26 @@ pub struct WorkspaceRepo {
     pub key: String,
     /// The keys of its other remotes: a fork's upstream, say.
     pub also: Vec<String>,
-    /// Its name in the workspace's `repos/` folder.
+    /// Its name in the workspace's folder.
     pub name: String,
     /// Where it is on this machine.
     pub path: String,
-    /// `cloned` (Crew cloned it), `imported` (Crew copied it from a folder of
-    /// the user's: `url` is that folder), or, for a folder of the user's a
-    /// workspace from before imports still links to: `linked` (a repo),
-    /// `local` (a repo with no remote) or `folder` (no repo at all).
+    /// `cloned` (Crew cloned it), `imported` (an earlier Crew copied it from a
+    /// folder of the user's: `url` is that folder), or, for a folder of the
+    /// user's it links to: `linked` (a repo), `local` (a repo with no remote)
+    /// or `folder` (no repo at all).
     pub origin: String,
-    /// `ready`, `cloning` (a clone or copy under way, or a linked folder being
-    /// brought in), `no-access` (the copy failed: see `error`),
+    /// `ready`, `cloning` (a clone or copy under way), `no-access` (the copy failed: see `error`),
     /// `missing` (its folder is gone) or `overlap` (a folder that holds the
     /// workspace's own, `error` = `holds`, or is inside it, `inside`).
     pub state: String,
     /// The address it was cloned from, without any name or password in it.
     pub url: Option<String>,
-    /// Why the copy failed, in git's words, credentials taken out. On a
-    /// linked folder that is `ready`: why bringing it in failed.
+    /// Why the copy failed, in git's words, credentials taken out.
     pub error: Option<String>,
 }
 
-/// A repository to add: an address to clone, or a folder to copy in.
+/// A repository to add: an address to clone, or a folder to link.
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export, export_to = "../../../src/lib/protocol.ts")]
 pub struct RepoSource {
@@ -1225,7 +1318,7 @@ pub struct WorkspacePreviewAsk {
 }
 
 /// Where a new workspace would go, and the folder name each of its repos
-/// would get under `repos/` (`-2`, `-3`, … when two share one); `None` for a
+/// would get in the workspace's folder (`-2`, `-3`, … when two share one); `None` for a
 /// source that can't be added.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export, export_to = "../../../src/lib/protocol.ts")]
@@ -1258,17 +1351,6 @@ pub struct WorkspaceRepoAdd {
 pub struct WorkspaceRepoKey {
     pub id: String,
     pub key: String,
-}
-
-/// `workspace_bring_in`: copy the folders of the user's a workspace still
-/// links to into its own folder; all of them, or `key`'s.
-#[derive(Serialize, Deserialize, Clone, Debug, TS)]
-#[ts(export, export_to = "../../../src/lib/protocol.ts")]
-pub struct WorkspaceBringIn {
-    pub id: String,
-    #[serde(default)]
-    #[ts(optional)]
-    pub key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
@@ -1351,6 +1433,11 @@ pub struct Session {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub wakes_at: Option<i64>,
+    /// The folder it works in, when its workspace starts sessions in another
+    /// one now: a conversation goes on where it began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder: Option<String>,
 }
 
 /// A session's last event, as a chip reads it. With the status: `working`

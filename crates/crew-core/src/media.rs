@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::SystemTime;
 
 use base64::Engine as _;
 use crew_protocol::{AttachedFile, AttachedFileKind};
@@ -16,41 +17,43 @@ const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// Where saved images go: next to the database, so they last as long as the
-/// transcripts that name them. Set once, at startup.
+/// Where saved images go: next to the database. Each lasts what every file
+/// Crew holds does (`library::KEEP`), counted from the last time it was
+/// shown. Set once, at startup.
 pub fn set_dir(dir: PathBuf) {
     let _ = DIR.set(dir);
 }
 
-fn dir() -> PathBuf {
+pub(crate) fn dir() -> PathBuf {
     DIR.get().cloned().unwrap_or_else(|| crate::paths::layout().data.join("media"))
 }
 
 /// The images in a result's content blocks, saved. Reads the shapes the
 /// providers write: Claude's `{type: image, source: {data, media_type}}`,
 /// MCP's `{type: image, data, mimeType}`, and Codex's rollout
-/// `{type: input_image, image_url: "data:…"}`.
-pub fn images(content: Option<&Value>) -> Vec<AttachedFile> {
+/// `{type: input_image, image_url: "data:…"}`. `at` is when they were shown,
+/// for a history read again; `None` is now.
+pub fn images(content: Option<&Value>, at: Option<i64>) -> Vec<AttachedFile> {
     let Some(Value::Array(parts)) = content else {
         return Vec::new();
     };
-    parts.iter().filter_map(Value::as_object).filter_map(image).collect()
+    parts.iter().filter_map(Value::as_object).filter_map(|part| image(part, at)).collect()
 }
 
-fn image(part: &Map<String, Value>) -> Option<AttachedFile> {
+fn image(part: &Map<String, Value>, at: Option<i64>) -> Option<AttachedFile> {
     let text = |row: &Map<String, Value>, key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
     match part.get("type").and_then(Value::as_str)? {
         "image" => {
             if let Some(source) = part.get("source").and_then(Value::as_object) {
-                return save(&text(source, "media_type")?, &text(source, "data")?);
+                return save(&text(source, "media_type")?, &text(source, "data")?, at);
             }
-            save(&text(part, "mimeType")?, &text(part, "data")?)
+            save(&text(part, "mimeType")?, &text(part, "data")?, at)
         }
         "input_image" => {
             let url = text(part, "image_url")?;
             let (head, data) = url.strip_prefix("data:")?.split_once(',')?;
             let mime = head.strip_suffix(";base64")?;
-            save(mime, data)
+            save(mime, data, at)
         }
         _ => None,
     }
@@ -58,7 +61,12 @@ fn image(part: &Map<String, Value>) -> Option<AttachedFile> {
 
 /// One image, named by its content: reading the same history again writes
 /// nothing, and the row names the same file it did before.
-pub fn save(mime: &str, base64: &str) -> Option<AttachedFile> {
+///
+/// The file's date is the last time the image was shown, which is what the
+/// sweep goes by: `at` for a history read again, `None` for now. One shown
+/// longer ago than files are kept is named and not written, or reading an old
+/// history would bring back what had expired.
+pub fn save(mime: &str, base64: &str, at: Option<i64>) -> Option<AttachedFile> {
     let extension = extension(mime)?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(base64.trim()).ok()?;
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
@@ -68,7 +76,10 @@ pub fn save(mime: &str, base64: &str) -> Option<AttachedFile> {
     let name = format!("image-{}.{extension}", &hash[..8]);
     let dir = dir();
     let path = dir.join(format!("{hash}.{extension}"));
-    if !path.exists() {
+    let shown = at.map_or_else(SystemTime::now, crate::library::time_of);
+    if path.exists() {
+        crate::library::date(&path, shown);
+    } else if !crate::library::expired(shown, SystemTime::now()) {
         std::fs::create_dir_all(&dir).ok()?;
         // Written aside and moved in, so a reader never opens half an image.
         let partial = dir.join(format!("{hash}.{}.part", uuid::Uuid::new_v4()));
@@ -78,6 +89,9 @@ pub fn save(mime: &str, base64: &str) -> Option<AttachedFile> {
             if !path.exists() {
                 return None;
             }
+        }
+        if at.is_some() {
+            crate::library::date_as(&path, shown);
         }
     }
     Some(AttachedFile {
@@ -104,8 +118,16 @@ pub fn local(path: &str) -> Option<AttachedFile> {
     let path = file_path(path)?;
     let name = Path::new(&path).file_name()?.to_string_lossy().into_owned();
     let size = std::fs::metadata(&path).ok().map(|meta| meta.len());
-    let kind = if crate::files::image_mime(&name).is_some() { AttachedFileKind::Image } else { AttachedFileKind::File };
+    let kind = kind_of(&name);
     Some(AttachedFile { name, path, kind: Some(kind), size })
+}
+
+pub(crate) fn kind_of(name: &str) -> AttachedFileKind {
+    if crate::files::image_mime(name).is_some() {
+        AttachedFileKind::Image
+    } else {
+        AttachedFileKind::File
+    }
 }
 
 fn file_path(raw: &str) -> Option<String> {
@@ -137,39 +159,51 @@ fn file_path(raw: &str) -> Option<String> {
 }
 
 /// The most one file sent to the user may weigh: a report, a recording or a
-/// build, not a disk image. Kept for good, so the cap is the disk's sake.
+/// build, not a disk image. A copy is kept of each, so the cap is the disk's sake.
 pub const MAX_SENT_BYTES: u64 = 100 * 1024 * 1024;
 
 /// The most files one message carries.
 pub const MAX_SENT_FILES: usize = 10;
 
-/// A file an agent sends the user, copied now into Crew's own keeping: the
-/// worktree it was written in can be deleted, the machine it was made on can
-/// go off, and the chat still opens it. Named by its content and kept under
-/// its own name, so sending it twice writes it once and it opens as what it is.
-pub fn keep(raw: &str) -> Result<AttachedFile, String> {
+/// A file an agent sends the user, copied now under `into`: the worktree it
+/// was written in can be deleted, the machine it was made on can go off, and
+/// the chat still opens it. What comes back is still aside (`partial`), for
+/// the library to give it its place.
+pub(crate) fn copy_sent(raw: &str, into: &Path) -> Result<Copied, String> {
     let layout = crate::paths::layout();
     // Crew's own files (the database, tokens, logs) are not anyone's to send;
     // what the user attached, what tools saw and what they work in are.
     let mut open =
         vec![dir(), crate::paths::tmp("files"), layout.work.clone(), layout.workspaces.clone(), layout.home_folder.clone()];
     open.retain(|path| path.starts_with(&layout.data));
-    keep_in(raw, &dir().join("files"), &layout.data, &open, MAX_SENT_BYTES)
+    copy_after(raw, into, &layout.data, &open, MAX_SENT_BYTES, || {})
 }
 
-fn keep_in(raw: &str, into: &Path, private: &Path, open: &[PathBuf], max: u64) -> Result<AttachedFile, String> {
-    keep_after(raw, into, private, open, max, || {})
+/// Where the files sent from a workspace with no folder of its own here go.
+pub(crate) fn sent_dir() -> PathBuf {
+    dir().join("files")
 }
 
-/// `keep_in`, with what happens between the check of the path and its opening: nothing, outside a test.
-fn keep_after(
+/// A file copied whole beside where it will stay, under a name nothing reads.
+pub(crate) struct Copied {
+    pub partial: PathBuf,
+    /// The name it was sent under, clean of what a file's cannot hold.
+    pub name: String,
+    pub hash: String,
+    pub size: u64,
+    /// Where the original really is, every link followed.
+    pub real: PathBuf,
+}
+
+/// `copy_sent`, with what happens between the check of the path and its opening: nothing, outside a test.
+fn copy_after(
     raw: &str,
     into: &Path,
     private: &Path,
     open: &[PathBuf],
     max: u64,
     before_open: impl FnOnce(),
-) -> Result<AttachedFile, String> {
+) -> Result<Copied, String> {
     use std::io::{Read as _, Write as _};
     let given = file_path(raw)
         .filter(|path| path.starts_with('/'))
@@ -258,21 +292,7 @@ fn keep_after(
             });
         }
     };
-    let home = into.join(&hash);
-    let path = home.join(&name);
-    if path.exists() {
-        let _ = std::fs::remove_file(&partial);
-    } else {
-        let moved = std::fs::create_dir_all(&home).and_then(|()| std::fs::rename(&partial, &path));
-        if let Err(e) = moved {
-            let _ = std::fs::remove_file(&partial);
-            if !path.exists() {
-                return Err(format!("Could not keep {}: {e}", given.display()));
-            }
-        }
-    }
-    let kind = if crate::files::image_mime(&name).is_some() { AttachedFileKind::Image } else { AttachedFileKind::File };
-    Ok(AttachedFile { name, path: path.to_string_lossy().into_owned(), kind: Some(kind), size: Some(size) })
+    Ok(Copied { partial, name, hash, size, real })
 }
 
 /// Where an open file is on disk, asked of the file itself: no path is walked
@@ -304,7 +324,7 @@ fn turns_text(c: char) -> bool {
 
 /// The name a sent file keeps: its own, without what a file name cannot hold
 /// or what hides its extension, and short enough for any disk.
-fn sent_name(path: &Path) -> Option<String> {
+pub(crate) fn sent_name(path: &Path) -> Option<String> {
     let raw = path.file_name()?.to_string_lossy();
     let clean: String =
         raw.chars().filter(|c| !turns_text(*c)).map(|c| if c.is_control() || c == '/' || c == '\\' { '_' } else { c }).collect();
@@ -327,7 +347,7 @@ fn sent_name(path: &Path) -> Option<String> {
     Some(format!("{}{ext}", &stem[..cut]))
 }
 
-fn megabytes(bytes: u64) -> String {
+pub(crate) fn megabytes(bytes: u64) -> String {
     let mb = bytes as f64 / (1024.0 * 1024.0);
     if mb >= 10.0 {
         format!("{mb:.0} MB")
@@ -348,6 +368,27 @@ mod tests {
 
     const PNG: &str = TEST_PNG;
 
+    fn keep_in(raw: &str, into: &Path, private: &Path, open: &[PathBuf], max: u64) -> Result<AttachedFile, String> {
+        keep_after(raw, into, private, open, max, || {})
+    }
+
+    fn keep_after(
+        raw: &str,
+        into: &Path,
+        private: &Path,
+        open: &[PathBuf],
+        max: u64,
+        before_open: impl FnOnce(),
+    ) -> Result<AttachedFile, String> {
+        let copied = copy_after(raw, into, private, open, max, before_open)?;
+        // Given its place as the library does with no folder of the workspace's.
+        let path = into.join(&copied.hash).join(&copied.name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::rename(&copied.partial, &path).unwrap();
+        let kind = Some(kind_of(&copied.name));
+        Ok(AttachedFile { path: path.to_string_lossy().into_owned(), name: copied.name, kind, size: Some(copied.size) })
+    }
+
     #[test]
     fn reads_every_providers_image_block_and_names_it_by_content() {
         let content = json!([
@@ -356,7 +397,7 @@ mod tests {
             { "type": "image", "mimeType": "image/png", "data": PNG },
             { "type": "input_image", "image_url": format!("data:image/png;base64,{PNG}") },
         ]);
-        let files = images(Some(&content));
+        let files = images(Some(&content), None);
         assert_eq!(files.len(), 3);
         // The same bytes are the same file, however they came.
         assert!(files.iter().all(|file| file.path == files[0].path));
@@ -372,8 +413,8 @@ mod tests {
             { "type": "image", "mimeType": "application/pdf", "data": PNG },
             { "type": "image", "mimeType": "image/png", "data": "not base64!" },
         ]);
-        assert!(images(Some(&content)).is_empty());
-        assert!(images(Some(&json!("plain text"))).is_empty());
+        assert!(images(Some(&content), None).is_empty());
+        assert!(images(Some(&json!("plain text")), None).is_empty());
     }
 
     #[test]

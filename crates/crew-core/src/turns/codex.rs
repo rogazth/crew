@@ -390,9 +390,10 @@ impl TurnHost {
                         && live.settled
                         && !live.cancelled
                         && !applied.clears_a_setting_of(&live.applied)
-                        // What is off in Crew, and the connectors, are the
-                        // thread's config, which a turn does not change.
+                        // What is off in Crew, the folders it may work in, and
+                        // the connectors, are the thread's config, which a turn does not change.
                         && applied.off == live.applied.off
+                        && applied.folders == live.applied.folders
                         && applied.connectors == live.applied.connectors =>
                 {
                     live.begin_turn(tx);
@@ -452,7 +453,7 @@ impl TurnHost {
             off: self.provider_servers.codex_off(&super::kept_servers(&connectors)),
             mcp,
             mcp_env: env.clone().into_iter().collect(),
-            writable_roots: self.bot_folder(session).into_iter().collect(),
+            writable_roots: self.folders_of(session, &params.cwd),
         };
         self.agents
             .spawn(session_id.to_string(), path, vec!["app-server".into()], params.cwd.clone(), Some(env))
@@ -1505,7 +1506,7 @@ fn codex_item(
                     status: Some(completed_tool_status(&row)),
                     detail: None,
                 });
-                let files = item_files(&row);
+                let files = item_files(&row, None);
                 if !files.is_empty() {
                     events.push(HarnessEvent::ToolFiles { call_id, files });
                 }

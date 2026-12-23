@@ -336,11 +336,16 @@ test("the list holds a native subagent, a Crew subagent and a session alike, and
     timeout: 20_000,
     message: "the launched session reaches crewd",
   });
-  const idle = () => waitFor(async () => (await crew.request<Session>("session_get", { id: chat.id })).status === "idle", { message: "the turn is over" });
-  await send("agent");
-  await idle();
-  await send("shell");
-  await idle();
+  // Its own reply, not only an idle chat: that is also how it is before the turn starts, and the next message would join this one's.
+  const answered = async (text: string) => {
+    const replies = inChat().getByText(new RegExp(`^Reply \\d+: ${text}$`));
+    const before = await replies.count();
+    await send(text);
+    await waitFor(async () => (await replies.count()) > before, { message: `"${text}" is answered` });
+    await turnOver(crew);
+  };
+  await answered("agent");
+  await answered("shell");
 
   await agentsSegment().click();
   await agentRow("Explore the repo").first().waitFor();

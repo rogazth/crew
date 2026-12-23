@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::os::unix::io::AsRawFd;
 use std::path::PathBuf;
@@ -33,6 +33,8 @@ const REDRAW_HOLD_MAX: Duration = Duration::from_secs(1);
 /// How long a supervised exit waits for the reader to drain what the child
 /// wrote last. A grandchild still holding the terminal can keep it open forever.
 const DRAIN_ON_EXIT: Duration = Duration::from_secs(1);
+/// Ended terminals whose exit code is kept for a window that was away.
+const ENDED_CAP: usize = 256;
 
 /// What a spawn can carry beyond the argv. Grows by a field, so a new option
 /// does not change every caller of `spawn`.
@@ -191,6 +193,11 @@ struct Inner {
     spawning: Mutex<()>,
     sessions: Mutex<HashMap<String, Arc<LivePty>>>,
     streams: Mutex<HashMap<u32, String>>,
+    /// Terminals whose process ended on its own, and its exit code, the oldest
+    /// first. A window that was away then missed the event; without this it
+    /// could not tell an end from a daemon that restarted, and would start over
+    /// what had finished.
+    ended: Mutex<VecDeque<(String, Option<i32>)>>,
     next_stream: AtomicU32,
     events: Mutex<Option<Arc<dyn PtyEvents>>>,
     /// The daemon is going down: the processes it ends on the way out were not
@@ -229,6 +236,7 @@ impl PtyHost {
                 spawning: Mutex::new(()),
                 sessions: Mutex::new(HashMap::new()),
                 streams: Mutex::new(HashMap::new()),
+                ended: Mutex::new(VecDeque::new()),
                 next_stream: AtomicU32::new(1),
                 events: Mutex::new(None),
                 closing: AtomicBool::new(false),
@@ -248,6 +256,7 @@ impl PtyHost {
     fn insert(&self, id: String, live: Arc<LivePty>) {
         let stream_id = live.stream_id;
         let pid = live.pid;
+        self.forget_end(&id);
         let replaced = self.inner.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), live);
         if let Some(prev) = replaced {
             tracing::warn!(%id, pid, replaced_pid = prev.pid, "pty.replaced_live");
@@ -281,6 +290,35 @@ impl PtyHost {
         drop(sessions);
         self.inner.streams.lock().unwrap_or_else(|e| e.into_inner()).remove(&live.stream_id);
         Some(live)
+    }
+
+    /// Takes the ended process out of the host, and says whether it was still
+    /// `id`'s. Under one lock, so an attach that misses it finds how it ended.
+    fn end(&self, id: &str, live: &LivePty, code: Option<i32>) -> bool {
+        let mut ended = self.inner.ended.lock().unwrap_or_else(|e| e.into_inner());
+        if self.remove_if_pid(id, live.pid).is_none() {
+            return false;
+        }
+        // A supervised process's end is in its run's log.
+        if live.supervised.is_none() && !self.inner.closing.load(Ordering::Acquire) {
+            ended.retain(|(other, _)| other != id);
+            if ended.len() == ENDED_CAP {
+                ended.pop_front();
+            }
+            ended.push_back((id.to_string(), code));
+        }
+        true
+    }
+
+    fn forget_end(&self, id: &str) {
+        self.inner.ended.lock().unwrap_or_else(|e| e.into_inner()).retain(|(other, _)| other != id);
+    }
+
+    /// The exit code of `id`'s process, if it ended on its own and nothing has
+    /// started or closed that terminal since.
+    pub fn ended(&self, id: &str) -> Option<Option<i32>> {
+        let ended = self.inner.ended.lock().unwrap_or_else(|e| e.into_inner());
+        ended.iter().find(|(other, _)| other == id).map(|(_, code)| *code)
     }
 
     /// From here on no exit is announced: whatever ends now, ends because the
@@ -523,6 +561,7 @@ impl PtyHost {
 
     pub fn kill(&self, id: &str) {
         let _spawning = self.inner.spawning.lock().unwrap_or_else(|e| e.into_inner());
+        self.forget_end(id);
         match self.remove(id) {
             Some(live) => {
                 tracing::info!(%id, pid = live.pid, "pty.kill");
@@ -689,7 +728,7 @@ fn spawn_unix(
         live.credit.notify_all();
         // A respawn reuses the id; a stale wait thread must not evict the new
         // PTY from the host or paint its exit onto it.
-        if wait_host.remove_if_pid(&id, pid).is_some() {
+        if wait_host.end(&id, &live, code) {
             close_fd(live.master_fd);
             let closing = wait_host.inner.closing.load(Ordering::Acquire);
             if let (Some(events), false) = (wait_host.events(), closing) {
@@ -1476,6 +1515,33 @@ mod tests {
         assert_eq!(attached.start, 5_000_000);
         assert_eq!(state.acked, 5_000_000, "credit restarts at the replay");
         assert_eq!(forward(&mut state), Forward::Send);
+    }
+
+    #[test]
+    fn how_a_terminal_ended_is_known_until_it_starts_again_or_closes() {
+        let host = PtyHost::new();
+        let run = |script: &str| {
+            let command = vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()];
+            host.spawn("t".into(), "/".into(), command, 80, 24, None).expect("spawn");
+        };
+        let ends = || {
+            let started = Instant::now();
+            while host.is_live("t") && started.elapsed() < Duration::from_secs(5) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            host.ended("t")
+        };
+        assert_eq!(host.ended("t"), None, "never started");
+        run("exit 3");
+        assert_eq!(ends(), Some(Some(3)));
+        run("exec sleep 30");
+        assert_eq!(host.ended("t"), None, "it runs again");
+        host.kill("t");
+        assert_eq!(host.ended("t"), None, "closed, not ended");
+        run("exit 0");
+        assert_eq!(ends(), Some(Some(0)));
+        host.kill("t");
+        assert_eq!(host.ended("t"), None);
     }
 
     #[test]

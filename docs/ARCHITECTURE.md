@@ -77,7 +77,7 @@ A turn cut short is carried on, not failed, for every session Crew drives (a sub
 
 ## Environments
 
-The data dir is the environment: installed app, dev build, linked checkout, e2e sandbox and remote build each have their own, and Crew writes nothing of its own outside it (`crates/crew-core/src/paths.rs`). It holds the database, socket, logs, `trace/`, media and `tmp/`. The work dir holds what the user works in: worktrees and, by default, the Home workspace's folder. `layout.json` in the data dir says where the work dir is. Every process Crew starts gets `CREW_DATA_DIR`, so `crew` reaches the daemon that started it. The provider CLIs' own state (`~/.claude`, `~/.codex`, ...) stays theirs. A second Claude Code account is a second config folder of its own, sharing nothing (`~/.claude-<uuid>`, `crates/crew-core/src/agent_accounts.rs`): a workspace runs on one, its sessions get `CLAUDE_CONFIG_DIR`, and a session's conversation moves to the folder of the account its workspace runs on when its CLI next starts.
+The data dir is the environment: installed app, dev build, linked checkout, e2e sandbox and remote build each have their own, and Crew writes nothing of its own outside it (`crates/crew-core/src/paths.rs`). It holds the database, socket, logs, `trace/`, `media/` and `tmp/`. The work dir holds what the user works in: worktrees and, by default, the Home workspace's folder. `layout.json` in the data dir says where the work dir is. Every process Crew starts gets `CREW_DATA_DIR`, so `crew` reaches the daemon that started it. The provider CLIs' own state (`~/.claude`, `~/.codex`, ...) stays theirs. A second Claude Code account is a second config folder of its own, sharing nothing (`~/.claude-<uuid>`, `crates/crew-core/src/agent_accounts.rs`): a workspace runs on one, its sessions get `CLAUDE_CONFIG_DIR`, and a session's conversation moves to the folder of the account its workspace runs on when its CLI next starts.
 
 ## A turn
 
@@ -342,6 +342,38 @@ A bug seen yesterday is diagnosed from files. `<data>/trace/` holds JSON lines f
 Traces hold ids, kinds, names, durations, sizes and sanitized error text. They never hold prompts, replies, tool arguments or results, terminal input or output, file contents, tokens or env values; a test fails if a marker reaches them.
 
 To add a line, name it `domain.action` with `tracing` (or `trace.info` in the window), and put ids and counts in fields. `eprintln!` is forbidden in `crates/` by clippy: a closed stderr would panic the daemon.
+
+## A workspace's folder
+
+Every workspace has a folder of its own (`paths::workspaces()/<slug>`), and everything it runs starts there (`crates/crew-core/src/placement.rs`).
+
+- **What is right in it is the user's**: each repository Crew cloned, and a link to each folder of theirs. Removing a linked one takes only the link.
+- **`.crew/` is Crew's**: `worktrees/`, `bots/`, `screenshots/`, `library/`, each made when it is first used (`placement::own_dir`). The name is reserved: a repository called `.crew` is kept as `.crew-2`.
+- The explorer, @ and the searches show the folder without `.crew/`, and follow the links right in it, only when it is a workspace's (`placement::is_root`). A session in a worktree inside `.crew/` lists that worktree as any other.
+- Development builds once had `repos/`, `worktrees/`, `scratch/` and `bots/` in it. `placement::lay_out` takes them out at startup: a clone moves only when no session, process, saved tab, git worktree or other workspace has a path in it, and otherwise stays with a link to it; an old folder goes only when empty.
+
+### Which machines a workspace is on, and what it works with there
+
+With other machines connected, one of them (Central) keeps the list of workspaces and their repositories, and the others follow a copy (`crates/crew-core/src/central_registry.rs`). The list is shared, the files are each machine's, and code travels by git: Crew never fetches or pulls.
+
+- **What a machine says it has only adds to the list** (`place`). Adding or taking out a repository is a person's word, a `RepoChange` (`crates/crew-core/src/central_repos.rs`): it holds at once where it was said, waits in `central_repo_changes` while Central is off, and the later of two stands.
+- **What was taken out stays written** (`central_repos_gone`), so a machine that had not heard brings nothing back. Each lets go of its own (`let_go`): the row, the link and a clone under way, never the files.
+- **Which machines a workspace is on is a person's word** (`crates/crew-core/src/central_machines.rs`, table `central_machines`): on or off, for one workspace on one machine, the later one standing. "New workspace" says it of this Mac and of what else was ticked; the workspace's settings and the machine selector change it (`workspace_machine_set`, `workspace_prepare`). A workspace with a folder on a machine and no word of it is there: it is from before anyone chose. Every machine has every workspace's name and rules all the same.
+- **What a machine gets by itself** is in its own `central_to_bring`: a workspace put on it, and a repository added since to one with a folder there. `crates/crewd/src/central/bring.rs` gets them one clone at a time, after startup settled what was cut short; a machine that was off does it when it is back. A clone that failed waits for the person. Nothing else puts a workspace on a machine: `session_create` and `workspace_repo_add` are refused where it isn't.
+- **Taken off a machine** (`leave`), nothing more starts there and what runs stops: turns, processes, browser tabs, a clone under way. No file goes: `workspaces.path` is emptied and `root` stays, so it is the same folder if it comes back. Its chats are read and not gone on with (`session::refuse_closed`). It is always on one machine, at least.
+- **Agents are told names only** (`central_repos::told`): what is in the workspace's folder, and what only another machine has. States are left out, so a session hears of a change when the list changes and not when a clone moves.
+
+## Files that go through a chat
+
+Each workspace has a library, `.crew/library/` in its folder and the table `library_files` (`crates/crew-core/src/library.rs`): every file a conversation got or sent, with who sent it, when, its size and whether it is kept. A row outlives its conversation, whose name it holds.
+
+- **What the user sends** is taken in where a message comes in (`TurnHost::start_by_user`, and `mailbox_edit` for one waiting), before anything holds it: the letter, the transcript and the provider all name the same path. A paste or an upload, in `tmp/files/` until then, goes to the library, and so does what Crew holds of any workspace (its library, its screenshots, `media/`), since the original expires. A file of the user's own is only noted by its path, and Crew never moves or deletes it. One already in the workspace's folder, its repositories or the session's worktree is not noted. What is pasted in a terminal stays in `tmp/`.
+- **What an agent sends** (`send_message` with `files`, or Claude's `SendUserFile`) is copied there with `media::copy_sent`'s checks; `keep: true` keeps it past its days.
+- Names are the files' own, with `-2` when one is taken, in any case or spelling of its accents (`library::place`). A conversation that sends the same bytes under the same name twice holds them once; two names are two files. Every copy is a file of its own, so an agent that edits one changes no other: a clone on a Mac, which costs no space until then, and plain bytes elsewhere. A path is given once: an old message names it, so when its copy expires or is deleted the row stays, marked `gone`, and the next file of that name gets the next number.
+- The tool **`library`** (`crew library`) lists, keeps and deletes the files of the caller's own conversation: a session's, or a bot's across its sessions. Deleting a noted file only takes it off the list.
+- **`media/`** in the data dir holds the images tools showed, named by content. A browser screenshot is also cloned into `.crew/screenshots/`, for a reply to show.
+
+One rule clears them (`library::sweep`, at startup on its own thread and every six hours): **30 days from a file's date, unless it is kept**. It covers the library, `.crew/screenshots/` and `media/`. The sweep follows no link, and of screenshots and images it takes only what has a name Crew gives. Sending or showing a file again starts its days again; an image met while reading an old history is dated when it was shown, so what expired does not come back. `tmp/` keeps its own seven days, for what was never sent. The chat says a file expired where it would have drawn it (`src/lib/goneFile.ts`).
 
 ## Files
 

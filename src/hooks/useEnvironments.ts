@@ -5,7 +5,7 @@ import { dispatchNotification } from "../lib/notifications";
 import type { MachineRoute } from "../lib/browser/machines";
 import { browserHost, remotesHost } from "../lib/host";
 import { setOpenWorkspaceOn, setServerSignInOpener } from "../lib/remoteUi";
-import { newSignInTab, newTerminalTab, onMachine } from "../lib/tabs";
+import { newMachineTab, newSignInTab, onMachine } from "../lib/tabs";
 import type { Tab, Workspace } from "../lib/types";
 import type { useWorkspaces } from "./useWorkspaces";
 import { remoteAliases, useEnvOf, useEnvStates } from "./useEnvLinks";
@@ -67,7 +67,7 @@ export function useEnvironments({ workspaces, active, closePage, openTabIn }: De
   );
 
   /** A shell on the machine; `input` is typed into it once it is up. */
-  const openTerminalOn = useCallback((envId: string, input?: string) => openTabOn(envId, newTerminalTab(null, input)), [openTabOn]);
+  const openTerminalOn = useCallback((envId: string, input?: string) => openTabOn(envId, newMachineTab(input)), [openTabOn]);
 
   const onScreen = useEnvOf(active?.id ?? null);
   useEffect(() => setFocusEnv(onScreen), [onScreen]);

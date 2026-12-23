@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import type { CentralStatus, ThreadPage } from "../src/lib/protocol.ts";
 import type { Session, Workspace } from "../src/lib/types.ts";
-import { addRemote, composerOf, launchCrew, machineIs, remoteRequest, sendInChat, sessionRow, turnOver, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, composerOf, launchCrew, machineIs, nodeOf, remoteRequest, sendInChat, sessionRow, turnOver, waitFor, workspaceMark, type Crew, type RemoteDaemon } from "./harness.ts";
 
 /** `E2E_SHOTS=<dir>` leaves pictures there, light and dark, with longer names. */
 const SHOTS = process.env.E2E_SHOTS;
@@ -58,8 +58,9 @@ before(async () => {
   crew.window.setDefaultTimeout(15_000);
   studio = await addRemote(crew, STUDIO, { direct: true });
   await waitFor(async () => (await remoteRequest<CentralStatus>(studio, "central_status")).central !== null, { message: "studio follows this Mac's list", timeout: 20_000 });
-  const shared = await crew.request<Workspace>("central_workspace_create", { name: "Launch", sources: [] });
-  await waitFor(async () => (await remoteRequest<Workspace[]>(studio, "workspace_list")).some((row) => row.id === shared.id), { message: "studio lists it", timeout: 20_000 });
+  const shared = await crew.request<Workspace>("central_workspace_create", { name: "Launch", repos: [], machines: [await nodeOf(crew), await nodeOf(crew, studio)] });
+  await waitFor(async () => (await remoteRequest<Workspace[]>(studio, "workspace_list")).some((row) => row.id === shared.id && row.path), { message: "studio has it", timeout: 20_000 });
+  await waitFor(async () => (await crew.request<Workspace[]>("workspace_list")).some((row) => row.id === shared.id && row.path), { message: "and this Mac" });
   here = await crew.request<Session>("session_create", made(shared, "Campaign plan"));
   there = await remoteRequest<Session>(studio, "session_create", made(shared, "Press release"));
   await workspaceMark(crew, "Launch").click();

@@ -1,7 +1,7 @@
 // "Add repository", under a workspace's repositories in its dialog (WorkspaceDialog.tsx, WorkspaceRepos.tsx): one
 // field that searches the person's GitHub repositories and their organizations' through their own GitHub CLI, or
 // takes an address to copy from; several can be picked and added at once. Without GitHub CLI, or signed out, the
-// field takes an address and a line says how to search. A folder on this Mac is copied in from the last row. It opens
+// field takes an address and a line says how to search. A folder on this Mac is linked from the last row. It opens
 // in place of its button, in the section, so it never covers the dialog or leaves it. A
 // workspace being made has its own list (GithubPage.tsx).
 import { CheckIcon, FolderIcon, GitBranchIcon, LoaderCircleIcon, PlusIcon, RotateCwIcon } from "lucide-react";
@@ -20,7 +20,7 @@ export function AddRepository({
   workspaceId,
   have,
   onAdd,
-  onImportFolder,
+  onLinkFolder,
 }: {
   /** The workspace whose machine copies them, and whose GitHub CLI lists them. */
   workspaceId: string;
@@ -28,8 +28,8 @@ export function AddRepository({
   have: string[];
   /** Adds them in order; what wasn't added comes back with why. */
   onAdd: (sources: RepoSource[]) => Promise<AddFailure[]>;
-  /** Picks a folder on this Mac to copy in; none for a workspace on another machine. */
-  onImportFolder?: (() => void) | undefined;
+  /** Picks a folder on this Mac to link; none for a workspace on another machine. */
+  onLinkFolder?: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -54,7 +54,7 @@ export function AddRepository({
     ...(address ? [{ kind: "address" as const, url: address }] : []),
     ...own.map((repo) => ({ kind: "repo" as const, repo, more: false })),
     ...more.map((repo) => ({ kind: "repo" as const, repo, more: true })),
-    ...(onImportFolder ? [{ kind: "folder" as const }] : []),
+    ...(onLinkFolder ? [{ kind: "folder" as const }] : []),
   ];
   const active = Math.min(cursor, Math.max(0, rows.length - 1));
   const isHere = (repo: GithubRepo) => here.has(keyOf(repo.url));
@@ -121,7 +121,7 @@ export function AddRepository({
     else if (row.kind === "address") void add([{ url: row.url }]);
     else {
       setOpen(false);
-      onImportFolder?.();
+      onLinkFolder?.();
     }
   };
 
@@ -254,8 +254,8 @@ export function AddRepository({
                   <FolderIcon className="size-4" />
                 </span>
                 <span className="flex min-w-0 flex-col">
-                  <span className="text-[13px]">Import a folder…</span>
-                  <span className="text-[11.5px] leading-4 text-text-muted">Crew copies it in. Changes not yet committed stay only in the folder.</span>
+                  <span className="text-[13px]">Link a folder</span>
+                  <span className="text-[11.5px] leading-4 text-text-muted">It stays where it is. Chats in this workspace can work in it.</span>
                 </span>
               </div>
             )}
@@ -319,7 +319,7 @@ export function AddRepository({
   );
 }
 
-/** A row of the list, with the heading over GitHub's results and the line over "Import a folder…". */
+/** A row of the list, with the heading over GitHub's results and the line over "Link a folder". */
 function RowAt({ at, first, folder, children }: { at: number; first: boolean; folder: boolean; children: ReactNode }) {
   return (
     <>

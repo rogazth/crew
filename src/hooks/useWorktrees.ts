@@ -23,6 +23,7 @@ const standIn = (path: string): Worktree => ({ path, branch: null, main: true, a
 /** `on` asks a machine other than the one the workspace is worked on now. */
 export function useWorktrees(workspace: Workspace | null, on?: string) {
   const path = workspace?.path ?? "";
+  const name = workspace?.name ?? "";
   const base = branchBase(workspace);
   /** Where git is asked: the base repository, else the workspace's folder, which stands in alone. */
   const from = base.path ?? path;
@@ -57,8 +58,8 @@ export function useWorktrees(workspace: Workspace | null, on?: string) {
   }, [from, envId, answer]);
   const known = !!answer && answer.length > 0;
   const list = useMemo(
-    () => (answer && answer.length > 0 ? asListed(answer, path) : path ? [standIn(path)] : []),
-    [answer, path],
+    () => asListed(answer && answer.length > 0 ? answer : path ? [standIn(path)] : [], { path, name }),
+    [answer, path, name],
   );
   const main = list.find((tree) => tree.main) ?? list[0] ?? null;
 
@@ -74,10 +75,11 @@ export function useWorktrees(workspace: Workspace | null, on?: string) {
   }, [from, envId, refresh]);
 
   const blocked = base.blocked;
+  const id = workspace?.id;
   const create = useCallback(
     async (branch: string) => {
       if (blocked) throw new Error(blocked);
-      const tree = await api.addWorktree(from, branch, envId);
+      const tree = await api.addWorktree(from, branch, id, envId);
       // Git may have made it on a try that failed later: then it is in the list already.
       setListed((prev) =>
         prev[key] ? { ...prev, [key]: [...prev[key].filter((entry) => entry.path !== tree.path), tree] } : prev,
@@ -85,7 +87,7 @@ export function useWorktrees(workspace: Workspace | null, on?: string) {
       refresh();
       return tree;
     },
-    [from, envId, key, blocked, refresh],
+    [from, envId, id, key, blocked, refresh],
   );
 
   /** Git's answer now, for a caller that cannot wait for the next focus. */
@@ -94,8 +96,8 @@ export function useWorktrees(workspace: Workspace | null, on?: string) {
     if (!from) return [];
     const fresh = await api.listWorktrees(from, envId);
     setListed((prev) => ({ ...prev, [key]: fresh }));
-    return asListed(fresh, path);
-  }, [from, envId, key, path]);
+    return asListed(fresh, { path, name });
+  }, [from, envId, key, path, name]);
 
   const remove = useCallback(
     async (tree: Worktree, force: boolean) => {

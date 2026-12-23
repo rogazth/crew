@@ -42,6 +42,11 @@ pub const GROUPS: &[Group] = &[
         about: "What holds for everyone who works in this workspace: its description and its rules",
         aliases: &["ws"],
     },
+    Group {
+        name: "library",
+        about: "The files that went through your conversation: list them, keep one, delete one",
+        aliases: &["files"],
+    },
     Group { name: "models", about: "The models each provider offers, as sessions and bots name them", aliases: &["model"] },
     Group { name: "messages", about: "A conversation in Crew: search what was said", aliases: &["message"] },
     Group { name: "routines", about: "Standing orders that wake a bot on a schedule, or once", aliases: &["routine"] },

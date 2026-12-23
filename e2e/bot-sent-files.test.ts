@@ -69,6 +69,8 @@ function pdf(text: string): Buffer {
 async function botSends(crew: Crew, calls: object[]): Promise<void> {
   fs.writeFileSync(path.join(crew.home, "fake-claude-send.json"), JSON.stringify(calls));
   await sendInChat(crew, "sendfiles");
+  // As the CLI has it, which takes the file away once it made the calls: the window shows no turn yet for a moment after Enter.
+  await waitFor(() => !fs.existsSync(path.join(crew.home, "fake-claude-send.json")), { message: "the bot made its calls" });
   await turnOver(crew);
 }
 
@@ -189,4 +191,33 @@ test("a bot sends the user an image and a PDF, kept and opened after the origina
   assert.equal(await crew.window.getByText("Couldn't message").count(), 1, "only the refused send reads as failed");
   assert.equal(await crew.window.locator("[data-message='assistant'] [data-file-chip]:visible").count(), before, "nothing was sent");
   await shots(crew, "sent-too-big");
+
+  // Each copy is in the workspace's library, by its name. Once they expire, the chat says so and nothing looks broken.
+  const library = fs
+    .readdirSync(crew.root, { recursive: true, encoding: "utf8" })
+    .map((entry) => path.join(crew.root, entry))
+    .find((entry) => entry.endsWith(path.join(".crew", "library")));
+  assert.ok(library, "the workspace has a library");
+  const kept = fs.readdirSync(library);
+  for (const name of ["chart.png", "Q3 sales.pdf", "dashboard.png", ...three, "sent.png", long, "notes.md"]) assert.ok(kept.includes(name), `${name} is in ${kept.join(", ")}`);
+  assert.ok(!kept.some((name) => name.endsWith(".part") || name.startsWith("raw-export")), `nothing half sent stays: ${kept.join(", ")}`);
+  for (const name of kept) fs.rmSync(path.join(library, name));
+  await crew.window.reload();
+  await composerOf(crew, bot).waitFor();
+  const expired = crew.window.locator("[data-message='assistant']:visible [data-gone]");
+  await waitFor(async () => (await expired.count()) >= 4, { message: "the images say they expired" });
+  assert.match(await expired.last().innerText(), /This image expired/);
+  const report = crew.window.locator("[data-file-chip]:visible", { hasText: "notes" }).last();
+  await waitFor(async () => /Expired/.test(await report.innerText()), { message: "so does a file's card" });
+  await shots(crew, "sent-expired");
+  await report.getByRole("button").click();
+  const nothing = crew.window.getByRole("dialog").last();
+  await waitFor(async () => /This file expired/.test(await nothing.innerText()), { message: "the viewer says it too" });
+  assert.match(await nothing.innerText(), /cleared after 30 days/);
+  await shots(crew, "sent-expired-file");
+  await crew.window.keyboard.press("Escape");
+  await nothing.waitFor({ state: "detached" });
+  await crew.window.getByRole("button", { name: /Open .*: expired/ }).locator("[data-gone]").last().click();
+  await crew.window.locator(".crew-lightbox [data-gone]").waitFor();
+  await shots(crew, "sent-expired-image");
 });

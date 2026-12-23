@@ -3,6 +3,7 @@ import { RotateCwIcon, ZoomOutIcon, ZoomInIcon } from "lucide-react";
 import { useCommands } from "../hooks/useCommand";
 import { previewRoot } from "../lib/browser/files";
 import { commandKeys } from "../lib/commands";
+import { goneText, hasGone } from "../lib/goneFile";
 import { fitScale, GUTTER, MAX_SCALE, MIN_SCALE, stepScale, type Size } from "../lib/imageZoom";
 import { filesHost } from "../lib/host";
 
@@ -55,6 +56,12 @@ export function ImageView({ path, relative, envId, actions }: { path: string; re
   const fit = natural ? fitScale(natural, pane) : 1;
   const scale = zoom ?? fit;
   const step = (direction: 1 | -1) => setZoom(stepScale(scale, direction));
+  // Why it didn't load: gone is another thing than damaged, and only the machine can tell.
+  const explain = async () => {
+    const gone = await hasGone(path, envId).catch(() => false);
+    const { line, reason } = goneText(path, "image");
+    setProblem(gone ? `${line}. ${reason}` : "Can't load this image. It may be damaged or unsupported.");
+  };
   const reload = () => {
     setProblem(null);
     setVersion((n) => n + 1);
@@ -153,7 +160,7 @@ export function ImageView({ path, relative, envId, actions }: { path: string; re
               const image = event.currentTarget;
               setNatural({ width: image.naturalWidth, height: image.naturalHeight });
             }}
-            onError={() => setProblem("Can't load this image. It may be damaged or unsupported.")}
+            onError={() => void explain()}
             onClick={() => setZoom(zoom === null ? 1 : null)}
             style={
               shown

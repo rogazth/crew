@@ -391,6 +391,11 @@ impl BrowserTools {
         self.own.workspace_gone(workspace_id);
     }
 
+    /// The workspace is no longer on this machine: its tabs close, and what they saved stays.
+    pub fn workspace_left(&self, workspace_id: &str) {
+        self.own.close_workspace(workspace_id);
+    }
+
     /// Workspace `old` was joined into `new`: what the agents' browser saved for it goes there.
     pub fn workspace_joined(&self, old: &str, new: &str) {
         self.own.workspace_joined(old, new);
@@ -1094,45 +1099,34 @@ impl ToolFamily for BrowserTools {
     }
 }
 
-/// Where a workspace's screenshots go: `screenshots` in its own folder, beside
+/// Where a workspace's screenshots go: `.crew/screenshots` in its own folder, beside
 /// its bots' folders (see `placement::own_folder`). Not the data dir: on a Mac
 /// its path has spaces, and a path with spaces is neither a link nor an image
 /// in Markdown.
 pub fn screenshots(store: &Store, workspace_id: &str) -> Option<std::path::PathBuf> {
     let folder = store.with(|conn| crate::placement::own_folder(conn, workspace_id)).ok()??;
-    Some(folder.join("screenshots"))
+    Some(crate::placement::own_dir(&folder, "screenshots"))
 }
-
-/// Screenshots older than this are deleted when a new one is saved.
-const SCREENSHOT_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 impl BrowserTools {
-    /// Writes the screenshot in `blocks` to a folder of its own: the image
+    /// Puts the screenshot in `blocks` in a folder of its own: the image
     /// block alone reaches only the model, and a reply needs a path to show it. The note says where, or nothing when there was no image to keep
     /// or nowhere to put it.
+    ///
+    /// The row that shows the call's result keeps the same image in `media`,
+    /// so it is saved there and this is a clone of it: its bytes are stored
+    /// once where the disk can, and an agent that edits its own changes no other.
     fn keep_screenshot(&self, workspace_id: &str, blocks: &[Value]) -> Option<String> {
-        use base64::Engine as _;
-        let data = blocks.iter().find(|block| block["type"] == "image")?["data"].as_str()?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
+        let block = blocks.iter().find(|block| block["type"] == "image")?;
         let dir = screenshots(&self.store, workspace_id)?;
+        let image = crate::media::save(block["mimeType"].as_str().unwrap_or("image/png"), block["data"].as_str()?, None)?;
+        let image = std::path::Path::new(&image.path);
+        let name = format!("{}.{}", uuid::Uuid::new_v4(), image.extension()?.to_string_lossy());
         std::fs::create_dir_all(&dir).ok()?;
-        prune(&dir, SCREENSHOT_KEEP);
-        let path = dir.join(format!("{}.png", uuid::Uuid::new_v4()));
-        std::fs::write(&path, bytes).ok()?;
+        let path = dir.join(name);
+        crate::library::copy_as(image, &path).ok()?;
         let path = path.display();
         Some(format!("Saved to {path}"))
-    }
-}
-
-/// Deletes the files in `dir` last changed longer than `keep` ago.
-fn prune(dir: &std::path::Path, keep: Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let old =
-            entry.metadata().and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > keep);
-        if old {
-            let _ = std::fs::remove_file(entry.path());
-        }
     }
 }
 
@@ -1408,6 +1402,7 @@ mod tests {
             pending_confirms: 0,
             limit_until: None,
             wakes_at: None,
+            folder: None,
             parent_name: None,
             user_seen: 0,
             last_event: None,
@@ -1867,6 +1862,11 @@ mod tests {
         let path = note.strip_prefix("Saved to ").expect("path");
         assert!(path.starts_with(screenshots(&store, "w1").expect("w1").to_str().unwrap()), "{note}");
         assert_eq!(std::fs::read(path).expect("saved"), b"\x89PNG\r\n\x1a\n");
+        // An agent that draws on its screenshot changes its own, not the one the chat shows.
+        let shown = crate::media::save("image/png", "iVBORw0KGgo=", None).expect("the same image");
+        use std::io::Write as _;
+        std::fs::OpenOptions::new().write(true).open(path).expect("open").write_all(b"drawn on").expect("edit");
+        assert_eq!(std::fs::read(shown.path).expect("the chat's"), b"\x89PNG\r\n\x1a\n");
         // The bare uuid names the same tab.
         let call = json!({ "name": "browser_screenshot", "arguments": { "tab": "a" } });
         let out = crate::tools::handle(&host, &me, "tools/call", call).expect("call");

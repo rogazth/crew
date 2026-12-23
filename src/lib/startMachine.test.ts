@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EnvLink } from "./client/registry";
-import { heldSend, lackDetail, lackText, machineNote, pickable, startMachine, type Held, type MachineState } from "./startMachine";
+import { heldSend, lackDetail, lackText, machineNote, pickable, settingUp, settingUpText, startMachine, type Held, type MachineState } from "./startMachine";
 import type { Workspace } from "./protocol";
 
 const link = (patch: Partial<EnvLink> = {}): EnvLink =>
@@ -18,11 +18,13 @@ describe("how a machine stands for a new session", () => {
     expect(machineNote(machine, 0)).toBe("");
   });
 
-  it("needs setting up without a row or a folder, and says so only with repositories to bring", () => {
+  it("needs setting up where the workspace isn't, and gets ready by itself where someone put it", () => {
     expect(of(link(), null).state).toBe("setup");
-    expect(of(link(), row({ path: "" })).state).toBe("setup");
-    expect(machineNote(of(link(), row({ path: "" })), 0)).toBe("");
-    expect(machineNote(of(link(), row({ path: "", toCopy: 2 })), 0)).toBe("Not copied yet");
+    const apart = of(link(), row({ path: "", toCopy: 2 }));
+    expect([apart.state, apart.here, machineNote(apart, 0)]).toEqual(["setup", false, ""]);
+    const coming = startMachine("r", link(), "falcon", row({ path: "" }), true, true);
+    expect([coming.state, coming.here, machineNote(coming, 0)]).toEqual(["cloning", true, "Setting up…"]);
+    expect(of(link({ status: "offline" }), row({ path: "" })).here).toBe(false);
   });
 
   it("can't be set up with an older Crew", () => {
@@ -53,27 +55,40 @@ describe("how a machine stands for a new session", () => {
   });
 });
 
-describe("a message held until its machine can take it", () => {
-  const held: Held = { envId: "r", lacking: false, asked: false };
-  const at = (state: MachineState, patch: object = {}) => ({ envId: "r", state, busy: false, failed: false, uploading: false, ...patch });
+describe("the clip over the composer", () => {
+  const cloning = (name: string, patch: Partial<EnvLink> = {}) =>
+    of(link({ id: name, name, ...patch }), row({ repos: [repo("api", "cloning")] as Workspace["repos"] }));
+  const names = (machines: ReturnType<typeof of>[], busy: string | null = null) => settingUp(machines, busy).map((machine) => machine.name);
 
-  it("asks the machine to get ready once, waits, and goes", () => {
-    expect(heldSend(held, at("setup"))).toBe("prepare");
-    const asked = { ...held, asked: true };
-    expect(heldSend(asked, at("setup", { busy: true }))).toBe("wait");
-    expect(heldSend(asked, at("cloning"))).toBe("wait");
-    expect(heldSend(asked, at("ready"))).toBe("send");
+  it("counts the machines bringing repositories, not the ones that are off, done or failed", () => {
+    const done = of(link({ id: "done", name: "done" }), row({ repos: [repo("api", "ready")] as Workspace["repos"] }));
+    const failed = of(link({ id: "failed", name: "failed" }), row({ repos: [repo("api", "no-access")] as Workspace["repos"] }));
+    const machines = [cloning("falcon"), cloning("mini", { status: "offline" }), cloning("old", { mismatch: true }), done, failed];
+    expect(names(machines)).toEqual(["falcon"]);
+    expect(settingUpText(settingUp(machines, null))).toBe("Setting up on falcon…");
+    expect(settingUpText(settingUp([...machines, cloning("rack")], null))).toBe("Setting up on 2 machines…");
   });
 
-  it("does not ask again when the machine answered and still isn't set up", () => {
-    let step = heldSend(held, at("setup"));
-    const asks = [step];
-    // However many times it is looked at, one request at most.
-    for (let turn = 0; turn < 5 && step === "prepare"; turn++) {
-      step = heldSend({ ...held, asked: true }, at("setup"));
-      asks.push(step);
-    }
-    expect(asks).toEqual(["prepare", "stuck"]);
+  it("counts one just asked, only with something to bring", () => {
+    const asked = (toCopy: number) => of(link(), row({ path: "", toCopy }));
+    expect(names([asked(2)])).toEqual([]);
+    expect(names([asked(2)], "r")).toEqual(["falcon"]);
+    expect(names([asked(0)], "r")).toEqual([]);
+  });
+});
+
+describe("a message held until its machine can take it", () => {
+  const held: Held = { envId: "r", lacking: false };
+  const at = (state: MachineState, patch: object = {}) => ({ envId: "r", state, busy: false, failed: false, uploading: false, ...patch });
+
+  it("waits while the machine gets ready, and goes", () => {
+    expect(heldSend(held, at("setup", { busy: true }))).toBe("wait");
+    expect(heldSend(held, at("cloning"))).toBe("wait");
+    expect(heldSend(held, at("ready"))).toBe("send");
+  });
+
+  it("puts the workspace on no machine by itself", () => {
+    expect(heldSend(held, at("setup"))).toBe("drop");
   });
 
   it("is dropped when the person has to decide again", () => {

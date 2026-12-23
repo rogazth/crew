@@ -466,7 +466,7 @@ fn tell_refused(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>>
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
         })?;
     let there = conn.prepare_cached("SELECT 1 FROM sessions WHERE id = ?1")?.exists([&from])?;
-    if !there || mailbox::retired_target(conn, &from)?.is_some() {
+    if !there || mailbox::closed_target(conn, &from)?.is_some() {
         return Ok(None);
     }
     let whom = match (name.is_empty(), machine) {

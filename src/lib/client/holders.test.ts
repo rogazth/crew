@@ -11,7 +11,10 @@ const status = (node: string, central: string | null): CentralStatus => ({
   central: central ? { node: central, name: central } : null,
   machines: [],
   placements: [],
+  workspaces: [],
+  words: [],
 });
+const word = (workspaceId: string, node: string, on: boolean) => ({ workspaceId, node, on });
 
 function holders(off: string[] = []) {
   const down = new Set(off);
@@ -45,8 +48,8 @@ describe("the active machine of a workspace", () => {
     on.put("vps", [row("a", "/vps/a")]);
     expect(on.activeEnv("a")).toBe("vps");
     down.add("vps");
-    // The only one with the folder is off: this Mac, to be set up.
-    expect(on.activeEnv("a")).toBe(LOCAL);
+    // Off or not, it is the one that has it: nothing is put on this Mac by itself.
+    expect(on.activeEnv("a")).toBe("old");
   });
 
   it("follows what is on screen, while that machine still has the workspace", () => {
@@ -106,10 +109,45 @@ describe("where a new session starts", () => {
     expect(on.start("a")).toEqual({ env: "heavy", away: null });
   });
 
-  it("is this Mac, to be set up, while the one picked is off and it has no folder here", () => {
+  it("stays on the one picked while it is off and the workspace isn't here", () => {
     const { it: on } = listed(["heavy"], "");
     on.pick("a", "heavy");
-    expect(on.start("a")).toEqual({ env: LOCAL, away: "heavy" });
+    expect(on.start("a")).toEqual({ env: "heavy", away: null });
+  });
+
+  it("leaves a machine it was taken off, but not one that is just getting it", () => {
+    const { it: on } = listed();
+    on.pick("b", "heavy");
+    on.put("heavy", [row("a", "/heavy/a"), row("b", "")]);
+    expect(on.start("b").env).toBe("heavy");
+    on.put("heavy", [row("a", "/heavy/a"), row("b", "/heavy/b")]);
+    on.put("heavy", [row("a", "/heavy/a"), row("b", "")]);
+    expect(on.start("b").env).toBe(LOCAL);
+    // As one remembered from an earlier run.
+    on.pick("b", "heavy", true);
+    expect(on.start("b").env).toBe(LOCAL);
+  });
+
+  it("is where someone just put it, before its folder is there", () => {
+    const { it: on } = shared();
+    on.put(LOCAL, [row("new", "")]);
+    on.put("vps", [row("new", "")]);
+    on.setShared(LOCAL, { ...status("mac", "server"), words: [word("new", "server", true)] });
+    expect(on.isOn("new", "vps")).toBe(true);
+    expect(on.isOn("new", LOCAL)).toBe(false);
+    expect(on.start("new")).toEqual({ env: "vps", away: null });
+  });
+
+  it("is not a machine that is off and hasn't heard it was taken off it", () => {
+    const { it: on, down } = shared(["vps"]);
+    on.put(LOCAL, [row("a", "/mac/a")]);
+    on.put("vps", [row("a", "/vps/a")]);
+    expect(on.isOn("a", "vps")).toBe(true);
+    on.setShared(LOCAL, { ...status("mac", "server"), words: [word("a", "server", false)] });
+    expect(on.isOn("a", "vps")).toBe(false);
+    // On, its own row is what is so.
+    down.delete("vps");
+    expect(on.isOn("a", "vps")).toBe(true);
   });
 
   it("with no pick, is this Mac if it has it, else a machine that is on and has it", () => {
@@ -136,8 +174,11 @@ describe("where a new session starts", () => {
   it("gives way to what is on screen", () => {
     const { it: on } = listed();
     on.pick("a", "heavy");
+    on.show("a", LOCAL);
+    expect(on.activeEnv("a")).toBe(LOCAL);
+    // A chat of a machine it was taken off: its folders are another one's.
     on.show("a", "small");
-    expect(on.activeEnv("a")).toBe("small");
+    expect(on.activeEnv("a")).toBe("heavy");
     on.show("a", null);
     expect(on.activeEnv("a")).toBe("heavy");
   });

@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::central_icons::{self, EntryIcon};
 use crate::central_join;
+use crate::central_machines::{self, Word};
+use crate::central_repos::{self, Gone};
 use crate::placement;
 use crate::rules::{self, Owner};
 use crate::store::{now_millis, read_state, write_state, Store};
@@ -146,7 +148,7 @@ pub struct EntryRule {
 }
 
 /// A repository of a workspace, wherever it is prepared.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryRepo {
     #[serde(default)]
@@ -162,6 +164,9 @@ pub struct EntryRepo {
     pub folder_node: Option<String>,
     #[serde(default)]
     pub folder_path: Option<String>,
+    /// When someone added it to a workspace there was; zero for any other.
+    #[serde(default)]
+    pub added_at: i64,
 }
 
 /// A workspace prepared on a machine.
@@ -195,6 +200,9 @@ pub struct PlacedRepo {
     pub path: String,
     pub origin: String,
     pub state: String,
+    /// Why it isn't there, in what git said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -230,6 +238,12 @@ pub struct Snapshot {
     /// The workspaces joined into another, as (it, the one it is now).
     #[serde(default)]
     pub merged: Vec<(String, String)>,
+    /// The repositories taken out of a workspace.
+    #[serde(default)]
+    pub gone: Vec<Gone>,
+    /// Which machines each workspace was put on, or taken off.
+    #[serde(default)]
+    pub words: Vec<Word>,
 }
 
 /* ── Reading ──────────────────────────────────────────────────────────── */
@@ -327,6 +341,21 @@ fn at_in(conn: &Connection) -> rusqlite::Result<At> {
 
 fn number(conn: &Connection, key: &str) -> rusqlite::Result<i64> {
     Ok(read_state(conn, key)?.and_then(|text| text.parse().ok()).unwrap_or(0))
+}
+
+/// The machines this one shares its workspaces with, itself aside or not; none on its own.
+pub(crate) fn nodes(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
+    if follows(conn)?.is_some() {
+        let copied: Vec<Machine> =
+            read_state(conn, MACHINES_KEY)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        return Ok(copied.into_iter().map(|machine| machine.node).collect());
+    }
+    Ok(crate::connectors::machines::names(conn)?.into_iter().map(|(node, _)| node).collect())
+}
+
+/// Whether this machine keeps a list, or did for others that left since.
+pub(crate) fn keeps(conn: &Connection) -> rusqlite::Result<bool> {
+    Ok(read_state(conn, LIST_KEY)?.is_some())
 }
 
 /* ── Central's side ───────────────────────────────────────────────────── */
@@ -519,12 +548,14 @@ fn snapshot_in(conn: &Connection, name: &str) -> rusqlite::Result<Snapshot> {
         placements: placements_in(conn)?,
         machines,
         merged: central_join::merged_in(conn)?,
+        gone: central_repos::gone_in(conn, None)?,
+        words: central_machines::words_in(conn)?,
     })
 }
 
 pub(crate) fn repos_in(conn: &Connection, workspace: Option<&str>) -> rusqlite::Result<Vec<EntryRepo>> {
     conn.prepare(
-        "SELECT workspace_id, key, url, name, local_only, folder_node, folder_path FROM central_repos
+        "SELECT workspace_id, key, url, name, local_only, folder_node, folder_path, added_at FROM central_repos
          WHERE ?1 IS NULL OR workspace_id = ?1 ORDER BY workspace_id, position",
     )?
     .query_map([workspace], |row| {
@@ -536,6 +567,7 @@ pub(crate) fn repos_in(conn: &Connection, workspace: Option<&str>) -> rusqlite::
             local_only: row.get(4)?,
             folder_node: row.get(5)?,
             folder_path: row.get(6)?,
+            added_at: row.get(7)?,
         })
     })?
     .collect()
@@ -581,6 +613,7 @@ fn contribute_in(conn: &Connection, theirs: &[Entry]) -> rusqlite::Result<bool> 
         let Some(here) = here else {
             // An image that didn't come is found again by the machine that has its file.
             let icon = entry.icon.clone().map(|icon| central_icons::with_image(conn, icon)).transpose()?;
+            // It waits, on every machine, until it is chosen.
             insert_unprepared(conn, &Entry { icon, ..entry.clone() })?;
             continue;
         };
@@ -646,8 +679,14 @@ fn write_rules(conn: &Connection, here: &str, entry: &Entry) -> rusqlite::Result
     Ok(())
 }
 
-/// Adds a workspace to the list, with a folder on no machine yet.
-pub fn create(store: &Store, name: &str, repos: &[EntryRepo]) -> Result<crate::workspace::Workspace, String> {
+/// Adds a workspace to the list, with a folder on no machine yet: each of
+/// `machines` gets it ready by itself, once it hears.
+pub fn create(
+    store: &Store,
+    name: &str,
+    repos: &[EntryRepo],
+    machines: &[String],
+) -> Result<crate::workspace::Workspace, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Workspace name is required".into());
@@ -675,17 +714,20 @@ pub fn create(store: &Store, name: &str, repos: &[EntryRepo]) -> Result<crate::w
             for repo in repos {
                 add_repo(conn, &EntryRepo { workspace_id: id.clone(), ..repo.clone() })?;
             }
-            Ok(())
+            for node in machines {
+                central_machines::say(conn, &id, node, true)?;
+            }
+            central_machines::settle(conn)
         })();
         done.map_err(|e| e.to_string())
     })?;
     crate::workspace::get(store, id)?.ok_or_else(|| "The workspace was not saved".into())
 }
 
-fn add_repo(conn: &Connection, repo: &EntryRepo) -> rusqlite::Result<bool> {
+pub(crate) fn add_repo(conn: &Connection, repo: &EntryRepo) -> rusqlite::Result<bool> {
     let added = conn.execute(
-        "INSERT OR IGNORE INTO central_repos (workspace_id, key, url, name, local_only, folder_node, folder_path, position)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+        "INSERT OR IGNORE INTO central_repos (workspace_id, key, url, name, local_only, folder_node, folder_path, added_at, position)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                  (SELECT COALESCE(MAX(position), 0) + 1 FROM central_repos WHERE workspace_id = ?1))",
         params![
             repo.workspace_id,
@@ -694,7 +736,8 @@ fn add_repo(conn: &Connection, repo: &EntryRepo) -> rusqlite::Result<bool> {
             repo.name,
             repo.local_only,
             repo.folder_node,
-            repo.folder_path
+            repo.folder_path,
+            repo.added_at
         ],
     )?;
     Ok(added > 0)
@@ -742,17 +785,22 @@ pub(crate) fn join_lists(conn: &Connection, old: &str, new: &str) -> rusqlite::R
             .filter(|placed| placed.key == repo.key)
             .flat_map(|placed| &placed.also);
         if !std::iter::once(&repo.key).chain(also).any(|key| keys.contains(key)) {
-            add_repo(conn, &EntryRepo { workspace_id: new.to_string(), ..repo })?;
+            // No machine gets it by itself for having been joined.
+            add_repo(conn, &EntryRepo { workspace_id: new.to_string(), added_at: 0, ..repo })?;
         }
     }
+    central_repos::join(conn, old, new)?;
+    central_machines::join(conn, old, new)?;
     conn.execute("UPDATE OR IGNORE central_placements SET workspace_id = ?2 WHERE workspace_id = ?1", params![old, new])?;
     bump(conn)
 }
 
 /// The list's repositories follow from what the machines have: one a machine
-/// didn't have the last time it said is added, and one it no longer has goes,
-/// unless another machine has it. One no machine ever had (a workspace just
-/// made) stays.
+/// didn't have the last time it said is added, unless it was taken out and the
+/// machine hadn't heard. One it no longer has goes, unless another machine has
+/// it: its key changed, as a folder's does with its first remote. Taking one
+/// out is a person's word (`central_repos::remove`). One no machine ever had
+/// (a workspace just made) stays.
 fn place_in(conn: &Connection, node: &str, items: &[Placement]) -> rusqlite::Result<()> {
     let before = placements_in(conn)?;
     let mut changed = false;
@@ -793,6 +841,10 @@ fn place_in(conn: &Connection, node: &str, items: &[Placement]) -> rusqlite::Res
             if had.contains(repo.key.as_str()) || listed(conn, &item.workspace_id, repo)? {
                 continue;
             }
+            let keys: Vec<&str> = std::iter::once(&repo.key).chain(&repo.also).map(String::as_str).collect();
+            if central_repos::taken_out(conn, &item.workspace_id, &keys, Some((node, &repo.path)))? {
+                continue;
+            }
             add_repo(
                 conn,
                 &EntryRepo {
@@ -801,8 +853,7 @@ fn place_in(conn: &Connection, node: &str, items: &[Placement]) -> rusqlite::Res
                     url: repo.url.clone(),
                     name: repo.name.clone(),
                     local_only: repo.url.is_none().then(|| node.to_string()),
-                    folder_node: None,
-                    folder_path: None,
+                    ..EntryRepo::default()
                 },
             )?;
         }
@@ -832,7 +883,7 @@ fn listed(conn: &Connection, workspace: &str, repo: &PlacedRepo) -> rusqlite::Re
     Ok(false)
 }
 
-fn bump(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn bump(conn: &Connection) -> rusqlite::Result<()> {
     let rev = number(conn, REV_KEY)? + 1;
     write_state(conn, REV_KEY, Some(&rev.to_string()))
 }
@@ -846,7 +897,7 @@ fn forget_gone_machines(conn: &Connection, own: &str) -> rusqlite::Result<()> {
     for placement in &gone {
         conn.execute("DELETE FROM central_placements WHERE node_id = ?1", [&placement.node])?;
     }
-    if !gone.is_empty() {
+    if central_machines::forget_but(conn, &known)? || !gone.is_empty() {
         bump(conn)?;
     }
     Ok(())
@@ -871,7 +922,7 @@ pub fn placements(store: &Store) -> Result<Vec<Placement>, String> {
         .collect())
 }
 
-fn placed(repo: placement::Repo) -> PlacedRepo {
+pub(crate) fn placed(repo: placement::Repo) -> PlacedRepo {
     let has_address = !repo.key.starts_with("local:") && !repo.key.starts_with("folder:");
     let (url, source) = match repo.origin.as_str() {
         "cloned" => (repo.url, None),
@@ -881,8 +932,8 @@ fn placed(repo: placement::Repo) -> PlacedRepo {
             (folder.and_then(|folder| crate::repo_key::address(Path::new(&folder))), repo.url)
         }
         "imported" => (None, repo.url),
-        _ if has_address => (crate::repo_key::address(Path::new(&repo.path)), None),
-        _ => (None, None),
+        _ if has_address => (crate::repo_key::address(Path::new(&repo.path)), Some(repo.path.clone())),
+        _ => (None, Some(repo.path.clone())),
     };
     PlacedRepo {
         key: repo.key,
@@ -893,6 +944,7 @@ fn placed(repo: placement::Repo) -> PlacedRepo {
         path: repo.path,
         origin: repo.origin,
         state: repo.state,
+        error: repo.error,
     }
 }
 
@@ -956,6 +1008,12 @@ pub fn apply(store: &Store, list: &Snapshot, said: Option<&[Entry]>) -> Result<A
 
 fn apply_in(conn: &Connection, list: &Snapshot, here: &[Entry]) -> rusqlite::Result<Applied> {
     let before = ids_in(conn)?;
+    // One that only now joins gets nothing by itself: all of it was there before. The one that kept this
+    // very list until another took its place was there too, and may have a word nobody heard.
+    let (kept, knew) = (follows(conn)?.is_none(), read_state(conn, LIST_KEY)?);
+    let joins = kept && (knew.is_none() || knew != list.at.registry);
+    let unheard = if kept && !joins { central_repos::own_words(conn)? } else { Vec::new() };
+    let had = repos_in(conn, None)?;
     let mut changed = Vec::new();
     for theirs in &list.workspaces {
         let Some(ours) = here.iter().find(|entry| if theirs.home { entry.home } else { entry.id == theirs.id }) else {
@@ -992,7 +1050,17 @@ fn apply_in(conn: &Connection, list: &Snapshot, here: &[Entry]) -> rusqlite::Res
     for (old, new) in &list.merged {
         central_join::mark_merged(conn, old, new)?;
     }
+    // What was said here of this machine, and Central may not have heard.
+    let own = if joins { Vec::new() } else { central_machines::own_words_in(conn)? };
     copy(conn, list)?;
+    for word in &own {
+        central_machines::write(conn, word)?;
+    }
+    central_machines::settle(conn)?;
+    central_repos::copied(conn, joins, &unheard)?;
+    if !joins {
+        central_repos::bring_added(conn, &had)?;
+    }
     let renamed = !joined.is_empty() || ids_in(conn)? != before;
     Ok(Applied::Done { changed, renamed, joined })
 }
@@ -1005,6 +1073,12 @@ fn copy(conn: &Connection, list: &Snapshot) -> rusqlite::Result<()> {
     }
     for repo in &list.repos {
         add_repo(conn, repo)?;
+    }
+    for gone in &list.gone {
+        central_repos::write_gone(conn, gone)?;
+    }
+    for word in &list.words {
+        central_machines::write(conn, word)?;
     }
     for placement in &list.placements {
         conn.execute(
@@ -1044,7 +1118,7 @@ pub fn stop_following(store: &Store) -> Result<bool, String> {
             for key in [LIST_KEY, ERA_KEY, BASE_KEY, FOLLOWS_KEY, MACHINES_KEY] {
                 write_state(conn, key, None)?;
             }
-            Ok(())
+            central_repos::stop(conn)
         })();
         done.map_err(|e| e.to_string())?;
         Ok(renamed)
@@ -1063,6 +1137,8 @@ pub fn take_over(store: &Store) -> Result<(), String> {
             write_state(conn, BASE_KEY, read_state(conn, REV_KEY)?.as_deref())?;
             bump(conn)?;
             write_state(conn, FOLLOWS_KEY, None)?;
+            // Its copy of the list has it all already.
+            central_repos::forget_unsaid(conn)?;
             write_state(conn, MACHINES_KEY, None)
         })();
         done.map_err(|e| e.to_string())
@@ -1071,25 +1147,58 @@ pub fn take_over(store: &Store) -> Result<(), String> {
 
 /// Gives a workspace of the list its folder on this machine, the first time
 /// something is to run in it, and adds its repositories: the ones with an
-/// address are cloned, and one that is a folder is copied on the machine that
+/// address are cloned, and one that is a folder is linked on the machine that
 /// has it. The keys of the ones to fetch (`placement::clone`). Nothing for a
 /// workspace that has its folder.
 pub fn prepare(store: &Store, id: &str) -> Result<Vec<String>, String> {
+    prepare_what(store, id, What::First)
+}
+
+/// `prepare`, also for a workspace that has its folder: whatever of the list
+/// is not in it is added, or `only` that one.
+pub fn prepare_missing(store: &Store, id: &str, only: Option<&str>) -> Result<Vec<String>, String> {
+    prepare_what(store, id, What::Missing(only))
+}
+
+fn is_ready(store: &Store, id: &str) -> Result<bool, String> {
+    store.with(|conn| {
+        let has_folder = conn.prepare_cached("SELECT 1 FROM workspaces WHERE id = ?1 AND path <> ''")?.exists([id])?;
+        Ok(has_folder && read_state(conn, &format!("{PREPARING_KEY}{id}"))?.is_none())
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum What<'a> {
+    First,
+    Missing(Option<&'a str>),
+}
+
+fn prepare_what(store: &Store, id: &str, what: What) -> Result<Vec<String>, String> {
+    // Asked with every session that starts: one that is ready waits for nobody.
+    if what == What::First && is_ready(store, id)? {
+        return Ok(Vec::new());
+    }
+    let _one = placement::one_at_a_time();
     let workspaces = crate::paths::workspaces();
     let mark = format!("{PREPARING_KEY}{id}");
     let wanted = store.with_tx(|conn| {
         let text = |e: rusqlite::Error| e.to_string();
-        let row: Option<(String, String, String)> = conn
-            .query_row("SELECT path, name, slug FROM workspaces WHERE id = ?1", [id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        let row: Option<(String, String, String, String)> = conn
+            .query_row("SELECT path, name, slug, COALESCE(root, '') FROM workspaces WHERE id = ?1", [id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })
             .optional()
             .map_err(text)?;
-        let Some((path, name, slug)) = row else { return Err("Workspace not found".into()) };
-        if !path.is_empty() && read_state(conn, &mark).map_err(text)?.is_none() {
+        let Some((path, name, slug, was)) = row else { return Err("Workspace not found".into()) };
+        let half_made = read_state(conn, &mark).map_err(text)?.is_some();
+        if what == What::First && !path.is_empty() && !half_made {
             return Ok(Vec::new());
         }
-        if path.is_empty() {
+        if path.is_empty() && !was.is_empty() {
+            // It was on this machine before (`central_machines::leave`): the same folder is its own again.
+            write_state(conn, &mark, Some("1")).map_err(text)?;
+            conn.execute("UPDATE workspaces SET path = root WHERE id = ?1", [id]).map_err(text)?;
+        } else if path.is_empty() {
             std::fs::create_dir_all(&workspaces).map_err(|e| format!("{}: {e}", workspaces.display()))?;
             let mut slug = slug;
             // Only a folder made here is taken: one of that name already there is someone else's.
@@ -1109,12 +1218,17 @@ pub fn prepare(store: &Store, id: &str) -> Result<Vec<String>, String> {
     })?;
     placement::ensure(store, id)?;
     let node = store.with(placement::node_id)?;
+    let here = placement::repos(store, id)?;
+    let has = |repo: &EntryRepo| here.iter().any(|own| own.key == repo.key || own.also.contains(&repo.key));
     let mut to_fetch = Vec::new();
-    for repo in wanted {
+    for repo in wanted.into_iter().filter(|repo| !has(repo)) {
+        if matches!(what, What::Missing(Some(only)) if only != repo.key) {
+            continue;
+        }
         let folder =
             repo.folder_path.as_deref().filter(|folder| repo.folder_node.as_ref() == Some(&node) && Path::new(folder).is_dir());
         let added = match (folder, repo.url.as_deref()) {
-            (Some(folder), _) => placement::import(store, id, folder),
+            (Some(folder), _) => placement::link(store, id, folder),
             (None, Some(url)) => placement::add_clone(store, id, url),
             // Only on another machine: this one works without it.
             (None, None) => continue,
@@ -1126,11 +1240,18 @@ pub fn prepare(store: &Store, id: &str) -> Result<Vec<String>, String> {
             Err(error) => tracing::info!(workspace_id = %id, error = %crate::trace::error_text(&error), "central.repo_skipped"),
         }
     }
-    store.with(|conn| write_state(conn, &mark, None))?;
+    if !matches!(what, What::Missing(Some(_))) {
+        store.with(|conn| write_state(conn, &mark, None))?;
+    }
     Ok(to_fetch)
 }
 
 /* ── What a window asks ───────────────────────────────────────────────── */
+
+/// What each workspace of the list works with, by its id for every machine.
+pub fn listed_repos(store: &Store) -> Result<Vec<EntryRepo>, String> {
+    store.with(|conn| repos_in(conn, None))
+}
 
 /// Where the list says each workspace is prepared: the copy's word on a
 /// machine that follows, so also while Central is off.
@@ -1139,7 +1260,12 @@ pub fn places(store: &Store) -> Result<(Vec<Placement>, Vec<Machine>), String> {
     store.with(|conn| {
         let node = placement::node_id(conn)?;
         // This machine's own folders are what they are now.
-        let mut all: Vec<Placement> = placements_in(conn)?.into_iter().filter(|placement| placement.node != node).collect();
+        let words = central_machines::words_in(conn)?;
+        let off = |placement: &Placement| {
+            words.iter().any(|word| !word.on && word.node == placement.node && word.workspace_id == placement.workspace_id)
+        };
+        let mut all: Vec<Placement> =
+            placements_in(conn)?.into_iter().filter(|placement| placement.node != node && !off(placement)).collect();
         all.extend(own.into_iter().map(|placement| Placement { node: node.clone(), ..placement }));
         let machines = read_state(conn, MACHINES_KEY)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         Ok((all, machines))
@@ -1147,4 +1273,4 @@ pub fn places(store: &Store) -> Result<(Vec<Placement>, Vec<Machine>), String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

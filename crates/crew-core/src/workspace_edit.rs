@@ -69,8 +69,13 @@ fn digest_in(conn: &rusqlite::Connection, workspace_id: &str) -> rusqlite::Resul
         .query_row("SELECT name, description FROM workspaces WHERE id = ?1", [workspace_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let Some((name, description)) = row else { return Ok(String::new()) };
-    let workspace =
-        Workspace { name, id: workspace_id.to_string(), description, rules: rules::read(conn, Owner::Workspace(workspace_id))? };
+    let workspace = Workspace {
+        name,
+        id: workspace_id.to_string(),
+        description,
+        rules: rules::read(conn, Owner::Workspace(workspace_id))?,
+        folders: crate::central_repos::told(conn, workspace_id)?,
+    };
     Ok(crate::prompts::workspace_digest(Some(&workspace)))
 }
 

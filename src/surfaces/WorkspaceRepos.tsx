@@ -1,19 +1,23 @@
 // A workspace's repositories in its settings: each with its state, a retry
 // for a copy that failed, and a way out of the workspace that leaves the
-// folder where it is; then "Add repository" (AddRepository.tsx). A workspace
-// from before that still links folders outside it says so first, with a way
-// to bring them in.
-import { FolderIcon, FolderInputIcon, GitBranchIcon, LoaderCircleIcon, RotateCwIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+// folder where it is; then "Add repository" (AddRepository.tsx). Shared by
+// several machines, each repository opens how it is on every one of them, and
+// the folders with no address are listed apart, under the one they are on.
+import { ChevronDownIcon, FolderIcon, GitBranchIcon, RotateCwIcon, XIcon } from "lucide-react";
+import { useId, useState } from "react";
+import { EnvGlyph } from "../chrome/EnvBits";
 import { Button, IconButton } from "../chrome/kit";
 import { Section } from "../chrome/SettingsSection";
+import { useNow } from "../hooks/useNow";
+import { useReposAcross } from "../hooks/useRepoMachines";
 import * as api from "../lib/api";
+import { LOCAL, linkOf } from "../lib/client/registry";
+import { machineState } from "../lib/envText";
 import { open } from "../lib/host";
 import {
   OTHER_REPOSITORY,
+  copiedFrom,
   isCopy,
-  isLink,
-  outsideOf,
   problemDetail,
   problemText,
   removeHint,
@@ -23,8 +27,11 @@ import {
 } from "../lib/newWorkspace";
 import type { RepoSource, WorkspaceRepo } from "../lib/protocol";
 import type { Workspace } from "../lib/types";
+import { acrossSummary, placeText, removesOn, type FoldersOf, type PlacedRepo, type RepoAcross, type RepoMachine } from "../lib/workspaceRepos";
 import { FolderPath } from "../chrome/FolderPath";
 import { AddRepository, type AddFailure } from "./AddRepository";
+
+const DIVIDED = "w-full rounded-xl bg-card px-4 [&>*+*]:border-t [&>*+*]:border-hairline";
 
 const TONES: Record<RepoState["tone"], string> = {
   ok: "text-text-muted",
@@ -38,8 +45,20 @@ const plain = (failure: unknown) => String(failure instanceof Error ? failure.me
  * `local`: the workspace is on this Mac, so a folder can be picked for it.
  * The list comes with the workspace; `workspace-changed` brings it again.
  */
-export function WorkspaceRepos({ workspace, local }: { workspace: Workspace; local: boolean }) {
+export function WorkspaceRepos({
+  workspace,
+  local,
+  onOpenTerminal,
+}: {
+  workspace: Workspace;
+  local: boolean;
+  /** A terminal in the workspace on a machine, where what a copy lacks is put right. */
+  onOpenTerminal: (envId: string) => void;
+}) {
   const repos = workspace.repos ?? [];
+  const across = useReposAcross(workspace.id);
+  // With one machine there is no other to tell apart.
+  const several = across.machines.length > 1;
   const [problem, setProblem] = useState<string | null>(null);
 
   async function run(work: () => Promise<unknown>) {
@@ -59,53 +78,240 @@ export function WorkspaceRepos({ workspace, local }: { workspace: Workspace; loc
     return failed;
   }
 
-  async function importFolder() {
+  async function linkFolder() {
     const picked = await open({ directory: true, multiple: false });
     if (typeof picked === "string") await run(() => api.addRepo(workspace.id, { path: picked }));
   }
 
-  const outside = outsideOf(workspace);
+  const retry = async (key: string, name: string, envId?: string) => {
+    const tried = await api.retryRepo(workspace.id, key, envId);
+    // Its folder still holds the other one: nothing was copied, and the button says why.
+    if (tried.error === OTHER_REPOSITORY) throw new Error(`The other repository is still in ${name}'s folder. Move it first.`);
+  };
 
   return (
-    <Section title="Repositories">
-      <div className="flex flex-col items-start gap-3">
-        {outside && <BringIn {...outside} onBringIn={() => void run(() => api.bringIn(workspace.id))} />}
-        {repos.length === 0 ? (
-          <p data-empty className="w-full rounded-xl bg-card px-4 py-3.5 text-[13px] text-text-muted">
-            No repositories here yet.
-          </p>
-        ) : (
-          <ul aria-label="Repositories" className="w-full rounded-xl bg-card px-4 [&>*+*]:border-t [&>*+*]:border-hairline">
-            {repos.map((repo) => (
-              <RepoRow
-                key={repo.key}
-                repo={repo}
-                onRetry={() =>
-                  void run(async () => {
-                    if (isLink(repo)) return api.bringIn(workspace.id, repo.key);
-                    const tried = await api.retryRepo(workspace.id, repo.key);
-                    // Its folder still holds the other one: nothing was copied, and the button says why.
-                    if (tried.error === OTHER_REPOSITORY) throw new Error(`The other repository is still in ${repo.name}'s folder. Move it first.`);
-                  })
-                }
-                onRemove={() => void run(() => api.removeRepo(workspace.id, repo.key))}
-              />
-            ))}
-          </ul>
-        )}
-        {problem && (
-          <p data-error role="alert" className="px-1 text-[12px] leading-4 text-danger">
-            {problem}
-          </p>
-        )}
-        <AddRepository
-          workspaceId={workspace.id}
-          have={repos.flatMap((repo) => [repo.key, ...repo.also])}
-          onAdd={add}
-          onImportFolder={local ? () => void importFolder() : undefined}
+    <>
+      <Section title="Repositories">
+        <div className="@container flex flex-col items-start gap-3">
+          {(several ? across.repos : repos).length === 0 ? (
+            <p data-empty className="w-full rounded-xl bg-card px-4 py-3.5 text-[13px] text-text-muted">
+              No repositories here yet.
+            </p>
+          ) : several ? (
+            <ul aria-label="Repositories" className={DIVIDED}>
+              {across.repos.map((repo) => (
+                <AcrossRow
+                  key={repo.key}
+                  repo={repo}
+                  onOpenTerminal={onOpenTerminal}
+                  onRetry={(there, envId) => void run(() => retry(there.key, there.name, envId))}
+                  onRemove={() => {
+                    const envId = removesOn(across.machines, (machine) => repo.at.some((place) => place.machine === machine && place.repo !== null));
+                    // Each machine knows it by the key it gave it.
+                    const there = repo.at.find((place) => place.machine.envId === envId)?.repo;
+                    void run(() => api.removeRepo(workspace.id, there?.key ?? repo.key, envId));
+                  }}
+                />
+              ))}
+            </ul>
+          ) : (
+            <ul aria-label="Repositories" className={DIVIDED}>
+              {repos.map((repo) => (
+                <RepoRow
+                  key={repo.key}
+                  repo={repo}
+                  onRetry={() => void run(() => retry(repo.key, repo.name))}
+                  onRemove={() => void run(() => api.removeRepo(workspace.id, repo.key))}
+                />
+              ))}
+            </ul>
+          )}
+          {problem && (
+            <p data-error role="alert" className="px-1 text-[12px] leading-4 text-danger">
+              {problem}
+            </p>
+          )}
+          <AddRepository
+            workspaceId={workspace.id}
+            have={several ? across.repos.flatMap((repo) => repo.keys) : repos.flatMap((repo) => [repo.key, ...repo.also])}
+            onAdd={add}
+            onLinkFolder={local ? () => void linkFolder() : undefined}
+          />
+        </div>
+      </Section>
+      {several && across.folders.length > 0 && (
+        <FoldersByMachine
+          groups={across.folders}
+          onRemove={({ machine }, folder) => void run(() => api.removeRepo(workspace.id, folder.key, removesOn(across.machines, (one) => one === machine)))}
         />
+      )}
+    </>
+  );
+}
+
+const EVERYWHERE = "Take it out of this workspace on every machine. Its files stay on disk.";
+
+/** Why a machine can't be asked now, for its line; null when it can, or when this window can't tell. */
+function awayText(machine: RepoMachine, now: number): string | null {
+  const link = machine.on || machine.envId === null || machine.envId === LOCAL ? null : linkOf(machine.envId);
+  return link && machineState(link, now).replace(/…$/, "");
+}
+
+/** A repository over the machines that share the workspace: where it comes from, how it is in a few words, and each machine's own under it. */
+function AcrossRow({
+  repo,
+  onOpenTerminal,
+  onRetry,
+  onRemove,
+}: {
+  repo: RepoAcross;
+  onOpenTerminal: (envId: string) => void;
+  onRetry: (there: PlacedRepo, envId: string) => void;
+  onRemove: () => void;
+}) {
+  const summary = acrossSummary(repo);
+  // What needs the person is open from the start.
+  const [open, setOpen] = useState(summary.tone === "problem");
+  const places = useId();
+  const now = useNow(60_000, open);
+  return (
+    <li data-repo={repo.name}>
+      <div className="grid min-h-14 grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5 @md:grid-cols-[16px_minmax(0,1fr)_auto_auto]">
+        <GitBranchIcon className="size-4 shrink-0 text-icon" />
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate text-[13px] font-medium" title={repo.name}>
+            {repo.name}
+          </span>
+          <span className="truncate text-[12px] text-text-muted">{copiedFrom(repo.key)}</span>
+        </span>
+        <span
+          data-summary
+          title={summary.label}
+          className={`col-start-2 row-start-2 truncate text-[12px] @md:col-start-3 @md:row-start-1 @md:max-w-56 ${TONES[summary.tone]}`}
+        >
+          {summary.label}
+        </span>
+        <span className="col-start-3 row-span-2 row-start-1 flex items-center gap-1 @md:col-start-4 @md:row-span-1">
+          <IconButton
+            icon={ChevronDownIcon}
+            label={`Where ${repo.name} is`}
+            aria-expanded={open}
+            aria-controls={places}
+            className={`size-7 [&_svg]:transition-transform ${open ? "[&_svg]:rotate-180" : ""}`}
+            onClick={() => setOpen((was) => !was)}
+          />
+          <IconButton icon={XIcon} label={`Remove ${repo.name}`} title={EVERYWHERE} className="size-7" onClick={onRemove} />
+        </span>
+      </div>
+      {open && (
+        <ul id={places} aria-label={`Machines with ${repo.name}`} className="flex flex-col pb-2.5 @md:pl-7">
+          {repo.at.map(({ machine, repo: there }) => (
+            <PlaceLine
+              key={machine.key}
+              machine={machine}
+              repo={there}
+              away={awayText(machine, now)}
+              onOpenTerminal={onOpenTerminal}
+              onRetry={onRetry}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function PlaceLine({
+  machine,
+  repo,
+  away,
+  onOpenTerminal,
+  onRetry,
+}: {
+  machine: RepoMachine;
+  repo: PlacedRepo | null;
+  away: string | null;
+  onOpenTerminal: (envId: string) => void;
+  onRetry: (there: PlacedRepo, envId: string) => void;
+}) {
+  const { text, path, tone, detail, retry } = placeText(machine, repo, away);
+  const { envId } = machine;
+  return (
+    <li data-repo-machine={machine.name} className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 py-1.5">
+      <EnvGlyph remote={!machine.local} className="size-3.5" />
+      <span className="flex min-w-0 flex-1 basis-52 flex-col text-[12.5px] leading-4">
+        <span className="truncate" title={machine.name}>
+          {machine.name}
+        </span>
+        <span title={detail ?? undefined} className={`flex min-w-0 gap-1 text-[12px] ${TONES[tone]}`}>
+          <span className={path ? "shrink-0" : "min-w-0 wrap-anywhere"}>{text}</span>
+          {path && <FolderPath path={path} mono={false} className="min-w-0 flex-1" />}
+        </span>
+      </span>
+      {retry && repo && envId && (
+        <span className="ml-6 flex shrink-0 items-center gap-1.5 @md:ml-0">
+          {repo.state === "no-access" && (
+            <Button size="sm" variant="ghost" onClick={() => onOpenTerminal(envId)}>
+              Open terminal
+            </Button>
+          )}
+          <Button size="sm" onClick={() => onRetry(repo, envId)}>
+            {repo.state === "missing" ? "Copy again" : "Try again"}
+          </Button>
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** The folders with no address to copy them from: each stays on the one machine it is on. */
+function FoldersByMachine({ groups, onRemove }: { groups: FoldersOf[]; onRemove: (group: FoldersOf, folder: PlacedRepo) => void }) {
+  const now = useNow(60_000);
+  return (
+    <Section title="Folders">
+      <p className="-mt-1 mb-3 text-[12px] leading-4 text-text-muted">Each one stays on its machine. Chats on the others can’t open it.</p>
+      <div className="flex flex-col gap-4">
+        {groups.map((group) => {
+          const { machine, folders } = group;
+          const away = awayText(machine, now);
+          const only = `Only on ${machine.local ? "this Mac" : machine.name}`;
+          return (
+            <div key={machine.key} data-only-on={machine.name}>
+              <p className="mb-2 flex min-w-0 items-center gap-2 text-[12.5px]">
+                <EnvGlyph remote={!machine.local} className="size-3.5" />
+                <span className="truncate font-medium" title={only}>
+                  {only}
+                </span>
+                {away && <span className="shrink-0 text-[12px] text-text-muted">{away}</span>}
+              </p>
+              <ul aria-label={only} className={DIVIDED}>
+                {folders.map((folder) => (
+                  <FolderRow key={folder.key} folder={folder} onRemove={() => onRemove(group, folder)} />
+                ))}
+              </ul>
+            </div>
+          );
+        })}
       </div>
     </Section>
+  );
+}
+
+function FolderRow({ folder, onRemove }: { folder: PlacedRepo; onRemove: () => void }) {
+  const why = problemText(folder);
+  const problem = folder.state === "missing" || folder.state === "no-access";
+  return (
+    <li data-repo={folder.name} className="flex min-h-14 items-center gap-3 py-2.5">
+      <FolderIcon className="size-4 shrink-0 text-icon" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[13px] font-medium" title={folder.name}>
+          {folder.name}
+        </span>
+        <FolderPath path={folder.path} mono={false} />
+        {why && <span className={`text-[12px] leading-4 ${problem ? "text-danger" : "text-text-muted"}`}>{why}</span>}
+      </span>
+      <IconButton icon={XIcon} label={`Remove ${folder.name}`} title="Take it out of this workspace. Its files stay on disk." className="size-7" onClick={onRemove} />
+    </li>
   );
 }
 
@@ -115,8 +321,8 @@ function RepoRow({ repo, onRetry, onRemove }: { repo: WorkspaceRepo; onRetry: ()
   // Git's own words, for whoever wants them, under the plain ones.
   const said = problemDetail(repo);
   const Glyph = repo.origin === "cloned" ? GitBranchIcon : FolderIcon;
-  // A copy that failed is copied again; a folder that couldn't come in is tried again.
-  const retry = isCopy(repo) ? repo.state === "no-access" || repo.state === "missing" : repo.state === "ready" && Boolean(repo.error);
+  // Only a copy is made again: a linked folder is the person's to put back.
+  const retry = isCopy(repo) && (repo.state === "no-access" || repo.state === "missing");
   const detail = repoDetail(repo);
   return (
     <li className="flex min-h-14 items-center gap-3 py-2.5" data-repo={repo.name}>
@@ -128,13 +334,13 @@ function RepoRow({ repo, onRetry, onRemove }: { repo: WorkspaceRepo; onRetry: ()
             {state.label}
           </span>
         </span>
-        {why ? (
-          <span className="line-clamp-2 text-[12px] leading-4 text-text-muted" title={said ? `${why}\n${said}` : why}>
+        {why && (
+          <span className="line-clamp-2 text-[12px] leading-4 text-text-muted" title={[why, said ?? repo.path].join("\n")}>
             {why}
           </span>
-        ) : (
-          <DetailLine {...detail} />
         )}
+        {/* Which folder it is, whatever is wrong with it: the person's own to find. */}
+        {(!why || !isCopy(repo)) && <DetailLine {...detail} />}
       </div>
       {retry && (
         <Button
@@ -149,47 +355,6 @@ function RepoRow({ repo, onRetry, onRemove }: { repo: WorkspaceRepo; onRetry: ()
       )}
       <IconButton icon={XIcon} label={`Remove ${repo.name}`} title={removeHint(repo)} className="size-7" onClick={onRemove} />
     </li>
-  );
-}
-
-/**
- * Over the repositories of a workspace from before, while something of it is outside its folder: what bringing it
- * in does, and the button that does it, or how far the copies are.
- */
-function BringIn({ waiting, copying, failed, onBringIn }: { waiting: number; copying: number; failed: number; onBringIn: () => void }) {
-  const folders = (n: number) => (n === 1 ? "1 folder" : `${n} folders`);
-  // Every folder left tried and failed: each row says why and has its own Try again.
-  const stuck = !copying && waiting > 0 && failed === waiting;
-  const one = waiting <= 1;
-  const title = copying
-    ? `Copying ${folders(copying)} into this workspace…`
-    : stuck
-      ? `${folders(waiting)} couldn’t be brought in`
-      : waiting
-        ? `${folders(waiting)} still outside this workspace`
-        : "Chats here still start outside this workspace";
-  const detail = copying
-    ? "Chats keep working in the original folders until each copy is done."
-    : stuck
-      ? `Chats keep working in the original ${one ? "folder" : "folders"}. Fix what’s below, then try again.`
-      : one
-        ? "Bring it in to work on a copy inside the workspace. New chats start there; earlier ones keep working where they were. The original stays as it is, with any changes not yet committed."
-        : "Bring them in to work on copies inside the workspace. New chats start there; earlier ones keep working where they were. The originals stay as they are, with any changes not yet committed.";
-  return (
-    <div data-bring-in className="flex w-full items-start gap-3 rounded-xl bg-card px-4 py-3.5">
-      <FolderInputIcon className="mt-0.5 size-4 shrink-0 text-icon" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-[13px] font-medium">{title}</span>
-        <span className="text-[12px] leading-4 text-text-muted">{detail}</span>
-      </div>
-      {copying ? (
-        <LoaderCircleIcon aria-label="Copying" className="mt-0.5 size-4 shrink-0 animate-spin text-icon" />
-      ) : stuck ? null : (
-        <Button size="sm" variant="secondary" onClick={onBringIn}>
-          Bring in
-        </Button>
-      )}
-    </div>
   );
 }
 

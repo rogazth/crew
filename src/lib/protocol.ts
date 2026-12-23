@@ -601,9 +601,23 @@ export type CentralJoinPair = { from: string, into: string, };
 export type CentralMachine = { node: string, name: string, };
 
 /**
+ * A repository or folder of a workspace on one machine: `state`, `origin` and
+ * `error` are `WorkspaceRepo`'s.
+ */
+export type CentralPlacedRepo = { key: string, 
+/**
+ * The keys of its other remotes.
+ */
+also: Array<string>, name: string, state: string, error?: string, origin: string, path: string, };
+
+/**
  * A workspace that has its folder on a machine.
  */
-export type CentralPlacement = { workspaceId: string, node: string, root: string, };
+export type CentralPlacement = { workspaceId: string, node: string, root: string, 
+/**
+ * What it has there by now, and how each came out.
+ */
+repos: Array<CentralPlacedRepo>, };
 
 /**
  * `central_proposal_decide`: the person's word on what an agent of any
@@ -652,9 +666,33 @@ node: string,
 /**
  * The one that keeps the list. None: this machine's workspaces are its own.
  */
-central: CentralMachine | null, machines: Array<CentralMachine>, placements: Array<CentralPlacement>, };
+central: CentralMachine | null, machines: Array<CentralMachine>, placements: Array<CentralPlacement>, 
+/**
+ * What each workspace works with, as the list has it: what every machine that gets it ready brings, and the folders
+ * that are only on one. A workspace with none is not here.
+ */
+workspaces: Array<CentralWorkspaceRepos>, 
+/**
+ * The machines someone put each workspace on, or took it off. One with a
+ * folder there and no word is on it.
+ */
+words: Array<CentralWord>, };
 
-export type CentralWorkspaceCreate = { name: string, repos: Array<CentralRepo>, };
+/**
+ * What a person last said of a workspace on a machine. It is so there once the machine hears.
+ */
+export type CentralWord = { workspaceId: string, node: string, on: boolean, };
+
+export type CentralWorkspaceCreate = { name: string, repos: Array<CentralRepo>, 
+/**
+ * The machines it is made for, by their ids: each gets it ready by itself.
+ */
+machines: Array<string>, };
+
+/**
+ * The repositories and folders of a workspace of the list.
+ */
+export type CentralWorkspaceRepos = { workspaceId: string, repos: Array<CentralRepo>, };
 
 /**
  * `central_workspaces_merge`: `from` becomes part of `into`, called and described so.
@@ -1891,7 +1929,14 @@ export type PtyAttached = { start: number, emitted: number,
  * The stream its bytes come on, new for a terminal started again. Daemons
  * before this did not send it.
  */
-stream: number | null, };
+stream: number | null, 
+/**
+ * Its process ended on its own while nobody was told, and nothing runs
+ * under this id: there is no stream and nothing to replay.
+ */
+ended?: PtyEnded, };
+
+export type PtyEnded = { code: number | null, };
 
 export type PtyError = { id: string, error: string, };
 
@@ -1913,7 +1958,12 @@ reuse?: boolean,
  * Whether the window paints the terminal dark. It becomes COLORFGBG, which
  * CLIs fall back to when their OSC 11 query outlives a remote round trip.
  */
-dark?: boolean, };
+dark?: boolean, 
+/**
+ * A shell that does as well in the home folder, when `cwd` is gone: one
+ * opened to repair something. Any other one is refused, and says so.
+ */
+anywhere?: boolean, };
 
 export type PtyWrite = { id: string, data: string, };
 
@@ -1999,7 +2049,7 @@ export type RepoInspected = { name: string,
 key: string | null, origin: string, };
 
 /**
- * A repository to add: an address to clone, or a folder to copy in.
+ * A repository to add: an address to clone, or a folder to link.
  */
 export type RepoSource = { url?: string, path?: string, };
 
@@ -2137,7 +2187,12 @@ limitUntil: number | null,
 /**
  * When it asked to be woken, null when it did not.
  */
-wakesAt: number | null, };
+wakesAt: number | null, 
+/**
+ * The folder it works in, when its workspace starts sessions in another
+ * one now: a conversation goes on where it began.
+ */
+folder?: string, };
 
 export type SessionCreate = { workspaceId: string, kind: string, name: string, provider: string, model: string, 
 /**
@@ -2297,7 +2352,11 @@ export type SignInCancel = { state: string, };
  */
 export type SubagentState = "running" | "done" | "failed" | "stopped";
 
-export type TempFile = { extension: string, base64Contents: string, };
+export type TempFile = { extension: string, base64Contents: string, 
+/**
+ * The file's own, when it came with one: what it goes by from here on.
+ */
+name?: string, };
 
 /**
  * One letter: who wrote it to whom, and where it is in its life.
@@ -2605,7 +2664,11 @@ export type UploadChunk = { id: string, extension: string, offset: number, base6
 /**
  * Ends an upload: `size` is how big the file is, so a missing piece is caught.
  */
-export type UploadFinish = { id: string, extension: string, size: number, };
+export type UploadFinish = { id: string, extension: string, size: number, 
+/**
+ * The file's own, when it came with one: what it goes by from here on.
+ */
+name?: string, };
 
 export type UrlKey = { urlKey: string, };
 
@@ -2833,12 +2896,6 @@ toCopy?: number, };
 export type WorkspaceAccountSet = { workspaceId: string, provider: string, accountId?: string, };
 
 /**
- * `workspace_bring_in`: copy the folders of the user's a workspace still
- * links to into its own folder; all of them, or `key`'s.
- */
-export type WorkspaceBringIn = { id: string, key?: string, };
-
-/**
  * One change an agent made to a workspace.
  */
 export type WorkspaceChange = { id: number, kind: WorkspaceChangeKind, 
@@ -2931,8 +2988,14 @@ export type WorkspaceIconSet = { id: string, choice: IconChoice, path?: string, 
 export type WorkspaceId = { workspaceId: string, };
 
 /**
+ * `workspace_machine_set`: puts a workspace on a machine, or takes it off,
+ * leaving all it has there. Central is told of any machine, and each machine of itself.
+ */
+export type WorkspaceMachineSet = { workspaceId: string, node: string, on: boolean, };
+
+/**
  * Where a new workspace would go, and the folder name each of its repos
- * would get under `repos/` (`-2`, `-3`, … when two share one); `None` for a
+ * would get in the workspace's folder (`-2`, `-3`, … when two share one); `None` for a
  * source that can't be added.
  */
 export type WorkspacePreview = { root: string, names: Array<string | null>, };
@@ -2970,7 +3033,7 @@ key: string,
  */
 also: Array<string>, 
 /**
- * Its name in the workspace's `repos/` folder.
+ * Its name in the workspace's folder.
  */
 name: string, 
 /**
@@ -2978,15 +3041,14 @@ name: string,
  */
 path: string, 
 /**
- * `cloned` (Crew cloned it), `imported` (Crew copied it from a folder of
- * the user's: `url` is that folder), or, for a folder of the user's a
- * workspace from before imports still links to: `linked` (a repo),
- * `local` (a repo with no remote) or `folder` (no repo at all).
+ * `cloned` (Crew cloned it), `imported` (an earlier Crew copied it from a
+ * folder of the user's: `url` is that folder), or, for a folder of the
+ * user's it links to: `linked` (a repo), `local` (a repo with no remote)
+ * or `folder` (no repo at all).
  */
 origin: string, 
 /**
- * `ready`, `cloning` (a clone or copy under way, or a linked folder being
- * brought in), `no-access` (the copy failed: see `error`),
+ * `ready`, `cloning` (a clone or copy under way), `no-access` (the copy failed: see `error`),
  * `missing` (its folder is gone) or `overlap` (a folder that holds the
  * workspace's own, `error` = `holds`, or is inside it, `inside`).
  */
@@ -2996,8 +3058,7 @@ state: string,
  */
 url: string | null, 
 /**
- * Why the copy failed, in git's words, credentials taken out. On a
- * linked folder that is `ready`: why bringing it in failed.
+ * Why the copy failed, in git's words, credentials taken out.
  */
 error: string | null, };
 
@@ -3014,7 +3075,12 @@ export type WorkspaceRepoKey = { id: string, key: string, };
 /**
  * A new worktree of the repo whose main checkout is `path`, on `branch`.
  */
-export type WorktreeAdd = { path: string, branch: string, };
+export type WorktreeAdd = { path: string, branch: string, 
+/**
+ * The workspace it is for, whose folder it goes in: several can link to
+ * one repository. Without it, the first that has it.
+ */
+workspaceId?: string, };
 
 export type WorktreeRemove = { path: string, 
 /**

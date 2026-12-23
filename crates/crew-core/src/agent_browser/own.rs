@@ -648,6 +648,15 @@ impl OwnBrowser {
     /// The workspace was deleted: its tabs close, its jars go, and its saved
     /// identities (cookies and localStorage on disk) are deleted.
     pub fn workspace_gone(&self, workspace_id: &str) {
+        self.close_workspace(workspace_id);
+        let saved = self.jar_file(workspace_id, "x");
+        if let Some(dir) = saved.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// The workspace's tabs close and its jars go. What is saved on disk stays.
+    pub fn close_workspace(&self, workspace_id: &str) {
         let tabs: Vec<Arc<Tab>> =
             lock(&self.inner.tabs).values().filter(|tab| tab.info.workspace_id == workspace_id).cloned().collect();
         let mut contexts = HashSet::new();
@@ -664,10 +673,6 @@ impl OwnBrowser {
                 running.browser.close_context(context);
             }
             running.restored.retain(|context| !context.starts_with(&prefix));
-        }
-        let saved = self.jar_file(workspace_id, "x");
-        if let Some(dir) = saved.parent() {
-            let _ = std::fs::remove_dir_all(dir);
         }
         self.note_empty();
         self.announce();

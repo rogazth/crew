@@ -1,5 +1,5 @@
 import { sessionSignedIn } from "./api";
-import { showToast } from "./toasts";
+import { showFailure } from "./failure";
 
 const seen = new Set<string>();
 
@@ -12,13 +12,5 @@ export function restartAfterSignIn(tabId: string, sessionId: string, code: numbe
   if (seen.has(tabId)) return;
   seen.add(tabId);
   if (code !== 0) return;
-  void sessionSignedIn(sessionId).catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    showToast({
-      title: "Could not restart the session",
-      body: message,
-      source: "error",
-      target: null,
-    });
-  });
+  void sessionSignedIn(sessionId).catch((error: unknown) => showFailure("Could not restart the session", error));
 }

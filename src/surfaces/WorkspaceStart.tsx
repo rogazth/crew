@@ -25,7 +25,9 @@ import { LOCAL } from "../lib/client/route";
 import type { EnvLink } from "../lib/client/registry";
 import { pickStart } from "../lib/client/registry";
 import { SendButton } from "./chat/ComposerParts";
+import { SetupClip } from "./chat/SetupClip";
 import { StartStatus } from "./chat/StartStatus";
+import { NotHereRow } from "./chat/NotHereRow";
 import { OffRow } from "./chat/OffRow";
 import type { PromptHandle } from "./chat/PromptEditor";
 import { PromptWell } from "./chat/PromptWell";
@@ -171,6 +173,8 @@ export function StartScreen({
     send.cancel();
     if (onPickMachine) onPickMachine(next);
     else pickStart(workspaceId, next);
+    // Its row said so: picked there, the workspace is put on it now.
+    if (machines.machines.find((machine) => machine.envId === next)?.state === "setup") setup.run(next);
     field.current?.focus();
   };
   const swapped = envId !== LOCAL && choice.provider !== wanted.provider;
@@ -207,49 +211,52 @@ export function StartScreen({
       />
       {off ? (
         <OffRow link={off} />
+      ) : machines.current?.state === "setup" && setup.busy !== envId ? (
+        <NotHereRow workspaceId={workspaceId} envId={envId} name={machines.current.name} />
       ) : (
-      <div className="ds-composer-wrap relative mx-auto w-full max-w-chat shrink-0 px-6 py-1">
-        <PromptWell
-          ref={field}
-          envId={envId}
-          filesEnv={LOCAL}
-          draft={draft}
-          onDraft={setDraft}
-          files={files}
-          picked={picked}
-          onPickPath={pick}
-          uploads={send.uploads}
-          onRemoveFile={(item) => setFiles((prev) => prev.filter((file) => file.path !== item))}
-          onDismissUpload={send.dismissUpload}
-          onAttach={() => void attach()}
-          onPasteFiles={pasted}
-          projectFiles={projectFiles}
-          resolvePath={resolvePath}
-          agents={agents}
-          worktrees={worktrees}
-          commands={actions}
-          choice={choice}
-          onChoice={setPicked}
-          placeholder="Ask anything…"
-          label="Ask anything"
-          roomy
-          canSend={canSend}
-          onSend={send.send}
-          trailing={
-            <SendButton
-              stopping={false}
-              pending={send.armed}
-              onCancel={send.cancel}
-              canSend={canSend}
-              label="Send"
-              title={send.armed ? (send.uploading ? "Sending once the files upload. Click to cancel." : "Sending once the machine is ready. Click to cancel.") : "Send (↵)"}
-              stopTitle=""
-              onStop={() => undefined}
-            />
-          }
-        />
-        <div className="ds-status" />
-      </div>
+        <div className="ds-composer-wrap relative mx-auto w-full max-w-chat shrink-0 px-6 py-1">
+          <SetupClip workspaceId={workspaceId} roomy />
+          <PromptWell
+            ref={field}
+            envId={envId}
+            filesEnv={LOCAL}
+            draft={draft}
+            onDraft={setDraft}
+            files={files}
+            picked={picked}
+            onPickPath={pick}
+            uploads={send.uploads}
+            onRemoveFile={(item) => setFiles((prev) => prev.filter((file) => file.path !== item))}
+            onDismissUpload={send.dismissUpload}
+            onAttach={() => void attach()}
+            onPasteFiles={pasted}
+            projectFiles={projectFiles}
+            resolvePath={resolvePath}
+            agents={agents}
+            worktrees={worktrees}
+            commands={actions}
+            choice={choice}
+            onChoice={setPicked}
+            placeholder="Ask anything…"
+            label="Ask anything"
+            roomy
+            canSend={canSend}
+            onSend={send.send}
+            trailing={
+              <SendButton
+                stopping={false}
+                pending={send.armed}
+                onCancel={send.cancel}
+                canSend={canSend}
+                label="Send"
+                title={send.armed ? (send.uploading ? "Sending once the files upload. Click to cancel." : "Sending once the machine is ready. Click to cancel.") : "Send (↵)"}
+                stopTitle=""
+                onStop={() => undefined}
+              />
+            }
+          />
+          <div className="ds-status" />
+        </div>
       )}
       <div className="min-h-0 flex-[6] overflow-y-auto">
         <IntroWaysFrame>{ways}</IntroWaysFrame>

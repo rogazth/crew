@@ -1,5 +1,5 @@
 import { writeTempFile } from "./api";
-import { showToast } from "./toasts";
+import { showFailure } from "./failure";
 import { extensionFor, pathSource, upload } from "./upload";
 
 /** One file to send to another machine: what its chip shows, and how it goes. */
@@ -13,12 +13,7 @@ export type UploadJob = {
 
 /** Says a file was not attached, and why. */
 export function fileRefused(name: string, error: unknown): void {
-  showToast({
-    title: `Could not attach ${name || "the file"}`,
-    body: error instanceof Error ? error.message : String(error),
-    source: "error",
-    target: null,
-  });
+  showFailure(`Could not attach ${name || "the file"}`, error);
 }
 
 /** Files the clipboard or a drop handed over. */
@@ -27,7 +22,7 @@ export const fileJobs = (files: File[], env: string): UploadJob[] =>
     name: file.name || "pasted file",
     size: file.size,
     file,
-    run: (onProgress, signal) => writeTempFile(file, env, onProgress, signal),
+    run: (onProgress, signal) => writeTempFile(file, env, onProgress, signal, file.name),
   }));
 
 /** Files the picker named on this Mac, for a machine that cannot read its disk. One that cannot be read is said and left out. */
@@ -45,6 +40,6 @@ export async function pickedJobs(paths: string[], env: string): Promise<UploadJo
     .map((source) => ({
       name: source.name,
       size: source.size,
-      run: (onProgress, signal) => upload(source, env, extensionFor(source.name), onProgress, signal),
+      run: (onProgress, signal) => upload(source, env, extensionFor(source.name), onProgress, signal, source.name),
     }));
 }

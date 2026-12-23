@@ -96,6 +96,20 @@ describe("pty after its machine's Crew restarted", () => {
     off();
   });
 
+  it("says how a terminal ended while it was away, instead of losing it", async () => {
+    const onExit = vi.fn();
+    const onGone = vi.fn();
+    const off = pty.subscribePty("over", () => {}, onExit, undefined, onGone);
+    await pty.attachPty("over", 7);
+    answer(({ from }) => Promise.resolve({ start: from, emitted: from, stream: null, ended: { code: 0 } }));
+    await reconnect();
+    expect(onExit.mock.calls).toEqual([[0]]);
+    expect(onGone).not.toHaveBeenCalled();
+    await reconnect();
+    expect(onExit).toHaveBeenCalledOnce();
+    off();
+  });
+
   it("writes by name until the daemon has answered for the terminal", async () => {
     const off = pty.subscribePty("slow", () => {}, () => {});
     await pty.attachPty("slow", 7);

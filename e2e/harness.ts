@@ -1037,6 +1037,12 @@ export function workspaceRail(crew: Crew): Locator {
   return crew.window.locator(RAIL);
 }
 
+/** The id a machine gives itself, which names it to the one that keeps the shared list. This Mac's without `remote`. */
+export async function nodeOf(crew: Crew, remote?: RemoteDaemon): Promise<string> {
+  const { node } = await (remote ? remoteRequest<{ node: string }>(remote, "central_status") : crew.request<{ node: string }>("central_status"));
+  return node;
+}
+
 /** Waits until the window counts a machine as on, or as off. Nothing on screen says it: a session's row does, when there is one. */
 export async function machineIs(crew: Crew, name: string, state: "on" | "off"): Promise<void> {
   const reads = `${name}=${state === "on" ? "online" : "offline"}`;
@@ -1417,6 +1423,8 @@ export type RemoteDaemon = {
   stop(): Promise<void>;
   /** Starts it again on the same port and data. */
   start(): Promise<void>;
+  /** Loses the network to it, with the daemon still up, until `link(true)`. Needs `latencyMs`. */
+  link(up: boolean): void;
 };
 
 /**
@@ -1501,7 +1509,11 @@ export async function addRemote(
   await crew.reload();
   // Opens the tunnel if it is not up; it keeps these ports while the app runs.
   const dialled = new URL(await crew.window.evaluate((id) => window.crewHost!.remotes!.endpoint(id), row.id));
-  return { id: row.id, name, port, dialPort: Number(dialled.port), token, dataDir, stop: stopAll, start };
+  const link = (up: boolean) => {
+    if (!proxy) throw new Error("only a machine with latencyMs has a link to cut");
+    proxy.link(up);
+  };
+  return { id: row.id, name, port, dialPort: Number(dialled.port), token, dataDir, stop: stopAll, start, link };
 }
 
 /** One RPC straight to the remote daemon, the way a second window would. */
@@ -1542,10 +1554,15 @@ export function remoteRequest<T>(remote: Pick<RemoteDaemon, "port" | "token">, m
 /**
  * A TCP proxy to `target` that holds every chunk `ms` in each direction, in
  * order: a tailnet peer's round trip on loopback. `drop` cuts the open
- * sockets, as the daemon going away does.
+ * sockets, as the daemon going away does; `link(false)` also turns new ones
+ * away until `link(true)`.
  */
-async function delayProxy(target: number, ms: number): Promise<{ port: number; drop(): void; server: Server }> {
+async function delayProxy(target: number, ms: number): Promise<{ port: number; drop(): void; link(up: boolean): void; server: Server }> {
   const open = new Set<Socket>();
+  let linked = true;
+  const drop = () => {
+    for (const socket of open) socket.destroy();
+  };
   const pipe = (from: Socket, to: Socket) => {
     let last = 0;
     from.on("data", (chunk) => {
@@ -1561,6 +1578,7 @@ async function delayProxy(target: number, ms: number): Promise<{ port: number; d
   };
   const serve = (to: number) =>
     createTcpServer((client) => {
+      if (!linked) return void client.destroy();
       const upstream = tcpConnect(to, "127.0.0.1");
       open.add(client);
       open.add(upstream);
@@ -1593,8 +1611,10 @@ async function delayProxy(target: number, ms: number): Promise<{ port: number; d
       return {
         port,
         server,
-        drop: () => {
-          for (const socket of open) socket.destroy();
+        drop,
+        link: (up) => {
+          linked = up;
+          if (!up) drop();
         },
       };
     }

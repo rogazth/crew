@@ -245,7 +245,7 @@ for (const latencyMs of [0, 60]) {
       await machineIs(crew, "devbox", "on");
       const back = await newRemoteTerminal(crew, remote, workspace, `⌘T after reconnect, ${latencyMs}ms`);
       const shell = await timedOpen(crew, remote.dialPort, `⌘T Terminal, ${latencyMs}ms`);
-      await typeInTerminal(crew, "touch alive-shell");
+      await typeInTerminal(crew, `touch '${path.join(api, "alive-shell")}'`);
       await waitFor(() => existsSync(path.join(api, "alive-shell")), { message: "the shell takes keys" });
 
       const sessions = await rpc<Session[]>(remote, "session_list", { workspaceId: workspace.id });

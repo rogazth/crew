@@ -42,8 +42,9 @@ export function useStartSend(options: Options) {
   const uploads = useUploads({ onDone: options.onUploaded, onFail: () => setArmed(null) });
   const uploading = uploads.busy;
   const preparing = state === "cloning" || setup.busy === envId;
-  const unready = state === "setup" || state === "connecting" || preparing;
-  const failed = setup.failed?.envId === envId;
+  const unready = state === "connecting" || preparing;
+  // One that got ready since, by a session of its own, has nothing left of an earlier failure.
+  const failed = setup.failed?.envId === envId && state !== "ready";
 
   const deliver = () => {
     const { text, files, linked } = options.message();
@@ -96,10 +97,9 @@ export function useStartSend(options: Options) {
     );
   };
 
-  const stuck = () => setProblem({ envId, text: `${current?.name ?? "This Mac"} couldn't be set up. Your message is still here.` });
-  const latest = useRef({ deliver, stuck, run: setup.run });
+  const latest = useRef(deliver);
   useEffect(() => {
-    latest.current = { deliver, stuck, run: setup.run };
+    latest.current = deliver;
   });
 
   const busy = setup.busy === envId;
@@ -107,15 +107,9 @@ export function useStartSend(options: Options) {
     if (!armed) return;
     const step = heldSend(armed, { envId, state, busy, failed, uploading });
     if (step === "wait") return;
-    if (step === "prepare") {
-      latest.current.run(envId);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- once for each send
-      setArmed({ ...armed, asked: true });
-      return;
-    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- once for each send
     setArmed(null);
-    if (step === "stuck") latest.current.stuck();
-    if (step === "send") latest.current.deliver();
+    if (step === "send") latest.current();
   }, [armed, busy, envId, failed, state, uploading]);
 
   const send = () => {
@@ -127,7 +121,7 @@ export function useStartSend(options: Options) {
     if (uploading || unready) {
       // Asked again after a failure: it is tried again.
       if (failed) setup.run(envId);
-      setArmed({ envId, lacking: state === "missing", asked: failed });
+      setArmed({ envId, lacking: state === "missing" });
     } else deliver();
   };
 

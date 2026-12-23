@@ -99,6 +99,11 @@ export function newTerminalTab(worktree: string | null, input?: string): Tab {
   return input ? { ...tab, input } : tab;
 }
 
+/** A shell to put a machine right with, which opens there whatever the workspace lacks. */
+export function newMachineTab(input?: string): Tab {
+  return { ...newTerminalTab(null, input), anywhere: true } as Tab;
+}
+
 /** A terminal that runs a login for a session or a provider server, in the worktree it was asked from. */
 export function newSignInTab(
   worktree: string | null,

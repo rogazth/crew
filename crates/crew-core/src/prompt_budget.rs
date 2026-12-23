@@ -89,6 +89,7 @@ fn workspace() -> Workspace {
             created_at: 0,
             updated_at: 0,
         }],
+        folders: crate::central_repos::Told::default(),
     }
 }
 

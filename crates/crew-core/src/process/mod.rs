@@ -854,6 +854,15 @@ impl ProcessHost {
         }
     }
 
+    /// The workspace is no longer on this machine: what runs of it stops, and the commands stay.
+    pub fn stop_workspace(&self, workspace_id: &str) {
+        for process in self.list(workspace_id).unwrap_or_default() {
+            for key in self.keys_of(&process.id) {
+                self.halt(&key);
+            }
+        }
+    }
+
     /// Before a worktree goes: what runs there stops, and its runs and their
     /// logs go. `path` is the worktree's, as git lists it. Every workspace's
     /// processes are looked at: a path is one worktree, whoever lists it.
@@ -1239,15 +1248,14 @@ impl ProcessHost {
     /// The folder a run starts in: the definition's `cwd` inside its worktree,
     /// or with none, inside the checkout its worktrees branch from, so a
     /// `cwd` means the same folder in both. A workspace with no such checkout
-    /// (no repository, or several) runs it in its own folder.
+    /// (no repository, or several) runs it in its own folder; one whose
+    /// checkout isn't there now runs nothing (`workspace::base_folder`).
     fn cwd_of(&self, def: &Def, worktree: Option<&str>) -> Result<String, String> {
         let root = match worktree {
             Some(path) => path.to_string(),
-            None => {
-                let workspace =
-                    crate::workspace::get(&self.inner.store, def.workspace_id.clone())?.ok_or("Workspace not found")?;
-                workspace.branch_base.path.unwrap_or(workspace.path)
-            }
+            // Its folder is written out whole: no other one matters.
+            None if Path::new(def.spec.cwd.trim()).is_absolute() => String::new(),
+            None => crate::workspace::base_folder(&self.inner.store, &def.workspace_id)?,
         };
         let path = resolve_cwd(&root, &def.spec.cwd);
         // The PTY falls back to $HOME for a missing folder, which suits a

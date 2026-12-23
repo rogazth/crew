@@ -15,6 +15,8 @@ export type { ConnStatus };
 export const RAIL_ORDER = "rail_order";
 /** In a daemon's hello: it keeps the list of workspaces, or a copy of Central's. */
 const REGISTRY = "registry-v2";
+/** In a daemon's hello: a workspace is on the machines someone put it on (`workspace_machine_set`). */
+const MACHINES = "workspace-machines-v1";
 /** Where this Mac keeps the machine picked to start each workspace's sessions on. */
 const START = "start:";
 
@@ -155,6 +157,28 @@ export function canSetUp(envId: string): boolean {
   return envId === LOCAL || (connections.get(envId)?.caps.includes(REGISTRY) ?? false);
 }
 
+/** Whether the workspace is on that machine, or about to be. */
+export function isOnMachine(workspaceId: string, envId: string): boolean {
+  return holders.isOn(workspaceId, envId);
+}
+
+/** Whether a machine's Crew knows a workspace is only on the machines it was put on. One that is off has yet to say. */
+export function choosesMachines(envId: string): boolean {
+  const conn = connections.get(envId);
+  return !!conn && (conn.caps.includes(MACHINES) || (envId !== LOCAL && conn.status !== "online"));
+}
+
+/**
+ * The machine to tell that a workspace goes on `envId` or off it: the one that keeps the list, or while it is off that
+ * very machine, of itself. Null when neither can be asked now. `envId` null: one this window has no link to.
+ */
+export function machineToTell(envId: string | null): string | null {
+  for (const env of [centralOf(LOCAL), envId]) {
+    if (env && connections.get(env)?.status === "online" && connections.get(env)?.caps.includes(MACHINES)) return env;
+  }
+  return null;
+}
+
 /** The id a machine gives itself; null until it said it. */
 export function nodeOf(envId: string): string | null {
   return holders.node(envId);
@@ -196,13 +220,13 @@ export function keptSessions(envId: string, workspaceId: string): Session[] {
   return kept.of(envId, workspaceId);
 }
 
-/** Settles once this Mac lists the workspace Central just made, or after a few seconds without it. */
+/** Settles once this Mac lists the workspace Central just made, and knows where it is to be, or after a few seconds without it. */
 export async function heardOf(workspaceId: string): Promise<void> {
   const until = Date.now() + 5000;
   while (Date.now() < until) {
     const list = await local.request<Workspace[]>("workspace_list", {});
     holders.put(LOCAL, list);
-    if (list.some((row) => row.id === workspaceId)) return;
+    if (list.some((row) => row.id === workspaceId)) return pullShared(local);
     await new Promise((resolve) => globalThis.setTimeout(resolve, 150));
   }
 }
@@ -424,7 +448,7 @@ async function loadPicks() {
   await Promise.all(
     keys.map(async (key) => {
       const env = await local.request<string | null>("state_get", { key }).catch(() => null);
-      if (env) holders.pick(key.slice(START.length), env);
+      if (env) holders.pick(key.slice(START.length), env, true);
     }),
   );
 }

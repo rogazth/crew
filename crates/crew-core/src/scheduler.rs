@@ -296,7 +296,7 @@ impl Scheduler {
         );
         let started_turn = self.turns.start(TurnStart {
             session_id: conversation.id.clone(),
-            cwd: row.cwd.clone(),
+            cwd: session::cwd(&self.store, &conversation).unwrap_or_else(|_| row.cwd.clone()),
             text,
             files: None,
             mentions: None,

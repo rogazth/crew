@@ -4,13 +4,13 @@ use crate::rules::{Change, Origin};
 use crate::workspace;
 use std::path::PathBuf;
 
-fn temp(tag: &str) -> PathBuf {
+pub(crate) fn temp(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("crew-{tag}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::canonicalize(dir).unwrap()
 }
 
-fn store() -> Store {
+pub(crate) fn store() -> Store {
     Store::open(temp("registry").join("crew.sqlite3")).unwrap()
 }
 
@@ -38,13 +38,16 @@ fn shared_id(store: &Store, id: &str) -> String {
 }
 
 /// What a machine using Central does each time it is told the list changed.
-fn pull(member: &Store, central: &Store) -> Applied {
+pub(crate) fn pull(member: &Store, central: &Store) -> Applied {
     if !member.with(follows).unwrap().is_some() {
         refresh(member).unwrap();
     }
     let node = member.with(placement::node_id).unwrap();
     let (list, said) = match answer(central, "Mac mini", &at(member).unwrap()).unwrap() {
-        Answer::Unchanged => return Applied::Done { changed: vec![], renamed: false, joined: vec![] },
+        Answer::Unchanged => {
+            say(member, central, &node);
+            return Applied::Done { changed: vec![], renamed: false, joined: vec![] };
+        }
         Answer::Whole(list) => (list, None),
         Answer::Join => {
             let said = contribution(member).unwrap();
@@ -58,12 +61,23 @@ fn pull(member: &Store, central: &Store) -> Applied {
         workspace::forget(member, id).unwrap();
     }
     let applied = apply(member, &list, said.as_deref()).unwrap();
-    place(central, &node, &placements(member).unwrap()).unwrap();
+    central_repos::let_go(member).unwrap();
+    say(member, central, &node);
     applied
 }
 
+/// What a machine using Central does each time something of its own changed.
+pub(crate) fn say(member: &Store, central: &Store, node: &str) {
+    let changes = central_repos::unsaid(member).unwrap();
+    central_repos::hear(central, &changes).unwrap();
+    central_machines::hear(central, node, &central_machines::own_words(member).unwrap()).unwrap();
+    place(central, node, &placements(member).unwrap()).unwrap();
+    central_repos::heard(member, &changes).unwrap();
+    central_repos::let_go(central).unwrap();
+}
+
 /// A machine Central knows, so its folders are kept.
-fn known(central: &Store, member: &Store, name: &str) {
+pub(crate) fn known(central: &Store, member: &Store, name: &str) {
     let (machine, _) = connectors::machines::mint(central, name).unwrap();
     let node = member.with(placement::node_id).unwrap();
     central.with(|conn| conn.execute("UPDATE vault_machines SET node_id = ?2 WHERE id = ?1", [&machine.id, &node])).unwrap();
@@ -109,7 +123,7 @@ fn a_revision_counts_only_what_changed() {
     let central = store();
     let first = refresh(&central).unwrap();
     assert_eq!(refresh(&central).unwrap(), first, "nothing new");
-    let shop = create(&central, "Shop", &[]).unwrap();
+    let shop = create(&central, "Shop", &[], &[]).unwrap();
     let made = refresh(&central).unwrap();
     assert!(made > first);
     workspace::rename(&central, shop.id.clone(), "Store".into()).unwrap();
@@ -188,7 +202,7 @@ fn a_change_on_central_reaches_the_others_and_only_central_takes_one() {
     for member in [&laptop, &desk] {
         pull(member, &central);
     }
-    let shop = create(&central, "Shop", &[]).unwrap();
+    let shop = create(&central, "Shop", &[], &[]).unwrap();
     rule(&central, &shop.id, "Ship on Fridays");
     for member in [&laptop, &desk] {
         pull(member, &central);
@@ -209,7 +223,7 @@ fn a_change_on_central_reaches_the_others_and_only_central_takes_one() {
         workspace::set_description(&laptop, &home, "Mine").unwrap_err(),
         workspace::delete(&laptop, shop.id.clone()).unwrap_err(),
         workspace::create_new(&laptop, "Mine".into()).unwrap_err(),
-        create(&laptop, "Mine", &[]).unwrap_err(),
+        create(&laptop, "Mine", &[], &[]).unwrap_err(),
         contribute(&laptop, &[]).unwrap_err(),
     ] {
         assert!(error.contains(refused), "{error}");
@@ -222,8 +236,8 @@ fn a_change_on_central_reaches_the_others_and_only_central_takes_one() {
 #[test]
 fn two_renames_end_the_same_everywhere_and_an_old_copy_catches_up() {
     let (central, laptop, desk) = (store(), store(), store());
-    let shop = create(&central, "Shop", &[]).unwrap();
-    let bakery = create(&central, "Bakery", &[]).unwrap();
+    let shop = create(&central, "Shop", &[], &[]).unwrap();
+    let bakery = create(&central, "Bakery", &[], &[]).unwrap();
     for member in [&laptop, &desk] {
         pull(member, &central);
     }
@@ -283,7 +297,7 @@ fn a_change_made_while_joining_is_not_lost() {
 fn a_machine_that_leaves_keeps_all_it_had_as_its_own() {
     let (central, laptop) = (store(), store());
     let (ours, theirs) = (home(&central), home(&laptop));
-    let shop = create(&central, "Shop", &[]).unwrap();
+    let shop = create(&central, "Shop", &[], &[]).unwrap();
     pull(&laptop, &central);
     // Its copy of a connector on in Home, by its own id.
     assert_eq!(shared_id(&laptop, &theirs), ours);
@@ -304,7 +318,7 @@ fn a_machine_that_leaves_keeps_all_it_had_as_its_own() {
 #[test]
 fn the_list_goes_on_where_central_moves_to() {
     let (mac, mini, laptop) = (store(), store(), store());
-    let shop = create(&mac, "Shop", &[]).unwrap();
+    let shop = create(&mac, "Shop", &[], &[]).unwrap();
     pull(&mini, &mac);
     pull(&laptop, &mac);
     let list = at(&mac).unwrap().registry;
@@ -313,7 +327,7 @@ fn the_list_goes_on_where_central_moves_to() {
     take_over(&mini).unwrap();
     workspace::rename(&mini, shop.id.clone(), "Store".into()).unwrap();
     // The one that kept it had a change nobody saw yet.
-    let late = create(&mac, "Late", &[]).unwrap();
+    let late = create(&mac, "Late", &[], &[]).unwrap();
     pull(&mac, &mini);
     pull(&laptop, &mini);
     assert_eq!(at(&mac).unwrap().registry, list, "one list throughout");
@@ -333,7 +347,7 @@ fn pull_if_following(store: &Store, central: &Store) {
 }
 
 #[test]
-fn a_workspace_gets_its_folder_and_repositories_with_its_first_use() {
+fn a_workspace_gets_its_folder_and_repositories_when_it_is_set_up() {
     let central = store();
     let node = central.with(placement::node_id).unwrap();
     let notes = temp("registry-notes");
@@ -346,6 +360,7 @@ fn a_workspace_gets_its_folder_and_repositories_with_its_first_use() {
         local_only: None,
         folder_node: folder.map(|(node, _)| node.to_string()),
         folder_path: folder.map(|(_, path)| path.to_string_lossy().into_owned()),
+        added_at: 0,
     };
     let made = create(
         &central,
@@ -355,6 +370,7 @@ fn a_workspace_gets_its_folder_and_repositories_with_its_first_use() {
             repo("folder:here", None, Some((&node, &notes))),
             repo("folder:there", None, Some(("another", &notes))),
         ],
+        &[],
     )
     .unwrap();
     assert_eq!(made.path, "");
@@ -374,11 +390,11 @@ fn a_workspace_gets_its_folder_and_repositories_with_its_first_use() {
         "ask".into()
     )
     .unwrap_err()
-    .contains("no folder on this machine yet"));
+    .contains("isn’t set up on this machine"));
 
     let to_fetch = prepare(&central, &made.id).unwrap();
     let row = workspace::get(&central, made.id.clone()).unwrap().unwrap();
-    assert!(Path::new(&row.path).join("repos").is_dir());
+    assert!(Path::new(&row.path).is_dir());
     assert_eq!(row.repos.len(), 2, "the one only another machine has is left out");
     assert_eq!(to_fetch.len(), row.repos.iter().filter(|repo| repo.state == "cloning").count());
     assert!(to_fetch.contains(&"github.com/acme/shop".to_string()));
@@ -396,7 +412,7 @@ fn a_workspace_gets_its_folder_and_repositories_with_its_first_use() {
 #[test]
 fn a_prepare_cut_half_way_goes_on_with_the_same_folder() {
     let central = store();
-    let made = create(&central, "Cut", &[]).unwrap();
+    let made = create(&central, "Cut", &[], &[]).unwrap();
     prepare(&central, &made.id).unwrap();
     let before = workspace::get(&central, made.id.clone()).unwrap().unwrap();
     central
@@ -409,9 +425,7 @@ fn a_prepare_cut_half_way_goes_on_with_the_same_folder() {
                     key: "github.com/acme/shop".into(),
                     url: Some("https://github.com/acme/shop.git".into()),
                     name: "shop".into(),
-                    local_only: None,
-                    folder_node: None,
-                    folder_path: None,
+                    ..EntryRepo::default()
                 },
             )
         })

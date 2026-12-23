@@ -30,6 +30,8 @@ cbc = "0.1"
 pbkdf2 = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
+# Two spellings of a name a Mac's disk reads as one (`library::spelled`).
+icu_normalizer = { version = "2.2", default-features = false, features = ["compiled_data"] }
 # Seals the grants for the machine that becomes the vault (`connectors::seal`).
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 chacha20poly1305 = "0.10"

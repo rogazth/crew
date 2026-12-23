@@ -104,6 +104,10 @@ fn every_table_of_a_workspace_is_known_to_joining() {
         .unwrap();
     // The shared list's own: written again by `publish` and `refresh`.
     of_one.retain(|name| !["central_workspace_rules", "central_repos", "central_placements"].contains(&name.as_str()));
+    // Written with the ids of the list, and asked by which one it is now (`central_repos::apply`).
+    of_one.retain(|name| !["central_machines", "central_repos_gone", "central_repo_changes"].contains(&name.as_str()));
+    // What was to come by itself does not after a joining.
+    of_one.retain(|name| name != "central_to_bring");
     // Messages between machines keep the list's ids, and what one means by now is asked each time.
     of_one.retain(|name| !["central_agents", "central_letters", "outbox"].contains(&name.as_str()));
     let moved = [
@@ -111,6 +115,7 @@ fn every_table_of_a_workspace_is_known_to_joining() {
         "browser_history",
         "central_proposals",
         "central_registry_log",
+        "library_files",
         "placement_repos",
         "processes",
         "sessions",
@@ -127,4 +132,40 @@ fn home_is_not_joined_and_nothing_moves() {
     assert!(joined(&store, &from, &home).unwrap_err().contains("Home"));
     assert!(joined(&store, &from, &from).is_err());
     assert_eq!(session::list(&store, from).unwrap().len(), 1);
+}
+
+/// The repository each one's branches come from, by name, once there are several together: the one that
+/// stays keeps its own, and takes the other's when it had none.
+#[test]
+fn the_repository_its_branches_come_from_is_not_lost() {
+    let base = |own: bool, its_repo: bool| {
+        let (store, [from, into], [was, now]) = two();
+        placement::start_in_own_folders(&store).unwrap();
+        for (id, folder) in [(&from, &was), (&into, &now)] {
+            std::fs::create_dir_all(folder.join(".git")).unwrap();
+            let row = format!("repo-of-{}", if id == &from { "from" } else { "into" });
+            store
+                .with(|conn| {
+                    conn.execute(
+                        "UPDATE placement_repos SET key = ?2, origin = 'local', state = 'ready' WHERE workspace_id = ?1",
+                        [id, &row],
+                    )?;
+                    placement::set_branch_repo(conn, id, Some(&row).filter(|_| id == &from || own).map(String::as_str))
+                })
+                .unwrap();
+        }
+        if !its_repo {
+            store.with(|conn| conn.execute("DELETE FROM placement_repos WHERE workspace_id = ?1", [&into])).unwrap();
+        }
+        joined(&store, &from, &into).unwrap();
+        assert_eq!(store.with(|conn| placement::branch_repo(conn, &from)).unwrap(), None);
+        let kept = workspace::get(&store, into.clone()).unwrap().unwrap();
+        (kept.branch_base.path, was.to_string_lossy().into_owned(), now.to_string_lossy().into_owned())
+    };
+    let (kept, was, _) = base(false, false);
+    assert_eq!(kept, Some(was), "the one that stays had none");
+    let (kept, _, now) = base(true, true);
+    assert_eq!(kept, Some(now), "it had its own");
+    let (kept, _, now) = base(false, true);
+    assert_eq!(kept, Some(now), "its only one was it, though nothing said so");
 }

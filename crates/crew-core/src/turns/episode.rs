@@ -39,7 +39,8 @@ impl CacheRead {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EpisodeTurn {
     persona: String,
-    cwd: String,
+    /// Where it runs.
+    pub(super) cwd: String,
     /// The episode carried on, and `(idle_ms, window_ms)` it was carried at.
     carried: Option<(Episode, i64, i64)>,
     /// The first request's reading: whether the cache was still there.
@@ -57,8 +58,20 @@ impl TurnHost {
     /// Before a bot's turn: carry on its episode, or cut it. A cut lets go of
     /// the provider session and its process, so the turn starts a clean one
     /// with the tail. Returns the session as the turn is to run it.
+    ///
+    /// A bot whose workspace moved to its own folder stays in the one before
+    /// while its conversation goes on, which is kept by folder; the next one
+    /// starts in the workspace's (the turn's `EpisodeTurn::cwd`).
     pub(super) fn bot_episode_start(&self, mut session: Session, cwd: &str) -> (Session, Option<Cut>) {
         let now = crate::store::now_millis();
+        let mut cwd = cwd.to_string();
+        let mut ahead = session::own_folder_ahead(&self.store, &session).ok().flatten();
+        if !std::path::Path::new(&cwd).is_dir() {
+            // Its folder is gone, and its conversation with it.
+            if let Some(own) = ahead.take().filter(|own| session::move_to(&self.store, &session.id, own).is_ok()) {
+                cwd = own;
+            }
+        }
         let harness = Harness::for_provider(&session.provider);
         // What the episode froze is told apart by Crew's own text, the harness and
         // the tools: what the user wrote reaches the bot as a note instead.
@@ -73,7 +86,7 @@ impl TurnHost {
             provider: &session.provider,
             model: &session.model,
             effort: &session.effort,
-            cwd,
+            cwd: &cwd,
             persona: &persona,
             at: now,
         };
@@ -87,7 +100,7 @@ impl TurnHost {
         // Claude resumes from its own file: one that is gone cannot be carried on.
         if let (Decision::Carry { .. }, Some(id)) = (&decision, session.provider_session_id.as_deref()) {
             let up = self.agents.running().iter().any(|running| running == &session.id);
-            if session.provider == "claude" && !up && !self.claude_holds(self.claude_dir_of(&session.id).as_deref(), cwd, id) {
+            if session.provider == "claude" && !up && !self.claude_holds(self.claude_dir_of(&session.id).as_deref(), &cwd, id) {
                 decision = Decision::Cut(Cut::Lost);
             }
         }
@@ -126,11 +139,14 @@ impl TurnHost {
             let _ = bot_episode::clear(&self.store, &session.id);
             self.forget_context(&session.id);
             self.bot_windows.lock().unwrap_or_else(|e| e.into_inner()).remove(&session.id);
+            if let Some(own) = ahead.filter(|own| session::move_to(&self.store, &session.id, own).is_ok()) {
+                cwd = own;
+            }
         }
         self.episode_turns
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(session.id.clone(), EpisodeTurn { persona, cwd: cwd.to_string(), carried, ..EpisodeTurn::default() });
+            .insert(session.id.clone(), EpisodeTurn { persona, cwd, carried, ..EpisodeTurn::default() });
         (session, cut)
     }
 

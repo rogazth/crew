@@ -1,11 +1,12 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { ChevronLeftIcon, ChevronRightIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, ImageOffIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { FileTypeIcon } from "../../chrome/FileTypeIcon";
-import { useImageSrc } from "../../hooks/useImageSrc";
+import { useFileGone, useImage } from "../../hooks/useImage";
 import type { Upload } from "../../hooks/useUploads";
 import { extensionOf, formatBytes, isImage } from "../../lib/attachments";
 import type { AttachedFile } from "../../lib/blocks";
+import { goneText, titleOf } from "../../lib/goneFile";
 import { ActionMenu } from "../../chrome/ActionMenu";
 import { filesHost } from "../../lib/host";
 import type { MenuEntry, MenuPoint } from "../../lib/menu";
@@ -139,13 +140,23 @@ function detailOf(file: AttachedFile): string {
   return ext ? ext.toUpperCase() : "File";
 }
 
+/** In an image's box once the image is gone: a quiet word, or its icon alone where there is no room for one. */
+export function GoneImage({ path, small = false }: { path: string; small?: boolean }) {
+  return (
+    <span data-gone className="flex size-full flex-col items-center justify-center gap-1.5 px-2 text-center text-[12px] leading-4 text-text-muted">
+      <ImageOffIcon aria-hidden className={small ? "size-4 opacity-70" : "size-5 opacity-70"} />
+      {!small && <span>{goneText(path, "image").line}</span>}
+    </span>
+  );
+}
+
 /** An image: a square of the image itself. */
 function ImageCard({ file, onOpen, onRemove }: { file: AttachedFile; onOpen: () => void; onRemove?: () => void }) {
-  const src = useImageSrc(file.path, useChatEnv());
+  const { src, gone } = useImage(file.path, useChatEnv());
   return (
-    <span title={file.name} data-file-chip className={`${CARD} w-14`}>
-      <button type="button" onClick={onOpen} aria-label={`Open ${file.name}`} className="grid size-full place-items-center">
-        {src ? <img src={src} alt="" draggable={false} className="size-full object-cover" /> : <FileTypeIcon name={file.name} className="size-6" />}
+    <span title={titleOf(file, gone)} data-file-chip className={`${CARD} w-14`}>
+      <button type="button" onClick={onOpen} aria-label={`Open ${titleOf(file, gone)}`} className="grid size-full place-items-center">
+        {src ? <img src={src} alt="" draggable={false} className="size-full object-cover" /> : gone ? <GoneImage path={file.path} small /> : <FileTypeIcon name={file.name} className="size-6" />}
       </button>
       {onRemove && <CornerX label={`Remove ${file.name}`} onClick={onRemove} />}
     </span>
@@ -169,11 +180,12 @@ function CardBody({ name, detail, danger = false }: { name: string; detail: stri
 
 /** Any other file: a short card, its type's icon, its name and its size. */
 export function FileCard({ file, onOpen, onRemove }: { file: AttachedFile; onOpen: () => void; onRemove?: () => void }) {
+  const gone = useFileGone(file.path, useChatEnv());
   // The name, not the path: a sent or attached file lives in a folder of Crew's own that tells the reader nothing.
   return (
-    <span title={file.name} data-file-chip className={`${CARD} max-w-60 min-w-40`}>
-      <button type="button" onClick={onOpen} aria-label={`Open ${file.name}`} className={`flex size-full items-center gap-2.5 pl-2 ${onRemove ? "pr-6" : "pr-3"}`}>
-        <CardBody name={file.name} detail={detailOf(file)} />
+    <span title={titleOf(file, gone)} data-file-chip className={`${CARD} max-w-60 min-w-40`}>
+      <button type="button" onClick={onOpen} aria-label={`Open ${titleOf(file, gone)}`} className={`flex size-full items-center gap-2.5 pl-2 ${onRemove ? "pr-6" : "pr-3"}`}>
+        <CardBody name={file.name} detail={gone ? goneText(file.path).label : detailOf(file)} />
       </button>
       {onRemove && <CornerX label={`Remove ${file.name}`} onClick={onRemove} />}
     </span>
@@ -225,27 +237,28 @@ function UploadCard({ upload, onDismiss }: { upload: Upload; onDismiss?: () => v
  * then would move everything under it, and cut short a panel opening onto it.
  */
 function Thumbnail({ file, onOpen }: { file: AttachedFile; onOpen: () => void }) {
-  const src = useImageSrc(file.path, useChatEnv());
+  const { src, gone } = useImage(file.path, useChatEnv());
   return (
     <button
       type="button"
       onClick={onOpen}
-      title={file.name}
-      aria-label={`Open ${file.name}`}
+      title={titleOf(file, gone)}
+      aria-label={`Open ${titleOf(file, gone)}`}
       className="inline-flex h-40 w-60 shrink-0 overflow-hidden rounded-lg bg-card focus-visible:ring-[1.5px] focus-visible:ring-focus/50 focus-visible:outline-none"
     >
-      {src ? <img src={src} alt={file.name} className="block size-full object-contain" /> : null}
+      {src ? <img src={src} alt={file.name} className="block size-full object-contain" /> : gone ? <GoneImage path={file.path} /> : null}
     </button>
   );
 }
 
 function FilePill({ file, onOpen, onInk }: { file: AttachedFile; onOpen: () => void; onInk?: boolean }) {
+  const gone = useFileGone(file.path, useChatEnv());
   return (
-    <span title={file.path} data-file-chip className={`${PILL} ${onInk ? "crew-chip-on-ink" : "bg-card"}`}>
+    <span title={gone ? titleOf(file, gone) : file.path} data-file-chip className={`${PILL} ${onInk ? "crew-chip-on-ink" : "bg-card"}`}>
       <button type="button" onClick={onOpen} aria-label={`Open ${file.name}`} className="flex min-w-0 items-center gap-1.5 outline-none focus-visible:underline">
         <FileTypeIcon name={file.name} className="size-3.5" />
         <span className="min-w-0 truncate">{file.name}</span>
-        {file.size !== undefined && <span className="shrink-0 opacity-60">{formatBytes(file.size)}</span>}
+        {(gone || file.size !== undefined) && <span className="shrink-0 opacity-60">{gone ? goneText(file.path).label : formatBytes(file.size!)}</span>}
       </button>
     </span>
   );
@@ -299,7 +312,7 @@ async function copyImage(src: string): Promise<void> {
 
 const IMAGE_MENU: MenuEntry[] = [
   { id: "copy", label: "Copy image", icon: "copy" },
-  { id: "save", label: "Save image…", icon: "download" },
+  { id: "save", label: "Save image", icon: "download" },
 ];
 
 /** How far a press may travel and still be a click. */
@@ -328,11 +341,11 @@ export function Lightbox({
   returnFocus?: () => HTMLElement | null;
 }) {
   const file = images[index]!;
-  const loaded = useImageSrc(file.path, useChatEnv());
+  const { src: loaded, gone } = useImage(file.path, useChatEnv());
   // Moving to another image keeps the last one up until the next has loaded: the switch is a cut, never a blank.
   const [held, setHeld] = useState<string | null>(null);
   if (loaded && loaded !== held) setHeld(loaded);
-  const src = loaded ?? held;
+  const src = gone ? null : (loaded ?? held);
   // Opened a beat after it mounts, so it fades in; closing lets it fade out before the caller drops it.
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -473,6 +486,14 @@ export function Lightbox({
                 drag.current = null;
               }}
             />
+          ) : gone ? (
+            <div data-gone className="flex max-w-sm flex-col items-center gap-3 rounded-2xl bg-surface px-8 py-7 text-center">
+              <ImageOffIcon aria-hidden className="size-6 text-icon" />
+              <div className="flex flex-col gap-1">
+                <p className="font-medium text-balance text-text">{goneText(file.path, "image").line}</p>
+                <p className="text-[13px] text-pretty text-text-muted">{goneText(file.path, "image").reason}</p>
+              </div>
+            </div>
           ) : null}
           <div className="crew-lightbox-bar">
             <span className="min-w-0 truncate">{copied === "copied" ? "Copied to the clipboard" : copied === "saved" ? "Saved" : copied === "failed" ? "Couldn't copy the image" : file.name}</span>
@@ -481,17 +502,19 @@ export function Lightbox({
                 {index + 1} / {images.length}
               </span>
             )}
-            <span className="crew-lightbox-zoom">
-              <button type="button" aria-label="Zoom out" title="Zoom out (−)" disabled={!zoomed} onClick={() => zoomBy(1 / ZOOM_STEP)}>
-                <MinusIcon className="size-3.5" />
-              </button>
-              <button type="button" aria-label="Actual size" title="Fit (0)" onClick={() => setView(AT_REST)} className="tabular-nums">
-                {Math.round(view.scale * 100)}%
-              </button>
-              <button type="button" aria-label="Zoom in" title="Zoom in (+)" disabled={view.scale >= MAX_ZOOM} onClick={() => zoomBy(ZOOM_STEP)}>
-                <PlusIcon className="size-3.5" />
-              </button>
-            </span>
+            {!gone && (
+              <span className="crew-lightbox-zoom">
+                <button type="button" aria-label="Zoom out" title="Zoom out (−)" disabled={!zoomed} onClick={() => zoomBy(1 / ZOOM_STEP)}>
+                  <MinusIcon className="size-3.5" />
+                </button>
+                <button type="button" aria-label="Actual size" title="Fit (0)" onClick={() => setView(AT_REST)} className="tabular-nums">
+                  {Math.round(view.scale * 100)}%
+                </button>
+                <button type="button" aria-label="Zoom in" title="Zoom in (+)" disabled={view.scale >= MAX_ZOOM} onClick={() => zoomBy(ZOOM_STEP)}>
+                  <PlusIcon className="size-3.5" />
+                </button>
+              </span>
+            )}
           </div>
           {many && (
             <>

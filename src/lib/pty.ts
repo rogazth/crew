@@ -8,6 +8,7 @@ const streams = new Map<string, { id: number; stop: () => void }>();
 const delivered = new Map<string, number>();
 /** Bumped by every spawn and kill: a spawn that answers after a newer one, or after its kill, is stale. */
 const generations = new Map<string, number>();
+const exitHandlers = new Map<string, (code: number | null) => void>();
 const goneHandlers = new Map<string, () => void>();
 /** Reconnected, and the daemon has not answered for these yet. */
 const unconfirmed = new Set<string>();
@@ -43,6 +44,13 @@ async function reconnectStream(id: string): Promise<void> {
   const from = delivered.get(id) ?? 0;
   try {
     const attached = await applyAttach(id, from);
+    if (attached.ended) {
+      // It finished while this window was away: over, not lost.
+      if (generations.get(id) !== generation || streams.get(id) !== stream) return;
+      dropStream(id);
+      exitHandlers.get(id)?.(attached.ended.code);
+      return;
+    }
     unconfirmed.delete(id);
     // Another window already started it again: a new process, maybe on another stream.
     const next = attached.stream ?? stream?.id;
@@ -55,16 +63,22 @@ async function reconnectStream(id: string): Promise<void> {
     // reconnect asks. And a spawn since then has its own stream.
     if (!(error instanceof Error && error.message === GONE)) return;
     if (generations.get(id) !== generation || streams.get(id) !== stream) return;
-    stream?.stop();
-    streams.delete(id);
-    delivered.delete(id);
-    unconfirmed.delete(id);
+    dropStream(id);
     goneHandlers.get(id)?.();
   }
 }
 
+/** Nothing runs under `id` on its machine any more. */
+function dropStream(id: string) {
+  streams.get(id)?.stop();
+  streams.delete(id);
+  delivered.delete(id);
+  unconfirmed.delete(id);
+}
+
 async function applyAttach(id: string, from: number): Promise<PtyAttached> {
   const attached = await client.request<PtyAttached>("pty_attach", { id, from });
+  if (attached.ended) return attached;
   delivered.set(id, attached.start);
   attachHandlers.get(id)?.(attached.start, attached.emitted, from === 0);
   return attached;
@@ -95,6 +109,7 @@ export function subscribePty(
 ): () => void {
   ensureReconnect();
   dataHandlers.set(id, onData);
+  exitHandlers.set(id, onExit);
   if (onAttach) attachHandlers.set(id, onAttach);
   if (onGone) goneHandlers.set(id, onGone);
   const existing = streams.get(id);
@@ -111,6 +126,7 @@ export function subscribePty(
     stopExit();
     stopError();
     if (dataHandlers.get(id) === onData) dataHandlers.delete(id);
+    if (exitHandlers.get(id) === onExit) exitHandlers.delete(id);
     if (attachHandlers.get(id) === onAttach) attachHandlers.delete(id);
     if (goneHandlers.get(id) === onGone) goneHandlers.delete(id);
     unconfirmed.delete(id);
@@ -125,6 +141,8 @@ export type SpawnOptions = {
   reuse?: boolean;
   /** Whether the window paints the terminal dark, for COLORFGBG. */
   dark?: boolean;
+  /** Whether it does as well in the home folder, when `cwd` is gone; if not, it doesn't open. */
+  anywhere?: boolean;
 };
 
 export async function spawnPty(
@@ -135,10 +153,10 @@ export async function spawnPty(
   rows: number,
   options: SpawnOptions = {},
 ): Promise<number> {
-  const { reuse = false, dark } = options;
+  const { reuse = false, dark, anywhere = false } = options;
   const generation = (generations.get(id) ?? 0) + 1;
   generations.set(id, generation);
-  const params: PtySpawn = { id, cwd, command, cols, rows, reuse, ...(dark === undefined ? {} : { dark }) };
+  const params: PtySpawn = { id, cwd, command, cols, rows, reuse, ...(dark === undefined ? {} : { dark }), ...(anywhere && { anywhere }) };
   const streamId = await client.request<number>("pty_spawn", params);
   if (generations.get(id) !== generation) {
     // The pane was torn down (or respawned) while this spawn was in flight, as
@@ -231,6 +249,7 @@ function release(id: string) {
   streams.delete(id);
   dataHandlers.delete(id);
   attachHandlers.delete(id);
+  exitHandlers.delete(id);
   goneHandlers.delete(id);
   unconfirmed.delete(id);
   delivered.delete(id);

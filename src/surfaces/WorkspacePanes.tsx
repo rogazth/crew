@@ -5,6 +5,7 @@ import { DiffsPool } from './DiffsPool';
 import { ChatContext, type ChatActions } from './chat/context';
 import { Surface, type ProcessTabOf } from './Surface';
 import { Terminals } from './Terminals';
+import { sessionFolder } from '../lib/worktrees';
 import type { Confirm } from '../chrome/ConfirmDialog';
 import type { Process } from '../lib/processes';
 import type { ProviderId } from '../lib/providers';
@@ -115,7 +116,8 @@ export function WorkspacePanes({
       const workspace = workspaces.find((w) => w.id === s.workspaceId);
       if (!workspace) return [];
       const env = machineOfSession(s.id) ?? homeEnvOf(workspace.id);
-      return [`${s.id}\t${placeOf(s.worktree, workspaceOn(workspace.id, env) ?? workspace, env)}`];
+      const on = workspaceOn(workspace.id, env) ?? workspace;
+      return [`${s.id}\t${sessionFolder(s, placeOf(s.worktree, on, env), on)}`];
     })
     .join('\n');
   // The machine of each pane, as one string: the registry says it, and is not a value React sees change.

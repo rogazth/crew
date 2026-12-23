@@ -7,7 +7,8 @@
 //! - **Work dir**: what the user works in. Worktrees go under it, and the
 //!   Home workspace's folder defaults to it.
 //! - **Workspaces dir**: one folder per workspace, with the repos it cloned
-//!   or links to, its branches, scratch files and bots. Beside the Home
+//!   or links to, and what Crew keeps of it in `.crew/` (worktrees, bots,
+//!   screenshots, library; see `placement`). Beside the Home
 //!   folder when the launcher named one (`~/Crew/workspaces` in the installed
 //!   app), else in the work dir.
 //!
@@ -96,9 +97,9 @@ pub fn tmp(name: &str) -> PathBuf {
     layout().data.join("tmp").join(name)
 }
 
-/// How long what `tmp/` holds is kept. A paste or an upload is read by the
-/// turn it was sent with; a chat that shows it later finds it gone, as it did
-/// when macOS cleared the system temp dir after three days.
+/// How long what `tmp/` holds is kept. A paste or an upload that was sent is in
+/// the workspace's library by then (`library::received`); this is for what
+/// never was, and for what was pasted in a terminal.
 pub const TMP_KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
 
 /// Deletes what `tmp/<use>/` holds that was last changed before `older_than`

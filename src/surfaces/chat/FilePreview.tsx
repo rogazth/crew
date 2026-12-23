@@ -19,6 +19,7 @@ import {
   showInFiles,
   textOf,
 } from "../../lib/filePreview";
+import { goneText, hasGone, isGone } from "../../lib/goneFile";
 import { filesHost, openUrl } from "../../lib/host";
 import { useChatEnv } from "./context";
 import { Markdown } from "./Markdown";
@@ -38,10 +39,14 @@ type Load =
   /** The read failed: `gone` when the file isn't there, so there is nothing to save either. */
   | { state: "failed"; reason: string; gone: boolean };
 
+type Failed = Extract<Load, { state: "failed" }>;
+
+const goneFrom = (path: string): Failed => ({ state: "failed", reason: goneText(path).reason, gone: true });
+
 /** Why a read failed, in words: the daemon's are Rust's. */
-function failureOf(error: unknown): Extract<Load, { state: "failed" }> {
+function failureOf(error: unknown, path: string): Failed {
+  if (isGone(error)) return goneFrom(path);
   const text = error instanceof Error ? error.message : String(error);
-  if (/no such file|os error 2\b/i.test(text)) return { state: "failed", reason: "It isn't there anymore.", gone: true };
   if (/too large/i.test(text)) return { state: "failed", reason: "It's too large to preview.", gone: false };
   return { state: "failed", reason: "It couldn't be read.", gone: false };
 }
@@ -75,11 +80,17 @@ export function FilePreview({
     return () => cancelAnimationFrame(frame);
   }, []);
   useEffect(() => {
-    if (kind === "none") return;
     let cancelled = false;
+    if (kind === "none") {
+      // Nothing is read, so whether it is still there is asked: an app opened on nothing would say it worse.
+      hasGone(file.path, env).then((gone) => !cancelled && gone && setLoad(goneFrom(file.path)), () => undefined);
+      return () => {
+        cancelled = true;
+      };
+    }
     readFileBase64(file.path, env).then(
       ({ data }) => !cancelled && setLoad({ state: "ready", bytes: bytesOf(data) }),
-      (error: unknown) => !cancelled && setLoad(failureOf(error)),
+      (error: unknown) => !cancelled && setLoad(failureOf(error, file.path)),
     );
     return () => {
       cancelled = true;
@@ -100,7 +111,7 @@ export function FilePreview({
   const save = () =>
     void (async () => (load.state === "ready" ? load.bytes : bytesOf((await readFileBase64(file.path, env)).data)))().then(
       (bytes) => downloadBytes(bytes, file.name),
-      (error: unknown) => setNotice(`Couldn't save a copy. ${failureOf(error).reason}`),
+      (error: unknown) => setNotice(`Couldn't save a copy. ${failureOf(error, file.path).reason}`),
     );
 
   const gone = load.state === "failed" && load.gone;
@@ -108,7 +119,11 @@ export function FilePreview({
   if (load.state === "loading") body = <p className="m-auto text-[13px] text-text-muted">Loading {file.name}…</p>;
   else if (load.state !== "ready" || broken || (readsAsText && text === null)) {
     const reason = load.state === "failed" ? load.reason : "";
-    body = <NoPreview file={file} reason={reason} onOpen={openExternally} onReveal={reveal} onSave={gone ? undefined : save} />;
+    body = gone ? (
+      <NoPreview file={file} title={goneText(file.path).line} reason={reason} />
+    ) : (
+      <NoPreview file={file} reason={reason} onOpen={openExternally} onReveal={reveal} onSave={save} />
+    );
   } else if (kind === "pdf") body = <PdfView bytes={load.bytes} onFail={() => setBroken(true)} />;
   else if (kind === "docx") body = <DocxView bytes={load.bytes} onFail={() => setBroken(true)} />;
   else if (kind === "markdown") body = <div className="crew-preview-doc"><Markdown text={clip(text!)} streaming={false} /></div>;
@@ -137,7 +152,7 @@ export function FilePreview({
                   {notice}
                 </span>
               )}
-              {reveal && (
+              {reveal && !gone && (
                 <HeadButton label={showInFiles()} onClick={reveal}>
                   <FolderOpenIcon className="size-4" />
                 </HeadButton>
@@ -174,16 +189,17 @@ function HeadButton({ label, onClick, children }: { label: string; onClick: () =
 /** What stands in for a file the viewer cannot draw: what it is, and where it can be seen. */
 function NoPreview({
   file,
+  title = "There's no preview for this file",
   reason,
   onOpen,
   onReveal,
   onSave,
 }: {
   file: AttachedFile;
+  title?: string;
   reason: string;
   onOpen?: (() => void) | undefined;
   onReveal?: (() => void) | undefined;
-  /** Absent when there is nothing to save: the file is gone. */
   onSave?: (() => void) | undefined;
 }) {
   const hint = reason || (onOpen ? "Open it in another app to see it." : onSave ? "Save a copy to open it in another app." : "");
@@ -193,7 +209,7 @@ function NoPreview({
         <FileTypeIcon name={file.name} className="size-8" />
       </span>
       <div className="flex flex-col gap-1">
-        <p className="font-medium text-balance text-text">There's no preview for this file</p>
+        <p className="font-medium text-balance text-text">{title}</p>
         {hint && <p className="text-[13px] text-pretty text-text-muted">{hint}</p>}
       </div>
       <div className="flex flex-wrap justify-center gap-2">

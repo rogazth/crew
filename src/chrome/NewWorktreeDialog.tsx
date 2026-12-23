@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DialogFooter, DialogHeader } from "./DialogParts";
 import { Button, Overlay, TextInput } from "./kit";
-import { showToast } from "../lib/toasts";
+import { failureText, showFailure } from "../lib/failure";
 import type { Workspace, Worktree } from "../lib/types";
 import { shortenPath } from "../lib/workspaces";
 import { branchError } from "../lib/worktrees";
@@ -22,7 +22,9 @@ type Props = {
 function preview(workspace: Workspace, base: string, branch: string): string {
   const repo = base.split("/").filter(Boolean).pop() ?? workspace.name;
   const slug = branch.trim().replace(/[^A-Za-z0-9._-]/g, "-") || "…";
-  return `~/.crew/worktrees/${repo}/${slug}`;
+  // One opened on a folder of the user's has no folder of its own to put them in yet.
+  const root = workspace.root && workspace.path === workspace.root ? workspace.root : "~/.crew";
+  return `${root}/worktrees/${repo}/${slug}`;
 }
 
 /** A branch name and nothing else; ↵ makes the worktree. */
@@ -58,12 +60,11 @@ export function NewWorktreeDialog({ workspace, base, blocked, onCreate, onCreate
       const tree = await onCreate(branch.trim());
       if (open.current) onCreated(tree);
     } catch (error) {
-      const message = String(error).replace(/^Error:\s*/, "");
       if (!open.current) {
-        showToast({ title: `Could not create ${branch.trim()}`, body: message, source: "error", target: null });
+        showFailure(`Could not create ${branch.trim()}`, error);
         return;
       }
-      setFailure(message);
+      setFailure(failureText(error));
       setBusy(false);
     }
   }

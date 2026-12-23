@@ -1,6 +1,8 @@
 import { Suspense, useCallback, useEffect } from 'react';
 import { useCommands } from '../hooks/useCommand';
 import { useTerminalPrefs } from '../hooks/useTerminalPrefs';
+import { prepareWorkspace } from '../lib/api';
+import { linkOf } from '../lib/client/registry';
 import { reconnectAfterSignIn, refreshAfterServerSignIn } from '../lib/mcp';
 import { preloadWhenIdle } from '../lib/preloadable';
 import { restartAfterSignIn } from '../lib/providerSignIn';
@@ -74,6 +76,11 @@ export function Terminals({ panes, onOpenFile, onInputSent }: Props) {
           <TerminalView
             id={pane.id}
             cwd={cwd}
+            // One to put its machine right with opens there whatever the workspace lacks.
+            {...(!signIn && !tab.anywhere && {
+              prepare: () => prepareWorkspace(pane.workspaceId, pane.envId),
+              machine: linkOf(pane.envId)?.name ?? 'this Mac',
+            })}
             command={signIn?.command ?? []}
             {...(tab.input !== undefined && { initialInput: tab.input })}
             {...(tab.input !== undefined && onInputSent && { onInputSent: () => onInputSent(pane.workspaceId, tab.id) })}

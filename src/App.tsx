@@ -39,8 +39,8 @@ import type { AttachedFile } from "./lib/blocks";
 import { envOfTab } from "./lib/tabMachine";
 import { sessionDraftKey, startDraftKey } from "./lib/drafts";
 import { zoomApp } from "./lib/host";
-import { isBlankTab, isTerminalTab, newBlankTab, newTerminalTab, onMachine, paneId, sessionTabId, tabFile } from "./lib/tabs";
-import { sessionPath, worktreeLabel } from "./lib/worktrees";
+import { isBlankTab, isTerminalTab, newBlankTab, newMachineTab, onMachine, paneId, sessionTabId, tabFile } from "./lib/tabs";
+import { sessionFolder, sessionPath, throughLink, worktreeLabel } from "./lib/worktrees";
 import { machineOfSession } from "./lib/client/registry";
 import { LOCAL } from "./lib/client/route";
 import { Pages } from "./surfaces/Pages";
@@ -54,7 +54,7 @@ import { BlankTab, type BlankPick } from "./surfaces/BlankTab";
 import { focusBlankTab } from "./lib/blankTabFocus";
 import { ProcessTab } from "./surfaces/ProcessTab";
 import { ServicesView, type Place } from "./surfaces/ServicesView";
-import { showToast } from "./lib/toasts";
+import { showFailure } from "./lib/failure";
 import { GLOBAL_KEYS } from "./lib/settingsEngine/defs";
 import { onSettingSaveFailed, startSettings } from "./lib/settingsEngine/store";
 import { boot } from "./lib/turnRuntime";
@@ -87,18 +87,7 @@ export function App() {
   // opens rather than from the first thing the user sends.
   useEffect(() => void boot(), []);
   useEffect(() => startSettings(GLOBAL_KEYS), []);
-  useEffect(
-    () =>
-      onSettingSaveFailed((_key, error) =>
-        showToast({
-          title: "Could not save a setting",
-          body: error instanceof Error ? error.message : String(error),
-          source: "error",
-          target: null,
-        }),
-      ),
-    [],
-  );
+  useEffect(() => onSettingSaveFailed((_key, error) => showFailure("Could not save a setting", error)), []);
   useEffect(unlockNotificationAudio, []);
   useSelectAllScope();
   useBrowserBridge();
@@ -163,7 +152,10 @@ export function App() {
   }, [openedPage, triedBrowser]);
   // A workspace this machine has no folder for yet has an empty path: there is nothing to list.
   const treePath = current?.path || active?.path || null;
-  const files = useProjectFiles(treePath, tabs.envId);
+  // A chat from before its workspace had a folder of its own goes on where it began: its files are there.
+  const chatOnScreen = tabs.active?.kind === "session" ? tabs.active.sessionId : null;
+  const chatPath = treePath && sessionFolder(sessions.find((session) => session.id === chatOnScreen) ?? null, treePath, active);
+  const files = useProjectFiles(chatPath, tabs.envId);
   // The explorer's own pick of worktree: it holds until the tab on screen moves to another.
   const [explorerRoot, setExplorerRoot] = useExplorerRoot(active?.id ?? null, treePath);
 
@@ -312,11 +304,11 @@ export function App() {
     (paths: string[]) => {
       for (const path of paths) {
         const name = path.split("/").pop() ?? path;
-        const relative = treePath && path.startsWith(`${treePath}/`) ? path.slice(treePath.length + 1) : name;
+        const relative = chatPath && path.startsWith(`${chatPath}/`) ? path.slice(chatPath.length + 1) : name;
         openFile({ path, relative, name });
       }
     },
-    [openFile, treePath],
+    [openFile, chatPath],
   );
   const sheet = useBotSheet({ create, update, openSession: nav.openSession });
   const envs = useEnvironments({ workspaces, active, closePage, openTabIn: nav.openTabIn });
@@ -397,7 +389,7 @@ export function App() {
   // Where what a machine lacks is put right: a shell there, in this workspace.
   const openTerminalHere = useCallback(
     (envId: string) => {
-      if (workspaceId) nav.openTabIn(workspaceId, onMachine(newTerminalTab(null), envId));
+      if (workspaceId) nav.openTabIn(workspaceId, onMachine(newMachineTab(), envId));
     },
     [nav, workspaceId],
   );
@@ -713,11 +705,12 @@ export function App() {
               workspaces={workspaces.workspaces}
               sessions={all}
               placeOf={work.placeOf}
-              cwd={treePath}
+              cwd={chatPath}
               hasWorkspace={active !== null}
               onCreateWorkspace={envs.openWorkspace}
               onOpenFile={nav.openFile}
-              onOpenFolder={(path) => {
+              onOpenFolder={(chosen) => {
+                const path = active ? throughLink(chosen, active) : chosen;
                 if (!treePath || !path.startsWith(`${treePath}/`)) return;
                 closePage();
                 explorer.setMode("files");
@@ -796,6 +789,10 @@ export function App() {
           envs.closeMaking();
         }}
         onRename={(workspace, name) => void workspaces.rename(workspace.id, name)}
+        onOpenTerminal={(workspace, envId) => {
+          setEditing(null);
+          nav.openTabIn(workspace.id, onMachine(newMachineTab(), envId));
+        }}
         onRemove={(workspace) => confirms.askWorkspace(workspace, tabs.unsavedIn(workspace.id))}
         onManageConnectors={() => {
           setEditing(null);

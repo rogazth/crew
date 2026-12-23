@@ -20,6 +20,8 @@ export class Holders {
   private readonly gone = new Set<string>();
   /** The machine last picked by hand to start each workspace's sessions on. */
   private readonly picked = new Map<string, string>();
+  /** The workspaces whose pick is a machine that is getting them now: it counts before it has them. */
+  private readonly coming = new Set<string>();
 
   constructor(
     private readonly online: (envId: string) => boolean,
@@ -29,6 +31,8 @@ export class Holders {
 
   put(envId: string, list: Workspace[]) {
     this.rows.set(envId, new Map(list.flatMap((row) => (this.gone.has(row.id) ? [] : [[row.id, row]]))));
+    // From once it has it, not having it is having been taken off it.
+    for (const id of this.coming) if (this.placed(id, this.picked.get(id) ?? LOCAL)) this.coming.delete(id);
   }
 
   add(envId: string, row: Workspace) {
@@ -54,13 +58,14 @@ export class Holders {
     this.gone.add(workspaceId);
     this.shown.delete(workspaceId);
     this.picked.delete(workspaceId);
+    this.coming.delete(workspaceId);
   }
 
   /** `from` is `into` now: where its sessions were picked to start stays, unless `into` has its own. */
   join(from: string, into: string) {
     const picked = this.picked.get(from);
     this.forget(from);
-    if (picked && !this.picked.has(into)) this.picked.set(into, picked);
+    if (picked && !this.picked.has(into)) this.pick(into, picked);
   }
 
   setNode(envId: string, node: string | null) {
@@ -109,51 +114,75 @@ export class Holders {
     return this.rows.get(envId)?.get(workspaceId) ?? null;
   }
 
+  /** What a person last said of the workspace on that machine; null when no one did. */
+  private word(workspaceId: string, envId: string): boolean | null {
+    const node = this.nodes.get(envId);
+    if (!node) return null;
+    // This Mac's copy of the list first: a machine that is off has an old one.
+    const mine = this.shared.get(LOCAL);
+    const all = [mine, ...[...this.shared].flatMap(([env, status]) => (env === envId ? [] : [status])), this.shared.get(envId)];
+    const said = all.find((status) => status?.central)?.words?.find((word) => word.workspaceId === workspaceId && word.node === node);
+    return said ? said.on : null;
+  }
+
+  /** Whether that machine has the workspace's folder. One that is off may not have heard it was taken off it. */
+  private placed(workspaceId: string, envId: string): boolean {
+    if (!this.rowOn(workspaceId, envId)?.path) return false;
+    return envId === LOCAL || this.online(envId) || this.word(workspaceId, envId) !== false;
+  }
+
+  /** Whether the workspace is on that machine, or about to be: someone put it there and it is getting ready. */
+  isOn(workspaceId: string, envId: string): boolean {
+    return this.placed(workspaceId, envId) || this.word(workspaceId, envId) === true;
+  }
+
   /**
    * Where it is worked on with nothing on screen to say: this Mac when it has
    * its folder here, or when no machine does; else the machine that has it.
    */
   defaultEnv(workspaceId: string): string {
     const envs = this.envs(workspaceId);
-    const ready = envs.filter((env) => this.rowOn(workspaceId, env)?.path);
+    const ready = envs.filter((env) => this.placed(workspaceId, env));
     if (ready.includes(LOCAL)) return LOCAL;
     return ready.find(this.online) ?? ready[0] ?? envs[0] ?? LOCAL;
   }
 
-  /** A machine was picked by hand for the workspace's next sessions. True when the active one moved. */
-  pick(workspaceId: string, envId: string): boolean {
+  /** A machine was picked by hand for the workspace's next sessions. True when the active one moved. `kept`: in an earlier run. */
+  pick(workspaceId: string, envId: string, kept = false): boolean {
     const before = this.activeEnv(workspaceId);
     this.picked.set(workspaceId, envId);
+    if (kept || this.placed(workspaceId, envId)) this.coming.delete(workspaceId);
+    else this.coming.add(workspaceId);
     return this.activeEnv(workspaceId) !== before;
   }
 
   /**
-   * Where a new session starts: on the machine picked last. While that one is
-   * off, on this Mac, `away` naming it, and the pick stays. With no pick, on
-   * this Mac if the workspace has its folder here, else on a machine that is on
-   * and has it, else on this Mac, to be set up.
+   * Where a new session starts: on the machine picked last, while the
+   * workspace is on it. While that one is off, on this Mac if it is here too,
+   * `away` naming the other, and the pick stays. With no pick, on this Mac if
+   * it is here, else on a machine that has it, one that is on before one that
+   * is off. On no machine, on this Mac, to be set up.
    */
   start(workspaceId: string): { env: string; away: string | null } {
     const envs = this.envs(workspaceId);
+    const has = envs.filter((env) => this.isOn(workspaceId, env));
     const picked = this.picked.get(workspaceId);
-    const away = picked && picked !== LOCAL && this.rows.has(picked) && this.off(picked) ? picked : null;
-    if (picked && !away && envs.includes(picked)) return { env: picked, away: null };
-    if (away && envs.includes(LOCAL)) return { env: LOCAL, away };
-    const on = envs.filter((env) => env === LOCAL || !this.off(env));
-    const first = (list: string[]) => list.find(this.online) ?? list[0];
-    const ready = on.filter((env) => this.rowOn(workspaceId, env)?.path);
-    const env =
-      (ready.includes(LOCAL) ? LOCAL : first(ready)) ??
-      (on.includes(LOCAL) ? LOCAL : first(on)) ??
-      envs[0] ??
-      LOCAL;
-    return { env, away };
+    if (picked && (has.includes(picked) || (envs.includes(picked) && (this.coming.has(workspaceId) || has.length === 0)))) {
+      if (picked === LOCAL || !this.off(picked) || !has.includes(LOCAL)) return { env: picked, away: null };
+      return { env: LOCAL, away: picked };
+    }
+    const first = (list: string[]) => list.find(this.online) ?? list.find((env) => !this.off(env)) ?? list[0];
+    const env = has.includes(LOCAL) ? LOCAL : (first(has) ?? (envs.includes(LOCAL) ? LOCAL : (first(envs) ?? LOCAL)));
+    return { env, away: null };
   }
 
   /** The workspace's active machine, for its folders, commands and new sessions. The only place that decides it. */
   activeEnv(workspaceId: string): string {
     const shown = this.shown.get(workspaceId);
-    return shown && this.rowOn(workspaceId, shown) ? shown : this.start(workspaceId).env;
+    const start = this.start(workspaceId).env;
+    if (!shown || !this.rowOn(workspaceId, shown)) return start;
+    // A chat of a machine it was taken off is still read there; its folders are another one's.
+    return this.isOn(workspaceId, shown) || !this.isOn(workspaceId, start) ? shown : start;
   }
 
   /** What `workspaceId` has on screen is on this machine; null when nothing on screen says. True when it moved. */

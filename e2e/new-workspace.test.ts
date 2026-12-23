@@ -2,11 +2,9 @@
 // repository from a `file://` address into it in the background, and a terminal opened in it starts in that folder.
 // Its first folder names it until the person does, and a close keeps the draft for the next time. The sidebar's
 // Settings lists the repository with its state and its rules, and removing the workspace leaves the folder where it
-// was. A folder added comes in as a copy with its commits, and stays as it was.
+// was. A folder linked stays where it is, as it was, with a link to it in the workspace's.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { lstat, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import type { Workspace } from "../src/lib/types.ts";
@@ -88,8 +86,8 @@ test("a workspace made from the dialog copies its repository into its own folder
   );
   assert.ok(workspace?.root);
   assert.equal(workspace.path, workspace.root, "a session without a branch starts in the workspace's folder");
-  for (const folder of ["repos", "worktrees", "scratch", "bots"]) assert.ok(existsSync(path.join(workspace.root, folder)), `${folder}/ is made`);
-  assert.equal(await readFile(path.join(workspace.root, "repos/shop/README.md"), "utf8"), "# shop\n");
+  assert.deepEqual(await readdir(workspace.root), ["shop"], "its repository right in it, and nothing else until it is needed");
+  assert.equal(await readFile(path.join(workspace.root, "shop/README.md"), "utf8"), "# shop\n");
 
   // Its terminal starts in that folder.
   await openShell(crew);
@@ -138,14 +136,13 @@ test("a workspace made from the dialog copies its repository into its own folder
   await alert.waitFor({ state: "detached" });
   await waitFor(async () => (await named("Tienda online")) === undefined, { message: "crewd no longer lists it" });
   await settings.waitFor({ state: "detached" });
-  assert.equal(await readFile(path.join(workspace.root, "repos/shop/README.md"), "utf8"), "# shop\n", "the folder stays");
+  assert.equal(await readFile(path.join(workspace.root, "shop/README.md"), "utf8"), "# shop\n", "the folder stays");
 });
 
-test("a folder imported into a new workspace comes as a copy with its commits, and the folder stays as it was", async () => {
+test("a folder added to a new workspace is linked, and stays where it is as it was", async () => {
   const page = crew.window;
   const source = await crew.makeRepo("notes", { "README.md": "# notes\n" });
   await crew.git(source, "commit", "--quiet", "--allow-empty", "--message", "not pushed anywhere");
-  // What isn't committed stays in the folder only.
   await writeFile(path.join(source, "README.md"), "# notes, half edited\n");
   await writeFile(path.join(source, "draft.txt"), "a draft\n");
   // The system's folder picker answers with it.
@@ -178,15 +175,23 @@ test("a folder imported into a new workspace comes as a copy with its commits, a
       workspace = await named("Notas");
       return workspace?.repos?.[0]?.state === "ready";
     },
-    { timeout: 20_000, message: "the copy finishes" },
+    { message: "the folder is linked" },
   );
   assert.ok(workspace?.root);
-  const copy = path.join(workspace.root, "repos/notes");
-  assert.ok(!(await lstat(copy)).isSymbolicLink(), "a copy, not a link to the folder");
-  assert.equal(workspace.repos?.[0]?.origin, "imported");
-  assert.match(execFileSync("git", ["-C", copy, "log", "--format=%s"], { encoding: "utf8" }), /not pushed anywhere/, "its commits come along");
-  assert.equal(await readFile(path.join(copy, "README.md"), "utf8"), "# notes\n", "what isn't committed stays behind");
-  assert.ok(!existsSync(path.join(copy, "draft.txt")));
-  assert.equal(await readFile(path.join(source, "README.md"), "utf8"), "# notes, half edited\n", "the folder stays as it was");
-  assert.ok(existsSync(path.join(source, "draft.txt")));
+  assert.equal(workspace.path, workspace.root);
+  const link = path.join(workspace.root, "notes");
+  assert.ok((await lstat(link)).isSymbolicLink(), "a link, not a copy");
+  assert.equal(await realpath(link), await realpath(source));
+  assert.equal(workspace.repos?.[0]?.origin, "local");
+  assert.equal(await readFile(path.join(link, "draft.txt"), "utf8"), "a draft\n", "what isn't committed is there too");
+
+  // The same folder again, or one around the workspace's, is refused in plain words.
+  await assert.rejects(crew.request("workspace_repo_add", { id: workspace.id, path: source }), /already in the workspace/);
+  await assert.rejects(crew.request("workspace_repo_add", { id: workspace.id, path: crew.root }), /folder is inside that one/);
+
+  // Removing the workspace leaves the folder as it was.
+  await crew.request("workspace_delete", { id: workspace.id });
+  assert.equal(await readFile(path.join(source, "README.md"), "utf8"), "# notes, half edited\n");
+  assert.equal(await readFile(path.join(source, "draft.txt"), "utf8"), "a draft\n");
+  assert.match(await crew.git(source, "log", "--format=%s"), /not pushed anywhere/);
 });

@@ -2,7 +2,7 @@ import { ArrowRightIcon, BrainIcon, CheckIcon, FileTextIcon, FolderIcon, ImageIc
 import { memo, useState, useSyncExternalStore } from "react";
 import { Button } from "../../chrome/kit";
 import { FaceTile, WorkspaceTile } from "../../chrome/WorkspaceTile";
-import { useImageSrc } from "../../hooks/useImageSrc";
+import { useImage } from "../../hooks/useImage";
 import type { Block } from "../../lib/blocks";
 import { confirmCopy, iconLine, settledLine } from "../../lib/confirmCopy";
 import { subscribePlaces, workspacesKnown } from "../../lib/placeStore";
@@ -32,7 +32,7 @@ const SETTLES = 5_000;
 export const ConfirmCard = memo(function ConfirmCard({ block, marked }: { block: Block; marked: string | null }) {
   const confirm = block.confirm;
   const session = useChatSession();
-  const image = useImageSrc(confirm?.image ?? "", useChatEnv());
+  const { src: image } = useImage(confirm?.image ?? "", useChatEnv());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!confirm) return null;

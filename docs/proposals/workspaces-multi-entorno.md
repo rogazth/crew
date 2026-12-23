@@ -3,7 +3,7 @@
 Estado: propuesta, tercera versión. Incorpora la revisión del advisor y las decisiones del usuario del 20 de diciembre de 2026 (sección 7.2). Reemplaza el modelo de `multi-dispositivo-paso-1.md` (el cliente agregaba todo); de ese documento solo se reutilizan los flujos de handoff, el movimiento de bots y la lista de cambios por archivo que siguen valiendo.
 
 **Qué cambió en esta versión:**
-- Crear un workspace no pide máquina ni carpeta. La máquina es un selector del composer, junto a modelo y worktree (2.10, fase C3).
+- Crear un workspace no pide carpeta. En qué máquinas está lo decide la persona: esta queda marcada y las demás se agregan a mano (2.11). Dónde corre cada sesión es un selector del composer, junto a modelo y worktree (2.10, fase C3).
 - El workspace deja de mostrar "desconectado". El estado de cada máquina se ve en las sesiones y en el selector de máquina (fase C2).
 - Un agente de cualquier máquina puede pedir cambios al registro: reglas, descripción e ícono (2.2). Antes recibía `forbidden`.
 - Hay una herramienta nueva para que un agente cambie el ícono del workspace (fase A1).
@@ -46,10 +46,10 @@ No hay CRDT: cada dato tiene un único escritor.
 - El móvil habla solo con Central.
 - El escritorio habla directo con su propia máquina y con las demás a través de Central, con conexión directa como respaldo.
 
-**Crear un workspace** pide nombre, ícono y repos. No pide máquina ni carpeta.
-- El workspace nace en el registro de Central, sin estar todavía en ninguna máquina.
-- Una máquina lo prepara la primera vez que se usa ahí: arma `<raíz>/workspaces/<slug>/` con `repos/`, `worktrees/<rama>/<repo>/`, `scratch/` y `bots/`, y clona los repos.
-- Sin Central configurado (una sola máquina), se crea en esta máquina, igual sin preguntar.
+**Crear un workspace** pide nombre, ícono y repos. No pide carpeta. Con varias máquinas muestra cuáles: esta marcada y las demás no (2.11).
+- El workspace nace en el registro de Central.
+- Las máquinas marcadas lo preparan solas, en segundo plano. Preparar es armar `<raíz>/workspaces/<slug>/` y clonar los repos ahí mismo, en `<slug>/<repo>/`. Lo que Crew necesita va en `<slug>/.crew/` (2.3).
+- Sin Central configurado (una sola máquina), se crea en esta máquina, sin preguntar.
 
 **Dónde corre una sesión.** El composer tiene tres selectores: modelo, worktree y máquina. Cada workspace recuerda la última máquina elegida, y cada máquina su último worktree (2.10).
 
@@ -117,7 +117,8 @@ Hoy no existe identidad de máquina, salvo el `id` de la fila en `vault_machines
 | Publicar sus propias sesiones, transcript, placements y cartas | sí, solo con su `node_id` | no |
 | Recibir órdenes y responderlas | sí | no |
 | Leer el registro y la configuración de conectores | sí | sí |
-| Editar el registro completo: nombre, repos, crear, borrar, unir | **no** | sí |
+| Editar el registro completo: nombre, crear, borrar, unir | **no** | sí |
+| Agregar o quitar un repo que la persona agregó o quitó en esa máquina (2.2) | sí | sí |
 | Pedir un cambio de reglas, descripción o ícono en nombre de un agente (2.2) | sí, solo en workspaces donde tiene placement | no hace falta: edita directo |
 | Aprobar o rechazar un pedido pendiente de un agente | **no** | sí |
 | Mandar órdenes a nodos: crear sesión, enviar, interrumpir | **no** | sí |
@@ -126,7 +127,7 @@ Hoy no existe identidad de máquina, salvo el `id` de la fila en `vault_machines
 | Leer una sesión de otro nodo cuando un agente usa `read_session` (C9a) | sí, solo en workspaces donde tiene placement; Central se la pide a su máquina | no hace falta |
 
 **Qué garantía queda y cuál se pierde.** La versión anterior decía que un nodo nunca reescribe reglas. El usuario decidió lo contrario: un agente de cualquier máquina gestiona el workspace, y con autonomía total sin confirmación, igual que hoy en local.
-- **Queda:** un nodo no puede crear, borrar ni unir workspaces, ni tocar repos, ni mandar órdenes a otros nodos, ni aprobar sus propios pedidos.
+- **Queda:** un nodo no puede crear, borrar ni unir workspaces, ni mandar órdenes a otros nodos, ni aprobar sus propios pedidos.
 - **Se pierde:** Central no puede comprobar que una sesión tiene autonomía total; se lo dice el nodo. Un nodo comprometido puede entonces cambiar reglas, descripción e ícono de los workspaces donde tiene placement, y esas reglas llegan a las demás máquinas.
 - **Lo que lo acota:** el alcance es solo esos tres campos, cada cambio queda en un historial con máquina y sesión, y se deshace con un clic (2.2).
 
@@ -155,7 +156,7 @@ central_repos (
   workspace_id TEXT REFERENCES central_workspaces(id) ON DELETE CASCADE,
   key          TEXT NOT NULL,        -- clave canónica (2.4)
   url          TEXT NOT NULL,
-  name         TEXT NOT NULL,        -- carpeta en repos/
+  name         TEXT NOT NULL,        -- carpeta en la raíz del workspace
   local_only   TEXT,                 -- node_id si no tiene remoto
   position     INTEGER NOT NULL,
   PRIMARY KEY (workspace_id, key)
@@ -190,6 +191,15 @@ central_registry_log (         -- historial de cambios hechos por agentes
 - No muestra sesiones de otros workspaces. Las suyas se ven con la insignia de cada máquina, como en cualquier otro.
 - Hoy el cliente esconde la Home de las otras máquinas (`listAllWorkspaces`, `src/lib/client/registry.ts:462`). Ese filtro se quita en C2, porque ya no hay una Home por máquina que esconder.
 - Se comporta igual que cualquier otro workspace. Es el que Crew trae por defecto (decidido, P12).
+
+**Los repos de un workspace.** La lista es una para todas las máquinas; los archivos son de cada una, y el código viaja por git. Crew no hace fetch ni pull. Está en `crates/crew-core/src/central_repos.rs`.
+- **Agregar** un repo en cualquier máquina lo agrega a la lista, y cada máquina donde está el workspace lo clona sola. Una carpeta sin dirección se queda en su máquina, y las demás la muestran como de esa.
+- **Quitar** un repo en cualquier máquina lo quita en todas. Los archivos quedan en el disco, los enlaces se van y una copia en curso se detiene. También se puede quitar desde aquí una carpeta que solo tiene otra máquina.
+- **Lo quitado queda anotado** (`central_repos_gone`). Lo que una máquina dice que tiene solo suma a la lista; si no se había enterado de que algo se quitó, no lo trae de vuelta, y lo suelta al enterarse. Agregarlo de nuevo a mano sí lo trae.
+- **Con Central apagado** agregar y quitar funcionan: valen al instante en esa máquina y esperan en `central_repo_changes` a que Central los oiga. De dos cambios sobre el mismo repo vale el más nuevo.
+- **Lo que falta traer** está en `central_to_bring`, que es de cada máquina y sobrevive a un reinicio y a que Central se mude. Se trae de a una copia por vez (`crates/crewd/src/central/bring.rs`), y una máquina que estaba apagada se pone al día al volver. Solo entra lo de los workspaces que la persona puso en esa máquina (2.11); los repos que llegan por unir dos workspaces esperan a que la persona los elija.
+- **La máquina que era Central** vuelve como cualquiera que estuvo apagada: se pone al día, no trae de vuelta lo que se quitó, y lo que agregó o quitó sin que la nueva se enterara vale igual. Una recién unida sí trae a la lista lo que tenía, aunque se hubiera quitado, pero ninguna otra lo copia sola.
+- **Una copia que falla** se muestra con su motivo y no se reintenta sola. Una que cortó un reinicio sí sigue.
 
 **Íconos.** Hoy el ícono subido es un archivo en el nodo: `icon_upload` en `workspace_icon.rs:107-111`, escrito por `upload` (línea 158) y `upload_file` (línea 189). Con este cambio pasa a `central_assets`, y cada nodo lo baja por hash.
 
@@ -243,13 +253,29 @@ placement_repos (
 )
 ```
 
+**La carpeta del workspace.** Lo que se ve en ella es de la persona; lo de Crew va en `.crew/`:
+
+```
+<root>/
+  <repo>/          clonado, o un enlace a la carpeta vinculada
+  .crew/
+    worktrees/     las ramas
+    bots/          la carpeta de cada bot
+    screenshots/
+    library/
+```
+
+- Cada carpeta de `.crew/` se crea cuando se usa por primera vez. Al crear el workspace solo están la raíz y los repos.
+- `.crew` está reservado: un repo con ese nombre queda como `.crew-2`.
+- El explorador, las menciones con @ y la búsqueda no muestran `.crew/` desde la raíz. Una sesión que trabaja en un worktree de ahí ve sus archivos como siempre.
+
 Ramas multi-repo (fase L2):
 
 ```sql
 branches (
   id TEXT PRIMARY KEY, workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,          -- nombre que ve la persona
-  path TEXT NOT NULL,          -- <root>/worktrees/<slug(name)>
+  path TEXT NOT NULL,          -- <root>/.crew/worktrees/<slug(name)>
   created_at INTEGER NOT NULL, UNIQUE (workspace_id, name)
 )
 branch_repos (
@@ -346,20 +372,21 @@ El nodo envía las filas desde `from_pos` y el largo actual; Central hace upsert
 
 **Workspaces (L1).**
 - `slug = slug(name)`, usando la función de `crates/crew-core/src/bot_folder.rs:119`, y `-2` si hay colisión.
-- **`root` no es `path`.** `path` es la carpeta que la persona eligió, normalmente su propio repo (por ejemplo `~/Developer/crew`). Si se usara como raíz, `worktrees/`, `scratch/` y `bots/` quedarían dentro del repo de la persona.
+- **Todo workspace trabaja en su raíz (`path = root`).** Antes de L1, `path` era la carpeta que la persona eligió, normalmente su propio repo (por ejemplo `~/Developer/crew`). Esa carpeta no sirve de raíz: `.crew/` y los demás repos quedarían dentro del repo de la persona.
   - La raíz nueva es `<work>/workspaces/<slug>/`. En la mayoría de los casos esa carpeta ya existe, porque es la que hoy usan las carpetas de bots y las capturas (`bot_folder::workspace_root`, `bot_folder.rs:72`).
-  - No se mueve nada.
-  - La carpeta actual (`path`) queda como **repo vinculado**:
+  - No se mueve ni se copia nada.
+  - La carpeta anterior queda como **repo vinculado**:
     - si es un repo git, una fila de `placement_repos` con `origin = 'linked'` (`'local'` si no tiene remoto) y todas las claves de sus remotos;
     - si no es un repo, `origin = 'folder'` con la clave `folder:<node_id>:<uuid>`.
-  - En `<root>/repos/<nombre>` se crea un enlace simbólico a esa carpeta, de modo que el agente la ve desde la raíz.
+  - En `<root>/<nombre>` se crea un enlace simbólico a esa carpeta, de modo que el agente la ve desde la raíz.
+  - `path` cambia a `root` al arrancar crewd (`placement::start_in_own_folders`), y solo después de comprobar que la carpeta y el enlace están. Si algo falla, el workspace queda como estaba y se reintenta en el arranque siguiente. Cada máquina hace lo suyo.
 - **Home** conserva su carpeta como raíz. Esa carpeta la crea Crew (`workspace.rs:50-56`), no es un repo de la persona.
 - **Carpeta de las sesiones existentes.** Hoy una sesión sin worktree trabaja en `workspaces.path` (`session::cwd`, `crates/crew-core/src/session.rs:406-413`). Si ese valor cambiara, la sesión retomaría en otra carpeta y el proveedor no encontraría su conversación, porque Claude guarda las sesiones por carpeta.
   - L1 agrega `sessions.cwd`, que se fija al crear la sesión.
   - La migración la llena con el `path` actual en las sesiones que ya existen.
   - `session::cwd` pasa a usar, en orden: el worktree, `sessions.cwd` y la raíz.
   - Las sesiones nuevas sin rama arrancan en la raíz.
-- **Las ramas nuevas (L2)** se crean en `<root>/worktrees/`, nunca dentro del repo vinculado.
+- **Las ramas nuevas** se crean en `<root>/.crew/worktrees/<repo>/<rama>`, nunca dentro del repo vinculado. Git las registra en el `.git` del repo original, porque son worktrees suyos.
 
 **Registro en Central (C2).** Al unirse, cada workspace se registra con `global_id = id`. Los ids ya son UUID.
 
@@ -376,7 +403,16 @@ El nodo envía las filas desde `from_pos` y el largo actual; Central hace upsert
 
 **Home.** Decidido (P5): es un workspace más. En C2, la Home de cada máquina se registra como placement del único workspace Home (2.2). No se mueve ninguna carpeta ni sesión.
 
-**Workspaces creados antes de L1 sobre una carpeta de la persona.** Decidido el 20 de diciembre: se traen a `~/Crew/workspaces` **clonando** el repo desde la carpeta original. Lo que está sin confirmar se queda en la carpeta original, y las sesiones que ya existen siguen trabajando ahí (`sessions.cwd`). "Importar carpeta" hace lo mismo para una carpeta nueva: es un clon local, no un vínculo. El detalle lo cierra el agente que ajusta L1.
+**Workspaces creados antes de L1 sobre una carpeta de la persona.** Decidido el 20 de diciembre: trabajan en `~/Crew/workspaces`. Cambiado el 22 de diciembre: la carpeta original se **vincula**, no se clona ni se copia. Reemplaza lo decidido antes.
+- Terminales, sesiones nuevas y rutinas arrancan en la raíz. Las sesiones que ya existen siguen en la carpeta donde empezaron (`sessions.cwd`). Un bot también, mientras dure su conversación con el proveedor: pasa a la raíz en el próximo corte natural (inactividad, cambio de modelo), o enseguida si esa carpeta ya no existe (`bot_episode_start`).
+- Los procesos guardados siguen corriendo donde corrían (`process::pin_cwds` si la carpeta no es un repo). Si la carpeta de su repo no está, no corren en otra: dan un error (`workspace::base_folder`).
+- La carpeta vinculada se revisa cada vez que se lee el workspace (`placement::look_again`): si falta queda `missing`, y al volver funciona sin reiniciar. Si estaba ausente al migrar, se sabe qué es cuando vuelve. Si cambia el `origin`, su clave se actualiza al arrancar.
+- Si la carpeta original contiene la del workspace (`overlap` con `holds`, por ejemplo `/home/ubuntu`), no hay enlace, porque haría un ciclo. A los agentes se les dice por su ruta y los ajustes lo explican.
+- **"Link a folder"** hace lo mismo con una carpeta nueva, en un workspace nuevo o existente. Sacarla, o borrar el workspace, quita solo el enlace.
+- Las carpetas que ya se habían copiado (`origin = 'imported'`) quedan como copias y siguen funcionando.
+- El vínculo existe solo en su máquina. Otra máquina clona el repo desde su remoto; si no tiene remoto, trabaja sin él.
+- A los agentes se les dice con qué trabaja el workspace en dos líneas, solo como información (`prompts::folders_text`): `Linked repositories and folders: crew, api, datasets.` y, si hay carpetas que solo tiene otra máquina, `On other machines, which you can't open: notes, designs.` Los nombres son los que `ls` muestra en la raíz. No dicen si algo se está copiando ni si una máquina está apagada, así que una sesión solo recibe un aviso cuando la lista cambia.
+- Una terminal en una máquina donde el workspace todavía no tiene carpeta la prepara primero (`workspace_prepare`). Si no se puede, dice el motivo en la terminal.
 
 **Máquina recordada.** `remote:last` (`LAST_MACHINE`, `src/lib/remoteUi.ts:3`) se borra en C3: la reemplaza la preferencia por workspace de 2.10.
 
@@ -384,7 +420,13 @@ El nodo envía las filas desde `from_pos` y el largo actual; Central hace upsert
 - `paths.rs` separa la carpeta de datos (`~/.crew`) de la de trabajo. En la app instalada, `layout.json` dice `workDir: ~/.crew` y `homeFolder: ~/Crew`.
 - La carpeta de workspaces (`paths::workspaces()`) es `workspacesDir` de `layout.json` si lo trae; si no, `<homeFolder>/workspaces` cuando el lanzador nombró la carpeta de Home (la app instalada y las máquinas unidas por SSH: `~/Crew/workspaces`); si no, `<work>/workspaces`. Un build de desarrollo (`~/.crew-dev`) y un sandbox de e2e quedan dentro de su propia carpeta.
 - En un servidor arrancado con `crewd serve` sin `layout.json` ni `--data-dir`, crewd usa `~/Crew/workspaces` (`crates/crewd/src/main.rs`, `layout`). Se cambia escribiendo `workspacesDir` en el `layout.json` de su carpeta de datos.
-- Las carpetas de bots anteriores a L1 están en `<work>/workspaces/<nombre>/bots/` (en la app instalada, `~/.crew/workspaces/`, no `~/Crew`). Como `bots.folder` guarda la ruta, se quedan ahí. Las capturas viejas de `browser_tools` que estaban junto a ellas también se quedan, pero las nuevas van a la raíz del workspace.
+- Las carpetas de bots anteriores a L1 están en `<work>/workspaces/<nombre>/bots/` (en la app instalada, `~/.crew/workspaces/`, no `~/Crew`). Como `bots.folder` guarda la ruta, se quedan ahí. Las capturas viejas de `browser_tools` que estaban junto a ellas también se quedan, pero las nuevas van a `<root>/.crew/screenshots`.
+
+**De `repos/` a la raíz.** Los builds de desarrollo entre el 20 y el 22 de diciembre tenían `repos/`, `worktrees/`, `scratch/` y `bots/` en la raíz. Ninguna versión publicada los tuvo. Al arrancar crewd (`placement::lay_out`, `crates/crew-core/src/placement/flat.rs`):
+- Los enlaces se rehacen en la raíz y los viejos se quitan, salvo que una sesión o un proceso use esa ruta.
+- Un clon pasa a la raíz con un `rename`, solo si nada se refiere a él: ni una sesión, ni un proceso, ni una pestaña guardada, ni otro workspace, ni un worktree de git. Si algo lo usa, queda donde está con un enlace en la raíz, y se intenta de nuevo en el próximo arranque.
+- Las carpetas viejas se borran solo vacías. Lo que tenga contenido queda, y las rutas guardadas siguen sirviendo.
+- Solo se miran los workspaces que existían en el primer arranque con este cambio: uno posterior puede tener su propia carpeta `repos/`.
 
 **Fixture de migración.** Va en el repo como `crates/crew-core/tests/fixtures/pre-central.sql`. Es un volcado saneado del esquema V63 (el anterior a L1) con:
 - dos workspaces de igual nombre;
@@ -420,7 +462,7 @@ Las pruebas de migración de L1 y C2 lo cargan.
 
 ### 2.10 Dónde corre una sesión: máquina, worktree y modelo (fases L2 y C3)
 
-El composer tiene tres selectores separados. Ninguno se pregunta al crear el workspace.
+El composer tiene tres selectores separados. Ninguno se pregunta al crear el workspace; en qué máquinas está es otra cosa (2.11).
 
 | Selector | Qué lista | Qué se recuerda | Dónde se guarda |
 |---|---|---|---|
@@ -435,7 +477,7 @@ El composer tiene tres selectores separados. Ninguno se pregunta al crear el wor
 | Estado | Qué muestra | Qué pasa al elegirla |
 |---|---|---|
 | Encendida, con el workspace preparado | nombre | se usa |
-| Encendida, sin el workspace | "Sin preparar" | ofrece "Preparar aquí": crea la carpeta y clona los repos, con progreso por repo (fase C3) |
+| Encendida, sin el workspace | aparte, bajo "Not on these machines", con "Set up" | elegirla lo pone en esa máquina (2.11): crea la carpeta y clona los repos |
 | Encendida, le falta un repo o no tiene acceso | "Falta <repo>" | se puede usar; el aviso explica qué falta y cómo arreglarlo |
 | Apagada | "Apagada", con hace cuánto | no se puede elegir |
 | Necesita actualizarse | "Actualiza Crew en <máquina>" | no se puede elegir |
@@ -443,7 +485,7 @@ El composer tiene tres selectores separados. Ninguno se pregunta al crear el wor
 **Reglas de preselección:**
 1. La máquina recordada para ese workspace, si está encendida.
 2. Si está apagada: esta máquina (en el móvil, Central). El selector muestra el cambio ("falcon-heavy está apagada") y **el recuerdo no se pisa**: solo cambia cuando la persona elige a mano.
-3. Sin recuerdo: esta máquina si tiene el workspace; si no, la primera encendida que lo tenga; si ninguna, esta máquina con "Preparar aquí".
+3. Sin recuerdo: esta máquina si tiene el workspace; si no, la primera encendida que lo tenga; si ninguna, esta máquina, con "Set up" en el lugar del composer.
 
 **Al cambiar de máquina** en el composer:
 - el selector de worktree se vuelve a cargar con las ramas de esa máquina y su último worktree;
@@ -458,6 +500,28 @@ El composer tiene tres selectores separados. Ninguno se pregunta al crear el wor
 - `MachinePalette` (`src/App.tsx:734`), que pregunta "dónde vive el workspace" al crearlo, pierde ese paso.
 - El dato de máquina de solo lectura de la pantalla de inicio (`src/surfaces/WorkspaceStart.tsx:283-284`) y `RemoteSegment` (`src/surfaces/chat/ComposerParts.tsx:390`) pasan a ser el selector.
 - `WorktreeSegment` (`ComposerParts.tsx:402`) y `WorktreeFact` (`src/surfaces/chat/panePlace.tsx:55`) siguen, leyendo de la máquina elegida.
+
+### 2.11 En qué máquinas está un workspace
+
+Lo decide la persona, nunca Crew. Todas las máquinas ven el nombre, el ícono y las reglas de cada workspace; la carpeta, los repos y las sesiones solo están donde alguien lo puso. Está en `crates/crew-core/src/central_machines.rs`.
+
+```sql
+central_machines (
+  workspace_id TEXT REFERENCES central_workspaces(id) ON DELETE CASCADE,
+  node_id      TEXT,
+  is_on        INTEGER NOT NULL,
+  at           INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, node_id)
+)
+```
+
+- **Al crear**, el selector "Machines" trae solo esta máquina elegida; las demás se marcan en su menú, y la que no se puede elegir dice por qué. Una carpeta de esta máquina obliga a que quede marcada.
+- **Después**, los ajustes del workspace listan las máquinas donde está, con "Add machine" y "Remove"; también se agrega con "Set up" al elegir dónde empieza una sesión.
+- **De dos decisiones vale la más nueva.** Central puede decirlo de cualquier máquina, y cada máquina de sí misma. Una apagada lo cumple al volver.
+- **Sin decisión escrita** manda la carpeta: si el workspace la tiene en esa máquina, está ahí. Así siguen igual los workspaces de antes.
+- **Quitarlo de una máquina** detiene lo que corre ahí y deja de recibir cambios. No borra archivos: la carpeta queda, y es la misma si el workspace vuelve. Los chats se leen, y se continúan cuando vuelve.
+- **Siempre está en al menos una máquina.** Home está en todas.
+- **Nada lo prepara en silencio:** crear una sesión, agregar un repo o recibir una carta donde no está se rechaza.
 
 ---
 
@@ -697,6 +761,11 @@ La regla que sostiene todo: **una vez que la anterior entregó el paquete, nunca
 - **Mientras la anterior estuvo apagada no renovó nada,** así que sus tokens de renovación siguen valiendo al volver, salvo que el servicio los venza por tiempo sin uso. En ese caso esa cuenta pide iniciar sesión.
 - **Si la anterior no vuelve nunca,** la persona inicia sesión otra vez o restaura un respaldo (3.8). "Olvidar <máquina>" en Settings cierra la espera.
 
+**Quién puede recibir las cuentas.** La máquina anterior no comprueba de quién es la clave a la que sella: confía en la ventana, que la trae.
+- No es un hueco para otras máquinas: su conexión no puede llamar a ningún `vault_move_*` (`VaultHost::peer_call`, con prueba). Solo sirve el token del usuario.
+- Comprobar la clave contra la lista de máquinas no agregaría protección. Con ese mismo token se puede dar de alta una máquina (`vault_mint`) o abrir una terminal en la anterior.
+- **Cuándo cambia esto:** al haber tokens de dispositivo más limitados que el de la ventana (C5). Esos no deben poder llamar a `vault_move_*`.
+
 **Qué no cambia:** las cuentas de los proveedores de IA (Claude, Codex y los demás) no pasan por aquí. Siguen siendo de cada máquina (sección 6).
 
 ---
@@ -730,7 +799,7 @@ F0 antes de C4
 
 ### 4.1 Orden de implementación
 
-**Paso 0: cerrar L1.** Está implementada y sin commit, y toca 72 archivos, entre ellos `store.rs` (migración V64), `workspace.rs`, los RPC de workspace de `lib.rs` y `App.tsx`. Nada más puede empezar encima sin chocar. Se cierra con sus tres ajustes en curso (importar carpeta como clon, traer los workspaces externos clonando, Home como workspace normal) y se hace commit.
+**Paso 0: cerrar L1.** Está implementada y sin commit, y toca 72 archivos, entre ellos `store.rs` (migración V64), `workspace.rs`, los RPC de workspace de `lib.rs` y `App.tsx`. Nada más puede empezar encima sin chocar. Se cierra con sus tres ajustes (vincular carpetas en vez de copiarlas, llevar los workspaces externos a su propia raíz, Home como workspace normal) y se hace commit.
 
 **Paso 1: tres frentes en paralelo.** No comparten archivos, salvo una línea cada uno en `dispatch`:
 
@@ -794,24 +863,24 @@ L2 (ramas multi-repo) puede ser un cuarto frente si hay manos: toca `worktree.rs
 
 ### Fase L1: carpeta del workspace y asistente (pista local)
 
-**Estado: implementada, sin commit, con tres ajustes en curso** (decididos el 20 de diciembre):
-- **Importar carpeta** en vez de vincular: la carpeta elegida se clona dentro del workspace. No queda un vínculo a una carpeta de la persona.
-- **Los workspaces que ya existían** sobre una carpeta externa se traen a `~/Crew/workspaces` clonando. Lo que estaba sin confirmar se queda en la carpeta original, y la UI lo dice.
+**Estado: implementada, sin commit, con tres ajustes** (los dos primeros, cambiados el 22 de diciembre):
+- **Vincular carpeta** en vez de importar: la carpeta elegida queda donde está, con un enlace en `<root>/<nombre>`. No se copia nada.
+- **Los workspaces que ya existían** sobre una carpeta externa trabajan en su raíz desde el próximo arranque, con la carpeta original vinculada (2.7).
 - **Home** es un workspace normal.
 
-Donde esta sección o 2.7 todavía dicen "vincular" o `origin = 'linked'`, vale lo anterior: el agente que ajusta L1 actualiza ese detalle al cerrar la fase. L1 ya dejó hechos `node_id` (en `placement.rs`) y los RPC de repos (`workspace_repo_inspect`, `workspace_repo_add`, `workspace_repo_retry` y `github_search` en `lib.rs`), que C1 y C3 reutilizan.
+L1 ya dejó hechos `node_id` (en `placement.rs`) y los RPC de repos (`workspace_repo_inspect`, `workspace_repo_add`, `workspace_repo_retry` y `github_search` en `lib.rs`), que C1 y C3 reutilizan.
 
 **Alcance:**
 - `slug`, `root` y `placement_repos`, con la clave de todos los remotos;
 - el módulo `repo_key`;
 - un asistente de nombre, ícono y repos (pegar URL y clonar en esta máquina, o vincular una carpeta);
-- la raíz con `repos/`, `worktrees/`, `scratch/` y `bots/`;
+- la raíz, con los repos en ella y lo de Crew en `.crew/`, que se crea al usarse (2.3);
 - la terminal del workspace en la raíz;
 - `bot_folder::workspace_root` y `browser_tools::screenshots` por slug;
 - `sessions.cwd` y la migración de lo existente (2.7);
 - **slug contra una carpeta que ya existe:** al crear un workspace, si `<work>/workspaces/<slug>` ya existe en disco y no es la raíz de ningún workspace (por ejemplo, la dejó un workspace borrado), se usa `<slug>-2`, `-3`, y así. Es el mismo patrón que ya usa `bot_folder` para las carpetas de bots (`bot_folder.rs:57-62`). Nunca se reutiliza ni se mezcla una carpeta ajena;
 - **borrado local:** borrar un workspace quita la fila y sus datos en Crew (sesiones, reglas y bots), pero **conserva la raíz en disco**, como la opción (b) de P8.
-  - Eso incluye `repos/`, `worktrees/` con cambios sin confirmar, `scratch/` y las carpetas de bots.
+  - Eso incluye los repos clonados, los worktrees con cambios sin confirmar y las carpetas de bots.
   - Cambia lo que se hace hoy: `workspace::delete` borra las carpetas de los bots y las capturas (`delete`, `workspace.rs:269`).
   - La confirmación dice dónde queda la carpeta y ofrece "Mostrar carpeta".
   - Los repos vinculados nunca se tocan, porque son carpetas de la persona.
@@ -843,7 +912,8 @@ No necesita Central y puede ir antes que C1.
   - no mueve archivos;
   - deja que todo `bots.folder` siga existiendo;
   - da slugs distintos a los dos workspaces de igual nombre;
-  - no crea nada dentro de la carpeta original (`path`) de ningún workspace.
+  - no crea ni cambia nada dentro de la carpeta original de ningún workspace;
+  - al arrancar crewd dos veces seguidas, la segunda no cambia nada.
 - Una sesión existente sin worktree sigue resolviendo la misma carpeta que antes de migrar (`session::cwd`).
 - Renombrar un workspace no cambia la carpeta del próximo bot (prueba unitaria).
 - La suite pasa.
@@ -1136,10 +1206,11 @@ Es un PR propio, separado de C2. Necesita V1.
 **Lo que L1 ya dejó.** Los cuatro RPC que pedía la versión anterior de esta fase ya existen en el daemon: `workspace_repo_inspect` (`lib.rs:1978`), `workspace_repo_add` (`:1982`), `workspace_repo_retry` (`:2007`) y `github_search` (`:1974`), sobre `placement::add_clone` y `placement::retry` (`crates/crew-core/src/placement.rs`). C3 no los rehace.
 
 **Alcance:**
-- **`workspace_prepare`:** dado un workspace del registro, crea la carpeta en esta máquina y clona los repos registrados. Usa `placement::ensure`, que hoy arma la carpeta de un workspace local. Repetirlo no duplica. Funciona con Central apagado si el nodo ya tiene la réplica del registro (D5).
+- **`workspace_prepare`:** dado un workspace del registro, crea la carpeta en esta máquina y clona los repos registrados. Usa `placement::ensure`, que hoy arma la carpeta de un workspace local. Repetirlo no duplica: agrega lo que falte de la lista y reintenta lo que falló, también en un workspace que ya tiene carpeta. Funciona con Central apagado si el nodo ya tiene la réplica del registro (D5).
+- **Preparación en segundo plano** de lo que la persona puso en esa máquina (2.11): `crates/crewd/src/central/bring.rs`, que arranca cuando crewd ya resolvió las copias que un cierre dejó a medias.
 - **El selector de máquina del composer** (2.10), en la pantalla de inicio y en el composer:
   - lista las máquinas con su estado;
-  - "Preparar aquí" con progreso por repo, y el envío queda esperando a que termine;
+  - "Set up" en las que no lo tienen, y el envío queda esperando a que termine;
   - recuerda la última máquina por workspace;
   - al cambiar de máquina recarga worktrees y ajusta el modelo;
   - no se muestra con una sola máquina.
@@ -1163,7 +1234,8 @@ Es un PR propio, separado de C2. Necesita V1.
   - dos daemons: un cliente conectado **directo** a B llama `workspace_prepare`. B clona desde un `file://` y queda `ready`. Hacerlo por una orden de Central llega en C4, y su prueba está allí;
   - un repo sin acceso deja el workspace preparado con ese repo en `no-access`, y los demás listos;
   - repetir `workspace_prepare` no duplica;
-  - con Central apagado, B prepara un workspace que ya tenía en su réplica.
+  - con Central apagado, B prepara un workspace que ya tenía en su réplica;
+  - tres daemons (`central/bring/tests.rs`): un workspace nuevo queda listo en los tres sin pedirlo; el que estaba apagado se pone al día y el recién unido espera; un repo agregado o quitado en uno llega a todos, también con Central apagado; las copias van de a una y quitar o borrar detiene la que está en curso; una ventana se entera de cómo terminó la copia de otra máquina sin una lluvia de eventos.
 - E2E:
   - crear un workspace, elegir la segunda máquina en el composer, "Preparar aquí" y enviar: la sesión corre ahí;
   - volver al workspace: el selector recuerda esa máquina; en otro workspace recuerda la suya;
@@ -1420,7 +1492,7 @@ Necesita C9a y C7 (para mover la carpeta).
 - **D1b. Configuración de Central.** Va como sección dentro de la página de máquinas de Settings. En la UI se dice "máquina" en todos lados. El término "entorno" del composer se eliminó el 20 de diciembre: máquina y worktree son selectores separados (2.10).
 - **D3. Ids.** Se conserva el id local y se agrega `global_id`. Hacia clientes y Central viaja siempre el id global, y el nodo traduce en su borde.
 - **D4. Worktrees viejos.** Se quedan donde están. Una rama nueva puede adoptar un worktree viejo que ya tenga esa rama, porque git no permite la misma rama en dos worktrees. El selector muestra las dos clases.
-- **D5. Central apagado.** Se puede trabajar, crear sesiones y clonar o preparar repos ya registrados. No se puede editar el registro, ni desde un cliente ni por pedido de un agente: la herramienta devuelve un error claro.
+- **D5. Central apagado.** Se puede trabajar, crear sesiones y clonar o preparar repos ya registrados. No se puede editar el registro, ni desde un cliente ni por pedido de un agente: la herramienta devuelve un error claro. La excepción son los repos: agregar o quitar uno vale ahí mismo y Central lo oye al volver (2.2).
 - **D6. Staged.** Todo llega como no preparado y los archivos nuevos como sin rastrear. Un repo con merge o rebase a medias rechaza el handoff.
 - **D7. Contexto tras el handoff.**
   - Tope de 16k tokens.
@@ -1452,6 +1524,10 @@ Cada punto se entiende solo, sin leer código.
 | Proveedores de IA centralizados | decidido: fuera de alcance (sección 6) |
 | P11 cambiar de Central con la anterior apagada | decidido: se puede, con un aviso pequeño; las cuentas se mudan solas cuando la anterior vuelve |
 | P12 una Home o una por máquina | decidido: una sola, el workspace por defecto de Crew |
+| Dónde se prepara un workspace nuevo (22 de diciembre) | decidido: en la máquina donde se crea al crearlo, y en las demás solo, en segundo plano. Los de antes esperan a que se elijan |
+| Quitar un repo (22 de diciembre) | decidido: lo quita en todas las máquinas, sin borrar archivos |
+| Traer cambios de los repos | decidido: Crew no hace fetch ni pull |
+| Qué se le dice a los agentes de los repos y carpetas | decidido: los nombres, y cuáles están en otra máquina; sin instrucciones ni estados |
 | P3, P4, P6, P7, P8, P10 | abiertos; no bloquean el primer PR. P4 bloquea C5, P6 bloquea C6, P10 bloquea C7, P7 bloquea C9b, P8 bloquea el borrado en C2.1 |
 
 **P1. Dónde viven las carpetas de los workspaces.** **Decidida: `~/Crew/workspaces`.** En servidores, `~/Crew` por defecto, configurable (`workspacesDir` en `layout.json`). Detalle en 2.7, "Raíz de disco".

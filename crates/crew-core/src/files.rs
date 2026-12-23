@@ -63,7 +63,12 @@ pub(crate) fn list_capped(cwd: &str, cap: usize) -> Result<Vec<ProjectFile>, Str
         return Err(format!("{cwd}: Not a directory"));
     }
     // git knows the ignore rules already; walking is the slow fallback.
-    Ok(git_ls_files(&root, cap).unwrap_or_else(|| walk_ignoring(&root, cap)))
+    let mut files = git_ls_files(&root, cap).unwrap_or_else(|| walk_ignoring(&root, cap));
+    // A person can make a repository of a workspace's folder: what Crew keeps in it is still not theirs to go through.
+    if crate::placement::is_root(&root) {
+        files.retain(|file| !Path::new(&file.relative).starts_with(crate::placement::OWN));
+    }
+    Ok(files)
 }
 
 fn git_ls_files(root: &Path, cap: usize) -> Option<Vec<ProjectFile>> {
@@ -186,15 +191,65 @@ fn ls_ignored(root: &Path, prefix: &str, entries: Vec<String>, files: &mut Vec<P
 /// Outside a repo, nested repos list their own files through git, so ignored
 /// caches and logs cannot eat the cap before the real sources are reached.
 /// Worktrees and submodules (a `.git` file) are copies of other code and are skipped.
+///
+/// Links are not followed, but for the ones right in a workspace's own folder:
+/// they lead to the user's folders, and their files are its files.
 fn walk_ignoring(root: &Path, cap: usize) -> Vec<ProjectFile> {
+    let mut files = Vec::new();
+    let mut repos = walk_from(root, root, cap, &mut files);
+    for link in linked_in(root) {
+        if link.join(".git").exists() {
+            if !repos.contains(&link) {
+                repos.push(link);
+            }
+        } else {
+            repos.extend(walk_from(root, &link, cap, &mut files));
+        }
+    }
+    repos.sort();
+    for repo in repos {
+        if files.len() >= cap {
+            break;
+        }
+        let _ = ls_repo(root, &repo, &mut files, cap);
+    }
+    files
+}
+
+/// The folders a workspace's own links to, by their links; never one that
+/// holds it, nor one in it, which is listed where it is. None for any other folder.
+fn linked_in(root: &Path) -> Vec<PathBuf> {
+    if !crate::placement::is_root(root) {
+        return Vec::new();
+    }
+    let (Ok(entries), Ok(real)) = (std::fs::read_dir(root), root.canonicalize()) else { return Vec::new() };
+    let mut links: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
+        .map(|entry| entry.path())
+        .filter(|link| {
+            link.is_dir() && link.canonicalize().is_ok_and(|target| !real.starts_with(&target) && !target.starts_with(&real))
+        })
+        .collect();
+    links.sort();
+    links
+}
+
+/// Adds to `files` the ones under `start`, named from `root`, and returns the repos in it, left for git to list.
+fn walk_from(root: &Path, start: &Path, cap: usize, files: &mut Vec<ProjectFile>) -> Vec<PathBuf> {
     let repos = Arc::new(Mutex::new(Vec::new()));
     let found = Arc::clone(&repos);
-    let walker = ignore::WalkBuilder::new(root)
+    let workspace = crate::placement::is_root(start);
+    let walker = ignore::WalkBuilder::new(start)
         .hidden(false)
         .require_git(false)
         .filter_entry(move |entry| {
             let name = entry.file_name().to_str();
             if name.is_some_and(|name| SKIPPED_DIRS.contains(&name)) {
+                return false;
+            }
+            // Crew's own: worktrees, bots' folders. A session in one of those lists it from there.
+            if workspace && entry.depth() == 1 && name == Some(crate::placement::OWN) {
                 return false;
             }
             let git = entry.path().join(".git");
@@ -207,7 +262,6 @@ fn walk_ignoring(root: &Path, cap: usize) -> Vec<ProjectFile> {
             false
         })
         .build();
-    let mut files = Vec::new();
     for entry in walker.flatten() {
         if files.len() >= cap {
             break;
@@ -222,15 +276,8 @@ fn walk_ignoring(root: &Path, cap: usize) -> Vec<ProjectFile> {
             files.push(file);
         }
     }
-    let mut repos = std::mem::take(&mut *repos.lock().unwrap());
-    repos.sort();
-    for repo in repos {
-        if files.len() >= cap {
-            break;
-        }
-        let _ = ls_repo(root, &repo, &mut files, cap);
-    }
-    files
+    let found = std::mem::take(&mut *repos.lock().unwrap());
+    found
 }
 
 /// Every file under `start`, or None once there are more than `budget`.
@@ -276,15 +323,17 @@ fn walk(root: &Path, start: &Path, budget: usize) -> Option<Vec<ProjectFile>> {
 }
 
 /// A folder's entries for the explorer: folders first, then by name as a person
-/// sorts them. Everything on disk is here, with what git ignores marked.
+/// sorts them. Everything on disk is here, with what git ignores marked, but
+/// for what Crew keeps in a workspace's own folder.
 pub fn list_folder(path: &str) -> Result<Vec<FolderEntry>, String> {
     let dir = Path::new(path);
+    let workspace = crate::placement::is_root(dir);
     let mut entries: Vec<FolderEntry> = std::fs::read_dir(dir)
         .map_err(|e| e.to_string())?
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_str()?.to_string();
-            if name == ".git" || name == ".DS_Store" {
+            if name == ".git" || name == ".DS_Store" || (workspace && name == crate::placement::OWN) {
                 return None;
             }
             let path = entry.path();
@@ -462,18 +511,28 @@ pub fn is_file(path: &str) -> bool {
     std::path::Path::new(path).is_file()
 }
 
+/// Where a file that arrives as bytes goes under `tmp`: under its own name when
+/// it is known, in a folder of its own, else `<id>.<extension>`. Neither can
+/// walk out of the dir.
+fn arrived_path(id: &str, extension: &str, name: Option<&str>) -> PathBuf {
+    let dir = crate::paths::tmp("files");
+    match name.and_then(|name| crate::media::sent_name(std::path::Path::new(name))) {
+        Some(name) => dir.join(id).join(name),
+        None => dir.join(format!("{id}.{}", safe_extension(extension))),
+    }
+}
+
 /// Clipboard images arrive as bytes with no path, and the CLIs Crew hosts take
-/// paths. The name is generated here so a caller can never walk out of the dir.
-pub fn write_temp(extension: &str, base64_contents: &str) -> Result<String, String> {
+/// paths.
+pub fn write_temp(extension: &str, base64_contents: &str, name: Option<&str>) -> Result<String, String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(base64_contents.as_bytes())
         .map_err(|e| format!("Clipboard data is not valid base64: {e}"))?;
     if bytes.len() > MAX_TEMP_FILE_BYTES {
         return Err("Pasted file is too large".into());
     }
-    let dir = crate::paths::tmp("files");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("{}.{}", uuid::Uuid::new_v4(), safe_extension(extension)));
+    let path = arrived_path(&uuid::Uuid::new_v4().to_string(), extension, name);
+    std::fs::create_dir_all(path.parent().unwrap_or(&path)).map_err(|e| e.to_string())?;
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -553,13 +612,15 @@ pub fn write_piece(id: &str, offset: u64, bytes: &[u8]) -> Result<(), String> {
 /// Names a finished upload and returns its path. The caller says how big the
 /// file is, so a piece still missing at the end is caught here. Asking again
 /// after the answer was lost returns the same path.
-pub fn finish_upload(id: &str, extension: &str, size: u64) -> Result<String, String> {
-    let part = part_path(&upload_id(id)?);
-    let done = part.with_extension(safe_extension(extension));
+pub fn finish_upload(id: &str, extension: &str, size: u64, name: Option<&str>) -> Result<String, String> {
+    let id = upload_id(id)?;
+    let part = part_path(&id);
+    let done = arrived_path(&id, extension, name);
     let named = || done.to_string_lossy().into_owned();
     match std::fs::metadata(&part) {
         Ok(meta) if meta.len() != size => Err(format!("Upload is incomplete: {} of {size} bytes arrived", meta.len())),
         Ok(_) => {
+            std::fs::create_dir_all(done.parent().unwrap_or(&done)).map_err(|e| e.to_string())?;
             std::fs::rename(&part, &done).map_err(|e| e.to_string())?;
             Ok(named())
         }
@@ -681,12 +742,12 @@ mod tests {
         super::write_piece(&id, 0, b"hello ").unwrap();
         super::write_piece(&id, 6, b"world").unwrap();
         super::write_piece(&id, 0, b"hello ").unwrap();
-        let path = super::finish_upload(&id, "PSD", 11).unwrap();
+        let path = super::finish_upload(&id, "PSD", 11, None).unwrap();
         assert!(path.ends_with(&format!("{id}.psd")));
         assert_eq!(std::fs::read(&path).unwrap(), b"hello world");
         // The answer was lost and the window asks again.
-        assert_eq!(super::finish_upload(&id, "psd", 11).unwrap(), path);
-        assert_eq!(super::finish_upload(&id, "psd", 12).unwrap_err(), "Upload was not started");
+        assert_eq!(super::finish_upload(&id, "psd", 11, None).unwrap(), path);
+        assert_eq!(super::finish_upload(&id, "psd", 12, None).unwrap_err(), "Upload was not started");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -696,7 +757,7 @@ mod tests {
         super::write_piece(&id, 0, b"stale bytes").unwrap();
         super::begin_upload(&id).unwrap();
         super::write_piece(&id, 0, b"new").unwrap();
-        let path = super::finish_upload(&id, "txt", 3).unwrap();
+        let path = super::finish_upload(&id, "txt", 3, None).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         let _ = std::fs::remove_file(&path);
     }
@@ -706,7 +767,7 @@ mod tests {
         let id = format!("t-{}", uuid::Uuid::new_v4());
         assert_eq!(super::write_piece(&id, 0, b"x").unwrap_err(), "Upload was not started");
         assert!(!super::part_path(&id).exists());
-        assert_eq!(super::finish_upload(&id, "bin", 1).unwrap_err(), "Upload was not started");
+        assert_eq!(super::finish_upload(&id, "bin", 1, None).unwrap_err(), "Upload was not started");
         assert_eq!(super::begin_upload("../..").unwrap_err(), "Upload needs an id");
     }
 
@@ -714,9 +775,9 @@ mod tests {
     fn finish_checks_the_size() {
         let id = upload();
         super::write_piece(&id, 0, b"abc").unwrap();
-        assert_eq!(super::finish_upload(&id, "bin", 5).unwrap_err(), "Upload is incomplete: 3 of 5 bytes arrived");
-        assert!(super::finish_upload(&id, "bin", 2).is_err());
-        let path = super::finish_upload(&id, "bin", 3).unwrap();
+        assert_eq!(super::finish_upload(&id, "bin", 5, None).unwrap_err(), "Upload is incomplete: 3 of 5 bytes arrived");
+        assert!(super::finish_upload(&id, "bin", 2, None).is_err());
+        let path = super::finish_upload(&id, "bin", 3, None).unwrap();
         let _ = std::fs::remove_file(&path);
     }
 
@@ -724,12 +785,12 @@ mod tests {
     fn an_empty_upload_is_a_file() {
         let id = upload();
         super::write_piece(&id, 0, b"").unwrap();
-        let path = super::finish_upload(&id, "", 0).unwrap();
+        let path = super::finish_upload(&id, "", 0, None).unwrap();
         assert!(path.ends_with(&format!("{id}.bin")));
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
         let _ = std::fs::remove_file(&path);
         let id = upload();
-        let path = super::finish_upload(&id, "txt", 0).unwrap();
+        let path = super::finish_upload(&id, "txt", 0, None).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
         let _ = std::fs::remove_file(&path);
     }
@@ -744,7 +805,7 @@ mod tests {
         super::abort_upload(&id).unwrap();
 
         let id = upload();
-        let path = super::finish_upload(&id, "txt", 0).unwrap();
+        let path = super::finish_upload(&id, "txt", 0, None).unwrap();
         super::abort_upload(&id).unwrap();
         assert!(std::path::Path::new(&path).exists());
         let _ = std::fs::remove_file(&path);
@@ -753,7 +814,7 @@ mod tests {
     #[test]
     fn an_upload_with_no_piece_in_hours_goes_and_one_under_way_stays() {
         let (idle, going) = (upload(), upload());
-        let finished = super::finish_upload(&upload(), "txt", 0).unwrap();
+        let finished = super::finish_upload(&upload(), "txt", 0, None).unwrap();
         let hours_ago = std::time::SystemTime::now() - super::PART_KEEP - std::time::Duration::from_secs(60);
         for path in [super::part_path(&idle), std::path::PathBuf::from(&finished)] {
             std::fs::File::options().write(true).open(path).unwrap().set_modified(hours_ago).unwrap();
@@ -766,6 +827,21 @@ mod tests {
         let _ = std::fs::remove_file(&finished);
     }
 
+    /// A file sent with its name keeps it, in a folder of its own, and a name cannot lead out of there.
+    #[test]
+    fn an_upload_with_a_name_lands_under_it() {
+        let id = uuid::Uuid::new_v4().to_string();
+        super::begin_upload(&id).unwrap();
+        super::write_piece(&id, 0, b"plan").unwrap();
+        let path = super::finish_upload(&id, "md", 4, Some("../../Q3 plan.md")).unwrap();
+        assert_eq!(std::path::Path::new(&path), crate::paths::tmp("files").join(&id).join("Q3 plan.md"));
+        assert_eq!(super::finish_upload(&id, "md", 4, Some("../../Q3 plan.md")).unwrap(), path, "asked again");
+        let pasted = super::write_temp("png", "aGk=", Some("image.png")).unwrap();
+        assert!(pasted.ends_with("/image.png"), "{pasted}");
+        assert_ne!(super::write_temp("png", "aGk=", Some("image.png")).unwrap(), pasted);
+        assert!(super::write_temp("png", "aGk=", Some("..")).unwrap().ends_with(".png"));
+    }
+
     #[test]
     fn an_upload_id_cannot_leave_the_dir() {
         let id = format!("../../t-{}/x", uuid::Uuid::new_v4());
@@ -774,7 +850,7 @@ mod tests {
         assert_eq!(part.parent().unwrap(), crate::paths::tmp("files"));
         assert!(part.exists());
         super::write_piece(&id, 0, b"x").unwrap();
-        let path = super::finish_upload(&id, "../sh", 1).unwrap();
+        let path = super::finish_upload(&id, "../sh", 1, None).unwrap();
         assert_eq!(std::path::Path::new(&path).parent().unwrap(), crate::paths::tmp("files"));
         let _ = std::fs::remove_file(&path);
     }
@@ -877,6 +953,65 @@ mod tests {
             .unwrap();
         assert!(separate.status.success());
         assert_eq!(relatives(&dir), ["api/.gitignore", "api/app.php", "api/storage/logs/a.log", "web/src/index.ts"]);
+    }
+
+    /// A workspace's folder links the user's: their files are listed by the
+    /// link, a repo's as git has them, and a link that leads back to the
+    /// workspace, or is deeper in it, is not followed. What Crew keeps in the
+    /// folder is listed only from inside it.
+    #[test]
+    fn the_folders_a_workspace_links_are_listed_through_their_links() {
+        let dir = std::env::temp_dir().join(format!("crew-linked-{}", uuid::Uuid::new_v4()));
+        let root = crate::paths::workspaces().join(format!("linked-{}", uuid::Uuid::new_v4()));
+        let (repo, notes, tree) = (dir.join("shop"), dir.join("notes"), root.join(".crew/worktrees/idea/shop"));
+        for made in [root.join("deep"), tree.clone(), repo.join("logs/deep"), notes.join("a")] {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().unwrap().success());
+        std::fs::write(repo.join(".gitignore"), "node_modules\n").unwrap();
+        std::fs::write(repo.join("app.js"), "x").unwrap();
+        std::fs::write(notes.join("a/plan.md"), "x").unwrap();
+        std::fs::write(root.join("deep/own.md"), "x").unwrap();
+        std::fs::write(tree.join("app.js"), "x").unwrap();
+        for (target, link) in [
+            (&repo, "shop"),
+            (&notes, "notes"),
+            (&crate::paths::workspaces(), "loop"),
+            (&notes, "deep/elsewhere"),
+            (&root.join("deep"), "again"),
+        ] {
+            std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+        }
+        let listed = |at: &std::path::Path| {
+            let mut found: Vec<String> = list(&at.to_string_lossy()).unwrap().into_iter().map(|file| file.relative).collect();
+            found.sort();
+            found
+        };
+        assert_eq!(listed(&root), ["deep/own.md", "notes/a/plan.md", "shop/.gitignore", "shop/app.js"]);
+        let shown = |at: &std::path::Path| -> Vec<String> {
+            let mut names: Vec<String> =
+                list_folder(&at.to_string_lossy()).unwrap().into_iter().map(|entry| entry.name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(shown(&root), ["again", "deep", "loop", "notes", "shop"]);
+
+        // A session in a worktree of it, or in Crew's own folder, sees what is there.
+        assert_eq!(listed(&tree), ["app.js"]);
+        assert_eq!(shown(&tree), ["app.js"]);
+        assert_eq!(shown(&root.join(".crew")), ["worktrees"]);
+        // A `.crew` of a folder that is no workspace's is the user's.
+        std::fs::create_dir(notes.join(".crew")).unwrap();
+        std::fs::write(notes.join(".crew/mine.md"), "x").unwrap();
+        assert_eq!(listed(&notes), [".crew/mine.md", "a/plan.md"]);
+        assert_eq!(shown(&notes), [".crew", "a"]);
+
+        // Someone made a repository of the workspace's folder.
+        assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "-q"]).status().unwrap().success());
+        assert!(listed(&root).iter().all(|file| !file.starts_with(".crew/")));
+        for made in [dir, root] {
+            let _ = std::fs::remove_dir_all(made);
+        }
     }
 
     #[test]

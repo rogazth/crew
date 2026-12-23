@@ -730,3 +730,39 @@ fn a_process_pinned_to_a_folder_can_still_be_edited() {
     assert_eq!((edited.spec.name.as_str(), edited.spec.cwd.as_str()), ("web", "/usr"));
     assert!(f.host.update(&f.workspace, &process.id, patch("/etc")).is_err());
 }
+
+/// The repository it is written for is on a disk that isn't there: it doesn't
+/// run in the workspace's folder instead, and says what is missing.
+#[test]
+fn a_process_does_not_run_elsewhere_while_its_repository_is_away() {
+    let fx = fixture("away", fast());
+    let store = &fx.host.inner.store;
+    let mine = std::fs::canonicalize(&fx.dir).unwrap().join("shop");
+    std::fs::create_dir_all(&mine).unwrap();
+    assert!(std::process::Command::new("git").arg("-C").arg(&mine).args(["init", "-q"]).status().unwrap().success());
+    let made = crate::workspace::create_new(store, "Process away".into()).unwrap();
+    crate::placement::link(store, &made.id, &mine.to_string_lossy()).unwrap();
+    let out = fx.dir.join("ran-in");
+    let process = fx.host.create(&made.id, spec("clean", &format!("pwd > {}", out.display())), None).unwrap();
+    // As one kept in the folder it ran in before (`pin_cwds`).
+    let elsewhere = fx.host.create(&made.id, spec("elsewhere", "true"), None).unwrap();
+    store.with(|conn| conn.execute("UPDATE processes SET cwd = '/usr' WHERE id = ?1", [&elsewhere.id])).unwrap();
+    let off = fx.dir.join("unplugged");
+    std::fs::rename(&mine, &off).unwrap();
+
+    let refused = fx.host.start(&made.id, &process.id, RunRequest::default()).unwrap_err();
+    assert!(refused.contains("\"shop\"") && refused.contains(&*mine.to_string_lossy()), "{refused}");
+    thread::sleep(Duration::from_millis(100));
+    assert!(!out.exists(), "it ran");
+    fx.host.start(&made.id, &elsewhere.id, RunRequest::default()).expect("one with a folder of its own needs no repository");
+
+    std::fs::rename(&off, &mine).unwrap();
+    fx.host.start(&made.id, &process.id, RunRequest::default()).unwrap();
+    for _ in 0..100 {
+        if std::fs::read_to_string(&out).is_ok_and(|text| !text.is_empty()) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), mine.to_string_lossy());
+}

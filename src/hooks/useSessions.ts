@@ -6,7 +6,7 @@ import { client } from '../lib/client';
 import * as api from '../lib/api';
 import { applyUpdated, editQueue, editRegistry, inOrder, withListed, type SessionChange } from '../lib/sessionList';
 import { keptSessions, LOCAL, machineOfSession, newIdOf } from '../lib/client/registry';
-import { showToast } from '../lib/toasts';
+import { showFailure } from '../lib/failure';
 import { reloadBotFaces } from './useBotFaces';
 import { drafts } from './useDraft';
 import { useWorkspaceMachines } from './useEnvLinks';
@@ -39,11 +39,6 @@ const RETRY_MAX_MS = 30_000;
 
 const askedKey = (envId: string, workspaceId: string) => `${envId}\0${workspaceId}`;
 const orderKey = (workspaceId: string) => `session_order:${workspaceId}`;
-
-/** The toast of a change the daemon did not take. */
-export function showFailure(title: string, failure: unknown): void {
-  showToast({ title, body: failure instanceof Error ? failure.message : String(failure), source: 'error', target: null });
-}
 
 /** Sessions heard of, each added to its workspace's list if that is loaded and lacks it. */
 function withHeard(registry: Registry, sessions: Session[]): Registry {

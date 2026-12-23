@@ -1,11 +1,12 @@
 // The machine a new session starts on, as a fact on its first screen that opens
-// the list of them, each with how it stands for this workspace. The same list,
-// keys and focus as the worktree's.
+// the list of them, each with how it stands for this workspace; the ones it
+// isn't on come apart, and picking one there puts it on it. The same list, keys
+// and focus as the worktree's.
 import { Popover } from "@base-ui/react/popover";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { EnvGlyph } from "../../chrome/EnvBits";
-import { ListNote, PopupSearch, ROW } from "../../chrome/kit";
+import { GroupHeader, ListNote, PopupSearch, ROW } from "../../chrome/kit";
 import { useNow } from "../../hooks/useNow";
 import { LOCAL } from "../../lib/client/route";
 import { fuzzyMatch } from "../../lib/fuzzy";
@@ -32,15 +33,16 @@ export function MachineFact({
   const now = useNow(60_000, open);
 
   const needle = query.trim();
-  const rows = needle
+  const found = needle
     ? machines
         .map((item, at) => ({ item, at, hit: fuzzyMatch(needle, item.name) }))
         .filter((row) => row.hit !== null)
         .sort((a, b) => b.hit!.score - a.hit!.score || a.at - b.at)
         .map((row) => row.item)
     : machines;
+  const rows = [...found.filter((item) => item.here), ...found.filter((item) => !item.here)];
   const active = rows.length === 0 ? -1 : Math.min(cursor, rows.length - 1);
-  const currentIndex = Math.max(0, machines.findIndex((item) => item.envId === current.envId));
+  const currentIndex = Math.max(0, (needle ? machines : rows).findIndex((item) => item.envId === current.envId));
 
   const openChange = (next: boolean) => {
     if (next) {
@@ -119,26 +121,33 @@ export function MachineFact({
               {rows.map((item, index) => {
                 const note = machineNote(item, now);
                 const off = !pickable(item);
+                const added = item.state === "setup";
                 return (
-                  <div
-                    key={item.envId}
-                    role="option"
-                    aria-selected={index === active}
-                    aria-disabled={off || undefined}
-                    data-index={index}
-                    data-highlighted={index === active ? "" : undefined}
-                    onMouseMove={() => index !== active && setCursor(index)}
-                    onClick={() => pick(item)}
-                    title={note ? `${item.name}: ${note}` : item.name}
-                    className={`${ROW} ${note ? "h-auto! py-1.5" : ""} ${off ? "text-text-muted" : ""}`}
-                  >
-                    <EnvGlyph remote={item.envId !== LOCAL} className={`size-3.5 ${off ? "opacity-50" : ""}`} />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate">{item.name}</span>
-                      {note && <span className="truncate text-[11.5px] text-text-muted">{note}</span>}
-                    </span>
-                    <CheckIcon className={`size-4 shrink-0 ${item.envId === current.envId ? "" : "invisible"}`} />
-                  </div>
+                  <Fragment key={item.envId}>
+                    {!item.here && (index === 0 || rows[index - 1]!.here) && <GroupHeader>Not on these machines</GroupHeader>}
+                    <div
+                      role="option"
+                      aria-selected={index === active}
+                      aria-disabled={off || undefined}
+                      data-index={index}
+                      data-highlighted={index === active ? "" : undefined}
+                      onMouseMove={() => index !== active && setCursor(index)}
+                      onClick={() => pick(item)}
+                      title={added ? `Put this workspace on ${item.name}` : note ? `${item.name}: ${note}` : item.name}
+                      className={`${ROW} ${note ? "h-auto! py-1.5" : ""} ${off ? "text-text-muted" : ""}`}
+                    >
+                      <EnvGlyph remote={item.envId !== LOCAL} className={`size-3.5 ${off ? "opacity-50" : ""}`} />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate">{item.name}</span>
+                        {note && <span className="truncate text-[11.5px] text-text-muted">{note}</span>}
+                      </span>
+                      {added ? (
+                        <span className="shrink-0 rounded-md bg-text/6 px-2 py-0.5 text-[12px] font-medium">Set up</span>
+                      ) : (
+                        <CheckIcon className={`size-4 shrink-0 ${item.envId === current.envId ? "" : "invisible"}`} />
+                      )}
+                    </div>
+                  </Fragment>
                 );
               })}
             </div>

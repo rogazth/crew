@@ -261,15 +261,23 @@ fn folder(conn: &Connection, id: &str) -> rusqlite::Result<Folder> {
 /// connectors of `old` are the caller's to move: on a machine that follows, they are Central's to say.
 pub(crate) fn fold(conn: &Connection, old: &str, new: &str) -> rusqlite::Result<()> {
     let (was, now) = (folder(conn, old)?, folder(conn, new)?);
-    let both = !was.path.is_empty() && !now.path.is_empty();
-    if both {
-        // What ran in the old folder says so itself from now on: its workspace's is another one.
-        let started = if was.root.is_empty() { &was.path } else { &was.root };
-        conn.execute("UPDATE sessions SET cwd = ?2 WHERE workspace_id = ?1 AND COALESCE(cwd, '') = ''", params![old, started])?;
-        process::pin_cwds(conn, old, &was.path)?;
+    // One taken off this machine has no `path`, and its `root` is still where it was (`central_machines::leave`).
+    let started = |folder: &Folder| if folder.root.is_empty() { folder.path.clone() } else { folder.root.clone() };
+    let moves = now.path.is_empty() && (!was.path.is_empty() || now.root.is_empty());
+    // What ran in the folder that is no longer its workspace's says so itself from now on.
+    let (loses, folder) = if moves { (new, &now) } else { (old, &was) };
+    if !started(folder).is_empty() {
+        conn.execute(
+            "UPDATE sessions SET cwd = ?2 WHERE workspace_id = ?1 AND COALESCE(cwd, '') = ''",
+            params![loses, started(folder)],
+        )?;
+        process::pin_cwds(conn, loses, &if folder.path.is_empty() { started(folder) } else { folder.path.clone() })?;
     }
+    keep_branch_repo(conn, old, new, !now.path.is_empty())?;
     rename_commands(conn, old, new)?;
-    for table in ["sessions", "bots", "processes", "browser_history", "central_proposals", "central_registry_log"] {
+    for table in
+        ["sessions", "bots", "processes", "library_files", "browser_history", "central_proposals", "central_registry_log"]
+    {
         conn.execute(&format!("UPDATE {table} SET workspace_id = ?2 WHERE workspace_id = ?1"), params![old, new])?;
     }
     // One both have stays as `new` has it; the other's row goes with `old`, and its folder stays on disk.
@@ -279,19 +287,39 @@ pub(crate) fn fold(conn: &Connection, old: &str, new: &str) -> rusqlite::Result<
     move_state(conn, old, new)?;
     // A folder half made is finished as the one that stays; with one of its own, there is nothing to finish.
     let half_made = |id: &str| format!("{}{id}", central_registry::PREPARING_KEY);
-    if !both && read_state(conn, &half_made(old))?.is_some() {
+    if moves && read_state(conn, &half_made(old))?.is_some() {
         write_state(conn, &half_made(new), Some("1"))?;
     }
     write_state(conn, &half_made(old), None)?;
     conn.execute("DELETE FROM connector_bindings WHERE scope_kind = 'workspace' AND scope_id = ?1", [old])?;
+    // What was still to come here by itself (`central_to_bring`) goes with it: joining brings nothing by itself.
     conn.execute("DELETE FROM workspaces WHERE id = ?1", [old])?;
-    if !both && !was.path.is_empty() {
+    if moves && !started(&was).is_empty() {
         conn.execute(
             "UPDATE workspaces SET path = ?2, root = ?3, slug = ?4 WHERE id = ?1",
             params![new, was.path, was.root, was.slug],
         )?;
     }
     Ok(())
+}
+
+/// The repository the branches of `old` come from is not lost with its row: with the repositories of
+/// both together, nothing else says which one it was. The one that stays keeps its own, its only one
+/// counting as such while it has a folder here. Asked before any repository moves.
+fn keep_branch_repo(conn: &Connection, old: &str, new: &str, here: bool) -> rusqlite::Result<()> {
+    let Some(theirs) = placement::branch_repo(conn, old)? else { return Ok(()) };
+    if placement::branch_repo(conn, new)?.is_none() {
+        let own: Vec<String> = conn
+            .prepare_cached("SELECT key FROM placement_repos WHERE workspace_id = ?1")?
+            .query_map([new], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let kept = match own.as_slice() {
+            [only] if here => only,
+            _ => &theirs,
+        };
+        placement::set_branch_repo(conn, new, Some(kept))?;
+    }
+    placement::forget(conn, old)
 }
 
 /// Two commands of one workspace are never called the same: one of `old`'s that would be gets a number.

@@ -1,9 +1,11 @@
 // A workspace belongs to no machine. Two that share one list (this Mac keeps it, "studio" follows): one made here
-// asks for no machine and no folder, shows on both at once, and gets its folder where its first session runs. Its
+// says which of them it goes on, shows on both at once, and opens ready, with its folder on this Mac. Its
 // sessions are one list, whichever machine runs each. With studio off nothing changes on the rail: its session says
-// "Off" in its row and where its composer was, and this Mac's go on. Its settings list the machines that have it.
+// "Off" in its row and where its composer was, and this Mac's go on. Its settings say how each machine
+// has its repositories, and which folders are only on one.
 // With the machine that keeps the list off, sessions still start here, and what everyone shares says why it can't change.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import type { Session, Workspace } from "../src/lib/types.ts";
@@ -14,6 +16,7 @@ import {
   launchCrew,
   machineIs,
   MOD,
+  nodeOf,
   openConnectorSettings,
   pressChord,
   remoteRequest,
@@ -97,10 +100,31 @@ after(async () => {
   await studio?.stop();
 });
 
-test("making a workspace asks for no machine and no folder, and both machines list it at once", async () => {
+test("a folder with no address says it is only on this Mac before the workspace is made", async () => {
+  const folders = [await crew.makeRepo(SHOTS ? "photography-and-video-from-the-spring-campaign" : "photos"), await crew.makeRepo("receipts")];
+  await crew.app.evaluate(({ dialog }, paths) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog;
+  }, folders);
+  const dialog = await make("Drafted");
+  await dialog.getByRole("button", { name: "Add folder" }).click();
+  await dialog.locator('[data-draft="receipts"]').getByText("Only on this Mac").waitFor();
+  await shot("00-draft-rows");
+  await dialog.locator('[data-draft="receipts"]').getByRole("button", { name: "Remove receipts" }).click();
+  await dialog.locator("[data-draft]").getByRole("button", { name: /^Remove / }).click();
+  await dialog.getByRole("textbox", { name: "Name" }).fill("");
+  await crew.window.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+});
+
+test("making a workspace starts on this Mac, takes the other with a click, and both machines list it at once", async () => {
   const dialog = await make(NAME);
-  assert.equal(await crew.window.getByText(STUDIO).count(), 0, "no machine is named");
-  assert.equal(await dialog.getByText(/machine/i).count(), 0, "nor asked for");
+  const machines = dialog.locator("[data-machine-picks]");
+  assert.equal((await machines.innerText()).trim(), "This Mac", "no other machine by itself");
+  await machines.click();
+  await crew.window.getByRole("menuitemcheckbox", { name: STUDIO }).click();
+  await crew.window.keyboard.press("Escape");
+  await crew.window.getByRole("menu").waitFor({ state: "detached" });
+  assert.equal((await machines.innerText()).trim(), `This Mac and ${STUDIO}`);
   await shot("01-new-workspace");
   await dialog.getByRole("button", { name: "Create workspace" }).click();
   await dialog.waitFor({ state: "detached" });
@@ -108,18 +132,16 @@ test("making a workspace asks for no machine and no folder, and both machines li
   await crew.window.locator("[data-banner]").getByText(NAME, { exact: true }).waitFor();
 
   made = named(await listHere(), NAME)!;
-  assert.equal(made.path, "", "no folder is made for it yet");
+  assert.notEqual(made.path, "", "it opens with its folder here");
   const other = await waitFor(async () => named(await listThere(), NAME), { message: "studio lists it too" });
   assert.equal(other.id, made.id, "it is the same one on both");
-  assert.equal(other.path, "");
   assert.equal(await workspaceRail(crew).locator('button[data-nav][aria-label="Home"]').count(), 1, "there is one Home");
   await shot("02-nothing-yet");
 });
 
-test("its first session gives it a folder there, and one list has the sessions of both machines", async () => {
+test("it has a folder on both machines, and one list has the sessions of both machines", async () => {
   here = await startChat(crew, "Hello from this Mac", () => crew.request<Session[]>("session_list", { workspaceId: made.id }));
-  assert.notEqual(named(await listHere(), NAME)!.path, "", "this Mac has its folder now");
-  assert.equal(named(await listThere(), NAME)!.path, "", "studio has none until a session runs there");
+  await waitFor(async () => named(await listThere(), NAME)?.path, { message: "studio gets its folder too, with nobody asking", timeout: 30_000 });
 
   there = await remoteRequest<Session>(studio, "session_create", {
     workspaceId: made.id,
@@ -151,13 +173,33 @@ test("its first session gives it a folder there, and one list has the sessions o
   await shot("03-both-machines");
 });
 
-test("its settings list the machines that have it", async () => {
+test("its settings say how each machine has its repositories, and which folders are only on one", async () => {
+  const source = await crew.makeRepo("campaign");
+  await crew.git(crew.root, "clone", "--quiet", "--bare", source, `${source}.git`);
+  await crew.request("workspace_repo_add", { id: made.id, url: `file://${source}.git` });
+  const old = await crew.makeRepo("old-site");
+  await crew.git(crew.root, "clone", "--quiet", "--bare", old, `${old}.git`);
+  await crew.request("workspace_repo_add", { id: made.id, url: `file://${old}.git` });
+  await crew.request("workspace_repo_add", { id: made.id, path: await crew.makeRepo("notes") });
   const dialog = await openSettings();
-  const machines = dialog.locator("[data-workspace-machine]");
-  await waitFor(async () => (await machines.count()) === 2, { message: "both machines are listed" });
-  await dialog.locator(`[data-workspace-machine="${STUDIO}"]`).getByText("On", { exact: true }).waitFor();
-  await machines.last().scrollIntoViewIfNeeded();
+  const row = dialog.locator('[data-repo="campaign"]');
+  await row.locator("[data-summary]").getByText("Ready on both machines").waitFor({ timeout: 30_000 });
+  assert.equal(await row.locator("[data-repo-machine]").count(), 0, "nothing to say, so it is closed");
+  await dialog.locator('[data-repo="old-site"] [data-summary]').getByText("Ready on both machines").waitFor({ timeout: 30_000 });
+  await row.getByRole("button", { name: "Where campaign is" }).click();
+  for (const name of ["This Mac", STUDIO]) await row.locator(`[data-repo-machine="${name}"]`).getByText("Copied by Crew").waitFor();
+  const folder = dialog.locator('[data-only-on="This Mac"] [data-repo="notes"]');
+  await folder.waitFor();
+  assert.equal(await dialog.locator('[data-repo="notes"]').count(), 1);
   await shot("04-settings");
+  await folder.scrollIntoViewIfNeeded();
+  await shot("04-settings-folders");
+
+  const root = named(await listHere(), NAME)!.root!;
+  await dialog.locator('[data-repo="old-site"]').getByRole("button", { name: "Remove old-site" }).click();
+  await dialog.locator('[data-repo="old-site"]').waitFor({ state: "detached" });
+  await waitFor(async () => !named(await listThere(), NAME)!.repos?.some((repo) => repo.name === "old-site"), { message: "studio lets go of it too" });
+  assert.ok(existsSync(path.join(root, "old-site", ".git")), "its files stay");
   await crew.window.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
 });
@@ -193,7 +235,8 @@ test("with studio off the rail stays the same, its session says Off and this Mac
   });
 
   const dialog = await openSettings();
-  await dialog.locator(`[data-workspace-machine="${STUDIO}"]`).getByText(/^Off/).waitFor();
+  await dialog.locator('[data-repo="campaign"]').getByRole("button", { name: "Where campaign is" }).click();
+  await dialog.locator(`[data-repo-machine="${STUDIO}"]`).getByText(/Off/).waitFor();
   await crew.window.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
 
@@ -206,10 +249,10 @@ test("with studio off the rail stays the same, its session says Off and this Mac
 
 test("a workspace with every one of its machines off opens the same, with its sessions", async () => {
   const only = await remoteRequest<Workspace>(studio, "workspace_create", { name: "Only there", path: await crew.makeRepo("only") }).catch(() => null);
-  // A follower makes none by itself: Central makes it, and studio's session gives it its folder.
-  const target = only ?? (await crew.request<Workspace>("central_workspace_create", { name: "Only there", sources: [] }));
+  // A follower makes none by itself: Central makes it, for studio alone.
+  const target = only ?? (await crew.request<Workspace>("central_workspace_create", { name: "Only there", repos: [], machines: [await nodeOf(crew, studio)] }));
   await workspaceMark(crew, "Only there").waitFor();
-  await waitFor(async () => named(await listThere(), "Only there") !== undefined, { message: "studio has it" });
+  await waitFor(async () => named(await listThere(), "Only there")?.path, { message: "studio has it" });
   const alone = await remoteRequest<Session>(studio, "session_create", {
     workspaceId: target.id,
     kind: "terminal",
@@ -229,9 +272,9 @@ test("a workspace with every one of its machines off opens the same, with its se
   await workspaceMark(crew, "Only there").click();
   await crew.window.locator("[data-banner]").getByText("Only there", { exact: true }).waitFor();
   await sessionRow(crew, alone).locator("[data-off]").waitFor();
-  // A new session is not stuck with it: this Mac stands in.
-  await crew.window.locator("[data-workspace-start] [data-machine-fact]").getByText("This Mac").waitFor();
-  assert.equal(await offRow().count(), 0, "the composer is there");
+  // Its only machine is off, and it isn't put on this Mac by itself: that is a pick away.
+  await offRow().getByText(new RegExp(`${STUDIO} is off`)).waitFor();
+  assert.equal(named(await listHere(), "Only there")!.path, "", "nothing of it on this Mac");
   await shot("06-all-off");
   await sessionRow(crew, alone).click({ force: true });
   await offRow().waitFor();
@@ -245,7 +288,8 @@ test("with the machine that keeps the list off, work goes on and what is shared 
   const { window } = crew;
   await openConnectorSettings(crew);
   await window.getByRole("button", { name: "Machines", exact: true }).click();
-  await window.getByRole("button", { name: "Change Central" }).click();
+  await window.getByRole("article").filter({ has: window.getByText("Central", { exact: true }) }).getByRole("button", { name: /^More for/ }).click();
+  await window.getByRole("menuitem", { name: "Change Central" }).click();
   const change = window.getByRole("dialog", { name: "Change Central" });
   await change.getByRole("combobox", { name: "Central" }).click();
   await window.getByRole("option", { name: new RegExp(STUDIO) }).click();

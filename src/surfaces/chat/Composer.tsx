@@ -17,6 +17,7 @@ import type { PromptHandle } from "./PromptEditor";
 import { PromptWell } from "./PromptWell";
 import type { TabMention } from "../../lib/tabMentions";
 import { AgentsClip, type AgentsLine, SubAgentsSegment, ContextRing, QuotaSegment, SendButton, SessionRemoteSegment, WorktreeSegment } from "./ComposerParts";
+import { SetupClip } from "./SetupClip";
 import { AgentPagesSegment } from "../browser/AgentPages";
 
 type Props = {
@@ -147,10 +148,16 @@ export function Composer({
       : centered
         ? "Ask anything…"
         : `Message${shortName}…`;
+  // A thread's composer sits beside its chat's, which has it.
+  const setupClip = escBack ? null : <SetupClip workspaceId={session.workspaceId} roomy={centered} />;
   return (
     <div className={`ds-composer-wrap @container relative mx-auto w-full max-w-chat shrink-0 px-6 ${centered ? "py-1" : "pb-2"}`}>
       {/* It tucks behind the well's top edge. */}
-      {agentsLine && !centered && <AgentsClip line={agentsLine} />}
+      {agentsLine && !centered ? (
+        <AgentsClip line={agentsLine} idle={setupClip} />
+      ) : (
+        setupClip
+      )}
       <PromptWell
         ref={field}
         session={session.id}

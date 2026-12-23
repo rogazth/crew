@@ -137,7 +137,9 @@ test("a machine that is off when Crew opens keeps its workspaces on the rail, an
     // Hovering the mark tells which machine has it; this Mac's names none.
     const remoteCard = await peekOf(crew, "web");
     assert.deepEqual(remoteCard.machines, ["homepc"]);
-    assert.ok(remoteCard.text.includes(web), "the card shows the folder on the machine");
+    const there = (await remoteRequest<Workspace[]>(remote, "workspace_list")).find((row) => row.id === created.id)!;
+    assert.equal(there.path, there.root, "it works in a folder of its own since that machine started again");
+    assert.ok(remoteCard.text.includes(there.path), "the card shows the folder on the machine");
     const localCard = await peekOf(crew, "app");
     assert.deepEqual(localCard.machines, []);
     assert.doesNotMatch(localCard.text, /homepc|This Mac/);

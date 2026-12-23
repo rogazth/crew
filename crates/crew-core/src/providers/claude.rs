@@ -696,10 +696,10 @@ pub fn tool_results_from_user_message(rec: &Map<String, Value>) -> Vec<ToolResul
 pub const SHARE_TOOL: &str = "SendUserFile";
 
 /// What the row shows of what came back: the files `SendUserFile` sent, or
-/// the images in the result.
-pub fn tool_result_files(name: &str, input: &Map<String, Value>, result: &ToolResult) -> Vec<AttachedFile> {
+/// the images in the result. `at` is when, for a history read again.
+pub fn tool_result_files(name: &str, input: &Map<String, Value>, result: &ToolResult, at: Option<i64>) -> Vec<AttachedFile> {
     if name != SHARE_TOOL {
-        return crate::media::images(Some(&result.raw));
+        return crate::media::images(Some(&result.raw), at);
     }
     input
         .get("files")

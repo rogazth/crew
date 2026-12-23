@@ -22,10 +22,11 @@ import { approvalBy } from "../../lib/transcriptRows";
 import { ControlRow, NamedAgent } from "./Orchestration";
 import { FailedCross, STEP_ROW, StepNode } from "./StepLine";
 import { answerSummary, awaitsUser, isOpen, type Answers, type ApprovalDecision, type AttachedFile, type Block } from "../../lib/blocks";
-import { useImageSrc } from "../../hooks/useImageSrc";
+import { useImage } from "../../hooks/useImage";
+import { titleOf } from "../../lib/goneFile";
 import { glyphKind, hasBody, toolLine, type ToolGlyphKind } from "../../lib/toolDetail";
 import { ApprovalCard } from "./ApprovalCard";
-import { AttachmentStrip, Lightbox } from "./Attachments";
+import { AttachmentStrip, GoneImage, Lightbox } from "./Attachments";
 import { QuestionCard } from "./QuestionCard";
 import { AccessCard } from "../browser/AccessCard";
 import { useAccessRequestOf } from "../browser/useBrowserAccess";
@@ -383,11 +384,11 @@ function RollingLine({ text }: { text: string }) {
 
 /** A capture the run took, small under its line; it opens in the viewer. */
 function Capture({ file, enter, more, onOpen }: { file: AttachedFile; enter: boolean; /** The tile stands for this many captures, itself among them: it shows the count over its picture. */ more?: number; onOpen: () => void }) {
-  const src = useImageSrc(file.path, useChatEnv());
-  const label = more ? `${more} more captures` : `Open ${file.name}`;
+  const { src, gone } = useImage(file.path, useChatEnv());
+  const label = more ? `${more} more captures` : `Open ${titleOf(file, gone)}`;
   return (
-    <button type="button" onClick={onOpen} title={more ? label : file.name} aria-label={label} className={enter ? "crew-capture crew-capture-in" : "crew-capture"}>
-      {src ? <img src={src} alt="" /> : null}
+    <button type="button" onClick={onOpen} title={more ? label : titleOf(file, gone)} aria-label={label} className={enter ? "crew-capture crew-capture-in" : "crew-capture"}>
+      {src ? <img src={src} alt="" /> : gone && !more ? <GoneImage path={file.path} small /> : null}
       {more ? <span className="crew-capture-more">+{more}</span> : null}
     </button>
   );

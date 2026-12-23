@@ -1,5 +1,5 @@
 //! `workspace_prepare`: gets a workspace of the list ready on this machine
-//! before anything runs in it (`docs/proposals/workspaces-multi-entorno.md`).
+//! because a person wants it here (`docs/proposals/workspaces-multi-entorno.md`).
 //! It reads this machine's own copy of the list, so it works while Central is off.
 
 use std::sync::Mutex;
@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::{block, json, parse, Hosts};
 
 /// Two windows can ask for the same one at once, and each would start its clones.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+pub(super) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 pub(crate) async fn dispatch(hosts: &Hosts, params: Value) -> Result<Value, String> {
     let Id { id } = parse(params)?;
@@ -21,7 +21,8 @@ pub(crate) async fn dispatch(hosts: &Hosts, params: Value) -> Result<Value, Stri
     json(block(move || run(&store, &id)).await?)
 }
 
-/// Its folder and its repositories, the ones still to fetch under way. Asked
+/// Its folder and its repositories, the ones still to fetch under way, also
+/// for a workspace that had its folder and not all it works with. Asked
 /// again, nothing is added twice, and the copies that failed are tried again.
 pub(crate) fn run(store: &Store, id: &str) -> Result<Workspace, String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -32,7 +33,8 @@ pub(crate) fn run(store: &Store, id: &str) -> Result<Workspace, String> {
         .filter(|repo| matches!(repo.state.as_str(), "no-access" | "missing"))
         .map(|repo| repo.key)
         .collect();
-    super::registry::prepare(store, id)?;
+    crew_core::central_machines::wanted_here(store, id)?;
+    super::registry::prepare_all(store, id)?;
     for key in failed {
         match placement::retry(store, id, &key) {
             Ok(repo) if repo.state == "cloning" => crate::start_clone(store.clone(), id.to_string(), key),
