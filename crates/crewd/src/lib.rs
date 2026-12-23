@@ -4773,14 +4773,17 @@ mod tests {
             let payload = serde_json::json!({ "token": token, "method": method, "params": params });
             std::thread::spawn(move || unix_call(&socket, &payload)).join().unwrap()
         };
-        let listed = shim("tools/list", serde_json::json!({ "_crewConnector": "fake" }));
+        let listed = shim("tools/list", serde_json::json!({ "_crewConnector": "fake_crew" }));
         let names: Vec<&str> =
             listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["search", "create_page"], "{listed}");
-        let called =
-            shim("tools/call", serde_json::json!({ "_crewConnector": "fake", "name": "search", "arguments": { "text": "hi" } }));
+        let called = shim(
+            "tools/call",
+            serde_json::json!({ "_crewConnector": "fake_crew", "name": "search", "arguments": { "text": "hi" } }),
+        );
         assert_eq!(called["result"]["structuredContent"]["arguments"]["text"], "hi", "{called}");
-        let off = shim("tools/call", serde_json::json!({ "_crewConnector": "fake", "name": "delete_page", "arguments": {} }));
+        let off =
+            shim("tools/call", serde_json::json!({ "_crewConnector": "fake_crew", "name": "delete_page", "arguments": {} }));
         assert_eq!(off["result"]["isError"], true, "{off}");
         let other = shim("tools/call", serde_json::json!({ "_crewConnector": "notion", "name": "search", "arguments": {} }));
         assert!(other["result"]["content"][0]["text"].as_str().unwrap().contains("not on for this session"), "{other}");
@@ -4790,11 +4793,11 @@ mod tests {
         let workspace = session::get(&store, session_id.clone()).unwrap().unwrap().workspace_id;
         let elsewhere = serde_json::json!({ "accountId": account.id, "workspaces": ["elsewhere"] });
         assert!(rpc(&mut ws, 64, "account_workspaces_set", elsewhere).await.error.is_none());
-        let listed = shim("tools/list", serde_json::json!({ "_crewConnector": "fake" }));
+        let listed = shim("tools/list", serde_json::json!({ "_crewConnector": "fake_crew" }));
         assert_eq!(listed["result"]["tools"], serde_json::json!([]), "{listed}");
         let here = serde_json::json!({ "accountId": account.id, "workspaces": [workspace] });
         assert!(rpc(&mut ws, 66, "account_workspaces_set", here).await.error.is_none());
-        let listed = shim("tools/list", serde_json::json!({ "_crewConnector": "fake" }));
+        let listed = shim("tools/list", serde_json::json!({ "_crewConnector": "fake_crew" }));
         assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(2), "{listed}");
         // No call from the window's own token: connectors answer sessions.
         let theirs = rpc(&mut ws, 65, "account_remove", serde_json::json!({ "accountId": account.id })).await;
@@ -4871,7 +4874,7 @@ mod tests {
         let call = |text: &str| {
             let socket = info.socket_path.clone();
             let payload = serde_json::json!({ "token": token, "method": "tools/call",
-                "params": { "_crewConnector": "fake", "name": "search", "arguments": { "text": text } } });
+                "params": { "_crewConnector": "fake_crew", "name": "search", "arguments": { "text": text } } });
             std::thread::spawn(move || unix_call(&socket, &payload)).join().unwrap()
         };
         let called = call("hi");
@@ -5040,7 +5043,7 @@ mod tests {
         let token = bridge_b.mint(&session_id);
         let call = move |arguments: Value| {
             let payload = serde_json::json!({ "token": token, "method": "tools/call",
-                "params": { "_crewConnector": "fake", "name": "create_page", "arguments": arguments } });
+                "params": { "_crewConnector": "fake_crew", "name": "create_page", "arguments": arguments } });
             let socket = info.socket_path.clone();
             std::thread::spawn(move || unix_call(&socket, &payload))
         };
@@ -5204,7 +5207,7 @@ mod tests {
         let token = bridge_b.mint(&session_id);
         let call = move |tool: &str, arguments: Value| {
             let payload = serde_json::json!({ "token": token, "method": "tools/call",
-                "params": { "_crewConnector": "fake", "name": tool, "arguments": arguments } });
+                "params": { "_crewConnector": "fake_crew", "name": tool, "arguments": arguments } });
             unix_call(&info.socket_path, &payload)
         };
         (a, b, road, fake, call, wb, dir_a)

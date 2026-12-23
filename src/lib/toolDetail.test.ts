@@ -248,6 +248,7 @@ describe("a Crew tool's title", () => {
     expect(prettyTitle("Crew Release notes", "mcp__crew__start_session")).toBe("Crew Release notes");
     expect(prettyTitle("Crew daemon is not reachable", "Bash")).toBe("Crew daemon is not reachable");
     expect(prettyTitle("mcp__chrome-devtools__take_snapshot")).toBe("chrome-devtools: take snapshot");
+    expect(prettyTitle("mcp__figma_crew__get_file")).toBe("figma: get file");
   });
 
   it("writes again an MCP title saved with the old separator", () => {

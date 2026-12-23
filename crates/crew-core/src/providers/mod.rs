@@ -582,9 +582,12 @@ pub fn mcp_name(name: &str) -> Option<(String, String)> {
 }
 
 /// The row line for an MCP call: `chrome-devtools: take snapshot`. Servers a
-/// connector names `claude_ai_Notion` read as `Notion`.
+/// connector names `claude_ai_Notion` read as `Notion`, and one of Crew's own
+/// connectors, `notion_crew`, as `notion`.
 pub fn mcp_label(server: &str, tool: &str) -> String {
-    let server = server.strip_prefix("claude_ai_").unwrap_or(server).replace('_', " ");
+    let server = server.strip_prefix("claude_ai_").unwrap_or(server);
+    let server = server.strip_suffix(crate::connectors::SERVER_SUFFIX).filter(|bare| !bare.is_empty()).unwrap_or(server);
+    let server = server.replace('_', " ");
     format!("{server}: {}", tool.replace(['_', '-'], " "))
 }
 

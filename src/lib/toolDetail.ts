@@ -1,5 +1,6 @@
 import { botLabel } from "./botNames";
 import type { Block, TodoItem, ToolDetail } from "./protocol";
+import { bareServerName } from "./serverNames";
 
 export type { ToolDetail };
 
@@ -43,7 +44,7 @@ function host(url: string): string {
  * before it did still carry the raw name.
  */
 export function mcpLabel(server: string, tool: string): string {
-  const host = server.replace(/^claude_ai_/, "").replace(/_/g, " ");
+  const host = bareServerName(server).replace(/_/g, " ");
   return `${host}: ${tool.replace(/[_-]/g, " ")}`;
 }
 

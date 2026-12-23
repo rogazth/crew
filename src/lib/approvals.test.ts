@@ -32,6 +32,7 @@ describe("an approval's headline, whichever CLI asked", () => {
       aside: "Atlassian",
     });
     expect(describeApproval("mcp__claude_ai_Notion__notion-fetch", {}, "Notion · notion fetch").aside).toBe("Notion");
+    expect(describeApproval("mcp__google_drive_crew__read_file", {}, "google drive: read file").aside).toBe("Google drive");
   });
 
   it("says what the web calls reach", () => {

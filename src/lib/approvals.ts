@@ -5,6 +5,8 @@
  * reads the same for the same kind of call.
  */
 
+import { bareServerName } from "./serverNames";
+
 export type ApprovalKind =
   | "shell"
   | "edit"
@@ -67,9 +69,9 @@ const FETCH = /^(webfetch|web_fetch|fetch)$/i;
 const WEBSEARCH = /^(websearch|web_search)$/i;
 const MCP = /^mcp__(.+?)__(.+)$/;
 
-/** "claude_ai_Notion" → "Notion", "chrome-devtools" → "Chrome devtools". */
+/** "claude_ai_Notion" and "notion_crew" → "Notion", "chrome-devtools" → "Chrome devtools". */
 function serverName(raw: string): string {
-  const name = raw.replace(/^claude_ai_/, "").replace(/[_-]+/g, " ").trim();
+  const name = bareServerName(raw).replace(/[_-]+/g, " ").trim();
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 

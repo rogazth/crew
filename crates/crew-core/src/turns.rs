@@ -6658,10 +6658,10 @@ mod mailbox_tests {
         turn(&world, &coder, "hello");
         let launched = first_launch(&world);
         let servers = &launched["config"]["mcp"]["servers"];
-        let notion = &servers["notion"];
+        let notion = &servers["notion_crew"];
         let crew = &servers["crew"];
         let exe = crew["command"][0].clone();
-        assert_eq!(notion["command"], json!([exe, "--mcp-connector", "notion", "--workspace", ws]), "{servers}");
+        assert_eq!(notion["command"], json!([exe, "--mcp-connector", "notion_crew", "--workspace", ws]), "{servers}");
         assert_eq!(notion["environment"], crew["environment"], "{servers}");
         assert!(notion.get("codemode").is_none(), "{servers}");
         assert_eq!(launched["config"]["permissions"], json!([{ "action": "crew_*", "resource": "*", "effect": "allow" }]));
@@ -6710,7 +6710,10 @@ mod mailbox_tests {
         turn(&world, &coder, "again");
         let after_off = changes(&world);
         assert_eq!(after_off.len(), 1, "{after_off:?}");
-        assert_eq!((&after_off[0]["method"], &after_off[0]["path"]), (&json!("DELETE"), &json!("/api/experimental/mcp/notion")));
+        assert_eq!(
+            (&after_off[0]["method"], &after_off[0]["path"]),
+            (&json!("DELETE"), &json!("/api/experimental/mcp/notion_crew"))
+        );
 
         crate::connectors::set_workspaces(store, &account.id, Some(&[ws.clone()])).expect("on");
         turn(&world, &coder, "once more");
@@ -6722,7 +6725,7 @@ mod mailbox_tests {
         let command = &put["body"]["config"]["command"];
         assert_eq!(
             command.as_array().map(|c| c[1..].to_vec()),
-            Some(vec![json!("--mcp-connector"), json!("notion"), json!("--workspace"), json!(ws)])
+            Some(vec![json!("--mcp-connector"), json!("notion_crew"), json!("--workspace"), json!(ws)])
         );
         assert!(put["body"]["config"]["environment"].get("CREW_TOKEN").is_some(), "{put}");
 

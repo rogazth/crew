@@ -125,7 +125,8 @@ impl Machine {
     fn calling(&self, slug: &str, arguments: Value) -> tokio::task::JoinHandle<Value> {
         let bridge = &self.on.as_ref().expect("on").1;
         let (socket, token) = (bridge.socket_path(), bridge.mint(&self.bot));
-        let params = json!({ "_crewConnector": slug, "name": "search", "arguments": arguments });
+        let server = format!("{slug}{}", crew_core::connectors::SERVER_SUFFIX);
+        let params = json!({ "_crewConnector": server, "name": "search", "arguments": arguments });
         tokio::task::spawn_blocking(move || {
             let mut stream = std::os::unix::net::UnixStream::connect(socket).expect("the bridge");
             writeln!(stream, "{}", json!({ "token": token, "method": "tools/call", "params": params })).expect("write");
