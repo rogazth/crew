@@ -833,7 +833,7 @@ function contextMenu(
           ...(incognito ? [] : [{ label: "Open Link in Incognito Tab", click: open(true) }]),
           { label: "Open Link in Default Browser", click: () => void openExternal(params.linkURL) },
           { type: "separator" },
-          { label: "Save Link As…", click: saveAs(params.linkURL) },
+          { label: "Save Link As", click: saveAs(params.linkURL) },
           { label: "Copy Link", click: () => clipboard.writeText(params.linkURL) },
         ]
       : [],
@@ -851,7 +851,7 @@ function contextMenu(
                 },
               ]
             : []),
-          { label: "Save Image As…", click: saveAs(params.srcURL) },
+          { label: "Save Image As", click: saveAs(params.srcURL) },
           { label: "Copy Image", click: () => guest.copyImageAt(params.x, params.y) },
           { label: "Copy Image Address", click: () => clipboard.writeText(params.srcURL) },
         ]
@@ -873,7 +873,7 @@ function contextMenu(
     { label: "Forward", enabled: history.canGoForward(), click: () => history.goForward() },
     { label: "Reload", click: () => guest.reload() },
   ]);
-  group([{ label: "Print…", click: () => guest.print() }]);
+  group([{ label: "Print", click: () => guest.print() }]);
   group([{ label: "Inspect Element", click: () => guest.inspectElement(params.x, params.y) }]);
   return items;
 }

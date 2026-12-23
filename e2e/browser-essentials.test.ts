@@ -145,7 +145,7 @@ test("the ⋯ menu closes when its tab is switched away from with the keyboard",
   await crew.window.getByRole("button", { name: "More" }).click();
   const menu = crew.window.getByRole("menu", { name: "More" });
   await menu.waitFor();
-  await menu.getByRole("menuitem", { name: "Print…" }).waitFor();
+  await menu.getByRole("menuitem", { name: "Print" }).waitFor();
   await pressChord(crew, `${MOD}+Shift+[`);
   await menu.waitFor({ state: "detached" });
 });

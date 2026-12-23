@@ -9,7 +9,7 @@ export function buildMenu({ quitAndStopEverything }: Actions): Menu {
       label: "Crew",
       submenu: [
         { role: "about" },
-        { label: "Check for Updates\u2026", click: checkFromMenu },
+        { label: "Check for Updates", click: checkFromMenu },
         { type: "separator" },
         { role: "hide" },
         { role: "hideOthers" },

@@ -130,13 +130,13 @@ export function BrowserMenu({
                 <PlusIcon className="size-3.5" />
               </Menu.Item>
             </div>
-            <Item icon={SearchIcon} label="Find…" command="find" onClick={onFind} />
-            <Item icon={PrinterIcon} label="Print…" onClick={onPrint} />
+            <Item icon={SearchIcon} label="Find" command="find" onClick={onFind} />
+            <Item icon={PrinterIcon} label="Print" onClick={onPrint} />
 
             <Separator />
 
             <Item icon={HistoryIcon} label="History" command="open-history" onClick={onHistory} />
-            {canImport && <Item icon={CookieIcon} label="Import cookies…" onClick={onImportCookies} />}
+            {canImport && <Item icon={CookieIcon} label="Import cookies" onClick={onImportCookies} />}
             {onSiteInfo && <Item icon={ShieldIcon} label="Site permissions" onClick={onSiteInfo} />}
             <Item icon={CodeXmlIcon} label="Developer tools" command="browser-devtools" onClick={onDevTools} />
             <Submenu icon={DOCKS[devtoolsDock].icon} label="Developer tools position">

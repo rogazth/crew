@@ -9,13 +9,14 @@ const electron = vi.hoisted(() => ({
   menu: [] as { label: string; click: () => void }[],
   fetch: vi.fn(async (_url: string, _init?: { headers?: Headers }) => new Response("ok")),
   save: vi.fn(),
+  copy: vi.fn(async () => {}),
   message: vi.fn(async () => ({ response: 0 })),
 }));
 
 vi.mock("electron", () => ({
   app: { getPath: () => "/tmp" },
   BrowserWindow: { fromWebContents: () => null },
-  clipboard: {},
+  clipboard: { write: electron.copy },
   ClipboardItem: class {},
   dialog: { showSaveDialog: electron.save, showMessageBox: electron.message },
   ipcMain: { handle: (channel: string, handler: unknown) => electron.handlers.set(channel, handler), on: () => {} },
@@ -25,7 +26,7 @@ vi.mock("electron", () => ({
       return { popup: () => {} };
     },
   },
-  nativeImage: {},
+  nativeImage: { createFromDataURL: () => ({ isEmpty: () => false, toPNG: () => Buffer.from("hi") }) },
   net: { fetch: electron.fetch },
   protocol: {},
   shell: {},
@@ -58,7 +59,7 @@ describe("Save Image As", () => {
   const saveTo = (filePath: string | undefined) => {
     electron.save.mockResolvedValueOnce({ canceled: !filePath, filePath });
     const outcome = call(FILE_CHANNELS.imageMenu, image);
-    electron.menu.find((item) => item.label === "Save Image As…")!.click();
+    electron.menu.find((item) => item.label === "Save Image As")!.click();
     return outcome;
   };
 
@@ -71,5 +72,24 @@ describe("Save Image As", () => {
     electron.message.mockClear();
     expect(await saveTo(undefined)).toBe(null);
     expect(electron.message).not.toHaveBeenCalled();
+  });
+});
+
+describe("Copy Image", () => {
+  const copy = () => {
+    const outcome = call(FILE_CHANNELS.imageMenu, { src: "data:image/png;base64,aGk=", name: "a.png", x: 0, y: 0 });
+    electron.menu.find((item) => item.label === "Copy Image")!.click();
+    return outcome;
+  };
+
+  it("says so when the clipboard refuses it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    electron.copy.mockRejectedValueOnce(new Error("clipboard is busy"));
+    expect(await copy()).toBe("failed");
+    warn.mockRestore();
+  });
+
+  it("says it was copied only once it is", async () => {
+    expect(await copy()).toBe("copied");
   });
 });

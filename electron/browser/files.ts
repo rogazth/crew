@@ -307,6 +307,10 @@ function popImageMenu(contents: WebContents, image: ImageMenuRequest): Promise<I
       else await clipboard.write([new ClipboardItem({ "image/png": new Blob([new Uint8Array(native.toPNG())], { type: "image/png" }) })]);
       resolve("copied");
     };
+    const copyFailed = (error: unknown) => {
+      console.warn("Could not copy an image", error);
+      resolve("failed");
+    };
     const save = async () => {
       picked = true;
       const options = { defaultPath: path.join(app.getPath("downloads"), image.name) };
@@ -323,8 +327,8 @@ function popImageMenu(contents: WebContents, image: ImageMenuRequest): Promise<I
       resolve("saved");
     };
     Menu.buildFromTemplate([
-      { label: "Copy Image", click: () => void copy().catch(() => resolve(null)) },
-      { label: "Save Image As…", click: () => void save() },
+      { label: "Copy Image", click: () => void copy().catch(copyFailed) },
+      { label: "Save Image As", click: () => void save() },
     ]).popup({
       ...(window ? { window } : {}),
       x: Math.round(image.x),

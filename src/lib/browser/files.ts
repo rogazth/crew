@@ -42,7 +42,7 @@ export function opensAsProgram(path: string): boolean {
 /** The image a right click landed on: its bytes as a `data:` URL, the name to save it under, where the pointer is. */
 export type ImageMenuRequest = { src: string; name: string; x: number; y: number };
 /** What the person picked from it, once done: nothing when the menu closed or the save was cancelled. */
-export type ImageMenuOutcome = "copied" | "saved" | null;
+export type ImageMenuOutcome = "copied" | "saved" | "failed" | null;
 
 /**
  * Where a file opens. `browser`: a page tab, Chromium's own viewer, with

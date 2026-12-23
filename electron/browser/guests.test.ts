@@ -481,9 +481,9 @@ describe("the context menu", () => {
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, isEditable: true });
     expect(labels()).toEqual(
-      expect.arrayContaining(["cut", "copy", "paste", "selectAll", "Back", "Forward", "Reload", "Print…", "Inspect Element"]),
+      expect.arrayContaining(["cut", "copy", "paste", "selectAll", "Back", "Forward", "Reload", "Print", "Inspect Element"]),
     );
-    click("Print…");
+    click("Print");
     expect(guest.print).toHaveBeenCalled();
   });
 
@@ -491,7 +491,7 @@ describe("the context menu", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, linkURL: "https://b.com/file.zip" });
-    click("Save Link As…");
+    click("Save Link As");
     expect(guest.downloadURL).toHaveBeenCalledWith("https://b.com/file.zip");
     const item = downloadItem("https://b.com/file.zip");
     electron.sessionHandlers.get("will-download")?.({}, item, guest);
@@ -505,7 +505,7 @@ describe("the context menu", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, mediaType: "image", hasImageContents: true, srcURL: "https://a.com/i.png" });
-    expect(labels()).toEqual(expect.arrayContaining(["Open Image in New Tab", "Save Image As…", "Copy Image"]));
+    expect(labels()).toEqual(expect.arrayContaining(["Open Image in New Tab", "Save Image As", "Copy Image"]));
     click("Open Image in New Tab");
     expect(host.sent).toContainEqual([
       "browser:open-tab",
@@ -513,7 +513,7 @@ describe("the context menu", () => {
     ]);
     guest.emit("context-menu", {}, { ...params, mediaType: "image", hasImageContents: true, srcURL: "data:image/png;base64,AA" });
     expect(labels()).not.toContain("Open Image in New Tab");
-    expect(labels()).toContain("Save Image As…");
+    expect(labels()).toContain("Save Image As");
   });
 });
 
