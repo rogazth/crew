@@ -7,7 +7,7 @@ import { CHANNELS } from "../src/lib/browser/bridge";
 import { LOCAL } from "../src/lib/client/route";
 import { isMachineAlias } from "../src/lib/browser/machines";
 import type { RemoteEnv } from "../src/lib/protocol";
-import { DEFAULT_PORT, INSTALL_JOB, type InstallInput, type ManualRemote, type RemoteUpdateResult, type RemoteUpdateState } from "../src/lib/remotes";
+import { compareVersions, DEFAULT_PORT, INSTALL_JOB, type InstallInput, type ManualRemote, type RemoteUpdateResult, type RemoteUpdateState } from "../src/lib/remotes";
 import { setRemoteResolver } from "./browser/files";
 import { setMachines } from "./browser/guests";
 import type { Upstream } from "./browser/remote-proxy";
@@ -167,7 +167,7 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
           );
           if (same) {
             throw new Error(
-              `That machine is already in Crew as ${same.name} (${ip}). To reach it through ${target.destination}, use Edit… in ${same.name}'s menu.`,
+              `That machine is already in Crew as ${same.name} (${ip}). To reach it through ${target.destination}, use Edit in ${same.name}'s menu.`,
             );
           }
         },
@@ -218,6 +218,14 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
     }
   };
 
+  /** This Mac's crewd version; null when it does not answer. */
+  async function localVersion(): Promise<string | null> {
+    const info = getDaemon();
+    if (!info) return null;
+    const url = new URL(info.url);
+    return (await peek(url.hostname, Number(url.port), info.token).catch(() => null))?.version || null;
+  }
+
   async function updateMachine(row: RemoteEnv): Promise<{ warning: string | null }> {
     if (busy.has(row.id)) throw new Error(`${row.name} is busy with another job`);
     busy.add(row.id);
@@ -232,6 +240,13 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
       });
       await putToken(row.id, paired.token);
       machinesChanged();
+      // The crewd this app carries for Linux can be older than its own (a dev build's is made apart). Said as
+      // done, the machine would be behind still, and updated and restarted again every few minutes.
+      const target = await localVersion();
+      if (target && paired.version && compareVersions(paired.version, target) < 0) {
+        const how = app.isPackaged ? "" : ". This build’s Linux crewd is out of date: run node scripts/crewd-linux.mjs";
+        throw new Error(`It’s still on ${paired.version} after the update${how}`);
+      }
       return { warning: paired.warning ?? null };
     } finally {
       busy.delete(row.id);
@@ -246,12 +261,7 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
       const at = await endpointOf(row);
       return peek(at.host, at.port, token);
     },
-    target: async () => {
-      const info = getDaemon();
-      if (!info) return null;
-      const url = new URL(info.url);
-      return (await peek(url.hostname, Number(url.port), info.token).catch(() => null))?.version || null;
-    },
+    target: localVersion,
     busy: (id) => busy.has(id) || installing !== null,
     update: updateMachine,
     publish: (states: Record<string, RemoteUpdateState>) => broadcast("remotes:update-states", states),
