@@ -1,6 +1,7 @@
 // What a connector's mark and name are drawn from, whether it is installed
 // or only in the registry.
 import type { Connector, RegistryServer } from "../../../lib/protocol";
+import { bareServerName, serverOrigin } from "../../../lib/serverNames";
 
 /** What a mark is drawn from, whether the connector is installed or only in the registry. */
 export type Brand = { id: string; name: string; publisher: string; logo: string | null };
@@ -31,8 +32,13 @@ export const brandOfServer = (server: RegistryServer): Brand => ({
 /** Where a known server's favicon comes from; the rest draw a monogram. */
 const PUBLISHERS: Record<string, string> = { sentry: "sentry.io", linear: "linear.app", context7: "context7.com", figma: "figma.com" };
 
-/** A session's server as the user knows it: Claude prefixes the ones it has from claude.ai. */
-export const serverLabel = (name: string) => name.replace(/^claude\.ai\s+/, "");
+/** A session's server as the user knows it. One of Crew's connectors is shown as a name, not as the slug its CLI needs. */
+export const serverLabel = (name: string) => {
+  const bare = bareServerName(name);
+  if (serverOrigin(name) !== "Crew") return bare;
+  const words = bare.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 /** The brand of a server known only by the name its session gives it. */
 export const brandOfName = (name: string): Brand => {

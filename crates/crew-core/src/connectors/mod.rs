@@ -96,8 +96,12 @@ CREATE TABLE IF NOT EXISTS oauth_clients (
 );
 "#;
 
-/// Crew's own server, which no connector may be named.
-const RESERVED: &[&str] = &["crew"];
+/// What the server name of every connector ends in. A CLI merges Crew's servers
+/// with the user's own by name: under a name the user has too, Claude left the
+/// connector off where theirs was switched off and replaced theirs where it was
+/// on, and Codex refused to start the thread (measured on 2.1.355 and 0.179.0).
+/// It is an ending because opencode allows every tool that starts with `crew_`.
+pub const SERVER_SUFFIX: &str = "_crew";
 
 /* ── Connectors ───────────────────────────────────────────────────────── */
 
@@ -553,7 +557,8 @@ pub fn is_on(account: &ConnectorAccount, session: &Session) -> bool {
 /// One account as one server in a session's spawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundServer {
-    /// What the CLI calls it: `notion`, or `notion_work` beside another.
+    /// What the CLI calls it: `notion_crew`, or `notion_work_crew` beside
+    /// another.
     pub name: String,
     pub account_id: String,
     pub connector_id: String,
@@ -594,19 +599,27 @@ pub fn resolve(store: &Store, session: &Session, name: &str) -> Result<Option<Bo
 }
 
 fn name_servers(bound: &[(Connector, ConnectorAccount)]) -> Vec<BoundServer> {
-    let mut taken: Vec<String> = RESERVED.iter().map(|s| s.to_string()).collect();
+    let mut taken: Vec<String> = Vec::new();
     let mut out = Vec::new();
     for (connector, account) in bound {
-        let base = slug(&connector.name).unwrap_or_else(|| "connector".into());
-        let siblings = bound.iter().filter(|(c, _)| c.id == connector.id).count();
-        let mut name = if siblings > 1 { format!("{base}_{}", slug(&account.label).unwrap_or_default()) } else { base.clone() };
-        if taken.contains(&name) {
-            name = format!("{base}_{}", slug(&account.label).unwrap_or_default());
+        let mut base = slug(&connector.name).unwrap_or_else(|| "connector".into());
+        // `crew_*` is allowed without asking in opencode: that is Crew's own server alone.
+        if base == "crew" || base.starts_with("crew_") {
+            base = format!("connector_{base}");
         }
-        let stem = name.clone();
+        let siblings = bound.iter().filter(|(c, _)| c.id == connector.id).count();
+        let labelled = match slug(&account.label) {
+            Some(label) => format!("{base}_{label}"),
+            None => base.clone(),
+        };
+        let mut stem = if siblings > 1 { labelled.clone() } else { base };
+        if taken.contains(&format!("{stem}{SERVER_SUFFIX}")) {
+            stem = labelled;
+        }
+        let mut name = format!("{stem}{SERVER_SUFFIX}");
         let mut n = 2;
         while taken.contains(&name) {
-            name = format!("{stem}_{n}");
+            name = format!("{stem}_{n}{SERVER_SUFFIX}");
             n += 1;
         }
         taken.push(name.clone());
@@ -715,33 +728,50 @@ mod tests {
         let s = session("s1", "w1", None);
         assert!(bound_servers(&store, &s).unwrap().is_empty());
         set_state(&store, &work.id, AccountState::Connected, None).unwrap();
-        assert_eq!(bound_servers(&store, &s).unwrap()[0].name, "notion");
+        assert_eq!(bound_servers(&store, &s).unwrap()[0].name, "notion_crew");
         let personal = add_account(&store, &c.id, Some("Personal"), None).unwrap();
         set_state(&store, &personal.id, AccountState::Connected, None).unwrap();
         let names: Vec<String> = bound_servers(&store, &s).unwrap().into_iter().map(|b| b.name).collect();
-        assert_eq!(names, ["notion_account_1", "notion_personal"]);
-        assert_eq!(resolve(&store, &s, "notion_personal").unwrap().unwrap().account_id, personal.id);
-        assert!(resolve(&store, &s, "notion").unwrap().is_none());
+        assert_eq!(names, ["notion_account_1_crew", "notion_personal_crew"]);
+        assert_eq!(resolve(&store, &s, "notion_personal_crew").unwrap().unwrap().account_id, personal.id);
+        assert!(resolve(&store, &s, "notion_crew").unwrap().is_none());
     }
 
-    #[test]
-    fn a_connector_is_never_named_crew() {
+    /// The server names one connected account of each of these gets.
+    fn names_of(connectors: &[&str]) -> Vec<String> {
         let store = store();
-        let c = add(
-            &store,
-            NewConnector {
-                name: "Crew".into(),
+        for (at, name) in connectors.iter().enumerate() {
+            let new = NewConnector {
+                name: (*name).into(),
                 registry_name: None,
-                url: "https://x.dev/mcp".into(),
+                url: format!("https://x{at}.dev/mcp"),
                 icon_url: None,
                 description: String::new(),
                 publisher: "x.dev".into(),
-            },
-        )
-        .unwrap();
-        let a = add_account(&store, &c.id, None, None).unwrap();
-        set_state(&store, &a.id, AccountState::Connected, None).unwrap();
-        assert_eq!(bound_servers(&store, &session("s", "w", None)).unwrap()[0].name, "crew_account_1");
+            };
+            let c = add(&store, new).unwrap();
+            let a = add_account(&store, &c.id, None, None).unwrap();
+            set_state(&store, &a.id, AccountState::Connected, None).unwrap();
+        }
+        let mut names: Vec<String> =
+            bound_servers(&store, &session("s", "w", None)).unwrap().into_iter().map(|b| b.name).collect();
+        names.sort();
+        names
+    }
+
+    /// opencode allows `crew_*` without asking, and `crew_tool` reads that
+    /// start as one of Crew's own tools.
+    #[test]
+    fn a_connector_never_passes_for_crews_own_server() {
+        assert_eq!(
+            names_of(&["Crew", "Crew Tools", "Crewmate"]),
+            ["connector_crew_crew", "connector_crew_tools_crew", "crewmate_crew"]
+        );
+    }
+
+    #[test]
+    fn connectors_of_one_name_each_get_their_own() {
+        assert_eq!(names_of(&["Figma", "Figma", "Figma"]), ["figma_account_1_2_crew", "figma_account_1_crew", "figma_crew"]);
     }
 
     #[test]

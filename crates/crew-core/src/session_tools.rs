@@ -5904,9 +5904,9 @@ time.sleep(600)
         w.settle(&id);
         let started = sent(&log, "thread/start");
         let servers = &started[0]["config"]["mcp_servers"];
-        let (crew, notion) = (&servers["crew"], &servers["notion"]);
+        let (crew, notion) = (&servers["crew"], &servers["notion_crew"]);
         assert_eq!(notion["command"], crew["command"], "{servers}");
-        assert_eq!(notion["args"], json!(["--mcp-connector", "notion"]), "{servers}");
+        assert_eq!(notion["args"], json!(["--mcp-connector", "notion_crew"]), "{servers}");
         assert_eq!(notion["env"], crew["env"], "the session's token: {servers}");
         assert!(notion.get("default_tools_approval_mode").is_none(), "{servers}");
         let token = notion["env"]["CREW_TOKEN"].as_str().expect("token");

@@ -606,7 +606,8 @@ test("a session's connectors show under the prompt, a dot says one needs the use
       { name: "docs", status: "connected" },
       { name: "context7", status: "connected" },
       { name: "chrome-devtools", status: "connected" },
-      { name: "figma", status: "connected" },
+      { name: "claude.ai Figma", status: "connected" },
+      { name: "figma_crew", status: "connected" },
       { name: "a-server-with-a-rather-long-name", status: "connected" },
       { name: "off", status: "disabled" },
       { name: "sentry", status: "needs-auth" },
@@ -634,7 +635,7 @@ test("a session's connectors show under the prompt, a dot says one needs the use
     const sheet = crew.window.locator("[data-connectors-sheet]:visible");
     const row = (name: string) => sheet.locator(`[data-server="${name}"]`);
     // What needs the user first, to read: no action on any, no switch, and the way to the page in the header.
-    assert.deepEqual(await sheet.locator("[data-server]").evaluateAll((all) => all.map((one) => one.getAttribute("data-server"))), ["sentry", "broken", "docs", "context7", "chrome-devtools", "figma", "a-server-with-a-rather-long-name"]);
+    assert.deepEqual(await sheet.locator("[data-server]").evaluateAll((all) => all.map((one) => one.getAttribute("data-server"))), ["sentry", "broken", "docs", "context7", "chrome-devtools", "claude.ai Figma", "figma_crew", "a-server-with-a-rather-long-name"]);
     assert.deepEqual(await sheet.getByRole("button").allInnerTexts(), ["Manage"]);
     assert.equal(await sheet.getByRole("switch").count(), 0, "switching one off is the page's");
     assert.equal(await row("off").count(), 0, "one switched off is the page's too");
@@ -642,6 +643,10 @@ test("a session's connectors show under the prompt, a dot says one needs the use
     assert.equal(await row("broken").locator("[data-server-dot]").count(), 1);
     assert.equal(await row("docs").locator("[data-server-dot]").count(), 0, "one that is simply on has no dot");
     assert.equal(await row("broken").getAttribute("title"), "broken: Failed: ENOENT: no such file or directory");
+    // One service from two places: the same name on both, and the tooltip says which is which.
+    assert.deepEqual([(await row("claude.ai Figma").innerText()).trim(), (await row("figma_crew").innerText()).trim()], ["Figma", "Figma"]);
+    assert.equal(await row("claude.ai Figma").getAttribute("title"), "Figma (claude.ai): Connected");
+    assert.equal(await row("figma_crew").getAttribute("title"), "Figma (Crew): Connected");
     const list = await row("sentry").boundingBox();
     const manage = await sheet.getByRole("button", { name: "Manage" }).boundingBox();
     assert.ok(list && manage && manage.y < list.y, "Manage is over the list, in the header");

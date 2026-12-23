@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import { activeServers, chipLabel, stateLabel } from "../../lib/mcp";
 import type { McpServer } from "../../lib/protocol";
 import { scrollShadow } from "../../lib/scrollShadow";
+import { serverOrigin } from "../../lib/serverNames";
 import type { Session } from "../../lib/types";
 import { brandOfName, serverLabel } from "../settings/integrations/brand";
 import { ServiceMark } from "../settings/integrations/mark";
@@ -104,13 +105,16 @@ function ServerList({ servers }: { servers: McpServer[] }) {
 /** One server, as wide as its name, to read and not to press: a dot when it needs the user. How it stands, error included, is its tooltip. */
 function ServerItem({ server }: { server: McpServer }) {
   const wrong = server.state === "needs_auth" || server.state === "failed";
+  const label = serverLabel(server.name);
+  // Two of one service read the same: the tooltip says which is which.
+  const origin = serverOrigin(server.name);
   return (
-    <li data-server={server.name} title={`${serverLabel(server.name)}: ${stateLabel(server)}`} className="inline-flex h-6 max-w-[200px] min-w-0 items-center gap-1.5 rounded-full bg-fill pr-2.5 pl-1.5 text-[12px]">
+    <li data-server={server.name} title={`${label}${origin ? ` (${origin})` : ""}: ${stateLabel(server)}`} className="inline-flex h-6 max-w-[200px] min-w-0 items-center gap-1.5 rounded-full bg-fill pr-2.5 pl-1.5 text-[12px]">
       <span className="relative shrink-0">
         <ServiceMark brand={brandOfName(server.name)} size={14} />
         {wrong && <span data-server-dot className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-warning ring-1 ring-fill" />}
       </span>
-      <span className="min-w-0 truncate">{serverLabel(server.name)}</span>
+      <span className="min-w-0 truncate">{label}</span>
     </li>
   );
 }
