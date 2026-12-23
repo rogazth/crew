@@ -82,6 +82,10 @@ pub struct Session {
     /// When it asked to be woken (`wake_me`).
     #[serde(default)]
     pub wakes_at: Option<i64>,
+    /// The folder it started in, when its workspace starts sessions in another
+    /// one now (see [`cwd`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// How many turns in a row letters may start in a session before it waits for
@@ -214,8 +218,10 @@ pub const SESSION_COLUMNS: &str = "s.id, s.workspace_id, s.kind, COALESCE(b.name
                                    (SELECT COUNT(*) FROM confirmations c
                                      WHERE c.session_id = s.id AND c.state = 'pending'),
                                    (SELECT CAST(value AS INTEGER) FROM app_state WHERE key = 'limit_until:' || s.id),
-                                   (SELECT json_extract(value, '$.at') FROM app_state WHERE key = 'wake:' || s.id)";
-pub const SESSION_COLUMN_COUNT: usize = 28;
+                                   (SELECT json_extract(value, '$.at') FROM app_state WHERE key = 'wake:' || s.id),
+                                   (SELECT NULLIF(NULLIF(s.cwd, ''), NULLIF(wf.path, '')) FROM workspaces wf
+                                     WHERE wf.id = s.workspace_id)";
+pub const SESSION_COLUMN_COUNT: usize = 29;
 
 /// What [`SESSION_COLUMNS`] reads from.
 pub const SESSIONS: &str = "sessions s LEFT JOIN bots b ON b.id = s.bot_id";
@@ -255,6 +261,7 @@ pub fn row_to_session(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Sessio
         pending_confirms: row.get(at + 25)?,
         limit_until: row.get(at + 26)?,
         wakes_at: row.get(at + 27)?,
+        folder: row.get(at + 28)?,
     })
 }
 
@@ -291,6 +298,17 @@ pub fn refuse_retired(session: &Session) -> Result<(), String> {
         Some(refusal) => Err(refusal),
         None => Ok(()),
     }
+}
+
+/// The one check for work to go on in a session: `refuse_retired`, and its
+/// workspace is on this machine. The chat of one taken off it
+/// (`central_machines`) is read only until it is back.
+pub fn refuse_closed(store: &Store, session: &Session) -> Result<(), String> {
+    refuse_retired(session)?;
+    if crate::workspace::not_here_yet(store, &session.workspace_id)? {
+        return Err(crate::workspace::NOT_HERE_YET.into());
+    }
+    Ok(())
 }
 
 /// A row written without a model runs its provider's default. Codex, opencode
@@ -457,6 +475,39 @@ pub fn start_where(store: &Store, id: &str, from: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The workspace's own folder, for a session that still works in the one its
+/// workspace had before (`placement::start_in_own_folders`): where its next
+/// conversation starts. None for one that is there already, has a worktree, or
+/// came with another workspace (`central_join`), whose folder it goes on in.
+/// Once the old folder is gone there is nothing to go on in, whatever it was.
+pub(crate) fn own_folder_ahead(store: &Store, session: &Session) -> Result<Option<String>, String> {
+    if session.worktree.is_some() {
+        return Ok(None);
+    }
+    let folders: Option<(String, String)> = store.with(|conn| {
+        conn.prepare_cached(
+            "SELECT s.cwd, w.root FROM sessions s JOIN workspaces w ON w.id = s.workspace_id
+             WHERE s.id = ?1 AND COALESCE(w.root, '') <> '' AND w.path = w.root
+               AND COALESCE(s.cwd, '') <> '' AND s.cwd <> w.root",
+        )?
+        .query_row(params![session.id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()
+    })?;
+    Ok(folders.and_then(|(cwd, root)| {
+        let cwd = Path::new(&cwd);
+        let anothers = Path::new(&root).parent().is_some_and(|workspaces| cwd.starts_with(workspaces));
+        (!anothers || !cwd.is_dir()).then_some(root)
+    }))
+}
+
+/// Its next conversations start in `folder`, and go on there.
+pub(crate) fn move_to(store: &Store, id: &str, folder: &str) -> Result<(), String> {
+    store.with(|conn| conn.execute("UPDATE sessions SET cwd = ?2 WHERE id = ?1", params![id, folder]))?;
+    tracing::info!(session_id = %id, "session.moved_to_own_folder");
+    store.session_changed(id);
+    Ok(())
+}
+
 /// The SQL for the folder a session row starts in, beside `s` and `w`.
 pub const STARTED_IN: &str = "COALESCE(NULLIF(s.cwd, ''), NULLIF(w.root, ''), w.path)";
 
@@ -574,6 +625,7 @@ fn insert(
         pending_confirms: 0,
         limit_until: None,
         wakes_at: None,
+        folder: None,
         parent_name: None,
         user_seen: 0,
         last_event: None,
@@ -745,7 +797,7 @@ pub fn switch_provider(
     autonomy: String,
 ) -> Result<(), String> {
     let row = get(store, id.clone())?.ok_or("Session not found")?;
-    refuse_retired(&row)?;
+    refuse_closed(store, &row)?;
     if row.kind != "terminal" {
         return Err("Only a session's provider can be switched".into());
     }
@@ -1161,12 +1213,13 @@ pub fn is_run_id(id: &str) -> bool {
 
 /// The hidden session a routine's run happens in. It is the bot (its name, description, memory,
 /// autonomy and tools come from `bots` through `bot_id`) on the provider, model and folder the bot has
-/// now, with nothing of the bot's own conversation. No list reads it (`kind` is `routine`), and it has
+/// now (its workspace's own, when the bot has yet to move there), with nothing of the bot's own conversation. No list reads it (`kind` is `routine`), and it has
 /// no parent, so no subagent's report reaches it.
 pub fn create_run(store: &Store, owner: &Session, run_id: &str, routine_id: &str) -> Result<Session, String> {
     let id = format!("{RUN_PREFIX}{run_id}");
     let now = now_millis();
     let bot = owner.bot_id.clone().unwrap_or_else(|| owner.id.clone());
+    let ahead = own_folder_ahead(store, owner)?;
     store.with(|conn| {
         let tx = conn.unchecked_transaction()?;
         tx.execute(
@@ -1174,7 +1227,7 @@ pub fn create_run(store: &Store, owner: &Session, run_id: &str, routine_id: &str
                (id, workspace_id, kind, name, provider, model, description, notifications, created_at,
                 updated_at, sort_order, autonomy, worktree, status, bot_id, effort, service_tier, cwd)
              VALUES (?1, ?2, 'routine', ?3, ?4, ?5, '', 0, ?6, ?6, ?6, ?7, ?8, 'idle', ?9, ?10, ?11,
-                     (SELECT cwd FROM sessions WHERE id = ?12))",
+                     COALESCE(?13, (SELECT cwd FROM sessions WHERE id = ?12)))",
             params![
                 id,
                 owner.workspace_id,
@@ -1187,7 +1240,8 @@ pub fn create_run(store: &Store, owner: &Session, run_id: &str, routine_id: &str
                 bot,
                 owner.effort,
                 owner.service_tier,
-                owner.id
+                owner.id,
+                ahead
             ],
         )?;
         // Which routine it is for: what lets a tool of the run find the notes it may write.

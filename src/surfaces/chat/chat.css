@@ -445,12 +445,19 @@
   opacity: 1;
 }
 
-/* The clip: on the prompt's top edge, tucked behind the well. Only agents. */
+/* The clip: on the prompt's top edge, tucked behind the well: the agents, or the machines being set up. */
 /* A line of no height on the prompt's top edge: the clip hangs above it and
    takes no room, so the prompt and the transcript never move for it. */
 .ds-clip-dock {
   position: relative;
   height: 0;
+}
+/* On a first screen it has badges over it, not a transcript: they make room for it. */
+.ds-clip-dock[data-roomy] {
+  transition: margin-top 200ms var(--ease-out);
+}
+.ds-clip-dock[data-roomy]:has(> .ds-clip:not([data-empty])) {
+  margin-top: 34px;
 }
 .ds-clip {
   position: absolute;

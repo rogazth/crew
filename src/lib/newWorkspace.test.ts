@@ -7,7 +7,6 @@ import {
   INTERRUPTED,
   isCopy,
   nameProblem,
-  outsideOf,
   problemDetail,
   problemText,
   removeHint,
@@ -20,13 +19,13 @@ import {
 const cloned = (url: string, key: string, name = "shop"): Draft => ({ source: { url }, found: { name, key, origin: "cloned" } });
 const folder = (path: string, key: string | null = null, name = "notes"): Draft => ({
   source: { path },
-  found: { name, key, origin: "imported" },
+  found: { name, key, origin: key ? "linked" : "folder" },
 });
 const repo = (over: Partial<WorkspaceRepo>): WorkspaceRepo => ({
   key: "github.com/acme/shop",
   also: [],
   name: "shop",
-  path: "/Users/ana/Crew/workspaces/tienda/repos/shop",
+  path: "/Users/ana/Crew/workspaces/tienda/shop",
   origin: "cloned",
   state: "ready",
   url: "git@github.com:acme/shop.git",
@@ -81,13 +80,14 @@ describe("how a repository reads", () => {
     expect(addressOf("file:///tmp/remotes/shop.git")).toBe("/tmp/remotes/shop");
   });
 
-  it("says where a repository the workspace has comes from, and where one from before still is", () => {
+  it("says where a repository the workspace has comes from, and the folder an earlier copy came from", () => {
     expect(repoDetail(repo({}))).toEqual({ lead: "From GitHub, acme", path: null });
     expect(repoDetail(repo({ origin: "imported", url: "/Users/ana/notes" }))).toEqual({ lead: "Copied from", path: "/Users/ana/notes" });
     expect(repoDetail(repo({ origin: "linked", url: null, path: "/tmp/shop" }))).toEqual({ lead: "Stays in", path: "/tmp/shop" });
+    expect(repoDetail(repo({ origin: "linked", state: "missing", url: null, path: "/tmp/shop" }))).toEqual({ lead: "Was in", path: "/tmp/shop" });
   });
 
-  it("counts a copy from an address or a folder as inside, and a link from before as outside", () => {
+  it("tells a copy in the workspace's folder from a link to one of the person's", () => {
     expect(isCopy(repo({ origin: "cloned" }))).toBe(true);
     expect(isCopy(repo({ origin: "imported" }))).toBe(true);
     for (const origin of ["linked", "local", "folder"]) expect(isCopy(repo({ origin }))).toBe(false);
@@ -110,13 +110,12 @@ describe("how a repository reads", () => {
     expect(stateOf(repo({ state: "missing", origin: "cloned", error: "other-repository" }))).toEqual({ label: "Folder changed", tone: "problem" });
     expect(stateOf(repo({ state: "overlap", origin: "linked" }))).toEqual({ label: "Not linked", tone: "ok" });
     expect(stateOf(repo({ state: "ready", origin: "linked" }))).toEqual({ label: "Linked", tone: "ok" });
-    expect(stateOf(repo({ state: "ready", origin: "local", error: INTERRUPTED }))).toEqual({ label: "Not brought in", tone: "problem" });
   });
 
   it("explains a failed copy without git's words when a plainer one fits", () => {
     expect(problemText(repo({ state: "ready" }))).toBeNull();
     expect(problemText(repo({ state: "ready", error: "kept-credentials" }))).toMatch(/still saved in its copy/);
-    expect(problemText(repo({ state: "no-access", error: "The copy was interrupted" }))).toBe("Crew closed before the copy finished.");
+    expect(problemText(repo({ state: "no-access", error: INTERRUPTED }))).toBe("Crew closed before the copy finished.");
     expect(problemText(repo({ state: "no-access", error: STALLED }))).toMatch(/stopped moving/);
     expect(problemText(repo({ state: "no-access", error: "fatal: could not read Username for 'https://github.com'" }))).toMatch(/have access/);
     expect(problemText(repo({ state: "no-access", error: "fatal: Could not resolve host: github.com" }))).toMatch(/connection/);
@@ -124,25 +123,25 @@ describe("how a repository reads", () => {
     const ssh = "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.";
     expect(problemText(repo({ state: "no-access", error: ssh }))).toMatch(/have access/);
     expect(problemText(repo({ state: "no-access", error: "warning: odd\nfatal: repository '/x' does not exist\nmore advice" }))).toMatch(/couldn’t copy it/);
-    expect(problemText(repo({ state: "missing", origin: "linked" }))).toMatch(/Put it back/);
+    expect(problemText(repo({ state: "missing", origin: "linked" }))).toMatch(/put it back/);
     expect(problemText(repo({ state: "missing", origin: "cloned" }))).toMatch(/Copy it again/);
     expect(problemText(repo({ state: "missing", origin: "cloned", error: "other-repository" }))).toMatch(/Another repository is in its folder/);
+    // A linked folder has no copy to make again.
+    expect(problemText(repo({ state: "missing", origin: "linked", error: "other-repository" }))).toMatch(/link the folder again/);
     expect(problemText(repo({ state: "overlap", origin: "linked", error: "holds" }))).toMatch(/folder is inside it/);
     expect(problemText(repo({ state: "overlap", origin: "linked", error: "inside" }))).toMatch(/already inside this workspace’s folder/);
   });
 
-  it("explains a folder's copy that failed, and that a link from before keeps working", () => {
+  it("explains a folder's copy that failed, from when folders were copied", () => {
     const imported = (error: string) => problemText(repo({ state: "no-access", origin: "imported", error }));
     expect(imported("The folder it comes from isn’t there anymore: /Users/ana/notes")).toMatch(/Put it back/);
-    expect(imported("Something else is already in /x/repos/notes")).toMatch(/Something else has its name/);
+    expect(imported("Something else is already in /x/notes")).toMatch(/Something else has its name/);
     expect(imported("No space left on device (os error 28)")).toMatch(/enough space/);
     expect(imported("Permission denied (os error 13)")).toMatch(/can’t read some/);
     const part = "This repository was downloaded only in part, and Crew couldn’t get what it’s missing from where it came from. fatal: unable to access: Permission denied";
     expect(imported(part)).toMatch(/add it by its address/);
     expect(imported("This folder keeps its history in another one, and nothing in it has been committed yet.")).toMatch(/Commit something in it/);
     expect(imported("odd")).toBe("Crew couldn’t copy the folder. Try again.");
-    expect(problemText(repo({ state: "ready", origin: "linked", error: INTERRUPTED }))).toBe("Crew closed before its copy finished. It’s still linked where it was.");
-    expect(problemText(repo({ state: "ready", origin: "linked", error: "No space left on device" }))).toMatch(/enough space.*still linked/);
     expect(problemText(repo({ state: "ready", origin: "linked" }))).toBeNull();
   });
 });
@@ -163,27 +162,5 @@ describe("removeHint", () => {
     expect(removeHint(repo({ origin: "cloned", state: "ready" }))).toMatch(/Its files stay/);
     expect(removeHint(repo({ origin: "cloned", state: "missing" }))).toMatch(/If its copy never finished/);
     expect(removeHint(repo({ origin: "cloned", state: "no-access" }))).toMatch(/If its copy never finished/);
-  });
-});
-
-describe("outsideOf", () => {
-  const root = "/Users/ana/Crew/workspaces/tienda";
-  it("is nothing for a workspace all inside its folder", () => {
-    expect(outsideOf({ path: root, root, repos: [repo({})] })).toBeNull();
-    expect(outsideOf({ path: root, repos: [] })).toBeNull();
-  });
-
-  it("counts the folders still outside, and those being copied now", () => {
-    const repos = [repo({ origin: "linked", state: "ready" }), repo({ origin: "folder", state: "cloning" }), repo({ origin: "local", state: "missing" })];
-    expect(outsideOf({ path: "/Users/ana/shop", root, repos })).toEqual({ waiting: 1, copying: 1, failed: 0 });
-  });
-
-  it("counts apart the folders whose bring-in failed", () => {
-    const repos = [repo({ origin: "linked", state: "ready", error: "Crew can’t read some of its files" }), repo({ origin: "linked", state: "ready" })];
-    expect(outsideOf({ path: root, root, repos })).toEqual({ waiting: 2, copying: 0, failed: 1 });
-  });
-
-  it("says when only the chats still start outside", () => {
-    expect(outsideOf({ path: "/Users/ana/shop", root, repos: [repo({ origin: "imported" })] })).toEqual({ waiting: 0, copying: 0, failed: 0 });
   });
 });

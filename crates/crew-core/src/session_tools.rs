@@ -137,7 +137,8 @@ pub struct Retirement {
     pub gone: Arc<dyn Fn(&[String]) + Send + Sync>,
 }
 
-type MakeWorktree = Arc<dyn Fn(&str, &str) -> Result<Worktree, String> + Send + Sync>;
+/// Its repository, its branch, and the workspace it is for.
+type MakeWorktree = Arc<dyn Fn(&str, &str, &str) -> Result<Worktree, String> + Send + Sync>;
 
 pub struct SessionTools {
     store: Store,
@@ -146,7 +147,7 @@ pub struct SessionTools {
     /// Tells the window a session was made, so it lists it at once (and opens
     /// a handoff's terminal).
     on_created: Made,
-    /// `worktree::add`, as an argument so a test puts worktrees elsewhere.
+    /// `workspace::add_worktree`, as an argument so a test puts worktrees elsewhere.
     make_worktree: MakeWorktree,
     /// Start requests being made right now, by caller and `request_id`, so a
     /// retry that overlaps its first call does not start everything twice.
@@ -185,7 +186,11 @@ enum Peer<'a> {
 
 impl SessionTools {
     pub fn new(turns: TurnHost, on_created: Made) -> Self {
-        Self::with_worktrees(turns, on_created, Arc::new(crate::worktree::add))
+        let store = turns.store().clone();
+        let add = move |path: &str, branch: &str, workspace: &str| {
+            crate::workspace::add_worktree(&store, path, branch, Some(workspace))
+        };
+        Self::with_worktrees(turns, on_created, Arc::new(add))
     }
 
     pub fn with_worktrees(turns: TurnHost, on_created: Made, make_worktree: MakeWorktree) -> Self {
@@ -570,7 +575,7 @@ impl SessionTools {
                     }
                 }
                 // A retired provider's session is read only: nobody writes to it.
-                if !(self.may_send(caller, row).is_ok() && session::refuse_retired(row).is_ok()) {
+                if !(self.may_send(caller, row).is_ok() && session::refuse_closed(&self.store, row).is_ok()) {
                     out["write"] = json!(false);
                 }
                 out.to_string()
@@ -643,7 +648,7 @@ impl SessionTools {
         };
         self.may_send(caller, &target)?;
         // Read only: no letter, answer or decision reaches a retired provider's session.
-        session::refuse_retired(&target)?;
+        session::refuse_closed(&self.store, &target)?;
         if let Some(decision) = decision {
             return self.decide(caller, &target, decision, body.as_deref());
         }
@@ -827,7 +832,8 @@ impl SessionTools {
             if args.get("options").is_some_and(|value| !value.is_null()) || args.get("files").is_none_or(Value::is_null) {
                 return Err("Only a bot writes to the user with send_message; a session sends them only files, to open or keep. Write the rest in your reply.".into());
             }
-            let files = sent_files(args.get("files"))?.ok_or("files is empty: give the absolute paths of the files to send.")?;
+            let named = named_files(args.get("files"))?.ok_or("files is empty: give the absolute paths of the files to send.")?;
+            let files = self.sent_files(session, &named, args)?;
             let kept = kept_paths(&files);
             let caption = text(args.get("text")).unwrap_or_default();
             self.turns.transcripts().apply(
@@ -846,10 +852,10 @@ impl SessionTools {
                  anything the user must decide goes to them through that."
                 .into());
         };
-        let files = sent_files(args.get("files"))?;
+        let named = named_files(args.get("files"))?;
         let body = match text(args.get("text")) {
             Some(body) => body,
-            None if files.is_some() => String::new(),
+            None if named.is_some() => String::new(),
             None => return Err("text is required: what the user should read.".into()),
         };
         if crate::blocks::is_no_reply(&body) {
@@ -869,6 +875,7 @@ impl SessionTools {
                 crate::blocks::NO_REPLY
             ),
         };
+        let files = named.map(|named| self.sent_files(bot, &named, args)).transpose()?;
         let kept = files.as_ref().map(|files| kept_paths(files));
         self.turns.transcripts().apply(&bot.id, crew_protocol::HarnessEvent::MessageSent { text: body, choices, files });
         let mut out = json!({ "to": TO_USER, "delivery": "sent", "note": note });
@@ -876,6 +883,13 @@ impl SessionTools {
             out["files"] = kept;
         }
         Ok(out)
+    }
+
+    /// The files a message to the user carries, each copied into the workspace's library now. One that
+    /// cannot be sends none: the call says which and why.
+    fn sent_files(&self, session: &Session, named: &[String], args: &Value) -> Result<Vec<crew_protocol::AttachedFile>, String> {
+        let keep = args.get("keep").and_then(Value::as_bool).unwrap_or(false);
+        crate::library::sent(&self.store, session, named, keep).map_err(|why| format!("Nothing was sent. {why}"))
     }
 
     /// `send_message` to a subagent waiting on a question: the answer, through
@@ -1614,7 +1628,7 @@ impl SessionTools {
         if wanted == "new" {
             let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
             let branch = format!("crew/{}-{suffix}", branch_slug(name));
-            return (self.make_worktree)(&folder, &branch).map(|tree| (Some(tree.path), true));
+            return (self.make_worktree)(&folder, &branch, workspace).map(|tree| (Some(tree.path), true));
         }
         let existing = crate::worktree::list(&folder)
             .into_iter()
@@ -1623,7 +1637,7 @@ impl SessionTools {
             Some(tree) if tree.main => Ok((None, false)),
             Some(tree) => Ok((Some(tree.path), false)),
             None if wanted.starts_with('/') => Err(format!("{wanted} is not a worktree of this workspace")),
-            None => (self.make_worktree)(&folder, &wanted).map(|tree| (Some(tree.path), true)),
+            None => (self.make_worktree)(&folder, &wanted, workspace).map(|tree| (Some(tree.path), true)),
         }
     }
 
@@ -2202,7 +2216,7 @@ impl SessionTools {
         let id = text(args.get("session")).ok_or("session is required")?;
         let target = self.find_peer(caller, &id)?;
         self.may_write(caller, &target)?;
-        session::refuse_retired(&target)?;
+        session::refuse_closed(&self.store, &target)?;
         let running = self.turns.is_running(&target.id);
         let body = text(args.get("text"));
         tracing::info!(session_id = %target.id, running, redirect = body.is_some(), "session.interrupt_requested");
@@ -2508,12 +2522,11 @@ fn session_arg() -> Value {
 }
 
 fn request_id_property() -> Value {
-    json!({ "type": "string", "description": "Makes the call safe to retry: a second call with the same request_id from you returns what the first one made, and starts nothing. Pick one per job (a short unique string) and send it again if the call timed out." })
+    json!({ "type": "string", "description": "A short unique string, one per job, to send again if the call timed out: it returns what the first call made and starts nothing." })
 }
 
-/// The files a message to the user carries, each copied into Crew's keeping now
-/// (`media::keep`). One that cannot be sends none: the call says which and why.
-fn sent_files(value: Option<&Value>) -> Result<Option<Vec<crew_protocol::AttachedFile>>, String> {
+/// The paths a message to the user names as its files, each once.
+fn named_files(value: Option<&Value>) -> Result<Option<Vec<String>>, String> {
     let paths: Vec<String> = match value {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::String(one)) => vec![one.clone()],
@@ -2539,12 +2552,7 @@ fn sent_files(value: Option<&Value>) -> Result<Option<Vec<crew_protocol::Attache
             crate::media::MAX_SENT_FILES
         ));
     }
-    let (kept, failed): (Vec<_>, Vec<_>) = unique.iter().map(|path| crate::media::keep(path)).partition(Result::is_ok);
-    if !failed.is_empty() {
-        let why: Vec<String> = failed.into_iter().filter_map(Result::err).collect();
-        return Err(format!("Nothing was sent. {}", why.join(" ")));
-    }
-    Ok(Some(kept.into_iter().filter_map(Result::ok).collect()))
+    Ok(Some(unique))
 }
 
 /// Where the user's copies are, for an agent that wants to name or send them again.
@@ -2614,8 +2622,9 @@ pub fn catalog() -> Vec<Tool> {
                     "files": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "To `user`, from a bot or a session of the user's: absolute paths of files to open or keep, up to 10, 100 MB each. Copies are kept; text may be left out."
-                    }
+                        "description": "To `user`, from a bot or a session of the user's: absolute paths of files, up to 10, 100 MB each. A copy is kept 30 days; text may be left out."
+                    },
+                    "keep": { "type": "boolean", "description": "Keep them for good: an important document." }
                 },
                 "required": ["to"]
             }),
@@ -3309,7 +3318,7 @@ while True:
         let tools = Arc::new(SessionTools::with_worktrees(
             turns.clone(),
             Arc::new(move |row: &Session| seen.lock().unwrap().push(row.id.clone())),
-            Arc::new(move |_: &str, branch: &str| {
+            Arc::new(move |_: &str, branch: &str, _: &str| {
                 let path = trees.join(crate::worktree::slug(branch));
                 std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
                 Ok(Worktree {
@@ -7447,6 +7456,13 @@ time.sleep(600)
         assert_ne!(files[1].path, report.to_str().unwrap(), "a copy, not the original");
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(std::fs::read(&files[1].path).unwrap(), b"%PDF-1.4", "it outlives the original");
+        assert!(files[1].path.ends_with("/.crew/library/report.pdf"), "{}", files[1].path);
+
+        // Refused for what it says, not for its files: nothing is in the library for it.
+        let empty = json!({ "to": "user", "text": "NO_REPLY", "files": [files[1].path.clone()], "keep": true });
+        assert!(w.call(&bot, "send_message", empty).is_err());
+        let listed = || crate::library::tool(&w.tools.store, &bot, &json!({ "action": "list" })).expect("list")["files"].clone();
+        assert_eq!((listed().as_array().unwrap().len(), listed()[0].get("kept")), (2, None));
 
         let reader = w.session("bot", "Reader", "full");
         let read = w.call(&reader, "read_session", json!({ "session": id })).expect("read");
@@ -8023,7 +8039,7 @@ time.sleep(600)
         let tools = SessionTools::with_worktrees(
             w.turns.clone(),
             Arc::new(|_: &Session| {}),
-            Arc::new(move |folder: &str, branch: &str| {
+            Arc::new(move |folder: &str, branch: &str, _: &str| {
                 seen.lock().unwrap().push(folder.to_string());
                 let path = trees.join(crate::worktree::slug(branch));
                 std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
@@ -11983,7 +11999,7 @@ time.sleep(600)
         let tools = SessionTools::with_worktrees(
             w.turns.clone(),
             Arc::new(|_: &Session| {}),
-            Arc::new(move |_: &str, branch: &str| {
+            Arc::new(move |_: &str, branch: &str, _: &str| {
                 let path = trees.join(crate::worktree::slug(branch));
                 std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
                 // The workspace goes while the worktree is being made, so the

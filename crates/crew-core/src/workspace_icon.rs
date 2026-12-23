@@ -229,7 +229,7 @@ fn forget_uploads_but(store: &Store, id: &str, keep: Option<&str>) {
 pub fn shown(store: &Store, id: &str, root: &Path, found: &[Found]) -> Result<Option<PathBuf>, String> {
     let kept = kept(store, id)?;
     // What was found may be minutes old: each file is checked again before it is read.
-    let best = || found.iter().map(|found| root.join(&found.path)).find(|path| inside(root, path));
+    let best = || found.iter().map(|found| root.join(&found.path)).find(|path| within(root, path));
     Ok(match kept.choice {
         Choice::Initials => None,
         Choice::Upload => upload_file(store, id).or_else(best),
@@ -259,16 +259,13 @@ pub fn wants_repo(kept: &Kept) -> bool {
 }
 
 /// Where a workspace's files are: the folder its sessions start in, its own
-/// folder, and its repositories, which a link in `repos/` may lead out to.
+/// folder, and its repositories, which a link in it may lead out to.
 struct Places {
     path: PathBuf,
     root: PathBuf,
-    /// Each repository's name in `repos/` and where it is.
+    /// Each repository's name in the workspace's folder and where it is.
     repos: Vec<(String, PathBuf)>,
 }
-
-/// What of the workspace's own folder comes and goes: an icon read there is kept as a copy.
-const PASSING: &[&str] = &["worktrees", "scratch", "bots"];
 
 fn places(store: &Store, id: &str) -> Result<Places, String> {
     let row = crate::workspace::get(store, id.to_string())?.ok_or_else(|| format!("No workspace {id}"))?;
@@ -285,15 +282,20 @@ impl Places {
         [&self.path, &self.root].into_iter().chain(self.repos.iter().map(|(_, path)| path)).any(|place| inside(place, file))
     }
 
-    /// The file a kept path names: in the folder the sessions start in, else in the workspace's own.
+    /// The file a kept path names: in the folder the sessions start in, else in the workspace's own, else in one of
+    /// its repositories (one kept while the sessions started in that one).
     fn find(&self, relative: &str) -> Option<PathBuf> {
         if !safe_relative(relative) {
             return None;
         }
+        // Kept when an earlier build had the repositories in `repos/`.
+        let was = relative.strip_prefix("repos/").map(|rest| self.root.join(rest));
         [&self.path, &self.root]
             .into_iter()
+            .chain(self.repos.iter().map(|(_, path)| path))
             .filter(|place| !place.as_os_str().is_empty())
             .map(|place| place.join(relative))
+            .chain(was)
             .find(|file| self.hold(file))
     }
 
@@ -304,13 +306,14 @@ impl Places {
             let relative = file.strip_prefix(place.canonicalize().ok()?).ok()?;
             Some(relative.to_string_lossy().into_owned())
         };
-        if under(&self.root).is_some_and(|name| PASSING.iter().any(|folder| name.starts_with(&format!("{folder}/")))) {
+        // What Crew keeps there comes and goes (a worktree, a screenshot): an icon read in it is kept as a copy.
+        if under(&self.root).is_some_and(|name| Path::new(&name).starts_with(crate::placement::OWN)) {
             return None;
         }
         [under(&self.path), under(&self.root)]
             .into_iter()
             .flatten()
-            .chain(self.repos.iter().filter_map(|(name, path)| Some(format!("repos/{name}/{}", under(path)?))))
+            .chain(self.repos.iter().filter_map(|(name, path)| Some(format!("{name}/{}", under(path)?))))
             .find(|name| self.find(name).and_then(|found| found.canonicalize().ok()).as_deref() == Some(file))
     }
 }
@@ -322,7 +325,7 @@ pub fn repo_image(root: &Path, relative: &str) -> Option<Image> {
         return None;
     }
     let path = root.join(relative);
-    inside(root, &path).then(|| read_image(&path)).flatten()
+    within(root, &path).then(|| read_image(&path)).flatten()
 }
 
 fn icons_dir(store: &Store) -> Result<PathBuf, String> {
@@ -378,6 +381,15 @@ fn inside(root: &Path, path: &Path) -> bool {
         (Ok(root), Ok(path)) => path.starts_with(root) && path.is_file(),
         _ => false,
     }
+}
+
+/// `inside`, or inside a folder the workspace links to, by its link right in the workspace's folder.
+fn within(root: &Path, path: &Path) -> bool {
+    let link = || {
+        let link = root.join(path.strip_prefix(root).ok()?.components().next()?);
+        (link.is_symlink() && link.is_dir() && crate::placement::is_root(root)).then_some(link)
+    };
+    inside(root, path) || link().is_some_and(|link| inside(&link, path))
 }
 
 fn ext_of(path: &str) -> String {
@@ -566,7 +578,7 @@ pub(crate) fn live(store: &Store, id: &str, kept: &Kept) -> Option<Image> {
 /// The image `auto` shows, and the file it is.
 fn best(store: &Store, id: &str) -> Result<Option<(String, Image)>, String> {
     let root = places(store, id)?.path;
-    let first = detect(&root).into_iter().find(|found| inside(&root, &root.join(&found.path)));
+    let first = detect(&root).into_iter().find(|found| within(&root, &root.join(&found.path)));
     Ok(first.and_then(|found| Some((read_image(&root.join(&found.path))?, found.path))).map(|(image, path)| (path, image)))
 }
 
@@ -660,6 +672,7 @@ pub fn detect(root: &Path) -> Vec<Found> {
 fn walk(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = 0;
+    let links = crate::placement::is_root(root);
     let mut level = vec![root.to_path_buf()];
     for _depth in 0..=MAX_DEPTH {
         let mut next = Vec::new();
@@ -672,11 +685,12 @@ fn walk(root: &Path) -> Vec<String> {
                 if seen >= MAX_ENTRIES || out.len() >= MAX_MATCHES {
                     return out;
                 }
-                // Not through links: they lead out of the repo, or round in circles.
+                // Not through links: they lead out of the repo, or round in circles. But for the folders
+                // a workspace links right in its own, which are its.
                 let Ok(kind) = entry.file_type() else { continue };
                 let name = entry.file_name().to_string_lossy().to_string();
                 let path = entry.path();
-                if kind.is_dir() {
+                if kind.is_dir() || (kind.is_symlink() && links && dir == root && path.is_dir()) {
                     if !name.starts_with('.') && !SKIP.contains(&name.to_ascii_lowercase().as_str()) {
                         next.push(path);
                     }
@@ -1117,7 +1131,7 @@ mod tests {
         std::os::unix::fs::symlink(to, at).unwrap();
     }
 
-    /// Its folder is where the sessions start, with its repositories in `repos/`.
+    /// Its folder is where the sessions start, with its repositories in it.
     #[test]
     fn a_file_of_the_workspace_is_found_with_no_repo_one_or_several_and_never_outside() {
         let store = Store::open(temp("crew-icon-places").join("crew.sqlite3")).expect("store");
@@ -1129,14 +1143,14 @@ mod tests {
         assert_eq!(repo(&root, "logo.png").unwrap().label, "logo.png");
 
         // Two, one inside it and one linked from a folder of the user's.
-        write(&root, "repos/shop/public/logo.png", &png(32, 32));
+        write(&root, "shop/public/logo.png", &png(32, 32));
         let linked = temp("crew-icon-linked");
         write(&linked, "art/logo.svg", &svg("0 0 8 8"));
         let row = crate::placement::link(&store, &ws.id, &linked.to_string_lossy()).expect("link");
-        let shop = repo(&root, "repos/shop/public/logo.png").unwrap();
-        assert_eq!((shop.choice, shop.label.as_str()), (Choice::Repo, "repos/shop/public/logo.png"));
-        assert_eq!(repo(&root.join("repos/shop"), "public/logo.png").unwrap(), shop, "from where the session is");
-        let through = format!("repos/{}/art/logo.svg", row.name);
+        let shop = repo(&root, "shop/public/logo.png").unwrap();
+        assert_eq!((shop.choice, shop.label.as_str()), (Choice::Repo, "shop/public/logo.png"));
+        assert_eq!(repo(&root.join("shop"), "public/logo.png").unwrap(), shop, "from where the session is");
+        let through = format!("{}/art/logo.svg", row.name);
         for file in [through.clone(), linked.join("art/logo.svg").to_string_lossy().into_owned()] {
             let art = repo(&root, &file).unwrap();
             assert_eq!((art.choice, &art.label), (Choice::Repo, &through), "{file}");
@@ -1146,9 +1160,20 @@ mod tests {
             assert_eq!(current(&store, &ws.id).unwrap(), art.says());
         }
 
+        // What the linked folder offers is offered, and an icon kept while the sessions started there is still found.
+        let offered: Vec<String> = detect(&root).into_iter().map(|found| found.path).collect();
+        assert!(offered.contains(&through), "{offered:?}");
+        assert!(repo_image(&root, &through).is_some());
+        assert_eq!(places(&store, &ws.id).unwrap().find("art/logo.svg"), Some(PathBuf::from(&row.path).join("art/logo.svg")));
+        // And one kept when the repositories were in a `repos/` of it.
+        for kept in [&through, "shop/public/logo.png"] {
+            let found = places(&store, &ws.id).unwrap().find(&format!("repos/{kept}"));
+            assert_eq!(found, Some(root.join(kept)));
+        }
+
         // A worktree goes one day: what is read there stays as a copy.
-        write(&root, "worktrees/idea/logo.png", &png(48, 48));
-        assert_eq!(repo(&root, "worktrees/idea/logo.png").unwrap().choice, Choice::Upload);
+        write(&root, ".crew/worktrees/idea/logo.png", &png(48, 48));
+        assert_eq!(repo(&root, ".crew/worktrees/idea/logo.png").unwrap().choice, Choice::Upload);
         let worktree = temp("crew-icon-worktree");
         write(&worktree, "logo.png", &png(48, 48));
         let own = Proposed::repo(&store, &ws.id, &worktree, Some(&worktree), "logo.png").unwrap();
@@ -1168,7 +1193,7 @@ mod tests {
             assert!(choose(&store, &ws.id, Choice::Repo, Some(file)).is_err(), "{file}");
         }
         assert_eq!(repo(&root, "gone.png").unwrap_err(), "No file at gone.png");
-        assert!(repo(&root, "repos").unwrap_err().starts_with("No file at"));
+        assert!(repo(&root, "shop").unwrap_err().starts_with("No file at"));
         for dir in [&root, &linked, &worktree, &outside] {
             let _ = std::fs::remove_dir_all(dir);
         }

@@ -17,6 +17,23 @@ export function placePath(worktree: string | null, workspace: Workspace, worktre
 }
 
 /**
+ * The folder a session's files are named from, `place` being where the window
+ * has it: the one it began in, when its workspace starts sessions in another
+ * now. One in a worktree, or on none that git lists, is where `place` says.
+ */
+export function sessionFolder(session: Session | null, place: string, workspace: Workspace | null): string {
+  return session?.folder && place === workspace?.path ? session.folder : place;
+}
+
+/** A path in a folder the workspace links to, by its link in the workspace's own folder, where the explorer shows it. */
+export function throughLink(path: string, workspace: Workspace): string {
+  // One still opened on a folder of the user's shows that folder as it is.
+  if (!workspace.root || workspace.path !== workspace.root || path === workspace.root || path.startsWith(`${workspace.root}/`)) return path;
+  const repo = workspace.repos?.find(({ path: at, state }) => state === "ready" && (path === at || path.startsWith(`${at}/`)));
+  return repo ? `${workspace.root}/${repo.name}${path.slice(repo.path.length)}` : path;
+}
+
+/**
  * Worktrees this workspace's sessions run in that git's list does not have
  * yet, as one key: made by `start_session` (worktree new), the session arrives
  * before the window asks git again. Empty when there are none.
@@ -51,13 +68,14 @@ export function branchBase(workspace: Workspace | null): BranchBase {
  * workspace's own path: git may spell it resolved (/private/…), and sessions
  * with no worktree run in the workspace folder.
  */
-export function asListed(list: Worktree[], workspacePath: string): Worktree[] {
-  return list.map((tree) => (tree.main ? { ...tree, path: workspacePath } : tree));
+export function asListed(list: Worktree[], { path, name }: Pick<Workspace, "path" | "name">): Worktree[] {
+  return list.map((tree) => (tree.main ? { ...tree, path, workspace: name } : tree));
 }
 
-/** What a worktree is called: its branch, or its folder when it has none (a detached HEAD, as agents leave theirs, or a main checkout on none). */
+/** What a worktree is called: its branch; with none, the workspace's name on its own folder, and the folder's anywhere else (a detached HEAD, as agents leave theirs). */
 export function worktreeLabel(tree: Worktree): string {
   if (tree.branch) return tree.branch;
+  if (tree.workspace) return tree.workspace;
   return tree.path.split("/").filter(Boolean).at(-1) ?? "Detached";
 }
 

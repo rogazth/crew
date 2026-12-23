@@ -2,10 +2,11 @@
 //! checkout comes first, as git lists it; a folder outside git is its own
 //! single, branchless worktree.
 //!
-//! Worktrees Crew makes live under the environment's work dir
-//! (`crate::paths::worktrees`, `~/.crew/worktrees/<repo>/<branch>` for the
-//! installed app), out of the repo, so no tool that walks the checkout trips
-//! over a second copy of it.
+//! Worktrees Crew makes live in their workspace's own folder
+//! (`<root>/.crew/worktrees/<repo>/<branch>`, see `workspace::add_worktree`), out of
+//! the repo, so no tool that walks the checkout trips over a second copy of
+//! it. Git still records each in the repo's own `.git`, a linked one too.
+//! Older ones are under the environment's work dir (`crate::paths::worktrees`).
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -166,13 +167,10 @@ pub fn shortstat(line: &str) -> (u32, u32) {
     (add, del)
 }
 
-/// A new worktree of the repo whose main checkout is `path`, on `branch`: the
-/// branch checked out if it exists, made to track a remote's branch of that name
-/// if only a remote has it, otherwise made from the main checkout's HEAD.
-pub fn add(path: &str, branch: &str) -> Result<Worktree, String> {
-    add_under(&crate::paths::worktrees(), path, branch)
-}
-
+/// A new worktree of the repo whose main checkout is `path`, in `root`, on
+/// `branch`: the branch checked out if it exists, made to track a remote's
+/// branch of that name if only a remote has it, otherwise made from the main
+/// checkout's HEAD.
 pub fn add_under(root: &Path, path: &str, branch: &str) -> Result<Worktree, String> {
     let began = std::time::Instant::now();
     let result = add_in(root, path, branch);

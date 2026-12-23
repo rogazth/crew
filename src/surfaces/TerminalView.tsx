@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { TerminalMenu } from "../chrome/TerminalMenu";
 import { menuFromEvent, type MenuPoint } from "../lib/menu";
 import { useFileDrop } from "../hooks/useFileDrop";
-import { showFailure } from "../hooks/useSessions";
+import { showFailure } from "../lib/failure";
 import { useTerminalPrefs } from "../hooks/useTerminalPrefs";
 import { useTerminalSearch } from "../hooks/useTerminalSearch";
 import * as api from "../lib/api";
@@ -22,16 +22,24 @@ import { resolveTerminalKey } from "../lib/terminalKeys";
 import { activateZwjUnicode } from "../lib/terminalUnicode";
 import { quotePath, quotePaths } from "../lib/terminalPaths";
 import { fontStack, ligaturesEnabled } from "../lib/terminalPrefs";
+import { terminalFolder } from "../lib/terminalFolder";
+import { heldInput } from "../lib/heldInput";
 import { gridStep } from "../lib/terminalStart";
 import { oscClipboardText } from "../lib/terminalClipboard";
 import { isOscColorQuery, oscColorReply } from "../lib/terminalColors";
 import { DARK_SCHEME, palette } from "../lib/terminalTheme";
+import type { Workspace } from "../lib/types";
 import { FindBar } from "../chrome/FindBar";
 import "@xterm/xterm/css/xterm.css";
 
 type Props = {
   id: string;
+  /** Empty while the workspace has no folder on this machine. */
   cwd: string;
+  /** Makes the workspace's folder when there is none (`terminalFolder`); left out, the shell opens wherever it can. */
+  prepare?: (() => Promise<Workspace>) | undefined;
+  /** The machine's name, for why it couldn't. */
+  machine?: string | undefined;
   /** Empty spawns the login shell. */
   command: string[];
   /** Typed into the process once it has started, with Enter; only the first spawn. */
@@ -53,7 +61,9 @@ const isDark = () => DARK_SCHEME.matches;
 
 export function TerminalView({
   id,
-  cwd,
+  cwd: given,
+  prepare,
+  machine = "this Mac",
   command,
   initialInput,
   onInputSent,
@@ -72,12 +82,18 @@ export function TerminalView({
   const search = useTerminalSearch(termRef, isDark);
   const attachSearch = search.attach;
 
-  const latest = useRef({ onExit, onOpenPath, command, shellOnExit, initialInput, onInputSent });
+  // The folder this terminal has made for it: the workspace saying so, before or after the terminal hears of it, is no
+  // other place to start over in.
+  const [preparing, setPreparing] = useState(!given && prepare !== undefined);
+  const [made, setMade] = useState<string | null>(null);
+  const cwd = preparing || given === made ? "" : given;
+
+  const latest = useRef({ onExit, onOpenPath, command, shellOnExit, initialInput, onInputSent, prepare, machine });
   // The input is typed once per mount: a render before the tab drops it must not bring it back.
   const inputTaken = useRef(false);
   useEffect(() => {
     // Only `command` at spawn: a later argv must not respawn the running process.
-    latest.current = { onExit, onOpenPath, command, shellOnExit, initialInput: inputTaken.current ? undefined : initialInput, onInputSent };
+    latest.current = { onExit, onOpenPath, command, shellOnExit, initialInput: inputTaken.current ? undefined : initialInput, onInputSent, prepare, machine };
   });
 
   const dropPaths = useCallback((paths: string[]) => {
@@ -130,6 +146,7 @@ export function TerminalView({
 
     let closed = false;
     let spawned = false;
+    const keys = heldInput((data) => void api.writePty(id, data));
     /**
      * The first spawn is size-driven once the pane can be measured. Out of
      * sight, a pane already revealed starts at xterm's own grid; a dead pane
@@ -164,7 +181,7 @@ export function TerminalView({
           else term.scrollToBottom();
           return false;
         case "input":
-          if (spawned) void api.writePty(id, action.data);
+          keys.type(action.data);
           event.preventDefault();
           return false;
       }
@@ -204,8 +221,10 @@ export function TerminalView({
       if (spawned) void api.ackPty(id, processed);
     };
     const exited = (code: number | null) => {
-      if (closed) return;
+      // A reconnect may tell again of an end this pane already showed.
+      if (closed || !spawned) return;
       spawned = false;
+      keys.ended();
       kittyFlags = 0;
       term.writeln(`\r\n\x1b[2m[process exited${code == null ? "" : ` (${code})`}]\x1b[0m`);
       latest.current.onExit?.(code);
@@ -271,31 +290,55 @@ export function TerminalView({
         return false;
       }),
     ];
-    const links = term.registerLinkProvider(
-      filePathProvider(term, cwd, envOfSession(id), (path) => latest.current.onOpenPath?.(path)),
-    );
-    const input = term.onData((data) => {
-      if (spawned) void api.writePty(id, data);
-    });
+    // Where it runs: the paths it prints are named from there.
+    let folder = cwd;
+    const linkPaths = () =>
+      term.registerLinkProvider(filePathProvider(term, folder, envOfSession(id), (path) => latest.current.onOpenPath?.(path)));
+    let links = linkPaths();
+    /** The workspace's folder, made first if this machine has none. */
+    const place = async (): Promise<string> => {
+      const { prepare, machine } = latest.current;
+      if (folder || !prepare) return folder;
+      // Gone before the shell says a thing.
+      term.write("\x1b[2mGetting this workspace ready…\x1b[0m");
+      try {
+        folder = await terminalFolder({ cwd: folder, machine, prepare });
+      } finally {
+        if (!closed) {
+          term.write("\r\x1b[2K");
+          setPreparing(false);
+        }
+      }
+      if (closed) return folder;
+      links.dispose();
+      links = linkPaths();
+      setMade(folder);
+      return folder;
+    };
+    const input = term.onData(keys.type);
 
     // The first spawn reuses a process the daemon still runs under this id, so
     // a window opening again (a reload, an update) finds the terminal it left.
     const spawn = (command: string[], reuse = false) => {
       spawned = true;
+      const starting = keys.starting();
       const typed = latest.current.initialInput;
       latest.current.initialInput = undefined;
       if (typed) inputTaken.current = true;
-      void api
-        .spawnPty(id, cwd, command, term.cols, term.rows, { reuse, dark: isDark() })
+      // At once when the folder is there, so closing the pane finds the process to end.
+      const start = (at: string) => api.spawnPty(id, at, command, term.cols, term.rows, { reuse, dark: isDark(), anywhere: !latest.current.prepare });
+      const started = folder || !latest.current.prepare ? start(folder) : place().then((at) => (closed ? null : start(at)));
+      void started
         .then(() => {
+          if (closed) return;
           // The shell reads its input once it is up; what is typed before its prompt waits in the tty.
-          if (typed && !closed) {
-            void api.writePty(id, `${typed}\r`);
-            latest.current.onInputSent?.();
-          }
+          starting.up(typed && `${typed}\r`);
+          if (typed) latest.current.onInputSent?.();
         })
         .catch((error: unknown) => {
+          starting.failed();
           spawned = false;
+          if (closed) return;
           term.writeln(`\x1b[31m${error instanceof Error ? error.message : String(error)}\x1b[0m`);
         });
     };

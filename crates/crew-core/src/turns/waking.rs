@@ -85,7 +85,8 @@ impl TurnHost {
                 Ok(row) => row,
                 Err(_) => continue,
             };
-            let Some(row) = row.filter(|row| wakes_itself(row) && row.status != "exited" && session::refuse_retired(row).is_ok())
+            let Some(row) =
+                row.filter(|row| wakes_itself(row) && row.status != "exited" && session::refuse_closed(&self.store, row).is_ok())
             else {
                 wakes::clear_limit(&self.store, &id);
                 wakes::cancel(&self.store, &id);

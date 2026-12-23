@@ -6,7 +6,7 @@ import { homeEnvOf, newIdOf, onWorkspacesChanged, workspaceOn } from "../lib/cli
 import { useEnvOf } from "./useEnvLinks";
 import type { Workspace } from "../lib/types";
 import { reloader, type Reloader } from "../lib/reloader";
-import { showFailure } from "./useSessions";
+import { showFailure } from "../lib/failure";
 import { activeAfter, named, resolveActive } from "../lib/workspaces";
 import { trace } from "../lib/trace";
 
@@ -65,7 +65,8 @@ export function useWorkspaces() {
   }, []);
 
   // A machine that was off or slow at launch answers later; its workspaces join the rail then.
-  // A workspace changes behind the window too: another window renames it, a copy finishes, a linked folder goes missing.
+  // A workspace changes behind the window too: another window renames it, a copy finishes. A folder it links to goes and
+  // comes back with nobody saying so (a disk, plugged in while the window was behind): the list looks at it when asked.
   const list = useRef<Reloader | null>(null);
   useEffect(() => {
     const reads = reloader(api.listWorkspaces, {
@@ -82,9 +83,11 @@ export function useWorkspaces() {
     const heard = () => void started.current?.then(reads.load);
     const offMachines = onWorkspacesChanged(heard);
     const offOne = client.on("workspace-changed", heard);
+    window.addEventListener("focus", heard);
     return () => {
       offMachines();
       offOne();
+      window.removeEventListener("focus", heard);
       reads.stop();
     };
   }, [activate, put]);

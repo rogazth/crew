@@ -56,6 +56,8 @@ export type ChatSurfaceProps = {
   loading?: boolean;
   /** The session's machine, while it is off: why nothing can be written, where the composer goes. */
   off?: EnvLink | null;
+  /** The machine the workspace was taken off, for a chat of when it was on it: it is only read. */
+  takenOff?: { envId: string; name: string } | null;
   /** The composer's model, effort and access chips changed. Absent: no chips. */
   onOptions?: (next: AgentChoice) => void;
   /** The model chip offers other providers: a session nobody has talked to yet. */

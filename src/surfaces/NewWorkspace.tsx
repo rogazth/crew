@@ -4,19 +4,25 @@
 // was added scrolls between the name and Create, which stay. What it is about, its rules and its accounts are for its
 // settings.
 // Everything is a draft until Create; a close keeps the draft for the next "New workspace" without asking.
-import { FolderIcon, GitBranchIcon, ImageIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, FolderIcon, GitBranchIcon, ImageIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { TailFirst } from "../chrome/FolderPath";
 import { InkButton, Pill, RoundButton } from "../chrome/glass";
+import { ROW_VALUE } from "../chrome/kit";
+import { MachineMenu } from "../chrome/MachineMenu";
+import { useNewMachines, type NewMachine } from "../hooks/useMachinesOf";
 import { useModal } from "../hooks/useModal";
+import { useSharesList } from "../hooks/useRepoMachines";
 import type { useSettingsDialog } from "../hooks/useSettingsDialog";
 import * as api from "../lib/api";
-import { LOCAL, centralOf, heardOf, linkOf } from "../lib/client/registry";
+import { LOCAL, centralOf, heardOf, linkOf, nodeOf } from "../lib/client/registry";
 import { failureText } from "../lib/failure";
+import { setUp } from "../lib/machineSetup";
 import { open, pathForFile } from "../lib/host";
 import { addDraft, addressOf, nameProblem, type Draft } from "../lib/newWorkspace";
 import type { RepoSource } from "../lib/protocol";
+import { machinesText } from "../lib/workspaceMachines";
 import { keyOf } from "../lib/repoFinder";
 import type { Workspace } from "../lib/types";
 import { mimeOf, problemOf, readUpload, upload, UPLOAD_TYPES } from "../lib/workspaceIcons";
@@ -30,7 +36,7 @@ export type Frame = Pick<ReturnType<typeof useSettingsDialog>, "leaving" | "back
 type Picked = { file: File; url: string };
 
 /** What was in it when it closed, by the machine it was for. Lives as long as the window: a reload forgets it. */
-type Kept = { typed: string | null; image: Picked | null; drafts: Draft[] };
+type Kept = { typed: string | null; image: Picked | null; drafts: Draft[]; on: string[] | null };
 const kept = new Map<string, Kept>();
 
 export function NewWorkspace({
@@ -52,6 +58,8 @@ export function NewWorkspace({
   const [typed, setTyped] = useState<string | null>(back?.typed ?? null);
   const [image, setImage] = useState<Picked | null>(back?.image ?? null);
   const [drafts, setDrafts] = useState<Draft[]>(back?.drafts ?? []);
+  /** The machines it goes on, by the ids they give themselves; null while no one chose: this Mac. */
+  const [chosen, setChosen] = useState<string[] | null>(back?.on ?? null);
   const [adding, setAdding] = useState(false);
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -64,8 +72,14 @@ export function NewWorkspace({
   const fromGithub = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const local = envId === LOCAL;
+  const shares = useSharesList();
   // Said under the name when it will only be on another machine.
   const machine = local ? null : (linkOf(envId)?.name ?? null);
+  const machines = useNewMachines();
+  const choices = local ? machines : [];
+  const folders = drafts.some((draft) => draft.source.path);
+  // A folder is on this Mac, so with one the workspace is too.
+  const on = choices.filter((one) => !one.blocked && (chosen ? chosen.includes(one.node) || (one.local && folders) : one.local)).map((one) => one.node);
   const name = typed ?? drafts[0]?.found.name ?? "";
   const nameless = nameProblem(name) !== null;
 
@@ -151,6 +165,7 @@ export function NewWorkspace({
         name.trim(),
         drafts.map((draft) => draft.source),
         envId,
+        on,
       );
     } catch (error) {
       setProblem(failureText(error));
@@ -166,7 +181,7 @@ export function NewWorkspace({
 
   const leave = () => {
     if (creating) return;
-    if (typed?.trim() || image || drafts.length) kept.set(envId, { typed, image, drafts });
+    if (typed?.trim() || image || drafts.length) kept.set(envId, { typed, image, drafts, on: chosen });
     else kept.delete(envId);
     onClose();
   };
@@ -274,6 +289,7 @@ export function NewWorkspace({
                     <DraftRow
                       key={draft.source.url ?? draft.source.path}
                       draft={draft}
+                      onlyHere={local && shares && draft.found.key === null}
                       twin={drafts.some((other) => other !== draft && sameTitle(other, draft))}
                       onRemove={() => {
                         setDrafts((prev) => prev.filter((other) => other !== draft));
@@ -302,7 +318,18 @@ export function NewWorkspace({
                   {problem}
                 </p>
               )}
-              <InkButton loading={creating} disabled={adding || nameless} onClick={() => void create()}>
+              {choices.length > 0 && (
+                <MachinePicks
+                  machines={choices}
+                  on={on}
+                  folders={folders}
+                  onChange={(next) => {
+                    setChosen(next);
+                    setProblem(null);
+                  }}
+                />
+              )}
+              <InkButton loading={creating} disabled={adding || nameless || (choices.length > 0 && on.length === 0)} onClick={() => void create()}>
                 Create workspace
               </InkButton>
             </div>
@@ -320,6 +347,39 @@ export function NewWorkspace({
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** The machines it goes on, in one line that opens the list of them: each gets it ready when it is made, and any can be changed in its settings. */
+function MachinePicks({ machines, on, folders, onChange }: { machines: NewMachine[]; on: string[]; folders: boolean; onChange: (on: string[]) => void }) {
+  const choices = machines.map((machine) => {
+    const checked = on.includes(machine.node);
+    const kept = !checked ? null : on.length === 1 ? "" : machine.local && folders ? "The folders you added are here." : null;
+    return {
+      key: machine.node,
+      name: machine.name,
+      local: machine.local,
+      checked,
+      note: machine.blocked ?? (kept || machine.note),
+      disabled: machine.blocked !== null || kept !== null,
+    };
+  });
+  const names = machines.filter((machine) => on.includes(machine.node)).map((machine) => machine.name);
+  return (
+    <div className="mb-1 flex min-w-0 items-center justify-between gap-3">
+      <span className="text-[13px] text-text-muted">Machines</span>
+      <MachineMenu
+        side="top"
+        choices={choices}
+        onChoose={(node) => onChange(on.includes(node) ? on.filter((other) => other !== node) : [...on, node])}
+        trigger={<button type="button" data-machine-picks className={`${ROW_VALUE} -mr-2 min-w-0 text-[13px] font-medium text-text!`} />}
+      >
+        <span className="truncate" title={names.join(", ")}>
+          {machinesText(names)}
+        </span>
+        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-icon" />
+      </MachineMenu>
+    </div>
   );
 }
 
@@ -353,7 +413,8 @@ const placeOf = ({ source }: Draft) =>
  * A folder or a repository picked, not added yet: its name, and where it is from only beside a `twin` of the same
  * name (else in its tooltip). Only its X answers the pointer: the row does nothing.
  */
-function DraftRow({ draft, twin, onRemove }: { draft: Draft; twin: boolean; onRemove: () => void }) {
+/** `onlyHere`: a folder with no address, which the other machines can't copy. */
+function DraftRow({ draft, twin, onlyHere, onRemove }: { draft: Draft; twin: boolean; onlyHere: boolean; onRemove: () => void }) {
   const Glyph = draft.source.url ? GitBranchIcon : FolderIcon;
   return (
     <li className="flex h-9 items-center gap-[11px]" data-draft={draft.found.name}>
@@ -362,6 +423,11 @@ function DraftRow({ draft, twin, onRemove }: { draft: Draft; twin: boolean; onRe
         <span className={`truncate text-[13.5px] font-medium ${twin ? "max-w-[60%] shrink-0" : ""}`}>{titleOf(draft)}</span>
         {twin && <TailFirst className="text-[12px] text-text-muted">{placeOf(draft)}</TailFirst>}
       </div>
+      {onlyHere && (
+        <span className="shrink-0 text-[12px] text-text-muted" title="It has no address to copy it from, so chats on your other machines can’t open it.">
+          Only on this Mac
+        </span>
+      )}
       <RoundButton small icon={XIcon} label={`Remove ${draft.found.name}`} className="-mr-2" onClick={onRemove} />
     </li>
   );
@@ -377,15 +443,20 @@ function pressedEnter(event: KeyboardEvent<HTMLElement>): boolean {
 }
 
 /**
- * With Central, a workspace goes to the list every machine shares and gets a folder where its first session runs.
- * Without it, or with Central off (whose refusal says so), this Mac makes it, folder and all.
+ * With Central, a workspace goes to the list every machine shares, for the machines it is `on`: each gets it ready by
+ * itself. This Mac, as one of them, gets its folder first, so it opens ready, and its repositories after. Made is
+ * made: if this Mac can't get ready, it opens all the same and its first screen says so (`setupOf`). Without Central,
+ * or with it off (whose refusal says so), this Mac makes it, folder and all. With a Central that doesn't choose
+ * machines, `on` is empty, and it is this Mac's.
  */
-async function makeWorkspace(name: string, sources: RepoSource[], envId: string): Promise<Workspace> {
+async function makeWorkspace(name: string, sources: RepoSource[], envId: string, on: string[]): Promise<Workspace> {
   const central = envId === LOCAL ? centralOf(LOCAL) : null;
   if (!central || linkOf(central)?.status !== "online") return api.createNewWorkspace(name, sources, envId);
-  const made = await api.createCentralWorkspace(central, name, await api.centralSources(sources));
+  const made = await api.createCentralWorkspace(central, name, await api.centralSources(sources), on);
   await heardOf(made.id);
-  return made;
+  const mine = nodeOf(LOCAL);
+  if (on.length > 0 && (!mine || !on.includes(mine))) return made;
+  return (await setUp(made.id, LOCAL)) ?? made;
 }
 
 /** The latest value of a list held in state, read through its setter without changing it. */

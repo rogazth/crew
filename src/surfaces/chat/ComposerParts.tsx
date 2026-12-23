@@ -102,8 +102,8 @@ export function ActionWord({ children, onClick, disabled = false, plain = false 
 type SummaryPart = { kind: "working" | "need" | "failed"; text: string };
 
 /** Where the clip lives: a line of no height on the prompt's top edge, the clip above it. */
-function ClipDock({ children }: { children: ReactNode }) {
-  return <div className="ds-clip-dock">{children}</div>;
+export function ClipDock({ children, ...rest }: ComponentProps<"div">) {
+  return <div {...rest} className="ds-clip-dock">{children}</div>;
 }
 
 /** How long the clip keeps its last line when its counts drop to nothing. */
@@ -137,7 +137,7 @@ function agentsSummary(working: number, need: number, failed: number): SummaryPa
  * status ahead of its event) holds the last line a beat instead of sinking and
  * rising again.
  */
-export function AgentsClip({ line }: { line: AgentsLine }) {
+export function AgentsClip({ line, idle }: { line: AgentsLine; /** What the clip says while no agent has it. */ idle?: ReactNode }) {
   const live = line.notices.length > 0 || line.working > 0;
   const [last, setLast] = useState(line);
   const [lingering, setLingering] = useState(false);
@@ -156,7 +156,7 @@ export function AgentsClip({ line }: { line: AgentsLine }) {
   const decidable = asking.some(isDecidable);
   // Nothing left to decide: it closes by itself, and opens closed next time.
   if (expanded && !decidable) setExpanded(false);
-  if (notices.length === 0 && working === 0) return <ClipDock><div aria-hidden className="ds-clip" data-empty /></ClipDock>;
+  if (notices.length === 0 && working === 0) return idle ?? <ClipDock><div aria-hidden className="ds-clip" data-empty /></ClipDock>;
   const { open } = line;
   const failed = notices.filter((one) => one.asks === "failed");
   const [first] = asking.length > 0 ? asking : failed;
@@ -461,7 +461,7 @@ export function AttachMenu({
           <Menu.Popup className={PANEL} onKeyDown={(event) => pickerKeyDown(event, null, () => setOpen(false))}>
             <Menu.Item className={ROW} onClick={onAttach}>
               <PaperclipIcon className="size-4 text-icon" />
-              <span className="flex-1">Files and images…</span>
+              <span className="flex-1">Files and images</span>
             </Menu.Item>
             <Menu.Item className={ROW} onClick={onMention}>
               <AtSignIcon className="size-4 text-icon" />

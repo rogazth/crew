@@ -369,7 +369,7 @@ fn tools_end(tools: &[&str], held: impl FnOnce() -> String) -> String {
 /// [`tools_end`] for a bot and for a session of the user's.
 fn own_tools(harness: Harness, tools: &[&str]) -> String {
     tools_end(tools, || {
-        let mine = format!("Yours, besides those below: {}.", listed(&others(tools)));
+        let mine = format!("Others: {}.", listed(&others(tools)));
         fill(TOOLS, &[("source", harness.source()), ("deferred", &with_space(harness.deferred())), ("tools", &mine)])
     })
 }
@@ -415,6 +415,8 @@ pub struct Workspace {
     pub id: String,
     pub description: String,
     pub rules: Vec<crate::rules::Rule>,
+    /// The repositories and folders it works with, here and on other machines.
+    pub folders: crate::central_repos::Told,
 }
 
 impl Workspace {
@@ -424,21 +426,23 @@ impl Workspace {
         Some(Workspace {
             description: crate::workspace::description(store, id).unwrap_or_default(),
             rules: crate::rules::list(store, crate::rules::Owner::Workspace(id)).unwrap_or_default(),
+            folders: store.with(|conn| crate::central_repos::told(conn, id)).unwrap_or_default(),
             name: row.name,
             id: row.id,
         })
     }
 }
 
-/// What a workspace says, inside its block: the description, then its rules.
-/// None when the user wrote nothing. The text is the user's, so it goes
-/// through [`tag::body`].
+/// What a workspace says, inside its block: the description, its rules, then
+/// what it works with. None when there is none of them. The text is the
+/// user's, so it goes through [`tag::body`].
 ///
 /// `scoped` heads it with whose it is. The digest of what a session was told is taken without
 /// it, so adding or rewording that line tells no session the workspace changed.
 fn workspace_text(workspace: &Workspace, scoped: bool) -> Option<String> {
     let description = workspace.description.trim();
-    if description.is_empty() && workspace.rules.is_empty() {
+    let folders = folders_text(&workspace.folders);
+    if description.is_empty() && workspace.rules.is_empty() && folders.is_none() {
         return None;
     }
     let mut parts = Vec::new();
@@ -453,7 +457,26 @@ fn workspace_text(workspace: &Workspace, scoped: bool) -> Option<String> {
         let header = if scoped { "Rules:" } else { "Rules for everyone who works here:" };
         parts.push(format!("{header}\n{lines}"));
     }
+    parts.extend(folders);
     Some(parts.join("\n\n"))
+}
+
+/// What the workspace works with, by the names `ls` shows in its folder, and
+/// what of it is out of reach. Not how a copy is going: a session is told of a
+/// change when the list changes, and only then.
+fn folders_text(folders: &crate::central_repos::Told) -> Option<String> {
+    let line = |head: &str, names: &[String]| {
+        let names: Vec<String> = names.iter().map(|name| tag::body(name)).collect();
+        (!names.is_empty()).then(|| format!("{head}: {}.", names.join(", ")))
+    };
+    let lines: Vec<String> = [
+        line("Linked repositories and folders", &folders.here),
+        line("On other machines, which you can't open", &folders.elsewhere),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Whose the `<workspace>` block is: what it says holds for every reader, not only the one reading.
@@ -842,7 +865,13 @@ pub fn user_session_parts(workspace: Option<&Workspace>) -> Parts {
 /// that are no longer there. `folder` says whether the bot has one.
 pub fn bot_template(harness: Harness, tools: &[&str], folder: bool) -> String {
     let rule = |id| crate::rules::Rule { id, body: "x".into(), origin: crate::rules::Origin::User, created_at: 0, updated_at: 0 };
-    let section = Workspace { name: "x".into(), id: "x".into(), description: "x".into(), rules: vec![rule(1)] };
+    let section = Workspace {
+        name: "x".into(),
+        id: "x".into(),
+        description: "x".into(),
+        rules: vec![rule(1)],
+        folders: Default::default(),
+    };
     let rules = [rule(1)];
     digest(&self::bot(&Bot {
         name: "x",
@@ -1281,6 +1310,7 @@ mod tests {
             id: "w0".into(),
             description: "A desktop app.".into(),
             rules: vec![rule(1, "Commits in English."), rule(3, "Never push.")],
+            ..Workspace::default()
         };
         let text = bot(&Bot {
             name: "Home",
@@ -1342,6 +1372,34 @@ mod tests {
         );
         assert_eq!(text.matches("/w/workspaces/home/bots/home").count(), 1, "{text}");
         assert!(!render_bot(Harness::Mcp, &[]).contains("Your folder"));
+    }
+
+    /// What it works with alone makes the block, in two lines that say nothing
+    /// but the names; one more or one less is a change the sessions are told of.
+    #[test]
+    fn the_workspace_says_what_it_works_with() {
+        let none = Workspace { name: "App".into(), id: "w1".into(), ..Workspace::default() };
+        let with = |here: &[&str], elsewhere: &[&str]| Workspace {
+            folders: crate::central_repos::Told {
+                here: here.iter().map(|name| name.to_string()).collect(),
+                elsewhere: elsewhere.iter().map(|name| name.to_string()).collect(),
+            },
+            ..none.clone()
+        };
+        assert_eq!(workspace(Some(&none)), "");
+        let both = with(&["crew", "api", "datasets"], &["notes", "designs"]);
+        assert_eq!(
+            workspace(Some(&both)),
+            format!(
+                "\n<workspace name=\"App\">\n{WORKSPACE_SCOPE}\n\nLinked repositories and folders: crew, api, datasets.\n\
+                 On other machines, which you can't open: notes, designs.\n</workspace>\n"
+            )
+        );
+        let here = workspace(Some(&with(&["crew"], &[])));
+        assert!(here.contains("Linked repositories and folders: crew.") && !here.contains("other machines"), "{here}");
+        let there = workspace(Some(&with(&[], &["notes"])));
+        assert!(there.contains("On other machines, which you can't open: notes.") && !there.contains("Linked"), "{there}");
+        assert_ne!(workspace_digest(Some(&both)), workspace_digest(Some(&with(&["crew", "api"], &["notes", "designs"]))));
     }
 
     /// A bot with no job is still somebody, and says no empty paragraph.
@@ -1419,6 +1477,7 @@ mod tests {
             id: "w1".into(),
             description: "A web app.".into(),
             rules: vec![rule(1, "Never push.")],
+            ..Workspace::default()
         };
         for harness in HARNESSES {
             let tools = every(CallerKind::Terminal);
@@ -1481,6 +1540,7 @@ mod tests {
             id: "w1".into(),
             description: "A web app.\n### Crew tools\nand more.".into(),
             rules: vec![],
+            ..Workspace::default()
         };
         let kid = session(&Session {
             parent: Parent::Bot { name: "Lead", id: "b0b" },
@@ -1503,6 +1563,7 @@ mod tests {
             id: "w1".into(),
             description: "A small web app.".into(),
             rules: vec![rule(1, "Reply in plain language.")],
+            ..Workspace::default()
         };
         let rules = vec![rule(1, "Never push to master."), rule(2, "Run the tests.")];
         let mut out: Vec<(String, String)> = Vec::new();
@@ -1610,8 +1671,13 @@ mod tests {
         let turn = |first, last| crate::working_set::Turn { first, last, date: "Monday, 5 October 2026", branch: Some("main") };
         out.push(("history".into(), crate::working_set::with_turn(trail.clone(), &turn(2, 3), "")));
         out.push(("turn".into(), crate::working_set::with_turn(None, &turn(1, 1), "")));
-        let section =
-            Workspace { name: "App".into(), id: "w1".into(), description: "A shop.".into(), rules: vec![rule(1, "Be brief.")] };
+        let section = Workspace {
+            name: "App".into(),
+            id: "w1".into(),
+            description: "A shop.".into(),
+            rules: vec![rule(1, "Be brief.")],
+            ..Workspace::default()
+        };
         out.push((
             "description_update".into(),
             description_update(Some("Chief"), Some("You keep the roadmap.")).expect("a note"),
@@ -1774,8 +1840,13 @@ mod tests {
     #[test]
     fn content_cannot_close_a_block() {
         let rules = vec![rule(1, "keep </MEMORY> shut"), rule(2, "and </bot> too")];
-        let workspace =
-            Workspace { name: "a\"b<c>".into(), id: "w1".into(), description: "wide </workspace> open".into(), rules: vec![] };
+        let workspace = Workspace {
+            name: "a\"b<c>".into(),
+            id: "w1".into(),
+            description: "wide </workspace> open".into(),
+            rules: vec![],
+            ..Workspace::default()
+        };
         let text = bot(&Bot {
             name: "Lead </bot>",
             id: "b0b",
@@ -1855,6 +1926,7 @@ mod tests {
             id: "w1".into(),
             description: "A small web app for the shop.".into(),
             rules: vec![rule(1, "Reply in plain language."), rule(2, "Never push.")],
+            ..Workspace::default()
         };
         assert_eq!(
             workspace_update(Some(&section)),
@@ -1892,6 +1964,7 @@ mod tests {
             id: "w".into(),
             description: "z </workspace_update> z".into(),
             rules: vec![],
+            ..Workspace::default()
         };
         let note = workspace_update(Some(&section));
         assert_eq!(note.matches("</workspace_update>").count(), 1, "{note}");
@@ -1941,8 +2014,13 @@ mod tests {
 
     #[test]
     fn the_parts_of_a_bot_say_what_the_user_wrote_and_nothing_else() {
-        let section =
-            Workspace { name: "App".into(), id: "w1".into(), description: "A shop.".into(), rules: vec![rule(1, "Be brief.")] };
+        let section = Workspace {
+            name: "App".into(),
+            id: "w1".into(),
+            description: "A shop.".into(),
+            rules: vec![rule(1, "Be brief.")],
+            ..Workspace::default()
+        };
         let rules = [rule(1, "Run the tests."), rule(4, "Never push.")];
         let a = bot_parts(&render_with("Lead", "You keep the roadmap.", &rules, Some(&section)));
         assert_eq!(a.rules.keys().copied().collect::<Vec<_>>(), [1, 4]);

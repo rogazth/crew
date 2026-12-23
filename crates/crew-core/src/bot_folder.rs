@@ -1,5 +1,5 @@
 //! A bot's folder: a place of its own, outside any checkout, for anything it
-//! wants to keep. `<workspace root>/bots/<bot>/` (see `placement`).
+//! wants to keep. `<workspace root>/.crew/bots/<bot>/` (see `placement`).
 //!
 //! The path is stored on the bot (`bots.folder`), set the first time a turn
 //! needs it from the workspace's folder and the bot's name then. Stored, not
@@ -53,7 +53,7 @@ fn assign(store: &Store, bot_id: &str) -> Result<Option<PathBuf>, String> {
         let Some(own) = crate::placement::own_folder(&tx, &workspace)? else {
             return Ok(None);
         };
-        let base = own.join("bots").join(slug(&bot, "bot"));
+        let base = crate::placement::own_dir(&own, "bots").join(slug(&bot, "bot"));
         let taken = |path: &Path| -> rusqlite::Result<bool> {
             tx.prepare_cached("SELECT 1 FROM bots WHERE folder = ?1")?.exists(params![path.to_string_lossy()])
         };
@@ -112,12 +112,16 @@ fn remove_under(folder: &Path, roots: &[PathBuf]) {
     }
 }
 
-/// A name as one folder name: lowercase letters and digits, the rest a dash.
+/// A name as one folder name: lowercase letters and digits, without accents, the rest a dash.
 /// At most 60 characters, cut between words when there is one to cut at, so
 /// a long name ends on a whole word ("…-every-region", not "…-every-region-a").
 pub(crate) fn slug(name: &str, otherwise: &str) -> String {
     let mut out = String::new();
-    for c in name.trim().chars() {
+    for c in name.trim().chars().map(plain) {
+        // An accent written apart from its letter says nothing here.
+        if ('\u{300}'..='\u{36f}').contains(&c) {
+            continue;
+        }
         if c.is_ascii_alphanumeric() {
             out.push(c.to_ascii_lowercase());
         } else if !out.ends_with('-') {
@@ -137,6 +141,21 @@ pub(crate) fn slug(name: &str, otherwise: &str) -> String {
 }
 
 const SLUG_MAX: usize = 60;
+
+/// A letter without its accent, so "Vibra clásica" is `vibra-clasica` and not `vibra-cl-sica`. Any other is itself.
+fn plain(c: char) -> char {
+    match c {
+        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'Á' | 'À' | 'Â' | 'Ä' | 'Ã' | 'Å' => 'a',
+        'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' | 'Í' | 'Ì' | 'Î' | 'Ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'Ó' | 'Ò' | 'Ô' | 'Ö' | 'Õ' | 'Ø' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' | 'Ú' | 'Ù' | 'Û' | 'Ü' => 'u',
+        'ñ' | 'Ñ' => 'n',
+        'ç' | 'Ç' => 'c',
+        'ý' | 'ÿ' | 'Ý' => 'y',
+        _ => c,
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -168,6 +187,9 @@ mod tests {
         assert_eq!(slug("Brisa", "bot"), "brisa");
         assert_eq!(slug("  Tienda Demo / v2 ", "bot"), "tienda-demo-v2");
         assert_eq!(slug("¿?", "bot"), "bot");
+        assert_eq!(slug("Vibra clásica", "workspace"), "vibra-clasica");
+        assert_eq!(slug("Diseño Ágil", "workspace"), "diseno-agil");
+        assert_eq!(slug("cla\u{301}sica", "workspace"), "clasica");
     }
 
     #[test]
@@ -201,17 +223,21 @@ mod tests {
         let other = bot(&store, &two.id, "brisa");
 
         let folder = assign(&store, &brisa).unwrap().unwrap();
-        assert_eq!(folder, PathBuf::from(&one.root).join("bots/brisa"));
+        assert_eq!(folder, PathBuf::from(&one.root).join(".crew/bots/brisa"));
         crate::session::rename(&store, brisa.clone(), "Alba".into()).unwrap();
         assert_eq!(assign(&store, &brisa).unwrap(), Some(folder.clone()));
-        assert_eq!(assign(&store, &other).unwrap(), Some(PathBuf::from(&two.root).join("bots/brisa")));
+        assert_eq!(assign(&store, &other).unwrap(), Some(PathBuf::from(&two.root).join(".crew/bots/brisa")));
         assert_eq!(get(&store, &brisa).unwrap(), Some(folder.clone()));
         let again = bot(&store, &one.id, "Brisa");
-        assert_eq!(assign(&store, &again).unwrap(), Some(PathBuf::from(&one.root).join("bots/brisa-2")));
+        assert_eq!(assign(&store, &again).unwrap(), Some(PathBuf::from(&one.root).join(".crew/bots/brisa-2")));
 
         crate::workspace::rename(&store, one.id.clone(), "Mercado".into()).unwrap();
         let next = bot(&store, &one.id, "Ceci");
-        assert_eq!(assign(&store, &next).unwrap(), Some(PathBuf::from(&one.root).join("bots/ceci")), "the rename moved nothing");
+        assert_eq!(
+            assign(&store, &next).unwrap(),
+            Some(PathBuf::from(&one.root).join(".crew/bots/ceci")),
+            "the rename moved nothing"
+        );
 
         let shell = crate::session::create(
             &store,

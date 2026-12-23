@@ -3,7 +3,8 @@ import type { BotDraft } from "../chrome/BotDialog";
 import { MIN_SAVE_MS } from "../lib/timing";
 import type { Session } from "../lib/types";
 import { setBotFace } from "./useBotFaces";
-import { showFailure, type useSessions } from "./useSessions";
+import type { useSessions } from "./useSessions";
+import { showFailure } from "../lib/failure";
 
 type Sessions = ReturnType<typeof useSessions>;
 

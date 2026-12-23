@@ -61,6 +61,7 @@ pub(in crate::central) use until;
 /// of its own in it, and a session there.
 pub(in crate::central) struct Three {
     pub central: Handle,
+    pub central_store: Store,
     pub road: Road,
     pub a: Handle,
     pub a_store: Store,
@@ -86,13 +87,13 @@ pub(in crate::central) async fn connect(central: &Handle, member: &Handle, at: &
 }
 
 pub(in crate::central) async fn three(name: &str) -> Three {
-    let (central, _) = alone(&format!("{name}-central")).await;
+    let (central, central_store) = alone(&format!("{name}-central")).await;
     let (a, a_store) = alone(&format!("{name}-a")).await;
     let (b, b_store) = alone(&format!("{name}-b")).await;
     let road = Road::to(address(&central)).await;
     connect(&central, &a, &road.addr, "a").await;
     connect(&central, &b, &address(&central), "b").await;
-    Three { central, road, a, a_store, b, b_store }
+    Three { central, central_store, road, a, a_store, b, b_store }
 }
 
 impl Three {
@@ -107,8 +108,14 @@ impl Three {
     }
 }
 
+pub(in crate::central) async fn nodes(on: &Handle) -> Vec<String> {
+    status_of(on).await.machines.into_iter().map(|machine| machine.node).collect()
+}
+
+/// A workspace put on every machine there is.
 pub(in crate::central) async fn make(on: &Handle, name: &str) -> String {
-    let made = ask(on, "central_workspace_create", json!({ "name": name, "repos": [] })).await.unwrap();
+    let made =
+        ask(on, "central_workspace_create", json!({ "name": name, "repos": [], "machines": nodes(on).await })).await.unwrap();
     made["id"].as_str().unwrap().to_string()
 }
 
@@ -148,38 +155,42 @@ async fn every_machine_has_one_home_with_what_each_had_in_its_own() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_workspace_is_made_with_no_folder_and_gets_one_where_its_first_session_starts() {
+async fn a_workspace_made_on_central_gets_a_folder_on_each_machine_and_all_know_where() {
     let t = three("made").await;
-    let id = make(&t.central, "Shop").await;
-    for on in t.all() {
+    let made =
+        ask(&t.central, "central_workspace_create", json!({ "name": "Shop", "repos": [], "machines": nodes(&t.central).await }))
+            .await
+            .unwrap();
+    assert_eq!(made["path"], "", "it is in the list before it is anywhere");
+    let id = made["id"].as_str().unwrap().to_string();
+    let mut roots = Vec::new();
+    for (on, store) in [(&t.a, &t.a_store), (&t.b, &t.b_store)] {
         let made =
-            until!("in the list", workspaces(on).await.into_iter().find(|w| w.id == id), |made: &Option<_>| made.is_some());
-        assert_eq!(made.unwrap().path, "", "no folder on any machine");
+            until!("its folder", workspaces(on).await.into_iter().find(|w| w.id == id), |made: &Option<proto::Workspace>| {
+                made.as_ref().is_some_and(|made| !made.path.is_empty())
+            });
+        let root = workspace::get(store, id.clone()).unwrap().unwrap().root;
+        assert_eq!(made.unwrap().root, root);
+        assert!(std::path::Path::new(&root).is_dir());
+        roots.push((status_of(on).await.node, root));
     }
-    assert!(status_of(&t.central).await.placements.iter().all(|placed| placed.workspace_id != id));
-
     let session = session_in(&t.a, &id).await.unwrap();
     assert_eq!(session["workspaceId"], id);
-    let node = status_of(&t.a).await.node;
-    let root = workspace::get(&t.a_store, id.clone()).unwrap().unwrap().root;
-    assert!(std::path::Path::new(&root).is_dir());
-    for on in [&t.central, &t.b] {
-        let status = until!("where it is", status_of(on).await, |status: &proto::CentralStatus| status
-            .placements
-            .iter()
-            .any(|placed| placed.workspace_id == id));
-        let placed: Vec<_> = status.placements.iter().filter(|placed| placed.workspace_id == id).collect();
-        assert_eq!((placed.len(), &placed[0].node, &placed[0].root), (1, &node, &root));
+    for on in t.all() {
+        let of = |status: &proto::CentralStatus| -> Vec<(String, String)> {
+            let placed = status.placements.iter().filter(|placed| placed.workspace_id == id);
+            placed.map(|placed| (placed.node.clone(), placed.root.clone())).collect()
+        };
+        let status = until!("where it is", status_of(on).await, |status: &proto::CentralStatus| of(status).len() == 3);
+        assert!(roots.iter().all(|root| of(&status).contains(root)), "{status:?}");
         assert_eq!(status.machines.len(), 3, "{status:?}");
         assert_eq!(status.central.as_ref().map(|c| &c.node), Some(&status_of(&t.central).await.node));
     }
-    assert_eq!(workspace::get(&t.b_store, id).unwrap().unwrap().path, "", "the others made none");
     t.shutdown();
 }
 
-/// Its repositories come with it, to whichever machine starts something in it.
 #[tokio::test(flavor = "multi_thread")]
-async fn its_repositories_arrive_with_its_first_session() {
+async fn a_session_starts_only_where_the_workspace_was_set_up() {
     let t = three("repos").await;
     let there = crate::tests::test_dir(&format!("repos-src-{:x}", rand::random::<u32>())).join("shop");
     std::fs::create_dir_all(&there).unwrap();
@@ -194,10 +205,15 @@ async fn its_repositories_arrive_with_its_first_session() {
     let made = ask(&t.central, "central_workspace_create", json!({ "name": "Shop", "repos": sources })).await.unwrap();
     let id = made["id"].as_str().unwrap().to_string();
     until!("in the list", named(&t.b, &id).await, |name: &Option<String>| name.is_some());
+    let why = session_in(&t.b, &id).await.unwrap_err();
+    assert!(why.contains("isn’t set up on this machine"), "{why}");
+    ask(&t.b, "workspace_repo_add", json!({ "id": id, "url": url })).await.unwrap_err();
+    assert_eq!(workspaces(&t.b).await.into_iter().find(|w| w.id == id).unwrap().path, "", "asking made nothing");
+    ask(&t.b, "workspace_prepare", json!({ "id": id })).await.unwrap();
     session_in(&t.b, &id).await.unwrap();
     let ready = |w: &Option<proto::Workspace>| w.as_ref().is_some_and(|w| w.repos.iter().any(|repo| repo.state == "ready"));
     let here = until!("cloned", workspaces(&t.b).await.into_iter().find(|w| w.id == id), ready).unwrap();
-    assert!(std::path::Path::new(&here.root).join("repos/shop/.git").exists());
+    assert!(std::path::Path::new(&here.root).join("shop/.git").exists());
     t.shutdown();
 }
 

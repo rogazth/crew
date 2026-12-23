@@ -3,10 +3,10 @@
 import { cancelLogin, closePaste, openLoginPage, startLogin, useLogin, type Login } from "../lib/agentAccounts";
 import { LOCAL } from "../lib/client/registry";
 import type { ProviderLoginFlow } from "../lib/protocol";
-import { errorText } from "../lib/remotes";
+import { failureText } from "../lib/failure";
 import { toast } from "../surfaces/settings/ui";
 
-const fail = (reason: unknown) => toast(errorText(reason), "danger");
+const fail = (reason: unknown) => toast(failureText(reason), "danger");
 
 export type SignIn = {
   envId: string;

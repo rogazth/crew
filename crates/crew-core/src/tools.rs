@@ -614,7 +614,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "update_description",
-            description: "Rewrite your description: who you are and what you do, in a few lines (at most 600 characters). Orders, preferences and facts go to `memory`. It replaces the whole text. Without full autonomy, a change waits for the user's confirmation in the chat, except the first.",
+            description: "Rewrite your description: who you are and what you do, in a few lines (at most 600 characters). Orders, preferences and facts go to `memory`. It replaces the whole text. Without full autonomy, the user confirms a change in the chat, except the first.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -643,7 +643,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "update_workspace_description",
-            description: "Rewrite the workspace's description: what this project is, in a few lines (at most 600 characters), shown to everyone who works here. Orders go to `workspace_rules`, not here. Only when the user asks in this turn, never on your own initiative. It replaces the whole text. Without full autonomy, a change waits for the user's confirmation in the chat.",
+            description: "Rewrite the workspace's description: what this project is, in a few lines (at most 600 characters). Orders go to `workspace_rules`, not here. Only when the user asks in this turn. It replaces the whole text. Without full autonomy, the user confirms a change in the chat.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -656,7 +656,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "workspace_rules",
-            description: "The workspace's rules: orders for everyone who works here (you, the other bots, subagents and the user's sessions), shown in <workspace> with ids like w1. Use it when the user asks for, or says yes to your offer of, an order about how anyone works in this workspace: git, commits, language, how to reply. An order about one bot's own work or way of being goes to that bot's `memory` instead. If unsure, pick one and say which: the user sees where it went and can move it. Never on your own initiative, and not for what the user said only for the current work. Without full autonomy, a change waits for the user's confirmation in the chat.",
+            description: "The workspace's rules: orders for everyone who works here, shown in <workspace> with ids like w1. Use it when the user asks for, or says yes to your offer of, an order about how anyone works here: git, commits, language, how to reply. An order about one bot's own work or way of being goes to that bot's `memory` instead. If unsure, pick one and say which: the user sees where it went and can move it. Never on your own initiative, and not for what the user said only for the current work. Without full autonomy, the user confirms a change in the chat.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -670,8 +670,26 @@ pub(crate) fn catalog() -> Vec<Tool> {
             cli: vec![cli("workspace", "rules").rest(&["action", "content"]).eg("crew workspace rules add Never push to the remote without asking\n  crew workspace rules edit --id w3 Run the tests before pushing\n  crew workspace rules remove --id w3")],
         },
         Tool {
+            name: "library",
+            description: "This conversation's files, from the user or you. keep an important one past its 30 days; delete when the user asks.",
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "keep", "delete"] },
+                    "file": { "type": "string", "description": "Its id or path." }
+                },
+                "required": ["action"]
+            }),
+            audience: Audience::SESSIONS,
+            cli: vec![
+                cli("library", "list").alias(&["ls"]).sets("action", "list").flags(&[]).about("The files of this conversation, newest first.").eg("crew library list"),
+                cli("library", "keep").sets("action", "keep").pos(&["file"]).flags(&[]).about("Keep a file past its 30 days.").eg("crew library keep f12"),
+                cli("library", "delete").alias(&["rm"]).sets("action", "delete").pos(&["file"]).flags(&[]).about("Delete a file. The user's own files are only taken off the list.").eg("crew library delete f12"),
+            ],
+        },
+        Tool {
             name: "set_workspace_icon",
-            description: "Change this workspace's icon. from: \"auto\" (the best image in it), \"repo\" (path: an image in the workspace), \"upload\" (file: any image on disk, e.g. one you made; it is copied) or \"initials\" (no image). PNG, SVG, WebP, JPEG or ICO, up to 2 MB; square looks best. Only when the user asks in this turn. Without full autonomy, a change waits for the user's confirmation in the chat.",
+            description: "Change this workspace's icon. from: \"auto\" (the best image in it), \"repo\" (path: an image in the workspace), \"upload\" (file: any image on disk, e.g. one you made; it is copied) or \"initials\" (no image). PNG, SVG, WebP, JPEG or ICO, up to 2 MB; square looks best. Only when the user asks in this turn. Without full autonomy, the user confirms a change in the chat.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -1159,6 +1177,7 @@ fn own(host: &Host<'_>, caller: &Caller, name: &str, args: &Value) -> Result<Val
         "memory" => memory(host, bot(caller, name)?, args),
         "update_workspace_description" => update_workspace_description(host, caller, args),
         "workspace_rules" => workspace_rules(host, caller, args),
+        "library" => crate::library::tool(store, caller, args),
         "set_workspace_icon" => set_workspace_icon(host, caller, args),
         "list_routines" => list_routines(store, caller, args),
         "routine_notes" => routine_notes(store, caller, args),
@@ -1765,6 +1784,7 @@ mod tests {
             pending_confirms: 0,
             limit_until: None,
             wakes_at: None,
+            folder: None,
             parent_name: None,
             user_seen: 0,
             last_event: None,

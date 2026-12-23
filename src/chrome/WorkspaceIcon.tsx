@@ -69,7 +69,7 @@ export function FaceMenu({
         <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={6} className="z-50">
           <Menu.Popup className={PANEL}>
             <FaceItem icon={<ImageIcon className="size-4 text-icon" />} onClick={onChange}>
-              Change image…
+              Change image
             </FaceItem>
             <FaceItem icon={<Trash2Icon className="size-4 text-icon" />} onClick={onRemove}>
               Remove image

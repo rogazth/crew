@@ -40,12 +40,12 @@ const DEADLINES: Record<string, Deadline | null> = {
   worktree_list: { ms: 3 * MINUTE },
   // A folder and its repositories' rows; copies run after the answer.
   workspace_create_new: { ms: 5 * MINUTE },
+  workspace_prepare: { ms: 5 * MINUTE },
   workspace_repo_inspect: { ms: 3 * MINUTE },
   workspace_repo_add: { ms: 3 * MINUTE },
   workspace_repo_retry: { ms: 3 * MINUTE },
   // Stops a copy still running, then deletes its files.
   workspace_repo_remove: { ms: 3 * MINUTE },
-  workspace_bring_in: { ms: 3 * MINUTE },
 
   // A CLI that has to start, sign in or answer initialize first.
   turn_start: { ms: 3 * MINUTE },

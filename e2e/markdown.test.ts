@@ -360,8 +360,9 @@ test("M2: the outline follows the note and keeps its setting; ⌘K's Files finds
     message: "the reopened note has its outline off",
   });
   assert.equal(await page2.getByRole("navigation", { name: "Outline" }).count(), 0, "and shows none");
+  // Starting gave the workspace a folder of its own, and its files are named from there.
   assert.ok(
-    (await paletteRows(crew, "vendored", "vendor-docs/vendored-api.md")).includes("vendor-docs/vendored-api.md"),
+    (await paletteRows(crew, "vendored", "app/vendor-docs/vendored-api.md")).includes("app/vendor-docs/vendored-api.md"),
     "after the restart ⌘K's Files still finds it",
   );
 

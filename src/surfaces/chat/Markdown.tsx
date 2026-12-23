@@ -16,11 +16,12 @@ import "streamdown/styles.css";
 import { FileRef } from "../../chrome/FileRef";
 import { FileTypeIcon } from "../../chrome/FileTypeIcon";
 import { useBrowserPrefs } from "../../hooks/useBrowserPrefs";
-import { useImageSrc } from "../../hooks/useImageSrc";
+import { useImage } from "../../hooks/useImage";
 import { attachedFrom, extensionOf, imageMime } from "../../lib/attachments";
 import type { AttachedFile } from "../../lib/blocks";
-import { Lightbox } from "./Attachments";
+import { GoneImage, Lightbox } from "./Attachments";
 import { BROWSER_CLICK, openLink } from "../../lib/external";
+import { heldByCrew } from "../../lib/goneFile";
 import { previewable } from "../../lib/linkPreview";
 import { isPathLike, localPath, namedDirs } from "../../lib/localLink";
 import { fenceTitle, remarkAlerts } from "../../lib/markdown/alerts";
@@ -166,12 +167,15 @@ type ImgProps = ComponentProps<"img"> & { node?: unknown };
  * `![shot](/tmp/shots/a.png)`: an image on the agent's machine, read through
  * the app like an attachment, so it shows wherever the window was loaded
  * from. Every one is the same box, whatever its shape, and opens the viewer
- * on every image the message shows, in order.
+ * on every image the message shows, in order. One Crew held and cleared
+ * keeps its box and says so; a path that names nothing is its words.
  */
 function MarkdownImage({ src, alt }: ImgProps) {
   const path = typeof src === "string" ? localPath(src) : null;
-  const { ref, file } = useFileOnDisk(path ?? "");
-  const data = useImageSrc(file ?? "", useChatEnv());
+  const held = path !== null && heldByCrew(path);
+  const { ref, file: found } = useFileOnDisk(path ?? "");
+  const file = held ? (found ?? path) : found;
+  const { src: data, gone } = useImage(file ?? "", useChatEnv());
   const [gallery, setGallery] = useState<{ images: AttachedFile[]; index: number } | null>(null);
   const label = alt || file?.split("/").pop() || "image";
   if (!path || file === null) return <span>{alt || src}</span>;
@@ -191,7 +195,7 @@ function MarkdownImage({ src, alt }: ImgProps) {
           setGallery({ images: paths.map((p) => attachedFrom(p)), index: Math.max(0, paths.indexOf(file)) });
         }}
       >
-        {data && <img src={data} alt={label} draggable={false} />}
+        {data ? <img src={data} alt={label} draggable={false} /> : gone && file ? <GoneImage path={file} /> : null}
       </button>
       {gallery && (
         <Lightbox

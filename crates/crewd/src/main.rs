@@ -459,6 +459,7 @@ fn start(dir: &Path, bridge: &Bridge, listen: Listen) -> Result<(PtyHost, AgentH
         crew_core::registry::start_sync(store.clone());
     }
     let step = Instant::now();
+    let files = store.clone();
     let handle = serve_on(
         Config {
             pty: pty.clone(),
@@ -477,6 +478,8 @@ fn start(dir: &Path, bridge: &Bridge, listen: Listen) -> Result<(PtyHost, AgentH
     tracing::info!(target: "daemon", took_ms = crew_core::trace::ms(step.elapsed()), "daemon.serving");
     // On every machine: its CLIs are the ones its sessions run.
     handle.read_provider_servers();
+    // Once it serves, on a thread of its own: nobody waits for it.
+    sweep_files_every(files, FILE_SWEEP);
     Ok((pty, agents, processes, handle))
 }
 
@@ -517,6 +520,28 @@ const UPLOAD_SWEEP: Duration = Duration::from_secs(3600);
 fn sweep_uploads_every(every: Duration) {
     let _ = thread::Builder::new().name("crewd-uploads".into()).spawn(move || loop {
         crew_core::files::sweep_uploads(crew_core::files::PART_KEEP);
+        thread::sleep(every);
+    });
+}
+
+/// How often the files past their 30 days are looked for.
+const FILE_SWEEP: Duration = Duration::from_secs(6 * 3600);
+
+/// Now, and for as long as crewd runs.
+fn sweep_files_every(store: Store, every: Duration) {
+    let _ = thread::Builder::new().name("crewd-library".into()).spawn(move || loop {
+        let step = Instant::now();
+        match crew_core::library::sweep(&store) {
+            Ok(swept) if swept == Default::default() => {}
+            Ok(swept) => tracing::info!(
+                files = swept.files,
+                records = swept.records,
+                images = swept.images,
+                took_ms = crew_core::trace::ms(step.elapsed()),
+                "library.swept"
+            ),
+            Err(error) => tracing::warn!(error = %crew_core::trace::error_text(&error), "library.not_swept"),
+        }
         thread::sleep(every);
     });
 }

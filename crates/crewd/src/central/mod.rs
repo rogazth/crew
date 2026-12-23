@@ -15,6 +15,7 @@ use tokio::sync::watch;
 use asks::Line;
 
 pub(crate) mod asks;
+pub(crate) mod bring;
 pub(crate) mod letters;
 pub(crate) mod moving;
 pub(crate) mod prepare;
@@ -24,7 +25,7 @@ pub(crate) mod registry;
 mod tests;
 
 /// What this build can do, told in every hello.
-const CAPS: &[&str] = &[proto::CAP_CENTRAL, proto::CAP_REGISTRY, proto::CAP_AGENTS];
+const CAPS: &[&str] = &[proto::CAP_CENTRAL, proto::CAP_REGISTRY, proto::CAP_AGENTS, proto::CAP_MACHINES];
 /// How often a connected machine's `last_seen` is written: it says something
 /// at every ping, and a write for each would be a disk sync for nothing.
 const SEEN_EVERY: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(60) };

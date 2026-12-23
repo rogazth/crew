@@ -379,8 +379,8 @@ impl TurnHost {
     fn opencode_open(&self, session: &session::Session, params: &TurnStart, conn: &Conn) -> Result<String, String> {
         let client = conn.client();
         let autonomy = self.autonomy(session);
-        let folder = self.bot_folder(session);
-        let rules = permission_rules(&autonomy, crate::session::runs_as_bot(&session), folder.as_deref());
+        let folders = self.folders_of(session, &params.cwd);
+        let rules = permission_rules(&autonomy, crate::session::runs_as_bot(&session), &folders);
         let model = model_ref(&session.model, &session.effort);
         let resume = conversation_to_resume(session)
             .filter(|oc| client.get_json(&format!("/api/session/{oc}")).is_ok_and(|reply| reply.status == 200));
@@ -487,9 +487,8 @@ impl TurnHost {
                 ok(client.post_json(&format!("/api/session/{oc}/model"), &json!({ "model": model })), "switch the model")?;
             }
         }
-        if now.autonomy != since.autonomy {
-            let folder = self.bot_folder(session);
-            let rules = permission_rules(&now.autonomy, crate::session::runs_as_bot(&session), folder.as_deref());
+        if now.autonomy != since.autonomy || now.folders != since.folders {
+            let rules = permission_rules(&now.autonomy, crate::session::runs_as_bot(&session), &now.folders);
             ok(client.patch_json(&format!("/api/session/{oc}"), &json!({ "permissions": rules })), "set the permissions")?;
         }
         if epoch != conn.epoch {

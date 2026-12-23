@@ -361,6 +361,7 @@ dependencies = [
  "grep-regex",
  "grep-searcher",
  "hkdf",
+ "icu_normalizer",
  "ignore",
  "libc",
  "pbkdf2",

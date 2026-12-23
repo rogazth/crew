@@ -12,11 +12,13 @@ import { DangerAction } from "../chrome/SettingsSection";
 import { WorkspaceIconButton, WorkspaceIconProblem } from "../chrome/WorkspaceIcon";
 import { WorkspaceDescription } from "../chrome/WorkspaceProfileSections";
 import { useEnvOf } from "../hooks/useEnvLinks";
+import { useReposAcross } from "../hooks/useRepoMachines";
 import { useRules } from "../hooks/useRules";
 import { useSettingsDialog } from "../hooks/useSettingsDialog";
 import { LOCAL } from "../lib/client/registry";
 import { stateOf } from "../lib/newWorkspace";
 import type { Workspace } from "../lib/types";
+import { troubledIn } from "../lib/workspaceRepos";
 import { NO_RULE_DRAFTS, pendingRules, type RuleDrafts, type SectionKey } from "../lib/workspaceDialog";
 import { WorkspaceConnectors } from "./settings/integrations/WorkspaceConnectors";
 import { AgentChanges } from "./AgentChanges";
@@ -78,6 +80,7 @@ export function WorkspaceDialog({
   onRename,
   onRemove,
   onManageConnectors,
+  onOpenTerminal,
 }: {
   open: WorkspaceDialogOpen | null;
   /** Every workspace: the live row of the one open, and what "every one but this" lists for an account. */
@@ -87,6 +90,8 @@ export function WorkspaceDialog({
   onClose: () => void;
   onRename: (workspace: Workspace, name: string) => void;
   onRemove: (workspace: Workspace) => void;
+  /** Closes it for a terminal in the workspace on a machine. */
+  onOpenTerminal: (workspace: Workspace, envId: string) => void;
   /** Closes it for Settings › Connectors. */
   onManageConnectors: () => void;
 }) {
@@ -117,6 +122,7 @@ export function WorkspaceDialog({
       onRename={(name) => onRename(shown.workspace, name)}
       onRemove={() => onRemove(live ?? shown.workspace)}
       onManageConnectors={onManageConnectors}
+      onOpenTerminal={onOpenTerminal}
     />
   );
 }
@@ -134,6 +140,7 @@ function EditWorkspace({
   onRename,
   onRemove,
   onManageConnectors,
+  onOpenTerminal,
 }: {
   frame: Frame;
   workspace: Workspace;
@@ -146,6 +153,7 @@ function EditWorkspace({
   onRename: (name: string) => void;
   onRemove: () => void;
   onManageConnectors: () => void;
+  onOpenTerminal: (workspace: Workspace, envId: string) => void;
 }) {
   const [section, setSection] = useState<SectionKey>(start);
   // What wasn't saved when it was made: each on its section until it is let go.
@@ -171,7 +179,9 @@ function EditWorkspace({
   }, [gone, onClose]);
   const home = Boolean(workspace.home);
   const here = useEnvOf(workspace.id) === LOCAL;
-  const troubled = (workspace.repos ?? []).filter((repo) => stateOf(repo).tone === "problem").length;
+  const across = useReposAcross(workspace.id);
+  const troubled =
+    across.machines.length > 1 ? troubledIn(across) : (workspace.repos ?? []).filter((repo) => stateOf(repo).tone === "problem").length;
   const repoTrouble = troubled === 0 ? undefined : troubled === 1 ? "A repository needs attention" : `${troubled} repositories need attention`;
   const alertOf = (key: SectionKey) =>
     [...leftovers.filter((one) => one.section === key).map((one) => one.short), ...(key === "general" && repoTrouble ? [repoTrouble] : [])].join(
@@ -224,8 +234,8 @@ function EditWorkspace({
         <>
           <JoinSuggestions workspaces={workspaces} of={workspace} />
           <WorkspaceDescription workspace={workspace} />
-          <WorkspaceRepos workspace={workspace} local={here} />
-          <WorkspaceMachines workspaceId={workspace.id} />
+          {!home && <WorkspaceMachines workspace={workspace} />}
+          <WorkspaceRepos workspace={workspace} local={here} onOpenTerminal={(envId) => onOpenTerminal(workspace, envId)} />
           <AgentChanges workspaceId={workspace.id} />
           {!home && (
             <DangerAction onClick={onRemove} start={<JoinByHand workspace={workspace} workspaces={workspaces} />}>

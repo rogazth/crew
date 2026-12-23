@@ -311,6 +311,7 @@ async function uploadInOrder(
  * Sends the file to `envId`'s temp dir in pieces and resolves to its path
  * there. `onProgress` gets the bytes the machine has acknowledged so far;
  * aborting `signal` rejects at once with its reason and sends nothing more.
+ * `name` is what the file goes by there; without one it has an id for a name.
  *
  * A machine that does not know `upload_begin` has not been updated yet (remotes
  * update only when idle), so it gets the older way. Nothing is remembered
@@ -322,6 +323,7 @@ export async function upload(
   extension: string,
   onProgress?: (sent: number) => void,
   signal?: AbortSignal,
+  name?: string,
 ): Promise<string> {
   signal?.throwIfAborted();
   const id = crypto.randomUUID();
@@ -342,7 +344,7 @@ export async function upload(
     }
     await sendPieces(source, id, envId, onProgress, stop);
     return await retried(
-      () => client.request<string>("upload_finish", { id, extension, size: source.size }, envId),
+      () => client.request<string>("upload_finish", { id, extension, size: source.size, ...(name ? { name } : {}) }, envId),
       stop.signal,
     );
   } catch (error) {

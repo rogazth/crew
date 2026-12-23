@@ -251,7 +251,7 @@ impl CodexDecoder {
                     .get(&call_id)
                     .is_some_and(|call| string_field(Some(&call.item), "type").as_deref() != Some("view_image"));
                 if shown {
-                    out.files(&call_id, crate::media::images(payload.get("output")));
+                    out.files(&call_id, crate::media::images(payload.get("output"), out.at_ms));
                 }
             }
             Some("web_search_call") => self.web_search(payload, out),
@@ -629,7 +629,7 @@ impl CodexDecoder {
                 } else {
                     None
                 };
-                let files = item_files(&call.item);
+                let files = item_files(&call.item, out.at_ms);
                 out.updated(&id, Some(status), detail);
                 out.files(&id, files);
             }

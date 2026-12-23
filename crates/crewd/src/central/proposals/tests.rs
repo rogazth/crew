@@ -82,11 +82,17 @@ fn row_state(store: &Store, id: &str) -> ConfirmState {
     confirmations::get(store, id).unwrap().unwrap().state
 }
 
+/// Whether Central still keeps the request `id`.
+fn held(store: &Store, id: &str) -> bool {
+    let count = "SELECT COUNT(*) FROM central_proposals WHERE id = ?1";
+    store.with(|conn| conn.query_row(count, [id], |row| row.get::<_, i64>(0))).unwrap() > 0
+}
+
 async fn stamp(on: &Handle, id: &str) -> Option<String> {
     window(on, "workspace_icon_get", json!({ "id": id })).await.unwrap()["stamp"].as_str().map(str::to_string)
 }
 
-/// A workspace every machine has on its list, with a folder on `a` and `b`, and an agent of each.
+/// A workspace every machine has on its list, with its folder, and an agent of `a` and of `b`.
 async fn shop(t: &Three, autonomy: &str) -> (String, String, String) {
     let id = make(&t.central, "Shop").await;
     for on in [&t.a, &t.b] {
@@ -98,7 +104,7 @@ async fn shop(t: &Three, autonomy: &str) -> (String, String, String) {
         .iter()
         .filter(|placed| placed.workspace_id == id)
         .count()
-        == 2);
+        == 3);
     (id, a, b)
 }
 
@@ -198,11 +204,9 @@ async fn what_another_agent_asks_waits_for_the_person_on_any_window() {
     let third = card(asks(&t.b_store, &agent, Proposal::WorkspaceDescription { body: "Sales".into() }).await);
     let no = json!({ "sessionId": agent, "confirmId": third, "apply": false });
     assert_eq!(window(&t.b, "confirm_answer", no).await.unwrap(), "declined");
-    let _ = until!("forgotten", window(&t.central, "central_proposal_decide", decide(&third, true)).await, |answer: &Result<
-        Value,
-        String,
-    >| answer
-        .is_err());
+    // Looked for in its store: approving it to find out would make the change if Central had yet to hear.
+    until!("forgotten", held(&t.central_store, &third), |held: &bool| !held);
+    window(&t.central, "central_proposal_decide", decide(&third, true)).await.unwrap_err();
     let profile = window(&t.central, "workspace_profile_get", json!({ "id": id })).await.unwrap();
     assert_eq!(profile["description"], "");
     t.shutdown();
@@ -334,7 +338,9 @@ async fn an_icon_from_a_repo_reaches_the_machines_without_it() {
     let (b, b_store) = alone("ri-b").await;
     let dir = repo("repo-icon", &[("origin", "https://github.com/me/shop.git")]);
     std::fs::write(dir.join("icon.svg"), RED).unwrap();
-    let id = workspace::create(&b_store, "Shop".into(), dir.to_string_lossy().into()).unwrap().id;
+    // Its own name: the daemons here share one folder of workspaces, and with the
+    // name another test uses, its folder and the image found in it could be that one's.
+    let id = workspace::create(&b_store, "Painted".into(), dir.to_string_lossy().into()).unwrap().id;
     connect(&central, &a, &address(&central), "a").await;
     connect(&central, &b, &address(&central), "b").await;
     let red = workspace_icon::read_image(&dir.join("icon.svg")).unwrap().stamp();

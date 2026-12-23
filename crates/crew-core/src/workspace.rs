@@ -36,8 +36,7 @@ pub struct Workspace {
 
 /// A workspace of the list every machine shares, with no folder on this one
 /// (`central_registry::prepare`).
-pub(crate) const NOT_HERE_YET: &str =
-    "This workspace has no folder on this machine yet. It gets one with its first session here.";
+pub const NOT_HERE_YET: &str = "This workspace isn’t set up on this machine. Add the machine in the workspace’s settings.";
 
 /// Whether `id` is one of those.
 pub fn not_here_yet(store: &Store, id: &str) -> Result<bool, String> {
@@ -45,11 +44,11 @@ pub fn not_here_yet(store: &Store, id: &str) -> Result<bool, String> {
 }
 
 /// The repository a workspace's branches come from, or why it has none.
-/// Opened on a folder of the user's, it is that folder. Starting in a folder
-/// of its own (made from a name, Home, or one whose folders were brought in),
-/// that folder is no repository: its one repository is the base, and with
-/// none, or several, there is no branch to make yet.
-fn base_of(workspace: &Workspace) -> crew_protocol::BranchBase {
+/// Its own folder is no repository: its one repository is the base, linked or
+/// cloned, and with none, or several, there is no branch to make yet. One that
+/// was opened on a repository goes on with that one, `of_several`
+/// (`placement::branch_repo`), whatever is beside it.
+fn base_of(workspace: &Workspace, of_several: Option<&str>) -> crew_protocol::BranchBase {
     let blocked = |why: &str| crew_protocol::BranchBase { path: None, blocked: Some(why.to_string()) };
     if workspace.path.is_empty() {
         return blocked(NOT_HERE_YET);
@@ -57,12 +56,53 @@ fn base_of(workspace: &Workspace) -> crew_protocol::BranchBase {
     if workspace.root.is_empty() || workspace.path != workspace.root {
         return crew_protocol::BranchBase { path: Some(workspace.path.clone()), blocked: None };
     }
-    match workspace.repos.as_slice() {
+    match base_repos(workspace, of_several) {
         [] => blocked("Branches start from a repository. Add one in the workspace’s settings."),
+        [repo] if repo.state == "missing" && !is_copy(repo) => {
+            blocked("Its folder can’t be found right now. Connect its disk, or put it back where it was.")
+        }
         [repo] if repo.key.starts_with("folder:") => blocked("Its folder isn’t a repository, so it has no branches."),
-        [repo] if repo.state != "ready" => blocked("Its repository isn’t ready yet."),
+        // One that holds the workspace's folder has no link, and works all the same.
+        [repo] if !matches!(repo.state.as_str(), "ready" | "overlap") => blocked("Its repository isn’t ready yet."),
         [repo] => crew_protocol::BranchBase { path: Some(repo.path.clone()), blocked: None },
         _ => blocked("Branches across several repositories are coming soon."),
+    }
+}
+
+/// The repositories `base_of` chooses from: the one it was opened on, or all it has.
+fn base_repos<'a>(workspace: &'a Workspace, of_several: Option<&str>) -> &'a [crate::placement::Repo] {
+    let one = workspace.repos.iter().find(|repo| Some(repo.key.as_str()) == of_several).map(std::slice::from_ref);
+    one.unwrap_or(&workspace.repos)
+}
+
+/// A repo Crew made the folder of, unlike one it links to.
+fn is_copy(repo: &crate::placement::Repo) -> bool {
+    matches!(repo.origin.as_str(), "cloned" | "imported")
+}
+
+/// The folder a workspace's processes run in: the checkout its branches come
+/// from, or its own when it has none, or several. A checkout that isn't there
+/// now is an error in words for the person: its processes were written for it,
+/// and would do anything in another folder.
+pub fn base_folder(store: &Store, id: &str) -> Result<String, String> {
+    let workspace = get(store, id.to_string())?.ok_or("Workspace not found")?;
+    if let Some(path) = workspace.branch_base.path {
+        return Ok(path);
+    }
+    if workspace.path.is_empty() {
+        return Err(NOT_HERE_YET.into());
+    }
+    let of_several = store.with(|conn| crate::placement::branch_repo(conn, id))?;
+    match base_repos(&workspace, of_several.as_deref()) {
+        [repo] if !matches!(repo.state.as_str(), "ready" | "overlap") => Err(match repo.state.as_str() {
+            "cloning" => format!("\"{}\" is still being copied. Try again when it’s done.", repo.name),
+            "missing" => format!(
+                "\"{}\" can’t be found in {}. Connect its disk, or put its folder back, and try again.",
+                repo.name, repo.path
+            ),
+            _ => format!("\"{}\" couldn’t be copied. Try it again in the workspace’s settings.", repo.name),
+        }),
+        _ => Ok(workspace.path),
     }
 }
 
@@ -77,9 +117,54 @@ pub fn branch_base(store: &Store, id: &str) -> Result<String, String> {
     }
 }
 
+/// `worktree::add`, in the folder of the workspace whose repository `path` is:
+/// a branch is the workspace's, wherever the repository is. Several can link
+/// to one repository, so `workspace` says whose; without it (a window from
+/// before it was sent), the first that has it.
+pub fn add_worktree(
+    store: &Store,
+    path: &str,
+    branch: &str,
+    workspace: Option<&str>,
+) -> Result<crate::worktree::Worktree, String> {
+    let main = canonical(std::path::Path::new(&crate::worktree::main_checkout(path)?));
+    let is_main = |path: &str| canonical(std::path::Path::new(path)) == main;
+    let mut theirs: Vec<Workspace> = list(store)?
+        .into_iter()
+        .filter(|workspace| !workspace.root.is_empty() && workspace.path == workspace.root)
+        .filter(|workspace| workspace.repos.iter().any(|repo| is_main(&repo.path)))
+        .collect();
+    let asked = theirs.iter().position(|one| Some(one.id.as_str()) == workspace).unwrap_or(0);
+    let root = (!theirs.is_empty())
+        .then(|| theirs.swap_remove(asked))
+        .map(|workspace| crate::placement::own_dir(std::path::Path::new(&workspace.root), "worktrees"));
+    crate::worktree::add_under(&root.unwrap_or_else(crate::paths::worktrees), path, branch)
+}
+
+/// Before a terminal opens in `folder`: a workspace's own folder that someone
+/// deleted is made again, empty, as the next start of crewd would.
+/// Any other one that isn't there is refused: a shell that opens somewhere
+/// else without a word runs what is typed in the wrong place.
+pub fn open_terminal_in(store: &Store, folder: &str) -> Result<(), String> {
+    let path = std::path::Path::new(folder);
+    if folder.is_empty() || path.is_dir() {
+        return Ok(());
+    }
+    let own = list(store)?.into_iter().find(|workspace| !workspace.root.is_empty() && path.starts_with(&workspace.root));
+    if let Some(own) = own.filter(|own| !std::path::Path::new(&own.root).exists()) {
+        tracing::warn!(workspace_id = %own.id, "workspace.folder_made_again");
+        crate::placement::restore(store, &own.id)?;
+    }
+    if path.is_dir() {
+        return Ok(());
+    }
+    Err(format!("This terminal’s folder can’t be found: {folder}. Put it back where it was, or open another terminal."))
+}
+
 const COLUMNS: &str = "id, name, path, created_at, slug, COALESCE(root, '')";
 
 pub fn list(store: &Store) -> Result<Vec<Workspace>, String> {
+    seen_again(store, None);
     store.with(|conn| {
         let home = read_state(conn, HOME_WORKSPACE_KEY)?;
         let mut stmt =
@@ -99,7 +184,7 @@ pub fn list(store: &Store) -> Result<Vec<Workspace>, String> {
             }
         }
         for workspace in &mut all {
-            workspace.branch_base = base_of(workspace);
+            workspace.branch_base = base_of(workspace, crate::placement::branch_repo(conn, &workspace.id)?.as_deref());
             if workspace.path.is_empty() {
                 workspace.to_copy = to_copy(conn, &workspace.id)?;
             }
@@ -139,7 +224,16 @@ fn row_to_workspace(row: &rusqlite::Row, home: Option<&str>) -> rusqlite::Result
     })
 }
 
+/// The folders it links to are looked at before it is read. What can't be
+/// looked at stays as it was: it is no reason not to show the workspace.
+fn seen_again(store: &Store, id: Option<&str>) {
+    if let Err(error) = crate::placement::look_again(store, id) {
+        tracing::warn!(error = %crate::trace::error_text(&error), "placement.look_again_failed");
+    }
+}
+
 pub fn get(store: &Store, id: String) -> Result<Option<Workspace>, String> {
+    seen_again(store, Some(&id));
     let found = store.with(|conn| {
         let home = read_state(conn, HOME_WORKSPACE_KEY)?;
         conn.prepare_cached(&format!("SELECT {COLUMNS} FROM workspaces WHERE id = ?1"))?
@@ -149,7 +243,8 @@ pub fn get(store: &Store, id: String) -> Result<Option<Workspace>, String> {
     match found {
         Some(mut workspace) => {
             workspace.repos = crate::placement::repos(store, &workspace.id)?;
-            workspace.branch_base = base_of(&workspace);
+            let of_several = store.with(|conn| crate::placement::branch_repo(conn, &workspace.id))?;
+            workspace.branch_base = base_of(&workspace, of_several.as_deref());
             if workspace.path.is_empty() {
                 workspace.to_copy = store.with(|conn| to_copy(conn, &workspace.id))?;
             }
@@ -174,9 +269,10 @@ pub fn home(store: &Store) -> Result<Workspace, String> {
     get(store, id)?.ok_or_else(|| "Home was not saved".into())
 }
 
-/// A workspace opened on a folder of the user's: its sessions start in that
-/// folder, which is also its first repo, linked. It gets a folder of its own
-/// beside it, as any workspace does.
+/// A workspace opened on a folder of the user's, as they were made before every
+/// one worked in its own folder: its sessions start in the user's until crewd
+/// starts again (`placement::start_in_own_folders`). The window makes none like
+/// this; the tests do, to have one from before.
 pub fn create(store: &Store, name: String, path: String) -> Result<Workspace, String> {
     if !std::path::Path::new(&path).is_dir() {
         return Err(format!("{path}: Not a directory"));
@@ -327,7 +423,8 @@ fn check_not_home(store: &Store, id: &str) -> Result<(), String> {
 /// rows (see `session::MIGRATION_V63`), and its sessions, rules, bots and repos with its row.
 ///
 /// Its folder stays on disk, with all it holds: its clones, branches with work not yet saved,
-/// scratch files, its bots' folders and screenshots. A folder it linked was never its to touch.
+/// what its sessions wrote there, its bots' folders and screenshots. Only its links to folders of the user's go:
+/// those folders were never its to touch.
 pub fn delete(store: &Store, id: String) -> Result<(), String> {
     check_removable(store, &id)?;
     forget(store, id)
@@ -336,8 +433,13 @@ pub fn delete(store: &Store, id: String) -> Result<(), String> {
 /// `delete`, for one the list every machine shares no longer has.
 pub fn forget(store: &Store, id: String) -> Result<(), String> {
     check_not_home(store, &id)?;
+    let under_way = crate::placement::clones_of(store, &id)?;
+    if let Err(error) = crate::placement::unlink_all(store, &id) {
+        tracing::warn!(workspace_id = %id, error = %crate::trace::error_text(&error), "placement.links_kept");
+    }
     store.with(|conn| {
         conn.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
+        crate::placement::forget(conn, &id)?;
         conn.execute(
             "DELETE FROM app_state WHERE key IN (?1, ?2, ?3) OR substr(key, 1, length(?4)) = ?4 OR substr(key, 1, length(?5)) = ?5",
             params![
@@ -349,12 +451,14 @@ pub fn forget(store: &Store, id: String) -> Result<(), String> {
             ],
         )
     })?;
+    crate::placement::stop_clones(&under_way);
     crate::workspace_icon::forget_upload(store, &id);
     Ok(())
 }
 
 /// The workspace a caller outside Crew means: an id as it is, or a path
-/// inside a workspace's folder or inside one of its sessions' worktrees. The
+/// inside a workspace's folder, inside a folder it links to, or inside one of
+/// its sessions' worktrees. The
 /// deepest folder wins, so a worktree kept inside the repo is its own answer
 /// and not the repo's.
 ///
@@ -376,7 +480,11 @@ pub fn resolve(store: &Store, id_or_path: &str) -> Result<Option<String>, String
     let mut roots: Vec<(std::path::PathBuf, String)> = list(store)?
         .into_iter()
         .filter(|workspace| !workspace.path.is_empty())
-        .map(|workspace| (canonical(std::path::Path::new(&workspace.path)), workspace.id))
+        .flat_map(|workspace| {
+            let linked = workspace.repos.into_iter().map(|repo| repo.path);
+            let folders: Vec<String> = std::iter::once(workspace.path).chain(linked).collect();
+            folders.into_iter().map(move |folder| (canonical(std::path::Path::new(&folder)), workspace.id.clone()))
+        })
         .collect();
     for session in crate::session::list_all(store)? {
         if let Some(worktree) = session.worktree {
@@ -450,7 +558,7 @@ mod tests {
             branch_base: Default::default(),
             to_copy: None,
         };
-        let base = |w: &Workspace| base_of(w);
+        let base = |w: &Workspace| base_of(w, None);
         let from = |path: &str| crew_protocol::BranchBase { path: Some(path.into()), blocked: None };
         let blocked = |w: &Workspace| base(w).blocked.expect("blocked");
 
@@ -460,17 +568,16 @@ mod tests {
         assert_eq!(base(&older), from("/ws/shop"), "with no folder of its own, its path");
         assert!(blocked(&Workspace { home: true, ..made(vec![]) }).contains("Add one"), "Home is a workspace like any other");
 
-        assert_eq!(base(&made(vec![repo("cloned", "ready", "/ws/shop/repos/shop")])), from("/ws/shop/repos/shop"));
+        assert_eq!(base(&made(vec![repo("cloned", "ready", "/ws/shop/shop")])), from("/ws/shop/shop"));
         assert_eq!(base(&made(vec![repo("linked", "ready", "/Users/me/web")])), from("/Users/me/web"));
         assert!(blocked(&made(vec![])).contains("Add one"));
         assert!(
             blocked(&made(vec![repo("cloned", "ready", "/a"), repo("cloned", "ready", "/b")])).contains("several repositories")
         );
         assert!(blocked(&made(vec![repo("folder", "ready", "folder:n:1")])).contains("isn’t a repository"));
-        let imported =
-            |key: &str| crate::placement::Repo { key: key.into(), ..repo("imported", "ready", "/ws/shop/repos/notes") };
+        let imported = |key: &str| crate::placement::Repo { key: key.into(), ..repo("imported", "ready", "/ws/shop/notes") };
         assert!(blocked(&made(vec![imported("folder:n:2")])).contains("isn’t a repository"), "a plain folder, imported");
-        assert_eq!(base(&made(vec![imported("local:n:3")])), from("/ws/shop/repos/notes"), "a repository, imported");
+        assert_eq!(base(&made(vec![imported("local:n:3")])), from("/ws/shop/notes"), "a repository, imported");
         assert!(blocked(&made(vec![repo("cloned", "cloning", "/a")])).contains("isn’t ready"));
     }
 
@@ -506,8 +613,8 @@ mod tests {
         assert_eq!(opened.repos[0].origin, "folder");
         assert_eq!(opened.repos[0].path, linked);
         let root = std::path::PathBuf::from(&opened.root);
-        let link = root.join("repos").join(&opened.repos[0].name);
-        assert!(link.symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink()), "the repo is a link in repos/");
+        let link = root.join(&opened.repos[0].name);
+        assert!(link.symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink()), "the repo is a link in the folder");
         let shots = crate::browser_tools::screenshots(&store, &opened.id).expect("a folder");
         assert!(shots.starts_with(&root), "screenshots live in its own folder");
         std::fs::create_dir_all(&shots).expect("shots");
@@ -523,7 +630,7 @@ mod tests {
 
         assert!(get(&store, opened.id).expect("get").is_none());
         assert!(shots.join("a.png").exists(), "its screenshots stay on disk");
-        assert!(link.symlink_metadata().is_ok(), "its folder stays as it was");
+        assert!(link.symlink_metadata().is_err(), "only its link to the folder goes");
         assert_eq!(entries(), before, "the linked folder was not touched");
         assert_eq!(std::fs::read_to_string(std::path::Path::new(&linked).join("notes.md")).expect("file"), "mine");
     }
@@ -574,9 +681,9 @@ mod tests {
         let made = create(&store, "Everything".into(), above.to_string_lossy().into_owned()).expect("made");
         let repo = &made.repos[0];
         assert_eq!((repo.state.as_str(), repo.error.as_deref()), ("overlap", Some("holds")));
-        let link = std::path::Path::new(&made.root).join("repos").join(&repo.name);
+        let link = std::path::Path::new(&made.root).join(&repo.name);
         assert!(std::fs::symlink_metadata(&link).is_err(), "no link back to a folder that holds it");
-        assert!(std::path::Path::new(&made.root).join("scratch").is_dir(), "its own folder is made all the same");
+        assert!(std::path::Path::new(&made.root).is_dir(), "its own folder is made all the same");
     }
 
     #[test]
@@ -587,9 +694,7 @@ mod tests {
         assert_eq!(made.path, made.root);
         assert!(made.root.ends_with(&made.slug));
         assert!(made.repos.is_empty());
-        for sub in crate::placement::SUBFOLDERS {
-            assert!(std::path::Path::new(&made.root).join(sub).is_dir(), "{sub}");
-        }
+        assert_eq!(std::fs::read_dir(&made.root).expect("its folder is made").count(), 0, "with nothing in it yet");
         let again = create_new(&store, name).expect("same name");
         assert_eq!(again.slug, format!("{}-2", made.slug), "a second one gets a suffix");
         assert_ne!(again.root, made.root);
@@ -642,9 +747,7 @@ mod tests {
         assert_eq!(first.id, again.id, "a second home was made");
         assert_eq!(first.path, first.root, "its sessions start in its own folder");
         assert!(std::path::Path::new(&first.root).starts_with(crate::paths::workspaces()));
-        for sub in crate::placement::SUBFOLDERS {
-            assert!(std::path::Path::new(&first.root).join(sub).is_dir(), "{sub} was not made");
-        }
+        assert!(std::path::Path::new(&first.root).is_dir(), "its folder was not made");
         assert!(first.branch_base.blocked.is_some(), "no repository yet");
         let all = list(&store).expect("list");
         assert_eq!(all.iter().filter(|w| w.home).count(), 1, "home is not listed once");
@@ -661,7 +764,7 @@ mod tests {
 
         home(&store).expect("home again");
 
-        assert!(std::path::Path::new(&made.root).join("repos").is_dir(), "home's folder stayed gone");
+        assert!(std::path::Path::new(&made.root).is_dir(), "home's folder stayed gone");
     }
 
     /// A strip left behind would come back as ghost tabs if a workspace ever got the same id.

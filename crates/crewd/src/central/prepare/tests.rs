@@ -87,7 +87,7 @@ async fn it_is_made_ready_here_and_asked_again_only_retries_what_failed() {
     let here =
         until(&b, &id, "one in, one failed", |w| state_of(w, "shop") == "ready" && state_of(w, "api") == "no-access").await;
     let root = PathBuf::from(here["root"].as_str().unwrap());
-    assert!(root.join("repos/shop/.git").exists());
+    assert!(root.join("shop/.git").exists());
 
     repository(&api);
     ask(&b, "workspace_prepare", json!({ "id": id })).await.unwrap();

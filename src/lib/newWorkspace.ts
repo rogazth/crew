@@ -30,46 +30,20 @@ function sameRepo(a: Draft, b: Draft): boolean {
 
 /**
  * The line under a repository's name: where it comes from, in words (`lead`),
- * and for a folder the folder it was copied from, or for a link from before
- * the folder it stays in (`path`), drawn apart so its end shows when it
- * doesn't fit.
+ * and for a folder the folder it is (`path`), drawn apart so its end shows
+ * when it doesn't fit.
  */
 export type Detail = { lead: string; path: string | null };
 
-/** Whether it is a copy in the workspace's folder: cloned from an address, or copied from a folder. */
-export function isCopy(repo: WorkspaceRepo): boolean {
+/** Whether it is a copy in the workspace's folder: cloned from an address, or copied from a folder by an earlier Crew. */
+export function isCopy(repo: Pick<WorkspaceRepo, "origin">): boolean {
   return repo.origin === "cloned" || repo.origin === "imported";
-}
-
-/** A folder a workspace from before still links to, where it is: one to bring in (`api.bringIn`). */
-export function isLink(repo: WorkspaceRepo): boolean {
-  return !isCopy(repo);
 }
 
 export function repoDetail(repo: WorkspaceRepo): Detail {
   if (repo.origin === "cloned") return repo.url ? { lead: copiedFrom(repo.url), path: null } : { lead: "Copied into", path: repo.path };
   if (repo.origin === "imported") return repo.url ? { lead: "Copied from", path: repo.url } : { lead: "Copied into", path: repo.path };
-  return { lead: "Stays in", path: repo.path };
-}
-
-/**
- * What a workspace from before still has outside its folder, for the notice over its repositories: the folders to
- * bring in, those being copied now, and whether its chats still start outside it. Null when it is all inside.
- */
-export function outsideOf(workspace: { path: string; root?: string | undefined; repos?: WorkspaceRepo[] | undefined }): {
-  waiting: number;
-  copying: number;
-  /** Of `waiting`, the ones whose last bring-in failed: their rows say why and offer to try again. */
-  failed: number;
-} | null {
-  const links = (workspace.repos ?? []).filter(isLink);
-  const copying = links.filter((repo) => repo.state === "cloning").length;
-  const ready = links.filter((repo) => repo.state === "ready");
-  const waiting = ready.length;
-  const failed = ready.filter((repo) => repo.error).length;
-  const startsOutside = Boolean(workspace.root) && workspace.path !== workspace.root;
-  if (!waiting && !copying && !startsOutside) return null;
-  return { waiting, copying, failed };
+  return { lead: repo.state === "missing" ? "Was in" : "Stays in", path: repo.path };
 }
 
 const HOSTS: Record<string, string> = {
@@ -115,8 +89,7 @@ export type RepoState = { label: string; tone: "ok" | "busy" | "problem" };
 export function stateOf(repo: WorkspaceRepo): RepoState {
   switch (repo.state) {
     case "ready":
-      if (isLink(repo)) return repo.error ? { label: "Not brought in", tone: "problem" } : { label: "Linked", tone: "ok" };
-      return { label: "Ready", tone: "ok" };
+      return { label: isCopy(repo) ? "Ready" : "Linked", tone: "ok" };
     case "cloning":
       return { label: "Copying…", tone: "busy" };
     case "missing":
@@ -135,21 +108,20 @@ export function removeHint(repo: WorkspaceRepo): string {
 }
 
 /** What crewd said went wrong, for a person, in plain words; what git said, if anything, is `problemDetail`'s. */
-export function problemText(repo: WorkspaceRepo): string | null {
+export function problemText(repo: Pick<WorkspaceRepo, "state" | "error" | "origin">): string | null {
   if (repo.state === "missing" && repo.error === OTHER_REPOSITORY)
-    return "Another repository is in its folder now. Move that one out, then copy this one again.";
+    return isCopy(repo)
+      ? "Another repository is in its folder now. Move that one out, then copy this one again."
+      : // Only a machine with an older Crew says it of a linked folder.
+        "Its folder has another repository now. Take it out of this workspace, then link the folder again.";
   if (repo.state === "missing")
     return isCopy(repo)
       ? "Its files were moved or deleted. Copy it again, or take it out of this workspace."
-      : "Its folder was moved or deleted. Put it back where it was, or take it out of this workspace.";
+      : "Its folder can’t be found. Connect its disk, or put it back where it was.";
   if (repo.state === "overlap")
     return repo.error === "inside"
-      ? "It’s already inside this workspace’s folder, so there’s nothing to link. Chats still work in it."
-      : "This workspace’s folder is inside it, so Crew doesn’t link it. Chats still work in it.";
-  if (repo.state === "ready" && isLink(repo) && repo.error)
-    return repo.error === INTERRUPTED
-      ? "Crew closed before its copy finished. It’s still linked where it was."
-      : `${folderProblem(repo.error) ?? "Crew couldn’t copy it into the workspace."} It’s still linked where it was.`;
+      ? "It’s already inside this workspace’s folder, so there’s nothing to link."
+      : "This workspace’s folder is inside it, so there’s no link. Chats know where it is.";
   if (repo.state === "ready")
     return repo.error === "kept-credentials" ? "The sign-in from its address is still saved in its copy. Crew couldn’t remove it." : null;
   if (repo.state !== "no-access") return null;
@@ -178,9 +150,8 @@ function folderProblem(error: string): string | null {
 }
 
 /** What git said about a copy that failed for a reason `problemText` has no plain words for: its tooltip. */
-export function problemDetail(repo: WorkspaceRepo): string | null {
-  const failed = repo.state === "no-access" || (repo.state === "ready" && isLink(repo));
-  if (!failed || !repo.error || repo.error === STALLED || /interrupted/i.test(repo.error)) return null;
+export function problemDetail(repo: Pick<WorkspaceRepo, "state" | "error">): string | null {
+  if (repo.state !== "no-access" || !repo.error || repo.error === STALLED || /interrupted/i.test(repo.error)) return null;
   return headline(repo.error) || null;
 }
 

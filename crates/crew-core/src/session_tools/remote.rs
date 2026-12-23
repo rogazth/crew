@@ -247,7 +247,7 @@ impl SessionTools {
                 launched_by: row.launched_by.as_deref().map(|by| self.who(Some(by))),
                 worktree:
                     row.worktree.as_deref().map(|path| branches.get(path).cloned().flatten().unwrap_or_else(|| path.to_string())),
-                retired: session::refuse_retired(row).is_err(),
+                retired: session::refuse_closed(&self.store, row).is_err(),
             }));
         }
         agents.truncate(MOST_AGENTS);
@@ -347,7 +347,7 @@ impl SessionTools {
             return Ok(Some(format!("{} is a subagent, which only its own machine writes to", target.name)));
         }
         let writer = Self::stranger(target, &letter.from.id, &letter.from.autonomy);
-        Ok(session::refuse_retired(target).and_then(|()| self.may_send(&writer, target)).err())
+        Ok(session::refuse_closed(&self.store, target).and_then(|()| self.may_send(&writer, target)).err())
     }
 }
 

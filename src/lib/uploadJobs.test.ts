@@ -57,6 +57,23 @@ describe("upload jobs", () => {
     }
   });
 
+  it("give the machine the file's own name; a terminal's paste goes without one", async () => {
+    request.mockImplementation((method: string) =>
+      Promise.resolve(method === "read_file_range" ? { size: 0, data: "" } : method === "upload_begin" ? null : "/tmp/x"),
+    );
+    uploadPiece.mockResolvedValue(null);
+    const signal = new AbortController().signal;
+    await fileJobs([new File(["hello"], "Q3 plan.md")], "devbox")[0]!.run(() => {}, signal);
+    await (await pickedJobs(["/Users/me/Menu board.pdf"], "devbox"))[0]!.run(() => {}, signal);
+    await writeTempFile(new File(["hello"], "shot.png"), "devbox");
+    const named = request.mock.calls.filter(([method]) => method === "write_temp_file" || method === "upload_finish").map(([method, params]) => [method, params.name]);
+    expect(named).toEqual([
+      ["write_temp_file", "Q3 plan.md"],
+      ["upload_finish", "Menu board.pdf"],
+      ["write_temp_file", undefined],
+    ]);
+  });
+
   it("say which picked file could not be read, and go on with the rest", async () => {
     request.mockImplementation(async (_method: string, params: { path: string }) => {
       if (params.path.endsWith("gone.pdf")) throw new Error("No such file");

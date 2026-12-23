@@ -7,6 +7,7 @@ import { useCommands } from "../hooks/useCommands";
 import { useDefaultAgent } from "../hooks/useDefaultAgent";
 import { showLetter, useAgentLetters, useChatLetters, usePending } from "../hooks/useLetters";
 import { useMarkSeen } from "../hooks/useMarkSeen";
+import { useTakenOff } from "../hooks/useMachinesOf";
 import { useOffLink } from "../hooks/useOff";
 import { useThread } from "../hooks/useThread";
 import { useHeldSends } from "../hooks/useHeldSends";
@@ -103,6 +104,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
   const settling = !ready && held.length === 0 && (!!session.providerSessionId || (session.cursor ?? 0) > 0);
   // Its machine is off: whatever this window still has of it is drawn, with the reason in the composer's place.
   const off = useOffLink(session.id);
+  const takenOff = useTakenOff(session);
   // Read again with every block that streams in, and the same list nearly always: a new one would redraw the whole thread's consumers of the queue.
   const queued = useMemo(() => userQueue(pending, held), [held, pending]);
   const [kept, keep] = useState(queued);
@@ -641,6 +643,7 @@ export function TurnChat({ session, sessions, cwd, active, trail, readOnly = fal
               {...(embedded ? { inThread: true, agents: { ...agentsLine, any: false } } : { agents: agentsLine })}
               readOnly={readOnly}
               off={off}
+              takenOff={takenOff}
               loading={settling}
               finding={finding}
               onCloseFind={closeFind}

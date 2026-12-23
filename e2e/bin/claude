@@ -458,9 +458,10 @@ function serve() {
     shot(2);
   }
 
-  /** `sendfiles`: each call in $HOME/fake-claude-send.json made for real over the bridge, shown as the tool row a model's call is. */
+  /** `sendfiles`: each call in $HOME/fake-claude-send.json made for real over the bridge, shown as the tool row a model's call is. The file goes once they are made. */
   async function sendFiles() {
-    const calls = JSON.parse(fs.readFileSync(path.join(process.env.HOME, "fake-claude-send.json"), "utf8"));
+    const asked = path.join(process.env.HOME, "fake-claude-send.json");
+    const calls = JSON.parse(fs.readFileSync(asked, "utf8"));
     for (const [k, input] of calls.entries()) {
       const id = `toolu_files${randomUUID().slice(0, 8)}${k}`;
       emit({ type: "assistant", session_id: sessionId, message: { id: `msg_${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "mcp__crew__send_message", input }] } });
@@ -469,6 +470,7 @@ function serve() {
       const said = result.content?.[0]?.text ?? "";
       emit({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: said, is_error: result.isError === true }] } });
     }
+    fs.rmSync(asked, { force: true });
   }
 
   function crewCalls(sent) {

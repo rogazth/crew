@@ -127,7 +127,7 @@ test("quitting mid-turn: the relaunch resumes the CLI on the message it was carr
 
   // The conversation goes on on that CLI.
   await sendInChat(crew, "still there?");
-  await chatLine(crew, "Reply 2: still there?").waitFor();
+  await chatLine(crew, /^Reply 2: .*still there\?$/).waitFor();
   const since = (await crew.claudeLaunches()).slice(before);
   assert.equal(since.filter((run) => run.argv.includes(a.id) && !run.argv.includes("--strict-mcp-config")).length, 1);
 });

@@ -34,7 +34,7 @@ describe("a confirmation card's copy", () => {
   it("says what the proposed icon is, never the mark it is checked against", () => {
     const icon = (over: Partial<BlockConfirm>) => card({ kind: "workspaceIcon", before: "auto:9f", ...over });
     expect(confirmCopy(icon({}))).toEqual({ title: "Wants to change the workspace's icon", keep: "Keep as is", make: "Change" });
-    expect(iconLine(icon({ action: "repo", body: "repos/site/logo.svg", image: "/data/a.svg" }))).toBe("repos/site/logo.svg");
+    expect(iconLine(icon({ action: "repo", body: "site/logo.svg", image: "/data/a.svg" }))).toBe("site/logo.svg");
     expect(iconLine(icon({ action: "initials" }))).toBe("Its initials, with no image");
     expect(iconLine(icon({ action: "auto" }))).toBe("Its initials, as no image was found");
     expect(settledLine(icon({ action: "upload", image: "/data/a.svg", state: "applied" }))).toBe("Workspace icon changed");

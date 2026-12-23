@@ -236,7 +236,7 @@ impl ClaudeDecoder {
             }
             let call = self.tools.get(&result.tool_use_id);
             let detail = call.and_then(|(name, input)| tool_result_detail(name, input, &result.content, result.is_error));
-            let files = call.map(|(name, input)| tool_result_files(name, input, &result)).unwrap_or_default();
+            let files = call.map(|(name, input)| tool_result_files(name, input, &result, out.at_ms)).unwrap_or_default();
             out.event(HarnessEvent::ToolUpdated {
                 call_id: result.tool_use_id.clone(),
                 title: None,

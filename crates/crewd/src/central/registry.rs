@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Duration;
 
 use crew_core::central_join as joining;
+use crew_core::central_machines::{self as placed, Word};
 use crew_core::central_registry::{self as list, Answer, Applied, At, Entry, EntryRepo, Placement, Snapshot};
+use crew_core::central_repos::{self as repos, RepoChange};
 use crew_core::connectors::machines;
 use crew_core::placement;
 use crew_core::store::Store;
@@ -37,6 +39,8 @@ pub(super) mod tests;
 pub(crate) struct Hands {
     /// Lets go of what runs in a workspace the list no longer has, and forgets it here.
     pub forget: Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+    /// Stops what runs in a workspace taken off this machine, which stays here to read.
+    pub stop: Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
     pub tell: Box<dyn Fn(&str, Value) + Send + Sync>,
     /// Accounts moved to another workspace: every machine and window hears of it.
     pub connectors_changed: Box<dyn Fn() + Send + Sync>,
@@ -45,6 +49,8 @@ pub(crate) struct Hands {
     /// Where an agent's card is answered.
     pub transcripts: TranscriptHub,
 }
+
+pub(super) type Told = (Vec<Placement>, Vec<Word>);
 
 pub(crate) struct Registry {
     pub(super) store: Store,
@@ -58,9 +64,13 @@ pub(crate) struct Registry {
     /// Held while Central's list is written here, and to stop following it:
     /// a list that arrives late never lands on a machine that left.
     writing: Mutex<()>,
-    /// The folders last told to Central on this connection.
-    told: Mutex<Option<Vec<Placement>>>,
+    /// The folders last told to Central on this connection, and what was said of this machine.
+    told: Mutex<Option<Told>>,
     watching: AtomicBool,
+    /// Something may be waiting to come here by itself (`bring`).
+    pub(super) to_bring: Notify,
+    /// What the last run left half done is settled: this one may bring and let go.
+    pub(super) settled: AtomicBool,
     /// What agents ask to change, and the icons.
     pub(super) agents: Agents,
     pub edge: Arc<Edge>,
@@ -80,6 +90,8 @@ impl Registry {
             writing: Mutex::new(()),
             told: Mutex::new(None),
             watching: AtomicBool::new(false),
+            to_bring: Notify::new(),
+            settled: AtomicBool::new(false),
             agents: Agents::default(),
         })
     }
@@ -173,16 +185,28 @@ impl Registry {
                 #[derive(Deserialize)]
                 struct Items {
                     items: Vec<Placement>,
+                    /// What its people added and took out since, before `items` came to be.
+                    #[serde(default)]
+                    changes: Vec<RepoChange>,
+                    /// The workspaces they put on that machine, or took off it, on itself.
+                    #[serde(default)]
+                    words: Vec<Word>,
                 }
-                let Items { items } = parse(params)?;
+                let Items { items, changes, words } = parse(params)?;
                 let id = machine.id.clone();
+                let registry = self.clone();
                 self.off(move |this| {
                     let node = machines::status(&this.store, &id, true)?
                         .and_then(|status| status.node)
                         .ok_or("This machine hasn't said who it is")?;
+                    repos::hear(&this.store, &changes)?;
+                    placed::hear(&this.store, &node, &words)?;
                     list::place(&this.store, &node, &items)?;
                     this.touched();
-                    Ok(Value::Null)
+                    if !changes.is_empty() {
+                        registry.repos_moved();
+                    }
+                    Ok(json!({ "heard": true }))
                 })
                 .await
             }
@@ -257,7 +281,9 @@ impl Registry {
         }
         let whole: Snapshot = serde_json::from_value(answer["list"].take()).map_err(|e| e.to_string())?;
         let link = link.clone();
-        self.off(move |this| this.take(&link, &whole, said.as_deref())).await
+        let taken = self.off(move |this| this.take(&link, &whole, said.as_deref())).await?;
+        self.repos_moved();
+        Ok(taken)
     }
 
     /// Makes Central's list this machine's. Whether it could: false if this
@@ -303,14 +329,39 @@ impl Registry {
 
     /// The same, for who holds `turn`.
     pub(super) async fn say_folders_now(self: &Arc<Self>, link: &Link) {
-        let items = self.off(|this| Ok((this.store.with(list::follows)?.is_some(), list::placements(&this.store)?))).await;
-        let Ok((true, items)) = items else { return };
-        if self.told().as_ref() == Some(&items) {
+        let said = self
+            .off(|this| {
+                let follows = this.store.with(list::follows)?.is_some();
+                // Read first: what changes meanwhile is told next, never what is already in `items` alone.
+                let folders = (list::placements(&this.store)?, placed::own_words(&this.store)?);
+                Ok((follows, repos::unsaid(&this.store)?, folders))
+            })
+            .await;
+        let Ok((true, changes, items)) = said else { return };
+        if changes.is_empty() && self.told().as_ref() == Some(&items) {
             return;
         }
-        match ask(link, "central_placements", json!({ "items": items })).await {
-            Ok(_) => *self.told() = Some(items),
+        match ask(link, "central_placements", json!({ "items": items.0, "words": items.1, "changes": changes })).await {
+            Ok(answer) => {
+                *self.told() = Some(items);
+                // An older Crew there doesn't know of them: it hears them once it does.
+                if answer["heard"] == true && !changes.is_empty() {
+                    if let Err(error) = self.off(move |this| repos::heard(&this.store, &changes)).await {
+                        tracing::warn!(error = %crew_core::trace::error_text(&error), "central.registry.said_again");
+                    }
+                }
+            }
             Err(error) => tracing::info!(%error, "central.registry.folders_unsaid"),
+        }
+    }
+
+    /// A person added a repository to a workspace here, or took one out: every
+    /// window reads the list again, whether Central heard or not.
+    pub(crate) fn repos_changed(self: &Arc<Self>, id: &str) {
+        self.store.workspace_changed(id);
+        self.repos_moved();
+        if let Ok(at) = list::at(&self.store) {
+            self.tell(EVENT, json!(proto::CentralRegistry { rev: at.rev }));
         }
     }
 
@@ -330,7 +381,7 @@ impl Registry {
         Ok(())
     }
 
-    pub(super) fn told(&self) -> std::sync::MutexGuard<'_, Option<Vec<Placement>>> {
+    pub(super) fn told(&self) -> std::sync::MutexGuard<'_, Option<Told>> {
         self.told.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -403,12 +454,24 @@ impl Central {
     }
 }
 
-/// Gives a workspace its folder on this machine the first time something is
-/// to run in it, and starts bringing in its repositories.
-pub(crate) fn prepare(store: &Store, id: &str) -> Result<(), String> {
+/// Before something runs in a workspace of this machine: one a stop left half
+/// way is finished. One that isn't here is refused: which machines a workspace
+/// is on is for a person to say (`central_machines`), and nothing puts it on one by itself.
+pub(crate) fn finish(store: &Store, id: &str) -> Result<(), String> {
+    if workspace::not_here_yet(store, id)? {
+        return Err(workspace::NOT_HERE_YET.into());
+    }
+    prepare_with(store, id, list::prepare)
+}
+
+/// Gives a workspace its folder on this machine, and starts bringing in what it lacks.
+pub(super) fn prepare_all(store: &Store, id: &str) -> Result<(), String> {
+    prepare_with(store, id, |store, id| list::prepare_missing(store, id, None))
+}
+
+fn prepare_with(store: &Store, id: &str, make: impl Fn(&Store, &str) -> Result<Vec<String>, String>) -> Result<(), String> {
     let was_here = !workspace::not_here_yet(store, id)?;
-    // Asked for one that is here too: a stop may have left it half way.
-    let to_fetch = list::prepare(store, id)?;
+    let to_fetch = make(store, id)?;
     if !was_here {
         store.workspace_changed(id);
     }
@@ -434,7 +497,8 @@ pub(crate) async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Resu
             json(block(move || repos.iter().map(|source| source_of(&store, source)).collect::<Result<Vec<_>, _>>()).await?)
         }
         "central_workspace_create" => {
-            let proto::CentralWorkspaceCreate { name, repos } = parse(params)?;
+            let proto::CentralWorkspaceCreate { name, repos, machines } = parse(params)?;
+            let registry = hosts.vault.central().registry.clone();
             json(
                 block(move || {
                     let repos: Vec<EntryRepo> = repos
@@ -447,14 +511,27 @@ pub(crate) async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Resu
                             local_only: repo.local_only,
                             folder_node: repo.folder_node,
                             folder_path: repo.folder_path,
+                            added_at: 0,
                         })
                         .collect();
-                    let made = list::create(&store, &name, &repos)?;
+                    let made = list::create(&store, &name, &repos, &machines)?;
                     store.workspace_changed(&made.id);
+                    registry.repos_moved();
                     Ok(made)
                 })
                 .await?,
             )
+        }
+        "workspace_machine_set" => {
+            let proto::WorkspaceMachineSet { workspace_id, node, on } = parse(params)?;
+            let registry = hosts.vault.central().registry.clone();
+            block(move || {
+                placed::set(&store, &workspace_id, &node, on)?;
+                registry.repos_changed(&workspace_id);
+                Ok(())
+            })
+            .await?;
+            Ok(Value::Null)
         }
         other => super::proposals::dispatch(hosts, other, params).await,
     }
@@ -478,9 +555,52 @@ fn status(store: &Store) -> Result<proto::CentralStatus, String> {
         machines,
         placements: placements
             .into_iter()
-            .map(|placed| proto::CentralPlacement { workspace_id: placed.workspace_id, node: placed.node, root: placed.root })
+            .map(|placed| proto::CentralPlacement {
+                workspace_id: placed.workspace_id,
+                node: placed.node,
+                root: placed.root,
+                repos: placed
+                    .repos
+                    .into_iter()
+                    .map(|repo| proto::CentralPlacedRepo {
+                        key: repo.key,
+                        also: repo.also,
+                        name: repo.name,
+                        state: repo.state,
+                        error: repo.error,
+                        origin: repo.origin,
+                        path: repo.path,
+                    })
+                    .collect(),
+            })
             .collect(),
+        words: placed::words(store)?
+            .into_iter()
+            .map(|word| proto::CentralWord { workspace_id: word.workspace_id, node: word.node, on: word.on })
+            .collect(),
+        workspaces: listed(store)?,
     })
+}
+
+/// What the list says each workspace works with, in the order it has them.
+fn listed(store: &Store) -> Result<Vec<proto::CentralWorkspaceRepos>, String> {
+    let mut all: Vec<proto::CentralWorkspaceRepos> = Vec::new();
+    for repo in list::listed_repos(store)? {
+        if all.last().is_none_or(|last| last.workspace_id != repo.workspace_id) {
+            all.push(proto::CentralWorkspaceRepos { workspace_id: repo.workspace_id.clone(), repos: Vec::new() });
+        }
+        if let Some(last) = all.last_mut() {
+            last.repos.push(proto::CentralRepo {
+                key: repo.key,
+                name: repo.name,
+                url: repo.url,
+                local_only: repo.local_only,
+                folder_node: repo.folder_node,
+                folder_path: repo.folder_path,
+            });
+        }
+    }
+    Ok(all)
 }
 
 /// What a source picked on this machine is for the others.

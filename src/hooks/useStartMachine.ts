@@ -1,11 +1,11 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import * as api from "../lib/api";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import {
   LOCAL,
   canSetUp,
   envOfNode,
   envsOf,
   getLinks,
+  isOnMachine,
   onWorkspacesChanged,
   sharedList,
   startOf,
@@ -13,6 +13,7 @@ import {
   workspaceOn,
 } from "../lib/client/registry";
 import { isOff } from "../lib/envText";
+import { onSetup, setUp, setupOf } from "../lib/machineSetup";
 import { startMachine, type StartMachine } from "../lib/startMachine";
 
 function subscribe(listener: () => void) {
@@ -34,7 +35,7 @@ function machinesOf(workspaceId: string): StartMachine[] {
     const row = workspaceOn(workspaceId, link.id);
     // One that shares the list and has not said it holds this one yet can't be picked; while it is off, it shows.
     if (!has.has(link.id) && !(shares.has(link.id) && (row || isOff(link)))) return [];
-    return [startMachine(link.id, link.id === LOCAL ? null : link, link.name, row, canSetUp(link.id))];
+    return [startMachine(link.id, link.id === LOCAL ? null : link, link.name, row, canSetUp(link.id), isOnMachine(workspaceId, link.id))];
   });
 }
 
@@ -61,28 +62,9 @@ export function useStartMachines(workspaceId: string, envId: string): StartMachi
   }, [key, envId]);
 }
 
-/**
- * Making a workspace ready on a machine: its folder and its repositories.
- * Asked again, only what failed is tried again. `error` is why the machine
- * could not be asked; how each repository went is in the workspace.
- */
+/** Making a workspace ready on a machine: what is under way, what failed, and `run` to ask for it (`setUp`). */
 export function useMachineSetup(workspaceId: string) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [failed, setFailed] = useState<{ envId: string; error: string } | null>(null);
-  const run = useCallback(
-    (envId: string) => {
-      setBusy(envId);
-      setFailed(null);
-      api
-        .prepareWorkspace(workspaceId, envId)
-        .catch((error: unknown) => {
-          const text = error instanceof Error ? error.message : String(error);
-          // A Crew from before this was possible.
-          setFailed({ envId, error: text.includes("Unknown method") ? "update" : text });
-        })
-        .finally(() => setBusy(null));
-    },
-    [workspaceId],
-  );
+  const { busy, failed } = useSyncExternalStore(onSetup, () => setupOf(workspaceId));
+  const run = useCallback((envId: string) => void setUp(workspaceId, envId), [workspaceId]);
   return { busy, failed, run };
 }

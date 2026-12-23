@@ -78,9 +78,11 @@ pub fn access(autonomy: &Autonomy) -> (&'static str, &'static str, Option<&'stat
 }
 
 /// A thread-level `sandbox` string as `turn/start` takes it: an object, not
-/// the kebab-case word `thread/start` takes. Anything else is the narrowest.
-pub fn sandbox_policy(sandbox: &str) -> Value {
+/// the kebab-case word `thread/start` takes, with the folders it may write in
+/// besides its own. Anything else is the narrowest.
+pub fn sandbox_policy(sandbox: &str, folders: &[String]) -> Value {
     match sandbox {
+        "workspace-write" if !folders.is_empty() => json!({ "type": "workspaceWrite", "writableRoots": folders }),
         "danger-full-access" => json!({ "type": "dangerFullAccess" }),
         "workspace-write" => json!({ "type": "workspaceWrite" }),
         _ => json!({ "type": "readOnly" }),
@@ -99,6 +101,7 @@ pub fn turn_overrides(
     service_tier: Option<&str>,
     autonomy: &Autonomy,
     cwd: &str,
+    folders: &[String],
 ) -> Map<String, Value> {
     let (approval, sandbox, reviewer) = access(autonomy);
     let mut params = Map::new();
@@ -113,7 +116,7 @@ pub fn turn_overrides(
     }
     params.insert("approvalPolicy".into(), json!(approval));
     params.insert("approvalsReviewer".into(), json!(reviewer.unwrap_or("user")));
-    params.insert("sandboxPolicy".into(), sandbox_policy(sandbox));
+    params.insert("sandboxPolicy".into(), sandbox_policy(sandbox, folders));
     if !cwd.is_empty() {
         params.insert("cwd".into(), json!(cwd));
     }
@@ -820,16 +823,17 @@ pub fn is_tool_item(item: &Map<String, Value>) -> bool {
 }
 
 /// The images a call has to show: what an MCP tool sent back (a
-/// screenshot), the file `view_image` looked at, the one it generated.
-pub fn item_files(item: &Map<String, Value>) -> Vec<AttachedFile> {
+/// screenshot), the file `view_image` looked at, the one it generated. `at` is
+/// when, for a history read again.
+pub fn item_files(item: &Map<String, Value>, at: Option<i64>) -> Vec<AttachedFile> {
     match string_field(Some(item), "type").as_deref() {
         Some("mcp_tool_call") => {
-            crate::media::images(item.get("result").and_then(as_record).and_then(|result| result.get("content")))
+            crate::media::images(item.get("result").and_then(as_record).and_then(|result| result.get("content")), at)
         }
         Some("image_view") => string_field(Some(item), "path").and_then(|path| crate::media::local(&path)).into_iter().collect(),
         Some("image_generation") => string_field(Some(item), "saved_path")
             .and_then(|path| crate::media::local(&path))
-            .or_else(|| crate::media::save("image/png", &string_field(Some(item), "result")?))
+            .or_else(|| crate::media::save("image/png", &string_field(Some(item), "result")?, at))
             .into_iter()
             .collect(),
         _ => Vec::new(),
@@ -1245,7 +1249,7 @@ mod protocol_tests {
 
     #[test]
     fn a_turn_carries_the_settings_the_thread_was_opened_with_as_overrides() {
-        let set = turn_overrides(Some("gpt-5.6-sol"), Some("high"), Some("fast"), &Autonomy::Auto, "/w");
+        let set = turn_overrides(Some("gpt-5.6-sol"), Some("high"), Some("fast"), &Autonomy::Auto, "/w", &[]);
         assert_eq!(
             Value::Object(set),
             json!({
@@ -1260,7 +1264,7 @@ mod protocol_tests {
         );
         // What is not set is not overridden; the reviewer always goes, so
         // leaving Auto takes the auto reviewer off.
-        let bare = turn_overrides(None, Some(""), None, &Autonomy::Full, "");
+        let bare = turn_overrides(None, Some(""), None, &Autonomy::Full, "", &[]);
         assert_eq!(
             Value::Object(bare),
             json!({
@@ -1269,7 +1273,12 @@ mod protocol_tests {
                 "sandboxPolicy": { "type": "dangerFullAccess" },
             })
         );
-        assert_eq!(sandbox_policy("read-only"), json!({ "type": "readOnly" }));
+        assert_eq!(sandbox_policy("read-only", &[]), json!({ "type": "readOnly" }));
+        assert_eq!(
+            sandbox_policy("workspace-write", &["/code/shop".to_string()]),
+            json!({ "type": "workspaceWrite", "writableRoots": ["/code/shop"] }),
+            "a change of autonomy keeps the folders it was launched with"
+        );
     }
 
     #[test]

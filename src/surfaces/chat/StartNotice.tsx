@@ -1,11 +1,10 @@
 // What the chosen machine needs said above the start screen's composer: that
-// it isn't set up, how setting it up goes, what it lacks, or why a message did
-// not leave.
-import { CheckIcon, LoaderIcon, TriangleAlertIcon } from "lucide-react";
+// it couldn't be set up, what it lacks, or why a message did not leave. How
+// setting one up goes is the clip's (SetupClip.tsx).
+import { LoaderIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { EnvGlyph } from "../../chrome/EnvBits";
 import { LOCAL } from "../../lib/client/route";
-import type { WorkspaceRepo } from "../../lib/protocol";
 import { lackDetail, lackText, lackingRepos, type StartMachine } from "../../lib/startMachine";
 import { RAISED } from "../settings/ui";
 
@@ -36,36 +35,6 @@ export function NoticeLine({ icon, children, detail, actions, title }: { icon: R
 export const machineMark = (envId: string) => <EnvGlyph remote={envId !== LOCAL} className="size-4" />;
 export const alertMark = <TriangleAlertIcon aria-hidden className="size-4 text-warning" />;
 export const busyMark = <LoaderIcon aria-hidden className="size-3.5 animate-spin" />;
-
-const PROGRESS: Record<string, string> = { cloning: "Copying…", ready: "Ready", "no-access": "No access", missing: "Missing" };
-
-function RepoProgress({ repo }: { repo: WorkspaceRepo }) {
-  const icon =
-    repo.state === "cloning" ? busyMark
-    : repo.state === "ready" ? <CheckIcon aria-hidden className="size-3.5" />
-    : alertMark;
-  return (
-    <div data-repo-progress={repo.state} className="flex min-w-0 items-center gap-2.5 pl-[26px]">
-      <span className="grid size-4 shrink-0 place-items-center text-text-muted">{icon}</span>
-      <span className="min-w-0 truncate text-text">{repo.name}</span>
-      <span className="shrink-0 text-text-muted">{PROGRESS[repo.state] ?? "Needs attention"}</span>
-    </div>
-  );
-}
-
-/** How setting a machine up goes, repository by repository. */
-export function SettingUp({ machine }: { machine: StartMachine }) {
-  return (
-    <>
-      <NoticeLine icon={busyMark}>Setting up on {machine.name}…</NoticeLine>
-      <div className="flex max-h-28 flex-col gap-1 overflow-y-auto pb-1">
-        {machine.repos.map((repo) => (
-          <RepoProgress key={repo.key} repo={repo} />
-        ))}
-      </div>
-    </>
-  );
-}
 
 /** What a set up machine lacks, one line each, and the ways out of it. */
 export function Lacking({ machine, actions }: { machine: StartMachine; actions: ReactNode }) {

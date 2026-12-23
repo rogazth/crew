@@ -796,6 +796,33 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (70, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 71 {
+        let tx = conn.unchecked_transaction()?;
+        // The files that went through each workspace's conversations.
+        crate::library::migrate_v71(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (71, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
+    if current < 72 {
+        let tx = conn.unchecked_transaction()?;
+        // A repository added or taken out on one machine is for all of them.
+        crate::central_repos::migrate_v72(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (72, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
+    if current < 73 {
+        let tx = conn.unchecked_transaction()?;
+        // A path given to a file of a library is never given to another.
+        crate::library::migrate_v73(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (73, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
+    if current < 74 {
+        let tx = conn.unchecked_transaction()?;
+        crate::central_machines::migrate_v74(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (74, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

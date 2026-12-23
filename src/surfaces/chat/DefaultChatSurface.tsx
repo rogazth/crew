@@ -5,6 +5,7 @@ import { ChatFind } from "./ChatFind";
 import { ChatSessionContext, ChoiceContext, QueueContext, type ChoiceScope } from "./context";
 import { Composer } from "./Composer";
 import { PausedRow, WakesRow, wakesBySelf } from "./ComposerParts";
+import { NotHereRow } from "./NotHereRow";
 import { OffRow } from "./OffRow";
 import { RetiredRow } from "./RetiredRow";
 import { IntroHead } from "./SessionIntro";
@@ -44,6 +45,7 @@ export function DefaultChatSurface({
   onPick,
   loading = false,
   off = null,
+  takenOff = null,
   onOptions,
   switchProvider = false,
   overlay,
@@ -74,7 +76,7 @@ export function DefaultChatSurface({
   );
   // A bot's chat draws its offers; one read only keeps those answered and offers nothing new.
   const draws = session.kind === "bot" && !inThread;
-  const offers = draws && !readOnly && !retired && !off ? onPick : undefined;
+  const offers = draws && !readOnly && !retired && !off && !takenOff ? onPick : undefined;
   const choices = useMemo<ChoiceScope | null>(() => {
     if (!draws) return null;
     const picks = choicePicks(blocks);
@@ -113,13 +115,15 @@ export function DefaultChatSurface({
             onApprove={onApprove}
             onAnswer={onAnswer}
             sent={sent}
-            foot={retired || off ? null : session.paused ? <PausedRow sessionId={session.id} /> : !working && wakesBySelf(session) ? <WakesRow session={session} /> : null}
+            foot={retired || off || takenOff ? null : session.paused ? <PausedRow sessionId={session.id} /> : !working && wakesBySelf(session) ? <WakesRow session={session} /> : null}
           />
         )}
         {retired ? (
           !readOnly && <RetiredRow session={session} />
         ) : off ? (
           !readOnly && <OffRow link={off} />
+        ) : takenOff ? (
+          !readOnly && <NotHereRow workspaceId={session.workspaceId} {...takenOff} chat />
         ) : !readOnly && (
           <Composer
             escBack={inThread}
