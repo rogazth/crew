@@ -85,7 +85,7 @@ test("an account reaches only the workspaces it's for", async () => {
   await accounts.getByText("1 workspace", { exact: true }).waitFor();
 
   assert.deepEqual(await serversOf(await chatIn("app", "hello from app")), ["crew"], "app isn't one of its workspaces");
-  assert.deepEqual(await serversOf(await chatIn("site", "hello from site")), ["crew", "fake"]);
+  assert.deepEqual(await serversOf(await chatIn("site", "hello from site")), ["crew", "fake_crew"]);
 
   // From its ⋯, to every workspace.
   await openConnectorSettings(crew);
@@ -100,5 +100,5 @@ test("an account reaches only the workspaces it's for", async () => {
   await waitFor(async () => (await accountOfFake())?.workspaces === null, { message: "it's for every workspace" });
   await accounts.getByText("All workspaces", { exact: true }).waitFor();
 
-  assert.deepEqual(await serversOf(await chatIn("app", "hello again")), ["crew", "fake"]);
+  assert.deepEqual(await serversOf(await chatIn("app", "hello again")), ["crew", "fake_crew"]);
 });
