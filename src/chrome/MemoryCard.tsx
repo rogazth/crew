@@ -5,18 +5,14 @@ import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { IconButton } from "./kit";
 import { Kept } from "./SettingsSection";
-import * as api from "../lib/api";
 import type { useRules } from "../hooks/useRules";
 import { entryActions, entryBadge } from "../lib/memory";
 import { newRuleRow } from "../lib/rules";
 
 export function MemoryCard({
   rules: { rows, error, commit, own },
-  tidyBotId = null,
 }: {
   rules: ReturnType<typeof useRules>;
-  // TODO: remove before release, temporary for testing the overnight tidy.
-  tidyBotId?: string | null;
 }) {
   const [adding, setAdding] = useState(false);
   return (
@@ -86,39 +82,8 @@ export function MemoryCard({
               <PlusIcon className="size-4" /> Add to memory
             </button>
           ))}
-        {tidyBotId && <TidyNow botId={tidyBotId} />}
       </div>
       {error && <p className="mt-1.5 text-[12px] text-danger">{error}</p>}
     </>
-  );
-}
-
-// TODO: remove before release, temporary for testing the overnight tidy.
-function TidyNow({ botId }: { botId: string }) {
-  const [running, setRunning] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const run = async () => {
-    setRunning(true);
-    setFailure(null);
-    try {
-      await api.botDreamRun(botId);
-    } catch (error) {
-      setFailure(error instanceof Error && error.message ? error.message : "The tidy-up could not run.");
-    } finally {
-      setRunning(false);
-    }
-  };
-  return (
-    <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-[13px] text-text-muted">
-      <button
-        type="button"
-        disabled={running}
-        onClick={() => void run()}
-        className="rounded-md outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-focus/50 disabled:opacity-50"
-      >
-        {running ? "Tidying…" : "Tidy now"}
-      </button>
-      {failure && <span className="text-[12px]">{failure}</span>}
-    </div>
   );
 }

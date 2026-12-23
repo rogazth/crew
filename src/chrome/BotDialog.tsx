@@ -141,8 +141,7 @@ function BotSettings({
               <InstructionsField label="Description" value={bot.description} onKeep={(description) => patch({ description })} placeholder={DESCRIPTION} />
             </Section>
             <Section title="Memory" aside={rules.rows ? capNote(rules.rows.flatMap((row) => (row.id ? [{ origin: row.origin, body: row.text }] : []))) : null}>
-              {/* TODO: remove before release, temporary for testing the overnight tidy (`tidyBotId`). */}
-              <MemoryCard rules={rules} tidyBotId={bot.provider === "claude" || bot.provider === "codex" ? bot.id : null} />
+              <MemoryCard rules={rules} />
             </Section>
             <Section title="Runs on">
               <RunsOn provider={bot.provider} model={bot.model || defaultModelOf(bot.provider)} autonomy={bot.autonomy} onChange={patch} />

@@ -2363,13 +2363,6 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let id = save.id.clone();
             json(block(move || bot_rules(&store, &id, Some(save))).await?)
         }
-        // TODO: remove before release, temporary for testing the overnight tidy.
-        // Tidies a bot's memory now; the nightly run is `serve`'s own tick.
-        "bot_dream_run" => {
-            let proto::BotDream { bot_id } = parse(params)?;
-            let turns = hosts.turns.clone();
-            json(block(move || turns.dream_now(&bot_id).map(|_| ())).await?)
-        }
         "workspace_icon_get" => {
             let get: proto::WorkspaceIconGet = parse(params)?;
             let (store, looks) = (hosts.store.clone(), hosts.icons.clone());

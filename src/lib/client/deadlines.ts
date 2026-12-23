@@ -73,7 +73,6 @@ const DEADLINES: Record<string, Deadline | null> = {
   agent_resolve: { ms: 3 * MINUTE },
   agent_resolve_claude: { ms: 3 * MINUTE },
   agent_models: { ms: 3 * MINUTE },
-  bot_dream_run: { ms: 3 * MINUTE },
   // Each runs a provider's CLI, one Claude CLI at a time.
   usage_read: { ms: 3 * MINUTE },
   provider_status: { ms: 3 * MINUTE },
