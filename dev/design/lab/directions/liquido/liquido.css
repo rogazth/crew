@@ -1,0 +1,211 @@
+/* Líquido. Two materials and no more: glass for what floats (navigation, tabs, composer, menus, the dialog's frame)
+   and paper for what is read. Everything glass shares one recipe; only the depth changes. */
+/* Registered as a number, so the script reads the result of a calc() and not its text. */
+@property --liq-bend { syntax: "<number>"; inherits: true; initial-value: 0; }
+[data-dir="liquido"] {
+  --font-ui: "Figtree", system-ui, sans-serif; --text: 13.5px; --read: 14.5px; --track: .002em;
+  --gap: 8px; --r-sheet: 26px; --r-control: 16px; --r-card: 18px; --r-composer: 22px; --r-dialog: 28px; --r-menu: 20px; --r-field: 17px; --r-tip: 12px; --menu-pad: 6px; --row: 32px;
+  --w-strong: 600; --w-btn: 600; --w-title: 600; --title: 32px; --title-track: -.025em; --icon-stroke: 1.9;
+  --h: 212; --light: 118;
+  /* The recipe: soften, bend at the edge, squeeze the range of light so ink always finds its contrast, give the colour back. */
+  --frost: 2px; --squeeze: contrast(.84) brightness(1.13) saturate(1.35); --clear: rgb(255 255 255 / .16); --tint: rgb(255 255 255 / .56); --tint-thick: rgb(255 255 255 / .77); --k: 1;
+  --paper: 255 255 255; --paper-a: .96; --paper-low: .5;
+  --bg: oklch(88% .03 var(--h)); --sheet: rgb(var(--paper)); --card: rgb(var(--paper)); --pop: transparent;
+  --ink: oklch(23% .03 var(--h)); --ink-2: oklch(32% .03 var(--h)); --ink-3: oklch(41% .03 var(--h)); --ink-4: oklch(58% .025 var(--h));
+  --hover: rgb(255 255 255 / .34); --selected: rgb(255 255 255 / .74); --sunk: oklch(30% .05 var(--h) / .075); --line: oklch(30% .05 var(--h) / .13); --mine: oklch(40% .08 var(--h) / .1);
+  --accent: oklch(42% .085 var(--h)); --on-accent: #fff; --focus: oklch(50% .13 var(--h));
+  --needs: #0a5fd0; --fail: #c22a17; --warn: #9a5b00; --ok: #14794a;
+  --rim-a: .95; --ring: oklch(25% .04 var(--h) / .13);
+  --sh-float: 0 0 0 .5px var(--ring), 0 10px 30px -12px oklch(25% .06 var(--h) / .3);
+  --sh-pop: 0 0 0 .5px var(--ring), 0 24px 60px -18px oklch(22% .06 var(--h) / .45);
+  --sh-ctl: 0 0 0 .5px oklch(25% .04 var(--h) / .22), 0 1px 3px oklch(25% .05 var(--h) / .12); --sh-card: 0 0 0 1px oklch(30% .05 var(--h) / .1);
+  --veil: oklch(30% .04 var(--h) / .26); --spring: cubic-bezier(.3, 1.45, .5, 1);
+  --pic-look: brightness(1.66) contrast(.8) saturate(1.2); --pic-pos: 40% 0; --pic-zoom: 1.34; --grade: linear-gradient(rgb(110 165 205), rgb(60 135 165) 60%, rgb(120 160 170)); --grade-a: .42; --grade-mode: color;
+}
+[data-dir="liquido"][data-v-fondo="nube"] { --grade-mode: soft-light; --grade-a: .5; --h: 12; --light: 90; --pic-look: brightness(1.18) contrast(.78) saturate(.95); --pic-pos: 50% 30%; --pic-zoom: 1; --pic-blur: 4.5px; --grade: rgb(255 190 180); }
+[data-dir="liquido"][data-v-fondo="ocaso"] { --grade-mode: soft-light; --grade-a: .5; --h: 52; --light: 78; --pic-look: brightness(1.6) contrast(.78) saturate(1.05); --pic-pos: 50% 10%; --pic-zoom: 1.12; --grade: rgb(255 190 130); }
+[data-dir="liquido"][data-theme="dark"] {
+  --squeeze: contrast(.92) brightness(.86) saturate(1.35); --clear: oklch(18% .03 var(--h) / .12); --tint: oklch(20% .03 var(--h) / .55); --tint-thick: oklch(22% .03 var(--h) / .7);
+  --paper: 17 21 24; --paper-a: .94; --paper-low: .42;
+  --bg: oklch(20% .03 var(--h)); --card: oklch(100% 0 0 / .06);
+  --ink: oklch(97% .008 var(--h)); --ink-2: oklch(90% .012 var(--h)); --ink-3: oklch(80% .015 var(--h)); --ink-4: oklch(62% .02 var(--h));
+  --hover: rgb(255 255 255 / .08); --selected: rgb(255 255 255 / .19); --sunk: rgb(255 255 255 / .08); --line: rgb(255 255 255 / .12); --mine: rgb(255 255 255 / .1);
+  --accent: oklch(84% .075 var(--h)); --on-accent: oklch(21% .04 var(--h)); --focus: oklch(80% .11 var(--h));
+  --needs: #7db8ff; --fail: #ff9480; --warn: #ffc266; --ok: #6fdba5;
+  --rim-a: .48; --ring: rgb(0 0 0 / .45);
+  --sh-float: 0 0 0 .5px var(--ring), 0 14px 34px -14px rgb(0 0 0 / .7); --sh-pop: 0 0 0 .5px var(--ring), 0 28px 64px -18px rgb(0 0 0 / .8);
+  --sh-ctl: 0 0 0 .5px rgb(255 255 255 / .2); --sh-card: 0 0 0 1px rgb(255 255 255 / .1); --veil: rgb(4 8 10 / .45);
+  --pic-look: brightness(.6) contrast(1.02) saturate(1.2);
+}
+[data-dir="liquido"][data-theme="dark"][data-v-fondo="nube"] { --paper: 24 19 20; --pic-look: brightness(.5) contrast(1.05) saturate(1.15); --grade: linear-gradient(rgb(25 62 92), rgb(105 48 42)); --grade-a: .8; }
+[data-dir="liquido"][data-theme="dark"][data-v-fondo="ocaso"] { --paper: 23 20 17; --pic-look: brightness(.58) contrast(1.06) saturate(1.25); --grade: linear-gradient(rgb(60 40 50), rgb(150 60 40)); --grade-a: .8; }
+
+/* How clear. The third one is the accessibility answer: same shapes, no picture behind the words, no filter. */
+[data-dir="liquido"][data-v-cristal="claro"] { --frost: .6px; --clear: transparent; --tint: rgb(255 255 255 / .42); --tint-thick: rgb(255 255 255 / .6); --k: 1.3; --ink-2: oklch(26% .03 var(--h)); --ink-3: oklch(31% .03 var(--h)); }
+[data-dir="liquido"][data-v-cristal="claro"][data-theme="dark"] { --tint: oklch(18% .03 var(--h) / .4); --tint-thick: oklch(20% .03 var(--h) / .69); --selected: rgb(255 255 255 / .15); --ink-2: oklch(95% .01 var(--h)); --ink-3: oklch(90% .012 var(--h)); }
+[data-dir="liquido"][data-v-cristal="opaco"] { --tint: oklch(95.5% .014 var(--h)); --tint-thick: oklch(97% .01 var(--h)); --k: 0; --clear: var(--tint); --paper-a: 1; --paper-low: 1; --glass: none; --pic-blur: 40px; }
+[data-dir="liquido"][data-v-cristal="opaco"][data-theme="dark"] { --tint: oklch(26% .025 var(--h)); --tint-thick: oklch(28% .025 var(--h)); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  [data-dir="liquido"][data-v-cristal] { --tint: oklch(95.5% .014 var(--h)); --tint-thick: oklch(97% .01 var(--h)); --k: 0; --clear: var(--tint); --paper-a: 1; --paper-low: 1; --glass: none; --pic-blur: 40px; }
+  [data-dir="liquido"][data-v-cristal][data-theme="dark"] { --tint: oklch(26% .025 var(--h)); --tint-thick: oklch(28% .025 var(--h)); }
+}
+
+.liq-defs { position: absolute; pointer-events: none; }
+.liq-pic { position: absolute; inset: -3%; width: 106%; height: 106%; object-fit: cover; object-position: var(--pic-pos); transform-origin: 50% 0; scale: var(--pic-zoom, 1); filter: var(--pic-look) blur(var(--pic-blur, 1.2px)); }
+/* The grade: one tint over the whole painting, so its many browns become two or three related hues. */
+/* The test bench: straight lines, so what the glass does to them can be seen. */
+.liq-grid { position: absolute; inset: 0; --g: oklch(62% .07 212); background: linear-gradient(90deg, var(--g) 1.5px, transparent 0) 0 0 / 24px 24px, linear-gradient(var(--g) 1.5px, transparent 0) 0 0 / 24px 24px, oklch(93% .022 212); }
+[data-theme="dark"] .liq-grid { --g: oklch(52% .06 212); background-color: oklch(24% .03 212); }
+.liq-grade { position: absolute; inset: 0; opacity: var(--grade-a, .5); background: var(--grade); mix-blend-mode: var(--grade-mode, soft-light); }
+
+/* ── Glass ───────────────────────────────────────────────── */
+[data-dir="liquido"] :is(.cw-side, .cw-panel, .cw-main > .cw-tabs, .cw-composer, .k-menu, .cw-dialog) {
+  --lip: 26; --liq-bend: calc(34 * var(--k)); position: relative;
+  background: var(--clear); box-shadow: var(--sh-float);
+  backdrop-filter: var(--glass, blur(var(--frost)) var(--lens, opacity(1)) var(--squeeze));
+}
+/* The body is milky where there are words and clear in the last 12 px, where there are none: that is where the bend is seen. */
+[data-dir="liquido"] :is(.cw-side, .cw-panel, .cw-main > .cw-tabs, .cw-composer, .k-menu, .cw-dialog)::before {
+  --in: 9px; content: ""; position: absolute; z-index: -1; inset: var(--in); border-radius: calc(var(--lens-r) * 1px - var(--in)); background: var(--body, var(--tint)); filter: blur(5px); pointer-events: none;
+}
+/* The light on the edge. A picture cut in nine, so it fits any size. */
+[data-dir="liquido"] :is(.cw-side, .cw-panel, .cw-main > .cw-tabs, .cw-composer, .k-menu, .cw-dialog)::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: var(--rim-a);
+  border: calc(var(--lens-r) * 1px) solid transparent; border-image: var(--lens-rim) calc(var(--lens-r) * 2) stretch;
+}
+[data-dir="liquido"] .cw-main > .cw-tabs { --lip: 14; --liq-bend: calc(20 * var(--k)); }
+[data-dir="liquido"] :is(.cw-main > .cw-tabs, .k-menu)::before { --in: 5px; filter: blur(3px); }
+[data-dir="liquido"] .cw-composer { --lip: 22; --liq-bend: calc(36 * var(--k)); --body: var(--tint-thick); }
+[data-dir="liquido"] .k-menu { --lip: 16; --liq-bend: calc(24 * var(--k)); --body: var(--tint-thick); box-shadow: var(--sh-pop); max-height: 420px; }
+[data-dir="liquido"] .cw-dialog { --lip: 22; --liq-bend: calc(40 * var(--k)); box-shadow: var(--sh-pop); }
+
+/* ── Paper ───────────────────────────────────────────────── */
+[data-dir="liquido"] > .cw-main { background: rgb(var(--paper) / var(--paper-a)); box-shadow: 0 0 0 .5px var(--ring); }
+/* The sheet thins out under the composer: there is something to see through the lens, and never a word on the thin part. */
+[data-dir="liquido"]:is([data-view="chat"], [data-view="dialog"]):not(.cw-specimen) > .cw-main { background: linear-gradient(to top, rgb(var(--paper) / var(--paper-low)), rgb(var(--paper) / var(--paper-a)) 148px); }
+[data-dir="liquido"][data-view="start"] > .cw-main { background: none; box-shadow: none; }
+
+/* What is read runs under what floats. */
+[data-dir="liquido"] .cw-main > .cw-tabs { position: absolute; z-index: 3; top: 8px; left: 8px; width: fit-content; max-width: calc(100% - 16px); height: 36px; padding: 4px; border-radius: 18px; }
+[data-dir="liquido"] .cw-chat { position: relative; }
+[data-dir="liquido"] .cw-log { padding: 64px 24px 142px; mask-image: linear-gradient(transparent 4px, #000 62px calc(100% - 30px), transparent calc(100% - 6px)); }
+[data-dir="liquido"] .cw-dock { position: absolute; z-index: 2; inset: auto 0 0; padding: 0 14px 14px; pointer-events: none; }
+[data-dir="liquido"] .cw-dock > * { pointer-events: auto; }
+
+/* ── Layouts ─────────────────────────────────────────────── */
+[data-dir="liquido"][data-layout="floating"] > .cw-main { margin: var(--gap) 0; border-radius: var(--r-sheet); }
+[data-dir="liquido"][data-layout="floating"]:is([data-side="closed"], .cw-specimen) > .cw-main { margin-left: var(--gap); }
+[data-dir="liquido"][data-layout="floating"]:not([data-panel="open"]) > .cw-main { margin-right: var(--gap); }
+/* Inset: a single pane the size of the window, and the sheets lie on it. */
+[data-dir="liquido"][data-layout="inset"] { --lip: 30; --liq-bend: calc(38 * var(--k)); }
+[data-dir="liquido"][data-layout="inset"]::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--tint); backdrop-filter: var(--glass, blur(var(--frost)) var(--lens-window, opacity(1)) var(--squeeze)); }
+[data-dir="liquido"][data-layout="inset"] > :is(.cw-side, .cw-panel) { --liq-bend: 0; background: none; box-shadow: none; backdrop-filter: none; }
+[data-dir="liquido"][data-layout="inset"] > :is(.cw-side, .cw-panel)::before, [data-dir="liquido"][data-layout="inset"] > :is(.cw-side, .cw-panel)::after { content: none; }
+[data-dir="liquido"][data-layout="inset"] > .cw-main { --r-sheet: 20px; }
+[data-dir="liquido"][data-layout="inset"] > .cw-panel { border-radius: 20px; background: rgb(var(--paper) / var(--paper-a)); box-shadow: 0 0 0 .5px var(--ring); margin-left: 0; }
+[data-dir="liquido"][data-layout="flat"] > :is(.cw-side, .cw-panel) { box-shadow: none; }
+[data-dir="liquido"][data-layout="flat"] > .cw-main { border-left: 0; }
+[data-dir="liquido"][data-layout="flat"] > .cw-panel { border-left: 0; }
+[data-dir="liquido"][data-layout="flat"] > .cw-panel > .cw-tabs { background: none; border-bottom: 0; }
+/* Island: the paper is the window and the picture comes out only under what floats. */
+[data-dir="liquido"][data-layout="island"] { background: var(--bg); }
+[data-dir="liquido"][data-layout="island"]:not([data-view="start"], .cw-specimen)::after {
+  --l: 130px; --r: 0px; content: ""; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(90deg, rgb(var(--paper) / 0) var(--l), rgb(var(--paper) / var(--paper-a)) calc(var(--l) + 170px) calc(100% - var(--r) - 190px), rgb(var(--paper) / calc(var(--paper-a) * min(1, 1.2 - var(--r) / 300px))) calc(100% - var(--r)));
+}
+[data-dir="liquido"][data-layout="island"][data-panel="open"]::after { --r: 200px; }
+[data-dir="liquido"][data-layout="island"][data-side="closed"]::after { --l: -200px; }
+[data-dir="liquido"][data-layout="island"] > .cw-main { background: none !important; box-shadow: none; }
+
+[data-dir="liquido"] .cw-scroll { mask-image: linear-gradient(#000 calc(100% - 22px), transparent); padding-bottom: 14px; }
+/* ── Navigation ──────────────────────────────────────────── */
+[data-dir="liquido"] .cw-row { font-weight: 500; }
+[data-dir="liquido"] :is(.cw-label, .cw-bot, .cw-tab, .cw-chip) { font-weight: 500; }
+[data-dir="liquido"] .cw-row[aria-current] { box-shadow: 0 0 0 .5px var(--ring); }
+[data-dir="liquido"] .cw-row[aria-current] > svg { color: var(--accent); }
+[data-dir="liquido"] .cw-tab { border-radius: 14px; padding-left: 10px; color: var(--ink-2); }
+[data-dir="liquido"] .cw-tab[data-on] { box-shadow: 0 0 0 .5px var(--ring); }
+/* White over white paper would say nothing: there, what is chosen takes the picture's hue. */
+[data-dir="liquido"][data-theme="light"]:not([data-view="start"]) .cw-main .cw-tab[data-on], [data-dir="liquido"][data-theme="light"] .k-item[data-highlighted] { background: oklch(45% .08 var(--h) / .13); box-shadow: none; }
+[data-dir="liquido"] .cw-tab button { border-radius: 9px; }
+[data-dir="liquido"] .cw-tabs .k-ibtn, [data-dir="liquido"] .cw-side-foot .k-ibtn { border-radius: 14px; }
+[data-dir="liquido"] .cw-mark { border-radius: 7px; background: var(--accent); color: var(--on-accent); }
+[data-dir="liquido"] .cw-panel-body { padding: 0 8px 8px; }
+[data-dir="liquido"] .cw-address { background: var(--hover); color: var(--ink-2); }
+[data-dir="liquido"] .cw-site { border-radius: 18px; }
+[data-dir="liquido"][data-layout="inset"] .cw-site { border-radius: 12px; }
+[data-dir="liquido"][data-layout="flat"] .cw-site { border-radius: 10px; }
+[data-dir="liquido"] .cw-chip, [data-dir="liquido"] .cw-bar > .k-ibtn { color: var(--ink-2); }
+[data-dir="liquido"] .cw-composer :is(textarea)::placeholder { color: var(--ink-3); }
+[data-dir="liquido"] .cw-me { border-radius: 20px; }
+[data-dir="liquido"] .cw-group { background: var(--sunk); padding-inline: 16px; }
+[data-dir="liquido"] .cw-bars i { border-radius: 99px; }
+[data-dir="liquido"] .cw-start { padding-bottom: 6%; gap: 24px; }
+
+/* ── Buttons: beads of the same glass, without a filter each ─ */
+[data-dir="liquido"] :is(.k-btn, .cw-way, .cw-send) { position: relative; border-radius: 16px; transition: background .15s, scale .32s var(--spring); }
+[data-dir="liquido"] .k-btn[data-small] { border-radius: 14px; }
+[data-dir="liquido"] .k-btn[data-kind="default"], [data-dir="liquido"] .cw-way { background: linear-gradient(rgb(255 255 255 / .85), rgb(255 255 255 / .6)), oklch(80% .04 var(--h)); box-shadow: var(--sh-ctl); }
+[data-dir="liquido"][data-theme="dark"] .k-btn[data-kind="default"], [data-dir="liquido"][data-theme="dark"] .cw-way { background: linear-gradient(oklch(42% .03 var(--h)), oklch(33% .028 var(--h))); }
+[data-dir="liquido"] :is(.k-btn[data-kind="primary"], .cw-composer[data-full] .cw-send) { background: linear-gradient(oklch(from var(--accent) calc(l + .05) c h), oklch(from var(--accent) calc(l - .035) c h)); box-shadow: 0 2px 8px -2px oklch(from var(--accent) l c h / .5); }
+[data-dir="liquido"] :is(.k-btn:not([data-kind="quiet"], [data-kind="danger"]), .cw-way, .cw-composer[data-full] .cw-send)::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border: 16px solid transparent; border-image: var(--rim-16) 32 stretch; opacity: .75;
+}
+[data-dir="liquido"] :is(.k-btn[data-small])::before { border-width: 14px !important; border-image: var(--rim-14) 28 stretch !important; }
+/* Pressed, it swells and lights up under the finger. */
+[data-dir="liquido"] :is(.k-btn, .cw-way, .cw-send)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .35s; background: radial-gradient(circle 70px at var(--px, 50%) var(--py, 50%), rgb(255 255 255 / .75), rgb(255 255 255 / .1) 70%); }
+[data-dir="liquido"] :is(.k-btn, .cw-way, .cw-send):active { scale: 1.045; }
+[data-dir="liquido"] :is(.k-btn, .cw-way, .cw-send):active::after { opacity: .8; transition-duration: .06s; }
+[data-dir="liquido"][data-theme="dark"] :is(.k-btn, .cw-way, .cw-send):active::after { opacity: .35; }
+
+/* ── Controls that become a lens while they are held ──────── */
+[data-dir="liquido"] .k-switch { width: 42px; height: 22px; }
+[data-dir="liquido"] .k-thumb { width: 24px; height: 18px; transition: translate .3s var(--ease), background .12s; box-shadow: 0 1px 3px rgb(0 0 0 / .22); --lip: 7; --liq-bend: 7; --zoom: 1.25; }
+[data-dir="liquido"] .k-switch .k-thumb::before { width: 40px; height: 28px; }
+[data-dir="liquido"] .k-slider-track { height: 5px; }
+[data-dir="liquido"] .k-slider-thumb { width: 26px; height: 18px; --lip: 9; --liq-bend: 7; --zoom: 1.5; transition: background .12s; }
+[data-dir="liquido"] .k-slider-thumb::before { width: 46px; height: 30px; }
+[data-dir="liquido"] :is(.k-thumb, .k-slider-thumb)::before { content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%; border-radius: 99px; scale: .55; opacity: 0; transition: scale .3s var(--spring), opacity .14s; pointer-events: none; }
+[data-dir="liquido"] :is(.k-switch, .k-slider-control)[data-lens] :is(.k-thumb, .k-slider-thumb) { background: none; box-shadow: none; }
+[data-dir="liquido"] [data-lens] :is(.k-thumb, .k-slider-thumb)::before { scale: 1; opacity: 1; backdrop-filter: var(--glass, var(--lens, opacity(1)) saturate(1.25) brightness(1.03)); background: rgb(255 255 255 / .1); box-shadow: 0 0 0 .5px var(--ring), 0 4px 12px -2px oklch(20% .05 var(--h) / .35), inset 0 1px 1px rgb(255 255 255 / .8), inset 0 -1px 1px rgb(255 255 255 / .35); }
+[data-dir="liquido"] .k-seg-pill { --lip: 9; --liq-bend: 6; --zoom: 1.12; transition: translate .34s var(--ease), scale .3s var(--spring), background .16s; }
+[data-dir="liquido"] .k-seg[data-lens] .k-seg-pill { z-index: 2; scale: 1.07 1.16; pointer-events: none; background: rgb(255 255 255 / .06); backdrop-filter: var(--glass, var(--lens, opacity(1))); box-shadow: 0 0 0 .5px var(--ring), 0 5px 14px -3px oklch(20% .05 var(--h) / .35), inset 0 1px 1px rgb(255 255 255 / .85), inset 0 -1px 1px rgb(255 255 255 / .4); }
+[data-dir="liquido"][data-v-cristal="opaco"] [data-lens] :is(.k-thumb, .k-slider-thumb)::before { background: #fff; }
+[data-dir="liquido"][data-v-cristal="opaco"] .k-seg[data-lens] .k-seg-pill { z-index: -1; background: var(--card); }
+[data-dir="liquido"][data-theme="dark"] .k-seg-pill { background: rgb(255 255 255 / .2); }
+[data-dir="liquido"] .k-seg button { font-weight: 500; }
+[data-dir="liquido"] .k-input:focus-within, [data-dir="liquido"] .k-select:focus-visible { box-shadow: 0 0 0 1.5px var(--focus), 0 0 0 4px oklch(from var(--focus) l c h / .18); }
+
+/* ── Dialog: glass frame, paper inside. 28 outside, 8 of frame, 20 inside ─ */
+[data-dir="liquido"] .cw-dialog > header { padding: 12px 10px 8px 22px; }
+[data-dir="liquido"] .cw-dialog-body { margin: 0 8px; padding: 18px; border-radius: 20px; background: rgb(var(--paper) / max(var(--paper-a), .94)); }
+[data-dir="liquido"] .cw-dialog > footer { border-top: 0; padding: 10px 12px 12px; }
+[data-dir="liquido"] .cw-dialog { animation: liq-in .28s cubic-bezier(.25, 1.25, .5, 1); }
+@keyframes liq-in { from { opacity: 0; scale: .94; } }
+[data-dir="liquido"] .k-menu { transition: opacity .14s, scale .26s cubic-bezier(.25, 1.25, .5, 1); }
+[data-dir="liquido"] .k-menu:is([data-starting-style], [data-ending-style]) { scale: .8; }
+[data-dir="liquido"] .k-menu[data-ending-style] { transition-duration: .12s; }
+[data-dir="liquido"] .k-item { color: var(--ink); min-height: 31px; }
+[data-dir="liquido"] .k-item > svg, [data-dir="liquido"] :is(.k-item small, .k-group) { color: var(--ink-2); }
+[data-dir="liquido"] .k-item[data-danger], [data-dir="liquido"] .k-item[data-danger] > svg { color: var(--fail); }
+[data-dir="liquido"] .k-toast { background: rgb(var(--paper) / .94); border-radius: 21px; }
+[data-dir="liquido"] .k-badge { border-radius: 10px; }
+
+/* ── Small things ────────────────────────────────────────── */
+[data-dir="liquido"] .k-face { background: radial-gradient(circle at 34% 22%, oklch(94% .05 var(--hue)), oklch(78% .1 var(--hue)) 48%, oklch(68% .11 var(--hue))); box-shadow: inset 0 0 0 .5px oklch(50% .1 var(--hue) / .4), inset 0 calc(var(--s) * -.06) calc(var(--s) * .1) oklch(96% .04 var(--hue) / .7); }
+/* A drop that stretches to its next place and gathers there. */
+.liq-work { position: relative; display: inline-block; width: var(--s); height: calc(var(--s) * .36); flex: none; }
+.liq-work i { position: absolute; inset: 0; border-radius: 99px; background: currentColor; animation: liq-drop 1.7s infinite cubic-bezier(.6, 0, .3, 1); }
+@keyframes liq-drop {
+  0%, 100% { clip-path: inset(0 64% 0 0 round 99px); }
+  25% { clip-path: inset(12% 0 12% 0 round 99px); }
+  50% { clip-path: inset(0 0 0 64% round 99px); }
+  75% { clip-path: inset(12% 0 12% 0 round 99px); }
+}
+[data-dir="liquido"] .k-state[data-state="working"] { color: var(--accent); }
+/* A tube with what is left of the liquid. */
+.liq-quota { position: relative; width: 11px; height: 20px; border-radius: 6px; overflow: hidden; background: var(--hover); box-shadow: inset 0 0 0 1px var(--ink-3); }
+.liq-quota i { position: absolute; inset: auto 2.5px 2.5px; height: calc((100% - 5px) * var(--v)); min-height: 2px; border-radius: 1.5px 1.5px 3.5px 3.5px; background: var(--ink-3); }
+.liq-quota[data-low] { box-shadow: inset 0 0 0 1px var(--warn); } .liq-quota[data-low] i { background: var(--warn); }
+[data-dir="liquido"][data-theme="dark"] .k-menu { --rim-a: .8; }
+[data-dir="liquido"] .k-slider-thumb:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }

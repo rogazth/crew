@@ -1,0 +1,194 @@
+.palette-scrim {
+  position: fixed;
+  z-index: 70;
+  inset: 0;
+  background: var(--palette-scrim);
+  animation: palette-fade 0.2s ease;
+}
+
+.palette {
+  position: fixed;
+  z-index: 71;
+  top: 96px;
+  left: 50%;
+  width: min(600px, 100vw - 32px);
+  overflow: clip;
+  border-radius: 12px;
+  outline: none;
+  background: var(--palette);
+  box-shadow: var(--shadow-palette);
+  line-height: 20px;
+  translate: -50% 0;
+  animation: palette-in var(--time-fade) var(--ease-out);
+}
+
+@keyframes palette-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+.palette-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--palette-line);
+  color: var(--palette-muted);
+}
+
+.palette-field input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  color: var(--text-strong);
+}
+
+.palette-field input::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+.palette-list {
+  overflow: hidden auto;
+  scrollbar-width: none;
+  transition: height 0.32s var(--ease-out);
+}
+
+.palette-inner {
+  position: relative;
+  padding: 0 4px 4px;
+}
+
+.palette-pill {
+  position: absolute;
+  inset: 0 4px auto;
+  height: 36px;
+  border-radius: var(--radius-chip);
+  background: var(--fill-pill);
+  opacity: 0;
+  transition:
+    transform 0.09s ease-out,
+    opacity var(--time-hover) ease;
+}
+
+.palette-pill[data-lit] {
+  opacity: 1;
+}
+
+.palette-section h3 {
+  padding: 10px 8px 4px;
+  color: var(--palette-muted);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+/* The row that asks the assistant has no title over it */
+.palette-section:not(:has(h3)) {
+  padding-top: 4px;
+}
+
+.palette-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-chip);
+  scroll-margin: 8px;
+}
+
+.palette-icon,
+.palette-app {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+
+.palette-icon {
+  color: var(--palette-muted);
+  transition: color var(--time-hover) ease;
+}
+
+.palette-row[aria-selected="true"] .palette-icon {
+  color: var(--text-strong);
+}
+
+.palette-app {
+  border-radius: 5px;
+  background: var(--logo-tile);
+  box-shadow: var(--shadow-logo);
+}
+
+.palette-text {
+  flex: 1;
+}
+
+.palette-text > span {
+  margin-left: 8px;
+  color: var(--palette-muted);
+}
+
+.palette mark {
+  border-radius: 3px;
+  background: var(--accent-mark);
+  color: inherit;
+}
+
+.keys {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.key {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 0.5px var(--palette-line-strong);
+  color: var(--palette-muted);
+  font: inherit;
+  font-size: var(--text-size-kbd);
+  font-weight: 500;
+  line-height: 16px;
+  transition: color var(--time-hover) ease;
+}
+
+.palette-row[aria-selected="true"] .key {
+  color: var(--text);
+}
+
+.palette-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 12px;
+  border-top: 1px solid var(--palette-line);
+  color: var(--palette-muted);
+  font-size: var(--text-size-small);
+  line-height: 16px;
+}
+
+.palette-foot > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

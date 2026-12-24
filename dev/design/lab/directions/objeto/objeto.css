@@ -1,0 +1,215 @@
+/* A device: a body of matte plastic, a screen set into it, plates screwed on top and keys that travel.
+   Shadows are short and hard because the light is near and the parts are small. */
+[data-dir="objeto"] {
+  --bh: 200; --bc: .003; --bl: .835;
+  --body: oklch(var(--bl) var(--bc) var(--bh)); --plate: oklch(calc(var(--bl) + .045) var(--bc) var(--bh)); --wall: oklch(calc(var(--bl) - .22) var(--bc) var(--bh));
+  --font-ui: "Host Grotesk", system-ui, sans-serif; --text: 13.5px; --read: 14.5px; --track: .002em; --icon-stroke: 1.6; --w-strong: 600; --w-btn: 550; --w-title: 500; --title: 26px; --title-track: -.025em;
+  --gap: 10px; --row: 31px; --side-w: 256px; --panel-w: 344px; --ctl: 32px; --field: 34px; --seg-pad: 3px;
+  --r-sheet: 8px; --r-card: 8px; --r-control: 5px; --r-composer: 10px; --r-dialog: 11px; --r-menu: 8px; --menu-pad: 4px; --r-chip: 5px; --r-check: 3px; --r-tip: 3px;
+  /* Ink printed on the body and ink on the screen are two sets: the body can be dark while the screen is not. */
+  --b-ink: #191b1b; --b-ink-2: #343737; --b-ink-3: #474a4a; --b-ink-4: #6d7070; --b-line: rgb(0 0 0 / .17); --b-lit: rgb(255 255 255 / .62); --b-hover: rgb(0 0 0 / .06); --b-etch: rgb(255 255 255 / .55);
+  --screen: #eff1ec; --s-ink: #1a1c1b; --s-ink-2: #434644; --s-ink-3: #626663; --s-ink-4: #8c908d; --s-line: rgb(20 26 22 / .13); --s-hover: rgb(20 26 22 / .06);
+  --seam: #55585a; --joint: oklch(calc(var(--bl) - .2) var(--bc) var(--bh)); --recess: inset 0 2px 0 rgb(0 0 0 / .2), inset 0 4px 5px -2px rgb(0 0 0 / .22), inset 1px 0 0 rgb(0 0 0 / .1), inset -1px 0 0 rgb(0 0 0 / .1);
+  --cap: #f6f6f3; --cap-hi: #fff; --cap-side: #a9acab; --cap-ink: #191b1b; --rim: var(--seam);
+  --cap-1: #2a2c2d; --cap-1-hi: #5c6062; --cap-1-side: #0b0c0c; --cap-1-ink: #fff; --rim-1: #0b0c0c;
+  --rim-s: #6e2104; --signal: #ff5f1f; --signal-hi: #ffa27a; --signal-side: #a53205; --on-signal: #1c0b03;
+  --led-red: #ff4438; --bezel: #1d1f1f; --slot: #2c2e2f; --drop: rgb(0 0 0 / .3);
+  --bg: var(--body); --sheet: var(--body); --panel: var(--body); --card: var(--plate); --pop: var(--plate); --accent: var(--cap-1); --on-accent: var(--cap-1-ink);
+  --needs: #b23a06; --fail: #a81f14; --warn: #7a4600; --ok: #12603f; --focus: #1457c8; --veil: rgb(24 26 27 / .42); --mine: var(--s-hover);
+  --ink: var(--b-ink); --ink-2: var(--b-ink-2); --ink-3: var(--b-ink-3); --ink-4: var(--b-ink-4); --line: var(--b-line); --hover: var(--b-hover); --selected: rgb(0 0 0 / .1); --sunk: rgb(0 0 0 / .08);
+}
+[data-dir="objeto"][data-v-carcasa="hueso"] { --bh: 92; --bc: .016; --bl: .875; --seam: #64615a; }
+[data-dir="objeto"][data-v-carcasa="mar"] { --bh: 192; --bc: .036; --bl: .735; --seam: #37494a; --b-ink-2: #1f2c2c; --b-ink-3: #2c3a3a; --b-line: rgb(0 20 20 / .24); --b-lit: rgb(255 255 255 / .42); --b-etch: rgb(255 255 255 / .3); --cap-side: #92a3a2; }
+/* On a dark body the seam cannot be seen, so the chamfer of each part catches the light instead. */
+[data-dir="objeto"]:is([data-theme="dark"], [data-v-carcasa="grafito"]) {
+  --b-ink: #f3f4f2; --b-ink-2: #d3d5d3; --b-ink-3: #c2c5c3; --b-ink-4: #868987; --b-line: rgb(0 0 0 / .42); --b-lit: rgb(255 255 255 / .11); --b-hover: rgb(255 255 255 / .06); --b-etch: rgb(0 0 0 / .5);
+  --seam: #8c908f; --rim: #9a9e9d; --cap: #626566; --cap-hi: #a4a8a7; --cap-side: #2b2d2d; --cap-ink: #fff; --cap-1: #f1f1ed; --cap-1-hi: #fff; --cap-1-side: #8f918e; --cap-1-ink: #191b1b; --rim-1: #f1f1ed;
+  --rim-s: #ff9063; --joint: #0a0b0b; --bezel: #070808; --slot: #0c0d0d; --drop: rgb(0 0 0 / .55); --selected: rgb(255 255 255 / .1); --sunk: rgb(0 0 0 / .24); --needs: #ff9264; --fail: #ff9285; --warn: #f2b65a; --ok: #6fd3a1; --focus: #8fbcff; --wall: #0c0d0d;
+}
+[data-dir="objeto"][data-v-carcasa="grafito"] { --bh: 240; --bc: .004; --bl: .37; }
+[data-dir="objeto"][data-theme="dark"] { --bl: .31; --bc: .004; --bh: 220; --veil: rgb(0 0 0 / .55); }
+[data-dir="objeto"][data-theme="dark"][data-v-carcasa="hueso"] { --bl: .32; --bc: .011; --bh: 80; }
+[data-dir="objeto"][data-theme="dark"][data-v-carcasa="grafito"] { --bl: .235; --bc: .003; --bh: 240; }
+[data-dir="objeto"][data-theme="dark"][data-v-carcasa="mar"] { --bl: .335; --bc: .026; --bh: 194; }
+[data-dir="objeto"]:is([data-theme="dark"], [data-v-pantalla="negra"]) { --screen: #0f1110; --s-ink: #edefea; --s-ink-2: #c3c6c1; --s-ink-3: #999d98; --s-ink-4: #6f736f; --s-line: rgb(255 255 255 / .13); --s-hover: rgb(255 255 255 / .08); --recess: inset 0 2px 0 rgb(0 0 0 / .8), inset 0 0 0 1px rgb(0 0 0 / .8), inset 0 -1px 0 rgb(255 255 255 / .06); }
+[data-dir="objeto"][data-theme="light"][data-v-pantalla="negra"] { --s-focus: #8fbcff; }
+
+/* Which ink: the nearest surface decides. */
+[data-dir="objeto"] :is(.cw-log, .cw-start, .cw-settings, .k-input, .cw-address, .cw-composer textarea, .cw-row[aria-current], .cw-tab[data-on]) { --ink: var(--s-ink); --ink-2: var(--s-ink-2); --ink-3: var(--s-ink-3); --ink-4: var(--s-ink-4); --line: var(--s-line); --hover: var(--s-hover); --focus: var(--s-focus, #1457c8); color: var(--ink); }
+[data-dir="objeto"] :is(.cw-composer, .cw-ask, .cw-file, .cw-group) { --ink: var(--b-ink); --ink-2: var(--b-ink-2); --ink-3: var(--b-ink-3); --ink-4: var(--b-ink-4); --line: var(--b-line); --hover: var(--b-hover); color: var(--ink); }
+[data-dir="objeto"][data-theme="dark"] * { --focus: #8fbcff; }
+
+/* The body. Fine grain, like moulded plastic, and a lit upper edge. */
+[data-dir="objeto"] > .cw-backdrop { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.2'/%3E%3C/svg%3E"), linear-gradient(oklch(calc(var(--bl) + .018) var(--bc) var(--bh)), oklch(calc(var(--bl) - .018) var(--bc) var(--bh))); box-shadow: inset 0 1px 0 var(--b-lit); }
+[data-dir="objeto"] svg.lucide { stroke-linecap: butt; stroke-linejoin: miter; }
+
+/* The screen starts under the tabs, which are parts of the body. */
+[data-dir="objeto"] > .cw-main { background: none; box-shadow: none; border-radius: 0; }
+[data-dir="objeto"] .cw-canvas { inset: 44px 1px 1px; background: var(--screen); border-radius: var(--r-sheet); box-shadow: var(--recess); outline: 1px solid var(--joint); outline-offset: -1px; }
+[data-dir="objeto"][data-view="settings"] .cw-canvas { top: 1px; }
+[data-dir="objeto"] > .cw-main > .cw-tabs { padding: 0 2px; }
+[data-dir="objeto"] > .cw-panel { background: none; box-shadow: none; border-radius: 0; }
+[data-dir="objeto"] > .cw-panel > .cw-tabs { padding: 0 2px; background: none; border: 0; }
+[data-dir="objeto"] .cw-panel-body { background: var(--screen); margin: 0 1px 1px; padding: 8px; border-radius: var(--r-sheet); box-shadow: 0 0 0 1px var(--joint), var(--recess); }
+[data-dir="objeto"] .cw-address { background: none; }
+[data-dir="objeto"] .cw-site { border-radius: 3px; }
+[data-dir="objeto"][data-layout="inset"] > .cw-panel { margin-left: 2px; }
+
+[data-dir="objeto"][data-layout="flat"] > .cw-main .cw-canvas { inset: 44px 0 0; border-radius: 0; outline: 0; box-shadow: 0 -1px 0 var(--joint), inset 1px 0 0 var(--joint), var(--recess); }
+[data-dir="objeto"][data-layout="flat"][data-view="settings"] > .cw-main .cw-canvas { top: 0; }
+[data-dir="objeto"][data-layout="flat"] > .cw-main { border-left: 0; }
+[data-dir="objeto"][data-layout="flat"] > .cw-main > .cw-tabs { padding-left: 8px; }
+[data-dir="objeto"][data-layout="flat"] > .cw-panel { border-left: 0; }
+[data-dir="objeto"][data-layout="flat"] .cw-panel-body { margin: 0; border-radius: 0; }
+
+/* Floating: three modules standing apart. Island: plates on top of one large screen. */
+[data-dir="objeto"]:is([data-layout="floating"], [data-layout="island"]) > :is(.cw-side, .cw-panel) { background: var(--plate); border-radius: 11px; margin-bottom: 14px; box-shadow: inset 0 1px 0 var(--b-lit), 0 4px 0 var(--wall), 0 0 0 1px var(--joint), 0 4px 0 1px var(--joint), 0 8px 8px -2px var(--drop); }
+[data-dir="objeto"][data-layout="floating"] .cw-canvas { inset: 44px 1px 14px; }
+[data-dir="objeto"][data-layout="floating"][data-view="settings"] .cw-canvas { top: 10px; right: 10px; }
+[data-dir="objeto"][data-layout="floating"]:not([data-view="settings"]):not([data-panel="open"]) .cw-canvas { right: 10px; }
+[data-dir="objeto"][data-layout="floating"] .cw-dock { padding-bottom: 32px; }
+[data-dir="objeto"]:is([data-layout="floating"], [data-layout="island"]) > .cw-panel > .cw-tabs { padding: 0 8px; }
+[data-dir="objeto"]:is([data-layout="floating"], [data-layout="island"]) .cw-panel-body { margin: 0 8px 8px; border-radius: 4px; padding: 6px; }
+[data-dir="objeto"][data-layout="island"] { background: var(--screen); }
+[data-dir="objeto"][data-layout="island"] > .cw-backdrop { background: var(--screen); box-shadow: var(--recess); }
+[data-dir="objeto"][data-layout="island"] .cw-canvas { display: none; }
+[data-dir="objeto"][data-layout="island"] > .cw-main > .cw-tabs { --ink: var(--s-ink); --ink-2: var(--s-ink-2); --ink-3: var(--s-ink-3); --hover: var(--s-hover); }
+
+/* A plate: what you operate is mounted over the screen, in the material of the body. */
+[data-dir="objeto"] :is(.cw-composer, .cw-ask, .cw-file, .cw-group, .cw-dialog, .k-menu, .k-toast) { background: var(--plate); box-shadow: inset 0 1px 0 var(--b-lit), 0 0 0 1px var(--joint), 0 2px 0 1px var(--wall), 0 5px 6px -1px var(--drop); }
+[data-dir="objeto"] :is(.cw-dialog, .k-menu, .k-toast) { box-shadow: inset 0 1px 0 var(--b-lit), 0 0 0 1px var(--joint), 0 3px 0 1px var(--wall), 0 14px 18px -4px var(--drop), 0 2px 5px var(--drop); }
+
+/* A key: a cap, a front side of 3 px and a rim. It travels 2 and leaves 1 in sight. */
+[data-dir="objeto"] :where(.k-btn, .k-select, .cw-send, .cw-way, .k-kbd, .cw-tab) {
+  --side: 3px; --dy: -1px; translate: 0 var(--dy); scale: none; background: var(--cap); color: var(--cap-ink);
+  box-shadow: inset 0 1px 0 var(--cap-hi), 0 var(--side) 0 var(--cap-side), 0 0 0 1px var(--rim), 0 var(--side) 0 1px var(--rim), 0 calc(var(--side) + 2px) 3px var(--drop);
+  transition: translate .09s ease-out, box-shadow .09s ease-out, background .09s;
+}
+[data-dir="objeto"] :where(.k-btn, .k-select, .cw-send, .cw-way):hover:not(:active, [data-popup-open]) { background: color-mix(in oklab, var(--cap), var(--cap-hi) 22%); }
+[data-dir="objeto"][data-theme="light"]:not([data-v-carcasa="grafito"]) :is(.k-btn[data-kind="default"], .k-select, .cw-way):hover:not(:active, [data-popup-open]) { background: #fff; }
+[data-dir="objeto"] :is(.k-btn, .k-select, .cw-send, .cw-way):is(:active, [data-popup-open]) { --side: 1px; --dy: 1px; scale: none; transition-duration: .035s; background: color-mix(in oklab, var(--cap), #000 7%); }
+[data-dir="objeto"] :is(.k-btn, .k-select, .cw-send, .cw-way) svg { color: inherit; }
+[data-dir="objeto"] :is(.k-btn[data-kind="primary"], .cw-composer[data-full] .cw-send) { --cap: var(--cap-1); --cap-hi: var(--cap-1-hi); --cap-side: var(--cap-1-side); --cap-ink: var(--cap-1-ink); --rim: var(--rim-1); color: var(--cap-ink); }
+[data-dir="objeto"] :is(.k-btn[data-kind="primary"], .cw-composer[data-full] .cw-send):hover:not(:active) { background: color-mix(in oklab, var(--cap), var(--cap-hi) 18%); }
+/* The signal colour has one job: the thing that waits for you. */
+[data-dir="objeto"] .cw-ask .k-btn[data-kind="primary"] { --cap: var(--signal); --cap-hi: var(--signal-hi); --cap-side: var(--signal-side); --cap-ink: var(--on-signal); --rim: var(--rim-s); }
+[data-dir="objeto"] .k-btn[data-kind="danger"] { background: var(--cap); color: var(--cap-ink); }
+[data-dir="objeto"] .k-btn[data-kind="danger"] svg { color: var(--led-red); }
+[data-dir="objeto"][data-theme="light"]:not([data-v-carcasa="grafito"]) .k-btn[data-kind="danger"] { color: var(--fail); }
+[data-dir="objeto"] .k-btn:disabled { opacity: 1; --side: 1px; --dy: 1px; background: transparent; color: var(--ink-4); --rim: var(--ink-4); --cap-side: transparent; --cap-hi: transparent; box-shadow: 0 0 0 1px var(--b-line); }
+/* Printed on the body: it has no cap until the pointer finds it. */
+[data-dir="objeto"] :is(.k-btn[data-kind="quiet"], .k-ibtn, .cw-chip, .cw-ws) { translate: none; background: none; color: var(--ink-2); box-shadow: 0 0 0 1px transparent; transition: background .09s, box-shadow .09s, translate .05s; }
+[data-dir="objeto"] :is(.k-btn[data-kind="quiet"], .k-ibtn, .cw-chip, .cw-ws):hover { background: var(--hover); box-shadow: inset 0 1px 0 var(--b-lit), 0 0 0 1px var(--ink-4); color: var(--ink); }
+[data-dir="objeto"] :is(.k-btn[data-kind="quiet"], .k-ibtn, .cw-chip, .cw-ws):is(:active, [data-popup-open]) { background: var(--selected); box-shadow: inset 0 2px 0 rgb(0 0 0 / .14), 0 0 0 1px var(--ink-4); translate: 0 1px; color: var(--ink); }
+[data-dir="objeto"] .cw-row:hover { background: var(--hover); }
+[data-dir="objeto"] :focus-visible { outline-offset: 3px; }
+
+/* What you chose is lit like the screen, because it is what the screen shows. */
+[data-dir="objeto"] .cw-row[aria-current] { background: var(--screen); box-shadow: 0 0 0 1px var(--seam), var(--recess), 0 2px 0 var(--b-lit); }
+[data-dir="objeto"] .cw-tabs { gap: 9px; }
+[data-dir="objeto"] .cw-tab { --side: 2px; --cap: var(--plate); --cap-hi: var(--b-lit); --cap-side: var(--wall); --cap-ink: var(--b-ink-2); --rim: var(--seam); height: 27px; }
+[data-dir="objeto"] .cw-tab:not([data-on]):active { --side: 0px; --dy: 1px; }
+[data-dir="objeto"] .cw-tab[data-on] { translate: 0 1px; background: var(--screen); color: var(--s-ink); box-shadow: 0 0 0 1px var(--seam), var(--recess), 0 2px 0 var(--b-lit); }
+[data-dir="objeto"] .cw-tabs > .k-ibtn { margin-left: -4px; }
+
+/* Fields are small windows of the same screen. */
+[data-dir="objeto"] :is(.k-input, .cw-composer textarea) { background: var(--screen); box-shadow: 0 0 0 1px var(--seam), var(--recess); border-radius: 5px; }
+[data-dir="objeto"] .k-input:focus-within, [data-dir="objeto"] .cw-composer textarea:focus { box-shadow: 0 0 0 2px var(--focus), var(--recess); }
+[data-dir="objeto"] .cw-composer { padding: 8px; gap: 8px; }
+[data-dir="objeto"] .cw-composer textarea { padding: 11px 12px 10px; }
+[data-dir="objeto"] .cw-bar { gap: 4px; padding: 0 0 2px; }
+[data-dir="objeto"] :is(.cw-chip, .cw-bar > .k-ibtn) { border-radius: 5px; }
+[data-dir="objeto"] .cw-send { width: 40px; height: 28px; border-radius: 5px; }
+/* Effort is a knob. The mark points at High. */
+[data-dir="objeto"] .cw-chip > span:only-child { display: flex; align-items: center; gap: 7px; }
+[data-dir="objeto"] .cw-chip > span:only-child::before { content: ""; width: 17px; height: 17px; border-radius: 99px; rotate: 50deg; background: linear-gradient(var(--cap-ink), var(--cap-ink)) 50% 1px / 2px 6px no-repeat, var(--cap); box-shadow: 0 0 0 1px var(--rim), 0 0 0 2.5px var(--plate), 0 0 0 3.5px color-mix(in oklab, var(--rim) 45%, transparent); }
+
+/* A selector that slides in its slot. */
+[data-dir="objeto"] .k-seg { background: color-mix(in oklab, var(--slot) 26%, var(--plate)); box-shadow: 0 0 0 1px var(--seam), inset 0 2px 0 rgb(0 0 0 / .16); }
+[data-dir="objeto"]:is([data-theme="dark"], [data-v-carcasa="grafito"]) .k-seg { background: var(--slot); }
+[data-dir="objeto"] .k-seg button { color: var(--b-ink); }
+[data-dir="objeto"] .k-seg button[aria-checked="true"] { color: var(--cap-ink); }
+[data-dir="objeto"] .k-seg-pill { background: var(--cap); box-shadow: inset 0 1px 0 var(--cap-hi), inset 0 -2px 0 var(--cap-side), 0 0 0 1px var(--rim); transition: translate .13s cubic-bezier(.5, 0, .2, 1); }
+[data-dir="objeto"] .k-switch { width: 42px; height: 22px; border-radius: 5px; background: linear-gradient(90deg, var(--slot) 50%, var(--off) 50%); --off: color-mix(in oklab, var(--slot) 26%, var(--plate)); box-shadow: 0 0 0 1px var(--seam), inset 0 2px 0 rgb(0 0 0 / .2); }
+[data-dir="objeto"] .k-switch::before { content: "I"; position: absolute; left: 0; width: 20px; text-align: center; font: 700 10px / 23px var(--font-ui); color: #fff; }
+[data-dir="objeto"] .k-switch::after { content: "O"; position: absolute; right: 0; width: 20px; text-align: center; font: 700 9.5px / 23px var(--font-ui); color: var(--b-ink); }
+[data-dir="objeto"] .k-switch[data-checked] { background: linear-gradient(90deg, var(--slot) 50%, var(--off) 50%); }
+[data-dir="objeto"] .k-thumb { z-index: 1; width: 20px; height: 18px; border-radius: 3px; background: repeating-linear-gradient(90deg, color-mix(in oklab, var(--cap-ink) 45%, var(--cap)) 0 1px, transparent 1px 3px) 50% 45% / 7px 8px no-repeat, var(--cap); box-shadow: inset 0 1px 0 var(--cap-hi), inset 0 -2px 0 var(--cap-side), 0 0 0 1px var(--rim); transition: translate .1s cubic-bezier(.5, 0, .2, 1); }
+[data-dir="objeto"] .k-switch[data-checked] .k-thumb { translate: 18px 0; background: repeating-linear-gradient(90deg, color-mix(in oklab, var(--cap-ink) 45%, var(--cap)) 0 1px, transparent 1px 3px) 50% 45% / 7px 8px no-repeat, var(--cap); }
+
+/* A fader: a slot, a printed scale and a cap with a line. With detents it jumps from one to the next. */
+[data-dir="objeto"] .k-slider { --t: var(--marks); --tick: 22px; }
+[data-dir="objeto"] .k-slider:not([data-marks]) { --t: 11; --tick: 14px; }
+[data-dir="objeto"] .k-slider-control { position: relative; height: 34px; }
+[data-dir="objeto"] .k-slider-control::before { content: ""; position: absolute; top: calc(50% - var(--tick) / 2); height: var(--tick); left: calc(-50% / (var(--t) - 1)); right: calc(-50% / (var(--t) - 1)); background: linear-gradient(var(--b-ink-3), var(--b-ink-3)) 50% 0 / 1px 100% no-repeat; background: linear-gradient(90deg, transparent calc(50% - .5px), var(--b-ink-3) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)) 0 0 / calc(100% / var(--t)) 100%; }
+[data-dir="objeto"] .k-slider-track { height: 6px; border-radius: 2px; background: var(--slot); box-shadow: 0 0 0 3px var(--plate), inset 0 1px 0 #000, 0 1px 0 var(--b-lit); }
+[data-dir="objeto"]:is([data-theme="dark"], [data-v-carcasa="grafito"]) .k-slider-track { box-shadow: 0 0 0 1px var(--seam), 0 0 0 4px var(--plate); }
+[data-dir="objeto"] .k-slider-fill { background: none; }
+[data-dir="objeto"] .k-slider-thumb { width: 16px; height: 28px; border-radius: 3px; background: linear-gradient(var(--cap-ink), var(--cap-ink)) 50% 50% / 2px 100% no-repeat, linear-gradient(90deg, var(--cap-side), var(--cap) 22% 78%, var(--cap-side)); box-shadow: inset 0 1px 0 var(--cap-hi), 0 2px 0 var(--cap-side), 0 0 0 1px var(--rim), 0 2px 0 1px var(--rim), 0 5px 4px var(--drop); }
+[data-dir="objeto"] .k-slider[data-marks] .k-slider-thumb { transition: left .11s cubic-bezier(.3, 0, .1, 1.35), inset-inline-start .11s cubic-bezier(.3, 0, .1, 1.35); }
+[data-dir="objeto"] .k-slider-thumb:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+
+[data-dir="objeto"] :is(.k-check, .k-radio) i { width: 18px; height: 18px; background: var(--screen); box-shadow: 0 0 0 1px var(--seam), var(--recess); }
+[data-dir="objeto"] .k-check:is([aria-checked="true"], [aria-checked="mixed"]) i { background: var(--cap-1); color: var(--cap-1-ink); box-shadow: inset 0 1px 0 var(--cap-1-hi), 0 0 0 1px var(--rim-1); }
+[data-dir="objeto"] .k-radio i::after { width: 8px; height: 8px; background: var(--s-ink); }
+[data-dir="objeto"] .k-radio[aria-checked="true"] i { box-shadow: 0 0 0 1px var(--seam), var(--recess); }
+
+/* Lamps sit in a dark bezel, so they are seen on any body. Failed is square: colour is not the only sign. */
+[data-dir="objeto"] .k-state > i { width: 7px; height: 7px; box-shadow: 0 0 0 2.5px var(--bezel), 0 0 0 3.5px var(--b-lit); }
+[data-dir="objeto"] .k-state[data-state="needs"] > i { background: var(--signal); width: 9px; height: 9px; }
+[data-dir="objeto"] .k-state[data-state="unread"] > i { background: #f4f5f0; width: 5px; height: 5px; }
+[data-dir="objeto"] .k-state[data-state="failed"] > i { background: var(--led-red); border-radius: 1px; }
+[data-dir="objeto"] .cw-ask-head::after { content: ""; margin-left: auto; margin-right: 4px; width: 9px; height: 9px; border-radius: 99px; background: var(--signal); box-shadow: 0 0 0 2.5px var(--bezel), 0 0 0 3.5px var(--b-lit); }
+[data-dir="objeto"] .cw-ask { padding: 14px 14px 16px; }
+[data-dir="objeto"] .cw-ask-foot { gap: 10px; border-top: 1px solid var(--b-line); box-shadow: inset 0 1px 0 var(--b-lit); padding-top: 14px; }
+[data-dir="objeto"] .cw-ask-foot .k-btn[data-kind="quiet"] { margin-left: -8px; }
+
+/* A bot is a small screen with two lit eyes. */
+[data-dir="objeto"] .k-face { border-radius: 26% !important; background: linear-gradient(160deg, #2c2f2f, #101211 55%); box-shadow: 0 0 0 1px #050606, 0 0 0 2px var(--b-lit); }
+[data-dir="objeto"] .k-face i { border-radius: 1px; width: calc(var(--s) * .13); height: calc(var(--s) * .22); background: oklch(86% .11 var(--hue)); }
+[data-dir="objeto"] .k-face[data-busy] i { animation: ob-look 4.2s steps(1) infinite; }
+@keyframes ob-look { 0%, 100% { translate: 0; } 20% { translate: 60% 0; } 45% { translate: 60% 25%; } 60% { translate: -60% 25%; } 85% { translate: 0; } }
+[data-dir="objeto"] .cw-bot:active .k-face { translate: 0 1px; }
+[data-dir="objeto"] .cw-bot .k-state { left: calc(50% + 16px); }
+
+/* Printed and engraved. */
+[data-dir="objeto"] .cw-side :is(.cw-label, .cw-row:not([aria-current]), .cw-ws, .cw-bot > span) { text-shadow: 0 1px 0 var(--b-etch); }
+[data-dir="objeto"] .cw-mark { background: var(--b-ink); color: var(--body); border-radius: 3px; text-shadow: none; }
+[data-dir="objeto"] .cw-me { border-radius: 6px; }
+[data-dir="objeto"] .cw-file-icon { background: var(--screen); box-shadow: 0 0 0 1px var(--seam), var(--recess); color: var(--s-ink); border-radius: 4px; }
+[data-dir="objeto"] .cw-file { padding: 9px 12px 10px 10px; }
+[data-dir="objeto"] .cw-group { padding: 0 14px; }
+[data-dir="objeto"] .cw-group[data-pad] { padding: 16px; }
+[data-dir="objeto"] .cw-set { min-height: 50px; }
+[data-dir="objeto"] .cw-set + .cw-set { border-top: 1px solid var(--b-line); box-shadow: inset 0 1px 0 var(--b-lit); }
+[data-dir="objeto"] .cw-ways { gap: 12px; }
+[data-dir="objeto"] .cw-start { gap: 26px; }
+[data-dir="objeto"] .cw-dialog > header { padding: 14px 12px 8px 20px; }
+[data-dir="objeto"] .cw-dialog > footer { border-top: 1px solid var(--b-line); box-shadow: inset 0 1px 0 var(--b-lit); padding: 14px 20px 18px; gap: 12px; }
+[data-dir="objeto"] .cw-dialog { animation: ob-in .14s ease-out; }
+@keyframes ob-in { from { opacity: 0; translate: 0 6px; } }
+[data-dir="objeto"] .cw-who-face { border-radius: 26%; }
+[data-dir="objeto"] .k-item[data-highlighted] { background: var(--selected); }
+[data-dir="objeto"] .k-tip { background: #1b1d1d; color: #f3f4f0; box-shadow: 0 0 0 1px var(--b-lit); }
+[data-dir="objeto"] .k-kbd { --side: 2px; border-radius: 4px; }
+[data-dir="objeto"] .k-badge { border-radius: 3px; }
+[data-dir="objeto"] .k-toast { padding-right: 10px; }
+
+/* Lamps in columns: lit is worked, unlit is what is left of the day. */
+[data-dir="objeto"] .cw-bars { gap: 6px; background: repeating-linear-gradient(0deg, color-mix(in oklab, var(--b-ink) 15%, transparent) 0 4px, transparent 4px 6px); mask: linear-gradient(90deg, #000 calc(100% - 6px), transparent 0) 0 0 / calc((100% + 6px) / 14) 100%; height: 94px; }
+[data-dir="objeto"] .cw-bars i { height: round(down, var(--h), 6px); border-radius: 0; background: repeating-linear-gradient(0deg, color-mix(in oklab, var(--b-ink) 58%, var(--plate)) 0 4px, transparent 4px 6px); }
+[data-dir="objeto"] .cw-bars i[data-today] { background: repeating-linear-gradient(0deg, var(--b-ink) 0 4px, transparent 4px 6px); }
+[data-dir="objeto"] .k-progress { height: 10px; border-radius: 2px; background: var(--slot); box-shadow: 0 0 0 1px var(--seam); padding: 2px; }
+[data-dir="objeto"] .k-progress i { border-radius: 0; background: repeating-linear-gradient(90deg, #f1f1ed 0 4px, transparent 4px 6px); }
+
+/* Working: the hub of a cassette, turning. */
+[data-dir="objeto"] .ob-reel { width: var(--s); height: var(--s); flex: none; display: block; fill: none; stroke: var(--ink); stroke-width: 1.9; animation: ob-turn 3.2s linear infinite; }
+@keyframes ob-turn { to { rotate: 360deg; } }
+/* Quota: a needle that falls towards the red. */
+[data-dir="objeto"] .cw-quotas { gap: 7px; }
+[data-dir="objeto"] .ob-dial { width: 32px; height: 20px; border-radius: 3px; background: var(--screen); box-shadow: 0 0 0 1px var(--seam), inset 0 2px 0 rgb(0 0 0 / .16); display: block; }
+[data-dir="objeto"] .ob-dial .scale { stroke: var(--s-ink-3); stroke-width: 1; fill: none; }
+[data-dir="objeto"] .ob-dial .end { stroke: #e0301f; stroke-width: 2.4; fill: none; }
+[data-dir="objeto"] .ob-dial .needle { stroke: var(--s-ink); stroke-width: 1.5; }
+[data-dir="objeto"] .k-badge[data-tone] { color: color-mix(in oklab, var(--tone), var(--ink) 40%); }
+[data-dir="objeto"].cw-specimen.cw-specimen .cw-main .cw-canvas { top: 1px; }

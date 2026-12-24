@@ -1,0 +1,76 @@
+@layer lab {
+/* El gris tenue del Taller se queda en 4.2:1 sobre su fondo claro; aquí lleva texto que se lee. */
+:root:not([data-theme="dark"]) :is(.q-guia, .q-cinco, .q-fila) { --l-ink3: #69696f; }
+.q-guia { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(600px, 50%)); gap: 28px clamp(24px, 5vw, 72px); align-items: start; }
+.q-preguntas { display: grid; gap: 16px; }
+.q-cargar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--l-line); margin-bottom: 2px; }
+.q-cargar > span { flex-basis: 100%; font-weight: 600; }
+.q-cargar select { flex: 1; min-width: 200px; height: 32px; padding: 0 8px; border-radius: 9px; border: 1px solid var(--l-line); background: var(--l-card); }
+.q-cargar .l-btn:disabled { opacity: .45; }
+.q-pregunta { display: grid; gap: 6px; justify-items: start; }
+.q-pregunta > span { position: relative; }
+.q-guia { --q-punto: #2b70d0; }
+:root[data-theme="dark"] .q-guia { --q-punto: #6aa6f5; }
+.q-pregunta > span::after, .q-leyenda i { content: ""; width: 6px; height: 6px; border-radius: 9px; background: var(--q-punto); }
+.q-pregunta > span::after { position: absolute; left: calc(100% + 8px); top: 8px; opacity: 0; }
+.q-pregunta[data-decide] > span::after { opacity: 1; }
+.q-pregunta .l-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.q-leyenda { display: flex; align-items: center; gap: 8px; margin: 0; }
+.q-sale { display: grid; gap: 20px; position: sticky; top: 20px; }
+.q-respuesta { display: grid; gap: 8px; min-height: 176px; align-content: start; }
+.q-respuesta p { margin: 0; color: var(--l-ink2); max-width: 62ch; text-wrap: pretty; }
+.q-respuesta .q-porque { color: var(--l-ink); }
+.q-respuesta .l-h2 span { font-weight: 400; font-size: 15px; letter-spacing: 0; margin-left: 4px; }
+.q-cuidados { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--l-ink2); }
+.q-cuidados li { padding-left: 16px; position: relative; }
+.q-cuidados li::before { content: ""; position: absolute; left: 1px; top: 8px; width: 6px; height: 6px; border-radius: 2px; background: var(--l-ink3); }
+.q-comparado b { font-weight: 600; color: var(--l-ink); }
+.q-otros { display: grid; gap: 8px; }
+.q-otros > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px; margin-inline: -8px; }
+.q-otros button { display: grid; grid-template-columns: 62px 1fr; gap: 10px; align-items: center; text-align: left; border: 0; background: none; border-radius: 10px; padding: 8px; }
+.q-otros button:hover { background: var(--l-hover); }
+.q-otros button > span { font-size: 13px; line-height: 1.35; color: var(--l-ink2); }
+.q-otros b { display: block; font-weight: 600; color: var(--l-ink); }
+
+.q-cinco { margin: 84px 0; display: grid; gap: 40px; }
+.q-cinco article { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr) minmax(0, 1fr); gap: 14px 24px; }
+.q-cinco h3 { font-size: 16px; font-weight: 600; margin: 0 0 6px; letter-spacing: -.01em; }
+.q-cinco p { margin: 0 0 10px; color: var(--l-ink2); text-wrap: pretty; }
+.q-caso-texto { padding-right: 12px; }
+.q-caso-texto .l-mark { margin-left: -7px; }
+.q-cinco figure { margin: 0; display: grid; gap: 10px; align-content: start; }
+.q-cinco figcaption { color: var(--l-ink2); }
+.q-cinco figcaption b { color: var(--l-ink); font-weight: 600; margin-right: 8px; }
+
+.q-cabeza { display: flex; gap: 20px; align-items: end; justify-content: space-between; flex-wrap: wrap; }
+.q-cabeza p { margin: 6px 0 0; color: var(--l-ink2); max-width: 70ch; }
+.q-grupo { margin-top: 36px; }
+.q-grupo > h2 { font-size: 16px; font-weight: 600; margin: 0 0 4px; letter-spacing: -.01em; }
+.q-grupo ul { margin: 0; padding: 0; list-style: none; }
+.q-fila { display: grid; grid-template-columns: 208px minmax(0, 1fr) auto; gap: 24px; padding: 20px 0; border-top: 1px solid var(--l-line); align-items: start; }
+.q-viaje { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
+.q-viaje .q-ventana { width: 90px; flex: none; }
+.q-viaje svg { width: 15px; height: 15px; color: var(--l-ink3); flex: none; }
+.q-fila-texto { display: grid; gap: 8px; }
+.q-fila h3 { font-size: 15px; font-weight: 600; margin: 0; display: flex; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; }
+.q-fila h3 span { font-weight: 500; font-size: 14px; color: var(--l-ink3); }
+.q-fila h3 span[data-v="cambia"] { color: #2464bd; }
+.q-fila h3 span[data-v="arreglo"] { color: var(--l-some); }
+:root:not([data-theme="dark"]) .q-fila h3 span[data-v="arreglo"] { color: #8f5800; }
+:root[data-theme="dark"] .q-fila h3 span[data-v="cambia"] { color: #7eb3f8; }
+.q-fila-texto > div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 32px; }
+.q-fila-texto > div > div { display: grid; gap: 8px; align-content: start; }
+.q-fila p { margin: 0; color: var(--l-ink2); text-wrap: pretty; max-width: 58ch; }
+.q-fila p > b { display: block; font-weight: 400; font-size: 13px; color: var(--l-ink3); }
+.q-fila p > b em { font-style: normal; margin-left: 10px; color: var(--l-ink2); }
+.q-fila p > b em i { display: inline-block; width: 6px; height: 6px; border-radius: 9px; background: #2b70d0; margin-right: 6px; vertical-align: 1px; }
+:root[data-theme="dark"] .q-fila p > b em i { background: #6aa6f5; }
+.q-fila .q-hacer { color: var(--l-ink); }
+.q-fila footer { display: flex; gap: 4px 16px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--l-ink3); }
+.q-fila footer code { font: 12px/1.5 "Geist Mono", monospace; }
+.q-fila footer button { border: 0; background: none; padding: 2px 0; color: var(--l-ink2); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--l-line); }
+.q-fila footer button:hover { color: var(--l-ink); text-decoration-color: currentColor; }
+@media (max-width: 860px) { .q-guia { grid-template-columns: minmax(0, 1fr); } .q-sale { position: static; order: -1; } }
+@media (max-width: 1080px) { .q-pregunta .l-seg button { padding: 0 7px; } .q-cinco article { grid-template-columns: 1fr 1fr; } .q-caso-texto { grid-column: 1 / -1; } }
+@media (max-width: 760px) { .q-fila { grid-template-columns: 1fr auto; } .q-fila-texto { grid-column: 1 / -1; grid-row: 2; } .q-fila-texto > div, .q-cinco article { grid-template-columns: 1fr; } }
+}

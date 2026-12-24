@@ -1,0 +1,335 @@
+.panel-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  height: var(--bar-h);
+  padding: 0 6px 0 4px;
+}
+
+/* Tabs */
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tab-list {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px;
+  overflow: auto hidden;
+  overscroll-behavior: contain;
+  scroll-padding: 2px;
+  scrollbar-width: none;
+}
+
+.tab {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 92px;
+  height: 28px;
+  border-radius: var(--radius-tab);
+  color: var(--text-muted);
+  transition: background-color var(--time-hover) ease;
+}
+
+.tab:hover {
+  background-color: var(--fill-hover);
+  color: var(--text-strong);
+}
+
+.tab[data-selected] {
+  background-color: var(--card);
+  box-shadow: var(--shadow-card);
+  color: var(--text-strong);
+}
+
+.tab-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  padding: 0 26px 0 10px;
+  border-radius: inherit;
+}
+
+.tab-button:focus-visible {
+  outline-offset: -2px;
+}
+
+.tab svg {
+  color: var(--text-muted);
+}
+
+/* A name that does not fit fades instead of ending in dots */
+.tab-name {
+  flex: 1;
+  padding-right: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, #000 calc(100% - 8px), transparent);
+}
+
+.tab-close {
+  position: absolute;
+  top: 6px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.tab:is(:hover, [data-selected], :focus-within) .tab-close {
+  opacity: 1;
+}
+
+.tab-close:hover {
+  background-color: var(--fill-hover);
+}
+
+.tab-close:hover svg {
+  color: var(--text-strong);
+}
+
+.tab-new {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-tab);
+  color: var(--text-muted);
+  transition:
+    background-color var(--time-hover) ease,
+    color var(--time-hover) ease;
+}
+
+.tab-new:hover {
+  background-color: var(--fill-hover);
+  color: var(--text-strong);
+}
+
+/* The page of a new tab */
+
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border-radius: var(--panel-body-radius);
+  background-color: var(--panel-body-bg);
+  box-shadow: var(--panel-body-shadow);
+  transition:
+    border-radius var(--time-shell) var(--ease-out),
+    background-color var(--time-shell) var(--ease-out),
+    box-shadow var(--time-shell) var(--ease-out);
+}
+
+.address {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-field);
+  background: var(--card);
+  box-shadow: var(--shadow-field);
+  cursor: text;
+}
+
+.address:focus-within {
+  box-shadow: var(--shadow-field-focus);
+}
+
+.address svg {
+  color: var(--text-faint);
+}
+
+.address input {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 2px;
+  outline: none;
+}
+
+.address input::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+.panel-section {
+  margin-top: 22px;
+}
+
+.panel-section h3 {
+  margin-bottom: 8px;
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: var(--text-size-small);
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.list {
+  padding: 4px;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-field);
+}
+
+.list li {
+  position: relative;
+}
+
+.list li + li::before {
+  position: absolute;
+  top: -0.5px;
+  right: 8px;
+  left: 44px;
+  height: 1px;
+  background: var(--line-soft);
+  content: "";
+}
+
+.tool,
+.source {
+  border-radius: var(--radius-control);
+  transition: background-color var(--time-hover) ease;
+}
+
+:is(.tool, .source):hover,
+.tool:has([data-popup-open]) {
+  background-color: var(--fill-hover);
+}
+
+:is(.tool-open, .source):focus-visible {
+  outline-offset: -2px;
+}
+
+.tool-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 40px;
+  padding: 0 8px;
+  border-radius: inherit;
+}
+
+.tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--fill-tile);
+  color: var(--text);
+}
+
+.row-title {
+  flex: 1;
+  font-weight: 450;
+  line-height: 18px;
+}
+
+.tool kbd {
+  padding: 1px 6px;
+  border-radius: var(--radius-chip);
+  background: var(--fill-tile);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-size-kbd);
+  line-height: 18px;
+  transition: opacity var(--time-hover) ease;
+}
+
+.tool-more {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--text-faint);
+  opacity: 0;
+  transition:
+    opacity var(--time-hover) ease,
+    background-color var(--time-hover) ease;
+}
+
+/* The keys and the button share the place: one leaves when the other comes */
+.tool:is(:hover, :has(.tool-more:focus-visible, [data-popup-open])) {
+  kbd {
+    opacity: 0;
+  }
+
+  .tool-more {
+    opacity: 1;
+  }
+}
+
+.tool-more:is(:hover, [data-popup-open]) {
+  background-color: var(--fill-hover);
+  color: var(--text);
+}
+
+.source {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 48px;
+  padding: 0 8px;
+}
+
+.source .tile {
+  margin-right: 10px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.source-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.source-text > span {
+  display: block;
+}
+
+.source-site {
+  color: var(--text-muted);
+  font-size: var(--text-size-small);
+  line-height: 16px;
+}
+
+.source-go {
+  margin-left: 8px;
+  color: var(--text-faint);
+  opacity: 0;
+  translate: -2px 0;
+  transition:
+    opacity var(--time-hover) ease,
+    translate 0.2s var(--ease-out);
+}
+
+.source:is(:hover, :focus-visible) .source-go {
+  opacity: 1;
+  translate: 0 0;
+}

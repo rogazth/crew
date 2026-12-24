@@ -1,0 +1,74 @@
+[data-dir="sala"] {
+  --h: 82; --c: .013;
+  --font-ui: "Hanken Grotesk", system-ui, sans-serif; --text: 13.5px; --read: 14.5px; --read-lh: 1.62; --track: .002em; --w-strong: 600; --w-btn: 600; --w-title: 600; --icon-stroke: 1.65; --title: 27px;
+  --gap: 9px; --r-sheet: 14px; --r-card: 12px; --r-control: 9px; --r-composer: 16px; --r-dialog: 17px; --row: 31px;
+  --wall: oklch(51.5% calc(var(--c) + .008) calc(var(--h) - 22)); --bg: var(--wall); --sheet: oklch(97% .003 var(--h)); --panel: var(--sheet); --card: #fff; --pop: #fff; --sunk: oklch(45% .015 var(--h) / .075);
+  --hover: oklch(40% .015 var(--h) / .06); --selected: oklch(40% .015 var(--h) / .1);
+  --ink: oklch(32% .016 var(--h)); --ink-2: oklch(41% .015 var(--h)); --ink-3: oklch(50.5% .014 var(--h)); --ink-4: oklch(72% .01 var(--h));
+  --line: oklch(40% .02 var(--h) / .11); --accent: oklch(36% .02 var(--h)); --front: oklch(22% .015 var(--h)); --on-accent: #fff; --mine: oklch(45% .02 var(--h) / .09);
+  --needs: #a65a00; --fail: #b8331f; --warn: #a65a00; --ok: #3c7355; --focus: oklch(36% .02 var(--h)); --on-tip: #fff;
+  --sh-card: 0 0 0 1px oklch(40% .02 var(--h) / .08); --sh-ctl: 0 0 0 1px oklch(40% .02 var(--h) / .14);
+  --sh-pop: 0 0 0 1px oklch(40% .02 var(--h) / .1), 0 18px 44px -14px oklch(30% .03 var(--h) / .32); --veil: oklch(34% .02 var(--h) / .46);
+}
+[data-dir="sala"][data-v-tono="salvia"] { --h: 150; --c: .021; }
+[data-dir="sala"][data-v-tono="niebla"] { --h: 245; --c: .025; }
+[data-dir="sala"][data-theme="dark"] {
+  --wall: oklch(100% 0 0); --bg: oklch(24% .008 var(--h)); --sheet: oklch(19.5% .006 var(--h)); --card: oklch(24.5% .008 var(--h)); --pop: oklch(26% .009 var(--h)); --sunk: oklch(90% .02 var(--h) / .06);
+  --hover: oklch(90% .02 var(--h) / .06); --selected: oklch(90% .02 var(--h) / .1);
+  --ink: oklch(93% .01 var(--h)); --ink-2: oklch(83% .011 var(--h)); --ink-3: oklch(70% .012 var(--h)); --ink-4: oklch(51% .012 var(--h));
+  --line: oklch(90% .02 var(--h) / .09); --accent: oklch(91% .018 var(--h)); --front: oklch(66% .02 var(--h)); --on-accent: oklch(22% .01 var(--h)); --mine: oklch(90% .02 var(--h) / .08);
+  --needs: #ffb65c; --fail: #ff8a73; --warn: #ffb65c; --ok: #86c9a2; --focus: #fff; --on-tip: oklch(22% .01 var(--h));
+  --sh-card: 0 0 0 1px oklch(90% .02 var(--h) / .08); --sh-ctl: 0 0 0 1px oklch(90% .02 var(--h) / .14);
+  --sh-pop: 0 0 0 1px oklch(90% .02 var(--h) / .1), 0 24px 50px -14px rgb(0 0 0 / .6); --veil: oklch(12% .01 var(--h) / .6);
+}
+/* The light is multiplied by the wall: the brightest it gets is the wall's own colour, so white text holds everywhere. */
+[data-dir="sala"][data-theme="light"] > .cw-backdrop::after { content: ""; position: absolute; inset: 0; background: linear-gradient(172deg, oklch(from var(--wall) calc(l + .02) c h), oklch(from var(--wall) calc(l - .02) c h)); mix-blend-mode: multiply; }
+[data-dir="sala"]:is([data-layout="inset"], [data-layout="flat"])[data-theme="light"] > .cw-side {
+  --ink: #fff; --ink-2: rgb(255 255 255 / .94); --ink-3: rgb(255 255 255 / .88); --ink-4: rgb(255 255 255 / .62); --hover: rgb(255 255 255 / .1); --selected: rgb(255 255 255 / .12);
+  --needs: #ffc67a; --fail: #ffc3b4; --warn: #ffd08c; --focus: #fff; color: var(--ink);
+}
+[data-dir="sala"][data-theme="light"]:is([data-layout="inset"], [data-layout="flat"]) > .cw-side .cw-mark { background: rgb(255 255 255 / .92); color: oklch(34% .02 var(--h)); }
+[data-dir="sala"][data-theme="light"]:is([data-layout="inset"], [data-layout="flat"]) > .cw-side .k-prov { filter: grayscale(1) brightness(1.75); }
+[data-dir="sala"][data-theme="light"]:is([data-layout="inset"], [data-layout="flat"]) > .cw-side .k-prov[data-of="codex"] { filter: grayscale(1) brightness(1.15) contrast(1.25); }
+/* The wall of Luz is almost white. Here it is seen through a colour, so its light and shade are pulled apart. */
+[data-dir="sala"] .luz-wall { filter: brightness(.6) contrast(2.3) brightness(1.5); }
+[data-dir="sala"][data-theme="dark"] .luz-wall { filter: sepia(.2) brightness(.98); }
+/* The first screen is looked at, not read: there is no sheet, only the wall and the box to write in. */
+[data-dir="sala"][data-view="start"][data-layout][data-theme] > .cw-main.cw-main { background: none; box-shadow: none; }
+[data-dir="sala"][data-view="start"][data-theme="light"] .cw-start h1 { color: #fff; }
+[data-dir="sala"][data-view="start"] .cw-composer { box-shadow: 0 0 0 4px rgb(255 255 255 / .22), 0 26px 60px -26px rgb(20 14 4 / .7); }
+[data-dir="sala"][data-view="start"][data-theme="dark"] .cw-composer { box-shadow: 0 0 0 4px rgb(255 255 255 / .05), 0 26px 60px -26px rgb(0 0 0 / .8); }
+[data-dir="sala"][data-view="start"] .cw-main .cw-way { background: var(--sheet); }
+[data-dir="sala"][data-view="start"][data-theme="dark"] .cw-main .cw-way { background: var(--card); }
+[data-dir="sala"][data-view="start"] .cw-main .cw-tabs .k-ibtn { color: #fff; }
+/* Waiting is a light that comes in from the right of the row. */
+[data-dir="sala"] .cw-row[data-status="needs"] { background: linear-gradient(270deg, rgb(255 176 74 / .42), rgb(255 176 74 / .1) 48%, transparent 76%); }
+[data-dir="sala"] .cw-row[data-status="needs"][aria-current] { background: linear-gradient(270deg, rgb(255 176 74 / .42), rgb(255 176 74 / .06) 48%, transparent 76%), var(--selected); }
+[data-dir="sala"]:has(.cw-settled) .cw-row[data-status="needs"] { background: var(--selected); }
+[data-dir="sala"]:has(.cw-settled) .cw-row[data-status="needs"] .k-state > i { background: var(--ink-4); }
+
+[data-dir="sala"][data-layout="inset"] > :is(.cw-main, .cw-panel) { background: var(--sheet); box-shadow: 0 0 0 3px rgb(255 255 255 / .24), 0 14px 34px -18px rgb(30 22 10 / .5); }
+[data-dir="sala"][data-layout="inset"][data-theme="dark"] > :is(.cw-main, .cw-panel) { box-shadow: 0 0 0 3px rgb(255 255 255 / .045), 0 14px 34px -16px rgb(0 0 0 / .7); }
+[data-dir="sala"][data-layout="inset"] > .cw-panel { margin-left: 0; }
+[data-dir="sala"][data-layout="flat"] > .cw-panel > .cw-tabs { background: var(--sheet); }
+/* With the sheets apart, the wall is what lies between them. */
+[data-dir="sala"]:is([data-layout="floating"], [data-layout="island"]) > :is(.cw-side, .cw-main, .cw-panel) { background: var(--sheet); box-shadow: 0 0 0 3px rgb(255 255 255 / .2); }
+[data-dir="sala"]:is([data-layout="floating"], [data-layout="island"])[data-theme="dark"] > :is(.cw-side, .cw-main, .cw-panel) { box-shadow: 0 0 0 3px rgb(255 255 255 / .045); }
+[data-dir="sala"]:is([data-layout="floating"], [data-layout="island"]) > .cw-main { margin: var(--gap) 0; border-radius: var(--r-sheet); }
+[data-dir="sala"]:is([data-layout="floating"], [data-layout="island"])[data-panel="closed"] > .cw-main { margin-right: var(--gap); }
+[data-dir="sala"][data-layout="island"].cw-window { background: var(--bg); }
+
+[data-dir="sala"] .cw-tab[data-on] { background: var(--card); box-shadow: var(--sh-card); }
+[data-dir="sala"] .cw-me { border-radius: 14px; }
+[data-dir="sala"] .cw-way { background: var(--sunk); box-shadow: none; border-radius: 10px; }
+[data-dir="sala"] .cw-group { background: var(--card); box-shadow: var(--sh-card); }
+[data-dir="sala"] .cw-set + .cw-set { border-top: 1px solid var(--line); }
+[data-dir="sala"] .cw-ask { box-shadow: 0 0 0 1px color-mix(in oklab, var(--needs) 42%, transparent), 0 0 0 4px rgb(255 176 74 / .13); }
+[data-dir="sala"] .cw-dialog { background: var(--sheet); box-shadow: 0 0 0 4px rgb(255 255 255 / .22), var(--sh-pop); }
+[data-dir="sala"][data-theme="dark"] .cw-dialog { box-shadow: 0 0 0 4px rgb(255 255 255 / .06), var(--sh-pop); }
+[data-dir="sala"] .cw-dialog > footer { border-top: 0; padding: 0 20px 20px; }
+[data-dir="sala"] .k-face { filter: saturate(.7); }
+
+/* The one thing with a body: a key 2 px tall that goes down. The room it needs is inside its own height. */
+[data-dir="sala"] :is(.k-btn[data-kind="primary"], .cw-composer[data-full] .cw-send) { box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), 0 2px 0 var(--front), 0 4px 8px -3px rgb(30 20 5 / .45); translate: 0 -1px; transition: translate .09s ease-out, box-shadow .09s ease-out; }
+[data-dir="sala"] :is(.k-btn[data-kind="primary"], .cw-composer[data-full] .cw-send):active { scale: 1; translate: 0 1px; box-shadow: inset 0 1px 2px rgb(0 0 0 / .3), 0 0 0 var(--front), 0 0 0 0 transparent; }

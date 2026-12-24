@@ -1,0 +1,240 @@
+[data-dir="papel"] {
+  /* The agent's voice, yours and the interface's, and the big one. "Letra" changes only these. */
+  --font-ui: "Instrument Sans", system-ui, sans-serif; --font-read: "Source Serif 4", Georgia, serif; --font-title: "Source Serif 4", Georgia, serif;
+  --text: 13px; --read: 17px; --read-lh: 1.52; --read-w: 400; --title: 46px; --w-title: 380; --title-track: -.022em; --w-strong: 600; --w-btn: 550; --size-ask: 19px; --figure: 60px;
+  --note: 132px; --gutter: 30px; --measure: 510px;
+  --gap: 10px; --r-sheet: 3px; --r-card: 0px; --r-control: 2px; --r-composer: 0px; --r-dialog: 3px; --r-menu: 3px; --r-chip: 0px; --r-check: 1px; --r-tip: 2px; --row: 29px; --ctl: 32px; --field: 34px; --icon-stroke: 1.5;
+  --bg: #fff; --sheet: #fff; --panel: #fff; --card: transparent; --pop: #fff; --desk: #eef1f3; --sunk: rgb(20 30 38 / .055); --hover: transparent; --selected: transparent; --mine: transparent;
+  --ink: #16181a; --ink-2: #3c4145; --ink-3: #5d6368; --ink-4: #858b90; --line: rgb(20 30 38 / .16); --edge: rgb(20 30 38 / .2); --rule: #16181a;
+  --accent: #16181a; --on-accent: #fff; --needs: #a80f5e; --fail: #b93207; --warn: #b93207; --ok: #3c4145; --focus: #a80f5e;
+  --sh-sheet: 0 0 0 1px rgb(20 30 38 / .08); --sh-card: none; --sh-ctl: none; --sh-pop: 0 0 0 1px rgb(20 30 38 / .16), 0 20px 50px -22px rgb(20 30 38 / .4); --veil: rgb(238 241 243 / .8);
+}
+/* Light letters on a dark page look fatter, so they are drawn thinner. */
+[data-dir="papel"][data-theme="dark"] {
+  --bg: #16181a; --sheet: #16181a; --panel: #16181a; --pop: #202326; --desk: #0f1112; --sunk: rgb(230 236 240 / .075); --card: transparent; --read-w: 370; --w-title: 340;
+  --ink: #e6e7e6; --ink-2: #bcc0c3; --ink-3: #9aa0a4; --ink-4: #71777b; --line: rgb(230 236 240 / .17); --edge: rgb(230 236 240 / .2); --rule: #e6e7e6;
+  --accent: #e6e7e6; --on-accent: #16181a; --needs: #ff94c2; --fail: #ff8f66; --warn: #ff8f66; --ok: #bcc0c3; --focus: #ff94c2;
+  --sh-sheet: 0 0 0 1px rgb(230 236 240 / .09); --sh-pop: 0 0 0 1px rgb(230 236 240 / .18), 0 24px 60px -20px rgb(0 0 0 / .8); --veil: rgb(15 17 18 / .8);
+}
+/* Swiss: one family, and the hierarchy is only size and weight. */
+[data-dir="papel"][data-v-letra="suiza"] { --font-ui: "Inter", system-ui, sans-serif; --font-read: "Inter", system-ui, sans-serif; --font-title: "Inter", system-ui, sans-serif; --read: 15px; --read-lh: 1.55; --title: 54px; --w-title: 640; --title-track: -.045em; --size-ask: 18px; --figure: 72px; --text: 12.75px; --measure: 461px; }
+[data-dir="papel"][data-v-letra="suiza"][data-theme="dark"] { --w-title: 600; }
+/* Draft: every letter as wide as the next. What the agent says looks like something you can still correct. */
+[data-dir="papel"][data-v-letra="borrador"] { --font-ui: "Geist", system-ui, sans-serif; --font-read: "Geist Mono", ui-monospace, monospace; --font-title: "Geist Mono", ui-monospace, monospace; --read: 14px; --read-lh: 1.7; --title: 32px; --w-title: 400; --title-track: -.04em; --size-ask: 15px; --figure: 46px; --measure: 511px; }
+[data-dir="papel"][data-v-letra="borrador"] .cw-text { letter-spacing: -.01em; }
+[data-dir="papel"][data-v-medida="angosta"] { --measure: 432px; }
+[data-dir="papel"][data-v-medida="ancha"] { --measure: 589px; }
+[data-dir="papel"][data-v-letra="suiza"][data-v-medida="angosta"] { --measure: 390px; }
+[data-dir="papel"][data-v-letra="suiza"][data-v-medida="ancha"] { --measure: 532px; }
+[data-dir="papel"][data-v-letra="borrador"][data-v-medida="angosta"] { --measure: 432px; }
+[data-dir="papel"][data-v-letra="borrador"][data-v-medida="ancha"] { --measure: 590px; }
+
+/* The four ways of laying the sheets. */
+[data-dir="papel"][data-layout="inset"] { background: var(--desk); }
+[data-dir="papel"][data-layout="floating"] > :is(.cw-side, .cw-panel) { background: var(--desk); box-shadow: none; }
+[data-dir="papel"][data-layout="floating"][data-theme="dark"] > :is(.cw-side, .cw-panel) { background: #1e2124; }
+[data-dir="papel"][data-layout="island"] > :is(.cw-side, .cw-panel) { background: none; box-shadow: 0 0 0 1px var(--ink-4); }
+[data-dir="papel"] > .cw-main { container: page / inline-size; }
+
+/* Sidebar: one left edge for every word. The provider's mark hangs outside it, like a quotation mark in a good book. */
+[data-dir="papel"] .cw-side { padding: 14px 16px 12px 30px; }
+[data-dir="papel"] .cw-scroll { margin: 0 -16px 0 -30px; padding: 0 16px 0 30px; }
+[data-dir="papel"] .cw-side-head { margin-bottom: 12px; }
+[data-dir="papel"] .cw-side :is(.cw-row, .cw-ws) { padding: 0; }
+[data-dir="papel"] .cw-ws b { font: var(--w-title) 19px / 1 var(--font-title); letter-spacing: -.012em; font-weight: 550; }
+[data-dir="papel"] .cw-ws .cw-mark { display: none; }
+[data-dir="papel"] .cw-nav .cw-row > svg { display: none; }
+[data-dir="papel"] .cw-row { position: relative; transition: color .12s; }
+[data-dir="papel"] :is(.cw-row, .cw-bot, .cw-ws):hover { color: var(--ink); }
+[data-dir="papel"] .cw-row .k-prov { position: absolute; left: -17px; width: 11px; height: 11px; filter: grayscale(1); opacity: .7; }
+[data-dir="papel"][data-theme="dark"] .cw-row .k-prov { filter: grayscale(1) brightness(1.5); }
+[data-dir="papel"] .cw-row[aria-current]::before { content: ""; position: absolute; left: -30px; top: 5px; bottom: 5px; width: 4px; background: var(--rule); }
+[data-dir="papel"]:is([data-layout="floating"], [data-layout="island"]) .cw-row[aria-current]::before { left: -26px; width: 3px; }
+[data-dir="papel"] .cw-label { height: 26px; margin: 20px 0 5px; padding: 0; border-bottom: 1px solid var(--line); }
+[data-dir="papel"] .cw-label .k-ibtn { margin-right: -7px; }
+[data-dir="papel"] .cw-bots { gap: 0; }
+[data-dir="papel"] .cw-bot { justify-items: start; align-content: start; padding: 5px 0 0; gap: 2px; min-height: 70px; }
+[data-dir="papel"] .cw-bot .k-state { position: static; }
+[data-dir="papel"] .cw-side-foot { padding: 8px 0 0; border-top: 1px solid var(--line); margin-right: -4px; }
+[data-dir="papel"] .cw-quotas { gap: 11px; }
+.papel-quota { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.papel-quota b { font-weight: 550; color: var(--ink-2); }
+.papel-quota[data-low], .papel-quota[data-low] b { color: var(--warn); }
+.papel-face { font: 420 var(--s) / 1 var(--font-title); letter-spacing: 0; color: var(--ink); height: var(--s); display: inline-block; }
+[data-dir="papel"][data-v-letra="suiza"] .papel-face { font-weight: 640; letter-spacing: -.04em; }
+
+/* States are words. */
+[data-dir="papel"] .k-state { min-width: 0; height: auto; display: inline; font: italic 400 13.5px / 1 var(--font-title); white-space: nowrap; }
+[data-dir="papel"] .k-state > * { display: none; }
+[data-dir="papel"] .k-state::after { content: attr(aria-label); }
+[data-dir="papel"] .k-state[data-state="unread"]::after { content: "New"; }
+[data-dir="papel"] .k-state[data-state="needs"] { color: var(--needs); }
+[data-dir="papel"] .k-state[data-state="failed"] { color: var(--fail); }
+[data-dir="papel"] .k-state[data-state="unread"] { color: var(--ink-2); }
+[data-dir="papel"]:is([data-v-letra="suiza"], [data-v-letra="borrador"]) .k-state { font: 500 12px / 1 var(--font-ui); }
+/* The word is underlined again and again, slowly: somebody is writing. */
+[data-dir="papel"] .k-state[data-state="working"]::after { background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat; padding-bottom: 3px; animation: papel-write 3.2s cubic-bezier(.45, 0, .3, 1) infinite; }
+.papel-work { width: var(--s); height: var(--s); display: inline-flex; align-items: center; flex: none; }
+.papel-work i { width: 100%; height: max(1.5px, calc(var(--s) * .09)); background: linear-gradient(currentColor, currentColor) 0 0 / 100% 100% no-repeat; animation: papel-write 3.2s cubic-bezier(.45, 0, .3, 1) infinite; }
+/* It is drawn from the left and leaves by the right. The letters never fade. */
+@keyframes papel-write { 0% { background-size: 0% var(--h, 1px); background-position: 0 100%; } 55%, 70% { background-size: 100% var(--h, 1px); background-position: 0 100%; } 70.1% { background-size: 100% var(--h, 1px); background-position: 100% 100%; } 100% { background-size: 0% var(--h, 1px); background-position: 100% 100%; } }
+.papel-work i { --h: 100%; }
+
+/* Tabs: words over the page's first line. The open one is underlined. */
+[data-dir="papel"] .cw-tabs { height: 46px; gap: 20px; padding: 0 14px 0 20px; border-bottom: 1px solid var(--line); }
+[data-dir="papel"][data-layout="flat"] > .cw-panel > .cw-tabs { background: transparent; }
+[data-dir="papel"] .cw-tab { height: 100%; padding: 0; border-radius: 0; background: none; gap: 6px; }
+[data-dir="papel"] .cw-tab > :is(svg, .k-prov) { display: none; }
+[data-dir="papel"] .cw-tab[data-on] { box-shadow: inset 0 -2px var(--rule); }
+[data-dir="papel"] .cw-tab button { margin-right: -4px; }
+[data-dir="papel"] .cw-tabs .k-ibtn { margin: 0 -6px; }
+[data-dir="papel"] .cw-address { background: none; justify-content: flex-start; padding: 0 4px; height: 26px; }
+[data-dir="papel"] .cw-address svg { display: none; }
+[data-dir="papel"] .cw-panel-body { padding: 6px 16px 16px; gap: 6px; }
+[data-dir="papel"] .cw-site { border-radius: 0; box-shadow: 0 0 0 1px var(--line); }
+
+/* The page: a margin for notes and a column for reading. */
+[data-dir="papel"] .cw-log { padding: 34px 32px 34px; }
+[data-dir="papel"] .cw-log > .cw-column { max-width: var(--measure); gap: 22px; }
+[data-dir="papel"] .cw-text { font-family: var(--font-read); font-weight: var(--read-w); gap: .75em; text-wrap: pretty; hanging-punctuation: first; }
+[data-dir="papel"] .cw-me { align-self: auto; max-width: none; padding: 0; border-radius: 0; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); position: relative; }
+[data-dir="papel"][data-v-letra="suiza"] .cw-me { font-size: var(--read); color: var(--ink-3); }
+[data-dir="papel"] .cw-text table { margin: .3em 0 .35em; border-top: 2px solid var(--rule); border-bottom: 1px solid var(--rule); }
+[data-dir="papel"] .cw-text tr:last-child { border-bottom: 0; }
+[data-dir="papel"] .cw-text :is(th, td) { padding: 6px 0 7px; }
+[data-dir="papel"] :is(.cw-steps, .cw-file small) { color: var(--ink-3); }
+[data-dir="papel"] .cw-steps { font-size: 12.5px; }
+[data-dir="papel"] .cw-steps > button:hover { color: var(--ink); }
+[data-dir="papel"] .cw-steps li { height: auto; padding: 4px 0; line-height: 1.35; border-top: 1px solid var(--line); }
+[data-dir="papel"] .cw-steps li:first-child { margin-top: 8px; }
+[data-dir="papel"] .cw-steps li svg { display: none; }
+[data-dir="papel"] .cw-file { padding: 0; font-size: 12.5px; }
+[data-dir="papel"] .cw-file-icon { display: none; }
+[data-dir="papel"] .cw-file .k-btn { padding: 0; height: 24px; }
+
+/* The permission is a clause: what, to whom, and a line to sign on. */
+[data-dir="papel"] .cw-ask { padding: 14px 0 0; gap: 12px; border-top: 2px solid var(--needs); position: relative; }
+[data-dir="papel"] .cw-ask-head { font: var(--read-w) var(--size-ask) / 1.3 var(--font-read); letter-spacing: -.005em; }
+[data-dir="papel"] .cw-ask-head b { font-weight: 600; }
+[data-dir="papel"] .cw-ask-head .papel-face { display: none; }
+[data-dir="papel"] .cw-ask dl { gap: 0; }
+[data-dir="papel"] .cw-ask dl div { border-top: 1px solid var(--line); padding: 6px 0; font-size: 13.5px; }
+[data-dir="papel"] .cw-ask-foot { gap: 18px; padding-top: 12px; border-top: 1px solid var(--rule); margin-top: 20px; position: relative; }
+[data-dir="papel"] .cw-ask-foot::before { content: "\00d7"; position: absolute; left: 0; top: -21px; font: 400 17px / 1 var(--font-ui); color: var(--ink-3); }
+[data-dir="papel"] .cw-ask-foot .k-btn[data-kind="quiet"] { padding: 0; }
+[data-dir="papel"] .cw-settled { font: italic var(--read-w) var(--read) / 1.4 var(--font-read); color: var(--ink); padding-bottom: 7px; background: linear-gradient(var(--rule), var(--rule)) 0 100% / 100% 1px no-repeat; animation: papel-sign .28s cubic-bezier(.3, 0, .2, 1); }
+[data-dir="papel"] .cw-settled svg { display: none; }
+[data-dir="papel"] .cw-settled::before { content: "\00d7"; font: 400 17px / 1 var(--font-ui); color: var(--ink-3); }
+@keyframes papel-sign { from { background-size: 0 1px; } }
+[data-dir="papel"] .cw-now { color: var(--ink-2); font-size: 13.5px; }
+
+/* Where you write: one black line, open below. */
+[data-dir="papel"] .cw-dock { padding: 0 32px 16px; }
+[data-dir="papel"] .cw-dock .cw-composer { max-width: var(--measure); }
+[data-dir="papel"] .cw-composer { padding: 0; box-shadow: none; border-top: 1px solid var(--rule); transition: box-shadow .12s; }
+[data-dir="papel"] .cw-composer:focus-within { box-shadow: inset 0 1px var(--rule); }
+[data-dir="papel"] .cw-composer textarea { padding: 12px 0 10px; font-size: 14.5px; }
+[data-dir="papel"] .cw-bar { gap: 14px; }
+[data-dir="papel"] .cw-chip { padding: 0; }
+[data-dir="papel"] .cw-chip :is(svg, .k-prov) { display: none; }
+[data-dir="papel"] .cw-bar > .k-ibtn { margin-left: -6px; margin-right: -4px; }
+[data-dir="papel"] .cw-send { border-radius: 2px; margin-left: 0; background: none; box-shadow: inset 0 0 0 1px var(--ink-4); }
+[data-dir="papel"] .cw-composer[data-full] .cw-send { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+
+/* First screen: a title page. Everything starts at the same edge and nothing is centred. */
+[data-dir="papel"] .cw-start { align-items: stretch; width: 100%; max-width: 700px; margin: 0 auto; padding: 0 40px 11%; gap: 0; }
+[data-dir="papel"] .cw-start h1 { text-align: left; line-height: 1.04; margin-bottom: 38px; text-indent: -.04em; }
+[data-dir="papel"] .cw-start .cw-composer { max-width: none; border-top-width: 2px; }
+[data-dir="papel"] .cw-start .cw-composer textarea { font: var(--read-w) 20px / 1.4 var(--font-read); padding: 14px 0 30px; }
+[data-dir="papel"][data-v-letra="borrador"] .cw-start .cw-composer textarea { font-size: 16px; }
+[data-dir="papel"] .cw-ways { justify-content: flex-start; gap: 22px; margin-top: 30px; padding-top: 6px; border-top: 1px solid var(--line); }
+[data-dir="papel"] .cw-way { padding: 0; box-shadow: none; }
+[data-dir="papel"] .cw-way svg { display: none; }
+
+/* Settings: the heading stands in the margin and the questions in the column. */
+[data-dir="papel"] .cw-settings { padding: 54px 40px; }
+[data-dir="papel"] .cw-settings > .cw-column { max-width: 660px; gap: 40px; }
+[data-dir="papel"] .cw-settings h1 { font-size: 38px; line-height: 1.05; text-indent: -.03em; }
+[data-dir="papel"] .cw-group { background: none; padding: 0; border-top: 1px solid var(--rule); }
+[data-dir="papel"] .cw-group[data-pad] { padding: 12px 0 0; }
+[data-dir="papel"] .cw-group .k-seg { background: none; }
+[data-dir="papel"] .cw-set + .cw-set { border-top: 1px solid var(--line); }
+[data-dir="papel"] .cw-figure b { font-size: var(--figure); letter-spacing: var(--title-track); line-height: .9; font-variant-numeric: lining-nums; }
+[data-dir="papel"] .cw-bars { gap: 0; height: 80px; margin-top: 26px; border-bottom: 1px solid var(--rule); }
+[data-dir="papel"] .cw-bars i { width: 1px; border-radius: 0; background: var(--ink-3); }
+[data-dir="papel"] .cw-bars i[data-today] { width: 5px; background: var(--ink); }
+
+/* Dialog: a loose sheet on a faded page. */
+[data-dir="papel"] .cw-dialog { width: min(460px, calc(100% - 32px)); }
+[data-dir="papel"] .cw-dialog > header { padding: 22px 20px 4px 28px; }
+[data-dir="papel"] .cw-dialog h2 { font-size: 27px; line-height: 1.1; letter-spacing: var(--title-track); }
+[data-dir="papel"][data-v-letra="borrador"] .cw-dialog h2 { font-size: 21px; }
+[data-dir="papel"] .cw-dialog-body { padding: 14px 28px 20px; gap: 19px; }
+[data-dir="papel"] .cw-dialog > footer { border-top: 0; padding: 6px 28px 26px; gap: 18px; }
+[data-dir="papel"] .cw-who { align-items: end; gap: 20px; }
+
+/* Controls */
+[data-dir="papel"] .k-btn { border-radius: 2px; transition: background .12s, color .12s, text-decoration-color .12s; }
+[data-dir="papel"] .k-btn[data-kind="default"], [data-dir="papel"] .cw-way span { background: none; text-decoration: underline 1px var(--ink-4); text-underline-offset: 4px; }
+[data-dir="papel"] :is(.k-btn[data-kind="default"]:hover, .cw-way:hover span, .k-btn[data-kind="quiet"]:hover) { background: none; text-decoration: underline 1px var(--ink); text-underline-offset: 4px; }
+[data-dir="papel"] .k-btn[data-kind="default"] { padding: 0; }
+[data-dir="papel"] .k-btn[data-kind="primary"] { padding: 0 18px; }
+[data-dir="papel"] .k-btn[data-kind="primary"]:hover { background: color-mix(in oklab, var(--accent) 86%, var(--sheet)); }
+[data-dir="papel"] .k-btn[data-kind="danger"] { background: none; padding: 0; text-decoration: underline 1px; text-underline-offset: 4px; }
+[data-dir="papel"] .cw-dialog .k-btn[data-kind="quiet"] { padding: 0; }
+[data-dir="papel"] .k-btn:active { scale: 1; opacity: .7; }
+[data-dir="papel"] .k-field { gap: 1px; }
+[data-dir="papel"] .k-field > label { font-size: 12.5px; color: var(--ink-3); }
+[data-dir="papel"] .k-input, [data-dir="papel"] .k-select { padding: 0; border-radius: 0; background: none; box-shadow: inset 0 -1px var(--ink-3); font-size: 14.5px; }
+[data-dir="papel"] .k-input textarea { padding: 6px 0 8px; }
+[data-dir="papel"] .k-input:focus-within, [data-dir="papel"] .k-select:focus-visible { box-shadow: inset 0 -2px var(--focus); }
+[data-dir="papel"] .cw-set .k-select { box-shadow: none; font-size: var(--text); }
+[data-dir="papel"] .k-seg, [data-dir="papel"] .k-field > .k-seg { --seg-pad: 0px; background: none; border-radius: 0; width: auto; justify-self: start; }
+[data-dir="papel"] .k-seg button { padding: 0 11px; }
+[data-dir="papel"] .cw-set .k-seg { margin-right: -11px; }
+[data-dir="papel"] .k-field > .k-seg { margin-left: -11px; }
+[data-dir="papel"] .k-seg-pill { background: linear-gradient(var(--rule), var(--rule)) 50% 100% / calc(100% - 22px) 2px no-repeat; box-shadow: none; border-radius: 0; bottom: 3px; }
+/* On and Off are written out, and the same thick line says which one it is. */
+[data-dir="papel"] .k-switch { width: 58px; height: 26px; background: none; border-radius: 0; display: flex; justify-content: space-between; align-items: center; font-size: var(--text); }
+[data-dir="papel"] .k-switch::before { content: "On"; width: 22px; text-align: center; color: var(--ink-3); }
+[data-dir="papel"] .k-switch::after { content: "Off"; width: 24px; text-align: center; color: var(--ink); }
+[data-dir="papel"] .k-switch[data-checked]::before { color: var(--ink); }
+[data-dir="papel"] .k-switch[data-checked]::after { color: var(--ink-3); }
+[data-dir="papel"] .k-thumb, [data-dir="papel"][data-theme="dark"] .k-switch[data-checked] .k-thumb { top: auto; bottom: 0; left: 0; width: 22px; height: 2px; border-radius: 0; background: var(--rule); box-shadow: none; }
+[data-dir="papel"] .k-thumb { translate: 35px 0; }
+[data-dir="papel"] .k-switch[data-checked] .k-thumb { translate: 0 0; }
+[data-dir="papel"] .k-slider-track { height: 1px; border-radius: 0; background: var(--ink-3); }
+[data-dir="papel"] .k-slider-fill { height: 3px; margin-top: -1px; border-radius: 0; }
+[data-dir="papel"] .k-slider-thumb { width: 3px; height: 17px; border-radius: 0; background: var(--rule); box-shadow: 0 0 0 3px var(--sheet); }
+[data-dir="papel"] .cw-dialog .k-slider-thumb { box-shadow: 0 0 0 3px var(--pop); }
+[data-dir="papel"] .k-check i, [data-dir="papel"] .k-radio i { width: 15px; height: 15px; box-shadow: inset 0 0 0 1px var(--ink-3); }
+[data-dir="papel"] .k-progress { height: 3px; border-radius: 0; background: linear-gradient(var(--ink-3), var(--ink-3)) 0 50% / 100% 1px no-repeat; }
+[data-dir="papel"] .k-item { border-radius: 0; }
+[data-dir="papel"] .k-menu { --menu-pad: 7px; }
+[data-dir="papel"] .k-item[data-highlighted] { background: var(--sunk); }
+[data-dir="papel"] .k-badge { background: none; padding: 0; height: auto; font: italic 400 14px / 1.3 var(--font-title); color: var(--ink-2); }
+[data-dir="papel"] .k-badge[data-tone] { background: none; color: var(--tone); }
+[data-dir="papel"]:is([data-v-letra="suiza"], [data-v-letra="borrador"]) .k-badge { font: 500 12px / 1.3 var(--font-ui); }
+[data-dir="papel"] .k-kbd { background: none; box-shadow: inset 0 0 0 1px var(--line); border-radius: 2px; }
+[data-dir="papel"] .k-toast { border-radius: 3px; }
+
+/* With room for it, the notes leave the text and go to the margin. */
+@container page (min-width: 680px) {
+  [data-dir="papel"] .cw-log > .cw-column { display: grid; grid-template-columns: var(--note) minmax(0, 1fr); column-gap: var(--gutter); row-gap: 26px; max-width: calc(var(--note) + var(--gutter) + var(--measure)); }
+  [data-dir="papel"] .cw-log > .cw-column > * { grid-column: 2; }
+  [data-dir="papel"] .cw-log > .cw-column > :is(.cw-steps, .cw-file) { grid-column: 1; }
+  [data-dir="papel"] .cw-log > .cw-column > .cw-text { grid-row: span 2; }
+  [data-dir="papel"] .cw-steps { padding-top: calc(var(--read) * .28); }
+  [data-dir="papel"] .cw-file { flex-direction: column; align-items: flex-start; gap: 0; align-self: end; border-top: 1px solid var(--line); padding-top: 7px; width: 100%; }
+  [data-dir="papel"] .cw-me::before, [data-dir="papel"] .cw-ask::before { position: absolute; left: calc((var(--note) + var(--gutter)) * -1); font: 400 12.5px / 1.4 var(--font-ui); color: var(--ink-3); }
+  [data-dir="papel"] .cw-me::before { content: "You"; top: .2em; }
+  [data-dir="papel"] .cw-ask::before { content: "Needs you"; width: var(--note); top: -2px; padding-top: 16px; border-top: 2px solid var(--needs); color: var(--needs); font: italic 400 15px / 1.3 var(--font-title); }
+  [data-dir="papel"]:is([data-v-letra="suiza"], [data-v-letra="borrador"]) .cw-ask::before { font: 550 12.5px / 1.4 var(--font-ui); }
+  [data-dir="papel"] .cw-dock .cw-composer { max-width: calc(var(--note) + var(--gutter) + var(--measure)); padding-left: calc(var(--note) + var(--gutter)); border-top: 0; position: relative; }
+  [data-dir="papel"] .cw-dock .cw-composer::before { content: ""; position: absolute; left: calc(var(--note) + var(--gutter)); right: 0; top: 0; height: 1px; background: var(--rule); }
+  [data-dir="papel"] .cw-dock .cw-composer:focus-within { box-shadow: none; }
+  [data-dir="papel"] .cw-dock .cw-composer:focus-within::before { height: 2px; }
+  [data-dir="papel"] .cw-settings > .cw-column > section { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: var(--gutter); }
+  [data-dir="papel"] .cw-settings > .cw-column > section > h3 { margin: 0; padding-top: 14px; border-top: 1px solid var(--rule); }
+}
+@container crew (max-width: 700px) { [data-dir="papel"][data-layout="flat"] > .cw-main { margin-left: 0; border-left: 0; } }

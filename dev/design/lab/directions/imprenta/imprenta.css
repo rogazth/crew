@@ -1,0 +1,47 @@
+[data-dir="imprenta"] {
+  --tinta: #28435c; --font-ui: "Hanken Grotesk", system-ui, sans-serif; --font-title: "Source Serif 4", Georgia, serif; --text: 13.5px; --read: 14.5px; --track: .002em; --title: 34px; --w-title: 400; --title-track: -.02em; --w-strong: 600; --w-btn: 600; --icon-stroke: 1.5;
+  --r-sheet: 10px; --r-card: 8px; --r-control: 6px; --r-composer: 11px; --r-dialog: 12px; --r-menu: 9px; --r-chip: 7px; --r-check: 3px; --row: 31px; --gap: 9px;
+  --bg: #f2f3f2; --sheet: #fcfcfa; --panel: #fcfcfa; --card: #fff; --pop: #fff; --ink: #1c2126; --ink-2: #434a51; --ink-3: #626a72; --ink-4: #99a1a8; --line: rgb(28 40 52 / .12); --sunk: color-mix(in oklab, var(--tinta) 7%, transparent);
+  --hover: color-mix(in oklab, var(--tinta) 6%, transparent); --selected: color-mix(in oklab, var(--tinta) 12%, transparent); --accent: var(--tinta); --on-accent: #fff; --mine: var(--sunk); --focus: var(--tinta); --lit: var(--tinta); --on-tip: #fff;
+  --needs: #a85200; --fail: #b3261e; --warn: #a85200; --ok: #2f6e4f;
+  --sh-card: 0 0 0 1px rgb(28 40 52 / .12); --sh-ctl: 0 0 0 1px rgb(28 40 52 / .18); --sh-sheet: 0 0 0 1px rgb(28 40 52 / .09); --sh-pop: 0 0 0 1px rgb(28 40 52 / .14), 0 18px 44px -18px rgb(20 34 48 / .35); --veil: rgb(30 40 50 / .4);
+}
+[data-dir="imprenta"][data-v-tinta="bosque"] { --tinta: #2c4a3c; } [data-dir="imprenta"][data-v-tinta="vino"] { --tinta: #6b2d3a; } [data-dir="imprenta"][data-v-tinta="grafito"] { --tinta: #33363a; }
+[data-dir="imprenta"][data-theme="dark"] {
+  --tinta: #8fb2cf; --bg: #0e1114; --sheet: #13161a; --panel: #13161a; --card: #1a1e23; --pop: #1d2126; --ink: #eceef0; --ink-2: #bfc5ca; --ink-3: #939ba2; --ink-4: #5e666d; --line: rgb(200 215 230 / .12); --sunk: color-mix(in oklab, var(--tinta) 10%, transparent);
+  --hover: color-mix(in oklab, var(--tinta) 8%, transparent); --selected: color-mix(in oklab, var(--tinta) 17%, transparent); --on-accent: #12171c; --on-tip: #12171c; --needs: #f3ad5c; --fail: #ff8d80; --warn: #f3ad5c; --ok: #82c4a1;
+  --sh-card: 0 0 0 1px rgb(200 215 230 / .12); --sh-ctl: 0 0 0 1px rgb(200 215 230 / .18); --sh-sheet: 0 0 0 1px rgb(200 215 230 / .08); --sh-pop: 0 0 0 1px rgb(200 215 230 / .14), 0 22px 50px -16px rgb(0 0 0 / .7); --veil: rgb(5 8 11 / .62);
+}
+[data-dir="imprenta"][data-theme="dark"][data-v-tinta="bosque"] { --tinta: #93bda5; } [data-dir="imprenta"][data-theme="dark"][data-v-tinta="vino"] { --tinta: #d79aa6; } [data-dir="imprenta"][data-theme="dark"][data-v-tinta="grafito"] { --tinta: #b4b8bd; }
+
+[data-dir="imprenta"] .imprenta-pic { position: absolute; inset: 0; mask-image: linear-gradient(#000 26%, transparent 60%); }
+[data-dir="imprenta"] .cw-start { justify-content: flex-end; padding-bottom: clamp(44px, 14%, 140px); gap: 20px; }
+[data-dir="imprenta"][data-view="start"] .cw-main .cw-tab { background: var(--card); box-shadow: var(--sh-card); }
+[data-dir="imprenta"][data-view="start"] .cw-main .cw-tabs .k-ibtn { background: var(--card); box-shadow: var(--sh-card); margin-left: 4px; }
+[data-dir="imprenta"] .cw-way { box-shadow: var(--sh-card); background: var(--card); }
+
+/* The agent's voice */
+[data-dir="imprenta"] .cw-text { font-family: "Source Serif 4", Georgia, serif; font-size: 15.5px; line-height: 1.62; letter-spacing: 0; }
+[data-dir="imprenta"] .cw-text table { border-top: 1.5px solid var(--tinta); }
+[data-dir="imprenta"] .cw-me { background: none; border-radius: 0; padding: 2px 0 2px 16px; border-left: 2px solid var(--tinta); align-self: stretch; max-width: none; color: var(--ink-2); }
+[data-dir="imprenta"] .cw-file { background: none; box-shadow: none; border-block: 1px solid var(--line); border-radius: 0; padding: 9px 0; }
+[data-dir="imprenta"] .cw-file-icon { background: var(--sunk); color: var(--tinta); border-radius: 5px; }
+[data-dir="imprenta"] .cw-ask { box-shadow: 0 0 0 1.5px var(--tinta); }
+[data-dir="imprenta"] .cw-ask-head b { font: 600 16px/1.3 var(--font-title); }
+[data-dir="imprenta"] .cw-mark { background: var(--tinta); color: var(--on-accent); }
+[data-dir="imprenta"] .cw-row[aria-current] { color: var(--ink); }
+[data-dir="imprenta"] .cw-tab { border-radius: var(--r-control); }
+[data-dir="imprenta"] .cw-tab[data-on] { background: var(--sunk); }
+[data-dir="imprenta"] .k-face { background: var(--sunk); box-shadow: inset 0 0 0 1.3px var(--tinta); }
+[data-dir="imprenta"] .k-face i { background: var(--tinta); }
+[data-dir="imprenta"] .k-state > i { border-radius: 1.5px; }
+[data-dir="imprenta"] .k-state[data-state="working"] { color: var(--tinta); }
+[data-dir="imprenta"] .cw-group { background: none; border-radius: 0; padding: 0; border-top: 1.5px solid var(--tinta); }
+[data-dir="imprenta"] .cw-group[data-pad] { padding: 18px 0 0; }
+[data-dir="imprenta"] .cw-set { border-bottom: 1px solid var(--line); }
+[data-dir="imprenta"] .cw-settings h1 { font-size: 30px; }
+[data-dir="imprenta"] .cw-figure b { font-size: 40px; font-weight: 400; }
+[data-dir="imprenta"] .cw-dialog h2 { font-size: 20px; font-weight: 500; }
+[data-dir="imprenta"] .cw-bars i { border-radius: 0; background: repeating-linear-gradient(0deg, color-mix(in oklab, var(--tinta) 45%, transparent) 0 1px, transparent 1px 4px); }
+[data-dir="imprenta"] .cw-bars i[data-today] { background: repeating-linear-gradient(0deg, var(--tinta) 0 3px, transparent 3px 4px); }
+[data-dir="imprenta"] .cw-specimen-in .cw-group { padding-inline: 0; }

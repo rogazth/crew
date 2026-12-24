@@ -1,0 +1,34 @@
+[data-dir="trama"] {
+  --font-ui: "Geist", system-ui, sans-serif; --r-sheet: 12px; --r-card: 10px; --r-control: 7px; --r-composer: 14px; --r-dialog: 14px; --r-menu: 10px; --r-chip: 8px; --w-strong: 550; --icon-stroke: 1.6; --title: 28px; --title-track: -.03em; --w-title: 500;
+  --bg: #eeedea; --sheet: #fbfaf7; --panel: #fbfaf7; --card: #fff; --pop: #fff; --ink: #1b1b1c; --ink-2: #48484a; --ink-3: #6b6b6d; --sunk: rgb(20 18 10 / .05); --accent: #1b1b1c; --on-accent: #fbfaf7;
+  --sh-card: 0 0 0 1px rgb(20 18 10 / .09); --sh-ctl: 0 0 0 1px rgb(20 18 10 / .13); --sh-sheet: 0 0 0 1px rgb(20 18 10 / .07);
+  --lit: #1b1b1c;
+}
+[data-dir="trama"][data-theme="dark"] {
+  --bg: #0b0b0c; --sheet: #141415; --panel: #141415; --card: #1c1c1e; --pop: #1f1f21; --ink: #f1f0ed; --ink-2: #bcbbb8; --ink-3: #8f8e8c; --accent: #f1f0ed; --on-accent: #141415; --sunk: rgb(255 255 255 / .055);
+  --sh-card: 0 0 0 1px rgb(255 255 255 / .085); --sh-ctl: 0 0 0 1px rgb(255 255 255 / .13); --sh-sheet: 0 0 0 1px rgb(255 255 255 / .055); --lit: #f1f0ed;
+}
+[data-dir="trama"] .trama-pic { position: absolute; inset: 0; mask-image: linear-gradient(#000 34%, transparent 74%); }
+[data-dir="trama"] .cw-start { justify-content: flex-end; padding-bottom: clamp(40px, 13%, 130px); gap: 18px; }
+[data-dir="trama"] .cw-start .cw-composer { box-shadow: 0 0 0 1px rgb(255 255 255 / .14), 0 20px 50px -20px rgb(0 0 0 / .7); }
+[data-dir="trama"][data-theme="light"] .cw-start .cw-composer { box-shadow: 0 0 0 1px rgb(20 18 10 / .12), 0 18px 44px -22px rgb(30 40 50 / .4); }
+[data-dir="trama"] .cw-way { background: var(--card); box-shadow: var(--sh-card); }
+/* On the first screen the tab strip lies on the picture: it needs its own floor. */
+[data-dir="trama"][data-view="start"] .cw-tab { background: var(--card); box-shadow: var(--sh-card); }
+[data-dir="trama"][data-view="start"] .cw-main .cw-tabs .k-ibtn { background: var(--card); box-shadow: var(--sh-card); margin-left: 4px; }
+
+[data-dir="trama"] .k-face { border-radius: 24% !important; background: oklch(72% .1 var(--hue)); }
+[data-dir="trama"] .k-face i { border-radius: 0; width: calc(var(--s) * .13); height: calc(var(--s) * .17); }
+.trama-work { display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--s) * .07); width: var(--s); height: var(--s); flex: none; }
+.trama-work i { background: currentColor; opacity: .18; animation: trama-work 2.4s steps(1) infinite; animation-delay: calc(var(--o) * 75ms - 2.4s); }
+@keyframes trama-work { 0% { opacity: 1; } 50% { opacity: .18; } }
+[data-dir="trama"] .k-state[data-state="working"] { color: var(--ink-2); }
+[data-dir="trama"] .k-state > i { border-radius: 1.5px; }
+.trama-quota { display: grid; grid-template-rows: 5px 5px; grid-auto-flow: column; grid-auto-columns: 5px; gap: 2px; }
+.trama-quota i { background: color-mix(in oklab, var(--ink) 15%, transparent); }
+.trama-quota i[data-on] { background: var(--ink-3); }
+.trama-quota[data-low] i[data-on] { background: var(--warn); }
+[data-dir="trama"] .cw-bars i { border-radius: 0; background: repeating-linear-gradient(0deg, color-mix(in oklab, var(--ink) 34%, transparent) 0 3px, transparent 3px 5px); }
+[data-dir="trama"] .cw-bars i[data-today] { background: repeating-linear-gradient(0deg, var(--lit) 0 3px, transparent 3px 5px); }
+[data-dir="trama"] .k-progress { height: 6px; border-radius: 0; background: repeating-linear-gradient(90deg, color-mix(in oklab, var(--ink) 14%, transparent) 0 4px, transparent 4px 6px); }
+[data-dir="trama"] .k-progress i { background: repeating-linear-gradient(90deg, var(--lit) 0 4px, transparent 4px 6px); border-radius: 0; }

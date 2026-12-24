@@ -1,0 +1,19 @@
+@layer lab {
+  .s-page { max-width: 1360px; }
+  .s-top { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: start; }
+  .s-path { list-style: none; margin: 34px 0 0 -12px; padding: 0; display: grid; gap: 2px; }
+  .s-path a { display: grid; grid-template-columns: 26px 1fr auto; gap: 4px 12px; padding: 12px; border-radius: 12px; }
+  .s-path a:hover, .s-rest a:hover { background: var(--l-hover); }
+  .s-n { width: 24px; height: 24px; border-radius: 99px; display: grid; place-items: center; font-size: 13px; font-weight: 600; background: var(--l-sel); color: var(--l-onsel); font-variant-numeric: tabular-nums; }
+  .s-path b, .s-rest b { font-weight: 600; font-size: 15px; display: block; }
+  .s-path small, .s-rest span { font-size: 14px; color: var(--l-ink2); display: block; margin-top: 2px; text-wrap: pretty; }
+  .s-path time { color: var(--l-ink3); font-size: 13px; white-space: nowrap; line-height: 24px; }
+  .s-pick { display: grid; gap: 12px; justify-items: start; }
+  .s-pick > .l-scaled { width: 100%; display: block; }
+  .s-pick-head { display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 8px; }
+  .s-pick p { margin: 0; color: var(--l-ink2); max-width: 66ch; text-wrap: pretty; }
+  .s-rest { margin-top: 72px; }
+  .s-rest ul { list-style: none; margin: 14px 0 20px -12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 2px 20px; }
+  .s-rest a:not(.l-link) { display: block; padding: 12px; border-radius: 12px; }
+  @media (max-width: 1000px) { .s-top { grid-template-columns: 1fr; } }
+}

@@ -1,0 +1,50 @@
+[data-dir="vigia"] {
+  --font-ui: "Geist", system-ui, sans-serif; --icon-stroke: 1.6; --w-strong: 550; --title: 30px; --w-title: 500; --title-track: -.03em;
+  --gap: 10px; --r-sheet: 16px; --r-card: 11px; --r-control: 8px; --r-composer: 16px; --r-dialog: 18px; --r-menu: 12px; --r-chip: 10px; --row: 31px;
+  --bg: #f4f4f1; --sheet: #fbfbf9; --glass: rgb(250 251 251 / .8); --panel: var(--glass); --card: #fff; --pop: rgb(252 252 252 / .86); --ink: #17191c; --ink-2: #3a3f45; --ink-3: #555b62; --ink-4: #878e95; --line: rgb(20 28 36 / .11); --sunk: rgb(20 30 40 / .06);
+  --hover: rgb(20 30 40 / .055); --selected: rgb(20 30 40 / .1); --accent: #17191c; --on-accent: #fff; --on-tip: #fff; --needs: #a85200; --fail: #b8301f; --warn: #a85200; --lit: #17191c; --rim: rgb(255 255 255 / .8);
+  --sh-sheet: inset 0 1px 0 var(--rim), 0 0 0 1px rgb(20 30 40 / .1), 0 18px 44px -24px rgb(20 34 48 / .45); --sh-pop: inset 0 1px 0 var(--rim), 0 0 0 1px rgb(20 30 40 / .12), 0 24px 60px -20px rgb(20 34 48 / .5); --veil: rgb(230 234 237 / .5);
+}
+[data-dir="vigia"][data-theme="dark"] {
+  --bg: #0c0d0f; --sheet: #131416; --glass: rgb(17 19 22 / .7); --card: #1c1e21; --pop: rgb(28 31 35 / .84); --ink: #f2f3f4; --ink-2: #ced2d6; --ink-3: #a3a9af; --ink-4: #6d737a; --line: rgb(255 255 255 / .1); --sunk: rgb(255 255 255 / .07);
+  --hover: rgb(255 255 255 / .07); --selected: rgb(255 255 255 / .13); --accent: #f2f3f4; --on-accent: #131416; --on-tip: #131416; --needs: #ffb454; --fail: #ff7d6b; --warn: #ffb454; --lit: #f2f3f4; --rim: rgb(255 255 255 / .13);
+  --sh-card: 0 0 0 1px rgb(255 255 255 / .1); --sh-ctl: 0 0 0 1px rgb(255 255 255 / .15); --sh-sheet: inset 0 1px 0 var(--rim), 0 0 0 1px rgb(255 255 255 / .07), 0 20px 50px -20px rgb(0 0 0 / .8); --sh-pop: inset 0 1px 0 var(--rim), 0 0 0 1px rgb(255 255 255 / .09), 0 28px 70px -18px rgb(0 0 0 / .85); --veil: rgb(6 7 9 / .5);
+}
+[data-dir="vigia"].cw-window { background: var(--bg); }
+[data-dir="vigia"] .vigia-pic { position: absolute; inset: 0; }
+/* At work the scene steps back. */
+[data-dir="vigia"] > .cw-backdrop { transition: filter .5s var(--ease); }
+[data-dir="vigia"]:not([data-view="start"]) > .cw-backdrop { inset: -40px; filter: blur(16px) saturate(1.5); }
+[data-dir="vigia"] > :is(.cw-side, .cw-panel) { background: var(--glass); backdrop-filter: blur(26px) saturate(1.6); box-shadow: var(--sh-sheet); }
+[data-dir="vigia"][data-layout] > .cw-side { margin: var(--gap); border-radius: var(--r-sheet); }
+[data-dir="vigia"][data-layout] > .cw-panel { margin: var(--gap); border-radius: var(--r-sheet); background: var(--glass); }
+[data-dir="vigia"][data-layout="inset"] > .cw-side, [data-dir="vigia"][data-layout="flat"] > .cw-side { margin: 0; border-radius: 0; box-shadow: none; border-right: 1px solid var(--line); }
+[data-dir="vigia"][data-layout="flat"] > .cw-panel { margin: 0; border-radius: 0; box-shadow: none; }
+[data-dir="vigia"][data-layout="flat"] > .cw-panel > .cw-tabs { background: transparent; }
+[data-dir="vigia"][data-layout] > .cw-main { background: var(--sheet); box-shadow: var(--sh-sheet); margin: var(--gap) 0; border-radius: var(--r-sheet); }
+[data-dir="vigia"][data-panel="closed"][data-layout] > .cw-main { margin-right: var(--gap); }
+[data-dir="vigia"][data-layout="inset"] > .cw-main { margin-left: var(--gap); }
+[data-dir="vigia"][data-layout="flat"] > .cw-main { margin: 0; border-radius: 0; box-shadow: none; }
+[data-dir="vigia"][data-view="start"][data-layout] > .cw-main { background: none; box-shadow: none; }
+[data-dir="vigia"][data-view="start"] > .cw-backdrop::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 38%, color-mix(in oklab, var(--bg) 82%, transparent) 66%); }
+
+[data-dir="vigia"][data-view="start"] .cw-start { justify-content: flex-end; padding-bottom: clamp(40px, 12%, 120px); gap: 18px; }
+[data-dir="vigia"][data-view="start"] .cw-composer { background: var(--pop); backdrop-filter: blur(26px) saturate(1.6); box-shadow: var(--sh-pop); }
+[data-dir="vigia"][data-view="start"] .cw-main :is(.cw-tab, .cw-tabs .k-ibtn, .cw-way) { background: var(--pop); box-shadow: inset 0 1px 0 var(--rim), 0 0 0 1px var(--line); color: var(--ink); }
+[data-dir="vigia"][data-view="start"] .cw-main .cw-tabs .k-ibtn { margin-left: 4px; }
+[data-dir="vigia"] .cw-way { background: var(--sunk); box-shadow: none; }
+[data-dir="vigia"] :is(.k-menu, .k-toast, .cw-dialog) { background: var(--pop); backdrop-filter: blur(30px) saturate(1.6); }
+[data-dir="vigia"] .cw-dialog { background: color-mix(in oklab, var(--pop), var(--sheet) 40%); }
+[data-dir="vigia"] .cw-dialog > footer { border-top: 0; padding: 0 20px 20px; }
+[data-dir="vigia"] .cw-ask { box-shadow: 0 0 0 1px color-mix(in oklab, var(--needs) 50%, transparent); }
+[data-dir="vigia"] .cw-me { border-radius: 14px; }
+/* A state is a shape before it is a colour. */
+[data-dir="vigia"] .k-state[data-state="needs"] > i { width: 8px; height: 8px; border-radius: 1.5px; rotate: 45deg; }
+[data-dir="vigia"] .k-state[data-state="failed"] > i { width: 8px; height: 8px; border-radius: 1.5px; }
+[data-dir="vigia"] .k-state[data-state="unread"] > i { width: 6px; height: 6px; background: var(--ink-3); }
+[data-dir="vigia"] .k-state[data-state="working"] { color: var(--ink-2); }
+[data-dir="vigia"] .k-face { border-radius: 30% !important; background: oklch(76% .085 var(--hue)); }
+@media (prefers-reduced-transparency: reduce) { [data-dir="vigia"] { --glass: var(--sheet); --pop: var(--card); } }
+[data-dir="vigia"].cw-specimen[data-layout] > .cw-main { margin: var(--gap); }
+/* A window with no sidebar still floats on its four sides. */
+[data-dir="vigia"][data-layout]:not([data-layout="flat"], :has(> .cw-side)) > .cw-main { margin: var(--gap); }

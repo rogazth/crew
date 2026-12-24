@@ -1,0 +1,270 @@
+/* The frame: three columns, the seams between them and, in narrow windows, two drawers. */
+
+/* Widths of what is inside the sides. Registered, so a change of layout animates them together with the sheets;
+   while a side opens or closes they stay, so the content does not reflow. */
+@property --side-inner {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --panel-inner {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+.shell {
+  --side-col: var(--side-w);
+  --panel-col: var(--panel-w);
+  --side-inner: calc(var(--side-w) - var(--side-gap) - var(--side-pad-x));
+  --panel-inner: calc(var(--panel-w) - var(--panel-gap-start) - var(--panel-gap));
+
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: var(--side-col) minmax(0, 1fr) var(--panel-col);
+  height: 100dvh;
+  overflow: clip;
+  background-color: var(--shell-bg);
+  transition:
+    grid-template-columns var(--time-shell) var(--ease-out),
+    --side-inner var(--time-shell) var(--ease-out),
+    --panel-inner var(--time-shell) var(--ease-out),
+    background-color var(--time-shell) var(--ease-out);
+}
+
+.shell[data-side="collapsed"] {
+  --side-col: var(--rail);
+}
+
+.shell[data-panel="closed"] {
+  --panel-col: 0px;
+}
+
+.shell[data-resizing] {
+  transition: none;
+  cursor: col-resize;
+  user-select: none;
+}
+
+.shell[data-resizing] :is(.side, .main, .panel) {
+  transition: none;
+  pointer-events: none;
+}
+
+/* The sheets. Only what a layout changes is in the transition, so they move and round instead of cutting. */
+
+.side,
+.main,
+.panel {
+  transition-duration: var(--time-shell);
+  transition-timing-function: var(--ease-out);
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: var(--side-gap) 0 var(--side-gap) var(--side-gap);
+  padding: var(--side-pad);
+  overflow: clip;
+  border-radius: var(--side-radius);
+  background-color: var(--side-bg);
+  box-shadow: var(--side-shadow);
+  transition-property: margin, padding, border-radius, background-color, box-shadow, translate, visibility;
+}
+
+.main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: var(--main-gap) 0;
+  overflow: clip;
+  border: solid var(--line);
+  border-width: var(--main-border);
+  border-radius: var(--main-radius);
+  background-color: var(--main-bg);
+  transition-property: margin, border-width, border-radius, background-color, border-color;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: var(--panel-inner);
+  margin: var(--panel-gap) var(--panel-gap) var(--panel-gap) var(--panel-gap-start);
+  overflow: clip;
+  border: solid var(--line);
+  border-width: var(--panel-border);
+  border-radius: var(--panel-radius);
+  background-color: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+  transition:
+    margin var(--time-shell) var(--ease-out),
+    border-width var(--time-shell) var(--ease-out),
+    border-radius var(--time-shell) var(--ease-out),
+    background-color var(--time-shell) var(--ease-out),
+    box-shadow var(--time-shell) var(--ease-out),
+    translate var(--time-shell) var(--ease-out),
+    opacity var(--time-fade) ease,
+    visibility 0s;
+}
+
+.shell[data-panel="closed"] .main {
+  margin-right: var(--main-gap);
+  border-right-width: var(--main-border-alone);
+}
+
+.shell[data-panel="closed"] .panel {
+  visibility: hidden;
+  opacity: 0;
+  translate: 16px 0;
+  transition-duration: 0s, 0s, 0s, 0s, 0s, var(--time-shell), 0.2s, 0s;
+  transition-delay: 0s, 0s, 0s, 0s, 0s, 0s, 0s, 0.2s;
+}
+
+/* Seams */
+
+.resizer {
+  position: absolute;
+  z-index: 10;
+  top: 8px;
+  bottom: 8px;
+  width: 12px;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizer[data-edge="side"] {
+  left: calc(var(--side-w) - 6px);
+}
+
+.resizer[data-edge="panel"] {
+  right: calc(var(--panel-w) - var(--panel-gap-start) - 6px);
+}
+
+.resizer:focus-visible::after {
+  position: absolute;
+  inset: 0 5px;
+  border-radius: 1px;
+  background: var(--focus-ring);
+  content: "";
+}
+
+.shell[data-side="collapsed"] .resizer[data-edge="side"],
+.shell[data-panel="closed"] .resizer[data-edge="panel"],
+.shell[data-narrow] .resizer {
+  display: none;
+}
+
+/* Buttons that bring a closed side back */
+
+.opener {
+  position: absolute;
+  z-index: 20;
+  top: var(--opener-y);
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.2s ease,
+    visibility 0s 0.2s,
+    background-color var(--time-hover) ease,
+    color var(--time-hover) ease;
+}
+
+.opener[data-edge="side"] {
+  left: var(--opener-x);
+}
+
+.opener[data-edge="panel"] {
+  right: var(--opener-x);
+}
+
+.shell[data-panel="closed"] .opener[data-edge="panel"],
+.shell[data-narrow]:not([data-drawer="side"]) .opener[data-edge="side"] {
+  visibility: visible;
+  opacity: 1;
+  transition-duration: var(--time-fade), 0s, var(--time-hover), var(--time-hover);
+  transition-delay: 0s;
+}
+
+/* Narrow windows: the center keeps the whole width and the sides slide over it */
+
+.scrim {
+  position: absolute;
+  z-index: 45;
+  inset: 0;
+  visibility: hidden;
+  background: var(--scrim);
+  opacity: 0;
+  transition:
+    opacity 0.3s ease,
+    visibility 0s 0.3s;
+}
+
+.shell[data-narrow] {
+  --side-col: 0px;
+  --panel-col: 0px;
+  --side-inner: calc(var(--drawer-w) - var(--drawer-pad-x));
+}
+
+.shell[data-narrow] .main {
+  grid-column: 2;
+  margin: var(--main-gap);
+}
+
+.shell[data-narrow] .opener {
+  background-color: var(--opener-bg);
+}
+
+.shell[data-narrow] .opener:hover {
+  background-image: linear-gradient(var(--fill-hover), var(--fill-hover));
+}
+
+.shell[data-narrow] :is(.side, .panel) {
+  position: absolute;
+  z-index: 50;
+  top: 0;
+  bottom: 0;
+  visibility: hidden;
+  opacity: 1;
+  transition:
+    translate var(--time-drawer-out) var(--ease-out),
+    visibility 0s var(--time-drawer-out);
+}
+
+.shell[data-narrow] .side {
+  left: 0;
+  width: var(--drawer-w);
+  margin: var(--drawer-gap);
+  padding: var(--drawer-pad);
+  border-radius: var(--drawer-radius);
+  box-shadow: var(--drawer-shadow);
+  translate: calc(-100% - 24px) 0;
+}
+
+.shell[data-narrow] .panel {
+  right: 0;
+  width: min(360px, 100vw - 56px);
+  margin: var(--drawer-gap);
+  border-width: 0;
+  border-radius: var(--drawer-radius-end);
+  box-shadow: var(--drawer-shadow-end);
+  translate: calc(100% + 24px) 0;
+}
+
+.shell[data-narrow][data-drawer="side"] .side,
+.shell[data-narrow][data-drawer="panel"] .panel,
+.shell[data-drawer] .scrim {
+  visibility: visible;
+  opacity: 1;
+  translate: 0 0;
+  transition-duration: var(--time-shell), 0s;
+  transition-delay: 0s;
+}
+
+.shell[data-drawer] .scrim {
+  transition-duration: 0.3s, 0s;
+}

@@ -1,0 +1,96 @@
+.center-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: var(--main-head);
+  padding: 0 12px 0 10px;
+  overflow: clip;
+  transition:
+    height var(--time-shell) var(--ease-out),
+    padding var(--time-shell) var(--ease-out),
+    visibility 0s;
+}
+
+/* Without height it is out of the page, so nothing in it takes the focus. */
+.shell:not([data-layout="flat"]) .center-head {
+  visibility: hidden;
+  transition-delay: 0s, 0s, var(--time-shell);
+}
+
+.shell[data-panel="closed"] .center-head {
+  padding-right: 50px;
+}
+
+.shell[data-narrow] .center-head {
+  padding-left: 42px;
+}
+
+.center-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  font-weight: 500;
+}
+
+.center-title svg {
+  color: var(--text-faint);
+}
+
+.center-title:hover {
+  background: var(--fill-hover);
+}
+
+.center-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.center {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+  padding: 32px;
+  overflow: auto;
+  /* It changes size on every frame while a side moves */
+  will-change: transform;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 430px;
+  text-align: center;
+  line-height: 20px;
+  text-wrap: balance;
+}
+
+.empty-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 16px;
+  border-radius: 11px;
+  background: var(--fill-tile);
+  color: var(--text-muted);
+}
+
+.empty-title {
+  margin-bottom: 4px;
+  color: var(--text-title);
+  font-weight: 500;
+}
+
+.empty-text {
+  width: 100%;
+  color: var(--text-muted);
+}

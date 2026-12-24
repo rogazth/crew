@@ -1,0 +1,64 @@
+[data-dir="humo"] {
+  --h: 85; --c: .012;
+  --font-ui: "Hanken Grotesk", system-ui, sans-serif; --text: 13.5px; --read: 14.5px; --track: .002em;
+  --r-sheet: 14px; --r-card: 12px; --r-control: 9px; --r-composer: 16px; --r-dialog: 16px; --gap: 9px; --row: 31px;
+  --w-strong: 600; --w-btn: 550; --w-title: 600;
+  --bg: oklch(46.5% var(--c) var(--h)); --sheet: oklch(96.8% .003 var(--h)); --panel: var(--sheet); --card: #fff; --pop: #fff; --sunk: oklch(45% .015 var(--h) / .075);
+  --hover: oklch(40% .015 var(--h) / .06); --selected: oklch(40% .015 var(--h) / .1);
+  --ink: oklch(36% .018 var(--h)); --ink-2: oklch(43% .016 var(--h)); --ink-3: oklch(50.5% .014 var(--h)); --ink-4: oklch(74% .01 var(--h));
+  --line: oklch(40% .02 var(--h) / .11); --edge: oklch(40% .02 var(--h) / .16);
+  --accent: oklch(41% .024 var(--h)); --on-accent: #fff; --mine: oklch(45% .02 var(--h) / .1);
+  --needs: #2a6fc9; --fail: #bd3b22;
+  --sh-card: 0 0 0 1px oklch(40% .02 var(--h) / .07); --sh-ctl: 0 0 0 1px oklch(40% .02 var(--h) / .13);
+  --sh-pop: 0 0 0 1px oklch(40% .02 var(--h) / .1), 0 18px 44px -14px oklch(30% .03 var(--h) / .32);
+  --veil: oklch(38% .02 var(--h) / .42);
+}
+[data-dir="humo"][data-v-tono="salvia"] { --h: 150; --c: .02; }
+[data-dir="humo"][data-v-tono="niebla"] { --h: 245; --c: .024; }
+[data-dir="humo"][data-v-tono="ciruela"] { --h: 345; --c: .022; }
+[data-dir="humo"][data-theme="dark"] {
+  --bg: oklch(31% calc(var(--c) * .9) var(--h)); --sheet: oklch(20.5% .006 var(--h)); --card: oklch(25.5% .008 var(--h)); --pop: oklch(27% .009 var(--h)); --sunk: oklch(90% .02 var(--h) / .06);
+  --hover: oklch(90% .02 var(--h) / .06); --selected: oklch(90% .02 var(--h) / .1);
+  --ink: oklch(92% .012 var(--h)); --ink-2: oklch(82% .012 var(--h)); --ink-3: oklch(69% .012 var(--h)); --ink-4: oklch(50% .012 var(--h));
+  --line: oklch(90% .02 var(--h) / .09); --accent: oklch(90% .02 var(--h)); --on-accent: oklch(24% .01 var(--h)); --mine: oklch(90% .02 var(--h) / .09);
+  --needs: #79b2ff; --fail: #ff8a73;
+  --sh-card: 0 0 0 1px oklch(90% .02 var(--h) / .07); --sh-ctl: 0 0 0 1px oklch(90% .02 var(--h) / .14);
+  --sh-pop: 0 0 0 1px oklch(90% .02 var(--h) / .1), 0 24px 50px -14px rgb(0 0 0 / .6); --veil: oklch(14% .01 var(--h) / .6);
+}
+
+/* The frame: a slow fall of light from top to bottom, never two hues. */
+[data-dir="humo"].cw-window { background: linear-gradient(172deg, oklch(from var(--bg) calc(l + .035) c h), oklch(from var(--bg) calc(l - .025) c h)); }
+/* What sits on the frame is written in light. Dialogs and menus are paper, so they keep the paper's ink. */
+[data-dir="humo"]:not([data-layout="island"], [data-layout="floating"]) > .cw-side {
+  --ink: #fff; --ink-2: rgb(255 255 255 / .93); --ink-3: rgb(255 255 255 / .88); --ink-4: rgb(255 255 255 / .6);
+  --hover: rgb(255 255 255 / .1); --selected: rgb(255 255 255 / .125); --on-tip: #222; --needs: #fff; --fail: #ffd0c2; --warn: #ffdca1; --focus: #fff; color: var(--ink);
+}
+[data-dir="humo"] > .cw-side .cw-mark { background: rgb(255 255 255 / .92); color: oklch(36% .02 var(--h)); }
+[data-dir="humo"][data-theme="dark"] > .cw-side .cw-mark { background: oklch(90% .02 var(--h)); color: oklch(24% .01 var(--h)); }
+[data-dir="humo"] > .cw-side .k-prov { filter: grayscale(1) brightness(1.75); }
+[data-dir="humo"] > .cw-side .k-prov[data-of="codex"] { filter: grayscale(1) brightness(1.15) contrast(1.25); }
+[data-dir="humo"]:is([data-layout="island"], [data-layout="floating"]) > .cw-side .k-prov { filter: none; }
+
+/* The nested sheet: inner radius 14, ring of 3, so the outside reads 17. */
+[data-dir="humo"][data-layout="inset"] > :is(.cw-main, .cw-panel) { box-shadow: 0 0 0 3px rgb(255 255 255 / .28); }
+[data-dir="humo"][data-layout="inset"][data-theme="dark"] > :is(.cw-main, .cw-panel) { box-shadow: 0 0 0 3px rgb(0 0 0 / .16); }
+[data-dir="humo"][data-layout="inset"] > .cw-panel { margin-left: 0; }
+[data-dir="humo"][data-layout="flat"] > .cw-panel > .cw-tabs { background: transparent; }
+[data-dir="humo"][data-layout="floating"] > .cw-main { background: oklch(from var(--sheet) calc(l - .035) c h); }
+[data-dir="humo"][data-layout="floating"][data-theme="dark"] > .cw-main { background: oklch(17% .006 var(--h)); }
+[data-dir="humo"][data-layout="floating"] { background: oklch(from var(--sheet) calc(l - .035) c h); }
+[data-dir="humo"][data-layout="floating"][data-theme="dark"] { background: oklch(17% .006 var(--h)); }
+[data-dir="humo"][data-layout="island"] { background: var(--sheet); }
+[data-dir="humo"][data-layout="island"] > :is(.cw-side, .cw-panel) { background: oklch(from var(--sheet) calc(l - .035) c h); box-shadow: none; }
+[data-dir="humo"][data-layout="island"][data-theme="dark"] > :is(.cw-side, .cw-panel) { background: oklch(25% .008 var(--h)); }
+
+[data-dir="humo"] .cw-tab[data-on] { background: var(--card); box-shadow: var(--sh-card); }
+[data-dir="humo"] .cw-me { border-radius: 14px; }
+[data-dir="humo"] .cw-way { background: var(--sunk); box-shadow: none; border-radius: 10px; }
+[data-dir="humo"] .cw-group { background: var(--card); box-shadow: var(--sh-card); }
+[data-dir="humo"] .cw-set + .cw-set { border-top: 1px solid var(--line); }
+[data-dir="humo"] .cw-dialog { background: var(--sheet); box-shadow: 0 0 0 4px rgb(255 255 255 / .25), var(--sh-pop); }
+[data-dir="humo"][data-theme="dark"] .cw-dialog { box-shadow: 0 0 0 4px rgb(255 255 255 / .06), var(--sh-pop); }
+[data-dir="humo"] .cw-dialog > footer { border-top: 0; padding-top: 0; padding-bottom: 20px; padding-right: 20px; }
+[data-dir="humo"] .k-input:focus-within { box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 4px var(--sunk); }
+[data-dir="humo"] .k-face { filter: saturate(.62); }

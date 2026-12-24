@@ -1,0 +1,139 @@
+/* Esmerilado. One material, ground matte, in four thicknesses: the more it matters or the more it is read, the thicker it is.
+   The room's light is a painting blurred once, when it is painted. Only what passes over moving things blurs live. */
+[data-dir="esmerilado"] {
+  --font-ui: "Onest", system-ui, sans-serif; --text: 13px; --read: 14px; --read-lh: 1.62; --track: -.003em;
+  --gap: 8px; --r-sheet: 12px; --r-card: 10px; --r-control: 7px; --r-composer: 14px; --r-dialog: 14px; --r-menu: 11px; --r-tip: 6px; --r-check: 4px; --r-chip: 8px;
+  --w-strong: 600; --w-btn: 500; --w-title: 500; --title: 27px; --title-track: -.022em; --icon-stroke: 1.6;
+  --h: 40; --c: .014;
+  /* Thickness: how much is blurred and how much of the pane's own colour covers it. */
+  --room-blur: 52px; --live: 28px; --thin: .5; --mid: .84; --thick: .74; --top: .88;
+  --m-thin: 24% calc(var(--c) * 1.2) var(--h); --m-mid: 19.5% var(--c) var(--h); --m-thick: 27% calc(var(--c) * 1.1) var(--h);
+  --bg: oklch(22% .02 var(--h)); --sheet: oklch(var(--m-mid) / var(--mid)); --panel: var(--sheet); --card: rgb(255 255 255 / .062); --pop: oklch(var(--m-thick) / var(--thick)); --sunk: rgb(0 0 0 / .2);
+  --hover: rgb(255 255 255 / .07); --selected: rgb(255 255 255 / .14); --mine: rgb(255 255 255 / .085); --line: rgb(255 255 255 / .1);
+  --ink: rgb(255 255 255 / .95); --ink-2: rgb(255 255 255 / .84); --ink-3: rgb(255 255 255 / .7); --ink-4: rgb(255 255 255 / .52);
+  --accent: oklch(91% .022 var(--h)); --on-accent: oklch(22% .02 var(--h)); --focus: oklch(82% .07 var(--h));
+  --needs: #82bcff; --fail: #ff9482; --warn: #f7bd62; --ok: #6bd3a0;
+  /* The only light it gives back: one hairline, on top. */
+  --lip: inset 0 1px 0 rgb(255 255 255 / .13); --cut: 0 0 0 .5px rgb(0 0 0 / .5);
+  --sh-sheet: var(--lip), var(--cut); --sh-card: inset 0 1px 0 rgb(255 255 255 / .07), 0 0 0 .5px rgb(0 0 0 / .3); --sh-ctl: inset 0 1px 0 rgb(255 255 255 / .13), 0 0 0 .5px rgb(0 0 0 / .42), 0 1px 2px rgb(0 0 0 / .18);
+  --sh-pop: inset 0 1px 0 rgb(255 255 255 / .17), 0 0 0 .5px rgb(0 0 0 / .6), 0 18px 44px -12px rgb(0 0 0 / .55);
+  --veil: rgb(0 0 0 / .32);
+  --room: brightness(.72) saturate(1.7) hue-rotate(-20deg); --room-pos: 50% 40%;
+  /* 1.5% of noise. It is here so a slow fade of colour does not break into steps, not to be seen. */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix values='3 0 0 0 -1 3 0 0 0 -1 3 0 0 0 -1 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23g)' opacity='.038'/%3E%3C/svg%3E");
+}
+[data-dir="esmerilado"][data-v-luz="bosque"] { --h: 150; --room: brightness(.88) saturate(1.35) hue-rotate(38deg); --room-pos: 50% 100%; }
+[data-dir="esmerilado"][data-v-luz="mar"] { --h: 245; --room: brightness(1) saturate(1.55) hue-rotate(-14deg); --room-pos: 50% 0; }
+[data-dir="esmerilado"][data-v-luz="grafito"] { --h: 260; --c: .004; --room: brightness(1.2) saturate(.12); --room-pos: 50% 40%; }
+[data-dir="esmerilado"][data-theme="light"] {
+  --thin: .52; --mid: .84; --thick: .78; --m-thin: 95% calc(var(--c) * .8) var(--h); --m-mid: 99.3% calc(var(--c) * .2) var(--h); --m-thick: 97.5% calc(var(--c) * .4) var(--h);
+  --bg: oklch(88% .02 var(--h)); --card: rgb(255 255 255 / .74); --sunk: oklch(35% .03 var(--h) / .085);
+  --hover: oklch(35% .03 var(--h) / .07); --selected: oklch(35% .03 var(--h) / .13); --mine: oklch(35% .03 var(--h) / .085); --line: oklch(30% .03 var(--h) / .12);
+  --ink: rgb(0 0 0 / .88); --ink-2: rgb(0 0 0 / .78); --ink-3: rgb(0 0 0 / .68); --ink-4: rgb(0 0 0 / .52);
+  --accent: oklch(33% .03 var(--h)); --on-accent: oklch(98.5% .004 var(--h)); --focus: oklch(50% .09 var(--h));
+  --needs: #0853b5; --fail: #a31c0b; --warn: #8f5400; --ok: #13754a;
+  --lip: inset 0 1px 0 rgb(255 255 255 / .85); --cut: 0 0 0 .5px rgb(0 0 0 / .16);
+  --sh-card: inset 0 1px 0 rgb(255 255 255 / .9), 0 0 0 .5px rgb(0 0 0 / .13); --sh-ctl: inset 0 1px 0 #fff, 0 0 0 .5px rgb(0 0 0 / .2), 0 1px 1.5px rgb(0 0 0 / .07);
+  --sh-pop: inset 0 1px 0 rgb(255 255 255 / .95), 0 0 0 .5px rgb(0 0 0 / .2), 0 18px 44px -14px rgb(0 0 0 / .3);
+  --veil: oklch(30% .02 var(--h) / .24); --room: brightness(1.75) saturate(1.5) contrast(.66) hue-rotate(-14deg);
+}
+[data-dir="esmerilado"][data-theme="light"][data-v-luz="bosque"] { --room: brightness(2.5) saturate(1.2) contrast(.52) hue-rotate(38deg); }
+[data-dir="esmerilado"][data-theme="light"][data-v-luz="mar"] { --room: brightness(2.5) saturate(1.5) contrast(.55) hue-rotate(-14deg); }
+[data-dir="esmerilado"][data-theme="light"][data-v-luz="grafito"] { --room: brightness(2.8) saturate(.12) contrast(.45); }
+
+[data-dir="esmerilado"][data-v-grosor="fino"] { --room-blur: 26px; --live: 14px; --thin: .4; --mid: .74; --thick: .62; --top: .8; --selected: rgb(255 255 255 / .095); --ink-2: rgb(255 255 255 / .9); --ink-3: rgb(255 255 255 / .82); }
+[data-dir="esmerilado"][data-v-grosor="fino"][data-theme="light"] { --thin: .4; --mid: .78; --thick: .72; --selected: oklch(35% .03 var(--h) / .13); --ink-2: rgb(0 0 0 / .82); --ink-3: rgb(0 0 0 / .76); }
+[data-dir="esmerilado"][data-v-grosor="grueso"] { --room-blur: 84px; --live: 48px; --thin: .72; --mid: .93; --thick: .88; --top: .95; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  [data-dir="esmerilado"][data-v-grosor] { --thin: 1; --mid: 1; --thick: 1; --top: 1; --frost: none; --grain: none; }
+  .esm-room img { display: none; }
+}
+
+/* ── The room ────────────────────────────────────────────── */
+.esm-room, .esm-room i { position: absolute; inset: 0; }
+.esm-room img { position: absolute; inset: -14%; width: 128%; height: 128%; object-fit: cover; object-position: var(--room-pos); filter: blur(var(--room-blur)) var(--room); }
+.esm-room i { background: var(--grain) 0 0 / 90px, oklch(var(--m-thin) / var(--thin)); }
+
+/* ── Thicknesses ─────────────────────────────────────────── */
+[data-dir="esmerilado"] > .cw-main { background: var(--sheet); }
+/* The first screen has little to read: its sheet is thinner and the room comes in. */
+[data-dir="esmerilado"][data-view="start"] > .cw-main, [data-dir="esmerilado"][data-view="start"] { --sheet: oklch(var(--m-mid) / calc(var(--mid) - .16)); }
+[data-dir="esmerilado"][data-layout="inset"] > .cw-panel { margin-left: 0; }
+[data-dir="esmerilado"][data-layout="flat"] > .cw-main { border-left: .5px solid rgb(0 0 0 / .4); box-shadow: inset 1px 0 0 rgb(255 255 255 / .06); }
+[data-dir="esmerilado"][data-layout="flat"][data-theme="light"] > .cw-main { border-left-color: rgb(0 0 0 / .16); }
+[data-dir="esmerilado"][data-layout="flat"] > .cw-panel > .cw-tabs { background: none; border-bottom: 1px solid var(--line); }
+/* Floating: the sheet is the ground and the panes stand on it, lighter because they are nearer. */
+[data-dir="esmerilado"][data-layout="floating"] > :is(.cw-side, .cw-panel) { background: var(--grain) 0 0 / 90px, var(--up); box-shadow: var(--lip), var(--cut), 0 10px 26px -14px rgb(0 0 0 / .5); --up: rgb(255 255 255 / .075); }
+[data-dir="esmerilado"][data-layout="floating"][data-theme="light"] > :is(.cw-side, .cw-panel) { --up: rgb(255 255 255 / .5); box-shadow: var(--lip), var(--cut), 0 10px 26px -16px rgb(0 0 0 / .3); }
+[data-dir="esmerilado"][data-layout="floating"] { background: var(--bg); }
+[data-dir="esmerilado"][data-layout="floating"]::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--sheet); }
+[data-dir="esmerilado"][data-layout="floating"] > .cw-main { background: none; }
+/* Island: the sheet covers the window except where the sidebar is. The hole is the sidebar's own shadow, so nothing is blurred twice. */
+[data-dir="esmerilado"][data-layout="island"] { background: var(--bg); }
+[data-dir="esmerilado"][data-layout="island"] > .cw-main { background: none; }
+[data-dir="esmerilado"][data-layout="island"] > .cw-side { background: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / .1), inset 0 0 0 .5px rgb(0 0 0 / .3), 0 0 0 4000px var(--sheet); }
+[data-dir="esmerilado"][data-layout="island"][data-side="closed"]::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--sheet); }
+[data-dir="esmerilado"][data-layout="island"] > .cw-panel { background: var(--grain) 0 0 / 90px, var(--card); }
+
+/* ── Live frost: what passes under the bar and the field turns to fog ─ */
+[data-dir="esmerilado"] .cw-main > .cw-tabs { position: absolute; z-index: 3; inset: 0 0 auto; border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
+[data-dir="esmerilado"]:is([data-view="chat"], [data-view="dialog"]) .cw-main > .cw-tabs { background: var(--grain) 0 0 / 90px, oklch(var(--m-mid) / .52); box-shadow: 0 1px 0 var(--line); backdrop-filter: var(--frost, blur(calc(var(--live) * .7)) saturate(1.5)); }
+[data-dir="esmerilado"] .cw-chat { position: relative; }
+[data-dir="esmerilado"] .cw-log { padding: 66px 24px 138px; mask-image: linear-gradient(#000 calc(100% - 26px), transparent calc(100% - 4px)); }
+[data-dir="esmerilado"] .cw-dock { position: absolute; z-index: 2; inset: auto 0 0; padding: 0 14px 14px; pointer-events: none; }
+[data-dir="esmerilado"] .cw-dock > * { pointer-events: auto; }
+[data-dir="esmerilado"] .cw-composer { background: var(--grain) 0 0 / 90px, var(--pop); box-shadow: var(--lip), var(--cut), 0 12px 30px -18px rgb(0 0 0 / .5); }
+[data-dir="esmerilado"] .cw-dock .cw-composer { backdrop-filter: var(--frost, blur(var(--live)) saturate(1.6)); }
+[data-dir="esmerilado"] :is(.k-menu, .cw-dialog, .k-toast) { background: var(--grain) 0 0 / 90px, oklch(var(--m-thick) / var(--top)); }
+[data-dir="esmerilado"] :is(.k-menu:not([data-still]), .cw-dialog) { backdrop-filter: var(--frost, blur(calc(var(--live) * 1.3)) saturate(1.8)); }
+[data-dir="esmerilado"] .k-menu { box-shadow: var(--sh-pop); transition: opacity .13s; }
+[data-dir="esmerilado"] .k-menu:is([data-starting-style], [data-ending-style]) { scale: 1; }
+[data-dir="esmerilado"] .cw-dialog { animation: esm-in .17s ease-out; }
+@keyframes esm-in { from { opacity: 0; translate: 0 5px; } }
+[data-dir="esmerilado"] .cw-dialog > footer { border-top: 0; background: rgb(0 0 0 / .12); box-shadow: 0 -1px 0 var(--line); }
+[data-dir="esmerilado"][data-theme="light"] .cw-dialog > footer { background: rgb(0 0 0 / .03); }
+
+[data-dir="esmerilado"] .cw-scroll { mask-image: linear-gradient(#000 calc(100% - 22px), transparent); padding-bottom: 14px; }
+[data-dir="esmerilado"] .cw-site { border-radius: 5px; }
+
+/* ── Pieces ──────────────────────────────────────────────── */
+[data-dir="esmerilado"] .cw-row[aria-current], [data-dir="esmerilado"] .cw-tab[data-on] { box-shadow: inset 0 1px 0 rgb(255 255 255 / .09); }
+[data-dir="esmerilado"][data-theme="light"] :is(.cw-row[aria-current], .cw-tab[data-on]) { background: rgb(255 255 255 / .72); box-shadow: inset 0 1px 0 #fff, 0 0 0 .5px rgb(0 0 0 / .14); }
+[data-dir="esmerilado"] .cw-mark { background: var(--accent); color: var(--on-accent); border-radius: 5px; }
+[data-dir="esmerilado"] .cw-me { border-radius: 12px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .07); }
+[data-dir="esmerilado"] .cw-way { background: var(--card); box-shadow: var(--sh-card); border-radius: 8px; }
+[data-dir="esmerilado"] .cw-group { background: var(--card); box-shadow: var(--sh-card); }
+[data-dir="esmerilado"] .cw-set + .cw-set { border-top: 1px solid var(--line); }
+[data-dir="esmerilado"] .cw-bars i { border-radius: 3px 3px 0 0; }
+[data-dir="esmerilado"] .cw-panel-body { padding-top: 6px; }
+[data-dir="esmerilado"] .k-btn { transition: background .1s, box-shadow .1s; }
+[data-dir="esmerilado"] .k-btn[data-kind="default"] { background: rgb(255 255 255 / .11); }
+[data-dir="esmerilado"][data-theme="light"] .k-btn[data-kind="default"] { background: rgb(255 255 255 / .82); }
+[data-dir="esmerilado"] .k-btn[data-kind="primary"], [data-dir="esmerilado"] .cw-composer[data-full] .cw-send { box-shadow: inset 0 1px 0 rgb(255 255 255 / .28), 0 0 0 .5px rgb(0 0 0 / .4); }
+/* Pressed, it gets thicker: darker and without its hairline. It does not move. */
+[data-dir="esmerilado"] :is(.k-btn, .cw-send, .cw-way):active { scale: 1; box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .3), inset 0 1px 3px rgb(0 0 0 / .22); }
+[data-dir="esmerilado"] .k-btn[data-kind="default"]:active, [data-dir="esmerilado"] .cw-way:active { background: var(--sunk); }
+[data-dir="esmerilado"] .k-btn[data-kind="primary"]:active { background: oklch(from var(--accent) calc(l * .88) c h); }
+[data-dir="esmerilado"] :is(.k-input, .k-select) { background: var(--sunk); box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .35), inset 0 1px 2px rgb(0 0 0 / .14), 0 1px 0 rgb(255 255 255 / .07); }
+[data-dir="esmerilado"][data-theme="light"] .k-input { background: rgb(255 255 255 / .66); box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .26), inset 0 1px 2px rgb(0 0 0 / .06); }
+[data-dir="esmerilado"] .k-select { background: rgb(255 255 255 / .11); box-shadow: var(--sh-ctl); }
+[data-dir="esmerilado"][data-theme="light"] .k-select { background: rgb(255 255 255 / .82); }
+[data-dir="esmerilado"] .k-input:focus-within, [data-dir="esmerilado"] .k-select:focus-visible { box-shadow: 0 0 0 1.5px var(--focus); }
+[data-dir="esmerilado"] .k-switch { border-radius: 7px; } [data-dir="esmerilado"] .k-thumb { border-radius: 5px; box-shadow: inset 0 1px 0 #fff, 0 0 0 .5px rgb(0 0 0 / .25); transition-timing-function: ease-out; transition-duration: .16s; }
+[data-dir="esmerilado"] .k-slider-track { height: 5px; border-radius: 2.5px; } [data-dir="esmerilado"] .k-slider-fill { border-radius: 2.5px; }
+[data-dir="esmerilado"] .k-slider-thumb { width: 11px; height: 20px; border-radius: 4px; background: oklch(94% .01 var(--h)); box-shadow: inset 0 1px 0 #fff, 0 0 0 .5px rgb(0 0 0 / .45), 0 1px 3px rgb(0 0 0 / .25); }
+[data-dir="esmerilado"] .k-seg { box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .2); } [data-dir="esmerilado"] .k-seg-pill { background: rgb(255 255 255 / .17); transition: translate .18s ease-out; }
+[data-dir="esmerilado"][data-theme="light"] .k-seg-pill { background: rgb(255 255 255 / .92); }
+[data-dir="esmerilado"] .k-tip { background: var(--accent); color: var(--on-accent); }
+
+/* Matte faces: no shine, only the hairline. */
+[data-dir="esmerilado"] .k-face { background: oklch(76% .062 var(--hue)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 0 0 .5px rgb(0 0 0 / .25); }
+[data-dir="esmerilado"] .k-face i { border-radius: 1.5px; }
+/* A light passing behind a small matte pane. */
+.esm-work { position: relative; width: var(--s); height: calc(var(--s) * .46); flex: none; display: inline-block; overflow: hidden; border-radius: calc(var(--s) * .15); background: color-mix(in oklab, currentColor 24%, transparent); }
+.esm-work i { position: absolute; inset: 0 22%; background: radial-gradient(closest-side, currentColor 30%, transparent); animation: esm-light 1.5s infinite alternate ease-in-out; }
+@keyframes esm-light { from { translate: -62% 0; } to { translate: 62% 0; } }
+.esm-quota { width: 19px; height: 6px; border-radius: 2px; overflow: hidden; background: color-mix(in oklab, var(--ink) 20%, transparent); }
+.esm-quota i { display: block; height: 100%; width: calc(var(--v) * 100%); min-width: 2px; background: var(--ink-3); }
+.esm-quota[data-low] i { background: var(--warn); }
+[data-dir="esmerilado"] .k-slider-thumb:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }

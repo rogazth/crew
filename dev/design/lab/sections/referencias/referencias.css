@@ -1,0 +1,9 @@
+@layer lab {
+  .r-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); gap: 34px 22px; }
+  .r-wall article { display: grid; align-content: start; }
+  .r-wall img { width: 100%; aspect-ratio: 16/10; object-fit: cover; object-position: top; border-radius: 12px; box-shadow: 0 0 0 1px var(--l-line); display: block; }
+  .r-wall header { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+  .r-wall p { margin: 0; color: var(--l-ink2); max-width: 56ch; }
+  .r-wall p[data-leave] { color: var(--l-ink3); margin-top: 4px; }
+  .r-wall p[data-leave]::before { content: "Lo que dejo: "; color: var(--l-no); }
+}

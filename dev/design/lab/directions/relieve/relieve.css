@@ -1,0 +1,188 @@
+/* One number says how high a thing is: 1 raised, 0 level, -1 sunk. One formula turns it into light.
+   Because the number is what moves, a press goes through every height in between. */
+@property --rl-z { syntax: "<number>"; inherits: false; initial-value: 0; }
+/* How much of the piece is there: 0 for what stays level until the pointer comes near. */
+@property --rl-a { syntax: "<number>"; inherits: false; initial-value: 1; }
+
+[data-dir="relieve"] {
+  --h: 235; --c: .006; --l: .905;
+  --rl-m: oklch(var(--l) var(--c) var(--h)); --rl-tone: .026; --rl-d: 1;
+  --font-ui: "Figtree", system-ui, sans-serif; --text: 14px; --read: 15px; --track: 0; --icon-stroke: 1.9;
+  --w-strong: 600; --w-btn: 550; --w-title: 600; --title: 27px; --title-track: -.022em;
+  --gap: 14px; --row: 34px; --side-w: 268px; --panel-w: 352px; --ctl: 36px; --field: 40px; --seg-pad: 4px;
+  --r-sheet: 24px; --r-card: 18px; --r-control: 11px; --r-field: 14px; --r-composer: 22px; --r-dialog: 26px; --r-menu: 16px; --menu-pad: 6px; --r-check: 6px; --r-tip: 9px;
+  --bg: var(--rl-m); --sheet: var(--rl-m); --panel: var(--rl-m); --card: transparent; --pop: oklch(calc(var(--l) + .02) var(--c) var(--h));
+  --ink: oklch(27% .018 var(--h)); --ink-2: oklch(37% .018 var(--h)); --ink-3: oklch(45% .018 var(--h)); --ink-4: oklch(58% .015 var(--h));
+  --rl-edge: oklch(56% .018 var(--h));
+  --line: oklch(40% .03 var(--h) / .16); --hover: oklch(40% .03 var(--h) / .07); --selected: oklch(40% .03 var(--h) / .11); --sunk: oklch(40% .03 var(--h) / .07); --mine: oklch(40% .03 var(--h) / .085);
+  --accent: oklch(40% .065 var(--ha, 238)); --on-accent: #fff; --focus: var(--accent);
+  --needs: #1a5fd0; --fail: #b3261e; --warn: #9a5200; --ok: #17704a;
+  --veil: oklch(50% .03 var(--h) / .36);
+  /* The light. lo: what falls in shade. hi: what faces the lamp. */
+  --lo: oklch(45% .04 var(--h) / .3); --lo-near: oklch(35% .04 var(--h) / .26); --lo-in: oklch(38% .04 var(--h) / .36);
+  --hi: rgb(255 255 255 / .85); --hi-edge: rgb(255 255 255 / .95); --hi-in: rgb(255 255 255 / .7); --shade: oklch(35% .04 var(--h) / .1);
+  --slab: 12px 14px 34px -4px var(--lo), -10px -10px 26px var(--hi), inset 1px 1px 0 var(--hi-edge);
+}
+[data-dir="relieve"][data-v-material="arcilla"] { --h: 62; --c: .019; --l: .85; --ha: 45; --rl-edge: oklch(53% .03 var(--h)); --ink-3: oklch(40% .025 var(--h)); --hi: rgb(255 250 245 / .72); }
+[data-dir="relieve"][data-v-material="oliva"] { --h: 122; --c: .02; --l: .855; --ha: 150; --rl-edge: oklch(53% .03 var(--h)); --ink-3: oklch(40% .025 var(--h)); --hi: rgb(250 255 243 / .7); }
+[data-dir="relieve"][data-v-material="pizarra"] { --h: 248; --c: .017; --l: .775; --ha: 255; --rl-edge: oklch(46% .025 var(--h)); --ink: oklch(20% .02 var(--h)); --ink-2: oklch(28% .02 var(--h)); --ink-3: oklch(34.5% .02 var(--h)); --ink-4: oklch(47% .02 var(--h)); --accent: oklch(31% .05 255); --needs: #0b3f9e; --fail: #8c1512; --warn: #6d3800; --ok: #0c4f33; --hi: rgb(255 255 255 / .46); --hi-edge: rgb(255 255 255 / .7); --hi-in: rgb(255 255 255 / .4); --lo: oklch(35% .04 var(--h) / .36); }
+[data-dir="relieve"][data-v-profundidad="suave"] { --rl-d: .55; }
+[data-dir="relieve"][data-v-profundidad="marcada"] { --rl-d: 1.5; }
+
+/* Dark: a shadow barely shows on dark, so the lamp does the work. The top edge is lit and the seam is a line of light. */
+[data-dir="relieve"][data-theme="dark"] {
+  --l: .29; --c: .009; --rl-tone: .05; --pop: oklch(calc(var(--l) + .035) var(--c) var(--h));
+  --ink: oklch(94% .006 var(--h)); --ink-2: oklch(85% .008 var(--h)); --ink-3: oklch(75% .01 var(--h)); --ink-4: oklch(62% .012 var(--h)); --rl-edge: oklch(63% .012 var(--h));
+  --line: rgb(255 255 255 / .1); --hover: rgb(255 255 255 / .05); --selected: rgb(255 255 255 / .09); --sunk: rgb(0 0 0 / .18); --mine: rgb(255 255 255 / .07);
+  --accent: oklch(82% .06 var(--ha, 238)); --on-accent: oklch(23% .03 var(--ha, 238));
+  --needs: #7fb4ff; --fail: #ff9184; --warn: #f3b45c; --ok: #62d09b; --veil: rgb(0 0 0 / .46);
+  --lo: rgb(0 0 0 / .4); --lo-near: rgb(0 0 0 / .4); --lo-in: rgb(0 0 0 / .52); --hi: rgb(255 255 255 / .045); --hi-edge: rgb(255 255 255 / .2); --hi-in: rgb(255 255 255 / .05); --shade: rgb(0 0 0 / .18);
+  --slab: 12px 16px 36px -4px var(--lo), -8px -8px 24px var(--hi), inset 0 1px 0 rgb(255 255 255 / .13), inset 1px 0 0 rgb(255 255 255 / .05);
+}
+[data-dir="relieve"][data-theme="dark"][data-v-material="arcilla"] { --c: .014; --l: .295; }
+[data-dir="relieve"][data-theme="dark"][data-v-material="oliva"] { --c: .015; --l: .295; }
+[data-dir="relieve"][data-theme="dark"][data-v-material="pizarra"] { --c: .014; --l: .262; --rl-edge: oklch(58% .02 var(--h)); }
+
+/* The formula. Everything below only says how high (z), how much of it there is (a), how big (k) and of what (face). */
+[data-dir="relieve"] :where(.k-btn, .k-ibtn, .cw-chip, .cw-ws, .cw-way, .cw-send, .k-select, .k-input, .cw-composer, .cw-address, .k-switch, .k-thumb, .k-check i, .k-radio i, .k-seg, .k-seg-pill, .k-slider-track, .k-slider-thumb, .k-face, .k-progress, .k-kbd, .cw-tab[data-on], .cw-row[aria-current], .cw-who-face, .rl-quota, .rl-work) {
+  --rl-k: 1; --rl-face: var(--rl-m); --rl-line: var(--rl-edge);
+  --rl-u: calc(max(0, var(--rl-z)) * var(--rl-a) * var(--rl-k) * var(--rl-d)); --rl-n: calc(max(0, -1 * var(--rl-z)) * var(--rl-k) * var(--rl-d)); --rl-lip: calc(max(0, var(--rl-z)) * var(--rl-a));
+  background: oklch(from var(--rl-face) calc(l + var(--rl-z) * var(--rl-tone)) c h / var(--rl-a));
+  box-shadow:
+    0 0 0 1px oklch(from var(--rl-line) l c h / var(--rl-a)),
+    inset calc(var(--rl-lip) * 1px) calc(var(--rl-lip) * 1px) 0 var(--hi-edge),
+    inset calc(var(--rl-lip) * -1px) calc(var(--rl-lip) * -2px) calc(var(--rl-lip) * 3px) var(--shade),
+    inset calc(var(--rl-n) * 3px) calc(var(--rl-n) * 3px) calc(var(--rl-n) * 6px) var(--lo-in),
+    inset calc(var(--rl-n) * -2px) calc(var(--rl-n) * -2px) calc(var(--rl-n) * 5px) var(--hi-in),
+    calc(var(--rl-u) * 1.5px) calc(var(--rl-u) * 2px) calc(var(--rl-u) * 3px) var(--lo-near),
+    calc(var(--rl-u) * 5px) calc(var(--rl-u) * 6px) calc(var(--rl-u) * 13px) var(--lo),
+    calc(var(--rl-u) * -4px) calc(var(--rl-u) * -4px) calc(var(--rl-u) * 10px) var(--hi);
+  transition: --rl-z .24s var(--ease), --rl-a .16s, color .16s;
+}
+/* Raised: it can be pressed. */
+[data-dir="relieve"] :where(.k-btn, .cw-way, .k-select, .cw-send) { --rl-z: 1; scale: none; }
+[data-dir="relieve"] :where(.k-btn, .cw-way, .k-select, .cw-send):hover { --rl-z: 1.35; }
+/* Level until you come near: what is used all day must not shout. */
+[data-dir="relieve"] :where(.k-ibtn, .cw-chip, .cw-ws, .k-btn[data-kind="quiet"]) { --rl-a: 0; --rl-z: 0; --rl-k: .6; color: var(--ink-2); }
+[data-dir="relieve"] :where(.k-ibtn, .cw-chip, .cw-ws, .k-btn[data-kind="quiet"]):hover { --rl-a: 1; --rl-z: 1; color: var(--ink); }
+/* Pressed, or holding its menu open. It goes down fast and comes back slower, like a finger. */
+[data-dir="relieve"] :where(.k-btn, .k-ibtn, .cw-chip, .cw-ws, .cw-way, .cw-send, .k-select):is(:active, [data-popup-open]) { --rl-a: 1; --rl-z: -1; transition-duration: .09s; }
+[data-dir="relieve"] :where(.k-btn, .cw-way, .k-select) { --rl-k: .85; }
+[data-dir="relieve"] :where(.k-btn[data-small], .cw-send) { --rl-k: .6; }
+/* Sunk: it holds what you typed or chose. */
+[data-dir="relieve"] :where(.k-input, .cw-composer, .k-seg, .k-switch, .k-slider-track, .k-check i, .k-radio i, .cw-tab[data-on], .cw-row[aria-current], .k-progress) { --rl-z: -1; }
+[data-dir="relieve"] .cw-composer { --rl-k: 1.35; }
+[data-dir="relieve"] :where(.cw-tab[data-on], .cw-row[aria-current], .k-switch, .k-seg) { --rl-k: .7; }
+[data-dir="relieve"] :where(.k-check i, .k-radio i, .k-progress, .k-slider-track, .rl-quota, .rl-work) { --rl-k: .45; }
+[data-dir="relieve"] :where(.k-input, .cw-composer):focus-within { --rl-line: var(--accent); outline: 1px solid var(--accent); outline-offset: 1px; --rl-z: -1.3; }
+[data-dir="relieve"] .k-select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+[data-dir="relieve"] .k-btn:disabled { opacity: 1; --rl-z: 0; --rl-a: 0; color: var(--ink-4); box-shadow: 0 0 0 1px var(--line); }
+
+/* The answer we expect: the same piece in a darker clay. */
+[data-dir="relieve"] :is(.k-btn[data-kind="primary"], .cw-composer[data-full] .cw-send) { --rl-face: var(--accent); --rl-line: color-mix(in oklab, var(--accent), #000 18%); --hi-edge: rgb(255 255 255 / .34); --hi-in: rgb(255 255 255 / .12); --lo-in: rgb(0 0 0 / .5); color: var(--on-accent); }
+[data-dir="relieve"][data-theme="dark"] :is(.k-btn[data-kind="primary"], .cw-composer[data-full] .cw-send) { --hi-edge: rgb(255 255 255 / .7); --lo-in: rgb(0 0 0 / .34); --rl-line: var(--accent); }
+[data-dir="relieve"] .k-btn[data-kind="danger"] { color: var(--fail); }
+[data-dir="relieve"] .cw-send { color: var(--ink-3); width: 34px; height: 34px; }
+
+/* Segmented: a raised key that slides in a groove. */
+[data-dir="relieve"] .k-seg-pill { --rl-z: 1; --rl-k: .45; transition: translate .3s var(--ease); }
+[data-dir="relieve"] .k-seg button { color: var(--ink-2); padding: 0 14px; }
+[data-dir="relieve"] .k-seg button:active { color: var(--ink); }
+
+/* Switch: the floor of the recess is what changes, so it reads with no shadow at all. */
+[data-dir="relieve"] .k-switch { width: 44px; height: 26px; }
+[data-dir="relieve"] .k-switch[data-checked] { --rl-face: var(--accent); --rl-line: var(--accent); --hi-in: rgb(255 255 255 / .14); }
+[data-dir="relieve"] :is(.k-thumb, .k-slider-thumb) { --hi: transparent; }
+[data-dir="relieve"] .k-thumb { width: 20px; height: 20px; top: 3px; left: 3px; --rl-z: 1; --rl-k: .4; --rl-face: oklch(calc(var(--l) + .02) var(--c) var(--h)); transition: translate .26s var(--ease), --rl-z .2s; }
+[data-dir="relieve"] .k-switch[data-checked] .k-thumb { translate: 18px 0; }
+[data-dir="relieve"] .k-switch:active .k-thumb { --rl-z: .2; }
+[data-dir="relieve"][data-theme="dark"] .k-thumb { --rl-face: oklch(46% .012 var(--h)); --rl-line: oklch(68% .012 var(--h)); }
+[data-dir="relieve"][data-theme="dark"] .k-switch[data-checked] .k-thumb { --rl-face: oklch(27% .012 var(--h)); --rl-line: oklch(20% .012 var(--h)); }
+
+[data-dir="relieve"] :is(.k-check, .k-radio) i { width: 20px; height: 20px; }
+[data-dir="relieve"] :is(.k-check:is([aria-checked="true"], [aria-checked="mixed"]), .k-radio[aria-checked="true"]) i { --rl-face: var(--accent); --rl-line: var(--accent); --hi-in: transparent; color: var(--on-accent); }
+[data-dir="relieve"] .k-radio i::after { width: 8px; height: 8px; background: var(--on-accent); }
+
+/* Slider: a groove, what is filled, and a knob with a dimple for the finger. */
+[data-dir="relieve"] .k-slider-control { height: 30px; position: relative; }
+[data-dir="relieve"] .k-slider-track { height: 10px; }
+[data-dir="relieve"] .k-slider-fill { background: var(--accent); box-shadow: inset 1px 1px 2px rgb(0 0 0 / .3); }
+[data-dir="relieve"] .k-slider-thumb { width: 24px; height: 24px; --rl-z: 1; --rl-k: .55; --rl-face: oklch(calc(var(--l) + .02) var(--c) var(--h)); }
+[data-dir="relieve"] .k-slider-thumb::after { content: ""; position: absolute; inset: 7px; border-radius: 99px; box-shadow: inset 1px 1px 2px var(--lo-in), inset -1px -1px 1px var(--hi-in); }
+[data-dir="relieve"] .k-slider-thumb:is(:active, [data-dragging]) { --rl-z: .35; }
+[data-dir="relieve"] .k-slider-thumb:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+[data-dir="relieve"][data-theme="dark"] .k-slider-thumb { --rl-face: oklch(42% .012 var(--h)); --rl-line: oklch(70% .012 var(--h)); }
+[data-dir="relieve"] .k-slider[data-marks] { padding-bottom: 6px; }
+[data-dir="relieve"] .k-slider[data-marks] .k-slider-control::after { content: ""; position: absolute; top: 30px; height: 4px; left: calc(-50% / (var(--marks) - 1)); right: calc(-50% / (var(--marks) - 1)); background: radial-gradient(circle, var(--ink-3) 1.6px, transparent 2.1px) 0 0 / calc(100% / var(--marks)) 100%; pointer-events: none; }
+
+/* A face is a bead you can press. */
+[data-dir="relieve"] .k-face { --rl-z: 1; --rl-k: .55; --rl-face: oklch(80% .07 var(--hue)); --rl-line: oklch(52% .06 var(--hue)); }
+[data-dir="relieve"][data-theme="dark"] .k-face { --rl-face: oklch(72% .07 var(--hue)); --rl-line: oklch(66% .06 var(--hue)); --hi-edge: rgb(255 255 255 / .5); }
+[data-dir="relieve"] .cw-bot:active .k-face { --rl-z: -1; transition-duration: .09s; }
+[data-dir="relieve"] :is(.cw-ask, .k-toast) .k-face { --rl-z: 0; }
+[data-dir="relieve"] .cw-who-face { --rl-a: 0; border-radius: 99px; }
+
+/* Flat: it informs. A line at most, never a height. */
+[data-dir="relieve"] :is(.cw-file, .cw-ask) { box-shadow: 0 0 0 1px var(--line); }
+[data-dir="relieve"] .cw-ask { background: var(--hover); box-shadow: 0 0 0 1px color-mix(in oklab, var(--needs) 50%, transparent); padding: 18px; gap: 14px; }
+[data-dir="relieve"][data-theme="dark"] .cw-ask { background: none; }
+[data-dir="relieve"] .cw-ask-foot { gap: 12px; }
+[data-dir="relieve"] .cw-file { padding: 10px 12px 10px 10px; }
+[data-dir="relieve"] .cw-group { background: none; padding: 0; }
+[data-dir="relieve"] .cw-group[data-pad] { padding: 4px 0 0; }
+[data-dir="relieve"] .cw-set { min-height: 56px; border-top: 1px solid var(--line); }
+[data-dir="relieve"] .cw-set:last-child { border-bottom: 1px solid var(--line); }
+[data-dir="relieve"] .cw-bars i { border-radius: 7px; background: color-mix(in oklab, var(--ink) 22%, var(--rl-m)); }
+[data-dir="relieve"] .cw-bars i[data-today] { background: var(--accent); }
+[data-dir="relieve"] .cw-mark { border-radius: 7px; width: 22px; height: 22px; background: var(--accent); color: var(--on-accent); }
+[data-dir="relieve"] .cw-me { border-radius: 18px 18px 6px 18px; padding: 11px 16px; }
+[data-dir="relieve"] .cw-address { --rl-a: 0; background: none; box-shadow: none; }
+[data-dir="relieve"] .cw-site { border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
+[data-dir="relieve"] .k-kbd { --rl-z: 1; --rl-k: .3; color: var(--ink-2); }
+[data-dir="relieve"] .cw-ways { gap: 14px; }
+[data-dir="relieve"] .cw-way { height: 38px; padding: 0 16px; color: var(--ink-2); }
+[data-dir="relieve"] .cw-tab { height: 30px; }
+[data-dir="relieve"] .cw-tabs { height: 52px; padding: 0 14px; gap: 6px; }
+[data-dir="relieve"] .cw-composer { padding: 8px; }
+[data-dir="relieve"] .cw-bar { gap: 4px; }
+[data-dir="relieve"] .cw-chip { height: 30px; }
+[data-dir="relieve"] .cw-dock { padding-bottom: 22px; }
+
+/* Sheets come out of the same material too, with a wide shadow and no seam: that is why they never look like a giant button. */
+[data-dir="relieve"] > :is(.cw-side, .cw-panel) { padding: 14px; }
+[data-dir="relieve"] > .cw-panel { padding: 0; }
+[data-dir="relieve"] .cw-panel-body { padding: 2px 14px 14px; }
+[data-dir="relieve"] .cw-scroll { margin: 0 -14px; padding: 0 14px; }
+[data-dir="relieve"] .cw-sessions, [data-dir="relieve"] .cw-nav { gap: 2px; }
+[data-dir="relieve"][data-layout="floating"] > :is(.cw-side, .cw-panel) { background: var(--rl-m); box-shadow: var(--slab); }
+[data-dir="relieve"][data-layout="island"] > :is(.cw-side, .cw-panel) { background: oklch(calc(var(--l) - .018) var(--c) var(--h)); box-shadow: inset 5px 5px 14px var(--lo), inset -5px -5px 14px var(--hi), 1px 1px 0 var(--hi); }
+[data-dir="relieve"][data-layout="inset"] > :is(.cw-main, .cw-panel) { background: var(--rl-m); box-shadow: var(--slab); }
+[data-dir="relieve"][data-layout="inset"] > .cw-panel { margin-left: 4px; }
+[data-dir="relieve"][data-layout="flat"] > .cw-main, [data-dir="relieve"][data-layout="flat"] > .cw-panel { border-left: 1px solid var(--line); box-shadow: inset 1px 0 0 var(--hi); }
+[data-dir="relieve"][data-layout="flat"] > .cw-panel > .cw-tabs { background: none; border-bottom: 0; }
+[data-dir="relieve"].cw-specimen > :is(.cw-side, .cw-main) { background: none; box-shadow: none; }
+[data-dir="relieve"] :is(.cw-dialog, .k-menu, .k-toast) { background: var(--pop); box-shadow: 0 0 0 1px var(--line), 18px 24px 60px -8px oklch(from var(--lo) l c h / .6), inset 1px 1px 0 var(--hi-edge); }
+[data-dir="relieve"] :is(.k-menu, .k-toast) { box-shadow: 0 0 0 1px var(--line), 8px 12px 30px -4px oklch(from var(--lo) l c h / .55), inset 1px 1px 0 var(--hi-edge); }
+[data-dir="relieve"] .cw-dialog { --rl-m: var(--pop); width: min(468px, calc(100% - 32px)); animation: rl-rise .26s var(--ease); }
+@keyframes rl-rise { from { opacity: 0; scale: .97; } }
+[data-dir="relieve"] .cw-dialog > header { padding: 18px 16px 6px 24px; }
+[data-dir="relieve"] .cw-dialog-body { padding: 10px 24px 22px; gap: 18px; }
+[data-dir="relieve"] .cw-dialog > footer { border-top: 0; padding: 4px 24px 24px; gap: 12px; }
+[data-dir="relieve"] .k-field { gap: 8px; }
+
+/* Working: a ball that rolls in a groove. */
+[data-dir="relieve"] .rl-work { --rl-b: round(calc(var(--s) * .3), 1px); --rl-z: -1; position: relative; display: block; width: calc(var(--rl-b) * 4.5); height: calc(var(--rl-b) * 2); border-radius: 99px; flex: none; }
+[data-dir="relieve"] .rl-work i { position: absolute; top: calc(var(--rl-b) * .5); left: calc(var(--rl-b) * .5); width: var(--rl-b); height: var(--rl-b); border-radius: 99px; background: var(--ink); animation: rl-roll 1.4s cubic-bezier(.6, 0, .4, 1) infinite alternate; }
+@keyframes rl-roll { from { translate: 0 0; } to { translate: calc(var(--rl-b) * 2.5) 0; } }
+[data-dir="relieve"] .k-state:has(.rl-work) { width: 18px; }
+[data-dir="relieve"] .cw-bot .k-state { left: calc(50% + 17px); }
+/* Quota: a small well and how full it is. */
+[data-dir="relieve"] .cw-quotas { gap: 10px; }
+[data-dir="relieve"] .rl-quota { --rl-z: -1; display: flex; align-items: end; width: 10px; height: 22px; border-radius: 5px; padding: 2px; }
+[data-dir="relieve"] .rl-quota i { width: 100%; height: calc(var(--v) * 100%); min-height: 3px; border-radius: 3px; background: var(--ink-3); }
+[data-dir="relieve"] .rl-quota[data-low] i { background: var(--warn); }
+[data-dir="relieve"] .k-state > i { width: 8px; height: 8px; }
+[data-dir="relieve"] .k-state[data-state="unread"] > i { background: var(--rl-edge); }
+[data-dir="relieve"] .k-progress { height: 10px; }
+[data-dir="relieve"] .k-tip { background: var(--ink); color: var(--rl-m); }
+[data-dir="relieve"] .k-badge[data-tone] { color: color-mix(in oklab, var(--tone), var(--ink) 40%); }

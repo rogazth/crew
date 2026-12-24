@@ -1,0 +1,310 @@
+/* Every colour, radius, shadow, size and curve of the shell, named by role.
+   Three groups: palette (light, dark), layout (what tells the four shells apart) and fixed values. */
+
+:root {
+  /* Type */
+  --font: "Inter", system-ui, sans-serif;
+  --text-size: 13px;
+  --text-line: calc(var(--text-size) * 20 / 14); /* a length, so smaller texts keep it */
+  --text-size-small: 12px;
+  --text-size-kbd: 11px;
+
+  /* Radii */
+  --radius-sheet: 12px;
+  --radius-card: 12px;
+  --radius-field: 10px;
+  --radius-control: 8px;
+  --radius-tab: 7px;
+  --radius-chip: 6px;
+  --radius-kbd: 4px;
+  --radius-drawer: 18px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --time-shell: 0.42s;
+  --time-drawer-out: 0.38s;
+  --time-fade: 0.26s;
+  --time-hover: 0.14s;
+  --time-guide: 0.48s;
+  --time-menu: 0.22s;
+  --time-submenu: 0.16s;
+  --time-glow: 0.18s;
+
+  /* Sizes the user can change; Shell.tsx writes the first two */
+  --side-w: 272px;
+  --panel-w: 360px;
+  --drawer-w: 264px;
+  --bar-h: 48px;
+  --rail-item: 28px;
+}
+
+/* Palette */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces, from the back to the front */
+  --canvas: rgb(248, 248, 248);
+  --sheet: rgb(255, 255, 255);
+  --tray: rgb(252, 252, 252);
+  --sunken: rgb(248, 248, 248);
+  --card: rgb(255, 255, 255);
+  --card-hover: rgb(250, 250, 250);
+  --palette: rgb(255, 255, 255);
+  --logo-tile: rgb(255, 255, 255);
+
+  /* Text and icons */
+  --text-title: rgb(0, 0, 0);
+  --text-strong: rgba(0, 0, 0, 0.88);
+  --text: rgba(0, 0, 0, 0.61);
+  --text-muted: rgba(0, 0, 0, 0.45);
+  --text-faint: rgba(0, 0, 0, 0.27);
+
+  /* Fills over a surface */
+  --fill-selected: rgba(0, 0, 0, 0.055);
+  --fill-hover: rgba(0, 0, 0, 0.03);
+  --fill-glow: rgba(0, 0, 0, 0.035);
+  --fill-tile: rgba(0, 0, 0, 0.04);
+  --fill-group: rgba(0, 0, 0, 0.024);
+  --fill-track: rgba(0, 0, 0, 0.06);
+  --fill-pill: rgba(0, 0, 0, 0.06);
+  --track: rgb(244, 244, 244);
+
+  /* Lines */
+  --line: rgba(0, 0, 0, 0.06);
+  --line-soft: rgba(0, 0, 0, 0.04);
+  --line-strong: rgba(0, 0, 0, 0.1);
+  --line-check: rgba(0, 0, 0, 0.2);
+
+  /* Accent */
+  --accent: rgb(0, 112, 214);
+  --accent-fill: rgba(0, 96, 226, 0.765);
+  --accent-soft: rgba(0, 96, 226, 0.08);
+  --accent-mark: rgba(0, 96, 226, 0.12);
+  --on-accent: rgb(255, 255, 255);
+  --focus-ring: rgba(0, 96, 226, 0.7);
+
+  /* Shadows. The hairlines are shadows, so they never take space */
+  --shadow-card: 0 0 0 0.5px var(--line), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-card-hover: 0 0 0 0.5px var(--line-strong), 0 2px 6px -1px rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-guide-hover: 0 0 0 1px var(--line-strong), 0 2px 6px 0 rgba(0, 0, 0, 0.05);
+  --shadow-guide-open: 0 0 0 0.5px var(--line-strong), 0 8px 24px -10px rgba(0, 0, 0, 0.14);
+  --shadow-field: inset 0 0 0 0.5px var(--line-strong), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-field-focus: inset 0 0 0 1px var(--line-strong), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-menu: 0 0 0 0.5px var(--line-strong), 0 12px 32px -8px rgba(0, 0, 0, 0.16);
+  --shadow-palette: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 28px -10px rgba(0, 0, 0, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-logo: 0 0 0 0.5px var(--palette-line-strong), 0 1px 1px -1px rgba(0, 0, 0, 0.1);
+  --shadow-brand: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 1px 0 rgba(0, 0, 0, 0.12);
+  --shadow-drawer-far: 0 24px 48px -12px rgba(0, 0, 0, 0.28);
+  --shadow-drawer-flat: 0 24px 48px -12px rgba(0, 0, 0, 0.22);
+
+  /* The search palette has its own set: in the dark it sits one step above the menus */
+  --palette-muted: rgba(0, 0, 0, 0.45);
+  --palette-line: rgba(0, 0, 0, 0.06);
+  --palette-line-strong: rgba(0, 0, 0, 0.1);
+  --palette-scrim: rgba(0, 0, 0, 0.12);
+  --guide-muted: rgba(0, 0, 0, 0.45);
+  --guide-icon: rgba(0, 0, 0, 0.447);
+
+  /* The same in both themes */
+  --scrim: rgba(0, 0, 0, 0.28);
+  --brand: rgb(10, 11, 14);
+  --on-brand: rgb(255, 255, 255);
+  --tip: rgba(24, 24, 27, 0.92);
+  --tip-text: rgb(252, 252, 252);
+  --tip-muted: rgba(255, 255, 255, 0.6);
+  --tip-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: rgb(14, 14, 16);
+  --sheet: rgb(20, 20, 22);
+  --tray: rgb(18, 18, 19);
+  --sunken: rgb(27, 27, 30);
+  --card: rgb(27, 27, 30);
+  --card-hover: rgb(24, 24, 27);
+  --palette: rgb(28, 28, 30);
+  --logo-tile: rgb(42, 42, 45);
+
+  --text-title: rgb(255, 255, 255);
+  --text-strong: rgba(255, 255, 255, 0.9);
+  --text: rgba(255, 255, 255, 0.62);
+  --text-muted: rgba(255, 255, 255, 0.45);
+  --text-faint: rgba(255, 255, 255, 0.28);
+
+  --fill-selected: rgba(255, 255, 255, 0.08);
+  --fill-hover: rgba(255, 255, 255, 0.05);
+  --fill-glow: rgba(255, 255, 255, 0.06);
+  --fill-tile: rgba(255, 255, 255, 0.06);
+  --fill-group: rgba(255, 255, 255, 0.03);
+  --fill-track: rgba(255, 255, 255, 0.08);
+  --fill-pill: rgba(255, 255, 255, 0.08);
+  --track: rgb(29, 29, 32);
+
+  --line: rgba(255, 255, 255, 0.08);
+  --line-soft: rgba(255, 255, 255, 0.05);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --line-check: rgba(255, 255, 255, 0.26);
+
+  --accent: rgb(79, 176, 254);
+  --accent-fill: rgb(79, 176, 254);
+  --accent-soft: rgba(79, 176, 254, 0.16);
+  --accent-mark: rgba(79, 176, 254, 0.2);
+
+  --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4), 0 0 0 0 transparent;
+  --shadow-card-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 2px 6px 0 rgba(0, 0, 0, 0.4), 0 0 0 0 transparent;
+  --shadow-field: inset 0 0 0 0.5px var(--line-strong), 0 1px 2px 0 rgba(0, 0, 0, 0.4), 0 0 0 0 transparent;
+  --shadow-field-focus: inset 0 0 0 1px var(--line-strong), 0 1px 2px 0 rgba(0, 0, 0, 0.4), 0 0 0 0 transparent;
+  --shadow-menu: 0 0 0 0.5px var(--line-strong), 0 12px 32px -8px rgba(0, 0, 0, 0.6);
+  --shadow-palette: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+
+  --palette-muted: rgba(255, 255, 255, 0.46);
+  --palette-line: rgba(255, 255, 255, 0.08);
+  --palette-line-strong: rgba(255, 255, 255, 0.12);
+  --palette-scrim: rgba(0, 0, 0, 0.45);
+  --guide-muted: rgba(255, 255, 255, 0.46);
+  --guide-icon: rgba(255, 255, 255, 0.5);
+}
+
+/* Layout: the four shells are these values and nothing else.
+   A sheet that is not there keeps its colour or turns transparent, never `none`, so a change of layout can animate it. */
+
+.shell {
+  /* Sidebar */
+  --side-gap: 0px;
+  --side-pad: 10px 8px 8px 10px;
+  --side-pad-x: 18px;
+  --side-bg: var(--canvas);
+  --side-radius: 0px;
+  --side-shadow: 0 0 0 0 transparent;
+  --rail: 48px;
+
+  /* Center */
+  --shell-bg: var(--canvas);
+  --main-bg: var(--sheet);
+  --main-gap: 8px;
+  --main-border: 1px;
+  --main-border-alone: 1px; /* right edge when the panel is closed */
+  --main-radius: var(--radius-sheet);
+  --main-head: 0px;
+
+  /* Right panel */
+  --panel-gap: 8px;
+  --panel-gap-start: 4px;
+  --panel-bg: var(--tray);
+  --panel-border: 1px;
+  --panel-radius: var(--radius-sheet);
+  --panel-shadow: 0 0 0 0 transparent;
+  --panel-body-bg: var(--card);
+  --panel-body-radius: 10px 10px 0 0;
+  --panel-body-shadow: 0 -0.5px 0 0 var(--line), 0 -1px 2px 0 rgba(0, 0, 0, 0.03);
+
+  /* Buttons that bring a closed side back */
+  --opener-bg: var(--sheet);
+  --opener-x: 17px;
+  --opener-y: 19px;
+
+  /* Sides as drawers, in narrow windows */
+  --drawer-gap: 0px;
+  --drawer-pad: 10px 10px 10px 12px;
+  --drawer-pad-x: 22px;
+  --drawer-shadow: 0 0 0 0.5px var(--line-strong), var(--shadow-drawer-far);
+  --drawer-shadow-end: var(--drawer-shadow);
+  --drawer-radius: 0 var(--radius-drawer) var(--radius-drawer) 0;
+  --drawer-radius-end: var(--radius-drawer) 0 0 var(--radius-drawer);
+}
+
+.shell[data-layout="flat"] {
+  --side-pad: 10px;
+  --side-pad-x: 20px;
+
+  --main-gap: 0px;
+  --main-border: 0px 1px;
+  --main-border-alone: 0px;
+  --main-radius: 0px;
+  --main-head: var(--bar-h);
+
+  --panel-gap: 0px;
+  --panel-gap-start: 0px;
+  --panel-border: 0px;
+  --panel-radius: 0px;
+  --panel-body-radius: 0px;
+  --panel-body-shadow: 0 -1px 0 0 var(--line), 0 0 0 0 transparent;
+
+  --opener-x: 12px;
+  --opener-y: 10px;
+
+  --drawer-pad: 10px;
+  --drawer-pad-x: 20px;
+  --drawer-shadow: 1px 0 0 0 var(--line), var(--shadow-drawer-flat);
+  --drawer-shadow-end: -1px 0 0 0 var(--line), var(--shadow-drawer-flat);
+  --drawer-radius: 0px;
+  --drawer-radius-end: 0px;
+}
+
+.shell[data-layout="floating"],
+.shell[data-layout="island"] {
+  --side-gap: 8px;
+  --side-pad: 10px;
+  --side-pad-x: 20px;
+  --side-radius: var(--radius-sheet);
+  --rail: 56px;
+
+  --main-gap: 0px;
+  --main-border: 0px;
+  --main-border-alone: 0px;
+  --main-radius: 0px;
+
+  --panel-border: 0px;
+  --panel-body-bg: transparent;
+  --panel-body-radius: 0px;
+  --panel-body-shadow: 0 0 0 0 transparent, 0 0 0 0 transparent;
+
+  --drawer-gap: 8px;
+  --drawer-pad: 10px;
+  --drawer-pad-x: 20px;
+  --drawer-shadow: var(--side-shadow), var(--shadow-drawer-far);
+  --drawer-radius: var(--radius-sheet);
+  --drawer-radius-end: var(--radius-sheet);
+}
+
+.shell[data-layout="floating"] {
+  --side-bg: var(--card);
+  --side-shadow: var(--shadow-card);
+  --main-bg: transparent;
+  --opener-bg: var(--canvas);
+  --panel-bg: var(--card);
+  --panel-shadow: var(--shadow-card);
+}
+
+.shell[data-layout="island"] {
+  --shell-bg: var(--sheet);
+  --side-bg: var(--sunken);
+  --side-shadow: inset 0 0 0 0.5px var(--line);
+  --panel-bg: var(--sunken);
+  --panel-shadow: inset 0 0 0 0.5px var(--line);
+}
+
+/* Alone on the screen, the flat center has no neighbour to be separated from */
+.shell[data-narrow][data-layout="flat"] {
+  --main-border: 0px;
+}
+
+@media (max-width: 600px) {
+  .shell[data-layout="inset"] {
+    --main-gap: 6px;
+    --main-radius: 11px;
+  }
+
+  .shell:not([data-layout="flat"]) {
+    --opener-x: 15px;
+    --opener-y: 17px;
+  }
+
+  .shell[data-layout="floating"],
+  .shell[data-layout="island"] {
+    --drawer-gap: 6px;
+  }
+}

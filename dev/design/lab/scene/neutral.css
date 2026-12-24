@@ -1,0 +1,140 @@
+/* The look every direction starts from: plain, correct, no character. In a layer, so any direction's rule wins. */
+@layer neutral {
+  .cw {
+    --font-ui: "Inter", system-ui, sans-serif;
+    --font-mono: "Geist Mono", ui-monospace, monospace;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --gap: 8px;
+    --r-sheet: 12px; --r-card: 12px; --r-control: 8px; --r-menu: 12px;
+    /* Surfaces */
+    --bg: #f7f7f7; --sheet: #fff; --side: transparent; --panel: #fff; --card: #fff; --sunk: rgb(0 0 0 / .045); --pop: #fff;
+    --hover: rgb(0 0 0 / .04); --selected: rgb(0 0 0 / .065); --veil: rgb(0 0 0 / .28);
+    /* Ink, from strongest to quietest. ink-3 still passes 4.5:1. */
+    --ink: #1a1a1a; --ink-2: #4d4d4d; --ink-3: #6e6e6e; --ink-4: #a3a3a3;
+    --line: rgb(0 0 0 / .08); --edge: rgb(0 0 0 / .1);
+    --accent: #1a1a1a; --on-accent: #fff; --mine: rgb(0 0 0 / .05);
+    --needs: #0b6bdc; --fail: #d1331f; --warn: #b86e00; --ok: #1c8a55; --focus: #0b6bdc;
+    --sh-sheet: 0 0 0 1px rgb(0 0 0 / .06);
+    --sh-card: 0 0 0 .5px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .05);
+    --sh-ctl: 0 0 0 .5px rgb(0 0 0 / .14), 0 1px 1.5px rgb(0 0 0 / .07);
+    --sh-pop: 0 0 0 .5px rgb(0 0 0 / .12), 0 12px 32px -8px rgb(0 0 0 / .18), 0 3px 8px -3px rgb(0 0 0 / .08);
+  }
+  .cw[data-theme="dark"] {
+    --bg: #0f0f10; --sheet: #161617; --panel: #1b1b1d; --card: #1f1f21; --sunk: rgb(255 255 255 / .06); --pop: #232326;
+    --hover: rgb(255 255 255 / .05); --selected: rgb(255 255 255 / .09); --veil: rgb(0 0 0 / .5);
+    --ink: #f0f0f0; --ink-2: #bdbdbf; --ink-3: #929296; --ink-4: #626266;
+    --line: rgb(255 255 255 / .08); --edge: rgb(255 255 255 / .12);
+    --accent: #f0f0f0; --on-accent: #161617; --mine: rgb(255 255 255 / .08);
+    --needs: #5aa7ff; --fail: #ff6f5c; --warn: #f0a83c; --ok: #45c287; --focus: #5aa7ff;
+    --sh-sheet: 0 0 0 1px rgb(255 255 255 / .06);
+    --sh-card: 0 0 0 .5px rgb(255 255 255 / .12), 0 1px 2px rgb(0 0 0 / .3);
+    --sh-ctl: 0 0 0 .5px rgb(255 255 255 / .16), 0 1px 2px rgb(0 0 0 / .3);
+    --sh-pop: 0 0 0 .5px rgb(255 255 255 / .14), 0 16px 40px -8px rgb(0 0 0 / .6);
+    color-scheme: dark;
+  }
+  .cw { background: var(--bg); }
+  .cw :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .cw :is(textarea, input):focus-visible { outline: none; }
+
+  .cw-window[data-layout="inset"] > :is(.cw-main, .cw-panel) { background: var(--sheet); box-shadow: var(--sh-sheet); }
+  .cw-window[data-layout="flat"] > .cw-main { background: var(--sheet); border-left: 1px solid var(--line); }
+  .cw-window[data-layout="flat"] > .cw-panel { background: var(--panel); border-left: 1px solid var(--line); }
+  .cw-window[data-layout="flat"] > .cw-panel > .cw-tabs { background: var(--bg); border-bottom: 1px solid var(--line); }
+  .cw-window[data-layout="floating"] > :is(.cw-side, .cw-panel) { background: var(--sheet); box-shadow: var(--sh-sheet); }
+  .cw-window[data-layout="island"] { background: var(--sheet); }
+  .cw-window[data-layout="island"] > :is(.cw-side, .cw-panel) { background: var(--bg); box-shadow: var(--sh-sheet); }
+
+  .cw-mark { background: var(--ink); color: var(--sheet); }
+  .cw-ws svg, .cw-label, .cw-row time { color: var(--ink-3); }
+  .cw-row { color: var(--ink-2); }
+  .cw-row > svg { color: var(--ink-3); }
+  .cw :is(.cw-row, .cw-ws, .cw-bot, .k-ibtn, .cw-chip, .cw-way):hover { background: var(--hover); }
+  .cw .cw-row[aria-current] { background: var(--selected); color: var(--ink); }
+  .cw-row[aria-current] > svg { color: var(--ink); }
+  .cw-row:is([data-status="needs"], [data-status="unread"], [data-status="failed"]) { color: var(--ink); }
+  .cw-bot { color: var(--ink-2); }
+  .k-ibtn, .cw-chip { color: var(--ink-3); }
+  .cw :is(.k-ibtn, .cw-chip):hover { color: var(--ink); }
+  .cw-tab { color: var(--ink-3); }
+  .cw-tab[data-on] { background: var(--selected); color: var(--ink); }
+  .cw-tab button:hover { background: var(--hover); }
+
+  .cw-me { background: var(--mine); border-radius: 18px; }
+  .cw-steps, .cw-settled, .cw-now { color: var(--ink-3); }
+  .cw-text table { border-top: 1px solid var(--line); }
+  .cw-text tr { border-bottom: 1px solid var(--line); }
+  .cw-text s, .cw-file small, .cw-ask dt { color: var(--ink-3); }
+  .cw-file { background: var(--card); box-shadow: var(--sh-card); }
+  .cw-file-icon { background: color-mix(in oklab, var(--ok) 12%, transparent); color: var(--ok); }
+  .cw-ask { background: var(--card); box-shadow: var(--sh-card); }
+  .cw-composer { background: var(--card); box-shadow: var(--sh-ctl); }
+  .cw :is(textarea, input)::placeholder { color: var(--ink-3); opacity: 1; }
+  .cw-send { background: var(--sunk); color: var(--ink-3); transition: background .15s, color .15s, scale .12s; }
+  .cw-composer[data-full] .cw-send { background: var(--accent); color: var(--on-accent); }
+  .cw :is(.cw-send, .k-btn):active { scale: .97; }
+  .cw-way { color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); }
+  .cw-address { background: var(--sunk); color: var(--ink-3); }
+  .cw-group { background: var(--sunk); }
+  .cw-figure span { color: var(--ink-3); }
+  .cw-bars i { background: color-mix(in oklab, var(--ink) 16%, transparent); }
+  .cw-bars i[data-today] { background: var(--accent); }
+  .cw-veil { background: var(--veil); }
+  .cw-dialog { background: var(--pop); box-shadow: var(--sh-pop); }
+  .cw-dialog > footer { border-top: 1px solid var(--line); }
+
+  .k-btn { transition: background .12s, box-shadow .12s, scale .12s; }
+  .k-btn[data-kind="default"] { background: var(--card); box-shadow: var(--sh-ctl); }
+  .k-btn[data-kind="primary"] { background: var(--accent); color: var(--on-accent); }
+  .k-btn[data-kind="quiet"] { color: var(--ink-2); }
+  .k-btn[data-kind="quiet"]:hover { background: var(--hover); color: var(--ink); }
+  .k-btn[data-kind="danger"] { background: color-mix(in oklab, var(--fail) 10%, var(--card)); color: var(--fail); }
+  .k-btn:disabled { opacity: .45; }
+  .k-field > label { color: var(--ink-2); }
+  .k-input, .k-select { background: var(--card); box-shadow: var(--sh-ctl); }
+  .k-input svg, .k-select svg.lucide-chevron-down { color: var(--ink-3); }
+  .k-input:focus-within, .k-select:focus-visible { box-shadow: 0 0 0 1px var(--ink-3), 0 0 0 4px color-mix(in oklab, var(--ink) 8%, transparent); outline: none; }
+  .k-switch { background: color-mix(in oklab, var(--ink) 26%, transparent); transition: background .2s; }
+  .k-switch[data-checked] { background: var(--accent); }
+  .k-thumb { background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .25); }
+  .cw[data-theme="dark"] .k-switch[data-checked] .k-thumb { background: var(--on-accent); }
+  .k-check i, .k-radio i { box-shadow: inset 0 0 0 1.5px var(--ink-4); }
+  .k-check:is([aria-checked="true"], [aria-checked="mixed"]) i { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+  .k-radio[aria-checked="true"] i { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .k-radio i::after { background: var(--accent); }
+  .k-seg { background: var(--sunk); }
+  .k-seg button { color: var(--ink-3); }
+  .k-seg button[aria-checked="true"] { color: var(--ink); }
+  .k-seg-pill { background: var(--card); box-shadow: var(--sh-ctl); }
+  .cw-group :is(.k-seg) { background: color-mix(in oklab, var(--ink) 6%, transparent); }
+  .k-slider-track { background: color-mix(in oklab, var(--ink) 14%, transparent); }
+  .k-slider-fill { background: var(--accent); }
+  .k-slider-thumb { background: #fff; box-shadow: 0 0 0 .5px rgb(0 0 0 / .2), 0 1px 3px rgb(0 0 0 / .25); }
+  .k-slider-thumb:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .k-menu { background: var(--pop); box-shadow: var(--sh-pop); transform-origin: var(--transform-origin); transition: opacity .12s, scale .12s var(--ease); }
+  .k-menu:is([data-starting-style], [data-ending-style]) { opacity: 0; scale: .97; }
+  .cw .k-item:focus-visible { outline: none; }
+  .k-item { color: var(--ink-2); }
+  .k-item > svg { color: var(--ink-3); }
+  .k-item[data-highlighted] { background: var(--selected); color: var(--ink); }
+  .k-item[data-on] { color: var(--ink); }
+  .k-item[data-danger], .k-item[data-danger] > svg { color: var(--fail); }
+  .k-item small, .k-group { color: var(--ink-3); }
+  .k-sep { background: var(--line); }
+  .k-tip { background: var(--ink); color: var(--on-tip, var(--bg)); }
+  .k-toast { background: var(--pop); box-shadow: var(--sh-pop); }
+  .k-kbd { background: var(--sunk); color: var(--ink-3); }
+  .k-badge { background: var(--sunk); color: var(--ink-2); }
+  .k-badge[data-tone] { background: color-mix(in oklab, var(--tone) 12%, var(--card)); color: var(--tone); }
+  .k-badge[data-tone="needs"] { --tone: var(--needs); } .k-badge[data-tone="fail"] { --tone: var(--fail); } .k-badge[data-tone="warn"] { --tone: var(--warn); } .k-badge[data-tone="ok"] { --tone: var(--ok); }
+  .k-state { color: var(--ink-3); }
+  .k-state[data-state="needs"] > i { background: var(--needs); }
+  .k-state[data-state="unread"] > i { background: var(--ink-4); }
+  .k-state[data-state="failed"] > i { background: var(--fail); }
+  .k-face { background: oklch(80% .085 var(--hue)); }
+  .k-face i { background: oklch(28% .05 var(--hue)); }
+  .k-quota circle { stroke: color-mix(in oklab, var(--ink) 14%, transparent); }
+  .k-quota circle + circle { stroke: var(--ink-3); }
+  .k-quota[data-low] circle + circle { stroke: var(--warn); }
+  .k-progress { background: color-mix(in oklab, var(--ink) 12%, transparent); }
+  .k-progress i { background: var(--accent); }
+}

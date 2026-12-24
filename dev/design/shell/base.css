@@ -1,0 +1,145 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--text-strong);
+  font: 400 var(--text-size) / var(--text-line) var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+svg {
+  display: block;
+  flex: none;
+}
+
+h1,
+h2,
+h3,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  list-style: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* A theme change repaints at once: text cannot fade along with the sheets. */
+.no-transitions,
+.no-transitions * {
+  transition: none !important;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+  transition:
+    background-color var(--time-hover) ease,
+    color var(--time-hover) ease;
+}
+
+.icon-button:hover {
+  background-color: var(--fill-hover);
+  color: var(--text-strong);
+}
+
+.tip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-chip);
+  background: var(--tip);
+  box-shadow: var(--tip-shadow);
+  backdrop-filter: blur(8px);
+  color: var(--tip-text);
+  font-size: var(--text-size-small);
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--time-hover) var(--ease-out),
+    translate var(--time-hover) var(--ease-out);
+}
+
+.tip[data-starting-style] {
+  opacity: 0;
+}
+
+.tip[data-starting-style][data-side="right"] {
+  translate: -2px 0;
+}
+
+.tip[data-starting-style][data-side="bottom"] {
+  translate: 0 -2px;
+}
+
+.tip[data-ending-style],
+.tip[data-instant] {
+  transition-duration: 0s;
+}
+
+.tip kbd {
+  color: var(--tip-muted);
+  font: inherit;
+  letter-spacing: 0.24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}

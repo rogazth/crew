@@ -1,0 +1,105 @@
+[data-dir="luz"] {
+  --font-ui: "Host Grotesk", system-ui, sans-serif; --text: 13.5px; --read: 14.5px; --read-lh: 1.62; --title: 34px; --w-title: 300; --title-track: -.025em; --w-strong: 550; --w-btn: 500; --icon-stroke: 1.5;
+  --gap: 10px; --r-sheet: 16px; --r-card: 14px; --r-control: 9px; --r-composer: 17px; --r-dialog: 18px; --r-menu: 13px; --r-chip: 10px; --row: 31px;
+  /* Side the shadows fall to: 1 right, 0 straight down, -1 left. Everything raised reads it. */
+  --dx: 1; --from: 100deg;
+  --bg: #dadedf; --sheet: rgb(255 255 255 / .62); --panel: var(--sheet); --card: #fcfdfd; --pop: #fafbfb; --sunk: rgb(30 40 48 / .07);
+  --ink: #23282c; --ink-2: #3f464b; --ink-3: #4b5258; --ink-4: #7b8388; --line: rgb(30 40 48 / .13); --edge: rgb(30 40 48 / .16);
+  --hover: rgb(255 255 255 / .42); --selected: rgb(255 255 255 / .8); --mine: rgb(255 255 255 / .6);
+  --accent: #2b3135; --on-accent: #fff; --needs: #984b00; --fail: #a32f3b; --warn: #a32f3b; --ok: #45675a; --focus: #2b3135; --lit: rgb(255 255 255 / .95); --shade: 40 50 58;
+  --sh-ctl: inset calc(var(--dx) * 1px) 1px 0 var(--lit), 0 0 0 1px rgb(var(--shade) / .14), calc(var(--dx) * 2px) 2px 4px -1px rgb(var(--shade) / .18);
+  --sh-card: inset calc(var(--dx) * 1px) 1px 0 var(--lit), 0 0 0 1px rgb(var(--shade) / .08), calc(var(--dx) * 7px) 9px 20px -10px rgb(var(--shade) / .26);
+  --sh-sheet: inset calc(var(--dx) * 1px) 1px 0 var(--lit), 0 0 0 1px rgb(var(--shade) / .07), calc(var(--dx) * 14px) 18px 40px -22px rgb(var(--shade) / .4);
+  --sh-pop: inset calc(var(--dx) * 1px) 1px 0 var(--lit), 0 0 0 1px rgb(var(--shade) / .1), calc(var(--dx) * 20px) 26px 60px -20px rgb(var(--shade) / .42);
+  --veil: rgb(66 74 80 / .34); --call: 255 190 96;
+}
+[data-dir="luz"][data-v-hora="mediodia"] { --dx: 0; --from: 180deg; --bg: #e1e2e1; }
+[data-dir="luz"][data-v-hora="tarde"] { --dx: -1; --from: 260deg; --bg: #dad8d5; }
+[data-dir="luz"][data-v-hora="noche"] { --dx: .5; --from: 130deg; --bg: #ced2d8; --ink-3: #42494f; --ink-4: #646c72; }
+[data-dir="luz"][data-theme="dark"] {
+  --bg: #1b1d1f; --sheet: rgb(255 255 255 / .05); --card: #2a2b2d; --pop: #2b2c2e; --sunk: rgb(255 255 255 / .07);
+  --ink: #eceeef; --ink-2: #d3d7d9; --ink-3: #bfc4c7; --ink-4: #888e92; --line: rgb(255 255 255 / .1); --edge: rgb(255 255 255 / .14);
+  --hover: rgb(255 255 255 / .06); --selected: rgb(255 255 255 / .12); --mine: rgb(255 255 255 / .09);
+  --accent: #e9eced; --on-accent: #1d2022; --needs: #ffb65c; --fail: #ff8e93; --warn: #ff8e93; --ok: #9cc4b3; --focus: #e9eced; --lit: rgb(255 255 255 / .13); --shade: 0 0 0;
+  --sh-ctl: inset calc(var(--dx) * 1px) 1px 0 var(--lit), 0 0 0 1px rgb(255 255 255 / .1), calc(var(--dx) * 2px) 2px 5px -1px rgb(0 0 0 / .5);
+  --sh-card: inset calc(var(--dx) * 1px) 1px 0 var(--lit), 0 0 0 1px rgb(255 255 255 / .06), calc(var(--dx) * 7px) 9px 22px -10px rgb(0 0 0 / .7);
+  --sh-sheet: inset calc(var(--dx) * 1px) 1px 0 rgb(255 255 255 / .1), 0 0 0 1px rgb(255 255 255 / .04), calc(var(--dx) * 14px) 18px 44px -20px rgb(0 0 0 / .7);
+  --sh-pop: inset calc(var(--dx) * 1px) 1px 0 var(--lit), 0 0 0 1px rgb(255 255 255 / .08), calc(var(--dx) * 20px) 26px 60px -16px rgb(0 0 0 / .8);
+  --veil: rgb(8 9 10 / .6); --call: 240 162 74;
+}
+[data-dir="luz"][data-theme="dark"][data-v-hora="mediodia"] { --bg: #1e1f20; }
+[data-dir="luz"][data-theme="dark"][data-v-hora="tarde"] { --bg: #1e1c1b; }
+[data-dir="luz"][data-theme="dark"][data-v-hora="noche"] { --bg: #14161a; --ink-3: #b7bdc2; --ink-4: #888e92; }
+.luz-wall { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* The sheets are thin: the wall's light comes through them. In Floating the center has no sheet at all, it is the wall. */
+[data-dir="luz"][data-layout="floating"] > .cw-main, [data-dir="luz"][data-layout="floating"] { background: transparent; }
+[data-dir="luz"][data-layout="floating"].cw-window { background: var(--bg); }
+[data-dir="luz"][data-layout="flat"] > :is(.cw-main, .cw-panel) { background: var(--sheet); }
+[data-dir="luz"][data-layout="flat"] > .cw-panel > .cw-tabs { background: transparent; border-bottom-color: transparent; }
+[data-dir="luz"][data-layout="island"].cw-window { background: var(--bg); }
+[data-dir="luz"][data-layout="island"] > .cw-backdrop::after { content: ""; position: absolute; inset: 0; background: var(--sheet); }
+[data-dir="luz"][data-layout="island"] > :is(.cw-side, .cw-panel) { background: var(--mine); }
+
+[data-dir="luz"][data-theme="dark"][data-layout="island"] > .cw-backdrop::after { background: rgb(255 255 255 / .025); }
+[data-dir="luz"][data-theme="dark"][data-layout="island"] > :is(.cw-side, .cw-panel) { background: rgb(255 255 255 / .06); }
+
+/* What is chosen is lit from the side of the window, and the light fades along the row. */
+[data-dir="luz"] .cw-row[aria-current], [data-dir="luz"] .cw-tab[data-on] { background: linear-gradient(var(--from), var(--selected) 20%, transparent 130%); box-shadow: inset calc(var(--dx) * 1px) 1px 0 var(--lit), inset 0 0 0 1px rgb(var(--shade) / .06); }
+[data-dir="luz"] .k-item[data-highlighted] { background: linear-gradient(var(--from), var(--sunk), transparent 130%); }
+[data-dir="luz"] .cw-main .cw-tabs { height: 48px; }
+/* The row that waits keeps its own light, so the sign is there in every layout and with no shader. */
+[data-dir="luz"] .cw-row[data-status="needs"] { background: linear-gradient(270deg, rgb(var(--call) / .62), rgb(var(--call) / .16) 46%, transparent 74%); }
+[data-dir="luz"] .cw-row[data-status="needs"][aria-current] { background: linear-gradient(270deg, rgb(var(--call) / .62), var(--selected) 58%); }
+[data-dir="luz"][data-theme="dark"] .cw-row[data-status="needs"] { background: linear-gradient(270deg, rgb(var(--call) / .3), rgb(var(--call) / .08) 46%, transparent 74%); }
+[data-dir="luz"][data-theme="dark"] .cw-row[data-status="needs"][aria-current] { background: linear-gradient(270deg, rgb(var(--call) / .3), var(--selected) 58%); }
+
+[data-dir="luz"] .cw-address { color: var(--ink-2); }
+/* Raised things. The full button is dark glass with the window in it. */
+[data-dir="luz"] .k-btn[data-kind="primary"] { background: linear-gradient(var(--from), color-mix(in oklab, var(--accent) 82%, #fff), var(--accent) 62%); box-shadow: inset calc(var(--dx) * 1px) 1px 0 rgb(255 255 255 / .28), calc(var(--dx) * 3px) 4px 8px -3px rgb(var(--shade) / .5); }
+[data-dir="luz"][data-theme="dark"] .k-btn[data-kind="primary"] { background: linear-gradient(var(--from), #fff, var(--accent) 60%); }
+[data-dir="luz"] .k-btn:active { box-shadow: 0 0 0 1px rgb(var(--shade) / .16); }
+[data-dir="luz"] .cw-way { background: var(--mine); box-shadow: var(--sh-ctl); }
+[data-dir="luz"] .cw-way:hover { background: var(--card); }
+[data-dir="luz"] .cw-start .cw-composer { box-shadow: var(--sh-sheet); }
+[data-dir="luz"] .cw-me { border-radius: 14px; box-shadow: inset calc(var(--dx) * 1px) 1px 0 var(--lit); }
+[data-dir="luz"] .cw-mark { background: var(--accent); color: var(--on-accent); }
+[data-dir="luz"] .cw-file-icon { background: var(--sunk); color: var(--ink-2); }
+[data-dir="luz"] .cw-group { background: var(--mine); box-shadow: var(--sh-card); }
+[data-dir="luz"][data-theme="light"][data-layout="inset"] .cw-group { background: rgb(255 255 255 / .72); }
+[data-dir="luz"] .cw-set + .cw-set { border-top: 1px solid var(--line); }
+[data-dir="luz"] .cw-dialog > footer { border-top: 0; padding: 0 20px 20px; }
+[data-dir="luz"] .cw-dialog .k-input { background: #fff; }
+[data-dir="luz"][data-theme="dark"] .cw-dialog .k-input { background: rgb(0 0 0 / .16); }
+[data-dir="luz"] .cw-text table, [data-dir="luz"] .cw-text tr { border-color: var(--line); }
+[data-dir="luz"] .k-face { background: linear-gradient(var(--from), oklch(91% .035 var(--hue)), oklch(76% .045 var(--hue))); }
+[data-dir="luz"][data-theme="dark"] .k-face { background: linear-gradient(var(--from), oklch(84% .035 var(--hue)), oklch(64% .045 var(--hue))); }
+[data-dir="luz"] .cw-bars i { border-radius: 3px 3px 0 0; background: linear-gradient(rgb(var(--shade) / .34), rgb(var(--shade) / .1)); }
+[data-dir="luz"][data-theme="dark"] .cw-bars i { background: linear-gradient(rgb(255 255 255 / .34), rgb(255 255 255 / .08)); }
+[data-dir="luz"] .cw-bars i[data-today] { background: linear-gradient(var(--accent), color-mix(in oklab, var(--accent) 70%, transparent)); }
+[data-dir="luz"] .k-tip { background: var(--accent); color: var(--on-accent); }
+[data-dir="luz"] .k-badge { background: color-mix(in oklab, var(--ink) 8%, var(--card)); }
+[data-dir="luz"] .k-badge[data-tone], [data-dir="luz"] .k-btn[data-kind="danger"] { background: color-mix(in oklab, var(--tone, var(--fail)) 12%, var(--card)); }
+
+.luz-work { flex: none; display: block; }
+.luz-work rect { stroke: currentColor; stroke-width: 1.4; opacity: .32; }
+.luz-work rect + rect { opacity: 1; stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 24 76; animation: luz-lap 2.8s linear infinite; }
+@keyframes luz-lap { to { stroke-dashoffset: -100; } }
+.luz-quota { position: relative; width: 12px; height: 16px; border-radius: 3.5px; overflow: hidden; background: color-mix(in oklab, var(--ink) 16%, transparent); }
+.luz-quota i { position: absolute; inset: 0; background: var(--ink-3); transform: scaleY(var(--v)); transform-origin: bottom; }
+.luz-quota[data-low] { background: color-mix(in oklab, var(--warn) 22%, transparent); box-shadow: inset 0 0 0 1.3px var(--warn); }
+.luz-quota[data-low] i { background: var(--warn); }
+
+/* The knob "Estado" tells one story at a time: rows and card agree with the light. */
+[data-dir="luz"]:is([data-v-estado="calma"], [data-v-estado="trabajando"], [data-v-estado="fallo"]) :is(.k-state[data-state="needs"], .cw-ask) { display: none; }
+[data-dir="luz"]:is([data-v-estado="calma"], [data-v-estado="trabajando"]) .k-state[data-state="failed"], [data-dir="luz"][data-v-estado="calma"] .k-state[data-state="working"] { display: none; }
+[data-dir="luz"]:is([data-v-estado="calma"], [data-v-estado="trabajando"], [data-v-estado="fallo"]) .cw-row[data-status="needs"] { background: none; }
+[data-dir="luz"]:is([data-v-estado="calma"], [data-v-estado="trabajando"], [data-v-estado="fallo"]) .cw-row[data-status="needs"][aria-current] { background: linear-gradient(var(--from), var(--selected) 20%, transparent 130%); }
+[data-dir="luz"]:is([data-v-estado="calma"], [data-v-estado="trabajando"], [data-v-estado="fallo"]) .cw-row[data-status="needs"] time, [data-dir="luz"]:is([data-v-estado="calma"], [data-v-estado="trabajando"]) .cw-row[data-status="failed"] time, [data-dir="luz"][data-v-estado="calma"] .cw-row[data-status="working"] time { display: inline; }
+/* You answered: the row stops asking too. */
+[data-dir="luz"]:has(.cw-settled) .cw-row[data-status="needs"] { background: linear-gradient(var(--from), var(--selected) 20%, transparent 130%); }
+[data-dir="luz"]:has(.cw-settled) .cw-row[data-status="needs"] .k-state > i { background: var(--ink-4); }
+/* With no card above, the box cannot ask to answer it. */
+[data-dir="luz"]:is([data-v-estado="calma"], [data-v-estado="trabajando"], [data-v-estado="fallo"]) .cw-dock .cw-composer { position: relative; }
+[data-dir="luz"]:is([data-v-estado="calma"], [data-v-estado="trabajando"], [data-v-estado="fallo"]) .cw-dock textarea::placeholder { color: transparent; }
+[data-dir="luz"]:is([data-v-estado="calma"], [data-v-estado="trabajando"], [data-v-estado="fallo"]) .cw-dock .cw-composer:not([data-full])::before { content: "Message Iris\2026"; position: absolute; left: 16px; top: 15px; font-size: var(--read); line-height: 1.5; color: var(--ink-3); pointer-events: none; }
