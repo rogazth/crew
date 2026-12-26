@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crewIdOf, crewLink, plainMentions, splitCrewLinks } from "./crewRefs";
+import { crewLink, plainMentions, splitCrewLinks } from "./crewRefs";
 
 describe("crewLink", () => {
   it("is a markdown link to the id", () => {
@@ -36,14 +36,5 @@ describe("plainMentions", () => {
 
   it("leaves text with no link as it is", () => {
     expect(plainMentions("hola @Lead [x](y)")).toBe("hola @Lead [x](y)");
-  });
-});
-
-describe("crewIdOf", () => {
-  it("reads the id of a crew target and nothing else", () => {
-    expect(crewIdOf("crew:b-1")).toBe("b-1");
-    expect(crewIdOf("crew:")).toBeNull();
-    expect(crewIdOf("https://crew:1")).toBeNull();
-    expect(crewIdOf(undefined)).toBeNull();
   });
 });

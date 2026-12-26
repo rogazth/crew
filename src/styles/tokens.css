@@ -1,0 +1,89 @@
+/* The design's numbers, from the prototype's kit (dev/prototype/crew/KIT.md, "The language"). Light, then dark, which follows the
+   window's own colour mode: Electron main sets it, and the page only reads it. theme.css names them for Tailwind. */
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces: the ground, the sheet on it, and what you can press or type in, raised on a card. */
+  --ground: #f8f8f8;
+  --sheet: #fff;
+  --tabs: #fcfcfc; /* the strip of the right panel's tabs */
+  --card: #fff;
+  --pop: #fff;
+  --box: rgb(0 0 0 / 0.04);
+  --raised: #fff; /* a card on another, or on the ground, where in the dark one tone gives less */
+  --veil: rgb(0 0 0 / 0.35);
+
+  /* Ink. t3 clears AA (4.5:1) on every surface. quiet: icons and a list's label. faint: a glyph beside a word that already says it. */
+  --t1: rgb(0 0 0 / 0.88);
+  --t2: rgb(0 0 0 / 0.61);
+  --t3: rgb(0 0 0 / 0.56);
+  --quiet: rgb(0 0 0 / 0.45);
+  --faint: rgb(0 0 0 / 0.27);
+  --ink: #1c1c1d;
+  --onink: #fff;
+
+  /* States. Blue waits for you, red failed. warn: little is left of something. A mark, not words: 3:1 on every surface. */
+  --hover: rgb(0 0 0 / 0.03);
+  --on: rgb(0 0 0 / 0.055);
+  --info: #0070d6;
+  --bad: #d92d20;
+  --warn: #c77700;
+
+  /* Code, in four colours, the rest ink (kit/code.css): each at 4.5:1 or more on the sheet, on a card and on a soft square of either. */
+  --code-word: #8035b8;
+  --code-string: #15724f;
+  --code-value: #9c4f04;
+  --code-name: #1d5fb8;
+
+  /* What is selected: in the window's text, and in the editor without and with the keys. */
+  --select: rgb(1 144 254 / 0.2);
+  --select-idle: rgb(1 144 254 / 0.14);
+  --select-on: rgb(1 144 254 / 0.22);
+
+  --line: rgb(0 0 0 / 0.06);
+  --edge: rgb(0 0 0 / 0.14); /* a side's edge, lit by its handle */
+  --imgline: rgb(0 0 0 / 0.1);
+  --lift: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 1px 1px -1px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.05);
+  --float: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 10px 28px -8px rgb(0 0 0 / 0.16), 0 2px 6px -2px rgb(0 0 0 / 0.06);
+  --dialog: 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 16px 40px -12px rgb(0 0 0 / 0.24);
+  --fieldring: 0 0 0 1px color-mix(in srgb, var(--t1) 20.5%, transparent), 0 0 0 4px color-mix(in srgb, var(--t1) 6.3%, transparent);
+  --focusring: 0 0 0 1px color-mix(in srgb, var(--t1) 50%, transparent), 0 0 0 4px color-mix(in srgb, var(--t1) 6.3%, transparent);
+
+  --font: "Hanken Grotesk Variable", -apple-system, system-ui, sans-serif;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #0e0e10;
+    --sheet: #141416;
+    --tabs: #121213;
+    --card: #1b1b1e;
+    --pop: #222224;
+    --box: rgb(255 255 255 / 0.06);
+    --raised: rgb(255 255 255 / 0.105);
+    --veil: rgb(0 0 0 / 0.6);
+    --t1: rgb(255 255 255 / 0.9);
+    --t2: rgb(255 255 255 / 0.62);
+    --t3: rgb(255 255 255 / 0.52);
+    --quiet: rgb(255 255 255 / 0.45);
+    --faint: rgb(255 255 255 / 0.28);
+    --ink: #f1f1f2;
+    --onink: #161617;
+    --hover: rgb(255 255 255 / 0.05);
+    --on: rgb(255 255 255 / 0.09);
+    --info: #4ba3f5;
+    --bad: #f2685e;
+    --warn: #f0a63c;
+    --code-word: #cf9ff5;
+    --code-string: #7fcfae;
+    --code-value: #e8ac6b;
+    --code-name: #8dbcf6;
+    --line: rgb(255 255 255 / 0.08);
+    --edge: rgb(255 255 255 / 0.18);
+    --imgline: rgb(255 255 255 / 0.12);
+    --lift: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.4); /* stronger than --line: a card's edge is seen before the lines in it */
+    --float: 0 0 0 0.5px rgb(255 255 255 / 0.13), 0 16px 40px -8px rgb(0 0 0 / 0.7);
+    --dialog: 0 0 0 0.5px rgb(255 255 255 / 0.16), 0 16px 40px -12px rgb(0 0 0 / 0.7);
+  }
+}

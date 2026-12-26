@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow, Notification, shell, type DownloadItem, type WebContents } from "electron";
+import { plainName, runsWhenOpened } from "./file-names";
 import { CHANNELS, type DownloadAction, type DownloadInfo, type DownloadState } from "../../src/lib/browser/bridge";
 
 /**
@@ -15,7 +16,7 @@ const PROGRESS_MS = 250;
 /** Finished downloads kept for the window's list, oldest dropped first. */
 const KEPT = 100;
 
-type Entry = { host: WebContents; info: DownloadInfo; item: DownloadItem | null };
+type Entry = { host: WebContents; info: DownloadInfo; item: DownloadItem | null; isAgents: boolean; /** Where one waits for the person, until they keep it. */ held?: string | undefined };
 
 const entries = new Map<string, Entry>();
 
@@ -40,13 +41,18 @@ function send(entry: Entry): void {
 }
 
 function refresh(entry: Entry, item: DownloadItem): void {
+  const received = { received: item.getReceivedBytes(), total: item.getTotalBytes() };
+  if (entry.held) {
+    const state = stateOf(item);
+    entry.info = { ...entry.info, ...received, state: state === "cancelled" || state === "interrupted" ? state : "held" };
+    return;
+  }
   const saved = item.getSavePath();
   entry.info = {
     ...entry.info,
+    ...received,
     path: saved,
     filename: saved ? path.basename(saved) : entry.info.filename,
-    received: item.getReceivedBytes(),
-    total: item.getTotalBytes(),
     state: stateOf(item),
   };
 }
@@ -65,17 +71,24 @@ export type DownloadOwner = { host: WebContents; pageId: number | null };
 /**
  * Takes over one download: asks where it goes, then reports it to `owner`
  * until it ends. A download no window's page started still lands on disk;
- * it just shows in no list.
+ * it just shows in no list. One an agent's page sends asks nothing: it goes
+ * where the others start, and is on the page's list like them. A program does
+ * not: it is in none of the person's folders until they keep it.
  */
-export function trackDownload(item: DownloadItem, owner: DownloadOwner | null): void {
-  const name = path.basename(item.getFilename()) || "download";
+export function trackDownload(item: DownloadItem, owner: DownloadOwner | null, isAgents = false): void {
+  const name = plainName(item.getFilename());
+  const place = uniquePath(app.getPath("downloads"), name);
+  const held = isAgents && runsWhenOpened(name) ? path.join(heldFolder(), randomUUID()) : undefined;
   // Electron shows the save dialog itself when no path is set before this handler returns.
-  item.setSaveDialogOptions({ defaultPath: uniquePath(app.getPath("downloads"), name) });
+  if (isAgents) item.setSavePath(held ?? place);
+  else item.setSaveDialogOptions({ defaultPath: place });
   if (!owner) return;
 
   const entry: Entry = {
     host: owner.host,
     item,
+    isAgents,
+    held,
     info: {
       id: randomUUID(),
       webContentsId: owner.pageId,
@@ -84,7 +97,7 @@ export function trackDownload(item: DownloadItem, owner: DownloadOwner | null): 
       path: "",
       received: 0,
       total: item.getTotalBytes(),
-      state: "progressing",
+      state: held ? "held" : "progressing",
       startedAt: Date.now(),
     },
   };
@@ -112,9 +125,42 @@ export function trackDownload(item: DownloadItem, owner: DownloadOwner | null): 
     clearTimeout(timer);
     refresh(entry, item);
     entry.item = null;
+    if (entry.held && state !== "completed") letGoOf(entry);
     send(entry);
-    if (state === "completed") announce(entry);
+    if (state === "completed" && !entry.held) announce(entry);
   });
+}
+
+let cleared = false;
+/** What waits for the person. Nobody keeps what an earlier run left there. */
+function heldFolder(): string {
+  const folder = path.join(app.getPath("userData"), "tmp", "held");
+  if (!cleared) rmSync(folder, { recursive: true, force: true });
+  cleared = true;
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  return folder;
+}
+
+function letGoOf(entry: Entry): void {
+  if (entry.held) rmSync(entry.held, { force: true });
+  entry.held = undefined;
+}
+
+/** The person keeps one: it goes where the others are. */
+function keep(entry: Entry): string {
+  if (!entry.held || entry.item) return "It is still coming.";
+  const place = uniquePath(app.getPath("downloads"), entry.info.filename);
+  try {
+    mkdirSync(path.dirname(place), { recursive: true });
+    // Copied: the two may be on different disks.
+    copyFileSync(entry.held, place, constants.COPYFILE_EXCL);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  letGoOf(entry);
+  entry.info = { ...entry.info, path: place, filename: path.basename(place), state: "completed" };
+  send(entry);
+  return "";
 }
 
 /** A finished download says so on the desktop only while the person is looking elsewhere. */
@@ -135,8 +181,15 @@ export async function downloadAction(sender: WebContents, id: unknown, action: u
   const { item, info } = entry;
   switch (action as DownloadAction) {
     case "cancel":
-      item?.cancel();
+      if (item) item.cancel();
+      else if (entry.held) {
+        letGoOf(entry);
+        entry.info = { ...info, state: "cancelled" };
+        send(entry);
+      }
       return "";
+    case "keep":
+      return keep(entry);
     case "resume":
       if (item?.canResume()) item.resume();
       return "";
@@ -150,6 +203,11 @@ export async function downloadAction(sender: WebContents, id: unknown, action: u
     default:
       return "";
   }
+}
+
+/** The agent of a page was stopped: what it was still downloading there goes with it. */
+export function cancelAgents(pageId: number): void {
+  for (const { item, info, isAgents } of entries.values()) if (isAgents && info.webContentsId === pageId) item?.cancel();
 }
 
 /** A closed window's downloads keep going; only the list forgets them. */

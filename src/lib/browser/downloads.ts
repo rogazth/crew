@@ -1,67 +1,22 @@
 import type { DownloadInfo } from "./bridge";
 
-/**
- * This window's downloads, newest first, as main last reported each one.
- * Kept in memory only: the files are on disk, and the list starts empty with
- * the window, the way a browser's download bubble does.
- */
-export type DownloadStore = {
-  list(): readonly DownloadInfo[];
-  /** Replaces the download with the same id in place, or puts a new one first. */
-  upsert(info: DownloadInfo): void;
-  remove(id: string): void;
-  /** Drops every download that is no longer running. */
-  clearFinished(): void;
-  subscribe(cb: () => void): () => void;
-};
-
 const KEPT = 50;
 
 export function isRunning(info: Pick<DownloadInfo, "state">): boolean {
   return info.state === "progressing" || info.state === "paused";
 }
 
-export function createDownloadStore(kept = KEPT): DownloadStore {
-  let items: readonly DownloadInfo[] = [];
-  const listeners = new Set<() => void>();
-  const set = (next: readonly DownloadInfo[]) => {
-    items = next;
-    for (const cb of [...listeners]) cb();
-  };
-  return {
-    list: () => items,
-    upsert(info) {
-      const at = items.findIndex((item) => item.id === info.id);
-      if (at >= 0) {
-        const next = [...items];
-        next[at] = info;
-        set(next);
-        return;
-      }
-      // Past the cap the oldest finished one goes first; a running one is never dropped from view.
-      let next = [info, ...items];
-      while (next.length > kept) {
-        let drop = next.length - 1;
-        while (drop >= 0 && isRunning(next[drop] as DownloadInfo)) drop--;
-        if (drop < 0) break;
-        next = next.filter((_, index) => index !== drop);
-      }
-      set(next);
-    },
-    remove(id) {
-      if (items.some((item) => item.id === id)) set(items.filter((item) => item.id !== id));
-    },
-    clearFinished() {
-      if (items.some((item) => !isRunning(item))) set(items.filter(isRunning));
-    },
-    subscribe(cb) {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-  };
+/** The list with a download as it is now, in its place or first. Past what is kept the oldest finished one goes, never one that runs. */
+export function upserted(list: readonly DownloadInfo[], info: DownloadInfo, kept = KEPT): readonly DownloadInfo[] {
+  if (list.some(({ id }) => id === info.id)) return list.map((item) => (item.id === info.id ? info : item));
+  const next = [info, ...list];
+  while (next.length > kept) {
+    const drop = next.findLastIndex((item) => !isRunning(item));
+    if (drop < 0) break;
+    next.splice(drop, 1);
+  }
+  return next;
 }
-
-export const downloads: DownloadStore = createDownloadStore();
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
@@ -93,6 +48,8 @@ export function downloadStatus(info: DownloadInfo): string {
       return sofar;
     case "paused":
       return `Paused, ${sofar}`;
+    case "held":
+      return "Runs when opened. Keep it?";
     case "completed":
       return size(info.total > 0 ? info.total : info.received);
     case "cancelled":

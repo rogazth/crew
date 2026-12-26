@@ -15,9 +15,9 @@ function text(value: unknown, max = MAX_FIELD): value is string {
 
 /**
  * What `cookies.set` needs for one imported cookie, or null for a malformed one:
- * the list arrives from the renderer, so nothing in it is trusted.
+ * the list arrives from the renderer, so nothing in it is trusted. `from`: the host it is taken from, when that is known.
  */
-export function cookieDetails(value: unknown): CookiesSetDetails | null {
+export function cookieDetails(value: unknown, from?: string): CookiesSetDetails | null {
   if (typeof value !== "object" || value === null) return null;
   const c = value as Partial<ImportedCookie>;
   if (!text(c.host, 253) || !HOST.test(c.host) || !text(c.name) || !text(c.value) || !text(c.path)) return null;
@@ -31,7 +31,7 @@ export function cookieDetails(value: unknown): CookiesSetDetails | null {
   const hostPrefixed = c.name.startsWith("__Host-");
   const path = hostPrefixed || !c.path.startsWith("/") ? "/" : c.path;
   return {
-    url: `${c.secure ? "https" : "http"}://${c.host.replace(/^\./, "")}${path}`,
+    url: `${c.secure ? "https" : "http"}://${from ?? c.host.replace(/^\./, "")}${path}`,
     name: c.name,
     value: c.value,
     ...(hostOnly || hostPrefixed ? {} : { domain: c.host }),
@@ -44,13 +44,13 @@ export function cookieDetails(value: unknown): CookiesSetDetails | null {
 }
 
 /** Adds to what the session already has; a cookie with the same name, domain and path is replaced. */
-export async function importCookies(ses: Session, list: unknown): Promise<CookieImportResult> {
+export async function importCookies(ses: Session, list: unknown, from?: string): Promise<CookieImportResult> {
   if (!Array.isArray(list) || list.length > MAX_COOKIES) return { imported: 0, failed: 0 };
   let imported = 0;
   let failed = 0;
   await Promise.all(
     list.map(async (item: unknown) => {
-      const details = cookieDetails(item);
+      const details = cookieDetails(item, from);
       if (!details) {
         failed++;
         return;
@@ -67,54 +67,50 @@ export async function importCookies(ses: Session, list: unknown): Promise<Cookie
   return { imported, failed };
 }
 
+/** Hosts with no dots are nobody's site but this computer's. An address is only itself. */
+const isAddress = (host: string) => host.startsWith("[") || /^[\d.]+$/.test(host);
+
+/** The page's host and the domains above it that could be its site's, down to two names: which of those are a registry's (co.uk) the cookie store knows, and refuses. */
+function domainsOf(host: string): string[] {
+  if (isAddress(host) || !host.includes(".")) return [host];
+  const names = host.split(".");
+  return names.slice(0, -1).map((_, at) => names.slice(at).join("."));
+}
+
+/** The host of a page that may bring cookies: null for `http://com/`, whose cookies would be every .com's. */
+function siteHost(url: string): string | null {
+  if (!URL.canParse(url)) return null;
+  const { hostname, protocol } = new URL(url);
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  if (protocol !== "https:" && protocol !== "http:") return null;
+  return host.includes(".") || host.startsWith("[") || host === "localhost" ? host : null;
+}
+
 /**
- * Whether a cookie for `host` (".example.com" or "app.example.com") belongs
- * to the site at `url`: the same host, a parent domain of it, or one under it.
- * A bare top-level name (".com") belongs to no site.
+ * Whether a cookie for `host` (".example.com" or "app.example.com") is one the page at `url` would be sent: of its very host, or of a
+ * domain it is under. Not one of a host under it, which is another's.
  */
 export function cookieForSite(host: string, url: string): boolean {
-  let page: string;
-  try {
-    page = new URL(url).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  const cookie = host.replace(/^\./, "").toLowerCase();
-  if (!cookie.includes(".") && cookie !== "localhost") return false;
-  return page === cookie || page.endsWith(`.${cookie}`) || cookie.endsWith(`.${page}`);
-}
-
-/**
- * How Chromium tells two cookies apart: a host-only cookie and a domain
- * cookie of the same name and path are two cookies, not one. A partition key
- * (CHIPS) would be part of it too; neither side carries one here, so every
- * cookie compared is unpartitioned.
- */
-export function cookieKey(domain: string, hostOnly: boolean, name: string, path: string): string {
-  return `${hostOnly ? "host" : "domain"}\n${domain.replace(/^\./, "").toLowerCase()}\n${name}\n${path || "/"}`;
-}
-
-/** The key an incoming cookie would take, as `cookieDetails` would set it. */
-function incomingKey(cookie: ImportedCookie): string | null {
-  const details = cookieDetails(cookie);
-  if (!details) return null;
-  const hostOnly = details.domain === undefined;
-  return cookieKey(cookie.host, hostOnly, cookie.name, details.path ?? "/");
+  const page = siteHost(url);
+  if (!page) return false;
+  const cookie = host.toLowerCase();
+  if (!cookie.startsWith(".")) return cookie === page;
+  const domain = cookie.slice(1);
+  return domain === page || (!isAddress(page) && domain.includes(".") && page.endsWith(`.${domain}`));
 }
 
 export type SiteImportResult = CookieImportResult & {
-  /** Cookies the person already had: theirs stay, and the agent's are not applied. */
-  skipped: number;
+  /** The person has something of that site here already: nothing was brought. */
+  kept: boolean;
 };
 
 /**
  * The cookies a page handed over from an agent's browser brings, into the
  * session `sessionFor` gives for the pages' saved partition, never an
- * incognito one: only the site's own, validated one by one as any import,
- * and only those the person does not have already. A page could have signed
- * the agent in to someone else's account; the person's own sign-in to the
- * site must survive it, so a cookie they hold (same domain, name and path,
- * host-only or not) is never replaced.
+ * incognito one: only the site's own, validated one by one as any import, and
+ * only where the person has none of that site. A page could have signed the
+ * agent in to someone else's account. Beside theirs, one of its cookies with a
+ * narrower path or another name is enough to put the person in it.
  */
 export async function importSiteCookies(
   sessionFor: (partition: string) => Session,
@@ -122,29 +118,19 @@ export async function importSiteCookies(
   url: string,
   list: unknown,
 ): Promise<SiteImportResult> {
-  if (!Array.isArray(list)) return { imported: 0, failed: 0, skipped: 0 };
+  const none = { imported: 0, failed: 0, kept: false };
+  const page = siteHost(url);
+  if (!Array.isArray(list) || !page) return none;
   const own = list.filter((item: unknown): item is ImportedCookie => {
     const host = (item as Partial<ImportedCookie> | null)?.host;
     return typeof host === "string" && cookieForSite(host, url);
   });
+  if (own.length === 0) return none;
   const ses = sessionFor(partition);
-  // What the person holds for these domains, and those under them, read once per domain.
-  const held = new Set<string>();
-  const domains = new Set(own.map((cookie) => cookie.host.replace(/^\./, "").toLowerCase()));
-  for (const domain of domains) {
-    const theirs = await ses.cookies.get({ domain }).catch(() => []);
-    for (const cookie of theirs) {
-      held.add(cookieKey(cookie.domain ?? domain, cookie.hostOnly === true, cookie.name, cookie.path ?? "/"));
-    }
-  }
-  const fresh = own.filter((cookie) => {
-    const key = incomingKey(cookie);
-    return key === null || !held.has(key);
-  });
-  const result = await importCookies(ses, fresh);
-  return {
-    imported: result.imported,
-    failed: result.failed + (list.length - own.length),
-    skipped: own.length - fresh.length,
-  };
+  // Each domain with those under it. One that cannot be read may have some.
+  const theirs = await Promise.all(domainsOf(page).map((domain) => ses.cookies.get({ domain }).then((held) => held.length > 0, () => true)));
+  if (theirs.includes(true)) return { ...none, kept: true };
+  // As the page would set them itself: one for a registry's ending is refused, and not kept for the host of that name.
+  const { imported, failed } = await importCookies(ses, own, page);
+  return { imported, failed: failed + (list.length - own.length), kept: false };
 }

@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { fenceClosed, markdownReader, mended, plain, type Token } from "./markdown";
+
+const shapes = (tokens: Token[]) => tokens.filter((token) => token.type !== "space").map((token) => [token.type, token.raw.trim()]);
+
+const DOC = `# Title
+
+Some **bold** words and a [link][docs].
+
+- one
+- two
+
+3. three
+
+| a | b |
+|---|---|
+| 1 | 2 |
+
+\`\`\`ts
+const a = 1;
+
+const b = 2;
+\`\`\`
+
+> quoted
+
+The end.
+
+[docs]: https://example.com
+`;
+
+describe("markdownReader", () => {
+  it("reads a text that grows letter by letter as it reads it whole", () => {
+    const grown = markdownReader();
+    for (let at = 1; at < DOC.length; at += 1) grown(DOC.slice(0, at), true);
+    expect(shapes(grown(DOC, false))).toEqual(shapes(markdownReader()(DOC, false)));
+  });
+
+  it("keeps the blocks that did not change", () => {
+    const read = markdownReader();
+    const before = read("One.\n\nTwo.\n\nThree", true);
+    const after = read("One.\n\nTwo.\n\nThree and more.", true);
+    expect(after[0]).toBe(before[0]);
+    expect(after[2]).toBe(before[2]);
+    expect(after[4]).not.toBe(before[4]);
+  });
+
+  it("starts over for another text", () => {
+    const read = markdownReader();
+    read("One.\n\nTwo.\n\nThree.", false);
+    expect(shapes(read("Other.", false))).toEqual([["paragraph", "Other."]]);
+  });
+
+  it("finds a link's address wherever it is written", () => {
+    const read = markdownReader();
+    read("See [it][x].\n\nTwo.\n\nThree.\n\nFour", true);
+    const [first] = read("See [it][x].\n\nTwo.\n\nThree.\n\nFour\n\n[x]: https://example.com\n", false);
+    expect(JSON.stringify(first)).toContain("https://example.com");
+  });
+});
+
+describe("mended", () => {
+  it.each([
+    ["a **bol", "a **bol**"],
+    ["a **bold*", "a **bold**"],
+    ["a **", "a "],
+    ["run `npm te", "run `npm te`"],
+    ["run `", "run "],
+    ["see [the docs](https://exa", "see the docs"],
+    ["see [the do", "see the do"],
+    ["a list:\n-", "a list:"],
+    ["a list:\n- [ ", "a list:\n- "],
+    ["closed **bold** and `code`", "closed **bold** and `code`"],
+    ["```ts\nconst a = `x", "```ts\nconst a = `x"],
+  ])("%j reads as %j", (text, reads) => expect(mended(text)).toBe(reads));
+});
+
+it("says the letters behind an entity, and leaves what is not one", () => {
+  expect(plain("a &lt;b&gt; &amp; &#39;c&#39; &#x2192; &what; R&D")).toBe("a <b> & 'c' → &what; R&D");
+});
+
+it("a block of code is closed by a fence as long as the one that opened it", () => {
+  expect(fenceClosed("```ts\nconst a = 1;\n```\n")).toBe(true);
+  expect(fenceClosed("~~~\na\n~~~~")).toBe(true);
+  expect(fenceClosed("````md\n```\n")).toBe(false);
+  expect(fenceClosed("```ts\nconst a = 1;\n``")).toBe(false);
+  expect(fenceClosed("```")).toBe(false);
+  expect(fenceClosed("    indented")).toBe(false);
+});

@@ -6,7 +6,9 @@ import { defineSetting } from "../settingsEngine/define";
  */
 
 /** What a site can be allowed or blocked, one prompt row each. */
-export type SitePermission = "camera" | "microphone" | "notifications" | "geolocation" | "clipboard-read";
+export type SitePermission = "camera" | "microphone" | "notifications" | "geolocation" | "clipboard-read" | NearPermission;
+/** To reach what is nearer than the web: apps on this computer, on another machine of the person's, and what is on their network (space.ts). */
+export type NearPermission = "local-apps" | "machine-apps" | "local-network";
 
 export type SiteDecision = "allow" | "block";
 
@@ -19,7 +21,14 @@ export const SITE_PERMISSIONS: readonly SitePermission[] = [
   "notifications",
   "geolocation",
   "clipboard-read",
+  "local-apps",
+  "machine-apps",
+  "local-network",
 ];
+
+const NEAR: ReadonlySet<SitePermission> = new Set<NearPermission>(["local-apps", "machine-apps", "local-network"]);
+/** Most sites never ask for these: they are listed once something was decided. */
+export const isNearPermission = (kind: SitePermission): kind is NearPermission => NEAR.has(kind);
 
 /** How each one reads: its name in lists, and what it lets a site do, in a prompt. */
 export const PERMISSION_LABELS: Record<SitePermission, { name: string; does: string }> = {
@@ -28,6 +37,9 @@ export const PERMISSION_LABELS: Record<SitePermission, { name: string; does: str
   notifications: { name: "Notifications", does: "Show notifications" },
   geolocation: { name: "Location", does: "Know your location" },
   "clipboard-read": { name: "Clipboard", does: "See text and images you copy" },
+  "local-apps": { name: "Apps on this computer", does: "Reach apps running on this computer" },
+  "machine-apps": { name: "Apps on other machines", does: "Reach apps running on your other machines" },
+  "local-network": { name: "Your network", does: "Reach devices on your network" },
 };
 
 /** Chromium's own words for these, granted without asking: nothing they do reaches past the page. */
@@ -60,6 +72,12 @@ export function permissionKinds(
       return ["geolocation"];
     case "clipboard-read":
       return ["clipboard-read"];
+    case "loopback-network":
+      return ["local-apps"];
+    case "local-network":
+      return ["local-network"];
+    case "local-network-access":
+      return ["local-apps", "local-network"];
     default:
       return null;
   }

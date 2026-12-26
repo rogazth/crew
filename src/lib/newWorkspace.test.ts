@@ -1,44 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceRepo } from "./protocol";
-import {
-  addDraft,
-  addressOf,
-  copiedFrom,
-  INTERRUPTED,
-  isCopy,
-  nameProblem,
-  problemDetail,
-  problemText,
-  removeHint,
-  repoDetail,
-  STALLED,
-  stateOf,
-  type Draft,
-} from "./newWorkspace";
+import { addDraft, addressOf, isFrom, keyOf, placeOf, tidyPath, titleOf, type Draft } from "./newWorkspace";
 
 const cloned = (url: string, key: string, name = "shop"): Draft => ({ source: { url }, found: { name, key, origin: "cloned" } });
 const folder = (path: string, key: string | null = null, name = "notes"): Draft => ({
   source: { path },
   found: { name, key, origin: key ? "linked" : "folder" },
-});
-const repo = (over: Partial<WorkspaceRepo>): WorkspaceRepo => ({
-  key: "github.com/acme/shop",
-  also: [],
-  name: "shop",
-  path: "/Users/ana/Crew/workspaces/tienda/shop",
-  origin: "cloned",
-  state: "ready",
-  url: "git@github.com:acme/shop.git",
-  error: null,
-  ...over,
-});
-
-describe("the name step", () => {
-  it("needs a name that is more than spaces", () => {
-    expect(nameProblem("")).toBe("Give the workspace a name");
-    expect(nameProblem("   ")).toBe("Give the workspace a name");
-    expect(nameProblem("Tienda")).toBeNull();
-  });
 });
 
 describe("adding a repository", () => {
@@ -54,7 +20,7 @@ describe("adding a repository", () => {
     });
   });
 
-  it("refuses a folder whose remote is a repository already copied", () => {
+  it("refuses a folder whose remote is a repository already added", () => {
     const list = [cloned("https://github.com/acme/shop", "github.com/acme/shop")];
     expect(addDraft(list, folder("/Users/ana/shop", "github.com/acme/shop", "shop"))).toHaveProperty("problem");
   });
@@ -71,7 +37,7 @@ describe("adding a repository", () => {
   });
 });
 
-describe("how a repository reads", () => {
+describe("how it reads", () => {
   it("says an address without its scheme, user or .git", () => {
     expect(addressOf("https://github.com/acme/shop.git")).toBe("github.com/acme/shop");
     expect(addressOf("git@github.com:acme/shop.git")).toBe("github.com/acme/shop");
@@ -80,87 +46,28 @@ describe("how a repository reads", () => {
     expect(addressOf("file:///tmp/remotes/shop.git")).toBe("/tmp/remotes/shop");
   });
 
-  it("says where a repository the workspace has comes from, and the folder an earlier copy came from", () => {
-    expect(repoDetail(repo({}))).toEqual({ lead: "From GitHub, acme", path: null });
-    expect(repoDetail(repo({ origin: "imported", url: "/Users/ana/notes" }))).toEqual({ lead: "Copied from", path: "/Users/ana/notes" });
-    expect(repoDetail(repo({ origin: "linked", url: null, path: "/tmp/shop" }))).toEqual({ lead: "Stays in", path: "/tmp/shop" });
-    expect(repoDetail(repo({ origin: "linked", state: "missing", url: null, path: "/tmp/shop" }))).toEqual({ lead: "Was in", path: "/tmp/shop" });
+  it("has one key for every spelling", () => {
+    expect(keyOf("https://github.com/Acme/Shop.git")).toBe("github.com/acme/shop");
+    expect(keyOf("git@github.com:acme/shop.git")).toBe("github.com/acme/shop");
   });
 
-  it("tells a copy in the workspace's folder from a link to one of the person's", () => {
-    expect(isCopy(repo({ origin: "cloned" }))).toBe(true);
-    expect(isCopy(repo({ origin: "imported" }))).toBe(true);
-    for (const origin of ["linked", "local", "folder"]) expect(isCopy(repo({ origin }))).toBe(false);
+  it("calls a repository and a folder by their name alone", () => {
+    expect(titleOf(cloned("git@github.com:acme/shop.git", "github.com/acme/shop"))).toBe("shop");
+    expect(titleOf(cloned("file:///tmp/remotes/shop.git", "/tmp/remotes/shop"))).toBe("shop");
+    expect(titleOf(folder("/Users/ana/notes"))).toBe("notes");
   });
 
-  it("tells two repositories with the same name apart by where they come from", () => {
-    expect(copiedFrom("https://github.com/acme/shop")).toBe("From GitHub, acme");
-    expect(copiedFrom("git@gitlab.com:other-team/shop.git")).toBe("From GitLab, other-team");
-    expect(copiedFrom("https://git.example.com:8443/team/shop")).toBe("From git.example.com, team");
-    expect(copiedFrom("https://example.com/shop")).toBe("From example.com");
-    expect(copiedFrom("file:///Users/ana/remotes/shop.git")).toBe("Copied from a folder on this Mac");
-    expect(copiedFrom("/Users/ana/remotes/shop")).toBe("Copied from a folder on this Mac");
+  it("says where it is, from the home it is in", () => {
+    expect(placeOf(folder("/Users/ana/work/notes/"), "/Users/ana")).toBe("~/work");
+    expect(placeOf(folder("/notes"), "/Users/ana")).toBe("/");
+    expect(placeOf(cloned("https://github.com/acme/shop.git", "k"), null)).toBe("github.com/acme/shop");
+    expect(tidyPath("/Users/anabel/notes", "/Users/ana")).toBe("/Users/anabel/notes");
   });
 
-  it("names each state in a word, with a tone", () => {
-    expect(stateOf(repo({ state: "ready" }))).toEqual({ label: "Ready", tone: "ok" });
-    expect(stateOf(repo({ state: "cloning" }))).toEqual({ label: "Copying…", tone: "busy" });
-    expect(stateOf(repo({ state: "no-access" }))).toEqual({ label: "Couldn’t copy", tone: "problem" });
-    expect(stateOf(repo({ state: "missing", origin: "linked" }))).toEqual({ label: "Folder not found", tone: "problem" });
-    expect(stateOf(repo({ state: "missing", origin: "cloned", error: "other-repository" }))).toEqual({ label: "Folder changed", tone: "problem" });
-    expect(stateOf(repo({ state: "overlap", origin: "linked" }))).toEqual({ label: "Not linked", tone: "ok" });
-    expect(stateOf(repo({ state: "ready", origin: "linked" }))).toEqual({ label: "Linked", tone: "ok" });
-  });
-
-  it("explains a failed copy without git's words when a plainer one fits", () => {
-    expect(problemText(repo({ state: "ready" }))).toBeNull();
-    expect(problemText(repo({ state: "ready", error: "kept-credentials" }))).toMatch(/still saved in its copy/);
-    expect(problemText(repo({ state: "no-access", error: INTERRUPTED }))).toBe("Crew closed before the copy finished.");
-    expect(problemText(repo({ state: "no-access", error: STALLED }))).toMatch(/stopped moving/);
-    expect(problemText(repo({ state: "no-access", error: "fatal: could not read Username for 'https://github.com'" }))).toMatch(/have access/);
-    expect(problemText(repo({ state: "no-access", error: "fatal: Could not resolve host: github.com" }))).toMatch(/connection/);
-    expect(problemText(repo({ state: "no-access", error: "something odd" }))).toBe("Crew couldn’t copy it. Check the address and try again.");
-    const ssh = "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.";
-    expect(problemText(repo({ state: "no-access", error: ssh }))).toMatch(/have access/);
-    expect(problemText(repo({ state: "no-access", error: "warning: odd\nfatal: repository '/x' does not exist\nmore advice" }))).toMatch(/couldn’t copy it/);
-    expect(problemText(repo({ state: "missing", origin: "linked" }))).toMatch(/put it back/);
-    expect(problemText(repo({ state: "missing", origin: "cloned" }))).toMatch(/Copy it again/);
-    expect(problemText(repo({ state: "missing", origin: "cloned", error: "other-repository" }))).toMatch(/Another repository is in its folder/);
-    // A linked folder has no copy to make again.
-    expect(problemText(repo({ state: "missing", origin: "linked", error: "other-repository" }))).toMatch(/link the folder again/);
-    expect(problemText(repo({ state: "overlap", origin: "linked", error: "holds" }))).toMatch(/folder is inside it/);
-    expect(problemText(repo({ state: "overlap", origin: "linked", error: "inside" }))).toMatch(/already inside this workspace’s folder/);
-  });
-
-  it("explains a folder's copy that failed, from when folders were copied", () => {
-    const imported = (error: string) => problemText(repo({ state: "no-access", origin: "imported", error }));
-    expect(imported("The folder it comes from isn’t there anymore: /Users/ana/notes")).toMatch(/Put it back/);
-    expect(imported("Something else is already in /x/notes")).toMatch(/Something else has its name/);
-    expect(imported("No space left on device (os error 28)")).toMatch(/enough space/);
-    expect(imported("Permission denied (os error 13)")).toMatch(/can’t read some/);
-    const part = "This repository was downloaded only in part, and Crew couldn’t get what it’s missing from where it came from. fatal: unable to access: Permission denied";
-    expect(imported(part)).toMatch(/add it by its address/);
-    expect(imported("This folder keeps its history in another one, and nothing in it has been committed yet.")).toMatch(/Commit something in it/);
-    expect(imported("odd")).toBe("Crew couldn’t copy the folder. Try again.");
-    expect(problemText(repo({ state: "ready", origin: "linked" }))).toBeNull();
-  });
-});
-
-describe("problemDetail", () => {
-  it("keeps git's reason for the tooltip, only when the plain words left it out", () => {
-    expect(problemDetail(repo({ state: "no-access", error: "warning: odd\nfatal: repository '/x' does not exist\nmore advice" }))).toBe("repository '/x' does not exist");
-    expect(problemDetail(repo({ state: "no-access", error: "The copy was interrupted" }))).toBeNull();
-    expect(problemDetail(repo({ state: "no-access", error: STALLED }))).toBeNull();
-    expect(problemDetail(repo({ state: "missing", origin: "cloned", error: "other-repository" }))).toBeNull();
-    expect(problemDetail(repo({ state: "ready" }))).toBeNull();
-  });
-});
-
-describe("removeHint", () => {
-  it("says the folder stays unless the copy never finished", () => {
-    expect(removeHint(repo({ origin: "linked", state: "missing" }))).toMatch(/Its files stay/);
-    expect(removeHint(repo({ origin: "cloned", state: "ready" }))).toMatch(/Its files stay/);
-    expect(removeHint(repo({ origin: "cloned", state: "missing" }))).toMatch(/If its copy never finished/);
-    expect(removeHint(repo({ origin: "cloned", state: "no-access" }))).toMatch(/If its copy never finished/);
+  it("knows one it has by its address or its folder", () => {
+    const linked = folder("/Users/ana/shop", "github.com/acme/shop", "shop");
+    expect(isFrom(linked, { url: "https://github.com/Acme/Shop" })).toBe(true);
+    expect(isFrom(linked, { path: "/Users/ana/shop/" })).toBe(true);
+    expect(isFrom(linked, { path: "/Users/ana" })).toBe(false);
   });
 });

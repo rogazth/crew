@@ -47,11 +47,6 @@ function navigable(url: string): Address | null {
   return parse(url) ? { kind: "url", url } : null;
 }
 
-/** A search for `query` even when it reads as an address: what a "Search the web" row opens. */
-export function searchUrl(query: string, searchTemplate: string = DEFAULT_SEARCH): string {
-  return search(query.trim(), searchTemplate).url;
-}
-
 function search(query: string, template: string): Extract<Address, { kind: "search" }> {
   return { kind: "search", query, url: template.replace("%s", encodeURIComponent(query)) };
 }
@@ -64,15 +59,22 @@ function parse(url: string): URL | null {
   }
 }
 
-/** `file:///a/b.html` or a pasted `/a/b.html`: the file's URL, without query or fragment. */
+/** `file:///a/b.html`, or a path as it is copied, `/a/b.html` or `~/b.html`: the file's URL, without query or fragment. `/~/` is the home folder of the page's machine, which is not known here. */
 function fileHref(text: string): string | null {
-  const local = /^file:\/\//i.test(text) ? parse(text) : text.startsWith("/") && !text.startsWith("//") ? parse(`file://${text}`) : null;
+  const path = text.startsWith("~/") ? `/${text}` : text.startsWith("/") && !text.startsWith("//") ? text : null;
+  // In a path these two are letters like any other.
+  const local = path ? parse(`file://${path.replace(/[%?#]/g, encodeURIComponent)}`) : /^file:/i.test(text) ? parse(text) : null;
   if (!local || local.protocol !== "file:" || (local.host !== "" && local.host !== "localhost")) return null;
   if (local.pathname === "/" || local.pathname.endsWith("/")) return null;
   return `file://${local.pathname}`;
 }
 
-/** The path a `file:` URL names, or null for anything else. */
+export function isWebUrl(url: string): boolean {
+  const protocol = parse(url)?.protocol;
+  return protocol === "http:" || protocol === "https:";
+}
+
+/** The path a `file:` address names, or null for anything else. */
 export function filePathOf(url: string): string | null {
   const parsed = parse(url);
   if (parsed?.protocol !== "file:" || (parsed.host !== "" && parsed.host !== "localhost")) return null;
@@ -81,16 +83,6 @@ export function filePathOf(url: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** A dev server or a LAN device, typed without a scheme. */
-export function isLocalAddress(input: string): boolean {
-  return LOCAL.test(input.trim());
-}
-
-export function isWebUrl(url: string): boolean {
-  const protocol = parse(url)?.protocol;
-  return protocol === "http:" || protocol === "https:";
 }
 
 /** The blank page shows an empty bar, not `about:blank`. */
@@ -112,50 +104,17 @@ function withoutFragment(url: string): string {
   return parsed.href;
 }
 
-/**
- * The address as the bar shows it at rest, Chrome's way: the host to read,
- * then the rest, dimmer. No scheme, no `www.`, never the user name or password
- * a URL can carry before its host. A file reads as its folder, then its name.
- * Null for anything else, which the bar shows as it is.
- */
-export type AddressParts = { kind: "host"; host: string; path: string } | { kind: "file"; folder: string; name: string };
-
-export function addressParts(url: string): AddressParts | null {
-  const parsed = parse(url);
-  if (!parsed) return null;
-  if (parsed.protocol === "file:") {
-    const path = readablePath(parsed.pathname);
-    const cut = path.lastIndexOf("/") + 1;
-    return { kind: "file", folder: path.slice(0, cut), name: path.slice(cut) };
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  const rest = `${parsed.pathname === "/" ? "" : parsed.pathname}${parsed.search}${parsed.hash}`;
-  // "example.com/?q" keeps its slash: without it the query reads as part of the host.
-  const path = rest && !rest.startsWith("/") ? `/${rest}` : rest;
-  return { kind: "host", host: hostLabel(parsed), path: readablePath(path) };
-}
-
 /** `example.com:8080`, in Unicode when that can't pass for another site, without a leading `www.`. */
 export function hostLabel(url: URL): string {
   const name = withoutWww(unicodeHost(url.hostname));
   return url.port ? `${name}:${url.port}` : name;
 }
 
+/** What a site is called, from an address in it. */
+export const siteName = (url: string): string => filePathOf(url)?.split("/").at(-1) ?? (URL.canParse(url) ? hostLabel(new URL(url)) : url);
+
 function withoutWww(host: string): string {
   return /^www\.[^.]+\..+/i.test(host) ? host.slice(4) : host;
-}
-
-/**
- * Percent escapes read back as text, except where the text would hide
- * something: a space, a control or a direction override stays escaped.
- */
-function readablePath(path: string): string {
-  try {
-    const text = decodeURI(path);
-    return /[\s\p{Cc}\p{Cf}]/u.test(text) ? path : text;
-  } catch {
-    return path;
-  }
 }
 
 /**

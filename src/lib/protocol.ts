@@ -134,6 +134,15 @@ export type AgentModels = { provider: string, };
 
 export type ApprovalDecision = "allow" | "always" | "deny";
 
+/**
+ * What answering "Always" would allow, as the provider will keep it.
+ */
+export type ApprovalRemember = { 
+/**
+ * `session`: until this session ends. `project`: saved for the project, for good.
+ */
+until: "session" | "project", rules: Array<RememberRule>, };
+
 export type ApprovalResolution = "allow" | "always" | "deny" | "cancelled";
 
 export type AttachedFile = { name: string, path: string, kind?: AttachedFileKind, size?: number, };
@@ -305,7 +314,11 @@ export type BlockApproval = { requestId: number, name: string, input?: Record<st
 /**
  * `false` when there is no rule to remember, so the card offers no "Always allow".
  */
-always?: boolean, };
+always?: boolean, 
+/**
+ * What "Always" would allow; absent when that is not known.
+ */
+remember?: ApprovalRemember, };
 
 /**
  * A card in the chat: a change the agent asks the user to confirm. The
@@ -338,7 +351,11 @@ export type BlockQuestion = { requestId: number, questions: Array<Question>, ans
 
 export type BlockRole = "user" | "assistant" | "reasoning" | "tool" | "approval" | "question" | "system";
 
-export type BlockTool = { callId: string, name: string, title: string, status: ToolStatus, detail?: ToolDetail, };
+export type BlockTool = { callId: string, name: string, title: string, status: ToolStatus, detail?: ToolDetail, 
+/**
+ * How long it took, once it ended while the daemon watched. Absent on an older block.
+ */
+durationMs?: number, };
 
 /**
  * Who wrote a message, when it was not the user. Bots address each other by
@@ -410,7 +427,7 @@ export type BrowserAccessRequest = {
 id: string, sessionId: string, sessionName: string, workspaceId: string, 
 /**
  * The session that started the asking one, while the request waits on
- * it; none once it is the user's to answer (or always was).
+ * it. Only an older Crew asks a session first: here it is the user's to answer.
  */
 parentId?: string, 
 /**
@@ -420,12 +437,21 @@ tab?: string, title: string,
 /**
  * The tab's page, or the page it wants to open.
  */
-url: string, createdAt: number, };
+url: string, 
+/**
+ * The page comes from the session's own browser, with its sign-in to that site.
+ */
+signsIn?: boolean, createdAt: number, };
 
 /**
  * The host has a `browser-call` and is working on it.
  */
-export type BrowserAck = { callId: number, };
+export type BrowserAck = { callId: number, 
+/**
+ * The host waits on the user before it runs the call, or no longer does:
+ * that wait is outside the call's own time.
+ */
+asking?: boolean, };
 
 /**
  * crewd → the browser host (Electron main), as the `browser-call` event: run
@@ -443,7 +469,26 @@ deadline: number,
  * not this machine's: a remote's deadline means nothing on a Mac that is
  * a few seconds off.
  */
-timeoutMs?: number, };
+timeoutMs?: number, 
+/**
+ * The session that asks. The host keeps its own list of whom the user let
+ * in and goes by this: it refuses a call that names nobody.
+ */
+caller?: BrowserCaller, };
+
+/**
+ * The session a `browser-call` is for.
+ */
+export type BrowserCaller = { sessionId: string, name: string, 
+/**
+ * Whoever started it, and so on up: leave that one of them has covers it.
+ */
+parents: Array<string>, 
+/**
+ * Milliseconds since its turn first used the browser: one the user stopped
+ * may ask again in a turn that began after.
+ */
+turnMs: number, };
 
 /**
  * A session the user let use their browser, and for how long without using it.
@@ -468,7 +513,15 @@ export type BrowserHostPage = { pageId: string,
 /**
  * The strip: the workspace id, or `<workspace>@<worktree path>`.
  */
-context: string, url: string, title: string, };
+context: string, 
+/**
+ * Empty, and the title too, for a page no session here may see.
+ */
+url: string, title: string, 
+/**
+ * The sessions the user let see the page's site. None: the host keeps no such list.
+ */
+seenBy?: Array<string>, };
 
 /**
  * Every tab a host shows for this machine's workspaces, replacing the last list.
@@ -486,7 +539,13 @@ name: string,
 /**
  * It answers each `browser-call` with `browser_ack` as it arrives.
  */
-acks: boolean, };
+acks: boolean, 
+/**
+ * It keeps its own list of whom the user let in: it says which sessions
+ * may see each page (`BrowserHostPage::seen_by`), and asks the user itself
+ * where that list does not have the caller.
+ */
+guards: boolean, };
 
 /**
  * Who is driving a tab, and until when unless they call again.
@@ -542,7 +601,11 @@ context: string, url: string, title: string, };
  * The host's answer to one `browser-call`. `result` is an array of MCP
  * content blocks (text or image).
  */
-export type BrowserResult = { callId: number, ok: boolean, result?: unknown, error?: string, };
+export type BrowserResult = { callId: number, ok: boolean, result?: unknown, error?: string, 
+/**
+ * The host did not let it run: nothing was done, and a tab it was to open is not there.
+ */
+refused?: boolean, };
 
 export type BrowserTabArg = { tab: string, 
 /**
@@ -889,6 +952,24 @@ loginHint: string | null,
  */
 workspaces: Array<string> | null, };
 
+/**
+ * `connector_key_set`: signs an account in with a key the person was given,
+ * for a server with no sign-in of its own. No `Debug`: nothing prints the key.
+ */
+export type ConnectorKeySet = { connectorId: string, 
+/**
+ * Another key for this account; `None` adds an account.
+ */
+accountId: string | null, 
+/**
+ * Empty for a server that asks for nothing.
+ */
+key: string, 
+/**
+ * The workspaces a new account is for; `None` is every one.
+ */
+workspaces: Array<string> | null, };
+
 export type ConnectorRef = { connectorId: string, };
 
 /**
@@ -1105,11 +1186,16 @@ output?: string, background?: boolean, } | { "type": "approval.requested", reque
 /**
  * `false` when there is no rule to remember, so the card offers no "Always allow".
  */
-always?: boolean, } | { "type": "approval.resolved", requestId: number, decision: ApprovalResolution, } | { "type": "question.requested", requestId: number, questions: Array<Question>, } | { "type": "question.resolved", requestId: number, answers: { [key in string]: string } | null, } | { "type": "context.updated", used: number, window?: number, autoCompactAt?: number, 
+always?: boolean, remember?: ApprovalRemember, } | { "type": "approval.resolved", requestId: number, decision: ApprovalResolution, } | { "type": "question.requested", requestId: number, questions: Array<Question>, } | { "type": "question.resolved", requestId: number, answers: { [key in string]: string } | null, } | { "type": "context.updated", used: number, window?: number, autoCompactAt?: number, 
 /**
  * See [`ContextReading::stale`].
  */
-stale?: boolean, };
+stale?: boolean, 
+/**
+ * Nothing of the last reading stands: the model changed, or the conversation is new. This one
+ * takes its place whole, and with nothing used and no window there is none.
+ */
+reset?: boolean, };
 
 /**
  * The daemon's first message after a good `auth`, sent as the `hello` event.
@@ -1206,10 +1292,87 @@ export type Key = { key: string, };
 export type KeyValue = { key: string, value: string, };
 
 /**
+ * A chat's last message, as a list shows it under a name.
+ */
+export type LastMessage = { 
+/**
+ * One line of at most 140 characters, without markdown marks.
+ */
+text: string, at: number, 
+/**
+ * `user` or `agent`.
+ */
+from: "user" | "agent", };
+
+/**
  * How a letter reads in a transcript, from the mailbox letter's `kind`.
  * `started` is the first letter of a session its sender started: the prompt.
  */
 export type LetterKind = "message" | "report" | "question" | "approval" | "started";
+
+/**
+ * `library_list`: the files that went through a conversation, the last one
+ * first. A bot's are those of all its sessions.
+ */
+export type Library = { files: Array<LibraryFile>, };
+
+/**
+ * `library_workspace`: a page of the files of all of a workspace's
+ * conversations on a machine, the last one first. File types are extensions,
+ * lowercase and without the dot: the window says what kind each is.
+ */
+export type LibraryAsk = { workspaceId: string, 
+/**
+ * `next` of the page before this one.
+ */
+before?: string, limit?: number, 
+/**
+ * Looked for in the names of files and of who made them.
+ */
+query?: string, 
+/**
+ * Only files of these types.
+ */
+only?: Array<string>, 
+/**
+ * None of these types.
+ */
+except?: Array<string>, 
+/**
+ * Only those of one `LibrarySource`, or `you`: the ones the user gave.
+ */
+from?: string, };
+
+/**
+ * One file of a conversation's library.
+ */
+export type LibraryFile = { 
+/**
+ * Its id, as the agents' `library` tool says it: `f3`.
+ */
+id: string, name: string, path: string, size: number, 
+/**
+ * When it was last sent, in epoch milliseconds.
+ */
+sentAt: number, 
+/**
+ * Whether the user gave it, and not the agent.
+ */
+given: boolean, };
+
+/**
+ * `library_place`: where in its conversation a file came, for going there.
+ */
+export type LibraryPlace = { 
+/**
+ * The message's position, as `messages_page` counts; null when none names it.
+ */
+pos: number | null, };
+
+/**
+ * A bot, across its sessions, or a chat with what it started. `you` is the user's own.
+ */
+export type LibrarySource = { id: string, name: string, bot: boolean, };
 
 /**
  * Offsets count UTF-16 code units, as JavaScript strings do.
@@ -1498,7 +1661,13 @@ export type PathArg = { path: string, };
  */
 export type PathBytes = { path: string, base64Contents: string, };
 
-export type PathContents = { path: string, contents: string, };
+export type PathContents = { path: string, contents: string, 
+/**
+ * Write only if the file still has the text of this stamp (`stampOf` in
+ * `src/lib/fileText.ts`); empty, only if there is no file. A daemon that
+ * does not know it writes anyway, and answers null.
+ */
+expect?: string, };
 
 /**
  * What one provider account has spent of its plan, as last read.
@@ -1938,9 +2107,35 @@ ended?: PtyEnded, };
 
 export type PtyEnded = { code: number | null, };
 
+/**
+ * One running terminal, as `pty_list` gives it.
+ */
+export type PtyEntry = { id: string, pid: number, workspaceId?: string, startedAt: number, 
+/**
+ * Since when no window has watched it; null while one does.
+ */
+unattendedSince: number | null, program: string | null, folder: string | null, busy: boolean, };
+
 export type PtyError = { id: string, error: string, };
 
 export type PtyExit = { id: string, code: number | null, };
+
+/**
+ * The answer of `pty_info`: what a terminal's shell is at.
+ */
+export type PtyInfo = { 
+/**
+ * The program that has the terminal; null while the shell itself waits.
+ */
+program: string | null, 
+/**
+ * The shell's folder.
+ */
+folder: string | null, 
+/**
+ * Anything but the shell runs in it: in front, in the background or stopped.
+ */
+busy: boolean, };
 
 export type PtyKill = { id: string, };
 
@@ -1963,7 +2158,11 @@ dark?: boolean,
  * A shell that does as well in the home folder, when `cwd` is gone: one
  * opened to repair something. Any other one is refused, and says so.
  */
-anywhere?: boolean, };
+anywhere?: boolean, 
+/**
+ * The workspace it is opened for, for `pty_list`. Without it crewd goes by the folder.
+ */
+workspaceId?: string, };
 
 export type PtyWrite = { id: string, data: string, };
 
@@ -2020,6 +2219,29 @@ servers: number,
  */
 syncedAt: number | null, syncing: boolean, };
 
+export type RememberRule = { 
+/**
+ * The tool as the provider names it (`Bash`, `Edit`, `shell`, `edit`, `network`).
+ */
+tool: string, 
+/**
+ * How much of it: every use (`all`), anything under a folder, one file, exactly one command, any
+ * command starting with some words (`prefix`), a web domain, or a pattern of the provider's own.
+ */
+covers: "all" | "folder" | "file" | "command" | "prefix" | "domain" | "pattern", 
+/**
+ * The folder, file, command, prefix, domain or pattern. Absent for `all`.
+ */
+value?: string, 
+/**
+ * The folder a command is allowed in, when only there.
+ */
+cwd?: string, 
+/**
+ * The rule as the provider is given it or will save it.
+ */
+rule: string, };
+
 /**
  * A machine the window reaches. The token that opens it is not here: the
  * window keeps that in the keychain.
@@ -2061,6 +2283,21 @@ export type Routine = { id: string, sessionId: string, name: string, enabled: bo
 
 export type RoutineRunNow = { routineId: string, };
 
+/**
+ * One run of a routine, as `routine_runs` lists it.
+ */
+export type RoutineRunRecord = { id: string, startedAt: number, 
+/**
+ * Null while it runs.
+ */
+finishedAt: number | null, status: "running" | "ok" | "error" | "skipped", trigger: "schedule" | "manual", error?: string, 
+/**
+ * What the run told the user; absent when it said nothing, or its report is no longer kept.
+ */
+report?: string, };
+
+export type RoutineRuns = { routineId: string, };
+
 export type RoutineUpsert = { id: string | null, sessionId: string, name: string, enabled: boolean, prompt: string, schedule: string, nextRunAt?: number, createdBy: string | null, };
 
 /**
@@ -2091,13 +2328,22 @@ export type RuleEdit = { id: string, body: string, };
  */
 export type RuleOrigin = "user" | "learned" | "dreaming";
 
-export type ScheduledRoutine = { routine: Routine, session: Session, cwd: string, };
+export type ScheduledRoutine = { routine: Routine, session: Session, cwd: string, 
+/**
+ * The zone of the machine whose clock it runs on; absent when it has no name, or from an older daemon.
+ */
+timeZone?: string, };
 
 /**
  * Text to find in the workspace's files. `include` and `exclude` are
  * comma-separated globs; a bare name matches at any depth, as in VS Code.
  */
-export type SearchFiles = { cwd: string, query: string, regex?: boolean, caseSensitive?: boolean, wholeWord?: boolean, include?: string, exclude?: string, };
+export type SearchFiles = { cwd: string, query: string, regex?: boolean, caseSensitive?: boolean, wholeWord?: boolean, include?: string, exclude?: string, 
+/**
+ * Who asks, one for each field that searches: a search gives up only the
+ * one the same asker had running in that folder.
+ */
+asker?: string, };
 
 export type SearchHit = { sessionId: string, sessionName: string, pos: number, id: string, role: BlockRole, at: number, 
 /**
@@ -2192,7 +2438,11 @@ wakesAt: number | null,
  * The folder it works in, when its workspace starts sessions in another
  * one now: a conversation goes on where it began.
  */
-folder?: string, };
+folder?: string, 
+/**
+ * The last thing said in its chat; absent before the first, and from a daemon that predates it.
+ */
+lastMessage?: LastMessage, };
 
 export type SessionCreate = { workspaceId: string, kind: string, name: string, provider: string, model: string, 
 /**
@@ -2934,6 +3184,27 @@ export type WorkspaceChanged = { workspaceId: string, };
 export type WorkspaceCreateNew = { name: string, repos: Array<RepoSource>, };
 
 /**
+ * One file of a workspace's library.
+ */
+export type WorkspaceFile = { id: string, name: string, path: string, size: number, sentAt: number, 
+/**
+ * Whether the user gave it, and not an agent.
+ */
+given: boolean, 
+/**
+ * The `LibrarySource` it went through.
+ */
+from: string, 
+/**
+ * The conversation it came in; null when that one is gone or is not one to open.
+ */
+sessionId: string | null, 
+/**
+ * It is no longer on the disk.
+ */
+missing: boolean, };
+
+/**
  * A workspace's icon as the user chose it, and what it shows.
  */
 export type WorkspaceIcon = { choice: IconChoice, 
@@ -2986,6 +3257,23 @@ have?: string, };
 export type WorkspaceIconSet = { id: string, choice: IconChoice, path?: string, upload?: IconUpload, };
 
 export type WorkspaceId = { workspaceId: string, };
+
+/**
+ * What `library_workspace` answers.
+ */
+export type WorkspaceLibrary = { files: Array<WorkspaceFile>, 
+/**
+ * Asks for the files after these, as `before`; null when there are none.
+ */
+next: string | null, 
+/**
+ * The types there are in the whole library, however it was asked for.
+ */
+types: Array<string>, 
+/**
+ * Who there are files from, the last first.
+ */
+sources: Array<LibrarySource>, };
 
 /**
  * `workspace_machine_set`: puts a workspace on a machine, or takes it off,
@@ -3098,3 +3386,12 @@ force: boolean, };
  * made or removed with git, locked or unlocked, or its folder deleted.
  */
 export type WorktreesChanged = { path: string, };
+
+/**
+ * What `write_text_file` answers when it did not fail.
+ */
+export type WroteText = { 
+/**
+ * The file was not the one expected: it is as it was, and nothing was written.
+ */
+conflict: boolean, };

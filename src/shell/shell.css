@@ -1,0 +1,721 @@
+/* The window's frame: the sidebar, the middle and the right panel, in its two layouts. Flat: side by side, a line between them.
+   Inset: the middle and the panel are two sheets on the ground, 8 from the window and 4 apart.
+   A side slides past the window's edge as one sheet, and the middle's edge goes with it. The numbers are the design's, measured
+   (dev/prototype/crew/BRIEF.md, "Shell"). What is inside a side never asks which layout it is in: it reads these. */
+.win {
+  /* The sidebar's column. Beside it there is always room for the middle and for the panel at its least, open or not: so opening the
+     panel never moves the sidebar. */
+  --side-room: calc(100vw - 420px - 332px);
+  --sw: clamp(220px, var(--side-width), min(400px, var(--side-room)));
+  --pw: clamp(332px, var(--panel-width), calc(100vw - var(--sw) - 420px)); /* the panel's */
+  /* The header line: where it starts, how high it is, and the room around a tab in it, the same over it as beside it. On a Mac the
+     window's own buttons are centred on it (electron/main.ts, WINDOW_BUTTONS). */
+  --top: 0px;
+  --strip: 44px;
+  --gap: 8px;
+  --cy: calc(var(--top) + var(--strip) / 2);
+  --sl: var(--sw); /* the middle's edges, from the window's */
+  --pr: var(--pw);
+  --pi: var(--pw); /* the panel's own width, in its column */
+  --side-r: 10px; /* the room at the sidebar's right and foot */
+  --tlx: calc(var(--sw) - 38px); /* the switches: from the window's left, and from its right */
+  --trx: var(--gap); /* as far from the side as from the top */
+  --lights: 0px; /* the room a Mac's window buttons take */
+  --strip-off: calc(54px + var(--lights)); /* where the tabs start with the sidebar off */
+
+  position: fixed;
+  inset: 0;
+  overflow: clip;
+  isolation: isolate;
+  background: var(--ground);
+}
+
+.win[data-mac] {
+  --lights: 64px;
+}
+
+.win[data-layout="inset"] {
+  --top: 9px; /* 8 of ground, and 1 of edge */
+  --strip: 36px;
+  --gap: 4px; /* the sheet's corner less a tab's: one goes round the other */
+  --pi: calc(var(--pw) - 12px);
+  --side-r: 8px;
+  --tlx: calc(var(--sw) - 36px);
+  --trx: calc(9px + var(--gap));
+  --strip-off: calc(45px + var(--lights));
+}
+
+.win[data-side="off"] {
+  --sl: -1px; /* its line is past the window's edge: it has no neighbour there */
+  --tlx: calc(16px + var(--lights));
+  --pw: clamp(332px, var(--panel-width), calc(100vw - 420px));
+}
+.win[data-layout="inset"][data-side="off"] {
+  --sl: 8px;
+}
+
+.win:not([data-panel="on"]) {
+  --pr: -1px;
+}
+.win[data-layout="inset"]:not([data-panel="on"]) {
+  --pr: 8px;
+}
+
+/* No room beside the middle: the panel lies over the window. media.ts has the same numbers. */
+@media (max-width: 1079px) {
+  .win {
+    --side-room: calc(100vw - 420px);
+    --pw: min(420px, calc(100vw - 24px)) !important;
+  }
+}
+/* Nor for the sidebar. */
+@media (max-width: 759px) {
+  .win {
+    --side-room: calc(100vw - 24px);
+  }
+}
+.win[data-panel="over"] {
+  --pi: var(--pw);
+  --trx: calc(8px + var(--gap));
+}
+
+/* The widths a drag changes go to those that are laid out by them, one by one. A property that everyone inherits would have every element of the
+   window styled again on each frame of it. */
+@property --side-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --panel-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --sw {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --pw {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --sl {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --pr {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --pi {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tlx {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --column {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.win > *,
+.win-strip {
+  --sw: inherit;
+  --pw: inherit;
+  --sl: inherit;
+  --pr: inherit;
+  --pi: inherit;
+  --tlx: inherit;
+}
+.win-strip,
+.win-strip-room {
+  --column: inherit;
+}
+
+/* What the sidebar's foot says, while it is away: under the tabs and a page's bar, where it lies over nothing that is pressed. */
+.win-mark {
+  position: absolute;
+  top: calc(var(--cy) + var(--strip) / 2 + 51px);
+  left: 14px;
+  z-index: 4;
+  max-width: 280px;
+}
+
+/* The two sides. */
+.win-side,
+.win-panel {
+  position: absolute;
+  inset-block: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+}
+
+.win-side {
+  left: 0;
+  width: var(--sw);
+  padding: 0 var(--side-r) 0 10px;
+}
+/* What it lies on when it is shown over the window. */
+.win-side::before {
+  position: absolute;
+  inset: 8px 0;
+  z-index: -1;
+  border-radius: 12px;
+  background: var(--pop);
+  box-shadow: var(--float);
+  content: "";
+  opacity: 0;
+}
+
+/* What the sidebar holds, and what it holds while Settings are open: side by side, and one goes past the edge as the other comes. */
+.win-turn {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  margin: 0 calc(var(--side-r) * -1) 0 -10px;
+  overflow-x: clip;
+}
+.win-turn > * {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  grid-area: 1 / 1;
+  padding: 0 var(--side-r) 0 10px;
+  transition:
+    translate 180ms var(--ease),
+    visibility 0s;
+}
+.win:not([data-settings]) .win-turn > :last-child,
+.win[data-settings] .win-turn > :first-child {
+  visibility: hidden;
+  transition-delay: 0s, 180ms;
+}
+.win:not([data-settings]) .win-turn > :last-child {
+  translate: 100%;
+}
+.win[data-settings] .win-turn > :first-child {
+  translate: -100%;
+}
+
+/* A workspace being made is drawn line on line where the sidebar is: one gives way to the other in its place (MakingSide.tsx). */
+.win[data-over="new"] .win-turn > :is(:first-child, :last-child) {
+  translate: none;
+  transition:
+    opacity 200ms var(--ease),
+    visibility 0s;
+}
+.win[data-over="new"][data-settings] .win-turn > :first-child,
+.win[data-over="new"]:not([data-settings]) .win-turn > :last-child {
+  opacity: 0;
+  transition-delay: 0s, 200ms;
+}
+.making-later {
+  opacity: 0.5;
+}
+.making-part {
+  transition:
+    opacity 200ms var(--ease),
+    translate 200ms var(--ease);
+
+  @starting-style {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+.win-panel {
+  right: 0;
+  width: var(--pi);
+  overflow: hidden;
+  background: var(--tabs);
+}
+
+/* The middle. What is in it cannot reach outside it, so a side that moves lays out the middle alone. */
+.win-main {
+  position: absolute;
+  inset-block: 0;
+  left: var(--sl);
+  right: var(--pr);
+  display: flex;
+  flex-direction: column;
+  contain: layout paint;
+  --surface: var(--sheet); /* what a page is on, for what stays over the page as it scrolls */
+  background: var(--sheet);
+  border: solid var(--line);
+  border-width: 0 1px;
+}
+
+.win[data-layout="inset"] :is(.win-main, .win-settings, .win-panel) {
+  inset-block: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.win[data-layout="inset"] .win-panel {
+  right: 8px;
+}
+
+/* Settings, over the middle and the right side, to the window's edge. Those keep their place and their size, so nothing in them is laid out
+   again, and what scrolls or runs there goes on. */
+.win-settings {
+  position: absolute;
+  inset-block: 0;
+  left: var(--sl);
+  right: -1px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  contain: layout paint;
+  --surface: var(--sheet);
+  --before: var(--gap);
+  --after: var(--gap);
+  background: var(--sheet);
+  border: solid var(--line);
+  border-width: 0 1px;
+  outline: none;
+}
+.win[data-layout="inset"] .win-settings {
+  right: 8px;
+}
+.win[data-side="off"] .win-settings {
+  --before: var(--strip-off);
+}
+/* Where a scrollbar takes room it is there from the start: one page is not a little aside of the next. */
+[data-bars] .win-settings [role="region"] {
+  scrollbar-gutter: stable both-edges;
+}
+.win[data-settings] :is(.win-main, .win-panel) {
+  visibility: hidden;
+}
+
+/* The panel's page, on its tabs. */
+.win-page {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  --surface: var(--card);
+  background: var(--card);
+  box-shadow: 0 -1px var(--line);
+}
+.win[data-layout="inset"] .win-page {
+  border-radius: 10px 10px 0 0;
+  box-shadow:
+    0 -0.5px var(--line),
+    0 -1px 2px rgb(0 0 0 / 0.03);
+}
+
+/* A side that is off is past the window's edge, whole, and takes no focus (Shell.tsx sets inert). The sidebar goes exactly as far as the
+   middle's edge does. */
+.win[data-side="off"] .win-side {
+  left: calc(var(--sl) - var(--sw));
+  visibility: hidden;
+}
+.win[data-panel="off"] .win-panel {
+  right: calc(var(--pi) * -1 - 1px);
+  visibility: hidden;
+}
+
+/* Only a side that opens or closes moves: going somewhere else, or a window that changes size, is a cut. Everything goes on one curve,
+   and by its edges, never a transform: that would run apart from the middle's layout, and the two would part when a slide turns back. */
+.win[data-moving] {
+  .win-side {
+    transition:
+      left 420ms var(--ease),
+      padding 420ms var(--ease),
+      visibility 0s;
+  }
+  /* Pinned from over the window, it keeps what it lies on until the middle is out from under it. */
+  .win-side::before {
+    transition: opacity 200ms 160ms;
+  }
+  .win-panel {
+    transition:
+      right 420ms var(--ease),
+      width 420ms var(--ease),
+      visibility 0s;
+  }
+  :is(.win-main, .win-settings, .win-notices, .win-switch, .win-grip) {
+    transition:
+      left 420ms var(--ease),
+      right 420ms var(--ease);
+  }
+  .win-strip {
+    transition:
+      padding 420ms var(--ease),
+      mask-position 420ms var(--ease);
+  }
+}
+.win[data-moving][data-side="off"][data-peek="no"] .win-side,
+.win[data-moving][data-panel="off"] .win-panel {
+  transition-delay: 0s, 0s, 420ms;
+}
+
+/* The sidebar, off, shown over the window while the pointer is on it. It is the same sheet, 8 to the right, so pinning it moves no row
+   but by those 8. */
+.win[data-side="off"]:not([data-peek="no"]) .win-side {
+  z-index: 8;
+  padding-bottom: 8px;
+}
+.win[data-side="off"]:not([data-peek="no"]) .win-side::before {
+  opacity: 1;
+  transition: none;
+}
+.win[data-side="off"][data-peek="yes"] .win-side {
+  left: 8px;
+  visibility: visible;
+}
+/* The ground at its left is part of it: a pointer that came from the window's edge has to leave it, however fast it goes. */
+.win[data-side="off"][data-peek="yes"] .win-side::after {
+  position: absolute;
+  inset: 0 100% 0 -8px;
+  content: "";
+}
+.win[data-side="off"][data-peek="leaving"] .win-side {
+  left: calc(var(--sw) * -1 - 24px); /* and its shadow */
+}
+.win[data-side="off"]:not([data-peek="no"], [data-moving]) .win-side {
+  transition:
+    left 300ms var(--ease),
+    visibility 0s;
+}
+.win[data-side="off"][data-peek="leaving"]:not([data-moving]) .win-side {
+  transition-delay: 0s, 300ms;
+}
+
+.win[data-panel="over"] .win-panel {
+  right: 8px;
+  inset-block: 8px;
+  z-index: 6;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: var(--float);
+}
+
+/* The head of the sidebar, as high as the window's own line, and the strips. The window is dragged by them. */
+.win-head {
+  flex: none;
+  height: calc(var(--cy) + 26px);
+}
+
+.win-strip {
+  display: flex;
+  height: var(--strip);
+  flex: none;
+  align-items: center;
+  padding: 0 var(--after) 0 var(--before);
+}
+.win-main {
+  --column: calc(100vw - var(--sl) - var(--pr) - 2px); /* less its two lines */
+  --before: var(--gap);
+  --after: var(--gap);
+}
+.win-panel {
+  --column: var(--pi);
+  --before: var(--gap);
+  --after: calc(var(--gap) + 34px);
+}
+.win[data-layout="inset"]:not([data-panel="over"]) .win-panel {
+  --column: calc(var(--pi) - 2px);
+}
+.win[data-side="off"] .win-main {
+  --before: var(--strip-off);
+}
+.win:not([data-panel="on"]) .win-main {
+  --after: calc(var(--gap) + 36px);
+}
+/* As wide as the room the tabs will have once nothing moves: it has no transition, so it is there from a slide's first frame. */
+.win-strip-room {
+  position: absolute;
+  width: calc(var(--column) - var(--before) - var(--after));
+  height: 0;
+  visibility: hidden;
+}
+/* The panel's switch stays where it is while the panel slides under it: the tabs end before it, wherever the strip is. */
+.win-panel .win-strip {
+  mask: linear-gradient(to left, transparent calc(var(--gap) + 26px), #000 calc(var(--gap) + 34px)) no-repeat;
+}
+.win[data-panel="off"] .win-panel .win-strip {
+  mask-position: calc(var(--pw) * -1 - 1px) 0;
+}
+
+/* The tabs scroll in all the room but the New tab button's, which follows the last one until the strip is full. The fade over an edge
+   and its arrow come with the scroll itself: as many pixels of them as there are beyond it, up to 40 (tabLayout.ts, FADE). They never
+   pass --over, what does not fit, which is worked out from the widths alone: when a strip stops scrolling, Chromium leaves in them
+   the last scroll there was, and a tab that fits would be faded under an arrow to nowhere. */
+.win-tabs-box {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  timeline-scope: --win-tabs;
+  --over: max(0px, var(--full) + var(--gap, 0px) - (100% - 30px)); /* of the box: worked out where it is used */
+}
+.win-tabs {
+  position: absolute;
+  inset: 0 28px 0 -2px; /* 2 at each end for a tab's shadow (tabLayout.ts, INSET) */
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline: 2px;
+  overflow: auto hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  --over: max(0px, var(--full) + var(--gap, 0px) - (100% - 4px));
+  --faded-before: min(var(--tabs-before), var(--over));
+  --faded-after: min(var(--tabs-after), var(--over));
+  mask-image: linear-gradient(
+    to right,
+    transparent calc(var(--faded-before) - 16px),
+    #000 var(--faded-before),
+    #000 calc(100% - var(--faded-after)),
+    transparent calc(100% - var(--faded-after) + 16px)
+  );
+  scroll-timeline: --win-tabs x;
+  animation:
+    win-tabs-before 1ms linear both,
+    win-tabs-after 1ms linear both;
+  animation-timeline: scroll(self x);
+  animation-range:
+    0% 40px,
+    calc(100% - 40px) 100%;
+}
+.win-tabs-arrow {
+  position: absolute;
+  top: calc(50% - 11px);
+  right: 30px;
+  width: min(22px, var(--over) * 22);
+  overflow: hidden;
+  visibility: hidden;
+  animation: win-tabs-arrow 1ms linear both reverse;
+  animation-timeline: --win-tabs;
+  animation-range: calc(100% - 40px) 100%;
+}
+.win-tabs-arrow[data-back] {
+  right: auto;
+  left: 0;
+  scale: -1 1;
+  animation-direction: normal;
+  animation-range: 0% 40px;
+}
+.win-tabs-new {
+  position: absolute;
+  top: calc(50% - 14px);
+  left: min(var(--tabs) + 2px, 100% - 28px);
+}
+/* Where the tabs are seen, and no more: the window is not dragged by them. Those out of sight would count where they are not. */
+.win-tabs-still {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(var(--tabs), 100% - 30px);
+  pointer-events: none;
+}
+@property --tabs-before {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tabs-after {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes win-tabs-before {
+  to {
+    --tabs-before: 40px;
+  }
+}
+@keyframes win-tabs-after {
+  from {
+    --tabs-after: 40px;
+  }
+}
+@keyframes win-tabs-arrow {
+  from {
+    opacity: 0;
+    visibility: hidden;
+  }
+  to {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+/* A tab being dragged (tabDrag.ts): a copy of it goes with the pointer, and the others make room. */
+.win[data-dragging] :is([data-tab], .win-tabs-new) {
+  transition:
+    transform 200ms var(--ease),
+    opacity 120ms;
+}
+.win-tabs > [data-lifted] {
+  visibility: hidden;
+}
+.win-tabs > [data-leaves] {
+  opacity: 0;
+}
+.win-held {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  height: 28px;
+  border-radius: var(--radius-r2);
+  background: var(--card);
+  box-shadow: var(--float);
+  pointer-events: none;
+  transition:
+    box-shadow 200ms var(--ease),
+    background-color 200ms var(--ease);
+
+  @starting-style {
+    box-shadow: var(--lift);
+  }
+}
+.win-held > * {
+  background: none;
+  box-shadow: none;
+}
+.win-held[data-landing] {
+  background: transparent;
+  box-shadow: none;
+}
+.win-held[data-landing="open"] {
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+
+.win-head,
+.win-strip {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* The switches lie at the end of the side they close, and travel with its edge when it goes. */
+.win-switch {
+  position: absolute;
+  top: var(--cy);
+  z-index: 9;
+  translate: 0 -50%;
+}
+.win-switch[data-of="side"] {
+  left: var(--tlx);
+}
+.win-switch[data-of="panel"] {
+  right: var(--trx);
+}
+.win[data-panel="over"] .win-switch[data-of="panel"] {
+  top: calc(8px + var(--strip) / 2);
+}
+
+/* Where the pointer goes to bring back a sidebar that is off. */
+.win-edge {
+  position: absolute;
+  top: 60px;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  width: 7px;
+}
+
+/* The notices: at the foot of the middle and with its edges when they move, but over the pages of the browser and a panel that is over the
+   window. They stand 16 over the middle's own foot, and in a chat over all of its foot, however high that is as one writes. A chat where nothing was
+   said has its composer in the middle of the page. */
+.win-notices {
+  --foot: 16px;
+
+  position: absolute;
+  bottom: calc(anchor(--chat-body bottom, calc(var(--foot) - 8px)) + 8px);
+  left: var(--sl);
+  right: var(--pr);
+  z-index: 7;
+  pointer-events: none;
+}
+.win[data-layout="inset"] .win-notices {
+  --foot: 25px; /* 8 of ground, and the middle's border */
+}
+.win[data-settings] .win-notices {
+  bottom: var(--foot);
+  right: -1px;
+}
+.win[data-settings][data-layout="inset"] .win-notices {
+  right: 8px;
+}
+/* What is over the foot, and not the foot: that one glides there from the middle of the page. The panel's comes after the middle's, which it lies over. */
+.win-main .chat:not([data-fresh]) > :first-child,
+.win[data-panel="over"] .win-panel .chat:not([data-fresh]) > :first-child {
+  anchor-name: --chat-body;
+}
+
+/* The handle of a side, centred on the edge it moves: the middle's border, but in Inset the panel's own, across the gap. Its mark lies
+   exactly on that border and lights it. In Flat it starts under the header line. */
+.win-grip {
+  --edge-at: var(--pr);
+
+  position: absolute;
+  inset-block: var(--strip) 0;
+  z-index: 7;
+  width: 12px;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+}
+.win[data-layout="inset"] .win-grip {
+  --edge-at: calc(var(--pr) - 5px); /* 4 of ground, and its border */
+
+  inset-block: 8px;
+}
+.win-grip[data-of="side"] {
+  left: calc(var(--sl) - 6px);
+}
+.win-grip[data-of="panel"] {
+  right: calc(var(--edge-at) - 5px);
+}
+.win-grip::after {
+  position: absolute;
+  inset-block: 0;
+  left: 6px;
+  width: 1px;
+  background: linear-gradient(to bottom, transparent, var(--edge) 22%, var(--edge) 78%, transparent);
+  content: "";
+  opacity: 0;
+  transition: opacity 180ms;
+}
+/* It waits, so a pointer that only passes over does not flash it. */
+.win-grip:hover::after {
+  opacity: 1;
+  transition-delay: 100ms;
+}
+.win-grip:is(:focus-visible, [data-held])::after {
+  opacity: 1;
+  transition: none;
+}
+
+/* The sidebar's list fades under the places and at the foot. The heading's own room is where it fades, so at rest nothing does. */
+.win-list {
+  min-height: 0;
+  flex: 1;
+  margin: 0 calc(var(--side-r) * -1) 0 -10px;
+  padding: 0 var(--side-r) 14px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent 6px, #000 16px, #000 calc(100% - 14px), transparent);
+}
+/* Rows out of sight are not laid out or painted. */
+.win-list button {
+  contain-intrinsic-size: auto 30px;
+  content-visibility: auto;
+}

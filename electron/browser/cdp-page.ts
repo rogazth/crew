@@ -1,6 +1,11 @@
 import type { WebContents } from "electron";
-import { CHANNELS } from "../../src/lib/browser/bridge";
+import { CHANNELS, type AgentInput } from "../../src/lib/browser/bridge";
 import { UNSAVED, type Page } from "./agent-tools";
+import { keepFor } from "./given-files";
+import type { Place } from "../../src/lib/browser/site";
+import type { May } from "./document";
+import { apart } from "./frames";
+import { presses } from "./user-press";
 
 /** Bounded, so a chatty page driven for an hour costs the same as one driven for a minute. */
 const LOG_CAP = 500;
@@ -10,6 +15,8 @@ const LOG_CAP = 500;
  */
 const COMMAND_MS = 15_000;
 const CAPTURE_MS = 5000;
+/** A page on its way somewhere has this long to get there before it is pressed. */
+const RESTS_MS = 10_000;
 /** A page let go starts the load it was left for at once; past this it isn't coming. */
 const LEAVE_MS = 1000;
 /** Of a dialog's text, what an error repeats. */
@@ -19,19 +26,21 @@ export const PAGE_CRASHED = "The page crashed. It works again once it is reloade
 
 /** What may be done to a tab, asked each time: control and leases change while it is driven. */
 export type TabRules = {
-  /** The person took control of it: what the page asks is theirs to answer. */
-  inControl: () => boolean;
+  /** An agent has it to itself. While it only reads it, or the person took it, what the page asks is the person's to answer. */
+  isLocked: () => boolean;
   /** An agent opened it and only agents have used it: nothing typed there is the person's. */
   agentsOwn: () => boolean;
 };
 
-const PERSONS: TabRules = { inControl: () => false, agentsOwn: () => false };
+const PERSONS: TabRules = { isLocked: () => true, agentsOwn: () => false };
 
-type Request = { method: string; url: string; type: string; status?: number; failed?: string };
+/** `of`: the document it is for, or for a line of the console the frame that said it. */
+type Request = { method: string; url: string; type: string; of: Place; status?: number; failed?: string };
+type Line = { said: string; of: Place };
 
 type Session = {
   page: Page;
-  console: string[];
+  console: Line[];
   requests: Map<string, Request>;
   droppedConsole: number;
   droppedRequests: number;
@@ -43,6 +52,11 @@ type Session = {
   stayed: boolean;
   /** The page was asked to leave, and Crew let it go. */
   left: boolean;
+  /** What the page did besides, that no call has told yet. */
+  notes: string[];
+  /** Where it is going, while that waits for the person's leave, and who waits to hear of it. */
+  heldTo: string | null;
+  onHeld: Set<() => void>;
   /** Takes the session's listeners off the debugger. */
   unhook: () => void;
 };
@@ -62,10 +76,20 @@ function push<T>(list: T[], item: T): boolean {
  * serializes each console argument for it, and bot checks log an object with a
  * getter to catch exactly that.
  */
-function onConsole(session: Session, details: { level: string; message: string; sourceId: string; lineNumber: number }): void {
+function onConsole(session: Session, details: Logged): void {
   const level = details.level === "info" ? "log" : details.level;
   const where = details.sourceId ? ` (${details.sourceId}:${details.lineNumber})` : "";
-  if (push(session.console, `[${level}] ${details.message}${where}`)) session.droppedConsole += 1;
+  if (push(session.console, { said: `[${level}] ${details.message}${where}`, of: frameOf(details) })) session.droppedConsole += 1;
+}
+
+type Logged = { level: string; message: string; sourceId: string; lineNumber: number; frame?: { url: string; origin: string } | null };
+function frameOf({ frame }: Logged): Place {
+  try {
+    return { url: frame?.url ?? "", origin: frame?.origin ?? "null" };
+  } catch {
+    // It is gone, and nobody can say whose it was.
+    return { url: "", origin: "null" };
+  }
 }
 
 function onMessage(session: Session, method: string, params: Record<string, unknown>): void {
@@ -76,6 +100,7 @@ function onMessage(session: Session, method: string, params: Record<string, unkn
         method: request?.method ?? "GET",
         url: request?.url ?? "",
         type: String(params.type ?? ""),
+        of: { url: String(params.documentURL ?? ""), origin: "null" },
       });
       if (session.requests.size > LOG_CAP) {
         const oldest = session.requests.keys().next().value;
@@ -98,8 +123,8 @@ function onMessage(session: Session, method: string, params: Record<string, unkn
   }
 }
 
-function networkLines(session: Session): string[] {
-  const lines = [...session.requests.values()].map((r) => {
+function networkLines(session: Session, may: May): string[] {
+  const lines = [...session.requests.values()].filter(({ of }) => may(of)).map((r) => {
     const outcome = r.failed ? `failed: ${r.failed}` : r.status !== undefined ? String(r.status) : "pending";
     return `${r.method} ${outcome} ${r.url}${r.type ? ` (${r.type})` : ""}`;
   });
@@ -124,6 +149,8 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
       throw new Error(`Could not attach to the tab: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  // Drawn while an agent has it, also with its tab out of sight or the window covered: else it takes no picture and its scripts run late.
+  guest.setBackgroundThrottling(false);
   const checkDialog = () => {
     if (session.dialog) throw session.dialog;
   };
@@ -133,6 +160,7 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
       new Promise<T>((resolve, reject) => {
         if (guest.isCrashed()) return reject(new Error(PAGE_CRASHED));
         if (session.dialog) return reject(session.dialog);
+        if (params?.userGesture === true) presses.note(guest);
         const fail = (error: Error) => {
           clearTimeout(timer);
           session.waiting.delete(fail);
@@ -156,19 +184,25 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
       ]);
       return image && !image.isEmpty() ? image.toPNG().toString("base64") : null;
     },
+    // `getURL` is where it is going, from the moment it is sent there.
+    at: () => (guest.isDestroyed() ? { url: "", origin: "null" } : { url: guest.mainFrame.url, origin: guest.mainFrame.origin }),
     url: () => guest.getURL(),
     title: () => guest.getTitle(),
     loadURL: async (url) => {
       checkDialog();
+      presses.note(guest);
       session.left = false;
       const leaving = watchLoad(guest);
+      let held = () => {};
       try {
-        await guest.loadURL(url);
+        // One that is sent on to a site that needs the person's leave waits for them, and nobody waits for it.
+        await Promise.race([guest.loadURL(url), new Promise<void>((resolve) => session.onHeld.add((held = resolve)))]);
       } catch (error) {
         // The load that waited on the page's "leave?" is dropped, and another takes its place once it goes.
         if (!session.left || !(await leaving.landed())) throw leaving.failure() ?? error;
       } finally {
         leaving.stop();
+        session.onHeld.delete(held);
       }
     },
     back: () => {
@@ -194,15 +228,23 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
     },
     waitForLoad: (timeoutMs) =>
       new Promise<void>((resolve) => {
-        if (!guest.isLoading()) return resolve();
+        if (!guest.isLoading() || session.heldTo) return resolve();
         const done = () => {
           clearTimeout(timer);
           guest.off("did-stop-loading", done);
+          session.onHeld.delete(done);
           resolve();
         };
         const timer = setTimeout(done, timeoutMs);
         guest.on("did-stop-loading", done);
+        session.onHeld.add(done);
       }),
+    heldTo: () => session.heldTo,
+    rests: async () => {
+      if (guest.isLoadingMainFrame()) await page.waitForLoad(RESTS_MS);
+      if (guest.isLoadingMainFrame() && !session.heldTo) throw new Error("The page is still loading. Try again once it is there.");
+    },
+    apart: (may, work) => apart(guest, may, work),
     navigates: (ms) =>
       new Promise<boolean>((resolve) => {
         if (guest.isLoadingMainFrame()) return resolve(true);
@@ -218,15 +260,20 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
         const timer = setTimeout(() => finish(false), ms);
         guest.on("did-start-navigation", seen);
       }),
-    consoleLog: () => {
-      const lines = [...session.console];
+    consoleLog: (may) => {
+      const lines = session.console.filter(({ of }) => may(of)).map(({ said }) => said);
       if (session.droppedConsole > 0) lines.unshift(`… ${session.droppedConsole} older messages dropped.`);
       return lines;
     },
-    networkLog: () => networkLines(session),
-    shieldFocus: () => {
+    networkLog: (may) => networkLines(session, may),
+    attach: async (objectId, files) => {
+      await page.send("DOM.setFileInputFiles", { objectId, files: await keepFor(guest, files) });
+    },
+    takeNotes: () => session.notes.splice(0),
+    aim: (at, press) => {
       const host = guest.hostWebContents;
-      if (host && !host.isDestroyed()) host.send(CHANNELS.agentInput, guest.id);
+      const input: AgentInput = { webContentsId: guest.id, at, press };
+      if (host && !host.isDestroyed()) host.send(CHANNELS.agentInput, input);
     },
   };
   const session: Session = {
@@ -239,6 +286,9 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
     dialog: null,
     stayed: false,
     left: false,
+    notes: [],
+    heldTo: null,
+    onHeld: new Set(),
     unhook: () => {},
   };
   const failWaiting = (error: Error) => {
@@ -252,6 +302,7 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
       session.dialog = null;
       return;
     }
+    if (method === "Page.fileChooserOpened") return void session.notes.push(ASKS_FILE);
     onMessage(session, method, params as Record<string, unknown>);
   };
   const gone = () => {
@@ -262,7 +313,7 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
     if (sessions.get(guest) === session) sessions.delete(guest);
     session.unhook();
   };
-  const logged = (details: { level: string; message: string; sourceId: string; lineNumber: number }) => {
+  const logged = (details: Logged) => {
     if (sessions.get(guest) === session) onConsole(session, details);
   };
   session.unhook = () => {
@@ -280,15 +331,38 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
   for (const domain of ["Network", "Page"]) {
     void guest.debugger.sendCommand(`${domain}.enable`).catch(() => {});
   }
+  holdFiles(guest, rules.isLocked());
   return page;
+}
+
+const ASKS_FILE = "The page asked for a file and Crew opened no dialog. Give it one with browser_act attach: the uid of its file field, and paths of files in your workspace.";
+
+/** The page is going to a site that waits for the person's leave, or no longer is. */
+export function setHeldTo(guest: WebContents, site: string | null): void {
+  const session = sessions.get(guest);
+  if (!session) return;
+  session.heldTo = site;
+  if (!site) return;
+  for (const hear of session.onHeld) hear();
+  session.onHeld.clear();
+}
+
+/** While an agent has a page to itself, a file field opens nothing on the person's screen. */
+export function holdFiles(guest: WebContents, on: boolean): void {
+  if (sessions.has(guest) && guest.debugger.isAttached()) void guest.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: on }).catch(() => {});
+}
+
+/** Tells the agent of a page something that came of what it did there, with its next answer. */
+export function tellAgent(guest: WebContents, note: string): void {
+  sessions.get(guest)?.notes.push(note);
 }
 
 type Dialog = { type?: string; message?: string; url?: string };
 
 /**
  * A page that shows alert, confirm, prompt or "leave this page?" stops until
- * someone answers, and every command waits behind it. While the person has
- * control it is theirs to answer: Electron shows it to them. Otherwise Crew
+ * someone answers, and every command waits behind it. Unless an agent has the
+ * page to itself it is the person's to answer: Electron shows it to them. Otherwise Crew
  * does: a notice is closed and a question is declined, never confirmed on the
  * person's behalf. A leave goes ahead only on an agent's own tab; on the
  * person's it would lose what they typed. What waited fails with what the
@@ -306,7 +380,7 @@ function dialogOpened(
   const said = text.length > DIALOG_TEXT ? `${text.slice(0, DIALOG_TEXT)}…` : text;
   const kind = type === "beforeunload" ? "a leave-page" : type === "alert" ? "an alert" : `a ${type}`;
   const shown = `${kind} dialog${said ? ` saying "${said}"` : ""}`;
-  if (rules.inControl()) {
+  if (!rules.isLocked()) {
     // A leave is asked by guests.ts, not by the page, so no dialog is left open here.
     if (type === "beforeunload") return;
     session.dialog = new Error(`The page is showing ${shown}. The user has control of this tab, so it waits for their answer.`);
@@ -390,7 +464,9 @@ export function releasePage(guest: WebContents): void {
   sessions.delete(guest);
   session.unhook();
   try {
-    if (!guest.isDestroyed() && guest.debugger.isAttached()) guest.debugger.detach();
+    if (guest.isDestroyed()) return;
+    guest.setBackgroundThrottling(true);
+    if (guest.debugger.isAttached()) guest.debugger.detach();
   } catch {
     // Already gone with the guest.
   }

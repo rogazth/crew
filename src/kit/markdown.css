@@ -1,0 +1,207 @@
+/* The rhythm of what an agent wrote (Markdown.tsx), from the prototype's talk: 14.5 on 22, 10 between blocks. */
+.md {
+  overflow-wrap: anywhere;
+  color: var(--t1);
+
+  > * + * {
+    margin-top: 10px;
+  }
+  /* A block that does not change is not laid out or painted again for the one that is being written. */
+  > * {
+    contain: layout style;
+  }
+
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-weight: 560;
+    text-wrap: pretty;
+  }
+  h2,
+  h3 {
+    font-size: 16px;
+  }
+  > * + :is(h2, h3, h4, h5, h6) {
+    margin-top: 20px;
+  }
+  > :is(h2, h3, h4, h5, h6) + * {
+    margin-top: 6px;
+  }
+
+  strong {
+    font-weight: 560;
+  }
+  em {
+    font-style: italic;
+  }
+
+  ul,
+  ol {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding-left: 22px;
+  }
+  ul {
+    list-style: disc;
+  }
+  ol {
+    list-style: decimal;
+    font-variant-numeric: tabular-nums;
+  }
+  li::marker {
+    color: var(--t3);
+  }
+  li > :is(p, ul, ol, div, blockquote):not(:first-child) {
+    margin-top: 4px;
+  }
+  li[data-task] {
+    list-style: none;
+
+    input {
+      float: left;
+      width: 14px;
+      height: 14px;
+      margin: 4px 0 0 -22px;
+      accent-color: var(--ink);
+    }
+  }
+
+  blockquote {
+    padding-left: 14px;
+    box-shadow: inset 2px 0 var(--faint);
+    color: var(--t2);
+
+    > * + * {
+      margin-top: 8px;
+    }
+  }
+
+  hr {
+    height: 1px;
+    margin-block: 18px;
+    border: 0;
+    background: var(--line);
+  }
+
+  a {
+    text-decoration: underline;
+    text-decoration-color: var(--faint);
+    text-underline-offset: 3px;
+    border-radius: 5px;
+    outline: none;
+    transition: text-decoration-color 120ms;
+  }
+  a:hover {
+    text-decoration-color: currentcolor;
+  }
+  a:focus-visible {
+    box-shadow: var(--focusring);
+  }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+  }
+  :not(pre) > code {
+    /* Its letters are of another font, and would make the line taller. */
+    line-height: 1;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--box);
+  }
+}
+
+/* A file that is there: as a link, whichever way it was written. */
+[data-file] {
+  border-radius: 5px;
+  outline: none;
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 120ms;
+}
+[data-file]:hover {
+  text-decoration-color: currentcolor;
+}
+[data-file]:focus-visible {
+  box-shadow: var(--focusring);
+}
+
+/* Code, on a soft square of its own that scrolls sideways. */
+.md-code {
+  position: relative;
+  border-radius: 8px;
+  background: var(--box);
+
+  pre {
+    overflow-x: auto;
+    padding: 10px 14px;
+    border-radius: 8px;
+    outline: none;
+    overflow-wrap: normal;
+    scrollbar-width: none;
+  }
+  pre code {
+    font-size: 12.5px;
+    line-height: 20px;
+  }
+}
+.md-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--card);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.md-code:hover > .md-copy,
+.md-code:has(:focus-visible) > .md-copy {
+  opacity: 1;
+}
+
+/* A table as wide as it needs, in a place that scrolls sideways. */
+.md-table {
+  overflow-x: auto;
+  border-radius: 8px;
+  outline: none;
+  scrollbar-width: none;
+
+  table {
+    min-width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+  :is(th, td) {
+    min-width: 72px;
+    max-width: 320px;
+    padding: 7px 20px 7px 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: break-word;
+  }
+  :is(th, td):last-child {
+    padding-right: 0;
+  }
+  th {
+    font-weight: 500;
+    color: var(--t3);
+    white-space: nowrap;
+  }
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+}
+:is(.md-code pre, .md-table):focus-visible {
+  box-shadow: inset 0 0 0 1px var(--t3);
+}
+
+/* A comment that never ended, as it was written. */
+.md-raw {
+  white-space: pre-wrap;
+}

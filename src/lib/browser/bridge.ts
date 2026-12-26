@@ -37,12 +37,51 @@ export function isPagePartition(partition: unknown): partition is string {
 export const RESTORE_PREFIX = "about:blank#crew-restore=";
 
 /**
- * guest preload → window, via sendToHost: the person typed into a form on the
+ * guest preload → window, via sendToHost, and → main: the person typed into a form on the
  * page. No payload; once per document, so a half-filled form is not discarded.
  */
 export const FORM_TYPED = "crew:form-typed";
 
+/** guest preload → main, and it waits for the answer: whether an agent has the page, so what it copies stays off the clipboard and it prints nothing. */
+export const AGENT_HAS = "crew:agent-has";
+
+/** guest preload, in a frame → main, and it waits for the answer: whether a press there is an agent's, in a site it has no leave for. */
+export const FRAME_PRESSED = "crew:frame-pressed";
+
+/**
+ * A page that holds the person with unsaved changes is asked about by the window, over the page, and that takes
+ * longer than Chromium waits: the page stays, and on a yes it goes again. main → guest preload: go where you
+ * were going. guest preload → window, when it was the window that had sent it.
+ */
+export const LEAVE = "crew:leave";
+export const LEAVE_AGAIN = "crew:leave-again";
+
+/** guest preload → main, and it waits for the answer: the page called `alert`, `confirm` or `prompt`. */
+export const PAGE_DIALOG = "crew:page-dialog";
+export type DialogKind = "alert" | "confirm" | "prompt";
+export type DialogRequest = { type: DialogKind; text: string; value: string };
+/** `native`: Chromium shows its own, as the agent that drives the page expects. */
+export type DialogAnswer = { native: true } | { ok: boolean; value: string };
+
 export const CHANNELS = {
+  /** window → main: agents may use this window's browser, for as long as this page of the window is up. */
+  ready: "browser:ready",
+  /** window → main: every page an agent could use, and the workspaces it shows (a `ShownPages`). Never a private one, nor a file. */
+  pages: "browser:pages",
+  /** main → window: all there is between agents and this browser now (an `AgentsSay`). */
+  agents: "browser:agents",
+  /** window → main: the person takes a tab an agent holds, hands it back or stops the agent (a `HoldAct`). */
+  hold: "browser:hold",
+  /** window → main: the person pressed Allow on what a crewd asked (a `GivenLeave`). Main believes it only as they press. */
+  allow: "browser:allow",
+  /** window → main: what the person pressed on a card main raised. */
+  answerLeave: "browser:answer-leave",
+  /** window → main: the person takes a session's leave back, which stops it wherever it is. */
+  revoke: "browser:revoke",
+  /** window → main: a session is no more, or its leave came too late: nothing of it is kept. */
+  forgetLeave: "browser:forget-leave",
+  /** window → main: the person asked for a page of an agent's own browser, which is about to come (an `ExpectedPage`). */
+  expect: "browser:expect",
   /** window → main: the commands the window can run right now, so a focused page can forward them. */
   commands: "browser:commands",
   /** window → main: what each physical key types on the layout in use, for chords ⌥ or a dead key leave unnamed. */
@@ -51,13 +90,10 @@ export const CHANNELS = {
   command: "browser:command",
   /** main → window: a page asked for a new tab (target=_blank, window.open, the context menu). */
   openTab: "browser:open-tab",
+  /** main → window: a page opened another with nobody pressing anything in it, and it was not let (a `HeldBack`). */
+  heldBack: "browser:held-back",
   /** Toggles a page's DevTools in a window of their own. */
   devtools: "browser:devtools",
-  /** Opens a page's DevTools in a view of the window, over the pane's panel. */
-  dockDevtools: "browser:dock-devtools",
-  /** Moves docked DevTools with their panel, or hides them while something covers it. */
-  placeDevtools: "browser:place-devtools",
-  closeDevtools: "browser:close-devtools",
   snapshot: "browser:snapshot",
   prepareRestore: "browser:prepare-restore",
   /** window → main: whether the launch before this one died before it settled. */
@@ -70,7 +106,6 @@ export const CHANNELS = {
   downloads: "browser:downloads",
   /** window → main: cancel, open or show one of this window's downloads. */
   downloadAction: "browser:download-action",
-  /** window → main: whether each download asks where to go. */
   /** main → window: a page is waiting on the person (a permission, a sign-in, another app). */
   prompt: "browser:prompt",
   /** main → window: a prompt nobody needs any more: its page navigated or closed. */
@@ -81,7 +116,13 @@ export const CHANNELS = {
   sitePermissions: "browser:site-permissions",
   /** main → window: a page stopped answering, or came back. */
   responsive: "browser:responsive",
-  /** main → window: an agent's click is on its way to this page; the focus it takes is not the person's. */
+  /** main → window: the person pressed inside a page. Its presses never reach the window, and what floats over it closes. */
+  pressed: "browser:pressed",
+  /** window → main: takes away what one site keeps here. */
+  clearSite: "browser:clear-site",
+  /** window → main: takes away what every site keeps here, or the files kept to load faster (a `ClearRequest`). */
+  clearData: "browser:clear-data",
+  /** main → window: where an agent is about to act in a page (an `AgentInput`). The focus the page takes with it is not the person's. */
   agentInput: "browser:agent-input",
   /** Ends a hung page's process so it can load again. */
   kill: "browser:kill",
@@ -125,12 +166,52 @@ export const CREW_REDIRECT_URI = "http://127.0.0.1:17899/callback";
  */
 export type SignInOutcome = { kind: "caught"; url: string } | { kind: "closed" } | { kind: "failed"; message: string };
 
+/** A tab a session uses. `acting`: it has done more than read it, and has it to itself. `control`: the person took it, and the agent waits for it. */
+export type BrowserHold = { tab: string; machine: string; holder: string; sessionId: string; acting: boolean; control: boolean };
+/** `reload` and `keep` answer a `Reload`. */
+export type HoldAct = "take" | "back" | "stop" | "reload" | "keep";
+
+/** Leave a session has, for some sites of a workspace or for any, until half an hour after it last used it. */
+export type AgentLeave = { machine: string; sessionId: string; workspaceId: string; sites: string[]; any: boolean };
 /**
- * `open`: a tab an agent just made, to add to its strip in the background.
- * Otherwise the tab is already in `context`'s strip, perhaps cold, perhaps in
- * a workspace this window has not shown yet.
+ * What main asks the person for a session: to use a site, or (`used`) to act on a page they used a moment ago or took back. `near`: the
+ * site is on this computer or its network, and the session on another machine. `signsIn`: the page brings the agent's own sign-in.
  */
-export type MountRequest = { tab: string; context: string; url: string; title: string; open: boolean };
+export type LeaveAsk = {
+  id: string;
+  machine: string;
+  sessionId: string;
+  sessionName: string;
+  workspaceId: string;
+  tab: string | null;
+  url: string;
+  title: string;
+  site: string;
+  why: "site" | "used";
+  near: boolean;
+  signsIn: boolean;
+  createdAt: number;
+};
+export type LeaveAnswer = "allow" | "any" | "deny";
+/** The person's yes to what a crewd asked, with what the card said. Main reads the site off the address itself. */
+export type GivenLeave = { machine: string; sessionId: string; workspaceId: string; url: string; tab: string | null; any: boolean; signsIn: boolean };
+export type ExpectedPage = { machine: string; url: string };
+/**
+ * A page a session left a script in. `asks`: something is written in it, so whether it is loaded again is the person's to say. `loads`: it
+ * is being loaded again. In both it hears nothing of theirs. `left`: they said not now, and it may still read what they do there.
+ */
+export type Reload = { tab: string; name: string; state: "asks" | "loads" | "left" };
+export type AgentsSay = { holds: BrowserHold[]; asks: LeaveAsk[]; leaves: AgentLeave[]; reloads: Reload[] };
+export type ShownPages = { pages: { pageId: string; context: string; url: string; title: string }[]; workspaces: string[] };
+
+/** In the page's own pixels, from its corner. `press`: it clicks there. */
+export type AgentInput = { webContentsId: number; at: { x: number; y: number } | null; press: boolean };
+
+/**
+ * `open`: a tab an agent just made, to add to its strip in the background; `machine` is the one the agent is on.
+ * Otherwise the tab is in one of the window's strips already, and is not loaded.
+ */
+export type MountRequest = { tab: string; context: string; url: string; title: string; machine: string; open: boolean };
 
 /** `context`: the strip the tab is in, when the daemon said; the window looks in its own strips otherwise. */
 export type CloseTabRequest = { id: number; tab: string; context: string | null };
@@ -138,13 +219,8 @@ export type CloseTabRequest = { id: number; tab: string; context: string | null 
 /** "gone": the window holds no such tab. */
 export type CloseTabAnswer = { id: number; outcome: "closed" | "gone" };
 
-/** Where the panel is in the window, in CSS pixels: main scales it by the window's zoom. */
-export type DockBounds = { x: number; y: number; width: number; height: number };
-
-/** What docked DevTools looked like as they were hidden, shown in their place meanwhile. */
-export type DockSnapshot = { url: string; width: number; height: number };
-
-export type DownloadState = "progressing" | "paused" | "completed" | "cancelled" | "interrupted";
+/** `held`: an agent's page sent it, and it is a program: it is in no folder of the person's until they keep it. */
+export type DownloadState = "progressing" | "paused" | "held" | "completed" | "cancelled" | "interrupted";
 
 /**
  * One download as the window shows it. `webContentsId` is the page it belongs
@@ -165,7 +241,7 @@ export type DownloadInfo = {
   startedAt: number;
 };
 
-export type DownloadAction = "cancel" | "open" | "reveal" | "resume";
+export type DownloadAction = "cancel" | "open" | "reveal" | "resume" | "keep";
 
 /**
  * What a page waits on. `webContentsId` is the page it shows over. Answers:
@@ -173,23 +249,34 @@ export type DownloadAction = "cancel" | "open" | "reveal" | "resume";
  * or null, another app `{ open }`, and a system block `{ settings }`.
  */
 export type PagePrompt =
-  | { kind: "permission"; id: string; webContentsId: number; origin: string; permissions: SitePermission[] }
+  /** `machine`: whose apps it would reach, by the name its pages have here. */
+  | { kind: "permission"; id: string; webContentsId: number; origin: string; permissions: SitePermission[]; machine?: string }
   | { kind: "auth"; id: string; webContentsId: number; origin: string; realm: string; secure: boolean }
   | { kind: "external"; id: string; webContentsId: number; origin: string; app: string; scheme: string }
   | { kind: "system"; id: string; webContentsId: number; permissions: SitePermission[] }
   /** Something the person should know about the page, with nothing to answer: closing it is all. */
-  | { kind: "notice"; id: string; webContentsId: number; origin: string; text: string };
+  | { kind: "notice"; id: string; webContentsId: number; origin: string; text: string }
+  /** It has changes that were not saved, and was told to go. */
+  | { kind: "leave"; id: string; webContentsId: number }
+  /** `alert`, `confirm` or `prompt`. The page is stopped until it is answered. `again`: it has asked before, and may be told to stop. */
+  | { kind: "dialog"; id: string; webContentsId: number; origin: string; type: DialogKind; text: string; value: string; again: boolean };
 
 export type PromptAnswer =
   | { allow: boolean; remember: boolean }
   | { username: string; password: string }
   | { open: boolean }
   | { settings: boolean }
+  | { leave: boolean }
+  | { ok: boolean; value: string; quiet: boolean }
   | null;
+
+export type ClearRequest = { sites: boolean; cache: boolean };
 
 export type Responsiveness = { webContentsId: number; hung: boolean };
 
 export type { SitePermissions };
+
+export type HeldBack = { openerId: number; url: string };
 
 /** `incognito`: the tab opens in the workspace's in-memory session, as every tab an incognito page opens does. */
 export type OpenTabRequest = { url: string; background: boolean; openerId: number; incognito: boolean };

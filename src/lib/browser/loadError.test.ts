@@ -40,26 +40,8 @@ describe("classifyLoadFailure", () => {
 });
 
 describe("describeLoadError", () => {
-  it("has copy for the failures people actually hit", () => {
-    for (const code of [-100, -101, -102, -105, -106, -109, -118, -310, -324]) {
-      const { title, detail } = describeLoadError(code);
-      expect(title).not.toBe(describeLoadError(-9999).title);
-      expect(detail).not.toBe("");
-    }
-  });
-
-  it("points at a dev server that is not running when the connection is refused", () => {
-    expect(describeLoadError(-102).detail).toMatch(/dev server/);
-  });
-
-  it("files the whole -200 range under certificates", () => {
-    expect(describeLoadError(-200).title).toBe("Certificate problem.");
-    expect(describeLoadError(-202).title).toBe("Certificate problem.");
-    expect(describeLoadError(-299).title).toBe("Certificate problem.");
-    expect(describeLoadError(-300).title).not.toBe("Certificate problem.");
-  });
-
-  it("names the code when it has nothing better to say", () => {
-    expect(describeLoadError(-9999).detail).toContain("-9999");
+  it("says the failures people run into, and by whom", () => {
+    for (const code of [-7, -100, -101, -102, -105, -106, -109, -118, -310, -324]) expect(describeLoadError(code, "a.com").title).not.toBe(describeLoadError(-9999, "a.com").title);
+    expect(describeLoadError(-102, "localhost:3000")).toEqual({ title: "Nothing answers at localhost:3000", detail: "It may not be running" });
   });
 });

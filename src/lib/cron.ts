@@ -29,7 +29,7 @@ export function parseCron(expression: string): CronSpec | null {
     parseField(hour, 0, 23),
     parseField(dom, 1, 31),
     parseField(month, 1, 12, MONTHS, 1),
-    parseField(dow, 0, 6, DAYS, 0),
+    parseDays(dow),
   ];
   if (fields.some((field) => field === null)) return null;
   const [m, h, d, mo, w] = fields as number[][];
@@ -42,10 +42,6 @@ export function parseCron(expression: string): CronSpec | null {
     domRestricted: dom !== "*",
     dowRestricted: dow !== "*",
   };
-}
-
-export function isValidCron(expression: string): boolean {
-  return parseCron(expression) !== null;
 }
 
 /** First firing strictly after `from`, or null when the expression can never match. */
@@ -64,7 +60,8 @@ export function nextCron(spec: CronSpec, from: number): number | null {
           if (hour === floorHour && minute < floorMinute) continue;
           const at = new Date(cursor);
           at.setHours(hour, minute, 0, 0);
-          return at.getTime();
+          // An hour that comes twice, as the clocks go back, is the first of the two: it may have passed.
+          if (at.getTime() > from) return at.getTime();
         }
       }
     }
@@ -84,12 +81,20 @@ function matchesDay(spec: CronSpec, at: Date): boolean {
   return true;
 }
 
+/** `7` is Sunday too, also at the end of a range: `5-7`. */
+function parseDays(field: string): number[] | null {
+  const days = parseField(field, 0, 7, DAYS, 0, 6);
+  return days && [...new Set(days.map((day) => day % 7))].sort((a, b) => a - b);
+}
+
+/** `last`: where `*`, and a step with no end, go up to. */
 function parseField(
   field: string,
   min: number,
   max: number,
   names?: string[],
   nameBase = 0,
+  last = max,
 ): number[] | null {
   const values = new Set<number>();
   for (const part of field.split(",")) {
@@ -102,7 +107,7 @@ function parseField(
     let hi: number;
     if (range === "*") {
       lo = min;
-      hi = max;
+      hi = last;
     } else {
       const [fromText, toText, ...rest] = range.split("-");
       if (rest.length > 0 || fromText === undefined) return null;
@@ -110,17 +115,12 @@ function parseField(
       if (parsedLo === null) return null;
       lo = parsedLo;
       if (toText === undefined) {
-        hi = step === undefined ? lo : max;
+        hi = step === undefined ? lo : Math.max(lo, last);
       } else {
         const parsedHi = named(toText, names, nameBase);
         if (parsedHi === null) return null;
         hi = parsedHi;
       }
-    }
-    // `7` is Sunday in the day-of-week field, and only there.
-    if (names === DAYS) {
-      if (lo === 7) lo = 0;
-      if (hi === 7) hi = 0;
     }
     if (lo < min || hi > max || lo > hi) return null;
     for (let value = lo; value <= hi; value += by) values.add(value);

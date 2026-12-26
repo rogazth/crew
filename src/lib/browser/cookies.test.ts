@@ -1,23 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { cookieSourceLabel, importSummary } from "./cookies";
+import { expect, it } from "vitest";
+import type { ImportedCookie } from "../protocol";
+import { importSaid, sitesOf, sourceName } from "./cookies";
 
-describe("cookieSourceLabel", () => {
-  it("names the browser, then the profile", () => {
-    expect(cookieSourceLabel({ id: "chrome/Profile 2", browser: "Chrome", profile: "Work" })).toBe("Chrome (Work)");
-    expect(cookieSourceLabel({ id: "arc/Default", browser: "Arc", profile: "" })).toBe("Arc");
-  });
+const cookie = (host: string, name = "sid"): ImportedCookie => ({ host, name, value: "x", path: "/", secure: true, httpOnly: true, sameSite: "lax" });
+const names = (hosts: string[]) => sitesOf(hosts.map((host) => cookie(host))).map(({ site, cookies }) => `${site} ${cookies.length}`);
+
+it("tells the cookies by the site they are of", () => {
+  expect(names([".github.com", "gist.github.com", "github.com", "api.gist.github.com"])).toEqual(["github.com 4"]);
+  expect(names(["www.example.org", "shop.example.org"])).toEqual(["example.org 1", "shop.example.org 1"]);
+  // Two sites under one suffix stay two, and a name that only ends the same is another.
+  expect(names(["a.co.uk", ".b.co.uk", "evilgithub.com", "github.com"])).toEqual(["a.co.uk 1", "b.co.uk 1", "evilgithub.com 1", "github.com 1"]);
+  expect(names(["localhost", "app.localhost"])).toEqual(["app.localhost 1", "localhost 1"]);
 });
 
-describe("importSummary", () => {
-  it("counts what came over and what didn't", () => {
-    expect(importSummary(1, 0)).toBe("Imported 1 cookie.");
-    expect(importSummary(1204, 3)).toBe("Imported 1,204 cookies. 3 couldn't be brought over: expired or unreadable.");
-  });
-
-  it("says Google's sign-ins stay behind, and how to get them", () => {
-    expect(importSummary(12, 0, 40)).toBe(
-      "Imported 12 cookies. Google and YouTube accounts stay where they are: sign in to Google here to use them.",
-    );
-    expect(importSummary(12, 2, 40)).toContain("2 couldn't be brought over");
-  });
+it("names a profile as its owner does", () => {
+  expect(sourceName({ id: "chrome/Default", browser: "Chrome", profile: "Work" })).toBe("Chrome (Work)");
+  expect(importSaid(1, 0)).toBe("Copied the sign-ins of 1 site");
 });

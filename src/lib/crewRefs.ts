@@ -1,9 +1,8 @@
 /**
  * `[@Name](crew:<id>)`: one way to name a bot, a session or a worktree, for the user and the agent alike.
- * It is a markdown link to the id, so an agent that reads the transcript has the id, and the UI draws a chip
- * with the target's current name, so a rename breaks nothing. A worktree's id is its path; one with spaces or
- * brackets goes in angle brackets, `[@main](<crew:/my repo>)`. Anywhere that is not a chat (a notification,
- * a preview, a title, the clipboard) shows `@Name`: `plainMentions`.
+ * It is a markdown link to the id, so an agent that reads the transcript has the id, also after a rename: the name
+ * in it is the one it had when it was written, and the window shows that one (`plainMentions`). A worktree's id is its
+ * path; one with spaces or brackets goes in angle brackets, `[@main](<crew:/my repo>)`.
  */
 export type CrewRef = { name: string; id: string };
 
@@ -38,9 +37,4 @@ export function splitCrewLinks(text: string): CrewPiece[] {
 /** The text with each link as the `@Name` it shows. */
 export function plainMentions(text: string): string {
   return text.includes("](") ? text.replace(LINK, (_all, name: string) => `@${unescapeName(name)}`) : text;
-}
-
-/** The id in a markdown link's target when it is a Crew one (`crew:<id>`), else null. */
-export function crewIdOf(url: string | undefined): string | null {
-  return url?.startsWith("crew:") && url.length > 5 ? url.slice(5) : null;
 }

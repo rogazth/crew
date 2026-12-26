@@ -4,8 +4,9 @@ type ByWorkspace = Map<string, Session[]>;
 
 /**
  * Each other machine's sessions as last heard of, so they stay listed while it
- * is off, also after the app restarts. `store` writes one machine's down; a
- * burst of changes is one write.
+ * is off, also after the app restarts. `store` writes one machine's down, all
+ * of them each time: a chat that works changes its row every second, so it
+ * waits. The window that goes writes what was waiting.
  */
 export class KeptSessions {
   private readonly rows = new Map<string, ByWorkspace>();
@@ -13,7 +14,7 @@ export class KeptSessions {
 
   constructor(
     private readonly store: (envId: string, value: string) => void,
-    private readonly wait = 1000,
+    private readonly wait = 15_000,
   ) {}
 
   load(envId: string, raw: string | null) {

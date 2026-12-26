@@ -1,0 +1,85 @@
+import { useId } from "react";
+import { Signal } from "../kit/Signal";
+import { lineOf } from "../state/arrange";
+import { endPeek } from "../state/frame";
+import { useSessions } from "../state/sessions";
+import { isOpen, openSession, useTabs } from "../state/tabs";
+import { SessionMark } from "./SessionMark";
+
+/** `held`: the copy a drag carries (BotHeld.tsx). */
+type Props = { id: string; workspaceId: string; held?: boolean };
+
+/** What a bot's row and its cell both say. */
+function useBot({ id, workspaceId }: Props) {
+  const name = useSessions((state) => state.rows[id]?.name ?? "");
+  const light = useSessions((state) => state.lights[id]);
+  const open = useTabs((state) => isOpen(state, workspaceId, id));
+  return {
+    name,
+    light,
+    open,
+    /** Said by the ink alone, as in a session's row. */
+    news: light === "unread" || light === "asks" || light === "stopped",
+    signal: light && light !== "unread" ? <Signal light={light} /> : null,
+    go: () => {
+      openSession(workspaceId, id);
+      endPeek();
+    },
+  };
+}
+
+/** A bot in the list: its face, its name and the last thing said. Always as high as ROW (botLayout.ts). */
+export function BotRow(props: Props) {
+  const { id, held = false } = props;
+  const { name, open, news, signal, go } = useBot(props);
+  const line = useSessions((state) => (state.rows[id] ? lineOf(state.rows[id]) : ""));
+  const said = useId();
+  return (
+    <button
+      type="button"
+      data-bot={id}
+      aria-label={name}
+      aria-describedby={said}
+      aria-current={open ? "page" : undefined}
+      title={name}
+      onClick={go}
+      className={`flex h-12 w-full items-center gap-2 rounded-r2 px-1.5 text-left transition-colors duration-120 ${open ? "bg-on" : held ? "" : "hover:bg-hover"}`}
+    >
+      <span data-bot-face>
+        <SessionMark id={id} size={30} />
+      </span>
+      <span id={said} className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className={`truncate ${line || open || news ? "text-t1" : "text-t2"}`}>{name}</span>
+          {line && <span className={`truncate text-small transition-colors duration-120 ${news ? "text-t1" : "text-t3"}`}>{line}</span>}
+        </span>
+        <span className="grid h-[18px] min-w-4 flex-none items-center justify-items-end">{signal}</span>
+      </span>
+    </button>
+  );
+}
+
+/** A featured bot: its face, large, its light on the corner, and its name. As high as CELL (botLayout.ts). */
+export function BotCell(props: Props) {
+  const { id, held = false } = props;
+  const { name, light, open, news, signal, go } = useBot(props);
+  return (
+    <button
+      type="button"
+      data-bot={id}
+      aria-label={name}
+      aria-current={open ? "page" : undefined}
+      title={name}
+      onClick={go}
+      className={`flex h-21 min-w-0 flex-col items-center gap-1.5 rounded-r3 px-1 pt-2.5 transition-colors duration-120 ${open ? "bg-on" : held ? "w-full" : "hover:bg-hover"}`}
+    >
+      <span className="relative">
+        <span data-bot-face data-corner={signal ? light : undefined}>
+          <SessionMark id={id} size={44} />
+        </span>
+        <span className="absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center">{signal}</span>
+      </span>
+      <span className={`w-full truncate text-center text-small transition-colors duration-120 ${open || news ? "text-t1" : "text-t2"}`}>{name}</span>
+    </button>
+  );
+}

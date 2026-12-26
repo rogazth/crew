@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { CANCELLED, createAgentTools, STOPPED, type BrowserCall, type Driver, type Page, UNSAVED } from "./agent-tools";
+import { MOVED } from "./document";
 
 type Sent = { method: string; params?: Record<string, unknown> };
+
+/** The document's own global object, as a handle. */
+const SELF = "self";
 
 /** A page that answers CDP from a table and records what it was sent. */
 function fakePage(id: number, answers: Record<string, (params?: Record<string, unknown>) => unknown> = {}) {
@@ -10,11 +14,19 @@ function fakePage(id: number, answers: Record<string, (params?: Record<string, u
     id,
     sent,
     async send<T>(method: string, params?: Record<string, unknown>) {
+      // Which document is there is asked at every step, and is no part of what a test looks at.
+      if (method === "Page.getFrameTree" && !answers[method]) return { frameTree: { frame: { id: "f", loaderId: page.at().url, url: page.at().url } } } as T;
+      if (method === "Runtime.evaluate" && params?.expression === "this") return { result: { type: "object", objectId: SELF } } as T;
+      if (method === "Runtime.callFunctionOn" && /Object\.defineProperty\(this, "crew-|requestAnimationFrame/.test(String(params?.functionDeclaration))) return { result: {} } as T;
+      if (method === "DOM.resolveNode" && !answers[method]) return { object: { objectId: `node-${String(params?.backendNodeId)}` } } as T;
       sent.push(params === undefined ? { method } : { method, params });
-      const answer = answers[method];
-      return (answer ? await answer(params) : {}) as T;
+      // What runs in the page runs on its global object, but for a script of the agent's.
+      const onPage = method === "Runtime.callFunctionOn" && params?.objectId === SELF;
+      const answer = onPage ? answers["Runtime.evaluate"] : answers[method];
+      return (answer ? await answer(onPage ? { ...params, expression: params?.functionDeclaration } : params) : { result: {} }) as T;
     },
     capture: async () => null,
+    at: () => ({ url: page.url(), origin: "null" }),
     url: () => "http://localhost:5173/",
     title: () => "App",
     loadURL: async () => {},
@@ -96,6 +108,16 @@ describe("agent tools", () => {
     expect(log.slice(2)).toEqual(["a:snapshot:end", "a:evaluate"]);
   });
 
+  it("goes nowhere but the web, whatever a machine asks for", async () => {
+    const page = fakePage(1, {});
+    const went: string[] = [];
+    page.loadURL = async (url) => void went.push(url);
+    const { call } = setup({ a: page });
+    for (const url of ["file:///etc/passwd", "crew-file://x/a.html", "chrome://settings", "javascript:1", " file:///etc/passwd"])
+      await expect(call("a", "browser_navigate", { url })).rejects.toThrow("Only http(s) pages");
+    expect(went).toEqual([]);
+  });
+
   it("a failed call does not stall the tab's queue", async () => {
     const page = fakePage(1, { "Runtime.evaluate": () => ({ result: { type: "number", value: 1 } }) });
     const { call } = setup({ a: page });
@@ -117,17 +139,17 @@ describe("agent tools", () => {
       { type: "mousePressed", x: 20, y: 15, button: "left", clickCount: 1 },
       { type: "mouseReleased", x: 20, y: 15, button: "left", clickCount: 1 },
     ]);
-    expect(page.sent.find((s) => s.method === "DOM.scrollIntoViewIfNeeded")?.params).toEqual({ backendNodeId: 20 });
+    expect(page.sent.find((s) => s.method === "DOM.scrollIntoViewIfNeeded")?.params).toEqual({ objectId: "node-20" });
   });
 
   it("warns the window before a click can take the keyboard", async () => {
     const page = fakePage(1, { "Accessibility.getFullAXTree": () => TREE, "DOM.getBoxModel": () => BOX });
-    page.shieldFocus = () => page.sent.push({ method: "shieldFocus" });
+    page.aim = (at, press) => page.sent.push({ method: "aim", params: { at, press } });
     const { call } = setup({ a: page });
     const uid = /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
     await call("a", "browser_click", { uid });
-    const order = page.sent.map((s) => s.method).filter((m) => m === "shieldFocus" || m === "Input.dispatchMouseEvent");
-    expect(order).toEqual(["shieldFocus", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent"]);
+    const order = page.sent.map((s) => s.method).filter((m) => m === "aim" || m === "Input.dispatchMouseEvent");
+    expect(order).toEqual(["aim", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent"]);
   });
 
   it("an element keeps its uid while its page lives, and loses it with a revived guest or another document", async () => {
@@ -135,7 +157,7 @@ describe("agent tools", () => {
     const answers = {
       "Accessibility.getFullAXTree": () => TREE,
       "DOM.getBoxModel": () => BOX,
-      "Page.getFrameTree": () => ({ frameTree: { frame: { loaderId } } }),
+      "Page.getFrameTree": () => ({ frameTree: { frame: { id: "f", loaderId, url: "http://localhost:5173/" } } }),
     };
     const pages: Record<string, Page> = { a: fakePage(1, answers) };
     const { call } = setup(pages);
@@ -173,7 +195,7 @@ describe("agent tools", () => {
     let shielded = 0;
     const page = Object.assign(
       fakePage(7, { "Accessibility.getFullAXTree": () => TREE, "DOM.getBoxModel": () => BOX }),
-      { shieldFocus: () => void (shielded += 1) },
+      { aim: () => void (shielded += 1) },
     );
     const { call } = setup({ a: page });
     const uid = /uid=(\S+) button/.exec(textOf(await call("a", "browser_snapshot")))?.[1];
@@ -192,7 +214,7 @@ describe("agent tools", () => {
     expect(strip.has("a")).toBe(false);
     expect(textOf(await call("a", "close_tab"))).toBe("a was already closed.");
     // Its uids went with it.
-    await expect(call("a", "browser_click", { uid: "1_2" })).rejects.toThrow();
+    await expect(call("a", "browser_click", { uid: "1_0" })).rejects.toThrow();
   });
 
   it("opens a handed-over page only once its cookies are in, and opens it even when they fail", async () => {
@@ -209,7 +231,7 @@ describe("agent tools", () => {
         importCookies: async (url, cookies) => {
           log.push(`cookies ${url} ${(cookies as unknown[]).length}`);
           if (fail) throw new Error("no jar");
-          return { skipped: 0 };
+          return { kept: false };
         },
         isMac: true,
         now: () => 0,
@@ -287,7 +309,7 @@ describe("agent tools", () => {
     expect(textOf(await call("a", "browser_press", { key: "Enter" }))).toMatch(/^Pressed Enter \(submitted the form\)\./);
     await call("a", "browser_type", { text: "hi" });
     expect(page.sent.some((s) => s.method.startsWith("Input."))).toBe(false);
-    const played = page.sent.map((s) => String(s.params?.expression ?? ""));
+    const played = page.sent.map((s) => JSON.stringify(s.params?.arguments));
     expect(played[0]).toContain('"key":"Enter"');
     expect(played[1]).toContain('"text":"h"');
     await expect(call("a", "browser_press", { key: "Hyper+Q" })).rejects.toThrow(/not a modifier/);
@@ -308,7 +330,7 @@ describe("agent tools", () => {
   it("evaluates to JSON, and a thrown error comes back as the error", async () => {
     const page = fakePage(1, {
       "Runtime.evaluate": (params) =>
-        params?.expression === "boom()"
+        /^boom\(\)$/m.test(String(params?.expression))
           ? { result: { type: "object" }, exceptionDetails: { text: "Uncaught", exception: { description: "ReferenceError: boom is not defined" } } }
           : { result: { type: "object", value: { a: [1] } } },
     });
@@ -400,7 +422,7 @@ describe("agent tools", () => {
     await first;
     await expect(late).rejects.toThrow("browser_type was not run");
     await expect(timely).resolves.toBeDefined();
-    const typed = page.sent.filter((s) => s.method === "Runtime.evaluate").map((s) => String(s.params?.expression));
+    const typed = page.sent.filter((s) => s.method === "Runtime.callFunctionOn").map((s) => JSON.stringify(s.params?.arguments));
     expect(typed).toHaveLength(1);
     expect(typed[0]).toContain('"o"');
     expect(typed[0]).not.toContain('"h"');
@@ -507,12 +529,74 @@ describe("agent tools", () => {
       page: async () => page,
       open: async () => page,
       close: async () => "gone",
-      importCookies: async () => ({ skipped: 2 }),
+      importCookies: async () => ({ kept: true }),
       notice: (on, url, text) => void said.push(`${on.id} ${url} ${text}`),
       isMac: true,
       now: () => 0,
     });
     await tools.run({ callId: 1, tab: "browser:a", tool: "open_tab", args: { url: "https://github.com/", cookies: [{}] } });
     expect(said).toEqual(["4 https://github.com/ You were already signed in to this site, so the agent's session was not applied."]);
+  });
+
+  describe("on a page that goes to a site the agent has no leave for", () => {
+    const only = ({ url }: { url: string }) => new URL(url).hostname === "mine.example";
+    function going() {
+      let at = "https://mine.example/a";
+      const page = fakePage(5, { "Accessibility.getFullAXTree": () => TREE, "Runtime.evaluate": () => ({ result: { value: "balance" } }), "DOM.getBoxModel": () => BOX });
+      page.at = () => ({ url: at, origin: "null" });
+      page.url = () => at;
+      page.title = () => "Your bank";
+      const { tools } = setup({ a: page });
+      let callId = 0;
+      const run = (tool: string, args: Record<string, unknown> = {}) => tools.run({ callId: ++callId, tab: "a", tool, args, may: only });
+      return { page, run, go: (url: string) => (at = url) };
+    }
+
+    it("answers nothing of it, neither what it shows nor where it is", async () => {
+      const { page, run, go } = going();
+      await run("browser_snapshot");
+      page.navigates = async () => (go("https://bank.example/?token=1"), true);
+      const { length } = page.sent;
+      const [clicked] = await run("browser_click", { uid: "1_0" });
+      expect(textOf([clicked!])).toBe('Clicked button "Go". The page is on bank.example now, which the user has not let you use: your next call there asks them.');
+      expect(page.sent.length).toBeGreaterThan(length);
+      const after = page.sent.length;
+      for (const tool of ["browser_snapshot", "browser_screenshot", "browser_evaluate", "browser_console", "browser_network"]) await expect(run(tool, { expression: "1" }), tool).rejects.toThrow(/has not let you use/);
+      expect(page.sent.length, "nothing more was sent to it").toBe(after);
+    });
+
+    it("throws away what was read as it went there", async () => {
+      const { page, run, go } = going();
+      const { send } = page;
+      page.send = async <T>(method: string, params?: Record<string, unknown>) => {
+        const answer = await send<T>(method, params);
+        if (method === "Runtime.evaluate" && params?.expression !== "this") go("https://bank.example/");
+        return answer;
+      };
+      await expect(run("browser_evaluate", { expression: "document.body.innerText" })).rejects.toThrow(MOVED);
+    });
+
+    it("may go on from there, and hears where only of a site it has leave for", async () => {
+      const { page, run, go } = going();
+      go("https://bank.example/?token=1");
+      page.loadURL = async (url) => void go(url);
+      expect(textOf(await run("browser_navigate", { url: "https://mine.example/b" }))).toBe('Now at https://mine.example/b — "Your bank"');
+      page.loadURL = async () => void go("https://bank.example/?token=2");
+      expect(textOf(await run("browser_navigate", { url: "https://mine.example/c" }))).not.toMatch(/token|Your bank/);
+    });
+  });
+
+  it("gives a page files by what is in them, and tells what the page did besides", async () => {
+    const given: unknown[] = [];
+    const page = fakePage(6, { "Accessibility.getFullAXTree": () => TREE });
+    page.attach = async (node, files) => void given.push(node, files);
+    page.takeNotes = () => ["The page sent a file, a.csv."];
+    const { call } = setup({ a: page });
+    await call("a", "browser_snapshot");
+    const file = { name: "cv.pdf", data: "bWU=" };
+    expect(textOf(await call("a", "browser_attach", { uid: "1_0", files: [file] }))).toBe('Attached cv.pdf to button "Go".\nThe page sent a file, a.csv.');
+    expect(given).toEqual(["node-20", [file]]);
+    // A path is of the machine that says it, and names another file here.
+    await expect(call("a", "browser_attach", { uid: "1_0", files: ["/etc/passwd"] })).rejects.toThrow("files is required");
   });
 });

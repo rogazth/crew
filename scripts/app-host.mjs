@@ -8,11 +8,15 @@
 // is left in ~/.crew-dev/window for it to copy: Electron's code, and where the
 // app looks for its own crewd, a script that hands it this one's address
 // instead. The app cannot tell, so nothing in electron/ or src/ knows of this.
+//
+// With --installed, the Crew installed on this machine (~/.crew) joins the
+// window as a second machine, its real workspaces beside the empty dev ones.
+// Nothing here changes it: only the dev crewd's address book is written.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { compileElectron } from "./compile-electron.mjs";
 import { freePort, linked, root } from "./design-env.mjs";
@@ -48,6 +52,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => void quit(0
 
 let shell = await compileShell();
 let started = await crewdUp();
+await linkInstalled().catch((error) => console.error(`app:host: could not set up the installed Crew: ${error.message}`));
 publish();
 console.log(`\napp:host: the page on 127.0.0.1:${port}, crewd on 127.0.0.1:${CREWD_PORT}, data in ${data}\n`);
 
@@ -111,17 +116,61 @@ function startCrewd() {
 /** Waits for crewd and leaves its stand-in for the window: the line the app reads, then alive until the app closes its stdin. */
 async function crewdUp() {
   const child = crewd;
-  while (!(await listening()) && child.exitCode === null && child.signalCode === null) await new Promise((resolve) => setTimeout(resolve, 100));
-  const file = join(data, "token");
-  const token = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
-  const info = JSON.stringify({ url: `ws://127.0.0.1:${CREWD_PORT}`, token });
-  writeFileSync(join(bundle, "target/debug/crewd"), `#!/bin/sh\necho '${info}'\nexec cat >/dev/null\n`, { mode: 0o700 });
+  while (!(await listening("127.0.0.1", CREWD_PORT)) && child.exitCode === null && child.signalCode === null) await new Promise((resolve) => setTimeout(resolve, 100));
+  writeFileSync(join(bundle, "target/debug/crewd"), `#!/bin/sh\necho '${JSON.stringify(endpoint())}'\nexec cat >/dev/null\n`, { mode: 0o700 });
   return Date.now();
 }
 
-function listening() {
+/** Where the dev crewd answers, as the app reads it. */
+function endpoint() {
+  const file = join(data, "token");
+  return { url: `ws://127.0.0.1:${CREWD_PORT}`, token: existsSync(file) ? readFileSync(file, "utf8").trim() : "" };
+}
+
+/** Keeps the installed Crew in the dev crewd's address book, its token beside the window's code, for as long as --installed asks for it and it can be reached. */
+async function linkInstalled() {
+  const wanted = process.argv.includes("--installed");
+  const without = (why) => wanted && console.log(`app:host: going on without the installed Crew: ${why}`);
+  const file = join(homedir(), ".crew/data/daemon.json");
+  if (!existsSync(file)) return without("there is none running from ~/.crew");
+  const { url, token } = JSON.parse(readFileSync(file, "utf8"));
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+  const port = Number(new URL(url).port);
+  let why = null;
+  if (/^(127\.|localhost$|::1$)/.test(host)) why = "it listens on loopback only, where the Mac cannot reach it";
+  else if (!(await listening(host, port))) why = "it is not running";
+  const row = (await ask("remote_list")).find((item) => item.host === host && item.port === port);
+  if (!wanted || why) {
+    if (row) await ask("remote_delete", { id: row.id });
+    return why && without(why);
+  }
+  const { id } = row ?? (await ask("remote_upsert", { id: "", name: hostname(), host, port, user: "", ssh: "" }));
+  // "plain:" is how a dev build takes a token that never went through the keychain (electron/remote-tokens.ts).
+  writeFileSync(join(bundle, "remote-tokens.json"), JSON.stringify({ [id]: `plain:${token}` }), { mode: 0o600 });
+  console.log(`app:host: the installed Crew at ${host}:${port} is in the window as ${row?.name ?? hostname()}`);
+}
+
+/** One call to the dev crewd, as the window makes them. */
+function ask(method, params = {}) {
+  const { url, token } = endpoint();
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    socket.onopen = () => socket.send(JSON.stringify({ auth: token }));
+    socket.onclose = () => reject(new Error(`crewd did not answer ${method}`));
+    socket.onmessage = ({ data: text }) => {
+      const message = JSON.parse(text);
+      if (message.event === "hello") socket.send(JSON.stringify({ id: 1, method, params }));
+      if (message.id !== 1) return;
+      if (message.ok) resolve(message.result);
+      else reject(new Error(message.error));
+      socket.close();
+    };
+  });
+}
+
+function listening(host, port) {
   return new Promise((resolve) => {
-    const socket = connect(CREWD_PORT, "127.0.0.1", () => {
+    const socket = connect(port, host, () => {
       socket.destroy();
       resolve(true);
     });

@@ -8,7 +8,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { BrowserLeases, Workspace } from "../src/lib/protocol.ts";
-import { addRemote, enableSsh, launchCrew, remoteRequest, savedStrip, SSH_USER, waitFor, type RemoteDaemon } from "./harness.ts";
+import { agentAtWork, allowAll, letIn } from "./agents.ts";
+import { launchBrowser } from "./browser.ts";
+import { addRemote, enableSsh, remoteRequest, SSH_USER, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
 
 type Block = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
@@ -17,27 +19,25 @@ const FORM = `<!doctype html><title>Order</title>
 <label>Email <input id="email" value="old@example.com"></label>
 <button onclick="document.title = 'Sent ' + email.value">Send</button>`;
 
-/** A browser tool run on the machine as the user, waiting as long as a page load may take. */
-function remoteTool(remote: RemoteDaemon, workspaceId: string, tool: string, args: object = {}): Promise<Block[]> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${remote.port}`);
-    const timer = setTimeout(() => {
-      ws.close();
-      reject(new Error(`${tool}: no answer`));
-    }, 70_000);
-    ws.onopen = () => ws.send(JSON.stringify({ auth: remote.token }));
-    ws.onerror = () => reject(new Error(`${tool}: could not connect`));
-    ws.onmessage = (event) => {
-      const message = JSON.parse(String(event.data)) as { event?: string; id?: number; ok?: boolean; result?: Block[]; error?: string };
-      if (message.event === "hello") ws.send(JSON.stringify({ id: 1, method: "browser_tool", params: { workspaceId, tool, args } }));
-      if (message.id !== 1) return;
-      clearTimeout(timer);
-      ws.close();
-      if (message.ok) resolve(message.result ?? []);
-      else reject(new Error(message.error ?? tool));
-    };
-  });
+/** A session at work on the machine, that the person of each window let into their browser, and its tools. */
+async function agentOn(machine: RemoteDaemon, workspaceId: string, name: string, windows: { crew: Crew; machine: string }[]) {
+  const request = <T>(method: string, params: object = {}) => remoteRequest<T>(machine, method, params);
+  await request("settings_set", { key: "browser.user_access", value: "always", scope: "global" });
+  const agent = await agentAtWork(windows[0]!.crew, { name, on: { machine: machine.id, workspaceId, request } });
+  for (const { crew, machine } of windows) await letIn(crew, { machine, workspaceId, sessionId: agent.session.id });
+  return async (tool: string, args: object = {}): Promise<Block[]> => {
+    const { ok, text, pieces } = await agent.tool(tool, args);
+    if (!ok) throw new Error(text);
+    return pieces as Block[];
+  };
 }
+
+/** Whether the window has that page in a tab of that workspace, shown or not. */
+const has = (crew: Crew, workspaceId: string, tab: string) =>
+  crew.window.evaluate(([id, key]) => {
+    const { strips } = (JSON.parse(localStorage.getItem("crew:tabs") ?? "{}") as { state: { strips: Record<string, { right: { tabs: { key: string }[] } }> } }).state;
+    return strips[id!]?.right.tabs.some((tab) => tab.key === key) ?? false;
+  }, [workspaceId, tab] as const);
 
 const text = (blocks: Block[]) => blocks.map((block) => (block.type === "text" ? block.text : "")).join("\n");
 
@@ -48,7 +48,7 @@ test("an agent on a remote machine drives its workspace's tabs in this Mac's bro
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  const crew = await launchCrew();
+  const crew = await launchBrowser();
   let remote: RemoteDaemon | null = null;
   let closed = false;
   try {
@@ -58,7 +58,7 @@ test("an agent on a remote machine drives its workspace's tabs in this Mac's bro
     const web = await crew.makeRepo("web");
     const workspace = await remoteRequest<Workspace>(machine, "workspace_create", { name: "web", path: web });
     await crew.reload();
-    const tool = (name: string, args: object = {}) => remoteTool(machine, workspace.id, name, args);
+    let tool = await agentOn(machine, workspace.id, "Far", [{ crew, machine: machine.id }]);
 
     // Main links to the machine once it is in the address book; until then the machine says no Mac is there.
     const opened = await waitFor(() => tool("open_tab", { url: `http://localhost:${port}/order`, browser: "user" }).catch(() => null), {
@@ -70,8 +70,8 @@ test("an agent on a remote machine drives its workspace's tabs in this Mac's bro
     assert.ok(tab, text(opened));
     assert.match(text(opened), /over the network/);
 
-    // The tab is saved in this Mac's strip of the remote workspace, and the machine lists it from what main reports.
-    await waitFor(async () => (await savedStrip(crew, workspace.id))?.ids.includes(tab) ?? false, {
+    // The tab is in this Mac's strip of the remote workspace, and the machine lists it from what main reports.
+    await waitFor(() => has(crew, workspace.id, tab), {
       message: "the new tab is in this Mac's strip of the remote workspace",
     });
     const listed = await waitFor(async () => {
@@ -102,11 +102,8 @@ test("an agent on a remote machine drives its workspace's tabs in this Mac's bro
     assert.deepEqual(leases.leases.map((lease) => lease.tab), [tab]);
 
     // This Mac's own tabs are not the machine's to drive, whatever id it names.
-    const [mine] = crew.workspaces;
-    assert.ok(mine);
-    const local = text(await crew.request<Block[]>("browser_tool", { workspaceId: mine.id, tool: "open_tab", args: { url: `http://127.0.0.1:${port}/mine`, browser: "user" } }));
-    const localTab = /Opened (browser:\S+)/.exec(local)?.[1];
-    assert.ok(localTab, local);
+    await allowAll(crew);
+    const localTab = await (await agentAtWork(crew, { name: "Near", shown: false })).open(`http://127.0.0.1:${port}/mine`);
     await assert.rejects(tool("browser_snapshot", { tab: localTab }), /There is no tab/);
     assert.ok(!text(await tool("list_tabs")).includes(localTab), "the machine does not see this Mac's tab");
 
@@ -115,16 +112,21 @@ test("an agent on a remote machine drives its workspace's tabs in this Mac's bro
     const api = await remoteRequest<Workspace>(machine, "workspace_create", { name: "api", path: await crew.makeRepo("api") });
     // The window shows it (the user made it there); main's own list of the machine's workspaces is still the old one.
     await crew.reload();
-    const fresh = text(await remoteTool(machine, api.id, "open_tab", { url: `http://localhost:${port}/api`, browser: "user" }));
+    // A window that loads again has no browser to give until it is up.
+    const there = await agentOn(machine, api.id, "New there", [{ crew, machine: machine.id }]);
+    const opening = () => there("open_tab", { url: `http://localhost:${port}/api`, browser: "user" }).catch(() => null);
+    const fresh = text(await waitFor(opening, { timeout: 20_000, interval: 250, message: "open_tab reaches the window again" }));
     const freshTab = /Opened (browser:\S+)/.exec(fresh)?.[1];
     assert.ok(freshTab, fresh);
-    await waitFor(async () => (await savedStrip(crew, api.id))?.ids.includes(freshTab) ?? false, {
+    await waitFor(() => has(crew, api.id, freshTab), {
       message: "the new workspace's tab is in its strip",
     });
 
     // The machine restarts: main dials it again, reports the tabs, and the tab drives as before.
     await machine.stop();
     await machine.start();
+    // What it had at work went with it.
+    tool = await waitFor(() => agentOn(machine, workspace.id, "Far again", [{ crew, machine: machine.id }]).catch(() => null), { timeout: 40_000, interval: 500, message: "a session is at work there again" });
     // The page may be loading again as the machine comes back, so it is read until it shows.
     await waitFor(async () => /heading "Order"/.test(text(await tool("browser_snapshot", { tab }))), {
       timeout: 40_000,
@@ -132,9 +134,15 @@ test("an agent on a remote machine drives its workspace's tabs in this Mac's bro
       message: "the tab drives again once the machine is back",
     });
 
+    // By whatever address it says its own computer, that is the machine and never this one.
+    for (const [at, host] of ["0.0.0.0", "127.8.8.8", "[::1]", "[::ffff:127.0.0.1]"].entries())
+      assert.match(text(await tool("open_tab", { url: `http://${host}:${port}/own-${at}`, browser: "user" }).catch((error: Error) => [{ type: "text", text: error.message }])), /devbox\.localhost/, host);
+
     // Crew closes: the machine says no Mac is connected, rather than to open a Crew it does not have.
     await crew.close();
     closed = true;
+    // The session's own way in went with the sandbox: it is the machine that answers, whoever asks.
+    tool = (name, args = {}) => remoteRequest<Block[]>(machine, "browser_tool", { workspaceId: workspace.id, tool: name, args });
     const empty = await waitFor(async () => {
       const list = text(await tool("list_tabs"));
       return list.includes("No Mac with Crew open") ? list : null;
@@ -157,15 +165,16 @@ test("two Macs on one machine: a tab opens where the user was last, each drives 
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  const ada = await launchCrew();
-  const studio = await launchCrew();
+  const ada = await launchBrowser();
+  const studio = await launchBrowser();
   let remote: RemoteDaemon | null = null;
   let stopped: number | null = null;
   try {
     remote = await addRemote(ada, "devbox");
     const machine = remote;
     await enableSsh(studio);
-    await studio.window.evaluate((input) => window.crewHost!.remotes!.add(input), {
+    if (process.platform === "linux") await studio.app.evaluate(({ safeStorage }) => safeStorage.setUsePlainTextEncryption(true));
+    const { id: other } = await studio.window.evaluate((input) => window.crewHost!.remotes!.add(input), {
       id: "",
       name: "devbox",
       host: "127.0.0.1",
@@ -177,7 +186,7 @@ test("two Macs on one machine: a tab opens where the user was last, each drives 
     const workspace = await remoteRequest<Workspace>(machine, "workspace_create", { name: "web", path: web });
     await ada.reload();
     await studio.reload();
-    const tool = (name: string, args: object = {}) => remoteTool(machine, workspace.id, name, args);
+    const tool = await agentOn(machine, workspace.id, "Far", [{ crew: ada, machine: machine.id }, { crew: studio, machine: other }]);
     const focus = (crew: typeof ada) =>
       crew.app.evaluate(({ app, BrowserWindow }) => void app.emit("browser-window-focus", {}, BrowserWindow.getAllWindows()[0]));
     const openOn = async (crew: typeof ada, path: string) => {
@@ -192,14 +201,14 @@ test("two Macs on one machine: a tab opens where the user was last, each drives 
       return tab;
     };
     const stripHas = (crew: typeof ada, tab: string) =>
-      waitFor(async () => (await savedStrip(crew, workspace.id))?.ids.includes(tab) ?? false, { message: `${tab} is in that Mac's strip` });
+      waitFor(() => has(crew, workspace.id, tab), { message: `${tab} is in that Mac's strip` });
 
     // Both Macs are hosts at once: each new tab opens on the Mac the user was at last.
     const onStudio = await openOn(studio, "/studio");
     await stripHas(studio, onStudio);
     const onAda = await openOn(ada, "/ada");
     await stripHas(ada, onAda);
-    assert.ok(!(await savedStrip(studio, workspace.id))?.ids.includes(onAda), "each tab is on one Mac only");
+    assert.ok(!(await has(studio, workspace.id, onAda)), "each tab is on one Mac only");
 
     // The machine lists both and drives each on its own Mac.
     const list = await waitFor(async () => {

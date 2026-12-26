@@ -108,8 +108,9 @@ export function iconCache({ dir, fetch, now = Date.now }: { dir: string; fetch: 
     return work;
   }
 
+  // The window reads a logo's points, to know whether it is seen on what it is drawn on (src/kit/logoGround.ts).
   const answer = (meta: Meta, body: Buffer) =>
-    new Response(new Uint8Array(body), { headers: { "content-type": meta.type ?? "application/octet-stream", "cache-control": "no-store" } });
+    new Response(new Uint8Array(body), { headers: { "content-type": meta.type ?? "application/octet-stream", "cache-control": "no-store", "access-control-allow-origin": "*" } });
 
   return {
     async serve(request) {

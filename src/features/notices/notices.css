@@ -1,0 +1,100 @@
+/* A stack at the foot of the middle (shell.css, .win-notices): the newest in front and lowest, 324 wide, and two that peek 10 over it,
+   each a twentieth smaller. With the pointer over them, or the focus in them, they stand one over the other, 10 apart. Base UI says the numbers.
+   Only they take the pointer: what is beside them and between them is the page's. In a narrow middle they leave a terminal its prompt. */
+.notices {
+  position: absolute;
+  bottom: 0;
+  right: 17px; /* the middle's border, and 16 */
+  width: min(324px, 60%);
+  outline: none;
+}
+
+.notice {
+  --at: calc(var(--toast-index) * -10px);
+
+  position: absolute;
+  inset: auto 0 0;
+  z-index: calc(100 - var(--toast-index));
+  height: var(--toast-frontmost-height, var(--toast-height));
+  pointer-events: auto;
+  outline: none;
+  touch-action: none;
+  transform: translate(var(--toast-swipe-movement-x), var(--at)) scale(calc(1 - var(--toast-index) * 0.05));
+  transform-origin: top;
+  transition:
+    transform 400ms var(--ease),
+    height 400ms var(--ease),
+    opacity 200ms;
+}
+.notices[data-apart] .notice {
+  --at: calc(var(--toast-offset-y) * -1 - var(--toast-index) * 10px);
+
+  height: var(--toast-height);
+  transform: translate(var(--toast-swipe-movement-x), var(--at));
+}
+.notice-opens:hover .notice-in {
+  background: var(--hover);
+}
+.notice:focus-visible {
+  box-shadow: var(--focusring), var(--float);
+}
+.notice[data-limited] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* One comes from below, and goes where it was thrown or where it is. */
+.notices .notice[data-starting-style] {
+  opacity: 0;
+  transform: translateY(16px) scale(0.98);
+}
+.notice[data-ending-style] {
+  opacity: 0;
+  pointer-events: none;
+}
+.notices .notice[data-ending-style][data-swipe-direction="right"] {
+  transform: translate(calc(var(--toast-swipe-movement-x) + 100%), var(--at));
+}
+.notices .notice[data-ending-style][data-swipe-direction="left"] {
+  transform: translate(calc(var(--toast-swipe-movement-x) - 100%), var(--at));
+}
+
+.notice-in {
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  transition:
+    opacity 200ms,
+    background-color 120ms;
+}
+/* Only the edge of those behind shows. */
+.notices:not([data-apart]) .notice-in[data-behind] {
+  opacity: 0;
+}
+
+/* It hangs on the corner, so it covers no word and takes no room. */
+.notice-x {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.notice-x::before {
+  position: absolute;
+  inset: -4px;
+  content: "";
+}
+.notice:is(:hover, :focus-visible) .notice-x,
+.notice-x:focus-visible {
+  pointer-events: auto;
+  opacity: 1;
+}
+
+/* A page of the browser takes every move over it, and the window would not hear the pointer leave one of these for it: until it has, the pages let it by. */
+.win:has(.notice:hover) webview {
+  pointer-events: none;
+}

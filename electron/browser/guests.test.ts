@@ -43,6 +43,7 @@ class FakeContents extends EventEmitter {
   print = vi.fn();
   url = "https://a.com/";
   getURL = () => this.url;
+  getTitle = () => "Sign in";
   getUserAgent = () => "Chrome";
   setUserAgent = vi.fn();
   session: unknown = { getUserAgent: () => "Chrome" };
@@ -75,6 +76,7 @@ vi.mock("electron", () => {
       onBeforeRequest: (handler: (details: unknown, callback: (response: unknown) => void) => void) => {
         electron.beforeRequest = handler;
       },
+      onResponseStarted: vi.fn(),
     },
     on: (name: string, handler: (...args: unknown[]) => void) => electron.sessionHandlers.set(name, handler),
     clearStorageData: electron.clearStorageData,
@@ -113,6 +115,11 @@ vi.mock("electron", () => {
     },
   };
 });
+
+/** The window a page's popup is in. */
+const popupWindow = (webContents: FakeContents) => Object.assign(new EventEmitter(), { webContents, isDestroyed: () => false, setTitle: vi.fn(), showInactive: vi.fn() });
+/** The person presses something in a page. */
+const press = (contents: FakeContents) => contents.emit("input-event", {}, { type: "mouseDown" });
 
 type Guests = typeof import("./guests");
 
@@ -334,8 +341,49 @@ describe("the sign-in's user agent", () => {
 });
 
 describe("popups and navigation", () => {
-  const open = (guest: FakeContents, url: string, disposition = "foreground-tab", features = "") =>
+  const openUnasked = (guest: FakeContents, url: string, disposition = "foreground-tab", features = "") =>
     guest.openHandler?.({ url, disposition, features, frameName: "", referrer: {} }) as { action: string };
+  const open = (guest: FakeContents, ...what: [url: string, disposition?: string, features?: string]) => {
+    press(guest);
+    return openUnasked(guest, ...what);
+  };
+
+  it("opens one for a press, and holds back the rest", () => {
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const guest = didAttach();
+    const opened = () => host.sent.filter(([channel]) => channel === "browser:open-tab").length;
+    openUnasked(guest, "https://ad.com/");
+    openUnasked(guest, "https://ad.com/w", "new-window", "width=400");
+    openUnasked(guest, "mailto:a@b.c");
+    expect(opened()).toBe(0);
+    expect(electron.openExternal).not.toHaveBeenCalled();
+    expect(host.sent).toContainEqual(["browser:held-back", { openerId: guest.id, url: "https://ad.com/" }]);
+    open(guest, "https://b.com/");
+    openUnasked(guest, "https://b.com/2");
+    expect(opened()).toBe(1);
+    guest.emit("before-input-event", { preventDefault() {} }, { type: "keyDown", key: "Enter", code: "Enter", isAutoRepeat: false });
+    openUnasked(guest, "https://b.com/3");
+    expect(opened()).toBe(2);
+  });
+
+  it("takes a popup's question with it, and says whose it is", async () => {
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const guest = didAttach();
+    const popup = new FakeContents();
+    const window = popupWindow(popup);
+    popup.url = "https://accounts.google.com.evil.io/x";
+    guest.emit("did-create-window", window);
+    const event = { preventDefault: vi.fn() };
+    window.emit("page-title-updated", event, "Sign in - Google Accounts");
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(window.setTitle).toHaveBeenLastCalledWith("accounts.google.com.evil.io: Sign in");
+    const answered = new Promise((resolve) => electron.permissionRequest?.(popup, "geolocation", resolve, { requestingUrl: popup.url, isMainFrame: true }));
+    await vi.waitFor(() => expect(prompts()).toHaveLength(1));
+    expect(prompts()[0]).toMatchObject({ webContentsId: guest.id });
+    popup.destroy();
+    expect(await answered).toBe(false);
+    expect(host.sent).toContainEqual(["browser:prompt-gone", prompts()[0]?.id]);
+  });
 
   it("turns target=_blank into a tab beside its opener", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
@@ -390,9 +438,9 @@ describe("popups and navigation", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();
     const first = new FakeContents();
-    guest.emit("did-create-window", { webContents: first });
+    guest.emit("did-create-window", popupWindow(first));
     const second = new FakeContents();
-    first.emit("did-create-window", { webContents: second });
+    first.emit("did-create-window", popupWindow(second));
     expect(second.openHandler).not.toBeNull();
     const event = { url: "file:///etc/passwd", prevented: false, preventDefault() { this.prevented = true; } };
     second.emit("will-navigate", event);
@@ -417,9 +465,13 @@ describe("popups and navigation", () => {
     expect(navigate(guest, "https://b.com/")).toBe(false);
     expect(navigate(guest, "file:///etc/passwd")).toBe(true);
     expect(navigate(guest, "mailto:a@b.c")).toBe(true);
-    expect(electron.openExternal).toHaveBeenCalledWith("mailto:a@b.c");
+    // The mail app is for who pressed something in the page, once for each press.
+    expect(electron.openExternal).not.toHaveBeenCalled();
+    guest.emit("input-event", {}, { type: "mouseDown" });
+    for (let i = 0; i < 3; i++) navigate(guest, "mailto:a@b.c");
+    expect(electron.openExternal.mock.calls).toEqual([["mailto:a@b.c"]]);
     const popup = new FakeContents();
-    guest.emit("did-create-window", { webContents: popup });
+    guest.emit("did-create-window", popupWindow(popup));
     expect(navigate(popup, "javascript:alert(1)")).toBe(true);
   });
 });
@@ -457,7 +509,7 @@ describe("the context menu", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, linkURL: "https://b.com/" });
-    click("Open Link in Incognito Tab");
+    click("Open Link in Private Tab");
     expect(host.sent).toContainEqual([
       "browser:open-tab",
       { url: "https://b.com/", background: true, openerId: guest.id, incognito: true },
@@ -468,7 +520,7 @@ describe("the context menu", () => {
     willAttach({ ...INCOGNITO, src: "https://a.com" });
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, linkURL: "https://b.com/" });
-    expect(labels()).not.toContain("Open Link in Incognito Tab");
+    expect(labels()).not.toContain("Open Link in Private Tab");
     click("Open Link in New Tab");
     expect(host.sent).toContainEqual([
       "browser:open-tab",
@@ -600,7 +652,7 @@ describe("downloads", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();
     const popup = new FakeContents();
-    guest.emit("did-create-window", { webContents: popup });
+    guest.emit("did-create-window", popupWindow(popup));
     electron.sessionHandlers.get("will-download")?.({}, downloadItem(), popup);
     expect(reports()[0]).toMatchObject({ webContentsId: guest.id });
   });
@@ -927,11 +979,33 @@ describe("remote machines", () => {
 
   it("keeps a subresource's URL and names the machine in a header instead", () => {
     const guest = remotePage();
+    guest.url = "http://sandbox.localhost:4000/";
     expect(request("http://localhost:4000/api", guest.id, "xhr")).toEqual({});
     expect(headers("http://localhost:4000/api", guest.id)).toMatchObject({ "x-crew-machine": "sandbox" });
     // Only plain HTTP shows its headers to the relay.
     expect(headers("https://localhost:4000/api", guest.id)).not.toHaveProperty("x-crew-machine");
     expect(headers("http://example.com/", guest.id)).not.toHaveProperty("x-crew-machine");
+  });
+
+  it("asks before a page from the web reaches an app on this computer or on its machine, and remembers it", async () => {
+    await guests.setMachines(new Map([["sandbox", null]]));
+    const guest = remotePage();
+    const xhr = (url: string) => new Promise((resolve) => electron.beforeRequest?.({ id: 1, url, webContentsId: guest.id, resourceType: "xhr", initiatorOrigin: "https://a.com" }, resolve));
+    const first = xhr("http://localhost:4000/api");
+    await vi.waitFor(() => expect(prompts()).toHaveLength(1));
+    expect(prompts()[0]).toMatchObject({ kind: "permission", origin: "https://a.com", permissions: ["machine-apps"], machine: "sandbox" });
+    await answer(prompts()[0]?.id, { allow: true, remember: true });
+    expect(await first).toEqual({});
+    expect(await xhr("http://sandbox.localhost:4000/api")).toEqual({});
+    // The relay hears of a machine only from plain HTTP: the rest goes to this computer.
+    const socket = xhr("ws://localhost:4000/");
+    await vi.waitFor(() => expect(prompts()).toHaveLength(2));
+    expect(prompts()[1]).toMatchObject({ permissions: ["local-apps"] });
+    await answer(prompts()[1]?.id, { allow: false, remember: true });
+    expect(await socket).toEqual({ cancel: true });
+    expect(await xhr("http://127.0.0.1.:4000/")).toEqual({});
+    guests.setSitePermissions({});
+    await guests.setMachines(new Map());
   });
 
   it("drops a machine header a page wrote itself", () => {

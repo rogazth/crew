@@ -1,0 +1,47 @@
+import { Popover } from "@base-ui/react/popover";
+import { useRef, useState } from "react";
+import { Asking } from "./Asking";
+import { Button } from "./Button";
+import type { IconName } from "./Icon";
+import { IconButton } from "./IconButton";
+import { besideIt } from "./passFocus";
+import { PopCard } from "./PopCard";
+
+type AskFirstProps = {
+  icon: IconName;
+  label: string;
+  question: string;
+  /** What the answer that goes on says. */
+  yes: string;
+  /** What went wrong as it was done, said where it was asked. */
+  problem?: string | undefined;
+  disabled?: boolean;
+  onYes: () => Promise<unknown>;
+};
+
+/** A button for what can't be undone: it asks, in the same place. */
+export function AskFirst({ icon, label, question, yes, problem, disabled = false, onYes }: AskFirstProps) {
+  const [step, setStep] = useState<"ask" | "tried" | "busy">("ask");
+  const button = useRef<HTMLButtonElement>(null);
+  const go = async () => {
+    const next = besideIt(button.current!);
+    setStep("busy");
+    await onYes();
+    setStep("tried");
+    // What it was on may have gone with it.
+    requestAnimationFrame(() => button.current ?? next?.focus({ preventScroll: true }));
+  };
+  return (
+    <Popover.Root onOpenChange={(open) => open && setStep("ask")}>
+      <Popover.Trigger ref={button} disabled={disabled} render={<IconButton icon={icon} label={label} />} />
+      <PopCard label={question} align="end">
+        <Asking question={question} problem={step === "tried" ? problem : undefined}>
+          <Popover.Close render={<Button small look="quiet" />}>Cancel</Popover.Close>
+          <Button small busy={step === "busy"} onClick={() => void go()}>
+            <span className="text-bad">{yes}</span>
+          </Button>
+        </Asking>
+      </PopCard>
+    </Popover.Root>
+  );
+}

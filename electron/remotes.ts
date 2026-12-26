@@ -8,10 +8,11 @@ import { LOCAL } from "../src/lib/client/route";
 import { isMachineAlias } from "../src/lib/browser/machines";
 import type { RemoteEnv } from "../src/lib/protocol";
 import { compareVersions, DEFAULT_PORT, INSTALL_JOB, type InstallInput, type ManualRemote, type RemoteUpdateResult, type RemoteUpdateState } from "../src/lib/remotes";
+import { setAliases } from "./browser/aliases";
 import { setRemoteResolver } from "./browser/files";
 import { setMachines } from "./browser/guests";
 import type { Upstream } from "./browser/remote-proxy";
-import type { Machine } from "./browser/remote-hosts";
+import type { Machine } from "./browser/machine-hosts";
 import { release } from "./build-info";
 import { channelOf } from "./channel";
 import { daemonLogs, installDaemon, InstallCancelled, remoteLayout, peek, removeDaemon, restartDaemon, reviveDaemon, rpc, sshDestination, type SshTarget } from "./remote-ssh";
@@ -416,12 +417,19 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
   /** Each machine the window knows, by alias; one not connected, or with no proxy, is kept with none. */
   ipcMain.handle(CHANNELS.machines, async (_event, list: unknown) => {
     if (!Array.isArray(list)) return;
+    setAliases(new Map((list.slice(0, 64) as Array<{ alias?: unknown; envId?: unknown }>).flatMap((item) => (typeof item?.envId === "string" && isMachineAlias(item.alias) ? [[item.envId, item.alias] as const] : []))));
     const rows = await localRpc<RemoteEnv[]>(getDaemon, "remote_list", {}).catch(() => []);
     const machines = new Map<string, Upstream | null>();
     for (const item of list.slice(0, 64) as Array<{ alias?: unknown; envId?: unknown; socksPort?: unknown }>) {
       if (typeof item !== "object" || item === null || !isMachineAlias(item.alias)) continue;
-      const row = rows.find((candidate) => candidate.id === item.envId);
       const port = item.socksPort;
+      // The window's own crewd is on another computer, behind the port it is reached at: its proxy is behind the next one.
+      const own = item.envId === LOCAL ? getDaemon() : null;
+      if (own && typeof port === "number") {
+        machines.set(item.alias, { host: "127.0.0.1", port: Number(new URL(own.url).port) + 1, token: own.token });
+        continue;
+      }
+      const row = rows.find((candidate) => candidate.id === item.envId);
       const token = row && typeof port === "number" ? await getToken(row.id) : null;
       if (!row || !token || typeof port !== "number") {
         machines.set(item.alias, null);

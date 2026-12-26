@@ -1,0 +1,495 @@
+/* A chat: the talk that scrolls, and the foot where it is answered. It lays out by its own width, wherever it is. */
+.chat {
+  container: chat / inline-size;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+/* The foot is as wide as the talk and a little more, so what is written in it lines up with what is said. It takes room only for what is in it. */
+.chat-foot:not(:empty) {
+  width: 100%;
+  max-width: 728px;
+  flex: none;
+  margin-inline: auto;
+  padding: 0 16px 12px;
+}
+
+/* Nothing was said yet: the composer is in the middle, a little up, and what it asks over it. The field grows down from there. */
+.chat[data-fresh]::before {
+  content: "";
+  flex: 0 1 calc(round(down, 50%, 1px) - 118px);
+}
+.chat[data-fresh] > .chat-foot {
+  position: relative;
+}
+.chat-next {
+  position: absolute;
+  inset: auto 0 calc(100% + 20px);
+  text-align: center;
+  font-size: 23px;
+  font-weight: 560;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+  color: var(--t1);
+}
+
+/* Who the bot is, over what was said and never on it. */
+.chat-door {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  padding: 2px 16px 4px;
+
+  button {
+    display: flex;
+    height: 30px;
+    align-items: center;
+    gap: 7px;
+    padding: 0 11px 0 6px;
+    border-radius: 15px;
+    font-size: 13px;
+    color: var(--t2);
+    transition:
+      background-color 120ms,
+      color 120ms;
+  }
+  button:is(:hover, [aria-expanded="true"]) {
+    background: var(--on);
+    color: var(--t1);
+  }
+}
+
+.talk {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.talk-view {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 28px 0;
+  outline: none;
+  scrollbar-width: none;
+}
+.talk-rows {
+  max-width: 672px;
+  margin-inline: auto;
+  padding-bottom: 30px;
+  font-size: 14.5px;
+  line-height: 22px;
+  color: var(--t1);
+  user-select: text;
+
+  button,
+  .talk-actions {
+    user-select: none;
+  }
+}
+@container chat (max-width: 520px) {
+  .talk-view {
+    padding-inline: 16px;
+  }
+  .chat-foot:not(:empty) {
+    padding-inline: 8px;
+  }
+}
+
+/* A row is laid out and painted only near the screen. The chat's last ones always are, so it opens at its end without a jump. Its room is
+   inside it, and what it shows with the pointer may go a little out of it. */
+.talk-row {
+  --room: 0px;
+  position: relative;
+  padding-top: var(--room);
+  overflow-clip-margin: 28px;
+  contain-intrinsic-block-size: auto 80px;
+}
+.talk-row[data-far] {
+  content-visibility: auto;
+}
+.talk-row:hover,
+.talk-row:focus-within {
+  z-index: 1;
+}
+.talk-row[data-gap="tight"] {
+  --room: 4px;
+}
+.talk-row[data-gap="close"] {
+  --room: 8px;
+}
+.talk-row[data-gap="near"] {
+  --room: 14px;
+}
+.talk-row[data-gap="far"] {
+  --room: 22px;
+}
+.talk-day {
+  padding: 24px 0 18px;
+  font-size: 12.5px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--t3);
+}
+.talk-row:first-child > .talk-day {
+  padding-top: 4px;
+}
+
+/* The message a chat was opened at, for as long as it takes to find it. Without motion the tone is there, whole, and then it is not. */
+[data-found] {
+  position: relative;
+  z-index: 0;
+
+  &::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: calc(var(--room) - 7px) -10px -7px;
+    border-radius: 8px;
+    background: var(--on);
+    animation: chat-found 2400ms var(--ease) forwards;
+  }
+}
+.talk-row[data-found][data-gap="day"]::before {
+  top: 51px;
+}
+.chat-opened [data-found]::before {
+  inset-block: -4px;
+}
+@keyframes chat-found {
+  40% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* What was said. */
+.talk-text {
+  position: relative;
+}
+.talk-bubbles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  justify-items: start;
+}
+.talk-bubble {
+  position: relative;
+  max-width: min(82%, 100% - 36px);
+}
+.talk-fill {
+  padding: 8px 13px;
+  border-radius: 12px;
+  background: var(--box);
+  overflow-wrap: anywhere;
+}
+.talk-row[data-by="me"] .talk-bubbles {
+  justify-items: end;
+}
+.talk[data-bot] {
+  .talk-row:not([data-by="me"]) {
+    padding-left: 32px;
+  }
+  .talk-row[data-by="agent"] .talk-fill {
+    background: var(--card);
+    box-shadow: var(--lift);
+  }
+  .talk-row[data-last][data-by="agent"] .talk-bubble:last-child > .talk-fill {
+    border-bottom-left-radius: 5px;
+  }
+  .talk-row[data-last][data-by="me"] .talk-bubble:last-child > .talk-fill {
+    border-bottom-right-radius: 5px;
+  }
+}
+.talk-face {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+}
+
+/* When it was said, and Copy. They are over what is there and move nothing: beside a bubble, and under the end of words with no bubble. */
+.talk-actions {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--t3);
+  opacity: 0;
+  transition: opacity 120ms;
+
+  button {
+    width: 24px;
+    height: 24px;
+  }
+}
+:is(.talk-text, .talk-bubble):hover > .talk-actions,
+.talk-actions:focus-within {
+  opacity: 1;
+}
+.talk-bubble > .talk-actions {
+  top: 50%;
+  left: calc(100% + 6px);
+  flex-direction: row-reverse;
+  translate: 0 -50%;
+}
+.talk-row[data-by="me"] .talk-actions {
+  right: calc(100% + 6px);
+  left: auto;
+  flex-direction: row;
+}
+.talk-text > .talk-actions {
+  top: calc(100% - 4px);
+  right: 0;
+  padding: 1px 1px 1px 9px;
+  border-radius: 8px;
+  background: var(--pop);
+  box-shadow: var(--lift);
+}
+@container chat (max-width: 520px) {
+  .talk-bubble > .talk-actions > time {
+    display: none;
+  }
+}
+
+/* What was done: one quiet line, and its steps under it. */
+.talk-work {
+  display: flex;
+  width: fit-content;
+  max-width: calc(100% + 20px);
+  height: 28px;
+  align-items: center;
+  gap: 8px;
+  margin: -3px -10px;
+  padding-inline: 10px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  line-height: 18px;
+  text-align: left;
+  color: var(--t2);
+}
+button.talk-work {
+  transition:
+    color 120ms,
+    background-color 120ms;
+}
+button.talk-work:hover {
+  background: var(--on);
+}
+.talk-work.text-bad {
+  color: var(--bad);
+}
+.talk-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.chat-line {
+  display: flex;
+  max-width: 100%;
+  min-height: 22px;
+  align-items: center;
+  gap: 9px;
+  font-size: 13.5px;
+  line-height: 18px;
+  text-align: left;
+  color: var(--t2);
+}
+button.chat-line {
+  border-radius: 5px;
+  transition: color 120ms;
+}
+.chat-opens:not(.text-bad):hover {
+  color: var(--t1);
+}
+.chat-chevron {
+  color: var(--t3);
+  transition: rotate 160ms var(--ease);
+}
+[aria-expanded="true"] > .chat-chevron {
+  rotate: 90deg;
+}
+/* What a line opens, under its words. */
+.chat-opened {
+  padding: 6px 0 4px;
+  animation: chat-in 160ms var(--ease);
+}
+.chat-line + .chat-opened {
+  padding-left: 24px;
+}
+@keyframes chat-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* What a step holds. */
+.talk-output {
+  max-height: 220px;
+  overflow: auto;
+  padding: 9px 14px;
+  border-radius: 8px;
+  background: var(--box);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t2);
+  outline: none;
+  overscroll-behavior: auto;
+  scrollbar-width: none;
+
+  pre {
+    width: max-content;
+    min-width: 100%;
+    font: inherit;
+  }
+  pre + pre {
+    margin-top: 8px;
+  }
+  del {
+    color: var(--t3);
+    text-decoration: none;
+  }
+  ins {
+    color: var(--t1);
+    text-decoration: none;
+  }
+}
+.talk-output:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--t3);
+}
+.talk-thought {
+  max-height: 320px;
+  overflow-y: auto;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--t2);
+  scrollbar-width: none;
+}
+.talk-todo {
+  display: grid;
+  gap: 4px;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--t2);
+
+  li {
+    display: flex;
+    gap: 9px;
+  }
+  li > span {
+    height: 20px;
+  }
+  li[data-status="completed"] {
+    color: var(--t3);
+  }
+  li[data-status="inProgress"] {
+    color: var(--t1);
+  }
+  i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentcolor;
+  }
+}
+.talk-note {
+  font-size: 13.5px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--t3);
+}
+.talk-note.text-bad {
+  color: var(--bad);
+}
+
+.talk-files {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.md + .talk-files {
+  margin-top: 10px;
+}
+.talk-row[data-by="me"] .talk-files {
+  justify-content: flex-end;
+}
+.talk-output + .talk-files {
+  margin-top: 6px;
+}
+
+/* Back to the end. */
+.talk-end {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  width: 32px;
+  height: 32px;
+  margin-left: -16px;
+  border-radius: 50%;
+  background: var(--pop);
+  box-shadow: var(--float);
+  color: var(--t2);
+  opacity: 0;
+  translate: 0 6px;
+  transition:
+    opacity 160ms var(--ease),
+    translate 160ms var(--ease);
+}
+.talk-end[data-on] {
+  opacity: 1;
+  translate: none;
+}
+
+.chat-off {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--t2);
+}
+
+/* A chat most often opens before this shows. */
+.chat-loading {
+  display: flex;
+  width: 100%;
+  max-width: 728px;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  margin-inline: auto;
+  padding: 24px 28px;
+  animation: chat-in 200ms 150ms backwards;
+
+  i {
+    height: 12px;
+    flex: none;
+    border-radius: 5px;
+    background: var(--box);
+  }
+  i:first-child {
+    height: 40px;
+    margin-bottom: 14px;
+    align-self: flex-end;
+    border-radius: 12px;
+  }
+  i:nth-child(5) {
+    margin-bottom: 20px;
+  }
+}
+.chat-late {
+  animation: chat-in 200ms 800ms backwards;
+}

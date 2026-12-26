@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  addressParts,
   DEFAULT_SEARCH,
   displayUrl,
-  filePathOf,
   isWebUrl,
   resolveAddress,
   sameDocument,
+  siteName,
   siteSecurity,
   unicodeHost,
   type Address,
@@ -50,6 +49,10 @@ describe("resolveAddress", () => {
     ["file:///tmp/a%20b/index.html?x#y", go("file:///tmp/a%20b/index.html")],
     ["/tmp/report/index.html", go("file:///tmp/report/index.html")],
     ["/tmp/my report.html", go("file:///tmp/my%20report.html")],
+    ["/tmp/100%/a?b#c.html", go("file:///tmp/100%25/a%3Fb%23c.html")],
+    // Whose home it is, the page's machine says.
+    ["~/report.pdf", go("file:///~/report.pdf")],
+    ["~", google("~")],
     ["file://server/share/a.html", google("file://server/share/a.html")],
     ["file:///tmp/", google("file:///tmp/")],
     ["/", google("/")],
@@ -120,8 +123,6 @@ describe("isWebUrl", () => {
     expect(isWebUrl("http://localhost:3000/")).toBe(true);
     expect(isWebUrl("about:blank")).toBe(false);
     expect(isWebUrl("file:///etc/passwd")).toBe(false);
-    expect(filePathOf("file:///tmp/a%20b/index.html")).toBe("/tmp/a b/index.html");
-    expect(filePathOf("https://example.com/a.html")).toBeNull();
     expect(isWebUrl("javascript:alert(1)")).toBe(false);
     expect(isWebUrl("not a url")).toBe(false);
   });
@@ -155,51 +156,25 @@ describe("sameDocument", () => {
   });
 });
 
-describe("addressParts", () => {
-  const host = (h: string, path = "") => ({ kind: "host" as const, host: h, path });
-  const cases: Array<[string, ReturnType<typeof addressParts>]> = [
-    ["https://example.com/", host("example.com")],
-    ["http://example.com/", host("example.com")],
-    ["https://www.example.com/a/b?c=1#d", host("example.com", "/a/b?c=1#d")],
-    ["https://example.com/?q=1", host("example.com", "/?q=1")],
-    ["https://www.com/", host("www.com")],
+describe("siteName", () => {
+  it.each([
+    ["https://example.com/", "example.com"],
+    ["https://www.example.com/a/b?c=1#d", "example.com"],
+    ["https://www.com/", "www.com"],
     // The port is part of where the page is.
-    ["http://localhost:3000/app", host("localhost:3000", "/app")],
-    ["https://example.com:8443/", host("example.com:8443")],
-    ["https://example.com:443/", host("example.com")],
-    ["http://127.0.0.1:8080/x", host("127.0.0.1:8080", "/x")],
-    ["http://[::1]:5173/", host("[::1]:5173")],
-    ["http://192.168.1.10/", host("192.168.1.10")],
-    // A user name or password is never shown, and never read as the host.
-    ["https://user:secret@example.com/a", host("example.com", "/a")],
-    ["https://google.com@evil.example/login", host("evil.example", "/login")],
-    // Escapes read as text, except those that would hide something.
-    ["https://example.com/caf%C3%A9", host("example.com", "/café")],
-    ["https://example.com/a%20b", host("example.com", "/a%20b")],
-    ["https://example.com/%E2%80%AEtxt.exe", host("example.com", "/%E2%80%AEtxt.exe")],
-    ["https://example.com/%E0%A4%A", host("example.com", "/%E0%A4%A")],
-    // International names read in their own letters when that is safe.
-    ["https://xn--bcher-kva.de/", host("bücher.de")],
-    ["https://www.xn--bcher-kva.de/", host("bücher.de")],
-    ["https://xn--80ak6aa92e.com/", host("xn--80ak6aa92e.com")],
-    ["https://xn--d1acpjx3f.xn--p1ai/", host("яндекс.рф")],
-    // A file: its folder, then its name.
-    ["file:///Users/me/site/index.html", { kind: "file", folder: "/Users/me/site/", name: "index.html" }],
-    ["file:///tmp/my%20report.html", { kind: "file", folder: "/tmp/", name: "my%20report.html" }],
-    ["about:blank", null],
-    ["data:text/html,hi", null],
-    ["not a url", null],
-  ];
-
-  for (const [url, expected] of cases) {
-    it(`splits ${url}`, () => {
-      expect(addressParts(url)).toEqual(expected);
-    });
-  }
-
-  it("keeps a very long path whole, for the bar to elide", () => {
-    const path = `/${"segment/".repeat(200)}end`;
-    expect(addressParts(`https://example.com${path}`)).toEqual(host("example.com", path));
+    ["http://localhost:3000/app", "localhost:3000"],
+    ["https://example.com:443/", "example.com"],
+    ["http://[::1]:5173/", "[::1]:5173"],
+    // A user name or password is never shown, and never read as the site.
+    ["https://user:secret@example.com/a", "example.com"],
+    ["https://google.com@evil.example/login", "evil.example"],
+    // Names in other letters read in them when that is safe.
+    ["https://www.xn--bcher-kva.de/", "bücher.de"],
+    ["https://xn--80ak6aa92e.com/", "xn--80ak6aa92e.com"],
+    ["https://xn--d1acpjx3f.xn--p1ai/", "яндекс.рф"],
+    ["not a url", "not a url"],
+  ])("%s is %s", (url, name) => {
+    expect(siteName(url)).toBe(name);
   });
 });
 

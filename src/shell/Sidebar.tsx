@@ -1,0 +1,83 @@
+import { sectionOf } from "../features/settings/sections";
+import { openPalette } from "../features/palette/open";
+import { openWorkspaceSettings } from "../features/workspace/settings/edit";
+import { Icon } from "../kit/Icon";
+import { IconButton } from "../kit/IconButton";
+import { Row } from "../kit/Row";
+import { endPeek } from "../state/frame";
+import { openSettings } from "../state/settings";
+import { goBack } from "../state/subviews";
+import { activeTab, openPlace, PLACES, stripOf, useTabs, type Place } from "../state/tabs";
+import { AddMenu } from "./AddMenu";
+import { AppearancePopover } from "./AppearancePopover";
+import { BrowserMark } from "./BrowserMark";
+import { PLACE } from "./places";
+import { SessionList } from "./SessionList";
+import { WorkspaceMenu } from "./WorkspaceMenu";
+
+/** Its page is on its way before the press ends. */
+const getSettings = () => void sectionOf(null).page.get().catch(() => {});
+
+/** The workspace, its places, and who works in it. */
+export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
+  return (
+    <>
+      <div className="win-head" />
+      <div className="flex flex-none flex-col gap-3 pb-3">
+        <div className="flex h-7 items-center justify-between gap-1.5">
+          <WorkspaceMenu />
+          <IconButton icon="workspace-settings" label="Workspace settings" disabled={!workspaceId} onClick={openWorkspaceSettings} />
+        </div>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => {
+              openPalette();
+              endPeek();
+            }}
+            className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-r2 bg-card px-2 text-left text-quiet shadow-lift transition-colors duration-120 hover:text-t1"
+          >
+            <Icon name="search" size={15} className="text-faint" />
+            Search
+          </button>
+          <AddMenu />
+        </div>
+      </div>
+      {workspaceId && (
+        <>
+          <Places workspaceId={workspaceId} />
+          <SessionList key={workspaceId} workspaceId={workspaceId} />
+        </>
+      )}
+      <div className="mt-auto flex flex-none flex-col pt-1.5 pb-(--side-r)">
+        <BrowserMark />
+        <div className="flex items-center justify-end">
+          <span className="h-8.5" />
+          <AppearancePopover />
+          <IconButton icon="settings" label="Settings" onPointerEnter={getSettings} onClick={() => openSettings()} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Places({ workspaceId }: { workspaceId: string }) {
+  const open = useTabs((state) => {
+    const tab = activeTab(stripOf(state, workspaceId));
+    return tab.kind === "place" ? tab.place : null;
+  });
+  const go = (place: Place) => {
+    // Already there, it goes back to where the place starts.
+    if (place === open) goBack(workspaceId, place);
+    openPlace(workspaceId, place);
+    endPeek();
+  };
+  return (
+    <nav aria-label="Places" className="flex-none">
+      {PLACES.map((place) => (
+        <Row key={place} lead={<Icon name={PLACE[place].icon} />} name={PLACE[place].name} current={place === open} onClick={() => go(place)} />
+      ))}
+    </nav>
+  );
+}

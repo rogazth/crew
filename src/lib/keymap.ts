@@ -257,8 +257,8 @@ export function resolveForward(
   layout?: KeyboardLayout,
 ): { id: string; run: boolean } | null {
   if (input.type !== "keyDown") return null;
-  // ⌥ alone composes characters and bare keys type; only ⌘ and Ctrl chords are the app's.
-  if (!input.meta && !input.ctrl) return null;
+  // ⌥ alone composes characters and bare keys type; only ⌘ and Ctrl chords are the app's, and the function keys it names.
+  if (!input.meta && !input.ctrl && !/^F\d+$/.test(input.key)) return null;
   const press = pressed(input, isMac, layout);
   if (EDITING.some((spec) => matches(chordOf(spec, isMac), press))) return null;
   const command = commands.find((c) => matches(chordOf(c.keys, isMac), press));

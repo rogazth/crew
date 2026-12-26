@@ -47,6 +47,34 @@ The window adds four, which the daemon does not use:
 - **Thread**: one agent's full transcript, opened over its parent's chat.
 - **Conversation**: the letters between two bots.
 
+## The window
+
+`src/` is being written again, one surface at a time, after the prototype in `dev/prototype/crew` (`BRIEF.md` has the decisions, `KIT.md` the pieces). The window before it is at the tag `ui-before-redesign`: a surface that is ported takes from there what is still right, with its tests, and brings back its specs from `e2e/pending/`.
+
+```
+src/lib/        plain TypeScript, no React: the link to crewd, the protocol, what Electron main shares
+src/state/      what the window knows, in stores outside React (Zustand), and the events that change it
+src/kit/        the pieces every surface draws with; they know nothing of Crew
+src/features/   one folder per surface, none of which imports another
+src/shell/      the frame: sidebar, tabs, middle, right panel, shortcuts
+```
+
+Each layer imports only the ones above it here, but for `kit`, which does not read `state`; ESLint fails on the rest (`eslint.config.js`).
+
+- **State lives outside the components.** A component reads the smallest thing it draws, by a selector, so a session that changes draws its own row. A component near the root that holds a list draws the whole window each time one entry changes.
+- **React Compiler memoizes**, so there is no `useMemo`, `useCallback` or `memo` by hand. It does not do everything: a list made with `.map` is drawn whole or skipped whole, so each row reads its own state and takes only its id. A ref is never passed as a prop: the compiler cannot tell it is one and may read it while drawing.
+- **The compiler skips what it cannot read, without a word**: a computed key in a pattern (`({ [id]: row }) => …`), or a store asked by `useX.getState()` while drawing. That component is then drawn whole each time. Select with `state.rows[id]`, and read a store by a function outside the component.
+- **A move costs no drawing.** What follows the pointer or slides is CSS (`shell/shell.css`); React hears of it when it ends.
+- **A property that changes on each frame is not inherited** (`@property`, `inherits: false`), and whoever is laid out by it asks for it with `inherit`. One that everyone inherits styles every element of the window again.
+- **What moves by itself moves by `transform` or `opacity`, on an element or a whole `<svg>`**: then the window's thread does nothing. An image that moves inside, as a bot's face awake, or a part of an SVG, is drawn on that thread 60 times a second for as long as it shows.
+- **A part that is loaded later comes through `kit/ahead.ts`** when it may be on screen first: React keeps the fallback of a plain `lazy` for 300 ms, however soon the code is there.
+- **`node scripts/perf/window.mjs` measures the whole window** in about a minute, on machines it makes up: the first load, at rest, in use while three chats write, bursts, who draws, and what a long day leaves. `scripts/perf/chat.mjs` does it for one long chat.
+- **A chat holds one stretch of its transcript** (`state/transcripts.ts`): from some block to the end, read further back as the reader goes up. Opened at a message far from it (`showMessage`, by the position `messages_search` gives), it holds a second one apart, the pages around that message, and draws that one until it touches the first and they are one again. What happens meanwhile lands in the first.
+- **⌘F in a chat counts messages, and crewd's index finds them** (`state/chatFind.ts`): the window holds only a stretch. The index reads a message as it was written, so the few whose words may not be drawn (a link's address, what a bot noted in a turn that said nothing) are read and looked at before they count. Chinese, Japanese, Thai and the other scripts written without spaces are one word a run to the index, so inside a run only the messages the window holds are found; further back, only where a run begins (the search of all chats too). No more than 300 characters are looked for. The marks are the CSS Custom Highlight API's (`features/chat/find`), only near the screen, and are put right a moment after the page changes, never on each frame.
+- **Search looks in messages and in files at once** (`state/search.ts`, `features/search`; ⇧⌘F, or the palette's last row). Each machine is asked for its own. What answers within 700 ms is put in order together, and what is later goes at the end, so no row moves. crewd can't stop a search of messages, so each machine runs one at a time for each workspace's page, and only the last words wait (`state/messageFinds.ts`). It does stop a folder's search for the next one of the same asker there; one from before askers, for any other, also another window's: it is asked for again (`state/fileFinds.ts`). Every row is as high as the next (`kit/FoundRows.tsx`), and only those near the screen are drawn.
+- **A picture is read from its chat's machine in small pieces, two at a time** (`lib/readFile.ts`, `state/thumbnails.ts`), since what is said there goes by the same socket. Only those near the screen are read, and a worker makes them small. The viewer (`features/pictures`) reads the whole file of the one that is open and the two beside it, and lets go of them as it closes. A picture of the web is never asked for.
+- **The design's numbers are tokens** (`styles/tokens.css`), and Tailwind knows only those.
+
 ## Where `crewd` runs
 
 Packaged, `crewd` is the LaunchAgent `rogazth.crew.crewd`: closing the window leaves it running, a crash restarts it, and **Crew › Quit Crew and Stop Everything** stops it. It does not start at login, only when Crew or `crew daemon` starts it.
@@ -163,7 +191,7 @@ A learned window grows when a small episode carried on past it finds its cache s
 
 ## The `/` menu
 
-What a session's `/` lists is one catalog per session, built by the daemon (`crates/crew-core/src/commands.rs`) and pushed to the window as `commands-changed` (`src/lib/slashCommands.ts`). It is curated, not the CLI's whole list:
+What a session's `/` lists is one catalog per session, built by the daemon (`crates/crew-core/src/commands.rs`) and pushed to the window as `commands-changed` (`src/state/composerCommands.ts`). It is curated, not the CLI's whole list:
 
 - **Crew's actions** run when picked and leave nothing in the draft: `model`, `effort`, `access`, `fast` (only where the provider offers it) and `reload`. `reload` answers to `/restart` too. It lets go of the CLI so the next message starts it again on the same conversation, reading skills, plugins, settings and servers afresh. It writes nothing in the transcript (a toast says it was done), waits for the reply to finish, and asks first when background work would stop with it.
 - **The provider's commands** are only `compact` and a short list per provider (Claude `goal`; Codex `review`, `goal`). Any other is hidden from the menu and still runs if typed in full. A command only works as the message's first word, so mid-message the menu offers skills and Crew's actions alone.
@@ -203,7 +231,7 @@ A bot may also write to the user in the middle of a turn: `send_message` with `t
 
 A bot's reply may be several bubbles, cut by a line of three or more hyphens from column 0 (`src/lib/markdownRuns.ts`). Where there are no bubbles to draw (a bot's history tail, `read_session` of a bot) `join_bubbles` reads them as paragraphs, with the same fence rule as `joinBubbles`; a session's own `---` is left as it wrote it.
 
-A message to the user may offer choices: `send_message` with `options` (2 to 5, each `{label, description?}`) puts them on the block (`Block.choices`, through `message.sent`). Nothing waits on them and nothing is stored beside the block, so they outlast a restart and work the same on every provider: this is not the blocking question card, which a bot does not have. The window draws them under the message (`ChoiceList`) while no visible user block comes after it (`openChoices`); a click sends the label as the user's own message, by the composer's path, and the letters A to E answer the newest list when no text field has the keys. When the last message and its choices do not fit, the view stops once at the top of that message instead of the foot (`tallOffer`). The history a clean session is given says what was offered (`working_set`).
+A message to the user may offer choices: `send_message` with `options` (2 to 5, each `{label, description?}`) puts them on the block (`Block.choices`, through `message.sent`). Nothing waits on them and nothing is stored beside the block, so they outlast a restart and work the same on every provider: this is not the blocking question card, which a bot does not have. The window draws them under the message (`features/chat/Offer.tsx`) while it is the last thing said in the chat, by anyone; a click sends the label as the user's own message, by the composer's path, and leaves what was being written. The history a clean session is given says what was offered (`working_set`).
 
 ## A bot's first message
 
@@ -329,11 +357,21 @@ The tool list is paid for in every request of every session, so what it holds is
 
 ## Drafts
 
-What is being written in a composer is never only in the window's memory (`src/lib/drafts.ts`, `src/hooks/useDraft.ts`). Each composer has a key in this Mac's `app_state`, also for a workspace on another machine: `draft:session:<sessionId>` for a session's, `draft:start:<workspaceId>` for a start screen's, Home's included. The value is `{ text, files, picked?, at }`; an empty draft deletes its key, and whitespace alone is empty. A change lands in memory and in a journal in the window's localStorage as it is made, and in the daemon once the typing pauses (400 ms) or the page is about to go; the journal's copy is removed when the daemon has answered, and at boot one newer than the daemon's is written to it. The stored drafts are read at boot, again every two seconds until one read succeeds, and nothing is written to the daemon before that, so a draft it holds is never overwritten unread: what was typed meanwhile stays in the journal, and when the stored draft arrives the composer keeps both, the stored one first.
+What is being written in a composer is never only in the window's memory (`src/state/drafts.ts`). Each chat has a key in this Mac's `app_state`, also for a workspace on another machine: `draft:session:<sessionId>`. The value is `{ text, files, named, at, out }`: `named` is who was picked by name and where in the words, since two sessions can have one name, and `out` the messages on their way. An empty draft deletes its key, and whitespace alone is empty. A change is written to the daemon once the typing rests (400 ms). What the daemon has not said it holds when the page goes stays in the window's localStorage, and when a chat is opened again the newest of the two comes back, ahead of anything typed meanwhile. The one thing that is only in the window's memory is what a file holds while it goes to the chat's machine: a window that is lost meanwhile comes back with the file's name, marked as not attached, and a message with one is not sent without it.
 
-Sending does not destroy the words. The composer empties and the message is kept, still stored under the same key, as one on its way, until the daemon has accepted the turn (`send`'s `taken`, `pass`'s answer); refused, it returns to the composer in front of what was written since, and several refused come back oldest first. What the start screen sends becomes the new session's draft on its way the moment the session exists, so a window lost before the first turn finds it in that session's composer. A draft read back loses the attached files that are no longer on disk.
+Windows share a draft. Each says on a `BroadcastChannel` when it has written one, and the others read it again, as they do when they get the focus. A window with something of its own that is not kept yet keeps it; written while the answer was on its way, theirs goes ahead of it.
+
+Sending does not destroy the words (`src/state/composer.ts`). The field empties, and the message is kept with the draft as one on its way, drawn at the foot of the chat, until the daemon has it. One that did not go says why there, with a way to send it again or to write it again. A window that is lost meanwhile, as when the daemon goes and the page with it, sends it again by itself when it is back, in every chat that had one, with the nonce it had: the daemon takes a nonce once (`send_nonces`), so one it already had is not said twice. After 10 minutes nobody expects it any more, and it is there as one that did not go.
 
 The daemon deletes a session's draft with the session and a start screen's with the workspace. The window does the same for what it deletes or hears deleted, since a session on another machine has its draft here: the key is forgotten for good, a write that was waiting is dropped, and nothing is written under it again. Closing the tab of a session nothing was said in deletes the session, unless its composer holds a draft: then the window keeps it, and lists it in the sidebar.
+
+### A new session
+
+New session shows its page at once, under an id of the window's own, and `session_create` runs meanwhile (`src/state/newSessions.ts`). The session crewd answers takes that one's place: its tab, its draft and its page, so nothing is drawn anew. Choosing another machine or folder before the first message is the same thing again: another is made there, takes the place of the first with its words and files, and the first is deleted. The window keeps which sessions nothing was said in (`src/state/unsaid.ts`, in localStorage): they are on no list until something is said, and one that crewd swept as it started (`sweep_disposable`; another machine does not know of a draft, which is here) is made again in its tab. What it runs with starts from `providers:last` and `providers:default`, with `providers:last-picked` saying which provider was the last; its permissions from `sessions:access`, else Auto, and never from another session's.
+
+### A new bot
+
+New bot is a tab of its own, one per workspace (`src/state/newBots.ts`). What is typed is in the window's localStorage for as long as that tab is there: the draft comes and goes with the tab, whichever way it opens or closes. `session_create` runs when the person asks for it, with `greet`, and the bot is on no list until its face is kept (`bot:faces`) and its chat has been read (`openAhead`). Then its chat takes the tab's place, all at once, and draws its face from where the page had it (`src/state/arriving.ts`). crewd takes two bots with one name, so only the window says that a name is taken.
 
 ## Tracing
 
@@ -379,9 +417,23 @@ One rule clears them (`library::sweep`, at startup on its own thread and every s
 
 `crewd` answers every question about a worktree's files, so they work the same on a remote machine.
 
-- **⌘K's Files** matches in memory against one list per worktree (`crates/crew-core/src/files.rs`): what git tracks or has not seen, plus small ignored folders.
-- **⌘⇧E** reads one folder at a time from disk, everything included (`src/chrome/explorer`).
-- **⌘⇧F** searches the same files with ripgrep's engine (`crates/crew-core/src/file_search.rs`).
+- **The Files tab** (`src/features/files`, ⌘P) reads one folder at a time from disk, everything included (`src/state/folders.ts`). Its field finds names in memory against one list per folder (`crates/crew-core/src/files.rs`: what git tracks or has not seen, plus small ignored folders), and lines with ripgrep's engine (`crates/crew-core/src/file_search.rs`).
+- **A file has one tab,** opened by `openFile` (`src/state/fileTabs.ts`). A linked repository's file goes by two paths, and the tab has the workspace's (`lib/fileRoots.ts`, `asListed`).
+- **A file that is open is a `Doc`** (`features/files/doc.ts`), whether or not its page shows. The disk is read again when the window or the tab comes back and when a turn ends there (`state/diskNews.ts`), and right before each save: a change comes in by lines while nothing is unsaved, and otherwise the person chooses.
+- **A save never loses the text that was there** (`crates/crew-core/src/files/write.rs`): it goes to a new file beside it, which takes its place with its mode, owner and attributes. Links are followed. A file with hard links, or that can't be replaced as it is, is written over in place and put back if that fails. A pipe or a device is refused.
+- **Nor what somebody wrote meanwhile.** `write_text_file` takes the stamp of the text the window last read (`expect`; `stampOf` in `lib/fileText.ts`, the same in Rust), looks again right before the change, and answers `conflict` when it is another. Between that look and the rename there is still an instant. A 0.13.1 `crewd` ignores `expect`, and there only the read before the save protects.
+- **A save whose answer was lost** leaves its stamp in the `Doc`: a disk that has that text has the person's own.
+- **What is unsaved** is kept with its undo in IndexedDB (`state/fileWritten.ts`), which also says which files have some: localStorage holds 5 MB for the whole window, and two places could disagree. `state/fileEdits.ts` has the list in memory. When it can't be kept, a notice says so once, and what was kept before stays.
+- **It goes only when the person says so of that text.** Closing holds every file with something unsaved and asks about one after another; only closing the tab that is asking, on screen, is a yes (`CloseAct` in `state/tabs.ts`, for whatever else asks too). Such a file never passes, in any workspace. One whose tab is lost some other way gets it back when the window opens.
+- **Line ends, a byte order mark and a missing last line end stay as they were** (`lib/fileText.ts`).
+
+## The database
+
+`crewd` keeps everything in one SQLite file, in WAL. Every write and almost every read goes through one connection behind a lock (`Store::with`), so whatever is slow there holds every other call. A search and reading a whole transcript have a read only connection each (`Store::read`, `crates/crew-core/src/reading.rs`): they see all that was committed before they began. Without them, or on an error, the main one reads.
+
+A commit the disk refuses can leave SQLite inside the transaction, and then every later write looks saved and none is: transactions go through `Store::with_tx` or `unchecked_transaction`, which roll back when dropped, and code that writes its own `SAVEPOINT` rolls back until `is_autocommit()` is what it was.
+
+A transcript is read into memory the first time somebody asks for it, and from then on `TranscriptHub` (`crates/crew-core/src/transcript.rs`) answers from there: what it holds is ahead of the file by up to 600 ms. While its rows cannot be read, `transcript_tail` answers with an error, never with a part of it. After 15 minutes with nobody asking, its blocks are let go of if no turn is going, nothing is unsaved and the rows, read back, are those blocks. The live counter (`seq`), the status and the last message stay, so a window that shows the chat notices nothing and the next event is the next number.
 
 ## Settings
 
@@ -389,7 +441,17 @@ A setting is a `defineSetting` listed in `src/lib/settingsEngine/defs.ts` and re
 
 ## Notifications
 
-Every notification goes through `dispatchNotification` (`src/lib/notifications.ts`), which shows it or says why not. Crew in the background gets a native banner; in front, a toast.
+One piece of news has one notice. `state/newsOfChats.ts` and `state/newsOfServices.ts` hear every machine and say what is news: what was so when the window opened is not, nor what a link that comes back says again; what ended while it was away is. `tell` (`state/notices.ts`) then says it in one place:
+
+- the thing's own page is on screen in the window in front: nowhere (`state/onScreen.ts`);
+- the window is in front: a toast in it (`state/toasts.ts`, `features/notices`);
+- it is not: the system's (`electron/notifications.ts`).
+
+It holds to the person's choices (`lib/noticePrefs.ts`, the setting the window before this one kept) and to each chat's own switch, says the same news once in five seconds, and takes a notice away, wherever it is, once the thing is seen or no longer so. The Dock's badge counts the chats that began to wait while the window was behind (`state/badge.ts`).
+
+- **Whether the window is in front is main's word** (`state/front.ts`). With the focus in a page of the browser, `document.hasFocus()` says no and the window gets a `blur`. For the same reason the toasts' time is counted in `state/toasts.ts` and not by Base UI.
+- **`showToast` is for any part of the window** that has something to say of itself, with an `action` such as Undo.
+- **The toasts stand on the foot of the chat by CSS anchor** (`shell.css`, `.win-notices`), so they go with the composer in the same frame.
 
 ## Browser
 
@@ -406,7 +468,52 @@ Both settings are global and hold a JSON array of lowercase hostnames.
 
 An element keeps its uid from one `browser_snapshot` to the next, while its document lives: both browsers give the same node the uid it had (`electron/browser/ax-snapshot.ts`, `agent_browser/snapshot.rs`), and refuse one read in the document before. That is what lets `browser_act` answer what changed: `crewd` keeps the page as each tab's driver last read it, reads it again after acting, and says the lines that are new, with their uids, and what is gone. It takes up to 10 `steps` in one call, checked before the first and stopped at the first that fails. `browser_wait_for` ignores case and line breaks, waits for a text to leave with `gone`, and says what is on the page when it gives up.
 
-A session uses the user's browser only with their leave (`crates/crew-core/src/browser_access.rs`): the first call asks them, inline in the session's chat, and waits as an approval does until they answer or the turn ends; a yes lasts 30 minutes after the session last used it, and covers the session and the subagents under it, never its parent or a sibling. A subagent whose parent runs with full autonomy asks that parent, as an approval letter, which lets it in or says no; any other asks the user directly, as does one whose parent cannot be woken. The chat's agent clip lists the ones the user answers, a row each, with Deny and Allow. `browser.user_access` is `ask` (the default), `always` or `never`. The user can stop a session on a tab, which bars it from that tab, or take control of the tab and hand it back. A session lets go of the user's tabs when its turn ends; it keeps its own browser's, which nobody else needs.
+### Leave to use the user's browser
+
+**The window that holds the user's sign-ins is the one that decides.** Electron main keeps the list of what they allowed there (`electron/browser/guard.ts`, `leaves.ts`): which machine, which session, which workspace, which site, until when. Every call from any `crewd` is held to it, whatever that `crewd` says and whoever it says it is for. No session named, a workspace the window does not have, a private page, a tab that is not on the list: refused, in words the agent can act on.
+
+- **A yes is a press.** The card is drawn from what `crewd` or main asks, in the chat of who asks and of whoever started it. Main writes the yes down only from its own window, and only within two seconds of a press or a key it saw there itself, one yes for each: neither a `crewd`'s word, nor what it sends the window, nor a page can give it. A card takes no answer in its first half second.
+- **It is for a site**, named on the card (`src/lib/browser/site.ts`), and covers its pages in that workspace's tabs for that session until 30 minutes after it last used them. "Any site" is a choice on the card; it does not cover this computer nor its network for an agent of another machine.
+- **It is held to the document and not to the address** (`document.ts`). An address says where a page was when it was last heard of. Each step looks at the origin of the document that is there and acts through a handle to that document, which means nothing in the next one; what comes back after the page went on is dropped. A blank, `blob:` or `data:` page is of the origin it inherited, and of nobody when it has none.
+- **A page an agent has goes to another site only by the same yes** as `browser_navigate`, whatever takes it there: a script, a press, a form, a redirect, the way back. The page stays while main asks. A tab to such a site is held back, a window or frame its scripts open does not load, and the frames a page already had are drawn empty in screenshots and get no press (`frames.ts`, `frame-presses.ts`).
+- **It goes down and never up.** A session passes on the leave it has to those it starts, and none that it does not have: without it a subagent's request is the user's to answer, whatever its parent's autonomy, and the card says who started it.
+- **The page the user is in is theirs.** Reading a page (snapshot, screenshot, wait, activity) takes nothing from them. The first call that does more locks it for the agent. To act on a page they pressed or typed in within the last minute, or took back, it needs a yes for that page.
+- **Take control, Stop and taking leave back count in main at once**, and stand until the user says otherwise. Main tells `crewd` after; one that does not listen changes nothing. Stop ends every call, tab and leave of the session and of those above and below it, until its next turn (`BrowserCaller.turn_ms`), or for ten minutes when its `crewd` says nothing of turns. Taking its leave back is the same.
+- **What a script left goes too** (`scripts.ts`). After `browser_evaluate`, each of the three loads the page again, closes the windows it opened, and never sends a form twice. So does the end of the leave it ran by, at the moment it ends: its session deleted, or 30 minutes with no use. The end of a turn is not one. From the press until the next document is there, main gives the old one no key, pointer or paste and lets none of its requests out; the bar says "Reloading". With something written in the page the user is asked first, in its bar, and on "Not now" the bar goes on saying that the script may still read what they write.
+- **A machine hears how many pages there are**, and the address and title only of those its sessions have leave for (`BrowserHostPage.seen_by`).
+- **`crewd` asks first, as a courtesy** (`crates/crew-core/src/browser_access.rs`): so its session waits as for an approval, `browser.user_access` can be `never`, and it lets go of the user's tabs when its turn ends. `always` spares only that question: main still asks its own. An older `crewd` that knows none of this is refused until the user says yes on the card main raises for the session its lease names; its call answers that it is still waiting, and is made again.
+
+This is as good as the machine a session is on: any program there that runs as that user can speak for its sessions (see "Who is calling").
+
+An agent that has a page puts nothing over the user's screen nor on their clipboard. A file field opens no dialog, and takes files with `browser_act` attach: paths in the workspace, read by `crewd` and sent as what is in them (`attach.rs`). The clipboard is looked at from main ten times a second while an agent acts or a script of its is left (`clipboard-guard.ts`): Chromium writes with each copy the frame it is of, and one of such a page, with no press of the user's in it, is undone. A download goes to their downloads folder and the page's list, under a name with nothing hidden in it; one that runs when it is opened waits in that list until they keep it, and is in no folder of theirs before. `print()`, another app and the mail app do nothing. A page handed over brings the agent's sign-in only where the user has no cookie of that site, and the card says so.
+
+### The window's pages
+
+A page is a `<webview>`, and one that is moved in the document loads again. So pages are not in their tabs: `features/browser/PageLayer.tsx` keeps every loaded one as a child of the window, and each lies over the place its tab keeps for it (`.pg-area`) by CSS anchors. Whatever moves that place moves the page in the same frame, with no measuring. What lies over a page (what it asks, its find bar, why it did not load) is drawn with it, in `PageHolder.tsx`; what opens from its bar floats over everything, as any popover.
+
+- **The tab holds an id.** `state/browserPages.ts` has the rest: what is kept of each page (its address, title, icon and machine), and what a loaded one is doing. A private page is in memory only.
+- **`runPage.ts` runs one page**: it builds the guest, turns its events into that state, and holds its controls (`state/browserControls.ts`), which the bar, the keys and the menus use without knowing where it is.
+- **`state/browserLoaded.ts` says which pages are loaded**: those on screen, those that were gone to, and those with something to lose. Only while the system is out of memory does one go to sleep (`lib/browser/retention.ts`); its back and forward list, with where each was read, is in crewd, and it comes back from it.
+- **A page has the pointer and the keys to itself.** Main sends back the keys that are the window's (`shell/pageKeys.ts`) and says each press, which `PageLayer` repeats on the page's holder so a menu closes. While a button is held that was pressed outside, pages let the pointer by.
+- **What a page asks is answered over it.** `alert`, `confirm` and `prompt` stop the page until main has the answer (`electron/browser/page-dialogs.ts`). Chromium does not wait to know whether a page with unsaved changes may be left: it stays, the person is asked, and on a yes it goes again (`electron/browser/leave.ts`). An agent that drives the page keeps its own rules for both.
+- **A file is a page too**, only when its path is typed (`state/browserFiles.ts`): main serves it with what is beside it (`electron/browser/files.ts`), in a session of its own that has none of the person's sign-ins. The web and a file never share a guest.
+- **A page can be held to a size** (`state/browserSizes.ts`), a phone's or any other. Its element is told by CSS variables, so a drag draws nothing in React, and it is drawn smaller to fit with `scale`: the page still has that size to itself. Not while an agent has it.
+- **The history is a tab**, one per workspace (`features/browser/HistoryPage.tsx`). `state/visits.ts` holds what each has read of it, a page at a time, so its tab is come back to as it was; coming back reads its start again and joins the two (`lib/browser/visited.ts`).
+- **Developer tools are a window of their own.** Docked, they would be a native view over everything the window draws: each menu, drag and slide would have to hide it and put a picture in its place, for a strip some 340 wide in the right side.
+- **`openPage` (`state/links.ts`) is how anything opens an address**: on the right side, or in the tab that has it. A link says it through `lib/links.ts`, which the kit can use too; ⌘ sends it to the default browser.
+
+### Agents in the window's pages
+
+Nothing of this exists until the person says so in that window: `state/browserForAgents.ts` reads one key of its `localStorage`, `crew:browserForAgents`, and only when it is `on` loads the rest and calls `ready()`. Until then main dials no crewd as a browser, on any machine, and with the page of the window that said it gone it stops (`offerBrowser`, `electron/browser/agent-host.ts`).
+
+- **The window says which pages and workspaces there are** (`state/browserAgents.ts`), never a private page, a file or an empty one. Main lets in only calls on those of a workspace both have, or on a tab that machine opened (`machine-hosts.ts`).
+- **Main knows who uses what from the calls that run** (`holds.ts`), and leases only say when a tab is let go of: a machine that says none has its bar and its Stop as any other. All of it goes to the window as one thing, `AgentsSay`.
+- **Who uses the browser is said in every workspace** (`shell/BrowserMark.tsx`), with a Stop: in the sidebar's foot, or over the window while the sidebar is away.
+- **A page an agent acts in takes nothing from the person** (`state/browserHolds.ts`), and one it only reads takes all as before. The window's own cover takes what they press, main drops the keys that get to it, and `controlsOf` gives no controls, so neither do the bar, the menus and the keys. An agent's press gives its page the window's keyboard, as any press does: `lib/browser/keepFocus.ts` has it back before the next letter.
+- **It is drawn wherever its tab is** (`browser.css`): out of sight it lies under the side that is there, as wide as it is on it, since a page with no size cannot be pressed nor photographed. Its pointer moves by `transform` (`state/browserHands.ts`), and React does not hear of it.
+- **Leave to use the browser is not in the transcript.** `state/browserAccessLive.ts` hears what each machine and main ask; the card is at the end of the chat of who asks and of whoever started it, and once answered its row stays under the row that was the last then, until the window loads again.
+- **An agent's own pages** come the same way (`state/ownPagesLive.ts`), and a picture of one is asked for only while it is looked at.
+- **A browser tool's error is not logged**, only its size: it may be the page's own words (`crates/crew-core/src/trace.rs`).
 
 ## Remote machines
 
@@ -433,4 +540,4 @@ flowchart LR
 
 `crewd` listens on the Tailscale address or on loopback, never on a public address, since it speaks plain WebSocket. This Mac's daemon keeps the address book and preferences, the keychain keeps the tokens, and everything else follows the daemon that owns it. Main updates a machine to this Mac's version only when nothing works there (`electron/remote-updates.ts`).
 
-The user's browser tabs live on the Mac: a machine's tools reach them through main, and `localhost` in a remote workspace goes through the machine's SOCKS5 proxy. The agents' own browser runs on the machine itself. Accepted risk: all pages share one browser session, so a remote agent that can open a tab reaches every site the user is signed in to here.
+The user's browser tabs live on the Mac: a machine's tools reach them through main, and `localhost` in a remote workspace goes through the machine's SOCKS5 proxy, under the name `<machine>.localhost`. So does the `localhost` of the window's own `crewd` when that one is on another computer, as with `npm run app:host`: the window can tell by its home folder. The agents' own browser runs on the machine itself. All pages share one browser session: what a remote agent may use of it is what the user said yes to, site by site ("Leave to use the user's browser").

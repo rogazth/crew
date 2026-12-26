@@ -1,0 +1,25 @@
+import { Popover } from "@base-ui/react/popover";
+import type { ComponentProps, ReactNode } from "react";
+import { POPUP } from "./popup";
+
+type PopCardProps = {
+  label: string;
+  /** What it opens from, when that is not its own button. */
+  anchor?: ComponentProps<typeof Popover.Positioner>["anchor"];
+  align?: "start" | "end";
+  className?: string;
+  children: ReactNode;
+};
+
+/** What a popover's button opens: a card with something to read or to set, where a menu has only lines. In the dark, what stands on it is lit one step more. */
+export function PopCard({ label, anchor, align = "start", className, children }: PopCardProps) {
+  return (
+    <Popover.Portal>
+      <Popover.Positioner align={align} sideOffset={6} collisionPadding={8} collisionAvoidance={{ align: "shift" }} className="no-drag z-40" {...(anchor && { anchor })}>
+        <Popover.Popup aria-label={label} className={`${POPUP} max-w-(--available-width) [--card:var(--raised)] ${className ?? ""}`}>
+          {children}
+        </Popover.Popup>
+      </Popover.Positioner>
+    </Popover.Portal>
+  );
+}

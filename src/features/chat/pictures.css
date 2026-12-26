@@ -1,0 +1,129 @@
+/* Pictures in the talk. A picture is a button that opens it whole (features/pictures). */
+.pic {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--box);
+  outline: 1px solid var(--imgline);
+  outline-offset: -1px;
+  cursor: zoom-in;
+
+  img {
+    width: 100%;
+    height: 100%;
+    animation: pic-in 120ms var(--ease);
+  }
+}
+@keyframes pic-in {
+  from {
+    opacity: 0;
+  }
+}
+/* A clear picture is drawn on what lets it be read, whatever the window is in: --ink and --onink trade places in the dark. */
+.pic[data-ground="light"] {
+  background: var(--onink);
+}
+.pic[data-ground="dark"] {
+  background: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  .pic[data-ground="light"] {
+    background: var(--ink);
+  }
+  .pic[data-ground="dark"] {
+    background: var(--onink);
+  }
+}
+
+/* Where an agent wrote them. A line is as high as there are pictures across: a screenshot fills its part of it. Each is as wide as its shape
+   says, up to the line: one that is wider still, or smaller than the line, is whole in the middle of its frame. */
+.pics {
+  --col: min(672px, 100cqi - 56px);
+  --h: 240px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-block: 4px;
+
+  .pic {
+    --ratio: 1.6;
+    --own: 9999;
+    width: min(var(--ratio) * var(--h), max(var(--own) * 1px, var(--h)));
+    min-width: 0;
+    height: var(--h);
+    flex: 0 1 auto;
+  }
+  img {
+    object-fit: contain;
+  }
+}
+.pics-line {
+  display: flex;
+  min-width: 0;
+  gap: 6px;
+}
+.pics[data-across="2"] {
+  --h: calc((var(--col) - 6px) / 2 / 1.6);
+}
+.pics[data-across="3"] {
+  --h: calc((var(--col) - 12px) / 3 / 1.6);
+}
+/* A bot's are in its bubble. */
+.talk[data-bot] .pics {
+  --col: calc(min(672px, 100cqi - 56px) * 0.78 - 26px);
+}
+@container chat (max-width: 520px) {
+  .pics {
+    --col: 100cqi - 32px;
+    --h: 180px;
+  }
+}
+.md-table .pics {
+  --h: 88px;
+}
+/* With none that can be read there is nothing to line up: they are words among the others. */
+.pics:not(:has(.pic)),
+.pics:not(:has(.pic)) > .pics-line {
+  display: inline;
+}
+.pics:not(:has(.pic)) .pic-gone + .pic-gone::before {
+  content: " ";
+}
+
+/* One that came with a message, or that a tool made: cut to one size. Of a long page its head is seen, which tells it from another. */
+.pic-tile > .pic {
+  width: 132px;
+  height: 88px;
+
+  img {
+    object-fit: cover;
+    object-position: top;
+  }
+}
+.pic-strip {
+  min-width: 0;
+  flex: 0 1 84px;
+
+  > .pic {
+    width: 100%;
+    height: 56px;
+  }
+}
+.pic-row {
+  display: flex;
+  gap: 6px;
+  padding-top: 10px;
+}
+/* One that is not sent yet: its place in the composer has the line and the corners. */
+.pic-attached {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: none;
+  outline: none;
+}
+.pic-attached:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--t1);
+}

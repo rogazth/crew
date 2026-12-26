@@ -1,0 +1,36 @@
+/* The window's own scrollbars, only where the system's take room (scrollbars.ts): one that lies over the page stays the system's. As thin as the
+   terminal's (features/terminal), and nothing of it shows but the thumb, which is there only while there is something to scroll. */
+[data-bars] :not(.scrollbar-probe) {
+  &::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+    background: none;
+  }
+  &::-webkit-scrollbar-button {
+    display: none;
+  }
+  &::-webkit-scrollbar-track,
+  &::-webkit-scrollbar-corner {
+    background: none;
+  }
+  &::-webkit-scrollbar-thumb {
+    min-height: 28px;
+    min-width: 28px;
+    border: 2px solid transparent;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--faint) 60%, transparent) padding-box;
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: var(--faint);
+  }
+  &::-webkit-scrollbar-thumb:active {
+    background-color: var(--quiet);
+  }
+}
+.scrollbar-probe {
+  position: fixed;
+  width: 40px;
+  height: 0;
+  overflow-y: scroll;
+  visibility: hidden;
+}

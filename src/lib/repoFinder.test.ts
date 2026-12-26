@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GithubRepo } from "./protocol";
-import { asksGithub, besides, failedLine, isAddress, keyOf, matching, SHOWN } from "./repoFinder";
+import { addressIn, asksGithub, besides, failedLine, isAddress, matching, SHOWN } from "./repoFinder";
 
 const repo = (fullName: string, description: string | null = null): GithubRepo => ({
   fullName,
@@ -12,18 +12,21 @@ const repo = (fullName: string, description: string | null = null): GithubRepo =
 
 describe("isAddress", () => {
   it("takes what git can copy from", () => {
-    for (const text of ["https://github.com/acme/shop", "git@github.com:acme/shop.git", "ssh://git@host/acme/shop", "file:///tmp/shop", "shop.git"])
+    for (const text of ["https://github.com/acme/shop", "git@github.com:acme/shop.git", "ssh://git@host/acme/shop", "file:///tmp/shop", "shop.git", "github.com/acme/shop"])
       expect(isAddress(text), text).toBe(true);
   });
   it("leaves words to search", () => {
-    for (const text of ["", "shop", "acme/shop", "my shop", "github.com/acme/shop"]) expect(isAddress(text), text).toBe(false);
+    for (const text of ["", "shop", "acme/shop", "my shop", "github.com/acme"]) expect(isAddress(text), text).toBe(false);
   });
 });
 
-describe("keyOf", () => {
-  it("is one for every spelling", () => {
-    expect(keyOf("https://github.com/Acme/Shop.git")).toBe("github.com/acme/shop");
-    expect(keyOf("git@github.com:acme/shop.git")).toBe("github.com/acme/shop");
+describe("addressIn", () => {
+  it("is the repository of any of its pages on GitHub", () => {
+    for (const text of ["github.com/acme/shop", "https://www.github.com/acme/shop/", "https://github.com/acme/shop/tree/main/src?tab=readme"])
+      expect(addressIn(text), text).toBe("https://github.com/acme/shop");
+  });
+  it("leaves any other address as it is", () => {
+    for (const text of ["git@github.com:acme/shop.git", "https://gitlab.com/team/group/app", "file:///tmp/shop"]) expect(addressIn(text), text).toBe(text);
   });
 });
 

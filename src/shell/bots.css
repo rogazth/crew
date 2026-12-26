@@ -1,0 +1,116 @@
+/* The bots' part of the sidebar while one is dragged (botDrag.ts). A row is 48 high, a cell of the grid 84 (botLayout.ts). */
+
+/* A light on a face's corner has a bit of room around it, cut out of the face: whatever is under both shows, in any layout. */
+[data-corner] {
+  display: block;
+  mask: radial-gradient(circle 6.5px at calc(100% - 5px) 5px, transparent 94%, #000);
+}
+[data-corner="working"] {
+  mask: radial-gradient(circle 9px at calc(100% - 5px) 5px, transparent 96%, #000);
+}
+
+.bot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  gap: 4px;
+  padding-bottom: 6px;
+}
+.bot-grid:empty {
+  padding: 0;
+}
+
+[data-bot][data-lifted] {
+  visibility: hidden;
+}
+[data-arranging] :is([data-bot], [data-bot-tail]) {
+  transition: transform 180ms var(--ease);
+}
+
+/* With none featured, where the first one goes: it takes the heading's place while a bot is held, so no row moves until it is there. */
+.bot-slot {
+  position: absolute;
+  inset: 12px 0 auto;
+  display: grid;
+  height: calc(24px + var(--grown, 0px));
+  place-items: center;
+  border-radius: var(--radius-r2);
+  background: var(--box);
+  color: var(--t3);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 120ms,
+    height 180ms var(--ease);
+}
+[data-arranging] .bot-slot {
+  opacity: 1;
+}
+/* A bot is over it, and says it better. */
+.bot-slot[data-over] {
+  color: transparent;
+}
+[data-arranging] :has(> .bot-slot) > h2 {
+  opacity: 0;
+}
+
+/* What the pointer carries. `--cell` goes from 0, a row, to 1, a cell of the grid, and all of its shape follows. */
+@property --cell {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.bot-held {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  width: calc(var(--row-width) + (var(--cell-width) - var(--row-width)) * var(--cell));
+  height: calc(48px + 36px * var(--cell));
+  translate: calc(var(--grab-x) * -100%) calc(var(--grab-y) * -100%);
+  overflow: hidden;
+  border-radius: calc(8px + 4px * var(--cell));
+  background: var(--pop);
+  box-shadow: var(--float);
+  pointer-events: none;
+  transition:
+    --cell 160ms var(--ease),
+    box-shadow 180ms var(--ease),
+    background-color 180ms var(--ease);
+
+  @starting-style {
+    box-shadow: none;
+  }
+}
+.bot-held[data-as="cell"] {
+  --cell: 1;
+}
+.bot-held[data-landing] {
+  background: transparent;
+  box-shadow: none;
+}
+.bot-held-row,
+.bot-held-cell {
+  position: absolute;
+  inset: 0 auto auto 0;
+  opacity: calc(1 - var(--cell) * 2);
+}
+.bot-held-row {
+  width: var(--row-width);
+}
+.bot-held-cell {
+  left: 50%;
+  width: var(--cell-width);
+  translate: -50%;
+  opacity: calc(var(--cell) * 2 - 1);
+}
+.bot-held [data-bot-face] {
+  visibility: hidden;
+}
+/* From the middle of the row's face to the middle of the cell's. */
+.bot-held-face {
+  position: absolute;
+  top: calc(24px + 8px * var(--cell));
+  left: calc(21px + (var(--cell-width) / 2 - 21px) * var(--cell));
+  translate: -50% -50%;
+  scale: calc((30 + 14 * var(--cell)) / 44);
+}

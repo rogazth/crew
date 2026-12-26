@@ -1,0 +1,265 @@
+/* The composer: a white sheet to write on, on a tone that shows under it, where what the chat has is. */
+.writer {
+  position: relative;
+}
+.composer {
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--sheet), var(--t1) 4.5%);
+  box-shadow: var(--lift);
+}
+.write {
+  position: relative;
+  padding: 14px 10px 10px 14px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--lift);
+  color: var(--t1);
+  cursor: text;
+  transition: box-shadow 120ms;
+}
+/* One is nearly always in it: its hairline firms up a little, less than a field's. */
+.write:has(textarea:focus) {
+  box-shadow:
+    0 0 0 0.5px color-mix(in srgb, var(--t1) 17%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.035);
+}
+.composer[data-over] > .write {
+  box-shadow: var(--fieldring);
+}
+/* The words are laid out at once, and the box opens after them (field.ts). */
+.write-grow {
+  overflow: clip;
+  transition: height 160ms var(--ease);
+
+  textarea {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    max-height: 220px;
+    field-sizing: content;
+    resize: none;
+    overflow-y: auto;
+    outline: none;
+    font-size: 14.5px;
+    line-height: 22px;
+    color: var(--t1);
+    scrollbar-width: none;
+    overscroll-behavior: contain;
+  }
+  textarea::placeholder {
+    overflow: hidden;
+    color: var(--t3);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+.write-tools {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+  margin: 10px 0 0 -6px;
+  cursor: default;
+}
+.write-send {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  margin-left: 6px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--onink);
+  transition:
+    background-color 160ms,
+    color 160ms,
+    opacity 160ms;
+
+  > i {
+    width: 10px;
+    height: 10px;
+    border-radius: 2.5px;
+    background: currentColor;
+  }
+}
+.write-send:hover {
+  opacity: 0.86;
+}
+.write-send[type="submit"]:disabled {
+  background: var(--on);
+  color: var(--faint);
+  opacity: 1;
+}
+.write-send[type="button"]:disabled {
+  opacity: 0.45;
+}
+
+/* What goes with the words. */
+.write-files {
+  display: flex;
+  max-height: 122px;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow-y: auto;
+  margin: -2px 0 0 -4px;
+  padding-bottom: 10px;
+  scrollbar-width: none;
+}
+.write-file {
+  position: relative;
+  display: flex;
+  max-width: 280px;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  padding: 0 4px 0 8px;
+  border-radius: 8px;
+  background: var(--box);
+  font-size: 13px;
+  color: var(--t1);
+  cursor: default;
+}
+.write-file[data-failed] {
+  color: var(--bad);
+}
+.write-file[data-picture] {
+  width: 56px;
+  height: 56px;
+  justify-content: center;
+  padding: 0;
+  outline: 1px solid var(--imgline);
+  outline-offset: -1px;
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+:is(.write-remove, .write-retry) {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--t3);
+  transition:
+    color 120ms,
+    opacity 120ms;
+}
+:is(.write-remove, .write-retry):hover {
+  color: var(--t1);
+}
+.write-file[data-picture] {
+  :is(.write-remove, .write-retry) {
+    position: absolute;
+    background: var(--pop);
+    color: var(--t1);
+    box-shadow: var(--lift);
+  }
+  .write-remove {
+    top: 3px;
+    right: 3px;
+    opacity: 0;
+  }
+  .write-retry {
+    inset: 18px auto auto 18px;
+    color: var(--bad);
+  }
+}
+.write-file:is(:hover, :focus-within) .write-remove {
+  opacity: 1;
+}
+.write-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--on);
+
+  > i {
+    display: block;
+    height: 100%;
+    background: var(--ink);
+    transform-origin: left;
+    transition: scale 160ms var(--ease);
+  }
+}
+
+/* What is said over the field, and what waits there. */
+.write-notice {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--t2);
+}
+.queue {
+  max-height: 104px;
+  overflow-y: auto;
+  padding-block: 4px;
+  scrollbar-width: none;
+}
+
+/* What is so of the chat, under it. Its last thing is under the Send button. */
+.write-tray {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 10px 4px 6px;
+  font-size: 13px;
+}
+
+/* What + adds, and what @ and / find: as wide as the composer, and about six rows of it. */
+.sheet {
+  position: absolute;
+  inset: auto 0 calc(100% + 8px);
+  z-index: 4;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--pop);
+  box-shadow: var(--float);
+  color: var(--t1);
+  animation: sheet-in 160ms var(--ease);
+}
+.sheet-rows {
+  position: relative;
+  max-height: 204px;
+  overflow-y: auto;
+  scroll-padding-block: 12px;
+  scrollbar-width: none;
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+/* A message on its way, where the chat will show it. */
+.talk-way {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--bad);
+}
+
+/* A new session: under the composer there is room, and what is said there moves nothing. Over it, a menu keeps to the page. */
+.chat[data-fresh] {
+  .write-notice {
+    position: absolute;
+    inset: calc(100% + 8px) 0 auto;
+  }
+  .sheet-rows {
+    max-height: min(204px, calc(50vh - 170px));
+  }
+}

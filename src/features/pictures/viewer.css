@@ -1,0 +1,148 @@
+/* A picture, over everything in the window: its pages, its dialogs and what it says. Nothing of that shows through: a trace of words beside a
+   picture reads as part of it. */
+.viewer {
+  position: fixed;
+  z-index: 200;
+  inset: 0;
+  color: var(--t2);
+  outline: none;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--ground);
+  }
+  &::before,
+  > :is(header, footer, button) {
+    animation: viewer-in 200ms var(--ease) both;
+  }
+  &[data-leaving] {
+    &::before,
+    > :is(header, footer, button) {
+      animation: viewer-out 200ms var(--ease) both;
+    }
+  }
+}
+@keyframes viewer-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes viewer-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.viewer-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+}
+/* Whole, and never larger than it is. */
+.viewer-hold {
+  width: min(var(--w) * 1px, 100vw - 112px, (100vh - 112px) * var(--ratio));
+  aspect-ratio: var(--ratio);
+  outline: 1px solid var(--imgline);
+  outline-offset: -1px;
+  cursor: zoom-in;
+  touch-action: none;
+
+  img {
+    width: 100%;
+    height: 100%;
+  }
+  &[data-eased] {
+    transition: transform 200ms var(--ease);
+  }
+  &[data-zoomed] {
+    cursor: zoom-out;
+  }
+  &[data-zoomed]:active {
+    cursor: grabbing;
+  }
+  &[data-pixels] {
+    image-rendering: pixelated;
+  }
+  &[data-ground="light"] {
+    background: var(--onink);
+  }
+  &[data-ground="dark"] {
+    background: var(--ink);
+  }
+  @media (prefers-color-scheme: dark) {
+    &[data-ground="light"] {
+      background: var(--ink);
+    }
+    &[data-ground="dark"] {
+      background: var(--onink);
+    }
+  }
+}
+.viewer-none {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.viewer-late {
+  animation: viewer-in 200ms 300ms backwards;
+}
+
+/* What it is called is in the middle of the window, away from the window's own buttons. Up close the picture goes under all of this, and then
+   each thing has a ground of its own. */
+.viewer-head {
+  position: absolute;
+  inset: 10px 10px auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  pointer-events: none;
+
+  > h2 {
+    grid-column: 2;
+    padding: 5px 10px;
+  }
+  > div {
+    display: flex;
+    justify-self: end;
+    gap: 2px;
+    pointer-events: auto;
+  }
+}
+.viewer-step {
+  position: absolute;
+  top: calc(50% - 14px);
+
+  &:disabled {
+    visibility: hidden;
+  }
+}
+.viewer-foot {
+  position: absolute;
+  inset: auto 0 12px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+
+  > span {
+    padding: 4px 10px;
+    font-size: 12.5px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+}
+.viewer :is(.viewer-head > *, .viewer-step, .viewer-foot > span) {
+  border-radius: 8px;
+  transition:
+    background-color 120ms,
+    color 120ms,
+    box-shadow 120ms;
+}
+.viewer[data-zoomed] :is(.viewer-head > *, .viewer-step, .viewer-foot > span) {
+  background: var(--pop);
+  box-shadow: var(--lift);
+}

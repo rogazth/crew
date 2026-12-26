@@ -1,8 +1,4 @@
-// What "Add repository" decides before it draws: whether what was typed is an
-// address to copy, which of the person's GitHub repositories match it, when
-// to also ask GitHub, and which are in the workspace already.
 import { fuzzyMatch } from "./fuzzy";
-import { addressOf } from "./newWorkspace";
 import type { GithubOwnerFailed, GithubRepo } from "./protocol";
 
 /** At most this many of the person's repositories are drawn for a search. */
@@ -12,12 +8,17 @@ export const SHOWN = 50;
 export function isAddress(text: string): boolean {
   const value = text.trim();
   if (!value || /\s/.test(value)) return false;
-  return /^([a-z][a-z0-9+.-]*:\/\/|[^@/\s]+@[^:/\s]+:)/i.test(value) || /\.git\/?$/i.test(value);
+  return /^([a-z][a-z0-9+.-]*:\/\/|[^@/\s]+@[^:/\s]+:)/i.test(value) || /\.git\/?$/i.test(value) || GITHUB_PAGE.test(value);
 }
 
-/** The same key for every spelling of an address, as far as telling "already here" goes. */
-export function keyOf(url: string): string {
-  return addressOf(url).toLowerCase();
+/** A page of a repository on GitHub, as the browser's address has it: with or without `https://`, on any of its tabs. */
+const GITHUB_PAGE = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)(?:[/?#]\S*)?$/i;
+
+/** The address to copy from: a page of GitHub's is its repository's. */
+export function addressIn(text: string): string {
+  const value = text.trim();
+  const [, owner, name] = GITHUB_PAGE.exec(value) ?? [];
+  return owner && name ? `https://github.com/${owner}/${name}` : value;
 }
 
 /**

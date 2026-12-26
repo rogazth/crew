@@ -1,0 +1,35 @@
+/* The colours of code, for the editor and for any block of it (lib/highlight.ts gives each part its class). Four, each clear of AA on the
+   sheet, on a card and on a soft square (styles/tokens.css); the rest is ink. */
+.ink-word {
+  color: var(--code-word);
+}
+.ink-string {
+  color: var(--code-string);
+}
+.ink-value {
+  color: var(--code-value);
+}
+.ink-name {
+  color: var(--code-name);
+}
+.ink-aside,
+.ink-mark {
+  color: var(--t3);
+}
+.ink-heading {
+  font-weight: 600;
+}
+.ink-strong {
+  font-weight: 600;
+}
+.ink-emphasis {
+  font-style: italic;
+}
+.ink-link {
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+}
+.ink-struck {
+  text-decoration: line-through;
+}

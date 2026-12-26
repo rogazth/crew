@@ -1,0 +1,69 @@
+/* A workspace being made: one question at a time, where a new session asks "What's next?", which is what comes after the last one. */
+.making {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  overflow-y: auto;
+  padding: 0 24px;
+}
+/* As high as that page's own words (chat.css), and higher where the window is low. */
+.making::before {
+  content: "";
+  flex: 0 1 calc(round(down, 50%, 1px) - 166px);
+}
+/* All of them as high, so what goes on is always in the same place. */
+.making-stage {
+  display: flex;
+  width: 100%;
+  max-width: 560px;
+  height: 372px;
+  min-height: 0;
+  flex: none;
+  flex-direction: column;
+}
+.making-words {
+  flex: none;
+  font-size: 23px;
+  font-weight: 560;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+  text-align: center;
+  color: var(--t1);
+}
+
+/* A question comes from the side the person is going to. */
+.making-question {
+  animation: making-in 200ms var(--ease);
+}
+.making-question[data-back] {
+  --from: -10px;
+}
+@keyframes making-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--from, 10px));
+  }
+}
+
+/* The picture a name makes comes over the one before. */
+.making-picture > * {
+  grid-area: 1 / 1;
+  transition: opacity 200ms var(--ease);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+/* The page goes, once it is made, from over the one that was made. */
+.win-settings[data-leaving] {
+  animation: making-out 220ms var(--ease) forwards;
+  pointer-events: none;
+}
+@keyframes making-out {
+  to {
+    opacity: 0;
+  }
+}

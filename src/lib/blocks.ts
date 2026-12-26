@@ -36,23 +36,6 @@ export function newBlock(role: BlockRole, text = ""): Block {
   return { id: crypto.randomUUID(), role, text, at: Date.now() };
 }
 
-export function parseBlocks(raw: string | null | undefined): Block[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isBlock);
-  } catch {
-    return [];
-  }
-}
-
-function isBlock(value: unknown): value is Block {
-  if (typeof value !== "object" || value === null) return false;
-  const row = value as Partial<Block>;
-  return typeof row.id === "string" && typeof row.role === "string" && typeof row.text === "string";
-}
-
 /** A run reads as failed only when all of it did: one tool failing on the way shows on that tool's row. */
 export function allFailed(blocks: readonly Block[]): boolean {
   const tools = blocks.filter((block) => block.tool);
@@ -123,6 +106,26 @@ function replaceAt(blocks: Block[], at: number, block: Block): Block[] {
   const next = blocks.slice();
   next[at] = block;
   return next;
+}
+
+/**
+ * The call that `event` ended, its own or a subagent's step, with how long it took: as the daemon counts it (`time_tool` in transcript.rs),
+ * so it says the same when it is read again. Not in `applyEvent`, which folds what happened long ago too.
+ */
+export function timeCall(blocks: Block[], event: HarnessEvent, now = Date.now()): Block[] {
+  if (event.type === "subagent.event") {
+    const at = lastIndex(blocks, (block) => block.tool?.callId === event.callId);
+    const { tool } = blocks[at] ?? {};
+    const step = stepEvent(event.event);
+    if (tool?.detail?.kind !== "agent" || !tool.detail.steps || !step) return blocks;
+    const steps = timeCall(tool.detail.steps, step, now);
+    return steps === tool.detail.steps ? blocks : replaceAt(blocks, at, { ...blocks[at]!, tool: { ...tool, detail: { ...tool.detail, steps } } });
+  }
+  if (event.type !== "tool.updated" || !event.status || event.status === "pending") return blocks;
+  const at = lastIndex(blocks, (block) => block.tool?.callId === event.callId);
+  const block = blocks[at];
+  if (!block?.tool || block.at === undefined || block.tool.durationMs !== undefined) return blocks;
+  return replaceAt(blocks, at, { ...block, tool: { ...block.tool, durationMs: Math.max(0, now - block.at) } });
 }
 
 export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
@@ -232,6 +235,7 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
             name: event.name,
             ...(event.input ? { input: event.input } : {}),
             ...(event.always === undefined ? {} : { always: event.always }),
+            ...(event.remember && { remember: event.remember }),
           },
         },
       ];
@@ -452,28 +456,13 @@ export function answerSummary(block: Block): string {
   return ask.questions.flatMap((q) => ask.answers?.[q.question] || []).join(", ");
 }
 
-/**
- * The messages whose choices are still open: those a bot offered after the last thing the user can see
- * having been said to it. A later message of the bot's, or a routine's, leaves them. Newest first. A pick closes them
- * as any message does: its offer is then drawn answered (`choicePicks`).
- */
-export function openChoices(blocks: readonly Block[]): string[] {
-  const open: string[] = [];
-  for (let index = blocks.length - 1; index >= 0; index -= 1) {
-    const block = blocks[index]!;
-    if (block.role === "user" && !block.hidden) break;
-    if (block.role === "assistant" && !block.hidden && block.choices?.length) open.push(block.id);
-  }
-  return open;
-}
-
 /** One of a bot's offers, answered: the user's message that picked it, and which choice that was. */
 export type ChoicePick = { answer: Block; index: number };
 
 /**
  * The offers a click answered, by the offer's id. A pick is the user's own message, nothing attached, that says one
  * of an open offer's choices word for word: what a click sends. Typed the same, it reads the same to the bot, so it
- * is drawn as the pick too. Anything else the user says closes the offers unanswered, as in `openChoices`.
+ * is drawn as the pick too. Anything else the user says closes the offers unanswered.
  */
 export function choicePicks(blocks: readonly Block[]): Map<string, ChoicePick> {
   const picks = new Map<string, ChoicePick>();
@@ -495,17 +484,4 @@ export function choicePicks(blocks: readonly Block[]): Map<string, ChoicePick> {
     open = [];
   }
   return picks;
-}
-
-/**
- * Whether the chat has nothing to draw, so it shows its first screen. A bot's chat is a DM: its thinking, its
- * calls and the quiet lines are not drawn, and a turn it was never asked for (a greeting that failed) leaves
- * only those and the app's hidden note.
- */
-export function showsNothing(blocks: readonly Block[], bot: boolean): boolean {
-  return blocks.every(
-    (block) =>
-      block.hidden === true ||
-      (bot && (block.role === "reasoning" || (block.role === "tool" && !block.files?.length) || (block.role === "system" && block.kind === "quiet"))),
-  );
 }

@@ -7,6 +7,8 @@
  * and the window, so it stays free of DOM and Electron.
  */
 
+import { spaceOfHost } from "./space";
+
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
 /**
@@ -51,10 +53,10 @@ export function machineAliases(machines: readonly { id: string; name: string }[]
   return aliases;
 }
 
-/** `localhost`, `127.x` or `::1`: this Mac's loopback, with no machine named. */
+/** This computer by whatever address says so, with no machine named: `localhost`, `127.x`, `::1`, and `0.0.0.0` or `::`, which reach it as well. */
 export function isPlainLoopback(hostname: string): boolean {
-  const bare = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return bare === "localhost" || bare === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(bare);
+  const host = (hostname.includes(":") && !hostname.startsWith("[") ? `[${hostname}]` : hostname).toLowerCase().replace(/\.$/, "");
+  return !host.endsWith(".localhost") && (host === "localhost" || /^\[|^[\d.]+$/.test(host)) && spaceOfHost(host) === "own";
 }
 
 /** The machine a `*.localhost` name points at: its last label before `localhost`. */

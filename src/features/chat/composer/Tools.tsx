@@ -1,0 +1,49 @@
+import { useState } from "react";
+import { Icon } from "../../../kit/Icon";
+import { IconButton } from "../../../kit/IconButton";
+import { stopTurn } from "../../../state/composer";
+import { draftOf, isBlank, useDrafts } from "../../../state/drafts";
+import { useChat } from "../../../state/transcripts";
+import { AccessChip } from "./AccessChip";
+import { ModelChip } from "./ModelChip";
+
+/** Which of its menus is open: one at a time. */
+export type Pop = "model" | "access" | null;
+
+type ToolsProps = { sessionId: string; off: boolean; adding: boolean; pop: Pop; onPop: (pop: Pop) => void; onAdd: () => void };
+
+export function Tools({ sessionId, off, adding, pop, onPop, onAdd }: ToolsProps) {
+  return (
+    <div className="write-tools">
+      {/* The field keeps the keys, so its menu is not closed by its own button. */}
+      <IconButton icon="plus" label="Add" aria-haspopup="listbox" aria-expanded={adding} onMouseDown={(event) => event.preventDefault()} onClick={onAdd} />
+      <AccessChip sessionId={sessionId} disabled={off} open={pop === "access"} onOpen={(open) => onPop(open ? "access" : null)} />
+      <span className="flex-1" />
+      <ModelChip sessionId={sessionId} disabled={off} open={pop === "model"} onOpen={(open) => onPop(open ? "model" : null)} />
+      <SendButton sessionId={sessionId} off={off} />
+    </div>
+  );
+}
+
+/** Stop while it works and there is nothing to send; Send as soon as there is. */
+function SendButton({ sessionId, off }: { sessionId: string; off: boolean }) {
+  const blank = useDrafts((state) => isBlank(draftOf(state, sessionId)));
+  const working = useChat(sessionId, (chat) => chat.working);
+  const [stopping, setStopping] = useState(false);
+  if (stopping && !working) setStopping(false);
+  if (!working || !blank)
+    return (
+      <button key="send" type="submit" aria-label="Send" title="Send" disabled={blank || off} className="write-send">
+        <Icon name="send" size={17} />
+      </button>
+    );
+  const stop = () => {
+    setStopping(true);
+    void stopTurn(sessionId).then((done) => done || setStopping(false));
+  };
+  return (
+    <button key="stop" type="button" aria-label="Stop" title="Stop" disabled={stopping || off} className="write-send" onClick={stop}>
+      <i />
+    </button>
+  );
+}

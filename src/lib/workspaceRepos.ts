@@ -1,8 +1,9 @@
 // A workspace's repositories and folders over every machine that shares it, as its settings show them: a repository
 // once, with how it is on each machine, and a folder with no address under the one machine it is on.
-import { isCopy, problemDetail, problemText, type RepoState } from "./newWorkspace";
-import { midSentence } from "./startMachine";
+import type { RepoState } from "./repoState";
 import type { CentralPlacedRepo, CentralRepo, WorkspaceRepo } from "./protocol";
+
+const midSentence = (name: string) => (name === "This Mac" ? "this Mac" : name);
 
 /** A repository as one machine has it. */
 export type PlacedRepo = Omit<CentralPlacedRepo, "error"> & Pick<WorkspaceRepo, "error">;
@@ -73,41 +74,8 @@ export function acrossSummary({ at }: RepoAcross): RepoState {
   return { label: `Ready on ${ready === at.length ? all : `${ready} of ${at.length}`} machines`, tone: "ok" };
 }
 
-export type PlaceText = {
-  text: string;
-  /** The person's own folder it is, drawn after the words. */
-  path: string | null;
-  tone: RepoState["tone"];
-  /** What git said, for a tooltip. */
-  detail: string | null;
-  /** Whether that machine can be asked to copy it again. */
-  retry: boolean;
-};
-
-/** How a machine has a repository, on its line. `away`: why it can't be asked now ("Off, last seen 2h ago"), or null. */
-export function placeText(machine: RepoMachine, repo: PlacedRepo | null, away: string | null): PlaceText {
-  const line = (text: string, over: Partial<PlaceText> = {}): PlaceText => ({ text, path: null, tone: "ok", detail: null, retry: false, ...over });
-  if (!repo) {
-    return line(away ? `${away}. It gets a copy when it’s back.` : "Not copied yet");
-  }
-  const after = away ? ` ${away}.` : "";
-  const said = problemText(repo);
-  if (failed(repo)) {
-    return line((said ?? "Crew couldn’t copy it.") + after, { tone: "problem", detail: problemDetail(repo), retry: !away && machine.envId !== null && isCopy(repo) });
-  }
-  if (repo.state === "cloning") return away ? line(`${away}. Its copy hadn’t finished.`) : line("Copying…", { tone: "busy" });
-  if (said) return line(said + after);
-  if (isCopy(repo)) return line(away ? `Copied by Crew. ${away}` : "Copied by Crew");
-  return line(away ? `${away}. Your folder,` : "Your folder,", { path: repo.path });
-}
-
 /** The machine that is asked to take it out for all of them, one that is on: this Mac first, and one that `has` it before any. */
 export function removesOn(machines: RepoMachine[], has: (machine: RepoMachine) => boolean): string | undefined {
   const on = machines.filter((machine) => machine.on && machine.envId !== null).sort((a, b) => Number(b.local) - Number(a.local));
   return (on.find(has) ?? on[0])?.envId ?? undefined;
-}
-
-/** How many of them something is wrong with, on any machine. */
-export function troubledIn({ repos, folders }: ReturnType<typeof acrossMachines>): number {
-  return repos.filter((repo) => acrossSummary(repo).tone === "problem").length + folders.flatMap((group) => group.folders).filter(failed).length;
 }

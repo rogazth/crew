@@ -1,0 +1,115 @@
+/* The tree. Its lines are the kit's (kit/lines.css). */
+.line-row[data-ignored] {
+  color: var(--t3);
+
+  & > .tree-lead {
+    opacity: 0.6;
+  }
+}
+[role="tree"]:focus-visible .line-row[data-at] {
+  box-shadow: inset 0 0 0 1px var(--t3);
+}
+/* One line for each folder it is in. */
+.tree-depth {
+  align-self: stretch;
+  flex: none;
+  width: calc(var(--depth) * 16px);
+  background: repeating-linear-gradient(to right, transparent 0 12px, var(--line) 12px 13px, transparent 13px 16px);
+}
+.tree-turn {
+  transition: rotate 150ms var(--ease);
+}
+[aria-expanded="true"] > .tree-turn {
+  rotate: 90deg;
+}
+
+/* The editor: its lines straight on the page, and its colours are the window's (kit/code.css). */
+.editor {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+
+  .cm-editor {
+    height: 100%;
+    background: none;
+    color: var(--t1);
+    outline: none;
+  }
+  .cm-scroller {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 20px;
+    overscroll-behavior: contain;
+  }
+  .cm-content {
+    padding: 6px 0 40vh;
+    caret-color: var(--t1);
+  }
+  .cm-line {
+    padding: 0 20px 0 6px;
+  }
+  .cm-lineWrapping {
+    overflow-wrap: anywhere;
+  }
+  .cm-gutters {
+    border: 0;
+    background: var(--surface);
+    color: var(--t3);
+  }
+  .cm-lineNumbers .cm-gutterElement {
+    min-width: 40px;
+    padding: 0 10px 0 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .cm-activeLineGutter {
+    background: none;
+  }
+  .cm-editor.cm-focused .cm-activeLineGutter {
+    color: var(--t1);
+  }
+  .cm-cursor,
+  .cm-dropCursor {
+    border-left: 1.5px solid var(--t1);
+  }
+  .cm-editor .cm-selectionLayer .cm-selectionBackground {
+    background: var(--select-idle);
+  }
+  .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+    background: var(--select-on);
+  }
+  .cm-editor.cm-focused .cm-matchingBracket {
+    border-radius: 3px;
+    background: var(--on);
+  }
+  .cm-editor.cm-focused .cm-nonmatchingBracket {
+    background: none;
+    color: var(--bad);
+  }
+  .cm-specialChar {
+    padding: 0 3px;
+    border-radius: 3px;
+    background: var(--box);
+    color: var(--t3);
+  }
+  .cm-searchMatch {
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--warn) 24%, transparent);
+  }
+  .cm-searchMatch-selected {
+    background: color-mix(in srgb, var(--warn) 55%, transparent);
+  }
+  /* The panels are the window's own (Bars.tsx). */
+  .cm-panels {
+    display: none;
+  }
+}
+/* The line that was asked for shows itself for a moment. */
+.editor .cm-line.cm-aimed {
+  animation: aimed 1.4s var(--ease);
+}
+@keyframes aimed {
+  0%,
+  40% {
+    background: var(--on);
+  }
+}

@@ -13,7 +13,7 @@ import { CHANNELS, type PagePrompt, type PromptAnswer } from "../../src/lib/brow
 type Ask<T> = T extends PagePrompt ? Omit<T, "id" | "webContentsId"> : never;
 export type PromptRequest = Ask<PagePrompt>;
 
-type Pending = { host: WebContents; pageId: number; resolve: (answer: PromptAnswer) => void; timer: ReturnType<typeof setTimeout> };
+type Pending = PromptTarget & { resolve: (answer: PromptAnswer) => void; timer: ReturnType<typeof setTimeout> };
 
 const pending = new Map<string, Pending>();
 /** A page asks at most this many questions at once; past it, the rest are answered no. */
@@ -25,11 +25,11 @@ const MAX_PER_PAGE = 8;
  */
 export const PROMPT_TTL_MS = 10 * 60_000;
 
-/** Where a page's questions go: the window that embeds it, over the page with this webContents id. */
-export type PromptTarget = { host: WebContents; pageId: number };
+/** Where a page's questions go: the window that embeds it, over the page with this webContents id. `from`: the popup of that page that asks. */
+export type PromptTarget = { host: WebContents; pageId: number; from?: number };
 
 export function ask(target: PromptTarget, request: PromptRequest): Promise<PromptAnswer> {
-  const { host, pageId } = target;
+  const { host, pageId, from = pageId } = target;
   if (host.isDestroyed()) return Promise.resolve(null);
   let open = 0;
   for (const entry of pending.values()) if (entry.pageId === pageId) open++;
@@ -41,7 +41,7 @@ export function ask(target: PromptTarget, request: PromptRequest): Promise<Promp
       resolve(null);
       if (!host.isDestroyed()) host.send(CHANNELS.promptGone, id);
     }, PROMPT_TTL_MS);
-    pending.set(id, { host, pageId, resolve, timer });
+    pending.set(id, { host, pageId, from, resolve, timer });
     host.send(CHANNELS.prompt, { ...request, id, webContentsId: pageId } as PagePrompt);
   });
 }
@@ -56,10 +56,15 @@ export function answer(sender: WebContents, id: unknown, value: unknown): void {
   entry.resolve(parseAnswer(value));
 }
 
-/** Every question a page left open, answered null and taken off the window. */
-export function dropPrompts(pageId: number): void {
+/** Whether a page waits on an answer: one that is stopped by its own question is not one that hangs. */
+export function isAsking(pageId: number): boolean {
+  return [...pending.values()].some((entry) => entry.pageId === pageId);
+}
+
+/** Every question a page or a popup left open, answered null and taken off the window. */
+export function dropPrompts(contentsId: number): void {
   for (const [id, entry] of pending) {
-    if (entry.pageId !== pageId) continue;
+    if (entry.pageId !== contentsId && entry.from !== contentsId) continue;
     pending.delete(id);
     clearTimeout(entry.timer);
     entry.resolve(null);
@@ -90,5 +95,7 @@ export function parseAnswer(value: unknown): PromptAnswer {
   }
   if (typeof v.open === "boolean") return { open: v.open };
   if (typeof v.settings === "boolean") return { settings: v.settings };
+  if (typeof v.leave === "boolean") return { leave: v.leave };
+  if (typeof v.ok === "boolean" && typeof v.value === "string") return { ok: v.ok, value: v.value, quiet: v.quiet === true };
   return null;
 }

@@ -1,13 +1,16 @@
 import { EventEmitter } from "node:events";
 import type { WebContents } from "electron";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { UNSAVED } from "./agent-tools";
-import { cdpPage, PAGE_CRASHED, type TabRules } from "./cdp-page";
+import { cdpPage, holdFiles, PAGE_CRASHED, setHeldTo, type TabRules } from "./cdp-page";
+
+vi.mock("electron", () => ({ app: { getPath: () => "/tmp", once: () => {} } }));
 
 /** A guest whose debugger records what it is sent and answers only what a test lets it. */
 function fakeGuest() {
   const sent: { method: string; params: Record<string, unknown> | undefined }[] = [];
   let crashed = false;
+  let at = "https://one.example/";
   const debug = Object.assign(new EventEmitter(), {
     isAttached: () => true,
     attach: () => {},
@@ -23,6 +26,15 @@ function fakeGuest() {
     debugger: debug,
     isCrashed: () => crashed,
     isDestroyed: () => false,
+    setBackgroundThrottling: () => {},
+    getURL: () => at,
+    get mainFrame() {
+      return { url: at, origin: new URL(at).origin };
+    },
+    go: (url: string) => {
+      at = url;
+      guest.emit("did-navigate");
+    },
     loadURL: (_url: string): Promise<void> => Promise.resolve(),
     reload: () => {},
     crash: () => {
@@ -67,7 +79,7 @@ describe("cdp page", () => {
   const answers = (sent: { method: string; params: unknown }[]) =>
     sent.filter((command) => command.method === "Page.handleJavaScriptDialog").map((command) => command.params);
   const rules = (over: Partial<Record<keyof TabRules, boolean>>): TabRules => ({
-    inControl: () => over.inControl ?? false,
+    isLocked: () => over.isLocked ?? true,
     agentsOwn: () => over.agentsOwn ?? false,
   });
 
@@ -118,9 +130,9 @@ describe("cdp page", () => {
     expect(guest.listenerCount("did-navigate")).toBe(0);
   });
 
-  it("leaves every dialog to the person while they have control", async () => {
+  it("leaves every dialog to the person unless an agent has the page to itself", async () => {
     const { guest, sent } = fakeGuest();
-    const page = cdpPage(guest as unknown as WebContents, rules({ inControl: true, agentsOwn: true }));
+    const page = cdpPage(guest as unknown as WebContents, rules({ isLocked: false, agentsOwn: true }));
     const waits = /confirm dialog saying "Send it\?"\. The user has control of this tab, so it waits for their answer\./;
     const waiting = page.send("Runtime.evaluate", {}, 60_000);
     opening(guest, "confirm", "Send it?");
@@ -134,5 +146,44 @@ describe("cdp page", () => {
 
     guest.debugger.emit("message", {}, "Page.javascriptDialogClosed", { result: true });
     await expect(page.loadURL("https://example.com/")).resolves.toBeUndefined();
+  });
+
+  it("opens no file dialog while an agent has the page, and says what the page asked", async () => {
+    const { guest, sent } = fakeGuest();
+    const page = cdpPage(guest as unknown as WebContents, rules({}));
+    const asked = () => sent.filter(({ method }) => method === "Page.setInterceptFileChooserDialog").map(({ params }) => params?.enabled);
+    expect(asked()).toEqual([true]);
+    guest.debugger.emit("message", {}, "Page.fileChooserOpened", { mode: "selectSingle", backendNodeId: 3 });
+    expect(page.takeNotes?.()).toEqual([expect.stringMatching(/browser_act attach/)]);
+    expect(page.takeNotes?.()).toEqual([]);
+    // The person's own opens as it does anywhere.
+    holdFiles(guest as unknown as WebContents, false);
+    expect(asked()).toEqual([true, false]);
+  });
+
+  it("tells of the console and the network only what is of the sites that may be seen, whatever frame it is of", () => {
+    const { guest } = fakeGuest();
+    const page = cdpPage(guest as unknown as WebContents, rules({}));
+    const says = (message: string, origin: string) => guest.emit("console-message", { level: "info", message, sourceId: "", lineNumber: 0, frame: { url: `${origin}/`, origin } });
+    const asks = (requestId: string, documentURL: string) => guest.debugger.emit("message", {}, "Network.requestWillBeSent", { requestId, documentURL, request: { method: "GET", url: `${documentURL}?token=${requestId}` } });
+    says("one", "https://one.example");
+    says("two", "https://two.example");
+    asks("1", "https://one.example/");
+    asks("2", "https://two.example/");
+    const only = (origin: string) => ({ url }: { url: string }) => url.startsWith(origin);
+    expect(page.consoleLog(only("https://one.example"))).toEqual(["[log] one"]);
+    expect(page.networkLog(only("https://two.example"))).toEqual(["GET pending https://two.example/?token=2"]);
+  });
+
+  it("stops waiting for a page that waits for the person to let it go on", async () => {
+    const { guest } = fakeGuest();
+    const page = cdpPage(guest as unknown as WebContents, rules({}));
+    guest.loadURL = () => new Promise(() => {});
+    Object.assign(guest, { isLoading: () => true, isLoadingMainFrame: () => true });
+    const loading = page.loadURL("https://one.example/");
+    const waiting = page.waitForLoad(60_000);
+    setHeldTo(guest as unknown as WebContents, "bank.example");
+    await Promise.all([loading, waiting, page.waitForLoad(60_000), page.rests?.()]);
+    expect(page.heldTo?.()).toBe("bank.example");
   });
 });

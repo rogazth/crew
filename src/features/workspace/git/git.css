@@ -1,0 +1,21 @@
+/* The code is read from here and checked there: as large as a page's question (new/new.css), every letter as wide. */
+.git-code {
+  display: block;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 23px;
+  font-weight: 560;
+  line-height: 28px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  user-select: text;
+}
+
+/* Each moment of it takes the place of the one before. */
+.git-in {
+  animation: git-in 160ms var(--ease);
+}
+@keyframes git-in {
+  from {
+    opacity: 0;
+  }
+}

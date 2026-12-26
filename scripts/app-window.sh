@@ -16,13 +16,15 @@ home="$HOME/.crew-dev"
 dir="$home/window"
 port="${CREW_PORT:-1420}"
 crewd_port=17881 # scripts/app-host.mjs
+proxy_port=17882 # crewd's own, by which the host's localhost opens in the window's browser
 umask 077
 
 fail() { echo "crew: $*" >&2; exit 1; }
 
-pull() { ssh "$host" 'cd .crew-dev/window && tar -cf - .' | tar -C "$dir" -xf -; }
+# What the host stopped sending must not stay: a machine's token, once it runs without --installed.
+pull() { rm -f "$dir/remote-tokens.json"; ssh "$host" 'cd .crew-dev/window && tar -cf - .' | tar -C "$dir" -xf -; }
 
-for taken in "$port" "$crewd_port"; do
+for taken in "$port" "$crewd_port" "$proxy_port"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$taken") 2>/dev/null; then fail "port $taken is in use here: is this window already open?"; fi
 done
 mkdir -p "$dir"
@@ -73,7 +75,7 @@ connect() {
   trap 'kill "$ssh" 2>/dev/null; exit' TERM
   while :; do
     ssh -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=2 \
-      -L "127.0.0.1:$port:127.0.0.1:$page" -L "127.0.0.1:$crewd_port:127.0.0.1:$crewd_port" \
+      -L "127.0.0.1:$port:127.0.0.1:$page" -L "127.0.0.1:$crewd_port:127.0.0.1:$crewd_port" -L "127.0.0.1:$proxy_port:127.0.0.1:$proxy_port" \
       "$host" 'exec tail -n 1 -F .crew-dev/window/stamp 2>/dev/null' &
     ssh=$!
     wait "$ssh"
@@ -99,6 +101,11 @@ while :; do
   if read -r -t 1 now started <&3 && [ "$now $started" != "$seen" ]; then
     # The first says what was just copied, unless the host moved on meanwhile: copying again is cheap.
     pull || continue
+    # The token of the host's installed Crew (app:host --installed), where Electron keeps its machines' tokens.
+    if [ -s "$dir/remote-tokens.json" ]; then
+      mkdir -p "$home/window-data"
+      cp "$dir/remote-tokens.json" "$home/window-data/remote-tokens.json"
+    fi
     seen="$now $started"
     if [ "$now" != "$shell" ]; then
       if [ -n "$app" ]; then

@@ -317,6 +317,8 @@ export class Connection {
     this.opened = null;
     this.clearPing();
     this.failPending(new EnvDown(this.envId));
+    // Queued as the socket was closing, behind frames that may be lost with it: it would be the end of a line without its middle.
+    this.dropWrites();
     if (this.stopped) return;
     // A live link that drops gets one quick try before it reads as offline.
     this.delay = BACKOFF_MIN_MS;

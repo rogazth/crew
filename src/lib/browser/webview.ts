@@ -1,9 +1,7 @@
-
-import { returnFocus } from "./agentFocus";
-import { FORM_TYPED } from "./bridge";
+import { FORM_TYPED, LEAVE_AGAIN } from "./bridge";
 
 /**
- * The slice of Electron's <webview> element the pane uses. The renderer build
+ * The slice of Electron's <webview> element the browser uses. The renderer build
  * has no Electron types, so it is spelled out here.
  */
 type WebviewElement = HTMLElement & {
@@ -15,6 +13,7 @@ type WebviewElement = HTMLElement & {
   isLoadingMainFrame(): boolean;
   goBack(): void;
   goForward(): void;
+  goToIndex(index: number): void;
   reload(): void;
   reloadIgnoringCache(): void;
   stop(): void;
@@ -25,7 +24,8 @@ type WebviewElement = HTMLElement & {
   setZoomFactor(factor: number): void;
 };
 
-export type FindResult = { activeMatchOrdinal: number; matches: number };
+/** `at`: which of the `count` is the one on screen, from 1. */
+export type FindResult = { at: number; count: number };
 
 export type LoadFailure = {
   errorCode: number;
@@ -38,18 +38,21 @@ export type GuestEvents = {
   attach(webContentsId: number): void;
   /** A main-frame navigation committed. `inPage` is a pushState or a fragment change. */
   navigate(url: string, inPage: boolean): void;
-  /** A main-frame navigation started for real (not in place): the old page's error and favicon may go. */
+  /** A main-frame navigation started for real (not in place): the old page's error may go. */
   start(url: string): void;
   loading(loading: boolean): void;
   title(title: string): void;
-  favicon(url: string | null): void;
+  /** Where the page says its icons are. Said again only when they are not the ones of the page before, whatever site that was. */
+  icons(urls: string[]): void;
   fail(failure: LoadFailure): void;
   /** The page's process died, or the guest went away while its element was still in the document. */
   gone(): void;
   devtools(open: boolean): void;
-  media(playing: boolean): void;
+  playing(playing: boolean): void;
   /** The person typed into a form field of the page's current document. Once per document. */
-  formTyped(): void;
+  typed(): void;
+  /** They said to leave a page that had held them, on the way to where the window had sent it: it is to be sent again. */
+  leaveAgain(): void;
   focus(): void;
   found(result: FindResult): void;
 };
@@ -60,6 +63,8 @@ export type Guest = {
   navigate(url: string): void;
   back(): void;
   forward(): void;
+  /** To an entry of its back and forward list. */
+  goTo(index: number): void;
   reload(): void;
   hardReload(): void;
   stop(): void;
@@ -71,6 +76,8 @@ export type Guest = {
   zoom(): number;
   setZoom(factor: number): void;
   focus(): void;
+  /** The person pressed in it. The first time, a press gives it the focus and not the keys, unless the window had given it both. */
+  pressed(): void;
   /** Hands focus back to the window; a hidden guest that keeps it makes macOS activate another app. */
   release(): void;
   destroy(): void;
@@ -87,11 +94,13 @@ export function createGuest(container: HTMLElement, src: string, partition: stri
   view.setAttribute("partition", partition);
   view.setAttribute("allowpopups", "");
   // Without an explicit flex display the guest keeps its 150px default height.
-  view.style.cssText = "display:flex;position:absolute;inset:0;width:100%;height:100%;border:0";
+  view.style.cssText = "display:flex;position:absolute;inset:0;width:100%;height:100%;border:0;outline:none";
 
   let id: number | null = null;
   let ready = false;
   let destroyed = false;
+  /** The window has given it the keys once. */
+  let given = false;
   let announced = "";
   const setTitle = (title: string) => {
     announced = title;
@@ -161,8 +170,7 @@ export function createGuest(container: HTMLElement, src: string, partition: stri
   });
   listen("page-title-updated", (event) => setTitle(String(event.title)));
   listen("page-favicon-updated", (event) => {
-    const favicons = event.favicons as unknown;
-    on.favicon(Array.isArray(favicons) && typeof favicons[0] === "string" ? favicons[0] : null);
+    if (Array.isArray(event.favicons)) on.icons(event.favicons.filter((url) => typeof url === "string"));
   });
   listen("did-fail-load", (event) =>
     on.fail({
@@ -179,21 +187,17 @@ export function createGuest(container: HTMLElement, src: string, partition: stri
   });
   listen("devtools-opened", () => on.devtools(true));
   listen("devtools-closed", () => on.devtools(false));
-  listen("media-started-playing", () => on.media(true));
-  listen("media-paused", () => on.media(false));
+  listen("media-started-playing", () => on.playing(true));
+  listen("media-paused", () => on.playing(false));
   // Only the guest preload's isolated world can send this; the page's own script has no ipcRenderer.
   listen("ipc-message", (event) => {
-    if (event.channel === FORM_TYPED) on.formTyped();
+    if (event.channel === FORM_TYPED) on.typed();
+    if (event.channel === LEAVE_AGAIN) on.leaveAgain();
   });
-  // An agent's click hands the page the keyboard; it goes back, and the pane never hears of it.
-  listen("focus", () => {
-    if (!returnFocus(view, learnId())) on.focus();
-  });
+  listen("focus", () => on.focus());
   listen("found-in-page", (event) => {
-    const result = event.result as Partial<FindResult> | undefined;
-    if (result && typeof result.matches === "number") {
-      on.found({ activeMatchOrdinal: result.activeMatchOrdinal ?? 0, matches: result.matches });
-    }
+    const { matches, activeMatchOrdinal = 0 } = (event.result ?? {}) as { matches?: number; activeMatchOrdinal?: number };
+    if (matches !== undefined) on.found({ at: activeMatchOrdinal, count: matches });
   });
 
   view.setAttribute("src", src);
@@ -218,6 +222,7 @@ export function createGuest(container: HTMLElement, src: string, partition: stri
     },
     back: () => safely(() => view.goBack(), undefined),
     forward: () => safely(() => view.goForward(), undefined),
+    goTo: (index) => safely(() => view.goToIndex(index), undefined),
     reload: () => safely(() => view.reload(), undefined),
     hardReload: () => safely(() => view.reloadIgnoringCache(), undefined),
     stop: () => safely(() => view.stop(), undefined),
@@ -233,7 +238,16 @@ export function createGuest(container: HTMLElement, src: string, partition: stri
     stopFind: () => safely(() => view.stopFindInPage("clearSelection"), undefined),
     zoom: () => safely(() => view.getZoomFactor(), 1),
     setZoom: (factor) => safely(() => view.setZoomFactor(factor), undefined),
-    focus: () => safely(() => view.focus(), undefined),
+    focus: () => {
+      given = true;
+      safely(() => view.focus(), undefined);
+    },
+    pressed: () => {
+      if (given) return;
+      given = true;
+      view.blur();
+      safely(() => view.focus(), undefined);
+    },
     release,
     destroy: () => {
       if (destroyed) return;

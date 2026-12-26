@@ -1,19 +1,19 @@
-// A new workspace from ⌘O on a Mac with no other machine: its dialog makes it in a folder of its own, copies a
-// repository from a `file://` address into it in the background, and a terminal opened in it starts in that folder.
-// Its first folder names it until the person does, and a close keeps the draft for the next time. The sidebar's
-// Settings lists the repository with its state and its rules, and removing the workspace leaves the folder where it
-// was. A folder linked stays where it is, as it was, with a link to it in the workspace's.
+// A new workspace, one question at a time over the window: with its name alone, with a folder of the person's, which is linked where it
+// is, with a repository of theirs on GitHub, through a `gh` that is a fake on the sandbox's PATH, and without a connector that every
+// workspace has. The sidebar draws it meanwhile, and it ends inside it, on a new session.
 import assert from "node:assert/strict";
-import { lstat, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { chmod, lstat, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
+import type { Connector, WorkspaceIcon } from "../src/lib/protocol.ts";
 import type { Workspace } from "../src/lib/types.ts";
-import { launchCrew, MOD, openShell, pressChord, typeInTerminal, waitFor, workspaceMark, type Crew } from "./harness.ts";
+import { launchCrew, MOD, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
 
 before(async () => {
-  crew = await launchCrew({ repos: [] });
+  crew = await launchCrew();
 });
 
 after(async () => {
@@ -21,177 +21,183 @@ after(async () => {
 });
 
 const named = async (name: string) => (await crew.request<Workspace[]>("workspace_list")).find((workspace) => workspace.name === name);
+const onScreen = (name: string) => crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name, exact: true });
+const page = () => crew.window.getByRole("main", { name: "New workspace" });
+const question = (words: string) => page().getByRole("region", { name: words });
+const nameField = () => page().getByRole("textbox", { name: "Name" });
+const button = (name: string) => page().getByRole("button", { name, exact: true });
+const added = () => page().getByRole("list", { name: "Folders and repositories" }).getByRole("listitem");
+const sidebar = () => crew.window.getByRole("complementary", { name: "Sidebar" });
+const focused = (message: string) => waitFor(() => nameField().evaluate((el) => el === document.activeElement), { message });
+const gone = () => page().waitFor({ state: "detached" });
+const press = (key: string) => crew.window.keyboard.press(key);
+/** Inside the one that was made, with the keys where the first thing is said. */
+async function inside(name: string) {
+  await gone();
+  await onScreen(name).waitFor();
+  const field = crew.window.getByRole("form", { name: "Message" }).locator("textarea");
+  await field.waitFor();
+  await waitFor(() => field.evaluate((el) => el === document.activeElement), { message: "the keys are in the new session" });
+  await crew.window.getByRole("tab", { name: "New session" }).waitFor();
+}
+const imageOf = async (id: string) => (await crew.request<WorkspaceIcon>("workspace_icon_get", { id })).image;
 
-test("a workspace made from the dialog copies its repository into its own folder and opens its terminal there", async () => {
-  const source = await crew.makeRepo("shop", { "README.md": "# shop\n" });
-  const page = crew.window;
+test("with a name alone, from the keyboard: leaving asks, and what is made opens on a new session", async () => {
+  const tabs = crew.window.getByRole("tablist", { name: "Tabs", exact: true });
+  const open = await tabs.getByRole("tab").count();
+  await press(`${MOD}+o`);
+  await focused("it opens on the name");
+  assert.equal(await tabs.count(), 0, "no tabs");
+  assert.ok(await button("Continue").isDisabled(), "a name is needed");
+  assert.equal(await button("Create now").count(), 0, "one button");
+  // With nothing typed there is nothing to ask.
+  await press("Escape");
+  await gone();
+  assert.equal(await tabs.getByRole("tab").count(), open, "back where it was");
 
-  await pressChord(crew, `${MOD}+o`);
-  const dialog = page.getByRole("dialog", { name: "New workspace" });
-  await dialog.waitFor();
+  await press(`${MOD}+o`);
+  await focused("it opens on the name again");
+  await crew.window.keyboard.type("Lisbon trip");
+  await sidebar().getByText("Lisbon trip", { exact: true }).waitFor();
+  await press("Escape");
+  await crew.window.getByRole("dialog", { name: "Discard this workspace?" }).waitFor();
+  await press("Escape");
+  assert.equal(await nameField().inputValue(), "Lisbon trip", "it is all there still");
+  // What closes a tab asks too.
+  await press(`${MOD}+w`);
+  await crew.window.getByRole("dialog", { name: "Discard this workspace?" }).getByRole("button", { name: "Discard" }).click();
+  await gone();
+  assert.equal(await named("Lisbon trip"), undefined, "nothing was made");
 
-  // It opens on its name, which is all it needs: no Create without one.
-  const name = dialog.getByRole("textbox", { name: "Workspace name" });
-  await waitFor(() => name.evaluate((el) => el === document.activeElement), { message: "the focus is on the name" });
-  const create = dialog.getByRole("button", { name: "Create workspace" });
-  assert.ok(await create.isDisabled(), "a name is needed");
-  await name.fill("Tienda");
-  await dialog.getByText("T", { exact: true }).waitFor();
-
-  // Escape closes it without a question, and the next one opens as it was left.
-  await name.press("Escape");
-  await dialog.waitFor({ state: "detached" });
-  await pressChord(crew, `${MOD}+o`);
-  await dialog.waitFor();
-  assert.equal(await name.inputValue(), "Tienda", "the draft waited");
-
-  // An address is checked before it is listed, and listed once. Without GitHub CLI the field takes an address.
-  await dialog.getByRole("button", { name: "From GitHub" }).click();
-  const finder = dialog.getByRole("group", { name: "From GitHub" });
-  await finder.getByText("install GitHub CLI").waitFor();
-  const address = finder.getByRole("combobox", { name: "Paste a link" });
-  await address.fill("not an address");
-  await address.press("Enter");
-  await finder.getByText("That doesn't look like a repository address").waitFor();
-  await address.fill(`file://${source}`);
-  await address.press("Enter");
-  await finder.waitFor({ state: "detached" });
-  const list = dialog.getByRole("list", { name: "Folders and repositories" });
-  await list.getByText("shop", { exact: true }).waitFor();
-  await dialog.getByRole("button", { name: "From GitHub" }).click();
-  await address.fill(`file://${source}.git`);
-  await address.press("Enter");
-  await finder.getByText("Already added as “shop”").waitFor();
-  // Escape empties the field first, then closes the list, and leaves the dialog open.
-  await address.press("Escape");
-  assert.equal(await address.inputValue(), "");
-  await address.press("Escape");
-  await finder.waitFor({ state: "detached" });
-  await dialog.waitFor();
-
-  assert.equal(await named("Tienda"), undefined, "nothing is made before Create");
-  assert.equal(await name.inputValue(), "Tienda", "what is added doesn't rename it");
-  await create.click();
-  await dialog.waitFor({ state: "detached" });
-  await workspaceMark(crew, "Tienda").waitFor();
-
-  // The copy runs behind the window and lands in the workspace's own folder.
-  let workspace: Workspace | undefined;
-  await waitFor(
-    async () => {
-      workspace = await named("Tienda");
-      return workspace?.repos?.[0]?.state === "ready";
-    },
-    { timeout: 20_000, message: "the copy finishes" },
-  );
-  assert.ok(workspace?.root);
-  assert.equal(workspace.path, workspace.root, "a session without a branch starts in the workspace's folder");
-  assert.deepEqual(await readdir(workspace.root), ["shop"], "its repository right in it, and nothing else until it is needed");
-  assert.equal(await readFile(path.join(workspace.root, "shop/README.md"), "utf8"), "# shop\n");
-
-  // Its terminal starts in that folder.
-  await openShell(crew);
-  const written = path.join(crew.root, "pwd.txt");
-  await typeInTerminal(crew, `pwd > '${written}'`);
-  const pwd = await waitFor(async () => (await readFile(written, "utf8").catch(() => "")).trim(), {
-    message: "the terminal writes where it started",
-  });
-  assert.equal(await realpath(pwd), await realpath(workspace.root));
-
-  // Its settings: the repository, ready, and its rules; removing the workspace keeps the folder.
-  await page.getByRole("navigation", { name: "Workspace", exact: true }).getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Workspace settings" });
-  await settings.locator('[data-repo="shop"] [data-state="ready"]').waitFor();
-  await settings.getByRole("tab", { name: "Rules" }).click();
-  await settings.getByRole("button", { name: "Add a rule" }).click();
-  const rule = settings.getByRole("textbox", { name: "New rule" });
-  await rule.fill("Never deploy on Fridays");
-  await rule.press("Enter");
-  await settings.getByRole("list", { name: "Rules", exact: true }).getByRole("button", { name: "Never deploy on Fridays" }).waitFor();
-  // Edited, it waits for Save: leaving the field keeps nothing, and Escape takes it back.
-  await settings.getByRole("button", { name: "Never deploy on Fridays" }).click();
-  const editing = settings.getByRole("textbox", { name: "Rule", exact: true });
-  await editing.fill("Never deploy on Fridays or holidays");
-  await editing.press("Escape");
-  await settings.getByRole("button", { name: "Never deploy on Fridays" }).click();
-  await editing.fill("Never deploy on Fridays or holidays");
-  await settings.getByRole("button", { name: "Save", exact: true }).click();
-  await settings.getByRole("button", { name: "Never deploy on Fridays or holidays" }).waitFor();
-  const tienda = (await named("Tienda"))!.id;
-  assert.deepEqual(
-    (await crew.request<{ rules: { body: string }[] }>("workspace_profile_get", { id: tienda })).rules.map((rule) => rule.body),
-    ["Never deploy on Fridays or holidays"],
-  );
-  // Its name, atop the sidebar, renamed there.
-  const head = settings.getByRole("textbox", { name: "Name" });
-  await head.fill("Tienda online");
-  await head.press("Enter");
-  await waitFor(async () => (await named("Tienda online")) !== undefined, { message: "the rename is saved" });
-  await settings.getByRole("tab", { name: "General" }).click();
-  await settings.getByRole("button", { name: "Remove workspace" }).click();
-  const alert = page.getByRole("alertdialog");
-  await alert.getByText(/Its folder stays where it is/).waitFor();
-  await alert.getByText(/\/workspaces\/tienda$/).waitFor();
-  await alert.getByRole("button", { name: "Remove" }).click();
-  await alert.waitFor({ state: "detached" });
-  await waitFor(async () => (await named("Tienda online")) === undefined, { message: "crewd no longer lists it" });
-  await settings.waitFor({ state: "detached" });
-  assert.equal(await readFile(path.join(workspace.root, "shop/README.md"), "utf8"), "# shop\n", "the folder stays");
+  await press(`${MOD}+o`);
+  await focused("it opens once more");
+  assert.equal(await nameField().inputValue(), "", "what was discarded is gone");
+  await crew.window.keyboard.type("Lisbon trip");
+  await press(`${MOD}+Enter`);
+  await inside("Lisbon trip");
+  const made = (await named("Lisbon trip"))!;
+  assert.ok(made.root, "it has a folder of its own");
+  assert.match((await imageOf(made.id)) ?? "", /^data:image\/png/, "and the picture its name draws");
 });
 
-test("a folder added to a new workspace is linked, and stays where it is as it was", async () => {
-  const page = crew.window;
-  const source = await crew.makeRepo("notes", { "README.md": "# notes\n" });
-  await crew.git(source, "commit", "--quiet", "--allow-empty", "--message", "not pushed anywhere");
-  await writeFile(path.join(source, "README.md"), "# notes, half edited\n");
-  await writeFile(path.join(source, "draft.txt"), "a draft\n");
-  // The system's folder picker answers with it.
-  await crew.app.evaluate(({ dialog }, dir) => {
-    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as typeof dialog.showOpenDialog;
+test("each question goes on with Enter and back with Escape, and nothing typed is lost", async () => {
+  await press(`${MOD}+o`);
+  await focused("it opens on the name");
+  await crew.window.keyboard.type("Thesis");
+  await page().getByRole("radio", { name: "Initials" }).click();
+  await nameField().press("Enter");
+  await question("Where are its files?").waitFor();
+  await press("Escape");
+  await focused("back on the name");
+  assert.equal(await nameField().inputValue(), "Thesis");
+  assert.equal(await page().getByRole("radio", { name: "Initials" }).getAttribute("aria-checked"), "true");
+  await press("Enter");
+  await question("Where are its files?").waitFor();
+  // No account is signed in, so there is no question about them: this is the last one.
+  await page().getByRole("img", { name: "Question 2 of 2" }).waitFor();
+  await waitFor(() => button("Create").evaluate((el) => el === document.activeElement), { message: "the keys are on the way on" });
+  await press("Enter");
+  await inside("Thesis");
+  assert.equal(await imageOf((await named("Thesis"))!.id), null, "its initials were picked");
+});
+
+test("with a folder, which stays where it is", async () => {
+  const source = await crew.makeRepo("notes");
+  // The system's folder window answers with it.
+  await crew.app.evaluate(({ dialog: system }, dir) => {
+    system.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as typeof system.showOpenDialog;
   }, source);
 
-  await pressChord(crew, `${MOD}+o`);
-  const dialog = page.getByRole("dialog", { name: "New workspace" });
-  await dialog.waitFor();
-  // It names the workspace, until the person does; an emptied name can be given again.
-  const name = dialog.getByRole("textbox", { name: "Workspace name" });
-  await dialog.getByRole("button", { name: "Add folder" }).click();
-  const list = dialog.getByRole("list", { name: "Folders and repositories" });
-  await list.getByText("notes", { exact: true }).waitFor();
-  assert.equal(await name.inputValue(), "notes", "the folder names it");
-  await name.fill("Notas");
-  // The same folder again is said, and listed once.
-  await dialog.getByRole("button", { name: "Add folder" }).click();
-  await dialog.getByText("Already added as “notes”").waitFor();
-  assert.equal(await list.getByRole("listitem").count(), 1);
-  assert.equal(await name.inputValue(), "Notas", "the person's name stays");
-  await dialog.getByRole("button", { name: "Create workspace" }).click();
-  await dialog.waitFor({ state: "detached" });
-  await workspaceMark(crew, "Notas").waitFor();
-
-  let workspace: Workspace | undefined;
-  await waitFor(
+  await crew.window.getByRole("button", { name: "New", exact: true }).click();
+  await crew.window.getByRole("menuitem", { name: "New workspace" }).click();
+  await focused("it opens on the name");
+  assert.equal(await nameField().inputValue(), "", "the last one's draft is forgotten");
+  await nameField().fill("Notebook");
+  await button("Continue").click();
+  await button("A folder on this computer").click();
+  await added().filter({ hasText: "notes" }).waitFor();
+  await button("A folder on this computer").click();
+  await page().getByRole("alert").filter({ hasText: "Already added as “notes”" }).waitFor();
+  assert.equal(await added().count(), 1);
+  await sidebar().getByText("notes", { exact: true }).waitFor();
+  await button("Create").click();
+  await inside("Notebook");
+  const workspace = await waitFor(
     async () => {
-      workspace = await named("Notas");
-      return workspace?.repos?.[0]?.state === "ready";
+      const made = await named("Notebook");
+      return made?.repos?.[0]?.state === "ready" ? made : undefined;
     },
     { message: "the folder is linked" },
   );
-  assert.ok(workspace?.root);
-  assert.equal(workspace.path, workspace.root);
-  const link = path.join(workspace.root, "notes");
+  const link = path.join(workspace!.root!, "notes");
   assert.ok((await lstat(link)).isSymbolicLink(), "a link, not a copy");
   assert.equal(await realpath(link), await realpath(source));
-  assert.equal(workspace.repos?.[0]?.origin, "local");
-  assert.equal(await readFile(path.join(link, "draft.txt"), "utf8"), "a draft\n", "what isn't committed is there too");
+});
 
-  // The same folder again, or one around the workspace's, is refused in plain words.
-  await assert.rejects(crew.request("workspace_repo_add", { id: workspace.id, path: source }), /already in the workspace/);
-  await assert.rejects(crew.request("workspace_repo_add", { id: workspace.id, path: crew.root }), /folder is inside that one/);
+test("with a repository from GitHub: signing in, the list, and Escape's way back", async () => {
+  const shop = await crew.makeRepo("shop");
+  const listed = JSON.stringify([{ nameWithOwner: "ana/shop", description: "The store front", isPrivate: false, pushedAt: "2026-12-01T10:00:00Z", url: `file://${shop}` }]);
+  const gh = path.join(crew.home, ".local/bin/gh");
+  await writeFile(
+    gh,
+    `#!/bin/sh
+case "$*" in
+  "auth login "*) touch "$HOME/signed-in" ;;
+  "auth status "*) [ -f "$HOME/signed-in" ] && echo "Logged in to github.com account ana" || exit 1 ;;
+  "repo list ana "*) echo '${listed}' ;;
+  "api "*) ;;
+  *) echo '[]' ;;
+esac
+`,
+  );
+  await chmod(gh, 0o755);
+  const { keyboard } = crew.window;
 
-  // Removing the workspace leaves the folder as it was.
-  await crew.request("workspace_delete", { id: workspace.id });
-  assert.equal(await readFile(path.join(source, "README.md"), "utf8"), "# notes, half edited\n");
-  assert.equal(await readFile(path.join(source, "draft.txt"), "utf8"), "a draft\n");
-  assert.match(await crew.git(source, "log", "--format=%s"), /not pushed anywhere/);
+  await press(`${MOD}+o`);
+  await focused("it opens on the name");
+  await keyboard.type("Store");
+  await press("Enter");
+  await button("GitHub").click();
+  await button("Connect GitHub").click();
+  const repository = page().getByRole("option", { name: /^shop/ });
+  await repository.waitFor();
+
+  // The keys went back to the field, where Enter picks what is lit.
+  await keyboard.type("sho");
+  await keyboard.press("Enter");
+  await waitFor(async () => (await repository.getAttribute("aria-selected")) === "true", { message: "it is picked" });
+  await keyboard.press("Escape");
+  assert.equal(await page().getByRole("combobox").inputValue(), "", "Escape clears the search first");
+  await keyboard.press("Escape");
+  await added().waitFor();
+  await button("Create").click();
+  await inside("Store");
+  await waitFor(async () => (await named("Store"))?.repos?.[0]?.state === "ready", { timeout: 20_000, message: "the copy finishes" });
+});
+
+test("without a connector the others keep", async () => {
+  // Signed in as the vault keeps it: a sign-in needs a browser.
+  await crew.request("connector_add", { registryName: null, builtin: null, url: "https://linear.invalid/mcp", name: "Linear" });
+  const linear = async () => (await crew.request<Connector[]>("connectors_list")).find((connector) => connector.name === "Linear")!;
+  const db = new DatabaseSync(path.join(crew.userData, "crew.sqlite3"), { timeout: 5000 });
+  db.prepare("INSERT INTO connector_accounts (id, connector_id, label, state, created_at) VALUES ('ana', ?, 'Account 1', 'connected', 1)").run((await linear()).id);
+  db.exec("INSERT INTO connector_bindings (account_id, scope_kind, scope_id, is_on) VALUES ('ana', 'everywhere', '', 1)");
+  db.close();
+  await press(`${MOD}+o`);
+  await focused("it opens on the name");
+  await crew.window.keyboard.type("Quiet");
+  await sidebar().getByRole("heading", { name: "Connectors" }).waitFor();
+  await press("Enter");
+  // Nothing was added, so this one can only be skipped.
+  await button("Skip").click();
+  await question("What can it use?").waitFor();
+  await page().getByRole("switch", { name: "Linear, Account 1", checked: true }).click();
+  await page().getByRole("switch", { name: "Linear, Account 1", checked: false }).waitFor();
+  await sidebar().getByRole("heading", { name: "Connectors" }).waitFor({ state: "detached" });
+  await button("Create").click();
+  await inside("Quiet");
+
+  const made = (await named("Quiet"))!;
+  const others = (await crew.request<Workspace[]>("workspace_list")).map((workspace) => workspace.id).filter((id) => id !== made.id);
+  assert.deepEqual((await linear()).accounts[0]!.workspaces?.toSorted(), others.toSorted(), "every other one keeps it");
 });

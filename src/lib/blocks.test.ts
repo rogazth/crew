@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, choicePicks, isOpen, newBlock, openChoices, settleTurn, showsNothing, type Block, type Question } from "./blocks";
+import { applyEvent, choicePicks, isOpen, newBlock, settleTurn, timeCall, type Block, type HarnessEvent, type Question } from "./blocks";
 
 const QUESTIONS: Question[] = [
   { question: "Pick a color", header: "Color", multiSelect: false, options: [{ label: "Red" }, { label: "Blue" }] },
@@ -317,14 +317,6 @@ describe("a bot's offer", () => {
   const offer = (id: string): Block => ({ id, role: "assistant", text: "Where to?", sent: true, choices: [{ label: "Mail" }, { label: "Budget" }] });
   const note: Block = { id: "n", role: "user", text: "<first_message>", hidden: true };
 
-  it("is open until the user says something, newest first", () => {
-    expect(openChoices([note, offer("a")])).toEqual(["a"]);
-    // The bot going on, or a routine's hidden prompt, leaves it.
-    expect(openChoices([offer("a"), note, { id: "b", role: "assistant", text: "Still here." }, offer("c")])).toEqual(["c", "a"]);
-    expect(openChoices([offer("a"), { id: "u", role: "user", text: "Mail" }])).toEqual([]);
-    expect(openChoices([offer("a"), { id: "queued-1", role: "user", text: "something else", streaming: true }])).toEqual([]);
-  });
-
   it("is answered by a message that says one of its choices, sent or still waiting", () => {
     const mail: Block = { id: "u", role: "user", text: "Mail" };
     expect([...choicePicks([note, offer("a"), mail])]).toEqual([["a", { answer: mail, index: 0 }]]);
@@ -346,15 +338,6 @@ describe("a bot's offer", () => {
     expect(choicePicks([offer("a"), note, { id: "u", role: "user", text: "Mail" }]).has("a")).toBe(true);
   });
 
-  it("leaves a bot's chat on its first screen while there is nothing to draw", () => {
-    const unseen: Block[] = [note, { id: "r", role: "reasoning", text: "hm" }, { id: "s", role: "system", text: "Stopped", kind: "quiet" }];
-    expect(showsNothing([], true)).toBe(true);
-    expect(showsNothing(unseen, true)).toBe(true);
-    expect(showsNothing(unseen, false)).toBe(false);
-    expect(showsNothing([...unseen, offer("a")], true)).toBe(false);
-    expect(showsNothing([note, { id: "e", role: "system", text: "Failed to authenticate", kind: "error" }], true)).toBe(false);
-  });
-
   it("arrives on the message the bot sends", () => {
     const [block] = applyEvent([], { type: "message.sent", text: "Where to?", choices: [{ label: "Mail" }] });
     expect(block!.choices).toEqual([{ label: "Mail" }]);
@@ -370,5 +353,27 @@ describe("files an agent sends the user", () => {
     expect(alone).toMatchObject({ text: "", files: [pdf] });
     const [none] = applyEvent([], { type: "message.sent", text: "hi", files: [] });
     expect(none!.files).toBeUndefined();
+  });
+});
+
+describe("how long a call took", () => {
+  const start = (callId: string): HarnessEvent => ({ type: "tool.started", callId, name: "Bash", title: "ls" });
+  const end = (callId: string): HarnessEvent => ({ type: "tool.updated", callId, status: "completed" });
+  const live = (blocks: Block[], event: HarnessEvent, now: number) => timeCall(applyEvent(blocks, event), event, now);
+
+  it("is counted from its start to its first end", () => {
+    const [block] = applyEvent([], start("c"));
+    const once = live([{ ...block!, at: 1000 }], end("c"), 3500);
+    expect(once[0]!.tool!.durationMs).toBe(2500);
+    expect(live(once, end("c"), 9000)[0]!.tool!.durationMs).toBe(2500);
+    expect(live([{ ...block!, at: 1000 }], { type: "tool.updated", callId: "c", title: "ls -a" }, 3500)[0]!.tool!.durationMs).toBeUndefined();
+  });
+
+  it("is counted for a subagent's steps too", () => {
+    const agent = applyEvent([], { type: "tool.started", callId: "a", name: "Agent", title: "Look", detail: { kind: "agent", description: "Look" } });
+    const started = applyEvent(agent, { type: "subagent.event", callId: "a", event: start("s") });
+    const ended = live(started, { type: "subagent.event", callId: "a", event: end("s") }, Date.now() + 4000);
+    const { detail } = ended[0]!.tool!;
+    expect(detail?.kind === "agent" && detail.steps![0]!.tool!.durationMs).toBeGreaterThanOrEqual(4000);
   });
 });

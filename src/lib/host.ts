@@ -1,9 +1,18 @@
 /// <reference types="vite/client" />
 import type {
-  DockBounds,
-  DockSnapshot,
+  AgentInput,
+  AgentsSay,
+  ExpectedPage,
+  GivenLeave,
+  LeaveAnswer,
+  ShownPages,
+  ClearRequest,
+  CloseTabAnswer,
+  CloseTabRequest,
   DownloadAction,
   DownloadInfo,
+  HeldBack,
+  HoldAct,
   MountRequest,
   OpenTabRequest,
   SignInOutcome,
@@ -44,6 +53,8 @@ type CrewHost = {
   pathForFile(file: File): string;
   /** Steps the whole window's zoom; 0 puts it back to actual size. */
   zoom(delta: number): Promise<void>;
+  /** Puts a Mac's close, minimize and zoom buttons on the header line of the layout shown. */
+  windowButtons?(layout: "flat" | "inset"): void;
   colorMode: ColorModeHost;
   loginItem?: LoginItemHost;
   /** The window's events for the trace main keeps. Absent outside Electron. */
@@ -63,8 +74,11 @@ export type NotificationsHost = {
   /** Crew's page in System Settings › Notifications. */
   openSettings(): Promise<void>;
   setBadge(badge: DockBadge): void;
-  /** Takes a session's banners out of Notification Center: the user has seen it. */
-  dismiss(sessionId: string): void;
+  /** Takes the banner about something out of Notification Center: the user has seen it. */
+  dismiss(about: string): void;
+  /** Whether the window is the one the person is in. The page alone can't tell: with the focus in a page of the browser it has none. Absent from a main started before this. */
+  isFront?(): Promise<boolean>;
+  onFront?(cb: (is: boolean) => void): () => void;
 };
 
 /** Files shown as pages, and handed to Finder. Absent outside Electron. */
@@ -155,6 +169,25 @@ export type UpdateHost = {
 
 /** The browser's main-process half. Absent outside Electron (the mock, the screenshot build). */
 export type BrowserHost = {
+  /** Agents may use this window's browser: only from then on, and until this page of the window goes, main offers it to every machine. */
+  ready(): void;
+  /** Every page an agent could use, and the workspaces there are, each time one changes. */
+  setPages?(shown: ShownPages): void;
+  /** What agents do in the browser, have leave for and ask for, whole, each time it changes. */
+  onAgents?(cb: (say: AgentsSay) => void): () => void;
+  /** The person said yes to what a crewd asked. Whether main saw them press. */
+  allow?(given: GivenLeave): Promise<boolean>;
+  /** What they said to what main asked. */
+  answerLeave?(id: string, answer: LeaveAnswer | "unknown"): Promise<boolean>;
+  /** They take a session's leave back: it stops everywhere. */
+  revoke?(machine: string, sessionId: string): Promise<void>;
+  forgetLeave?(machine: string, sessionId: string): Promise<void>;
+  /** A page they asked for, from an agent's own browser, is about to come. */
+  expect?(page: ExpectedPage): Promise<boolean>;
+  /** The person's word on a tab an agent holds. Whether there was one to hear it. */
+  hold?(tab: string, act: HoldAct): Promise<boolean>;
+  onCloseTab?(cb: (request: CloseTabRequest) => void): () => void;
+  answerCloseTab?(answer: CloseTabAnswer): void;
   setCommands(list: LiveCommand[]): void;
   setKeyboardLayout(layout: KeyboardLayout): void;
   onCommand(cb: (id: string) => void): () => void;
@@ -164,30 +197,34 @@ export type BrowserHost = {
   /** Resolves why it could not be done ("the file is gone"), or "". */
   downloadAction(id: string, action: DownloadAction): Promise<string>;
   onPrompt(cb: (prompt: PagePrompt) => void): () => void;
+  /** A page opened another by itself, and it was held back. */
+  onHeldBack?(cb: (held: HeldBack) => void): () => void;
   /** A prompt main took back: its page navigated or closed. */
   onPromptGone(cb: (id: string) => void): () => void;
   answer(id: string, value: PromptAnswer): void;
   /** The remembered decisions, whole, each time they change. */
   setSitePermissions(decisions: SitePermissions): void;
+  /** Every host whose bad certificate the person got past, whole, each time it changes. Until then main lets no one through. */
+  setCertificateExceptions?(hosts: string[]): void;
   onResponsive(cb: (state: Responsiveness) => void): () => void;
-  /** An agent's click is about to reach this page: whatever focus it takes goes back. */
-  onAgentInput(cb: (webContentsId: number) => void): () => void;
+  /** The person pressed inside a page: the window's own document never hears of it. */
+  onPressed?(cb: (webContentsId: number) => void): () => void;
+  /** Takes away what one site keeps, in the session `incognito` pages have or in everyone else's. */
+  clearSite?(origin: string, incognito: boolean): Promise<void>;
+  clearData?(request: ClearRequest): Promise<void>;
+  /** An agent is about to act in this page, there: whatever focus the page takes goes back. */
+  onAgentInput(cb: (input: AgentInput) => void): () => void;
   /** Ends a hung page's process. */
   kill(webContentsId: number): Promise<void>;
   print(webContentsId: number): Promise<void>;
   /** Resolves whether DevTools are open afterwards. */
   toggleDevTools(webContentsId: number): Promise<boolean>;
-  /** Beside the page, over the panel at `bounds`; false when the page isn't this window's. */
-  dockDevTools(webContentsId: number, bounds: DockBounds): Promise<boolean>;
-  /** Null hides docked DevTools while something covers their panel, and resolves to how they looked. */
-  placeDevTools(webContentsId: number, bounds: DockBounds | null): Promise<DockSnapshot | null>;
-  /** Docked ones only. */
-  closeDevTools(webContentsId: number): Promise<void>;
   snapshot(webContentsId: number): Promise<NavSnapshot | null>;
   /** `machine`: the alias of the machine the page's workspace lives on, null for this Mac. */
   prepareRestore(token: string, entriesJson: string, index: number, machine: string | null): Promise<boolean>;
   /** Through the pages' session, so an icon behind a sign-in loads; an incognito page's through its in-memory one. */
-  favicon(url: string, incognito?: boolean): Promise<string | null>;
+  /** `page`: the address of the page whose icon it is. */
+  favicon(url: string, incognito?: boolean, page?: string): Promise<string | null>;
   /** How tight the machine's memory is, read from the OS. */
   memoryPressure(): Promise<MemoryPressure>;
   safeStart(): Promise<boolean>;
@@ -316,8 +353,8 @@ export async function openUrl(url: string): Promise<void> {
 
 let allowed: Promise<boolean> | null = null;
 const clicks = new Set<(target: NotificationTarget | null) => void>();
-/** A browser's banners, by the session they are about, so seeing it can close them. */
-const shown = new Map<string, Set<Notification>>();
+/** A browser's banners, by what they are about, so seeing it can close them. */
+const shown = new Map<string, Notification>();
 
 export async function notify(banner: Banner): Promise<BannerResult> {
   const host = crewHost();
@@ -337,26 +374,22 @@ export async function notify(banner: Banner): Promise<BannerResult> {
     window.focus();
     for (const cb of clicks) cb(banner.target ?? null);
   };
-  const sessionId = banner.target?.sessionId;
-  if (sessionId) {
-    const notes = shown.get(sessionId) ?? new Set();
-    shown.set(sessionId, notes);
-    notes.add(note);
+  const { about } = banner;
+  if (about) {
+    shown.get(about)?.close();
+    shown.set(about, note);
     note.onclose = () => {
-      notes.delete(note);
-      if (notes.size === 0 && shown.get(sessionId) === notes) shown.delete(sessionId);
+      if (shown.get(about) === note) shown.delete(about);
     };
   }
   return "shown";
 }
 
-/** The user has seen `sessionId`: its banners no longer wait for them. */
-export function dismissNotifications(sessionId: string): void {
+/** The user has seen what it is about: its banner no longer waits for them. */
+export function dismissNotifications(about: string): void {
   const host = crewHost();
-  if (host) return host.notifications.dismiss(sessionId);
-  const notes = shown.get(sessionId);
-  shown.delete(sessionId);
-  for (const note of notes ?? []) note.close();
+  if (host) return host.notifications.dismiss(about);
+  shown.get(about)?.close();
 }
 
 export function beep(): void {

@@ -18,36 +18,35 @@ export function classifyLoadFailure(
   };
 }
 
-/** Chromium's net error codes, in words. */
-export function describeLoadError(code: number): { title: string; detail: string } {
+/** Why it did not load, in plain words, and what may be done about it when there is something. */
+export function describeLoadError(code: number, host: string): { title: string; detail?: string } {
   switch (code) {
     case -102:
-      return {
-        title: "Connection refused.",
-        detail: "Nothing is listening at this address. If it's a dev server, start it and try again.",
-      };
+      return { title: `Nothing answers at ${host}`, detail: "It may not be running" };
     case -105:
-      return { title: "Address not found.", detail: "The host name didn't resolve. Check the spelling." };
+    case -137:
+      return { title: `Could not find ${host}`, detail: "Check the address" };
     case -106:
-      return { title: "No internet connection.", detail: "Reconnect and try again." };
+      return { title: "You are offline" };
+    case -7:
     case -118:
-      return { title: "Timed out.", detail: "The server took too long to respond." };
+      return { title: `${host} took too long to answer` };
     case -109:
-      return { title: "Address unreachable.", detail: "There's no route to this host from your network." };
+    case -111:
+    case -130:
+      return { title: `Could not reach ${host}` };
+    case -21:
+      return { title: "The connection changed while the page loaded" };
+    case -6:
+      return { title: `There is no file ${host} there` };
+    case -10:
+      return { title: `Crew can't open ${host}`, detail: "Only files of this computer and of the machines it is linked to open here" };
     case -100:
-      return { title: "Connection closed.", detail: "The server closed the connection before it answered." };
     case -101:
-      return { title: "Connection reset.", detail: "The connection dropped before the page loaded." };
-    case -310:
-      return { title: "Too many redirects.", detail: "The page keeps redirecting and never lands." };
     case -324:
-      return { title: "Empty response.", detail: "The server closed the connection without sending anything." };
+      return { title: `${host} closed the connection` };
+    case -310:
+      return { title: "This page never stops redirecting", detail: "Clearing this site's data may help" };
   }
-  if (code <= -200 && code >= -299) {
-    return {
-      title: "Certificate problem.",
-      detail: "The site's certificate can't be trusted, so the page wasn't loaded.",
-    };
-  }
-  return { title: "The page didn't load.", detail: `Error ${code}.` };
+  return { title: "This page did not load" };
 }

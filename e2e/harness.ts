@@ -75,6 +75,8 @@ export type LaunchOptions = {
    * that makes a bot through the dialog finds its chat empty.
    */
   greeting?: boolean;
+  /** Whether agents may use the window's browser (src/state/browserForAgents.ts): here they may, unless a spec says no. As the app ships it is off. */
+  browserForAgents?: boolean;
 };
 
 export type Crew = {
@@ -262,7 +264,7 @@ async function launch(opts: LaunchOptions, owns: boolean): Promise<Crew> {
     await shutdown();
     await between?.();
     handedOff = true;
-    return launch({ dir: root, ...(opts.daemon ? { daemon: opts.daemon } : {}), ...(opts.greeting ? { greeting: true } : {}) }, owns);
+    return launch({ ...opts, dir: root }, owns);
   };
 
   try {
@@ -276,6 +278,13 @@ async function launch(opts: LaunchOptions, owns: boolean): Promise<Crew> {
     }
     // The first window can still be on about:blank, before the preload runs.
     await page.waitForFunction(() => Boolean(window.crewHost));
+    // It is read as the window opens, so one that has it already is left as it is.
+    const turned = await page.evaluate((on) => {
+      const key = "crew:browserForAgents";
+      const other = localStorage.getItem(key) !== on;
+      if (other) localStorage.setItem(key, on);
+      return other;
+    }, opts.browserForAgents === false ? "off" : "on");
     const info = await page.evaluate(() => {
       if (!window.crewHost) throw new Error("the preload did not expose crewHost");
       return window.crewHost.daemonInfo();
@@ -307,6 +316,7 @@ async function launch(opts: LaunchOptions, owns: boolean): Promise<Crew> {
       await page.reload();
     } else {
       workspaces.push(...(await request<Workspace[]>("workspace_list")));
+      if (turned) await page.reload();
     }
     await ready(page);
 
@@ -342,10 +352,9 @@ async function launch(opts: LaunchOptions, owns: boolean): Promise<Crew> {
   }
 }
 
-/** The window is up once the rail and the panel beside it have painted. */
+/** The window is up once the sidebar shows the workspace's places. */
 async function ready(page: Page): Promise<void> {
-  await page.locator(RAIL).waitFor({ state: "visible" });
-  await page.locator("[data-sidebar-panel]").waitFor({ state: "visible" });
+  await page.getByRole("navigation", { name: "Places" }).waitFor({ state: "visible" });
 }
 
 /**
@@ -1158,7 +1167,7 @@ export async function externalOpens(crew: Crew): Promise<string[]> {
 }
 
 /** Held while a spec signs in: Crew listens on one fixed port, and specs run at once. */
-async function signInTurn(): Promise<() => Promise<void>> {
+export async function signInTurn(): Promise<() => Promise<void>> {
   for (;;) {
     const lock = createServer();
     const held = await new Promise<boolean>((resolve) => {
@@ -1447,6 +1456,8 @@ export async function addRemote(
     before?: (remote: Pick<RemoteDaemon, "port" | "token">) => Promise<void>;
   } = {},
 ): Promise<RemoteDaemon> {
+  // A Linux with no keyring still has a sandbox to keep its tokens in.
+  if (process.platform === "linux") await crew.app.evaluate(({ safeStorage }) => safeStorage.setUsePlainTextEncryption(true));
   // The machine is reached through an ssh tunnel, as a real one without Tailscale is.
   if (!opts.direct) await enableSsh(crew);
   const dataDir = path.join(crew.root, `remote-${name}`);
@@ -1458,7 +1469,7 @@ export async function addRemote(
   const start = async () => {
     // A spec killed on a timeout never reaches stop(): the daemon goes with it.
     const owner = ["--exit-with-pid", String(process.pid)];
-    const proc = spawn(path.join(ROOT, "target/debug/crewd"), ["serve", "--listen", `127.0.0.1:${port}`, "--data-dir", dataDir, ...owner], {
+    const proc = spawn(process.env.E2E_REMOTE_CREWD ?? path.join(ROOT, "target/debug/crewd"), ["serve", "--listen", `127.0.0.1:${port}`, "--data-dir", dataDir, ...owner], {
       env,
       stdio: ["ignore", "pipe", "inherit"],
     });
@@ -1564,14 +1575,14 @@ async function delayProxy(target: number, ms: number): Promise<{ port: number; d
     for (const socket of open) socket.destroy();
   };
   const pipe = (from: Socket, to: Socket) => {
-    let last = 0;
+    // Two timers for the same moment can go off in any order: each lets through the chunk that has waited longest, so bytes keep theirs.
+    const waiting: Buffer[] = [];
     from.on("data", (chunk) => {
-      // Never earlier than the chunk before it, so bytes keep their order.
-      const due = Math.max(Date.now() + ms, last);
-      last = due;
+      waiting.push(chunk);
       setTimeout(() => {
-        if (!to.destroyed) to.write(chunk);
-      }, due - Date.now());
+        const next = waiting.shift()!;
+        if (!to.destroyed) to.write(next);
+      }, ms);
     });
     from.on("close", () => setTimeout(() => to.destroy(), ms));
     from.on("error", () => to.destroy());

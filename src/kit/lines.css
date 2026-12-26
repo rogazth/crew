@@ -1,0 +1,41 @@
+/* A long list of low lines, each at its own place: only those near the screen are drawn (useRows.ts). */
+.lines {
+  --row: 28px;
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.line-row {
+  position: absolute;
+  inset-inline: 8px;
+  display: flex;
+  height: var(--row);
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  border-radius: 8px;
+  color: var(--t2);
+  white-space: nowrap;
+
+  &:hover {
+    background: var(--hover);
+    color: var(--t1);
+  }
+  &[data-lit] {
+    background: var(--hover);
+    color: var(--t1);
+  }
+  &[aria-selected="true"] {
+    background: var(--on);
+    color: var(--t1);
+  }
+}
+/* What was looked for, in a line. */
+.found-hit {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--warn) 24%, transparent);
+  color: var(--t1);
+}

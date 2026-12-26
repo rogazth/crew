@@ -1,0 +1,90 @@
+/* What an agent asks, a card, and the row it becomes in the same place and as wide. */
+.ask {
+  width: min(420px, 100%);
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--lift);
+  font-size: 13.5px;
+  line-height: 18px;
+  color: var(--t2);
+  user-select: text;
+}
+.ask-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px;
+  border-radius: 12px;
+  outline: none;
+}
+.ask-card:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--t3);
+}
+/* Between two lines, as wide as what is in the card, and no taller than leaves its title and its answers on the page. */
+.ask-body {
+  border-block: 1px solid var(--line);
+
+  > .scroll-box-view {
+    max-height: 45vh;
+  }
+}
+.ask-body:has(> :focus-visible) {
+  border-color: var(--t3);
+}
+.ask-choices {
+  margin: -4px -8px;
+
+  > .scroll-box-view {
+    max-height: 45vh;
+  }
+}
+.ask-words {
+  padding-block: 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t1);
+
+  pre {
+    font: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  pre + pre {
+    margin-top: 8px;
+  }
+}
+.ask-words[data-prose] {
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+.ask-facts {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 8px 16px;
+  padding-block: 12px;
+  font-size: 13px;
+}
+.ask-words + .ask-facts {
+  border-top: 1px solid var(--line);
+}
+/* Lines with nothing in them, told by their number, and not in the hand of the words around. */
+.ask-gap {
+  display: block;
+  margin-block: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--box);
+  font: 13px/18px var(--font);
+  color: var(--t2);
+}
+.ask-end {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: 12px;
+}

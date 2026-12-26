@@ -3,9 +3,9 @@
   // esbuild bundles electron/ and Node runs e2e/ by stripping types, which is
   // why only erasable syntax is allowed and imports spell out `.ts`.
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2023",
     // DOM for the preload and for callbacks the e2e specs run inside the page.
-    "lib": ["ES2022", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
     "types": ["node"],
     "module": "ESNext",
     "moduleResolution": "bundler",
@@ -23,5 +23,7 @@
     "exactOptionalPropertyTypes": true,
     "noUncheckedIndexedAccess": true
   },
-  "include": ["electron/**/*.ts", "e2e/**/*.ts"]
+  "include": ["electron/**/*.ts", "e2e/**/*.ts"],
+  // Specs of the old window, each back in e2e/ with the surface it covers.
+  "exclude": ["e2e/pending"]
 }

@@ -15,7 +15,11 @@
 //                 if the turn is over by then, it goes as a turn of its own
 //   ask           a turn that asks to run a command first, unless permissions
 //                 are skipped, and answers `Reply <n>: ask allowed` or `denied`
+//   asks          a turn that asks for each `{ tool, input, suggestions? }` in $HOME/fake-claude-asks.json, all at
+//                 once, and answers `Reply <n>: asks <allow or deny, one each>`; what it is answered goes, a line
+//                 apiece, to $HOME/fake-claude-answers.log
 //   /clear        moves the process to a new, empty conversation
+//   /compact      compacts for a second and a half, down to one turn's context, and says nothing
 //   <first_message> a new bot's greeting: sends the user a message with three choices, then answers `NO_REPLY`
 //   fanout <ids>  (a line of its own) tells the user it asks them, sends each id a letter, then answers `NO_REPLY`
 //   sendfiles     (the last word) each `send_message` in $HOME/fake-claude-send.json, a tool row apiece with
@@ -54,6 +58,16 @@ fs.appendFileSync(
 );
 
 const signedOut = path.join(HOME, "fake-claude-signed-out");
+if (argv[0] === "mcp" && argv[1] === "remove") {
+  const file = path.join(HOME, "fake-claude-mcp.json");
+  fs.writeFileSync(file, JSON.stringify(JSON.parse(fs.readFileSync(file, "utf8")).filter(({ name }) => name !== argv[2])));
+  process.exit(0);
+}
+
+if (argv[0] === "auth" && argv[1] === "status") {
+  process.stdout.write(`${JSON.stringify({ loggedIn: !fs.existsSync(signedOut) })}\n`);
+  process.exit(0);
+}
 if (argv[0] === "auth" && argv[1] === "login") {
   // The login waits on a file and on stdin at once; the rest of this script must
   // not run meanwhile, so the waiting is a child's and this one ends with it.
@@ -118,12 +132,16 @@ function flag(name) {
 
 
 /** A new bot's greeting: `send_message` to the user with three choices, over Crew's bridge as its `--mcp` server calls it. */
-function greetTheUser(env) {
+async function greetTheUser(env) {
   let args = { to: "user", text: "Hi, I'm new here. What will you mainly use me for?", options: [{ label: "Sort my inbox" }, { label: "Plan my week", description: "Every Monday" }, { label: "Watch my spending" }] };
-  // A spec that needs a greeting of its own writes its `text` and `options` here.
+  // A spec that needs a greeting of its own writes its `text` and `options` here, and how long it takes to come, in `wait`.
+  let wait = 0;
   try {
-    args = { ...args, ...JSON.parse(fs.readFileSync(path.join(HOME, "fake-claude-greeting.json"), "utf8")) };
+    const { wait: ms = 0, ...own } = JSON.parse(fs.readFileSync(path.join(HOME, "fake-claude-greeting.json"), "utf8"));
+    wait = ms;
+    args = { ...args, ...own };
   } catch {}
+  if (wait) await new Promise((done) => setTimeout(done, wait));
   return sendMessage(env, args);
 }
 
@@ -215,7 +233,9 @@ serve();
  *   `{name, status, error?}` as the real CLI names them (`connected`,
  *   `needs-auth`, `failed`, `pending`); none while the file is not there.
  *   Working anywhere but $HOME, as a project's own servers are, it adds the
- *   ones in $HOME/fake-claude-mcp-project.json.
+ *   ones in $HOME/fake-claude-mcp-project.json. `mcp_authenticate` answers a
+ *   page of the server's own site to sign in on, and the redirect it is given
+ *   back leaves it connected. `claude mcp remove <name>` takes it out.
  * - A `user` message is a turn: `system/init`, the message echoed back when
  *   `--replay-user-messages` is on, the reply streamed a word at a time as
  *   `stream_event` deltas, the `assistant` message with its usage, and the
@@ -274,7 +294,7 @@ serve();
  *   the same commands.
  * - The context is 20k tokens a turn of the 200k window (compacting at 160k),
  *   in the usage of each reply and in the answer to `get_context_usage`, none
- *   before the first turn.
+ *   before the first turn. `/compact` takes it back to 20k.
  * - The conversation is written to the CLI's own transcript, so a relaunch
  *   can resume it.
  */
@@ -303,7 +323,9 @@ function serve() {
     if (!Array.isArray(content)) return "";
     return content.filter((part) => part && part.type === "text").map((part) => part.text).join("\n");
   };
-  const used = () => STEP * Math.min(turns, 9);
+  /** The turns a compaction took from the context. */
+  let dropped = 0;
+  const used = () => STEP * Math.min(turns - dropped, 9);
   const servers = () => {
     const read = (file) => {
       try {
@@ -330,6 +352,17 @@ function serve() {
       });
     }
     if (subtype === "mcp_status") return answer(rec.request_id, { mcpServers: servers() });
+    if (subtype === "mcp_authenticate") {
+      // On the server's own site, back to where Crew listens.
+      const page = new URL("/authorize", servers().find(({ name }) => name === request.serverName).config.url);
+      page.search = String(new URLSearchParams({ state: `claude-${process.pid}-${Date.now()}`, redirect_uri: request.redirectUri }));
+      return answer(rec.request_id, { authUrl: page.href, requiresUserAction: true });
+    }
+    if (subtype === "mcp_oauth_callback_url") {
+      const file = path.join(HOME, "fake-claude-mcp.json");
+      fs.writeFileSync(file, JSON.stringify(servers().map((server) => (server.name === request.serverName ? { ...server, status: "connected" } : server))));
+      return answer(rec.request_id, {});
+    }
     let detail = request.task_id || "";
     if (subtype === "set_model") detail = request.model || "";
     if (subtype === "set_permission_mode") detail = request.mode || "";
@@ -365,16 +398,24 @@ function serve() {
   const asked = new Map();
   let nextAsk = 0;
 
-  /** Asks Crew to run a tool, as the CLI's `--permission-prompt-tool stdio` does; resolves to its behavior. */
-  function askToRun(tool, input) {
+  /**
+   * Asks Crew to run a tool, as the CLI's `--permission-prompt-tool stdio` does; resolves to its behavior. The call is written first, and
+   * its result comes after the answer (measured on 2.1.357).
+   */
+  async function askToRun(tool, input, suggestions) {
     fs.appendFileSync(path.join(HOME, "fake-claude-asks.log"), `${tool} ${mode}\n`);
     const id = `perm-${++nextAsk}`;
+    const call = `toolu_${id}`;
+    emit({ type: "assistant", session_id: sessionId, message: { id: `msg_${call}`, role: "assistant", content: [{ type: "tool_use", id: call, name: tool, input }] } });
     emit({
       type: "control_request",
       request_id: id,
-      request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: `toolu_${id}` },
+      request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: call, ...(suggestions && { permission_suggestions: suggestions }) },
     });
-    return new Promise((resolve) => asked.set(id, resolve));
+    const behavior = await new Promise((resolve) => asked.set(id, resolve));
+    const content = behavior === "allow" ? "(Bash completed with no output)" : "User declined tool execution.";
+    emit({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: call, content, is_error: behavior !== "allow" }] } });
+    return behavior;
   }
 
   /** The subagents sent to the background, by task id, with the call that started each. */
@@ -643,6 +684,17 @@ function serve() {
     emit({ type: "system", subtype: "init", session_id: sessionId, model: model || "fake", cwd: CWD, tools: [], skills: SKILLS, mcp_servers: servers() });
     if (replay) emit({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "text", text }] } });
     record({ type: "user", permissionMode: mode, message: { role: "user", content: text } });
+    if (/^\/compact(\s|$)/.test(text.trim())) {
+      await nap(1500);
+      if (mine.stopped) return;
+      dropped = turns - 1;
+      emit({ type: "system", subtype: "compact_boundary", session_id: sessionId, compact_metadata: { trigger: "manual" } });
+      turnEnd();
+      current = null;
+      emit({ type: "result", subtype: "success", is_error: false, result: "", session_id: sessionId, total_cost_usd: 0, usage: {} });
+      next();
+      return;
+    }
     if (fs.existsSync(signedOut)) {
       const why = "Failed to authenticate: OAuth session expired and could not be refreshed";
       current = null;
@@ -689,6 +741,12 @@ function serve() {
       if (mine.stopped) return;
       reply = `Reply ${n}: ask ${behavior === "allow" ? "allowed" : "denied"}`;
     }
+    if (command === "asks") {
+      const list = JSON.parse(fs.readFileSync(path.join(HOME, "fake-claude-asks.json"), "utf8"));
+      const all = await Promise.all(list.map((one) => askToRun(one.tool, one.input, one.suggestions)));
+      if (mine.stopped) return;
+      reply = `Reply ${n}: asks ${all.join(" ")}`;
+    }
     if (command === "agent" || command === "agentdone") startAgent();
     if (command === "agentdone") {
       const task = `ag${started}`;
@@ -713,7 +771,9 @@ function serve() {
     if (command === "crew") crewCalls();
     if (command === "crewsent") crewCalls(text.trim().split(/\s+/).slice(1));
     // A bot's turn wraps the message in a header, so its `!` is the last line.
-    const bang = text.startsWith("!") ? text : (text.trim().split("\n").at(-1) ?? "").startsWith("!") ? text.trim().split("\n").at(-1) : null;
+    // A subagent's is inside a letter.
+    const said = text.trim().replace(/\n<\/message>$/, "").trim().split("\n").at(-1) ?? "";
+    const bang = text.startsWith("!") ? text : said.startsWith("!") ? said : null;
     if (bang) {
       // A Bash call, as the CLI shows one: its row runs while the command does.
       const call = `toolu_sh${Date.now()}`;
@@ -787,6 +847,7 @@ function serve() {
       const resolve = asked.get(response.request_id);
       if (resolve) {
         asked.delete(response.request_id);
+        fs.appendFileSync(path.join(HOME, "fake-claude-answers.log"), `${JSON.stringify(response.response ?? null)}\n`);
         resolve((response.response && response.response.behavior) || "deny");
       }
       return;

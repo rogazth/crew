@@ -1,0 +1,300 @@
+/* The pages of the browser. Each is a child of the window and is laid over the place its tab keeps for it (.pg-area), by that place's name:
+   one that was moved in the document would load again. So it goes where its tab does with nothing to follow: a side that is dragged or
+   slides lays out both in the same frame. */
+.pg-layer {
+  display: contents;
+}
+.pg {
+  position: absolute;
+  inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+  z-index: 1; /* on the middle, under everything that lies over it */
+  overflow: clip;
+  background: var(--card);
+}
+.pg[data-side="right"] {
+  z-index: 3;
+}
+.win[data-panel="over"] .pg[data-side="right"] {
+  z-index: 6;
+}
+.win[data-layout="inset"] .pg {
+  border-radius: 0 0 11px 11px;
+}
+.win[data-panel="over"] .pg[data-side="right"] {
+  border-radius: 0 0 12px 12px;
+}
+
+/* Out of sight it is not drawn, and knows it: also under Settings. On a side that closes, once the side is gone. */
+.pg:not([data-shown]),
+.win[data-settings] .pg {
+  display: none;
+}
+.win[data-panel="off"] .pg[data-side="right"] {
+  display: none;
+}
+.win[data-panel="off"][data-moving] .pg[data-side="right"] {
+  transition: display 0s 420ms allow-discrete;
+}
+
+/* One an agent has goes on being drawn under them. */
+.win[data-settings] .pg[data-driven][data-shown] {
+  display: block;
+  z-index: -1;
+}
+
+/* A press that began outside a page is not its own: a side being dragged, a tab being carried. */
+.pg-layer[data-through] webview {
+  pointer-events: none;
+}
+
+.pg-area {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  box-shadow: 0 -1px var(--line);
+}
+
+/* How far a load has come, over the line between the bar and the page. */
+.pg-load {
+  position: absolute;
+  inset: auto 0 -1px;
+  z-index: 1;
+  height: 2px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms;
+}
+.pg-load::after {
+  position: absolute;
+  inset: 0;
+  background: var(--t3);
+  content: "";
+  transform: translateX(-100%);
+}
+/* A page that comes at once shows none. It goes fast at first and never gets to the end by itself. */
+.pg-load[data-on] {
+  opacity: 1;
+  transition: opacity 0s 150ms;
+}
+.pg-load[data-on]:not([data-end])::after {
+  transform: translateX(-8%);
+  animation: pg-load 12s linear(0, 0.3 2%, 0.5 6%, 0.7 16%, 0.86 40%, 1);
+}
+/* From the start, also one that begins as the last one ends. */
+@keyframes pg-load {
+  from {
+    transform: translateX(-100%);
+  }
+}
+.pg-load[data-end]::after {
+  transform: none;
+  transition: transform 160ms var(--ease);
+}
+
+/* One an agent has is drawn also out of sight, or it takes no picture and has no size to be clicked in: under the side that is there, as wide as it is on
+   its own, so it is not laid out again each time its tab is gone to. A side that closes takes it along first. */
+.pg[data-driven]:not([data-shown]),
+.win[data-panel="off"] .pg[data-driven][data-side="right"] {
+  --sl: inherit;
+  --pr: inherit;
+  --pi: inherit;
+  display: block;
+  inset: calc(9px + var(--strip) + 44px) calc(var(--pr) + 1px) 24px calc(var(--sl) + 1px); /* clear of its round corners */
+  z-index: -1;
+  border-radius: 0;
+}
+.pg[data-driven][data-side="right"]:not([data-shown]),
+.win[data-panel="off"] .pg[data-driven][data-side="right"] {
+  left: auto;
+  right: 10px;
+  width: calc(var(--pi) - 2px);
+}
+.win[data-panel="off"][data-moving] .pg[data-driven][data-side="right"][data-shown] {
+  transition:
+    inset 0s 420ms,
+    width 0s 420ms,
+    z-index 0s 420ms;
+}
+
+/* Over a page an agent has: it takes every press, and draws a thin edge that reads on any page. */
+.pg-driven {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: clip;
+  border-radius: inherit;
+  transition: opacity 200ms var(--ease);
+}
+.pg-driven::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 55%, var(--onink)),
+    inset 0 0 0 2.5px color-mix(in srgb, var(--onink) 70%, transparent);
+  content: "";
+}
+@starting-style {
+  .pg-driven {
+    opacity: 0;
+  }
+}
+.pg-hand {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  opacity: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.25));
+  will-change: transform;
+
+  > svg {
+    display: block;
+    fill: var(--ink);
+    stroke: var(--onink);
+    transform-origin: 2px 2px;
+  }
+}
+.pg-hand[data-on] {
+  opacity: 1;
+  transition:
+    transform 260ms var(--ease),
+    opacity 160ms;
+}
+
+.pg-hold {
+  position: absolute;
+  inset: auto 0 10px;
+  z-index: 2;
+  display: flex;
+  width: max-content;
+  max-width: calc(100% - 12px);
+  height: 40px;
+  margin-inline: auto;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 9px;
+  border-radius: 12px;
+  background: var(--pop);
+  box-shadow: var(--float);
+  transition:
+    opacity 200ms var(--ease),
+    translate 200ms var(--ease);
+}
+/* A page that is on its way out hears nothing. */
+.pg-shut {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.pg-hold[data-tall] {
+  height: auto;
+  min-height: 40px;
+  padding-block: 4px;
+
+  .pg-hold-words {
+    white-space: normal;
+  }
+}
+@starting-style {
+  .pg-hold {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+.pg-hold-words {
+  display: flex;
+  overflow: hidden;
+  min-width: 0;
+  gap: 0.27em;
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  transition: opacity 160ms;
+}
+.pg-hold-words[data-off] {
+  opacity: 0;
+}
+
+/* A page held to a size (state/browserSizes.ts) has it to itself, in the middle, and is drawn smaller when it does not fit. --w and --h are numbers, its
+   pixels. While it is dragged --fit is set on it (Sized.tsx). */
+.pg-box {
+  position: absolute;
+  inset: 0;
+}
+.pg[data-sized] {
+  --fit: min(1, calc((100cqw - 28px) / (var(--w) * 1px)), calc((100cqh - 28px) / (var(--h) * 1px))); /* and what it is dragged by has its place */
+  container-type: size;
+  background: var(--ground);
+
+  .pg-box {
+    inset: 14px auto auto 50%;
+    width: calc(var(--w) * 1px);
+    height: calc(var(--h) * 1px);
+    margin-left: calc(var(--w) * -0.5px);
+    scale: var(--fit);
+    transform-origin: 50% 0;
+  }
+  > .pg-box {
+    background: var(--card);
+  }
+  .pg-frame,
+  .pg-driven::after {
+    inset: 14px auto auto calc(50% - var(--w) * var(--fit) * 0.5px);
+    width: calc(var(--w) * var(--fit) * 1px);
+    height: calc(var(--h) * var(--fit) * 1px);
+  }
+}
+
+/* Over the page and as large as it is drawn. Its edge is the window's: the page's would be drawn smaller with it. */
+.pg-frame {
+  position: absolute;
+  box-shadow: var(--lift);
+  pointer-events: none;
+  transform-origin: 50% 0;
+}
+.pg-frame > * {
+  position: absolute;
+  pointer-events: auto;
+}
+.pg-frame > ::after {
+  position: absolute;
+  border-radius: 2px;
+  background: var(--faint);
+  content: "";
+  transition: background-color 120ms;
+}
+.pg-frame > :is(:hover, :active)::after {
+  background: var(--t3);
+}
+[data-edge="right"] {
+  inset: 0 -14px 0 auto;
+  width: 14px;
+  cursor: ew-resize;
+}
+[data-edge="right"]::after {
+  inset: calc(50% - 18px) 5px auto;
+  height: 36px;
+}
+[data-edge="bottom"] {
+  inset: auto 0 -14px;
+  height: 14px;
+  cursor: ns-resize;
+}
+[data-edge="bottom"]::after {
+  inset: 5px auto auto calc(50% - 18px);
+  width: 36px;
+  height: 4px;
+}
+[data-edge="corner"] {
+  right: -14px;
+  bottom: -14px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+}
+[data-edge="corner"]::after {
+  inset: 3px;
+}

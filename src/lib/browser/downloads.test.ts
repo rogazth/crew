@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { DownloadInfo } from "./bridge";
-import { createDownloadStore, downloadStatus, formatBytes, isRunning, overallProgress, progressOf } from "./downloads";
+import { downloadStatus, formatBytes, isRunning, overallProgress, progressOf, upserted } from "./downloads";
 
 const info = (id: string, patch: Partial<DownloadInfo> = {}): DownloadInfo => ({
   id,
@@ -15,51 +15,20 @@ const info = (id: string, patch: Partial<DownloadInfo> = {}): DownloadInfo => ({
   ...patch,
 });
 
-describe("the download store", () => {
-  it("puts a new download first and updates one in place", () => {
-    const store = createDownloadStore();
-    store.upsert(info("a"));
-    store.upsert(info("b"));
-    store.upsert(info("a", { received: 50 }));
-    expect(store.list().map((item) => [item.id, item.received])).toEqual([
+describe("the list of downloads", () => {
+  const listed = (given: DownloadInfo[], kept?: number) => given.reduce<readonly DownloadInfo[]>((list, item) => upserted(list, item, kept), []);
+
+  it("has a new download first and one that changes in its place", () => {
+    expect(listed([info("a"), info("b"), info("a", { received: 50 })]).map((item) => [item.id, item.received])).toEqual([
       ["b", 0],
       ["a", 50],
     ]);
   });
 
-  it("tells subscribers, and hands out a new list only on change", () => {
-    const store = createDownloadStore();
-    const cb = vi.fn();
-    const stop = store.subscribe(cb);
-    store.upsert(info("a"));
-    const first = store.list();
-    store.remove("missing");
-    store.clearFinished();
-    expect(store.list()).toBe(first);
-    expect(cb).toHaveBeenCalledTimes(1);
-    stop();
-    store.upsert(info("b"));
-    expect(cb).toHaveBeenCalledTimes(1);
-  });
-
-  it("clears what finished and keeps what runs", () => {
-    const store = createDownloadStore();
-    store.upsert(info("done", { state: "completed" }));
-    store.upsert(info("gone", { state: "cancelled" }));
-    store.upsert(info("held", { state: "paused" }));
-    store.upsert(info("going"));
-    store.clearFinished();
-    expect(store.list().map((item) => item.id)).toEqual(["going", "held"]);
-  });
-
   it("drops the oldest finished download past its cap, never a running one", () => {
-    const store = createDownloadStore(2);
-    store.upsert(info("run1"));
-    store.upsert(info("old", { state: "completed" }));
-    store.upsert(info("run2"));
-    expect(store.list().map((item) => item.id)).toEqual(["run2", "run1"]);
-    store.upsert(info("run3"));
-    expect(store.list().map((item) => item.id)).toEqual(["run3", "run2", "run1"]);
+    const given = [info("run1"), info("old", { state: "completed" }), info("run2")];
+    expect(listed(given, 2).map((item) => item.id)).toEqual(["run2", "run1"]);
+    expect(listed([...given, info("run3")], 2).map((item) => item.id)).toEqual(["run3", "run2", "run1"]);
   });
 });
 

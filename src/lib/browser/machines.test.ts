@@ -78,8 +78,15 @@ describe("hosts", () => {
     ["127.0.0.1", true],
     ["127.1.2.3", true],
     ["[::1]", true],
+    ["localhost.", true],
+    ["0.0.0.0", true],
+    ["[::]", true],
+    ["[::ffff:7f00:1]", true],
     ["sandbox.localhost", false],
     ["128.0.0.1", false],
+    ["192.168.1.1", false],
+    ["mynas", false],
+    ["localhost.com", false],
   ])("%s is plain loopback: %s", (host, expected) => {
     expect(isPlainLoopback(host)).toBe(expected);
   });

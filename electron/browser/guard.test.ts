@@ -1,0 +1,360 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LeaveAsk } from "../../src/lib/browser/bridge";
+import type { BrowserCall } from "./agent-tools";
+import { BARRED, createGuard, DECLINED, NO_ANSWER, NO_SITE, NOBODY, STOP_MS, UNKNOWN } from "./guard";
+import { LEAVE_MS, type Who } from "./leaves";
+import type { Left } from "./scripts";
+import { IN_CONTROL } from "./holds";
+
+beforeEach(() => void vi.useFakeTimers({ now: 1_800_000_000_000 }));
+afterEach(() => void vi.useRealTimers());
+
+const TAB = "browser:a";
+const caller = (sessionId: string, more: object = {}) => ({ sessionId, name: sessionId.toUpperCase(), parents: [], turnMs: 0, ...more });
+let ids = 0;
+
+/** A guard over a window with one page, on whatever address `page.url` says. */
+function setup() {
+  const page = { url: "https://mail.example/inbox", origin: "null", title: "Inbox" };
+  const cleaned: string[] = [];
+  const noted = new Map<string, Left>();
+  const told: string[] = [];
+  const state = { used: 0 };
+  const guard = createGuard({
+    whereIs: (tab) => (tab === TAB ? page : null),
+    usedAt: () => state.used,
+    aliasOf: (machine) => ({ local: null, devbox: "devbox" })[machine],
+    isNear: async (host) => /localhost$|^127\.|^192\.168\./.test(host),
+    end: () => {},
+    tell: async (machine, method) => void told.push(`${machine} ${method}`),
+    scripts: () => ({ note: (tab: string, left: Left) => noted.set(tab, left), clean: (tab: string) => (noted.delete(tab), cleaned.push(tab)), running: () => [...noted], has: (tab: string) => noted.has(tab), tabs: () => [...noted.keys()], tabsOf: () => [], answer: () => {}, list: () => [] }) as never,
+    onHolds: () => {},
+    changed: () => {},
+  });
+  type Sent = { machine?: string; by?: object | null; args?: Record<string, unknown>; own?: boolean; workspace?: string; tab?: string; timeoutMs?: number; signal?: AbortSignal };
+  /** What a call comes to: "runs", or why not. */
+  const send = async (tool: string, { machine = "local", by = caller("s1"), args = {}, own = false, workspace = "w1", tab = TAB, timeoutMs, signal = new AbortController().signal }: Sent = {}): Promise<string> => {
+    const call = { callId: ++ids, tab, tool, args, page: { context: workspace, url: page.url, title: page.title }, ...(by && { caller: by }), ...(timeoutMs && { timeoutMs }) } as BrowserCall;
+    const passed = await guard.check(machine, call, workspace, (_: Who) => own, () => {}, signal);
+    return typeof passed === "string" ? passed : "runs";
+  };
+  const asks = (): LeaveAsk[] => guard.say().asks;
+  /** Sends one that is asked about, and answers it. */
+  const asked = async (answer: "allow" | "any" | "deny", tool: string, sent: Sent = {}) => {
+    const sending = send(tool, sent);
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    const [ask] = asks();
+    guard.answer(ask!.id, answer);
+    return { ask: ask!, came: await sending };
+  };
+  return { guard, page, state, send, asks, asked, cleaned, noted, told };
+}
+
+describe("whom main lets in", () => {
+  it("is nobody who does not say who they are, whatever its crewd let through", async () => {
+    const { guard, send, asks } = setup();
+    for (const by of [null, {}, { sessionId: "" }, { sessionId: 7 }, { name: "Ada" }]) for (const tool of ["browser_snapshot", "browser_evaluate", "open_tab", "close_tab"]) expect(await send(tool, { by, args: { url: "https://mail.example/" } })).toBe(NOBODY);
+    // A lease that names nobody is the machine's own person, who is not here.
+    guard.leases("devbox", [{ tab: TAB, holder: "you" }]);
+    expect(await send("browser_snapshot", { by: null, machine: "devbox" })).toBe(NOBODY);
+    expect(asks()).toEqual([]);
+  });
+
+  it("asks of a session it has no yes for, and goes by the yes that is given here", async () => {
+    const { asked, send, page } = setup();
+    const { ask, came } = await asked("allow", "browser_snapshot");
+    expect(ask).toMatchObject({ machine: "local", sessionId: "s1", sessionName: "S1", site: "mail.example", title: "Inbox", tab: TAB, why: "site", near: false, signsIn: false });
+    expect(came).toBe("runs");
+    expect(await send("browser_click")).toBe("runs");
+    page.url = "https://www.mail.example/sent";
+    expect(await send("browser_snapshot")).toBe("runs");
+  });
+
+  it("asks for an older crewd too, by the session its lease names", async () => {
+    const { guard, send, asks, asked } = setup();
+    guard.leases("devbox", [{ tab: TAB, holder: "Old", sessionId: "s7" }]);
+    const old = { by: null, machine: "devbox", timeoutMs: 35_000 };
+    // It gives up at its time, so it is answered before, and the card stays for its next call.
+    const waiting = send("browser_snapshot", old);
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(32_000);
+    expect(await waiting).toBe(NO_ANSWER);
+    expect(asks()).toHaveLength(1);
+    expect((await asked("allow", "browser_snapshot", old)).came).toBe("runs");
+    expect(asks()).toEqual([]);
+  });
+
+  it("does not ask of a session the window does not know, nor again right after a no", async () => {
+    const { guard, send, asks, asked } = setup();
+    expect((await asked("deny", "browser_snapshot")).came).toBe(DECLINED);
+    expect(await send("browser_snapshot")).toBe(DECLINED);
+    expect(asks()).toEqual([]);
+    // In another turn it is asked again, and not over and over.
+    for (let turn = 0; turn < 2; turn++) {
+      vi.advanceTimersByTime(1000);
+      expect((await asked("deny", "browser_snapshot")).came).toBe(DECLINED);
+    }
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(await send("browser_snapshot")).toBe(DECLINED);
+    expect(asks()).toEqual([]);
+    const sending = send("browser_snapshot", { by: caller("s5") });
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    guard.answer(asks()[0]!.id, "unknown");
+    expect(await sending).toBe(UNKNOWN);
+  });
+});
+
+describe("a yes", () => {
+  it("is for its session, its machine, its workspace and its site", async () => {
+    const { guard, send, page, asks } = setup();
+    guard.allow({ machine: "local", sessionId: "s1", workspaceId: "w1", url: "https://mail.example/x", tab: null, any: false, signsIn: false });
+    expect(await send("browser_snapshot")).toBe("runs");
+    expect(await send("browser_snapshot", { by: caller("s2") })).toMatch(/in use by S1/);
+    guard.lost("local");
+    const others = [send("browser_snapshot", { by: caller("s2") }), send("browser_snapshot", { machine: "devbox" }), send("browser_snapshot", { workspace: "w2" }), send("browser_navigate", { args: { url: "https://bank.example/" } })];
+    await vi.waitFor(() => expect(asks()).toHaveLength(4));
+    guard.clear();
+    expect(await Promise.all(others)).toEqual(others.map(() => NO_ANSWER));
+    page.url = "https://mail.example.evil/";
+    void send("browser_snapshot");
+    await vi.waitFor(() => expect(asks().map(({ site }) => site)).toEqual(["mail.example.evil"]));
+  });
+
+  it("lasts half an hour from its last use", async () => {
+    const { asked, send, asks } = setup();
+    await asked("allow", "browser_snapshot");
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(LEAVE_MS - 1000);
+      expect(await send("browser_snapshot")).toBe("runs");
+    }
+    vi.advanceTimersByTime(LEAVE_MS);
+    void send("browser_snapshot");
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+  });
+
+  it("goes down to those it started, and never up nor across", async () => {
+    const { asked, send, asks } = setup();
+    await asked("allow", "browser_snapshot", { by: caller("lead") });
+    expect(await send("browser_snapshot", { by: caller("lead") })).toBe("runs");
+    const { guard } = setup();
+    guard.allow({ machine: "local", sessionId: "lead", workspaceId: "w1", url: "https://mail.example/", tab: null, any: false, signsIn: false });
+    const check = (sessionId: string, parents: string[]) =>
+      guard.check("local", { callId: 1, tab: TAB, tool: "browser_snapshot", args: {}, caller: { sessionId, name: "x", parents, turnMs: 0 } }, "w1", () => false, () => {}, new AbortController().signal);
+    expect(typeof (await check("helper", ["lead"]))).toBe("object");
+    guard.leases("local", []);
+    guard.lost("local");
+    void check("top", []);
+    await vi.waitFor(() => expect(guard.say().asks.map(({ sessionId }) => sessionId)).toEqual(["top"]));
+    expect(asks()).toEqual([]);
+  });
+
+  it("for any site is for the web, and not for what is on the person's network when the agent is elsewhere", async () => {
+    const { asked, send, asks, page } = setup();
+    await asked("any", "browser_snapshot", { machine: "devbox" });
+    const to = (url: string, machine = "devbox") => send("browser_navigate", { machine, args: { url } });
+    page.url = "https://other.example/";
+    expect(await to("https://bank.example/")).toBe("runs");
+    // Its own machine's, by whatever name that has.
+    for (const url of ["http://localhost:3000/", "http://0.0.0.0:3000/", "http://[::1]:3000/", "http://127.8.8.8:3000/", "http://devbox.localhost:3000/"]) expect(await to(url), url).toBe("runs");
+    void to("http://192.168.1.1/");
+    await vi.waitFor(() => expect(asks()).toMatchObject([{ site: "192.168.1.1", near: true }]));
+  });
+
+  it("covers the page as it is at each step", async () => {
+    const { guard } = setup();
+    guard.allow({ machine: "local", sessionId: "s1", workspaceId: "w1", url: "https://mail.example/", tab: null, any: false, signsIn: false });
+    const passed = await guard.check("local", { callId: 1, tab: TAB, tool: "browser_wait_for", args: {}, caller: caller("s1") }, "w1", () => false, () => {}, new AbortController().signal);
+    const { may } = passed as BrowserCall;
+    const at = (url: string, origin = "null") => may!({ url, origin });
+    expect([at("https://mail.example/b"), at("https://bank.example/")]).toEqual([true, false]);
+    // A blank page is of whoever opened it, and nobody's when that is not known.
+    expect([at("about:blank", "https://mail.example"), at("about:blank", "https://bank.example"), at("about:blank"), at("about:srcdoc")]).toEqual([true, false, false, false]);
+    guard.revoke("local", "s1");
+    expect(at("https://mail.example/b")).toBe(false);
+  });
+});
+
+describe("a page the person is in", () => {
+  it("is read without another word, and acted on only with their yes for it", async () => {
+    const { asked, send, state } = setup();
+    await asked("allow", "browser_snapshot");
+    vi.advanceTimersByTime(1000);
+    state.used = Date.now();
+    expect(await send("browser_snapshot")).toBe("runs");
+    const { ask, came } = await asked("allow", "browser_click");
+    expect(ask).toMatchObject({ why: "used", tab: TAB });
+    expect(came).toBe("runs");
+    expect(await send("browser_type")).toBe("runs");
+  });
+
+  it("they took back is theirs until they hand it back or say yes again", async () => {
+    const { guard, asked, send, told } = setup();
+    await asked("allow", "browser_click");
+    vi.advanceTimersByTime(1000);
+    expect(guard.act(TAB, "take")).toBe(true);
+    expect(await send("browser_click")).toBe(IN_CONTROL);
+    expect(await send("browser_snapshot")).toBe("runs");
+    // Its crewd lets go of the tab and takes it again.
+    guard.leases("local", [{ tab: TAB, holder: "S1", sessionId: "s1" }]);
+    guard.leases("local", []);
+    expect((await asked("deny", "browser_click")).ask.why).toBe("used");
+    expect(told).toContain("local browser_tab_take_control");
+  });
+});
+
+describe("Stop", () => {
+  it("ends all of a session's leave, and those with it, until its next turn", async () => {
+    const { guard, asked, send, asks, cleaned, told } = setup();
+    await asked("any", "browser_click", { by: caller("s1", { parents: ["lead"] }) });
+    guard.act(TAB, "stop");
+    expect(cleaned).toEqual([TAB]);
+    expect(told).toEqual(["local browser_tab_stop"]);
+    vi.advanceTimersByTime(5000);
+    const turnMs = 9000;
+    for (const by of [caller("s1", { parents: ["lead"], turnMs }), caller("lead", { turnMs }), caller("other", { parents: ["lead"], turnMs })]) expect(await send("browser_snapshot", { by })).toBe(BARRED);
+    expect(asks()).toEqual([]);
+    // In its next turn it is asked about anew.
+    expect((await asked("allow", "browser_snapshot", { by: caller("s1", { parents: ["lead"], turnMs: 1000 }) })).came).toBe("runs");
+    // And that yes is over the stop for as long as the turn goes on.
+    vi.advanceTimersByTime(60_000);
+    expect(await send("browser_snapshot", { by: caller("s1", { parents: ["lead"], turnMs: 61_000 }) })).toBe("runs");
+  });
+
+  it("lasts a while for a crewd that says nothing of turns, and leaves no leave after", async () => {
+    const { guard, asked, send, asks } = setup();
+    guard.leases("devbox", [{ tab: TAB, holder: "Old", sessionId: "s7" }]);
+    const old = { by: null, machine: "devbox" };
+    await asked("allow", "browser_click", old);
+    guard.act(TAB, "stop");
+    guard.leases("devbox", []);
+    guard.leases("devbox", [{ tab: TAB, holder: "Old", sessionId: "s7" }]);
+    vi.advanceTimersByTime(STOP_MS - 1);
+    expect(await send("browser_snapshot", old)).toBe(BARRED);
+    vi.advanceTimersByTime(1);
+    void send("browser_snapshot", old);
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+  });
+
+  it("is what taking its leave back is, and lets go a call that waits on the person", async () => {
+    const { guard, asked, send, asks, told } = setup();
+    await asked("allow", "browser_click");
+    const waiting = send("browser_navigate", { args: { url: "https://bank.example/" } });
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    guard.revoke("local", "s1");
+    expect(await waiting).toBe(BARRED);
+    expect(guard.say()).toMatchObject({ holds: [], asks: [], leaves: [] });
+    expect(told).toEqual(["local browser_grant_revoke", "local browser_tab_stop"]);
+  });
+});
+
+describe("a page that brings a sign-in", () => {
+  const open = { tab: "browser:new", args: { url: "https://mail.example/in", cookies: [{ name: "sid" }] } };
+  it("needs a yes that said so, once", async () => {
+    const { guard, asked } = setup();
+    guard.allow({ machine: "local", sessionId: "s1", workspaceId: "w1", url: "https://mail.example/", tab: null, any: true, signsIn: false });
+    const { ask, came } = await asked("allow", "open_tab", open);
+    expect([ask.signsIn, came]).toEqual([true, "runs"]);
+    expect((await asked("deny", "open_tab", { ...open, tab: "browser:newer" })).ask.signsIn).toBe(true);
+  });
+
+  it("comes without a session only as the person asked for it, once and for that site", async () => {
+    const { guard, send } = setup();
+    guard.expect("local", "https://mail.example/in");
+    expect(await send("open_tab", { ...open, by: null, args: { url: "https://bank.example/" } })).toBe(NOBODY);
+    expect(await send("open_tab", { ...open, by: null, machine: "devbox" })).toBe(NOBODY);
+    expect(await send("browser_snapshot", { by: null })).toBe(NOBODY);
+    expect(await send("open_tab", { ...open, by: null })).toBe("runs");
+    expect(await send("open_tab", { ...open, by: null })).toBe(NOBODY);
+  });
+});
+
+it("opens the address that was looked at, whatever else the call says, with its cookies for there", async () => {
+  const { guard } = setup();
+  guard.allow({ machine: "devbox", sessionId: "s1", workspaceId: "w1", url: "http://localhost:3000/", tab: null, any: false, signsIn: true });
+  const cookies = [{ host: "localhost", name: "sid" }, { host: "mail.example", name: "sid" }];
+  const call = { callId: 1, tab: "browser:new", tool: "open_tab", args: { url: "http://127.0.0.1:3000/in", cookies }, page: { context: "w1", url: "https://bank.example/", title: "" }, caller: caller("s1") };
+  const passed = (await guard.check("devbox", call, "w1", () => false, () => {}, new AbortController().signal)) as BrowserCall;
+  expect(passed.page!.url).toBe("http://127.0.0.1:3000/in");
+  expect(passed.args).toEqual({ url: "http://devbox.localhost:3000/in", cookies: [{ host: "devbox.localhost", name: "sid" }, cookies[1]] });
+});
+
+it("closes only what the session opened, and not once the person uses it", async () => {
+  const { send, state } = setup();
+  expect(await send("close_tab")).toMatch(/is the user's tab/);
+  expect(await send("close_tab", { own: true })).toBe("runs");
+  state.used = Date.now();
+  expect(await send("close_tab", { own: true })).toMatch(/is the user's tab/);
+});
+
+describe("a page that is blank", () => {
+  it("is of the site it came from, and asked for as that", async () => {
+    const { asked, send, page } = setup();
+    Object.assign(page, { url: "about:blank", origin: "https://mail.example" });
+    const { ask, came } = await asked("allow", "browser_evaluate");
+    expect([ask.site, ask.url, came]).toEqual(["mail.example", "https://mail.example", "runs"]);
+    page.origin = "null";
+    for (const tool of ["browser_evaluate", "browser_snapshot", "browser_click"]) expect(await send(tool)).toBe(NO_SITE);
+    // It may always go somewhere it has leave for.
+    expect(await send("browser_navigate", { args: { url: "https://mail.example/" } })).toBe("runs");
+  });
+});
+
+describe("a page an agent has that goes elsewhere", () => {
+  it("waits for the yes that going there needs, once for all that go at once", async () => {
+    const { guard, asked, asks, page } = setup();
+    await asked("allow", "browser_click");
+    expect(guard.goes(TAB, "https://mail.example/next")).toBe(true);
+    const onAsk = vi.fn();
+    const going = [guard.goes(TAB, "https://bank.example/a", onAsk), guard.goes(TAB, "https://bank.example/b")];
+    expect(onAsk, "where it is may have to be looked up first").not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(asks()).toMatchObject([{ site: "bank.example", why: "site" }]));
+    expect(onAsk).toHaveBeenCalledOnce();
+    guard.answer(asks()[0]!.id, "allow");
+    expect(await Promise.all(going)).toEqual([true, true]);
+    page.url = "https://bank.example/a";
+    expect(guard.goes(TAB, "https://bank.example/c")).toBe(true);
+  });
+
+  it("does not go on a no, nor once the person has the page, and their own asks nobody", async () => {
+    const { guard, asked, asks } = setup();
+    expect(guard.goes(TAB, "https://bank.example/")).toBe(true);
+    await asked("allow", "browser_snapshot");
+    expect(guard.goes(TAB, "https://bank.example/"), "it only reads").toBe(true);
+    vi.advanceTimersByTime(1000);
+    await asked("allow", "browser_navigate", { args: { url: "https://other.example/" } });
+    const refused = guard.goes(TAB, "https://bank.example/");
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    guard.answer(asks()[0]!.id, "deny");
+    expect(await refused).toBe(false);
+    const taken = guard.goes(TAB, "https://shop.example/");
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    guard.act(TAB, "take");
+    expect(await taken).toBe(false);
+    expect(asks()).toEqual([]);
+    expect(guard.goes(TAB, "https://shop.example/")).toBe(true);
+  });
+});
+
+describe("a script an agent left", () => {
+  it("ends with the leave it ran by, to the moment, and by whatever way that ends", async () => {
+    for (const how of ["time", "gone"] as const) {
+      const { guard, asked, send, cleaned } = setup();
+      await asked("allow", "browser_evaluate");
+      vi.advanceTimersByTime(LEAVE_MS - 1000);
+      expect(await send("browser_snapshot")).toBe("runs");
+      vi.advanceTimersByTime(LEAVE_MS - 1000);
+      expect(cleaned).toEqual([]);
+      if (how === "time") vi.advanceTimersByTime(1010);
+      else guard.forgetLeave("local", "s1");
+      expect(cleaned, how).toEqual([TAB]);
+    }
+  });
+
+  it("takes the page nowhere once the agent let go of it", async () => {
+    const { guard, asked } = setup();
+    await asked("allow", "browser_evaluate");
+    expect(guard.strays(TAB, "https://bank.example/")).toBe(false);
+    guard.lost("local");
+    expect([guard.strays(TAB, "https://bank.example/"), guard.strays(TAB, "https://mail.example/2")]).toEqual([true, false]);
+  });
+});

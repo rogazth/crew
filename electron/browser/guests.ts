@@ -4,24 +4,36 @@ import {
   app,
   BrowserWindow,
   clipboard,
-  dialog,
   Menu,
   session,
   shell,
   systemPreferences,
   webContents,
+  webFrameMain,
   type ContextMenuParams,
   type HandlerDetails,
+  type OnBeforeRequestListenerDetails,
   type MenuItemConstructorOptions,
   type PermissionRequest,
   type Session,
   type WebContents,
+  type WebFrameMain,
   type WindowOpenHandlerResponse,
 } from "electron";
 import { resolveForward, type KeyboardLayout, type LiveCommand } from "../../src/lib/keymap";
 import type { NavSnapshot } from "../../src/lib/browser/snapshot";
-import { CHANNELS, isIncognitoPartition, partitionFor, type OpenTabRequest } from "../../src/lib/browser/bridge";
-import { machineHeaders, onMachine } from "../../src/lib/browser/machines";
+import {
+  CHANNELS,
+  isIncognitoPartition,
+  partitionFor,
+  type ClearRequest,
+  type DialogAnswer,
+  type DialogKind,
+  type DialogRequest,
+  type HeldBack,
+  type OpenTabRequest,
+} from "../../src/lib/browser/bridge";
+import { aliasOfHost, isPlainLoopback, machineHeaders, onMachine } from "../../src/lib/browser/machines";
 import { FILES_PARTITION } from "../../src/lib/browser/files";
 import { certificateHost, parseCertificateExceptions } from "../../src/lib/browser/certificates";
 import { noteGuestsChanged, startMemoryTrace } from "../memory-trace";
@@ -39,9 +51,12 @@ import {
 } from "../../src/lib/browser/permissions";
 import { openExternal } from "../external";
 import { forgetHost, trackDownload } from "./downloads";
+import { plainName, runsWhenOpened } from "./file-names";
 import { followFile, serveFiles } from "./files";
 import { firefoxUserAgent, isGoogleSignIn, outgoingHeaders } from "./identity";
-import { ask, dropHost, dropPrompts, type PromptTarget } from "./prompts";
+import { arrived, heldForMain, isGoing, letGo } from "./leave";
+import { LocalNetwork, Places, type Going, type Reach } from "./local-network";
+import { ask, dropHost, dropPrompts, isAsking, type PromptTarget } from "./prompts";
 import { relayBypassRules, startRelay, type RemoteRelay, type Upstream } from "./remote-proxy";
 import {
   attachDecision,
@@ -52,7 +67,11 @@ import {
   popupVerdict,
   previewNavigationVerdict,
 } from "./policy";
-import { agentDrives, isHeld, setTabWindow, tabOfGuest } from "./tab-guests";
+import { siteOf, type Place } from "../../src/lib/browser/site";
+import { setHeldTo, tellAgent } from "./cdp-page";
+import { nameWindow } from "./popup-title";
+import { agentDrives, isHeld, isLocked, setTabWindow, tabOfGuest } from "./tab-guests";
+import { PRESS_MS, presses } from "./user-press";
 
 const IS_MAC = process.platform === "darwin";
 /**
@@ -75,6 +94,35 @@ const INCOGNITO_WIPE_MS = 1000;
 const guests = new Map<number, { guest: WebContents; host: WebContents }>();
 /** Every login popup, by webContents id: the window and the page that opened it, where its questions show. */
 const popups = new Map<number, PromptTarget>();
+const popupPages = new Map<number, WebContents>();
+/** Those that were opened while an agent had their page. */
+const agentPopups = new Set<number>();
+/** Pages that hear nothing of the person's and send nothing, until another document is there (scripts.ts). */
+const shut = new Set<number>();
+/** Those of them whose old document is still the one that asks for things. */
+const silent = new Set<number>();
+/** Whose each frame is that there has been, by its own name for itself: the clipboard says it of a copy (clipboard-guard.ts). */
+const frames = new Map<string, number>();
+const FRAMES_KEPT = 5000;
+
+/** What an agent's leave says of what a page does by itself (guard.ts). The person's pages ask nobody. */
+type AgentRules = {
+  /** The page goes on to an address: at once, or once the person says so. */
+  goes: (page: WebContents, url: string, onAsk: () => void) => true | Promise<boolean>;
+  /** A frame of it goes to one, or a press lands in it, or it opens a tab or a window there. */
+  mayUse: (page: WebContents, place: Place) => boolean;
+  hasScript: (page: WebContents) => boolean;
+  /** Nobody pressed in it, and a script an agent left there is what takes it elsewhere. */
+  strays: (page: WebContents, url: string) => boolean;
+};
+let agentRules: AgentRules = { goes: () => true, mayUse: () => true, hasScript: () => false, strays: () => false };
+export const setAgentRules = (rules: AgentRules): void => void (agentRules = rules);
+
+/** Pages with something written in them since they loaded. */
+const typedIn = new Set<number>();
+/** How the last document of each page was asked for, and whether the one that is there came of a form that was sent. */
+const askedBy = new Map<number, string>();
+const posted = new Set<number>();
 /** What each window can run right now; a chord inside one of its pages is checked against this. */
 const liveCommands = new WeakMap<WebContents, LiveCommand[]>();
 const keyboardLayouts = new WeakMap<WebContents, KeyboardLayout>();
@@ -168,7 +216,11 @@ export function setMachines(machines: ReadonlyMap<string, Upstream | null>): Pro
   return machinesQueue;
 }
 
+/** The names of the person's other machines, and the addresses they are reached at. */
+let machinesNow: { names: ReadonlySet<string>; hosts: ReadonlySet<string> } = { names: new Set(), hosts: new Set() };
+
 async function applyMachines(machines: ReadonlyMap<string, Upstream | null>): Promise<void> {
+  machinesNow = { names: new Set(machines.keys()), hosts: new Set([...machines.values()].flatMap((at) => (at ? at.host.toLowerCase() : []))) };
   hookLogin();
   const sessions = [pageSession(partitionFor()), pageSession(partitionFor(true))];
   if (machines.size === 0) {
@@ -193,12 +245,111 @@ async function applyMachines(machines: ReadonlyMap<string, Upstream | null>): Pr
 }
 
 /** A page of a remote workspace that asks for plain loopback: the main frame moves to the machine's name, the rest says which machine. */
-function routeToMachines(ses: Session): void {
+function routeToMachines(ses: Session, network: LocalNetwork): void {
+  // The next document is here, and may ask for its own before anybody hears that it came up.
+  ses.webRequest.onResponseStarted(({ resourceType, webContentsId }) => {
+    if (resourceType === "mainFrame" && webContentsId !== undefined) silent.delete(webContentsId);
+  });
   ses.webRequest.onBeforeRequest((details, callback) => {
+    const isPage = details.resourceType === "mainFrame";
+    if (isPage && details.webContentsId !== undefined) askedBy.set(details.webContentsId, details.method);
+    if (!isPage && details.webContentsId !== undefined && silent.has(details.webContentsId)) return callback({ cancel: true });
     const alias = details.resourceType === "mainFrame" || details.resourceType === "subFrame" ? machineOf(details.webContentsId) : null;
     const moved = onMachine(details.url, alias);
-    callback(moved === details.url ? {} : { redirectURL: moved });
+    // Under its new name it comes here again.
+    if (moved !== details.url) return callback({ redirectURL: moved });
+    const leave = agentLeave(details);
+    if (leave === false) return callback({ cancel: true });
+    const may = network.may(details as Going);
+    if (may === true && leave === true) return callback({});
+    void Promise.all([may, leave]).then(([may, leave]) => callback(may && leave ? {} : { cancel: true }), () => callback({ cancel: true }));
   });
+}
+
+/**
+ * What an agent's page asks for that is another page. Everything that takes the page itself somewhere comes by here, by whatever way:
+ * a press, a script, its way back, or a site that sends it on. While it waits for the person the page stays as it is.
+ */
+function agentLeave({ resourceType, webContentsId, url }: OnBeforeRequestListenerDetails): boolean | Promise<boolean> {
+  if (webContentsId === undefined || (resourceType !== "mainFrame" && resourceType !== "subFrame")) return true;
+  const popup = agentPopups.has(webContentsId) ? popupPages.get(webContentsId) : undefined;
+  const page = guests.get(popup ? popups.get(webContentsId)!.pageId : webContentsId)?.guest;
+  if (!page || !isLocked(page)) return true;
+  if (resourceType === "subFrame") {
+    // Before it ran one, its frames are the page's own. After, nobody can tell.
+    if (!agentRules.hasScript(page) || agentRules.mayUse(page, { url, origin: "null" })) return true;
+    tellAgent(page, `A frame of ${siteOf(url)} was not loaded: the user has not let you use that site. Go there with browser_navigate to ask them.`);
+    return false;
+  }
+  // Main loads it again itself.
+  if (shut.has(page.id)) return true;
+  const goes = agentRules.goes(page, url, () => {
+    if (!popup) setHeldTo(page, siteOf(url));
+  });
+  if (goes === true) return true;
+  return goes.then((yes) => {
+    if (!popup) setHeldTo(page, null);
+    // It stays where it was, and does not show that it was turned down.
+    const going = popup ?? page;
+    if (!yes && !going.isDestroyed()) going.stop();
+    return yes;
+  });
+}
+
+/** What keeps the web out of this computer and its network, for each session. */
+const networks = new Map<string, LocalNetwork>();
+const placesOf = new Map<string, Places>();
+
+/** Whether a host is on this computer or its network, by the address its name leads to now. */
+export async function isNear(host: string): Promise<boolean> {
+  const partition = partitionFor();
+  pageSession(partition);
+  return (await placesOf.get(partition)!.of(host)) !== "web";
+}
+
+function localNetwork(ses: Session, partition: string): LocalNetwork {
+  const places = new Places(
+    async (host) => (await ses.resolveHost(host)).endpoints.map(({ address }) => address),
+    (host) => machinesNow.hosts.has(host),
+  );
+  placesOf.set(partition, places);
+  const network = new LocalNetwork({
+    places,
+    pageUrl: ({ webContentsId }) => (webContentsId === undefined ? null : (guests.get(webContentsId)?.guest ?? popupPages.get(webContentsId))?.getURL()) ?? null,
+    machineOf: ({ url, webContentsId }) => {
+      const { hostname, protocol } = new URL(url);
+      // Only a plain-HTTP request for `localhost` tells the relay whose it is.
+      const alias = aliasOfHost(hostname) ?? (protocol === "http:" && isPlainLoopback(hostname) ? machineOf(webContentsId) : null);
+      return alias && machinesNow.names.has(alias) ? alias : null;
+    },
+    allows: (request, reach) => allowsReach(request, reach, partition),
+  });
+  networks.set(partition, network);
+  return network;
+}
+
+async function allowsReach({ webContentsId }: Going, { origin, kind, machine }: Reach, partition: string): Promise<{ allow: boolean; kept: boolean } | null> {
+  const decided = verdict(decisionsFor(partition), origin, [kind]);
+  if (decided.answer !== "ask") return { allow: decided.answer === "allow", kept: true };
+  const target = targetOf(webContentsId, origin, partition);
+  const reply = target && (await ask(target, { kind: "permission", origin, permissions: [kind], ...(machine && { machine }) }));
+  if (!reply || !("allow" in reply)) return null;
+  if (reply.remember) remember(partition, origin, [kind], reply.allow ? "allow" : "block");
+  return { allow: reply.allow, kept: reply.remember };
+}
+
+/** Where a request's question shows. A service worker's shows over a page of its site. */
+function targetOf(id: number | undefined, origin: string, partition: string): PromptTarget | null {
+  const guest = id === undefined ? [...guests.values()].find((entry) => partitionOf(entry.guest.session) === partition && originOf(entry.guest.getURL()) === origin) : guests.get(id);
+  if (guest) return { host: guest.host, pageId: guest.guest.id };
+  return id === undefined ? null : (popups.get(id) ?? null);
+}
+
+/** Whether a page may name this as its icon: main asks for it on its behalf. */
+export function mayAskFor(url: string, page: string, partition: string): Promise<boolean> {
+  // A tab has its icon before its page is loaded, and any page is.
+  pageSession(partition);
+  return networks.get(partition)?.isWithin(url, page) ?? Promise.resolve(false);
 }
 
 /**
@@ -210,7 +361,7 @@ export function pageSession(partition: string): Session {
   if (existing) return existing;
   const ses = session.fromPartition(partition);
   if (partition === FILES_PARTITION) serveFiles(ses);
-  else routeToMachines(ses);
+  else routeToMachines(ses, localNetwork(ses, partition));
   // The only onBeforeSendHeaders on a page session: Electron keeps one listener per event.
   ses.webRequest.onBeforeSendHeaders((details, callback) =>
     callback({
@@ -232,12 +383,18 @@ export function pageSession(partition: string): Session {
   // Downloads need no gesture, so a page could fill the disk; a burst past this is cancelled.
   const allowDownload = createRateLimiter(10, 60_000);
   ses.on("will-download", (_event, item, contents) => {
-    if (!allowDownload()) {
+    const target = contents ? promptTarget(contents) : null;
+    const page = target && guests.get(target.pageId)?.guest;
+    const isAgents = Boolean(page && isLocked(page));
+    // A page an agent uses downloads what the agent asked it for, one for each thing it does there.
+    if (!allowDownload() || (isAgents && !presses.take(page!))) {
       item.cancel();
       return;
     }
-    const target = contents ? promptTarget(contents) : null;
-    trackDownload(item, target ? { host: target.host, pageId: target.pageId } : null);
+    trackDownload(item, target ? { host: target.host, pageId: target.pageId } : null, isAgents);
+    if (!isAgents) return;
+    const name = plainName(item.getFilename());
+    tellAgent(page!, `The page sent a file, ${name}. ${runsWhenOpened(name) ? "It runs when it is opened, so it waits for the user in the page's downloads" : "It is in the user's downloads"}, and is not on your machine.`);
   });
   pageSessions.set(partition, ses);
   pageSessionSet.add(ses);
@@ -284,7 +441,8 @@ async function requestPermission(
   details: PermissionRequest & { mediaTypes?: string[]; externalURL?: string },
   partition: string,
 ): Promise<boolean> {
-  if (alwaysAllowed(permission)) return true;
+  // While an agent uses the page, what it does there stays there: the person's screen, pointer and clipboard are not its own.
+  if (alwaysAllowed(permission)) return !isLocked(contents);
   // A link to another app that no navigation guard saw: a frame's, or a redirect's.
   if (permission === "openExternal") return details.externalURL ? askForApp(contents, details.externalURL) : false;
   const kinds = permissionKinds(permission, details.mediaTypes);
@@ -348,7 +506,7 @@ const appLimits = new Map<number, () => boolean>();
 async function askForApp(contents: WebContents, url: string): Promise<boolean> {
   const scheme = externalScheme(url);
   const target = promptTarget(contents);
-  if (!scheme || !target) return false;
+  if (!scheme || !target || agentDrives(contents)) return false;
   const name = app.getApplicationNameForProtocol(url).replace(/\.app$/i, "");
   if (!name) return false;
   let allow = appLimits.get(target.pageId);
@@ -456,6 +614,8 @@ export function installBrowser(win: BrowserWindow): void {
   hookLogin();
   const host = win.webContents;
   setTabWindow(host);
+  // What an agent may do is given by a press here (agent-host.ts).
+  presses.watch(host);
   host.once("destroyed", () => {
     dropHost(host);
     forgetHost(host);
@@ -581,6 +741,7 @@ export function ownedGuest(host: WebContents, id: number): WebContents | null {
   return entry.guest;
 }
 
+
 function openTab(host: WebContents, request: OpenTabRequest): void {
   if (!host.isDestroyed()) host.send(CHANNELS.openTab, request);
 }
@@ -633,13 +794,22 @@ function register(host: WebContents, guest: WebContents, partition: string): voi
     if (guests.get(id)?.guest === guest) guests.delete(id);
     guestMachines.delete(id);
     appLimits.delete(id);
+    quieted.delete(id);
+    for (const held of [typedIn, posted, askedBy, shut, silent]) held.delete(id);
+    arrived(guest);
     dropPrompts(id);
   });
   if (isIncognitoPartition(partition)) trackIncognito(guest, partition);
 
+  presses.watch(guest);
   const allowOpen = createRateLimiter(4, 2000);
   guest.setWindowOpenHandler((details) => windowOpen(host, guest, id, partition, details, allowOpen));
-  guest.on("did-create-window", (child) => guardPopup(host, id, partition, child.webContents, allowOpen));
+  guest.on("did-create-window", (child) => {
+    guardPopup(host, id, partition, child, allowOpen);
+    if (!agentDrives(guest)) return;
+    child.showInactive();
+    agentPopups.add(child.webContents.id);
+  });
   if (partition === FILES_PARTITION) {
     guardPreview(host, guest);
     followFile(guest);
@@ -651,14 +821,34 @@ function register(host: WebContents, guest: WebContents, partition: string): voi
   guest.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) dropPrompts(id);
   });
+  guest.on("did-navigate", () => {
+    arrived(guest);
+    quieted.delete(id);
+    typedIn.delete(id);
+    if (askedBy.get(id) === "POST") posted.add(id);
+    else posted.delete(id);
+    networks.get(partition)?.forget(id);
+  });
+  // The window hears nothing of a press inside a page.
+  guest.on("before-mouse-event", (_event, mouse) => {
+    if (mouse.type === "mouseDown" && !host.isDestroyed() && !agentDrives(guest)) host.send(CHANNELS.pressed, id);
+  });
   const responsive = (hung: boolean) => {
-    if (!host.isDestroyed()) host.send(CHANNELS.responsive, { webContentsId: id, hung });
+    if (!host.isDestroyed() && !(hung && isAsking(id))) host.send(CHANNELS.responsive, { webContentsId: id, hung });
   };
   guest.on("unresponsive", () => responsive(true));
   guest.on("responsive", () => responsive(false));
 
   forwardCommands(host, guest);
-  guest.on("will-prevent-unload", (event) => askToLeave(host, guest, event));
+  // An agent's click hands its page the window's keyboard for a moment. Its own keys never come this way (press.ts).
+  guest.on("before-input-event", (event) => {
+    if (isLocked(guest) || shut.has(id)) event.preventDefault();
+  });
+  guest.on("before-mouse-event", (event) => {
+    if (shut.has(id)) event.preventDefault();
+  });
+  nameFrames(guest, id);
+  guest.on("will-prevent-unload", (event) => askToLeave(guest, event));
 
   guest.on("context-menu", (_event, params) => {
     const win = BrowserWindow.fromWebContents(host);
@@ -668,27 +858,122 @@ function register(host: WebContents, guest: WebContents, partition: string): voi
 }
 
 /**
- * A page with unsaved changes holds its leave, and Electron asks nothing: it just stays. The person
- * is asked, as a browser would; a page an agent drives keeps the agent's rule (cdp-page.ts).
+ * A page with unsaved changes holds its leave. Chromium does not wait for an answer, so it stays, the person is asked over
+ * it, and on a yes it goes again; a page an agent drives keeps the agent's rule (cdp-page.ts).
  */
-function askToLeave(host: WebContents, guest: WebContents, event: { preventDefault: () => void }): void {
+function askToLeave(guest: WebContents, event: { preventDefault: () => void }): void {
   if (agentDrives(guest)) return;
-  const options = {
-    type: "question" as const,
-    message: "Leave this page?",
-    detail: "Changes you made may not be saved.",
-    buttons: ["Leave", "Stay"],
-    defaultId: 1,
-    cancelId: 1,
-  };
-  const win = BrowserWindow.fromWebContents(host);
-  const choice = win ? dialog.showMessageBoxSync(win, options) : dialog.showMessageBoxSync(options);
   // Preventing the event is what lets the page go.
-  if (choice === 0) event.preventDefault();
+  if (isGoing(guest)) return event.preventDefault();
+  if (heldForMain(guest)) return;
+  const target = promptTarget(guest);
+  if (!target) return;
+  // The one that is there already asks the same.
+  const asked = leaving.has(guest.id);
+  if (asked) return;
+  leaving.add(guest.id);
+  void ask(target, { kind: "leave" }).then((reply) => {
+    leaving.delete(guest.id);
+    if (reply && "leave" in reply && reply.leave && !guest.isDestroyed()) letGo(guest);
+  });
+}
+const leaving = new Set<number>();
+
+/** Something was written in a page's form, by whoever. */
+export function noteTyped(contents: WebContents): void {
+  if (guests.has(contents.id)) typedIn.add(contents.id);
+}
+export const isTyped = (contents: WebContents): boolean => typedIn.has(contents.id);
+export const wasPosted = (contents: WebContents): boolean => posted.has(contents.id);
+
+/** Whether there are windows a page opened while an agent had it. */
+export const hasAgentPopups = (contents: WebContents): boolean => [...agentPopups].some((id) => popups.get(id)?.pageId === contents.id);
+
+/** Keeps the person's keys, pointer and paste from a page, and what it would send, or lets it be again. */
+export function shutPage(contents: WebContents, on: boolean): void {
+  for (const held of [shut, silent]) if (on) held.add(contents.id);
+  else held.delete(contents.id);
+  if (!on) return;
+  // The menu's paste goes to whoever has the keys, and asks no listener.
+  const host = guests.get(contents.id)?.host;
+  if (host && !host.isDestroyed() && contents.isFocused()) host.focus();
+}
+
+/** Whose frame that is: the page's it is in, or the one that opened its window. */
+export const pageOfFrame = (token: string): number | undefined => frames.get(token);
+function nameFrames(contents: WebContents, pageId: number): void {
+  const name = (frame: WebFrameMain | null | undefined) => {
+    if (!frame?.frameToken) return;
+    frames.delete(frame.frameToken);
+    frames.set(frame.frameToken, pageId);
+    if (frames.size > FRAMES_KEPT) frames.delete(frames.keys().next().value!);
+  };
+  name(contents.mainFrame);
+  contents.on("frame-created", (_event, { frame }) => name(frame));
+  contents.on("did-frame-navigate", (_event, _url, _code, _status, _isMain, processId, routingId) => name(webFrameMain.fromId(processId, routingId)));
+}
+
+/** A press in a frame of an agent's page: the frame does not get it if the agent has no leave for its site. */
+export function isKeptFromFrame(contents: WebContents, frame: WebFrameMain | null): boolean {
+  if (!frame || !isLocked(contents) || agentRules.mayUse(contents, { url: frame.url, origin: frame.origin })) return false;
+  tellAgent(contents, `That is in a frame of ${siteOf(frame.origin) ?? siteOf(frame.url) ?? "another site"}, which the user has not let you use, so the press did not get there. Go to it with browser_navigate to ask them.`);
+  return true;
+}
+
+/** Closes the windows a page opened while an agent had it. */
+export function closeAgentPopups(contents: WebContents): void {
+  for (const id of [...agentPopups]) {
+    const popup = popupPages.get(id);
+    if (popup && popups.get(id)?.pageId === contents.id && !popup.isDestroyed()) BrowserWindow.fromWebContents(popup)?.destroy();
+  }
+}
+
+const DIALOGS: readonly DialogKind[] = ["alert", "confirm", "prompt"];
+const DIALOG_TEXT = 4000;
+/** How often each page has asked since it loaded, or Infinity once it was told to stop. */
+const quieted = new Map<number, number>();
+
+/** What a page says or asks with `alert`, `confirm` or `prompt`, shown over it. The page waits for the answer. */
+export async function pageDialog(contents: WebContents, url: string, request: unknown): Promise<DialogAnswer> {
+  const { type, text, value } = (request ?? {}) as Partial<DialogRequest>;
+  const target = promptTarget(contents);
+  if (!type || !DIALOGS.includes(type) || !target || agentDrives(contents)) return { native: true };
+  const before = quieted.get(contents.id) ?? 0;
+  if (before === Infinity) return { ok: false, value: "" };
+  quieted.set(contents.id, before + 1);
+  const reply = await ask(target, {
+    kind: "dialog",
+    origin: originOf(url) ?? "",
+    type,
+    text: String(text ?? "").slice(0, DIALOG_TEXT),
+    value: String(value ?? "").slice(0, DIALOG_TEXT),
+    again: before > 0,
+  });
+  if (!reply || !("ok" in reply)) return { ok: false, value: "" };
+  if (reply.quiet) quieted.set(contents.id, Infinity);
+  return { ok: reply.ok, value: reply.value };
+}
+
+/** Takes away what a site keeps in its session: its sign-ins, its files, all but what it may use. */
+export async function clearSite(origin: unknown, incognito: boolean): Promise<void> {
+  if (typeof origin !== "string" || originOf(origin) !== origin) return;
+  const ses = pageSession(partitionFor(incognito));
+  await ses.clearData({ origins: [origin] });
+  await ses.clearAuthCache();
+}
+
+/** Takes away what every site keeps, or only what makes them load faster. Never from a private page: that goes with it. */
+export async function clearData({ sites, cache }: Partial<ClearRequest>): Promise<void> {
+  const ses = pageSession(partitionFor());
+  if (sites) {
+    await ses.clearStorageData();
+    await ses.clearAuthCache();
+  }
+  if (cache) await ses.clearCache();
 }
 
 /** A chord the window runs is sent to it instead of reaching the page. */
-export function forwardCommands(host: WebContents, contents: WebContents): void {
+function forwardCommands(host: WebContents, contents: WebContents): void {
   contents.on("before-input-event", (event, input) => {
     if (input.isComposing) return;
     const forward = resolveForward(
@@ -721,8 +1006,23 @@ function windowOpen(
   allowOpen: () => boolean,
 ): WindowOpenHandlerResponse {
   const decision = popupVerdict(details);
+  if (decision.action === "deny") return { action: "deny" };
+  // A tab, a window and the mail app are for who pressed something in the page.
+  // An agent's page opens no app over what the person does.
+  if (agentDrives(source) && (decision.action === "external" || decision.action === "ask")) return { action: "deny" };
+  // Nor a site the person has not let the agent use: it is held back for them, as what a page opens by itself.
+  if (agentDrives(source) && siteOf(details.url) && !agentRules.mayUse(source, { url: details.url, origin: "null" })) {
+    if (!host.isDestroyed()) host.send(CHANNELS.heldBack, { openerId, url: details.url } satisfies HeldBack);
+    tellAgent(source, `A tab to ${siteOf(details.url)} was held back: the user has not let you use that site. Go there with browser_navigate to ask them.`);
+    return { action: "deny" };
+  }
+  const isAsked = decision.action === "download" || decision.action === "ask" || presses.take(source);
+  if (!isAsked) {
+    if (decision.action !== "external" && !host.isDestroyed()) host.send(CHANNELS.heldBack, { openerId, url: details.url } satisfies HeldBack);
+    return { action: "deny" };
+  }
   // The mail app counts against the same budget, or a page could spam it.
-  if (decision.action === "deny" || !allowOpen()) return { action: "deny" };
+  if (!allowOpen()) return { action: "deny" };
   if (decision.action === "external") {
     void openExternal(decision.url);
     return { action: "deny" };
@@ -742,12 +1042,14 @@ function windowOpen(
   }
   // A preview has no sign-in for a popup to finish.
   if (partition === FILES_PARTITION) return { action: "deny" };
-  // A login popup keeps window.opener, so it gets a real window in the same partition.
+  // A login popup keeps window.opener, so it gets a real window in the same partition. One an agent opened does not come over what the person does.
+  const quiet = agentDrives(source);
   // No close-guard preload: this window is supposed to be able to close itself.
   return {
     action: "allow",
     overrideBrowserWindowOptions: {
       autoHideMenuBar: true,
+      ...(quiet && { show: false }),
       webPreferences: {
         preload: POPUP_PRELOAD,
         partition,
@@ -767,28 +1069,47 @@ function guardPopup(
   host: WebContents,
   openerId: number,
   partition: string,
-  popup: WebContents,
+  window: BrowserWindow,
   allowOpen: () => boolean,
 ): void {
+  const popup = window.webContents;
   const id = popup.id;
-  popups.set(id, { host, pageId: openerId });
+  nameFrames(popup, openerId);
+  popups.set(id, { host, pageId: openerId, from: id });
+  popupPages.set(id, popup);
   popup.once("destroyed", () => {
     popups.delete(id);
+    agentPopups.delete(id);
+    popupPages.delete(id);
     dropPrompts(id);
   });
+  popup.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) dropPrompts(id);
+  });
+  popup.on("did-navigate", () => networks.get(partition)?.forget(id));
+  nameWindow(window);
+  presses.watch(popup);
   guardNavigation(popup);
   followSignIn(popup);
   popup.setWindowOpenHandler((details) => windowOpen(host, popup, openerId, partition, details, allowOpen));
-  popup.on("did-create-window", (child) => guardPopup(host, openerId, partition, child.webContents, allowOpen));
+  popup.on("did-create-window", (child) => guardPopup(host, openerId, partition, child, allowOpen));
 }
 
 function guardNavigation(contents: WebContents): void {
   const guard = (event: { url: string; preventDefault: () => void }) => {
     const verdict = navigationVerdict(event.url);
-    if (verdict === "allow") return;
+    if (verdict === "allow") {
+      const entry = guests.get(contents.id);
+      if (!entry || Date.now() - presses.usedAt(contents) < PRESS_MS || !agentRules.strays(contents, event.url)) return;
+      event.preventDefault();
+      if (!entry.host.isDestroyed()) entry.host.send(CHANNELS.heldBack, { openerId: contents.id, url: event.url } satisfies HeldBack);
+      return;
+    }
     event.preventDefault();
-    if (verdict === "external") void openExternal(event.url);
-    else if (verdict === "ask") openApp(contents, event.url);
+    // The mail app opens for who pressed something, as a new tab does, and never for an agent.
+    if (verdict === "external") {
+      if (!agentDrives(contents) && presses.take(contents)) void openExternal(event.url);
+    } else if (verdict === "ask") openApp(contents, event.url);
     else if (verdict === "download") contents.downloadURL(event.url);
   };
   contents.on("will-navigate", guard);
@@ -802,7 +1123,7 @@ function guardPreview(host: WebContents, guest: WebContents): void {
     if (verdict === "allow") return;
     event.preventDefault();
     if (verdict === "tab") openTab(host, { url: event.url, background: false, openerId: guest.id, incognito: false });
-    if (verdict === "external") void openExternal(event.url);
+    if (verdict === "external" && presses.take(guest)) void openExternal(event.url);
   };
   guest.on("will-navigate", guard);
   guest.on("will-redirect", guard);
@@ -830,7 +1151,7 @@ function contextMenu(
     link
       ? [
           { label: "Open Link in New Tab", click: open(incognito) },
-          ...(incognito ? [] : [{ label: "Open Link in Incognito Tab", click: open(true) }]),
+          ...(incognito ? [] : [{ label: "Open Link in Private Tab", click: open(true) }]),
           { label: "Open Link in Default Browser", click: () => void openExternal(params.linkURL) },
           { type: "separator" },
           { label: "Save Link As", click: saveAs(params.linkURL) },

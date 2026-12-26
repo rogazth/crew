@@ -19,22 +19,22 @@ const KEEP = 50;
  * handler with it, so each one is held until it is clicked, closed or replaced.
  */
 const live = new Set<Notification>();
-/** The banners still in Notification Center about each session, for when the user opens it. */
-const bySession = new Map<string, Set<Notification>>();
+/** The banner still in Notification Center about each thing, for when the user sees it. */
+const byAbout = new Map<string, Notification>();
 /** What the last banner said: Settings warns while macOS blocks them. */
 let state: BannerState = "unknown";
 
 /** The bundle macOS keys notification permission to: the release's, or Electron's own in dev. */
 const BUNDLE_ID = app.isPackaged ? "rogazth.crew" : "com.github.Electron";
 
-/** e2e keeps quiet: no beep, and banners without the OS sound. */
+/** e2e keeps quiet: no beep, and banners without the OS sound. Its window is hidden, and counts as the one the person is in until it is blurred. */
 const MUTED = process.env.CREW_E2E === "1";
 
 /** Where the last click leads, until the window asks: one just made is not listening yet. */
 let waiting: NotificationTarget | null = null;
 
 /**
- * Brings the window up on the session a banner or the menu bar was about.
+ * Brings the window up on what a banner or the menu bar was about.
  * `window` is the app's one window, if it has one; `reopen` makes it when it was closed.
  */
 export function openTarget(
@@ -64,9 +64,15 @@ export function registerNotifyIpc(window: () => BrowserWindow | null, reopen: ()
   });
   ipcMain.handle(NOTIFY_CHANNELS.status, () => (Notification.isSupported() ? state : "unsupported"));
   ipcMain.on(NOTIFY_CHANNELS.badge, (_event, badge: DockBadge) => setBadge(badge));
-  ipcMain.on(NOTIFY_CHANNELS.dismiss, (_event, sessionId: unknown) => {
-    if (typeof sessionId === "string") dismiss(sessionId);
+  ipcMain.on(NOTIFY_CHANNELS.dismiss, (_event, about: unknown) => {
+    if (typeof about === "string") dismiss(about);
   });
+  ipcMain.handle(NOTIFY_CHANNELS.isFront, () => MUTED || (window()?.isFocused() ?? false));
+  const say = (is: boolean) => (_event: unknown, win: BrowserWindow) => {
+    if (win === window() && !win.isDestroyed()) win.webContents.send(NOTIFY_CHANNELS.front, is);
+  };
+  app.on("browser-window-focus", say(true));
+  app.on("browser-window-blur", say(false));
   // In front, nothing is waiting unseen; the window says so too, a beat later.
   app.on("browser-window-focus", () => app.setBadgeCount(0));
   app.once("will-quit", () => app.setBadgeCount(0));
@@ -95,7 +101,8 @@ function show(banner: Banner, onClick: () => void): Promise<BannerResult> {
     ...(!silent && process.platform === "darwin" ? { sound: "default" } : {}),
   });
   const release = () => forget(note);
-  hold(note, banner.target?.sessionId);
+  if (banner.about) dismiss(banner.about);
+  hold(note, banner.about);
   note.on("click", () => {
     release();
     onClick();
@@ -117,17 +124,9 @@ function show(banner: Banner, onClick: () => void): Promise<BannerResult> {
   });
 }
 
-/** Which session each held banner is about. */
-const sessionOf = new WeakMap<Notification, string>();
-
-function hold(note: Notification, sessionId: string | undefined): void {
+function hold(note: Notification, about: string | undefined): void {
   live.add(note);
-  if (sessionId) {
-    sessionOf.set(note, sessionId);
-    const notes = bySession.get(sessionId) ?? new Set();
-    bySession.set(sessionId, notes);
-    notes.add(note);
-  }
+  if (about) byAbout.set(about, note);
   if (live.size <= KEEP) return;
   const oldest = live.values().next().value;
   if (oldest) forget(oldest);
@@ -136,19 +135,15 @@ function hold(note: Notification, sessionId: string | undefined): void {
 function forget(note: Notification): void {
   live.delete(note);
   note.removeAllListeners();
-  const sessionId = sessionOf.get(note);
-  const notes = sessionId ? bySession.get(sessionId) : undefined;
-  if (!sessionId || !notes) return;
-  notes.delete(note);
-  if (notes.size === 0) bySession.delete(sessionId);
+  for (const [about, held] of byAbout) if (held === note) byAbout.delete(about);
 }
 
-/** The user is looking at the session: its banners come out of Notification Center. */
-function dismiss(sessionId: string): void {
-  for (const note of bySession.get(sessionId) ?? []) {
-    forget(note);
-    note.close();
-  }
+/** The user is looking at what it is about, or there is later news of it: it comes out of Notification Center. */
+function dismiss(about: string): void {
+  const note = byAbout.get(about);
+  if (!note) return;
+  forget(note);
+  note.close();
 }
 
 /** In front and focused, even from behind another app or the Dock. */

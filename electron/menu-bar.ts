@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { app } from "electron";
 import type { NotificationTarget } from "../src/lib/notify";
 
-type Ask = { open?: NotificationTarget };
+type Ask = { open?: { workspaceId: string; sessionId: string } };
 
 function helperPath(): string {
   if (app.isPackaged) return path.join(process.resourcesPath, "crew-menubar");

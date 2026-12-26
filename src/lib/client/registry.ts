@@ -1,6 +1,5 @@
 import { isOff } from "../envText";
 import { daemonInfo, remotesHost } from "../host";
-import { dispatchNotification } from "../notifications";
 import type { CentralJoinPair, CentralStatus, MachineInfo, RemoteEnv, SessionsDeleted, Workspace } from "../protocol";
 import type { Session } from "../types";
 import { isLoopback, movedTo } from "../remotes";
@@ -77,17 +76,13 @@ const reconnectHooks = new Set<(here: Here) => void>();
 const connectedHooks = new Set<(envId: string) => void>();
 const workspaceWatchers = new Set<() => void>();
 const linkWatchers = new Set<() => void>();
+/** A machine lost for longer than a blip, or back after that. */
+export type MachineNews = { envId: string; machine: string; lost: boolean; text: string };
+const dropWatchers = new Set<(news: MachineNews) => void>();
 /** Says a machine dropped once the drop lasts, and that it is back only after that. */
 const drops = new DropWatch((news) => {
-  const name = rows.get(news.envId)?.name ?? "A machine";
-  void dispatchNotification({
-    source: "connection",
-    title: name,
-    body: dropText(news),
-    key: `${news.envId}:${news.kind === "lost" ? "offline" : "online"}`,
-    // "Back online" replaces the toast that said it was lost.
-    group: `connection:${news.envId}`,
-  });
+  const machine = rows.get(news.envId)?.name ?? "A machine";
+  for (const watcher of dropWatchers) watcher({ envId: news.envId, machine, lost: news.kind === "lost", text: dropText(news) });
 });
 
 let localProtocol: number | null = null;
@@ -224,7 +219,7 @@ export function keptSessions(envId: string, workspaceId: string): Session[] {
 export async function heardOf(workspaceId: string): Promise<void> {
   const until = Date.now() + 5000;
   while (Date.now() < until) {
-    const list = await local.request<Workspace[]>("workspace_list", {});
+    const list = await askWorkspaces(local);
     holders.put(LOCAL, list);
     if (list.some((row) => row.id === workspaceId)) return pullShared(local);
     await new Promise((resolve) => globalThis.setTimeout(resolve, 150));
@@ -234,6 +229,11 @@ export async function heardOf(workspaceId: string): Promise<void> {
 /** A session's machine, by its id or by the id of the pane its terminal runs in. */
 export function envOfSession(sessionId: string): string {
   return envForPane(sessionId, maps()) ?? LOCAL;
+}
+
+/** Says which machine a session is on, or will be once it is made there. */
+export function placeSession(sessionId: string, envId: string) {
+  sessionEnv.set(sessionId, envId);
 }
 
 /** A session's machine, or null for one the window hasn't heard of. */
@@ -266,6 +266,12 @@ export function onWorkspacesChanged(listener: () => void): () => void {
   return () => workspaceWatchers.delete(listener);
 }
 
+/** Hears when a machine drops and stays down, and when it is back: whoever shows it says it. */
+export function onMachineNews(listener: (news: MachineNews) => void): () => void {
+  dropWatchers.add(listener);
+  return () => dropWatchers.delete(listener);
+}
+
 /** After the Mac sleeps a socket can look open and be dead: every remote reconnects now. */
 export function wakeAll() {
   drops.rewind();
@@ -292,6 +298,15 @@ export function reconnect(envId: string) {
  */
 export function remotesLoaded(): Promise<void> {
   return bootRemotes().catch(() => {});
+}
+
+/** The other machines that said which workspaces they have since the window opened. */
+const listed = new Set<string>();
+
+/** Whether every machine there is answers now and has said what it has: what none of them names does not exist. */
+export function everyoneListed(): boolean {
+  if (remotesHost() && !remotesKnown) return false;
+  return [...connections].every(([env, conn]) => env === LOCAL || (conn.ready && !conn.mismatch && listed.has(env)));
 }
 
 /**
@@ -436,8 +451,7 @@ async function loadRemotes() {
     }
     removed = true;
   }
-  await loadPicks();
-  await Promise.all(list.map((row) => adoptRemote(row, host)));
+  await Promise.all([loadPicks(), ...list.map((row) => adoptRemote(row, host))]);
   remotesKnown = true;
   publish();
   if (removed) changed();
@@ -614,10 +628,24 @@ async function pullInfo(conn: Connection) {
   }
 }
 
+let asks = 0;
+/** By machine, the last of the asks for its workspaces that was answered. */
+const answered = new Map<string, number>();
+
+/** A machine's workspaces. It answers each ask on its own, so an old answer can come after a newer one: then what is held stands. */
+async function askWorkspaces(conn: Connection): Promise<Workspace[]> {
+  const ask = ++asks;
+  const list = await conn.request<Workspace[]>("workspace_list", {});
+  if (ask < (answered.get(conn.envId) ?? 0)) return holders.list(conn.envId);
+  answered.set(conn.envId, ask);
+  return list;
+}
+
 async function pullWorkspaces(conn: Connection) {
   if (conn.mismatch) return;
   try {
-    const list = await conn.request<Workspace[]>("workspace_list", {});
+    const list = await askWorkspaces(conn);
+    listed.add(conn.envId);
     if (storeCache(conn.envId, list)) changed();
   } catch {
     // Offline again already; the cache stands.
@@ -675,11 +703,13 @@ function publish() {
  * never holds up the window; `onWorkspacesChanged` fires once it answers.
  */
 async function listAllWorkspaces(): Promise<Workspace[]> {
-  await bootRemotes().catch(() => {});
-  const [order, localRows] = await Promise.all([readOrder(), local.request<Workspace[]>("workspace_list", {})]);
+  // The order and this computer's list are on their way while the address book comes; the answer waits for all three.
+  const [saved, localRows] = await Promise.all([readOrder(), askWorkspaces(local), bootRemotes().catch(() => {})]);
+  const order = saved ?? [];
   noteRenumbered(holders.list(LOCAL), localRows);
   if (storeCache(LOCAL, localRows)) for (const watcher of linkWatchers) watcher();
-  const fresh = [...connections].every(([env, conn]) => env === LOCAL || conn.ready);
+  // Without the order that is kept, or the address book, what is missing is not known.
+  const fresh = saved !== null && (remotesKnown || !remotesHost()) && [...connections].every(([env, conn]) => env === LOCAL || conn.ready);
   const byId = new Map(holders.merged().map((row) => [row.id, row]));
   const sorted: Workspace[] = [];
   for (const was of order) {
@@ -733,9 +763,11 @@ function join({ from, into }: CentralJoinPair) {
   changed();
 }
 
-async function readOrder(): Promise<string[]> {
+/** Nothing when it could not be read, which is not an empty one. */
+async function readOrder(): Promise<string[] | null> {
+  const raw = await local.request<string | null>("state_get", { key: RAIL_ORDER }).catch(() => undefined);
+  if (raw === undefined) return null;
   try {
-    const raw = await local.request<string | null>("state_get", { key: RAIL_ORDER });
     const parsed = JSON.parse(raw ?? "[]") as unknown;
     return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
   } catch {

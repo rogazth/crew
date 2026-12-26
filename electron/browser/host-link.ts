@@ -7,16 +7,17 @@
  * nobody drives any more lets go of the debugger.
  */
 
-import type { AgentTools, BrowserCall, Content } from "./agent-tools";
+import { CANCELLED, type AgentTools, type BrowserCall, type Content } from "./agent-tools";
+import type { Lease } from "./holds";
 
 export type DaemonInfo = { url: string; token: string };
 
-type Leases = { seq?: number; leases: { tab: string; userControl?: boolean }[] };
+type Leases = { seq?: number; leases: Lease[] };
 
-/** The tabs agents hold, and those of them the person has control of now. */
-type OnLeases = (tabs: ReadonlySet<string>, inControl: ReadonlySet<string>) => void;
+/** The tabs agents hold now, all of them. */
+type OnLeases = (leases: readonly Lease[]) => void;
 
-export type Hello = { name: string; acks: boolean };
+export type Hello = { name: string; acks: boolean; guards: boolean };
 
 export type HostLink = {
   /** A request on this connection; rejects when it is down or the daemon refuses. */
@@ -36,14 +37,19 @@ type Options = {
   tools: AgentTools;
   hello: Hello;
   onLeases: OnLeases;
-  /** The call as it may run, or why it may not: a remote only drives its own tabs. */
-  gate?: (call: BrowserCall) => BrowserCall | string | Promise<BrowserCall | string>;
+  /**
+   * The call as it may run, or why it may not. `asking` says when it waits on the person, and when no longer: that is no part of the call's
+   * time. The signal is its crewd taking it back.
+   */
+  gate?: (call: BrowserCall, asking: (on: boolean) => void, signal: AbortSignal) => BrowserCall | string | Promise<BrowserCall | string>;
+  /** One that ran is over. */
+  onEnd?: (call: BrowserCall) => void;
+  /** The connection is gone, and with it all its agents had. */
+  onLost?: () => void;
   /** What the answer becomes before it is sent back (a smaller screenshot for a far machine). */
   shrink?: (result: Content[]) => Content[];
   /** Registered on a new connection. */
   onReady?: () => void;
-  /** Any other event the daemon sends. */
-  onEvent?: (event: string, payload: unknown) => void;
   /** Milliseconds before dialing again after the `attempt`th failure in a row. */
   backoff?: (attempt: number) => number;
 };
@@ -52,7 +58,7 @@ const RETRY_MS = 1000;
 const REQUEST_MS = 10_000;
 
 /**
- * Hands on the leased tabs of each list crewd sends, skipping any older than
+ * Hands on the leases of each list crewd sends, skipping any older than
  * one already handed on: the register reply and the events race each other,
  * and a stale list would detach the debugger from a tab an agent now drives.
  */
@@ -65,8 +71,8 @@ export function leaseFeed(onLeases: OnLeases): (value: unknown) => void {
       if (all.seq < newest) return;
       newest = all.seq;
     }
-    const tabs = (leases: Leases["leases"]) => new Set(leases.map((lease) => lease.tab));
-    onLeases(tabs(all.leases), tabs(all.leases.filter((lease) => lease.userControl)));
+    // The agents' own browser is crewd's, and none of the window's.
+    onLeases(all.leases.filter((lease) => typeof lease.tab === "string" && /^browser:[A-Za-z0-9-]{1,64}$/.test(lease.tab)));
   };
 }
 
@@ -86,9 +92,12 @@ export function onLocalClock(call: BrowserCall, now: number): BrowserCall {
  */
 export const CALL_CANCEL_EVENT = "browser-call-cancel";
 
+/** The call was not let run: its crewd need not wonder what came of it. */
+class Refused extends Error {}
+
 let links = 0;
 
-export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, onReady, onEvent, backoff }: Options): HostLink {
+export function linkBrowserHost({ info, tools, hello, onLeases, gate, onEnd, onLost, shrink, onReady, backoff }: Options): HostLink {
   let socket: WebSocket | null = null;
   let registered = false;
   let stopped = false;
@@ -103,6 +112,8 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
   let leased = leaseFeed(onLeases);
   // Call ids are each crewd's own: a cancel names the connection it came on.
   const source = `link-${++links}`;
+  /** The calls that wait to be let through. */
+  const gated = new Map<number, AbortController>();
 
   const send = (ws: WebSocket, method: string, params: object): number => {
     const id = nextId++;
@@ -110,7 +121,7 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
     return id;
   };
 
-  const answer = (ws: WebSocket, callId: number, outcome: { ok: true; result: Content[] } | { ok: false; error: string }) => {
+  const answer = (ws: WebSocket, callId: number, outcome: { ok: true; result: Content[] } | { ok: false; error: string; refused?: true }) => {
     if (ws.readyState !== WebSocket.OPEN) return;
     send(ws, "browser_result", { callId, ...outcome });
   };
@@ -128,7 +139,12 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
    * were running on those tabs stops, since no answer would reach them. A new
    * connection's register reply hands back the leases still held.
    */
-  const letGo = () => onLeases(new Set(), new Set());
+  const letGo = () => {
+    for (const waits of gated.values()) waits.abort();
+    gated.clear();
+    if (onLost) onLost();
+    else onLeases([]);
+  };
 
   const schedule = () => {
     if (stopped || paused || retry !== undefined) return;
@@ -182,24 +198,35 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, shrink, on
       if (parsed.event === "browser-leases") return leased(parsed.payload);
       if (parsed.event === CALL_CANCEL_EVENT) {
         const callId = (parsed.payload as { callId?: unknown } | null)?.callId;
-        if (typeof callId === "number") tools.cancel(callId, source);
+        if (typeof callId !== "number") return;
+        gated.get(callId)?.abort();
+        tools.cancel(callId, source);
         return;
       }
-      if (parsed.event !== "browser-call") {
-        if (parsed.event) onEvent?.(parsed.event, parsed.payload);
-        return;
-      }
-      const call = onLocalClock(parsed.payload as BrowserCall, Date.now());
+      if (parsed.event !== "browser-call") return;
+      // What is main's own is not a crewd's to say.
+      const call = { ...onLocalClock(parsed.payload as BrowserCall, Date.now()) };
+      delete call.may;
       // Said at once, so crewd can tell a Mac that is working from one that is not there.
       if (hello.acks) send(ws, "browser_ack", { callId: call.callId });
-      Promise.resolve(gate ? gate(call) : call)
-        .then((gated) => {
-          if (typeof gated === "string") throw new Error(gated);
-          return tools.run(gated, source);
+      const taken = new AbortController();
+      gated.set(call.callId, taken);
+      let waited = false;
+      const asking = (on: boolean) => {
+        waited = true;
+        if (ws.readyState === WebSocket.OPEN) send(ws, "browser_ack", { callId: call.callId, asking: on });
+      };
+      Promise.resolve()
+        .then(() => (gate ? gate(call, asking, taken.signal) : call))
+        .finally(() => gated.get(call.callId) === taken && gated.delete(call.callId))
+        .then((passed) => {
+          if (typeof passed === "string") throw new Refused(passed);
+          if (taken.signal.aborted) throw new Error(CANCELLED);
+          return tools.run(waited ? onLocalClock(passed, Date.now()) : passed, source).finally(() => onEnd?.(passed));
         })
         .then(
           (result) => answer(ws, call.callId, { ok: true, result: shrink ? shrink(result) : result }),
-          (error: unknown) => answer(ws, call.callId, { ok: false, error: error instanceof Error ? error.message : String(error) }),
+          (error: unknown) => answer(ws, call.callId, { ok: false, error: error instanceof Error ? error.message : String(error), ...(error instanceof Refused && { refused: true }) }),
         );
     };
     ws.onerror = () => {};

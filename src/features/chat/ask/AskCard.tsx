@@ -1,0 +1,60 @@
+import type { KeyboardEvent, ReactNode } from "react";
+import { Button } from "../../../kit/Button";
+import { Icon, type IconName } from "../../../kit/Icon";
+
+type AskCardProps = {
+  icon: IconName;
+  title: string;
+  /** Something of its own under the title: a fact, never an explanation. */
+  line?: string | undefined;
+  /** Why the last answer did not get there. */
+  problem?: string | undefined;
+  /** At the start of its foot. */
+  aside?: ReactNode;
+  no: { word: string; act: () => void };
+  yes: { word: string; act: () => void; disabled?: boolean };
+  /** It has just come, and takes no answer yet. */
+  early?: boolean | undefined;
+  children?: ReactNode;
+};
+
+/** Something an agent waits for the person to answer: what it is, what is needed to decide, and its two answers. With the focus on the card, Enter and Escape give them. */
+export function AskCard({ icon, title, line, problem, aside, no, yes, early, children }: AskCardProps) {
+  const press = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget || event.repeat) return;
+    if (event.key === "Enter" && !yes.disabled) yes.act();
+    else if (event.key === "Escape") no.act();
+    else return;
+    event.preventDefault();
+  };
+  return (
+    <section role="group" aria-label={title} tabIndex={0} onKeyDown={press} className="ask-card">
+      <header className="flex items-start gap-3">
+        <span className="grid size-8 flex-none place-items-center rounded-r2 text-t1 shadow-lift">
+          <Icon name={icon} size={16} />
+        </span>
+        <span className="flex min-h-8 min-w-0 flex-1 flex-col justify-center">
+          <strong className="text-head font-medium whitespace-pre-wrap text-t1 wrap-anywhere">{title}</strong>
+          {line && <span className="text-body text-t3 wrap-anywhere">{line}</span>}
+        </span>
+      </header>
+      {children}
+      {problem && (
+        <p role="alert" className="text-label text-bad wrap-anywhere">
+          {problem}
+        </p>
+      )}
+      <footer className="flex flex-wrap items-center justify-end gap-x-2 gap-y-3">
+        {aside && <span className="mr-auto flex min-w-0">{aside}</span>}
+        <span role={early === undefined ? undefined : "group"} aria-disabled={early} className="flex flex-none gap-2">
+          <Button look="quiet" onClick={no.act}>
+            {no.word}
+          </Button>
+          <Button look="main" disabled={yes.disabled ?? false} onClick={yes.act}>
+            {yes.word}
+          </Button>
+        </span>
+      </footer>
+    </section>
+  );
+}

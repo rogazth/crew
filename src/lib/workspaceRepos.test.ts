@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acrossMachines, acrossSummary, placeText, removesOn, troubledIn, type PlacedRepo, type RepoMachine } from "./workspaceRepos";
+import { acrossMachines, acrossSummary, removesOn, type PlacedRepo, type RepoMachine } from "./workspaceRepos";
 import type { CentralRepo } from "./protocol";
 
 const repo = (name: string, patch: Partial<PlacedRepo> = {}): PlacedRepo => ({
@@ -32,7 +32,6 @@ const listed = (name: string, patch: Partial<CentralRepo> = {}): CentralRepo => 
   folderPath: null,
   ...patch,
 });
-const OFF = "Off, last seen 2h ago";
 const label = (machines: RepoMachine[]) => acrossSummary(acrossMachines(machines, []).repos[0]!).label;
 
 describe("a workspace's repositories over its machines", () => {
@@ -54,7 +53,6 @@ describe("a workspace's repositories over its machines", () => {
       ["This Mac", ["notes"]],
       ["falcon", ["data"]],
     ]);
-    expect(troubledIn(across)).toBe(1);
   });
 
   it("says what is wrong first, then what is coming, then where it is", () => {
@@ -69,32 +67,6 @@ describe("a workspace's repositories over its machines", () => {
     expect(label([mac([coming]), machine("falcon", [denied])])).toBe("Couldn’t copy on falcon");
     expect(label([mac([denied]), machine("falcon", [repo("api")])])).toBe("Couldn’t copy on this Mac");
     expect(label([mac([denied]), machine("falcon", [denied])])).toBe("Needs attention on 2 machines");
-  });
-});
-
-describe("a machine's line", () => {
-  const falcon = machine("falcon", []);
-  it("says whose copy it is", () => {
-    expect(placeText(falcon, repo("api"), null).text).toBe("Copied by Crew");
-    const mine = placeText(falcon, repo("api", { origin: "linked", path: "/Users/me/api" }), null);
-    expect([mine.text, mine.path]).toEqual(["Your folder,", "/Users/me/api"]);
-  });
-
-  it("offers to copy again only on one that can be asked", () => {
-    const denied = repo("api", { state: "no-access", error: "fatal: Authentication failed" });
-    expect(placeText(falcon, denied, null)).toMatchObject({ tone: "problem", retry: true, detail: "Authentication failed" });
-    expect(placeText(falcon, denied, OFF).retry).toBe(false);
-    expect(placeText(machine("far", [], { envId: null }), denied, null).retry).toBe(false);
-    // A folder of the person's own is theirs to put back.
-    expect(placeText(falcon, repo("api", { origin: "linked", state: "missing" }), null).retry).toBe(false);
-  });
-
-  it("says what comes when it is back, only where the workspace is", () => {
-    expect(placeText(falcon, null, OFF).text).toBe("Off, last seen 2h ago. It gets a copy when it’s back.");
-    expect(placeText(falcon, null, null).text).toBe("Not copied yet");
-    const away = machine("new", [], { here: false });
-    expect(acrossMachines([mac([repo("api")]), away], []).repos[0]!.at.map((place) => place.machine.name)).toEqual(["This Mac"]);
-    expect(label([mac([repo("api")]), away])).toBe("Ready on this Mac");
   });
 });
 

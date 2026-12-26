@@ -1,0 +1,179 @@
+@import "tailwindcss" source(none);
+@import "@fontsource-variable/hanken-grotesk/wght.css";
+@import "./tokens.css";
+@source "../kit";
+@source "../shell";
+@source "../features";
+
+/* Tailwind knows the design's scale and nothing else: a colour, a corner or a size that is not one of these does not compile. */
+@theme inline {
+  --color-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --text-*: initial;
+  --font-weight-*: initial;
+
+  --color-ground: var(--ground);
+  --color-sheet: var(--sheet);
+  --color-card: var(--card);
+  --color-pop: var(--pop);
+  --color-box: var(--box);
+  --color-veil: var(--veil);
+  --color-ink: var(--ink);
+  --color-onink: var(--onink);
+  --color-t1: var(--t1);
+  --color-t2: var(--t2);
+  --color-t3: var(--t3);
+  --color-quiet: var(--quiet);
+  --color-faint: var(--faint);
+  --color-hover: var(--hover);
+  --color-on: var(--on);
+  /* A lit row of a card: whole, so it covers the line under it. */
+  --color-lit: color-mix(in srgb, var(--card), var(--t1) 5%);
+  --color-info: var(--info);
+  --color-bad: var(--bad);
+  --color-line: var(--line);
+
+  /* r1 inside a control, r2 a control or a row, r3 a surface. */
+  --radius-r1: 5px;
+  --radius-r2: 8px;
+  --radius-r3: 12px;
+
+  --shadow-lift: var(--lift);
+  --shadow-float: var(--float);
+  --shadow-dialog: var(--dialog);
+  --shadow-field: var(--fieldring);
+
+  --font-sans: var(--font);
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-strong: 560;
+  --text-mini: 12px;
+  --text-mini--line-height: 15px;
+  --text-small: 12.5px;
+  --text-small--line-height: 16px;
+  --text-label: 13px;
+  --text-label--line-height: 16px;
+  --text-body: 13.5px;
+  --text-body--line-height: 18px;
+  --text-head: 14.5px;
+  --text-head--line-height: 20px;
+  --text-name: 16px;
+  --text-name--line-height: 22px;
+  --text-dialog: 19px;
+  --text-dialog--line-height: 28px;
+  --text-dialog--letter-spacing: -0.01em;
+
+  --ease-out: var(--ease);
+}
+
+/* A row that is lit: by its list, or by the pointer where all of it can be pressed (kit/Card.tsx). */
+@custom-variant lit (&:is([data-lit], [data-press]:not([data-disabled]):is(:hover, :focus-visible)));
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    font: 400 13.5px/18px var(--font);
+    color: var(--t2);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  button {
+    cursor: default;
+    outline: none;
+  }
+
+  ::selection {
+    background: var(--select);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    /* But what goes with a scroll: it moves only as the person does. */
+    :not([data-fade], [data-by-scroll]),
+    ::before,
+    ::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+/* Outside the layers, so a raised button's own shadow does not hide it. */
+button:focus-visible {
+  box-shadow: var(--focusring);
+}
+
+/* What scrolls between a head and a foot that stay fades where it is cut, and only there. */
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes fade-top {
+  to {
+    --fade-top: 12px;
+  }
+}
+@keyframes fade-end {
+  from {
+    --fade-end: 12px;
+  }
+}
+[data-fade] {
+  mask-image: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent);
+  animation:
+    fade-top 1ms linear both,
+    fade-end 1ms linear both;
+  animation-timeline: scroll(self);
+  animation-range:
+    0% 12px,
+    calc(100% - 12px) 100%;
+}
+
+/* The light of a list (kit/Glide.tsx). It stands down while the list is being put in order. */
+[data-glide] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 8px;
+  background: var(--on);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 150ms var(--ease),
+    height 150ms var(--ease),
+    opacity 100ms;
+}
+[data-glide][data-on] {
+  opacity: 1;
+}
+[data-sorting] > [data-glide] {
+  opacity: 0;
+}
+
+/* A list being put in order (kit/reorder.ts): the held row lifts above the rest, which make room for it. */
+[data-sorting] > [data-sortable] {
+  transition: transform 200ms var(--ease);
+}
+[data-sorting] > * {
+  background: none;
+}
+[data-sorting] > [data-held] {
+  position: relative;
+  z-index: 1;
+  background: var(--pop);
+  box-shadow: var(--float);
+  transition: none;
+}

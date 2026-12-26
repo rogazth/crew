@@ -1,0 +1,37 @@
+import { client } from "../lib/client";
+import type { Session } from "../lib/types";
+import { isInFront, onFront } from "./front";
+import { useSessions } from "./sessions";
+
+/** Until where a chat was read, as one word: another one is worth telling. Null when all of it was. */
+function news(row: Session | undefined): string | null {
+  if (!row) return null;
+  const ended = row.status === "done" || row.status === "error";
+  return ended || (row.cursor ?? 0) > (row.userSeen ?? 0) ? `${row.cursor ?? 0} ${ended ? row.status : ""}` : null;
+}
+
+/** Marks a chat as read while it is in front of the person, and each time something is new in it. Answers what stops it. */
+export function readWhileShown(sessionId: string): () => void {
+  let told: string | null = null;
+  const read = () => {
+    const row = useSessions.getState().rows[sessionId];
+    const now = news(row);
+    if (!row || now === null) return void (told = null);
+    if (now === told || !isInFront()) return;
+    told = now;
+    const again = () => {
+      if (told === now) told = null;
+    };
+    if ((row.cursor ?? 0) > (row.userSeen ?? 0)) client.request("session_mark_seen", { id: sessionId, cursor: row.cursor }).catch(again);
+    if (row.status === "done" || row.status === "error") client.request("session_mark_read", { id: sessionId }).catch(again);
+  };
+  read();
+  const stop = useSessions.subscribe((state, before) => {
+    if (state.rows[sessionId] !== before.rows[sessionId]) read();
+  });
+  const leave = onFront(read);
+  return () => {
+    stop();
+    leave();
+  };
+}

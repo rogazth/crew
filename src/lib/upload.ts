@@ -1,5 +1,4 @@
 import { client } from "./client";
-import { LOCAL } from "./client/route";
 
 /**
  * What one message carries. Every call shares one socket, so a piece holds up
@@ -25,18 +24,9 @@ function base64OfBytes(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function bytesOfBase64(data: string): Uint8Array {
-  const binary = atob(data);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
 async function bytesOf(blob: Blob): Promise<Uint8Array> {
   return new Uint8Array(await blob.arrayBuffer());
 }
-
-export const base64OfFile = async (file: File): Promise<string> => base64OfBytes(await bytesOf(file));
 
 /**
  * The extension a file keeps once it lands: its own name's, which says what it
@@ -57,20 +47,14 @@ export function fileSource(file: File): UploadSource {
   };
 }
 
-/** A file on this Mac, read through the local daemon: the picker hands over paths, not bytes. */
-export async function pathSource(path: string): Promise<UploadSource> {
-  const { size } = await client.request<{ size: number; data: string }>(
-    "read_file_range",
-    { path, offset: 0, length: 0 },
-    LOCAL,
-  );
+/** A file that is on a machine. */
+export async function pathSource(path: string, envId: string): Promise<UploadSource> {
+  const range = (offset: number, length: number) => client.request<{ size: number; data: string }>("read_file_range", { path, offset, length }, envId);
+  const { size } = await range(0, 0);
   return {
-    name: path.split("/").pop() ?? path,
+    name: path.split("/").at(-1) ?? path,
     size,
-    read: (offset, length) =>
-      client
-        .request<{ size: number; data: string }>("read_file_range", { path, offset, length }, LOCAL)
-        .then((range) => bytesOfBase64(range.data)),
+    read: async (offset, length) => Uint8Array.from(atob((await range(offset, length)).data), (letter) => letter.charCodeAt(0)),
   };
 }
 

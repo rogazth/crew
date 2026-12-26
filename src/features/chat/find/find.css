@@ -1,0 +1,13 @@
+/* What ⌘F found, as in a terminal: all of it softly, and the message that is shown solid: told apart at a glance. Over whatever the words lie on. */
+::highlight(chat-find) {
+  background-color: color-mix(in srgb, var(--info) 18%, transparent);
+}
+::highlight(chat-find-at) {
+  background-color: var(--info);
+  color: var(--onink);
+}
+
+/* The marks say which message it is. */
+[data-finding] [data-found]::before {
+  content: none;
+}

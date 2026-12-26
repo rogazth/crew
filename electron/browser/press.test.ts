@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseChord, STROKES_SCRIPT, typingStrokes } from "./press";
+import { NO_CLIPBOARD, parseChord, STROKES_SCRIPT, typingStrokes } from "./press";
 
 const bare = { alt: false, ctrl: false, meta: false, shift: false };
 
@@ -27,6 +27,12 @@ describe("parseChord", () => {
     expect(parseChord("Control+A", false).command).toBe("selectAll");
     expect(parseChord("Meta+A", false).command).toBeUndefined();
     expect(parseChord("Control+A", true).command).toBeUndefined();
+  });
+
+  it("leaves the clipboard to the person, by whatever keys", () => {
+    for (const [chord, isMac] of [["Control+C", false], ["Ctrl+x", false], ["Control+Shift+V", false], ["Meta+C", true], ["cmd+v", true]] as const) expect(() => parseChord(chord, isMac), chord).toThrow(NO_CLIPBOARD);
+    // Which is not one there.
+    expect(parseChord("Control+C", true).command).toBeUndefined();
   });
 
   it("takes the usual aliases, any case", () => {

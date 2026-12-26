@@ -15,7 +15,7 @@ import path from "node:path";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { Plugin, ViteDevServer } from "vite";
-import { LAYOUT_FILE, layoutFor } from "../electron/layout-plan";
+import { LAYOUT_FILE, layoutFor } from "../electron/layout-plan.ts";
 
 type Info = { url: string; token: string };
 

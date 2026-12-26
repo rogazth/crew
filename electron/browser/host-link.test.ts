@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentTools } from "./agent-tools";
+import type { AgentTools, BrowserCall } from "./agent-tools";
 import { leaseFeed, linkBrowserHost, onLocalClock } from "./host-link";
 
 describe("host link", () => {
   it("drops a lease list older than one it already acted on", () => {
     const heard: string[][] = [];
-    const feed = leaseFeed((tabs) => heard.push([...tabs]));
+    const feed = leaseFeed((leases) => heard.push(leases.map(({ tab }) => tab)));
     feed({ seq: 5, leases: [{ tab: "browser:a" }, { tab: "browser:b" }] });
     // The register reply, built before that change, arrives after it.
     feed({ seq: 4, leases: [{ tab: "browser:a" }] });
@@ -15,11 +15,11 @@ describe("host link", () => {
     expect(heard).toEqual([["browser:a", "browser:b"], ["browser:a", "browser:b"], []]);
   });
 
-  it("says which of the leased tabs the person has control of", () => {
-    const heard: string[][][] = [];
-    const feed = leaseFeed((tabs, inControl) => heard.push([[...tabs], [...inControl]]));
-    feed({ seq: 1, leases: [{ tab: "browser:a", userControl: true }, { tab: "browser:b", userControl: false }, { tab: "browser:c" }] });
-    expect(heard).toEqual([[["browser:a", "browser:b", "browser:c"], ["browser:a"]]]);
+  it("hands on nothing of the agents' own browser", () => {
+    const heard: unknown[] = [];
+    const feed = leaseFeed((leases) => heard.push(leases));
+    feed({ seq: 1, leases: [{ tab: "browser:a", holder: "Ada" }, { tab: "agent:b", holder: "Ada" }, { tab: 3 }] });
+    expect(heard).toEqual([[{ tab: "browser:a", holder: "Ada" }]]);
   });
 
   it("counts a call's budget from when it got here, not by the sending machine's clock", () => {
@@ -60,14 +60,15 @@ describe("a host link that goes down", () => {
     FakeSocket.instances = [];
   });
 
-  async function registered(heard: string[][]) {
+  async function registered(heard: string[][], more: Partial<Parameters<typeof linkBrowserHost>[0]> = {}) {
     vi.stubGlobal("WebSocket", FakeSocket);
     const link = linkBrowserHost({
       info: () => ({ url: "ws://127.0.0.1:1", token: "t" }),
       tools: { run: vi.fn(), cancel: vi.fn() } as unknown as AgentTools,
-      hello: { name: "Mac", acks: true },
-      onLeases: (tabs) => heard.push([...tabs]),
+      hello: { name: "Mac", acks: true, guards: true },
+      onLeases: (leases) => heard.push(leases.map(({ tab }) => tab)),
       backoff: () => 60_000,
+      ...more,
     });
     await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
     const ws = FakeSocket.instances[0]!;
@@ -94,6 +95,38 @@ describe("a host link that goes down", () => {
     const { link } = await registered(heard);
     link.pause();
     expect(heard.at(-1)).toEqual([]);
+    link.stop();
+  });
+
+  it("says when a call waits on the person, starts its time after, and never believes a crewd on what it may do", async () => {
+    const ran: BrowserCall[] = [];
+    let answer = (_: string) => {};
+    const { link, ws } = await registered([], {
+      tools: { run: async (call: BrowserCall) => (ran.push(call), []), cancel: vi.fn() } as unknown as AgentTools,
+      gate: async (call, asking, signal) => {
+        asking(true);
+        const said = await new Promise<string>((resolve) => ((answer = resolve), signal.addEventListener("abort", () => resolve("taken back"))));
+        asking(false);
+        return said === "yes" ? call : said;
+      },
+    });
+    const say = (event: string, payload: object) => ws.onmessage?.({ data: JSON.stringify({ event, payload }) });
+    const said = (method: string) => ws.sent.map((raw) => JSON.parse(raw) as { method?: string; params: Record<string, unknown> }).filter((message) => message.method === method).map(({ params }) => params);
+    say("browser-call", { callId: 1, tab: "browser:a", tool: "browser_snapshot", args: {}, timeoutMs: 1000, may: "all" });
+    await vi.waitFor(() => expect(said("browser_ack")).toEqual([{ callId: 1 }, { callId: 1, asking: true }]));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const now = Date.now();
+    answer("yes");
+    await vi.waitFor(() => expect(ran).toHaveLength(1));
+    expect(ran[0]!.deadline).toBeGreaterThanOrEqual(now + 1000);
+    expect(ran[0]).not.toHaveProperty("may");
+    expect(said("browser_ack").at(-1)).toEqual({ callId: 1, asking: false });
+
+    say("browser-call", { callId: 2, tab: "browser:a", tool: "browser_snapshot", args: {}, timeoutMs: 1000 });
+    await vi.waitFor(() => expect(said("browser_ack")).toHaveLength(5));
+    say("browser-call-cancel", { callId: 2 });
+    await vi.waitFor(() => expect(said("browser_result").at(-1)).toEqual({ callId: 2, ok: false, error: "taken back", refused: true }));
+    expect(ran).toHaveLength(1);
     link.stop();
   });
 });

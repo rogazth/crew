@@ -1,16 +1,21 @@
 import { ipcMain } from "electron";
 import type { KeyboardLayout, LiveCommand } from "../../src/lib/keymap";
 import { capSnapshot, parseSnapshot } from "../../src/lib/browser/snapshot";
-import { CHANNELS, isIncognitoPartition, partitionFor } from "../../src/lib/browser/bridge";
+import { AGENT_HAS, CHANNELS, FORM_TYPED, FRAME_PRESSED, PAGE_DIALOG, partitionFor, type ClearRequest } from "../../src/lib/browser/bridge";
 import { CERT_EXCEPTIONS_CHANNEL } from "../../src/lib/browser/certificates";
 import { isMachineAlias } from "../../src/lib/browser/machines";
 import { importCookies } from "./cookies";
-import { dockBounds, dockDevTools, placeDevTools, undockDevTools } from "./devtools";
 import { downloadAction } from "./downloads";
 import { memoryPressure } from "./memory";
 import {
+  clearData,
+  clearSite,
   isAppWindow,
+  isKeptFromFrame,
+  mayAskFor,
+  noteTyped,
   ownedGuest,
+  pageDialog,
   pageSession,
   prepareRestore,
   setGuestMachine,
@@ -19,39 +24,26 @@ import {
   setCertificateExceptions,
   setSitePermissions,
 } from "./guests";
+import { iconType } from "./icon-type";
 import { answer } from "./prompts";
 import { registerSignInIpc } from "./sign-in-ipc";
-import { answerClose, bindTab } from "./tab-guests";
+import { answerClose, bindTab, isLocked } from "./tab-guests";
 
 const TOKEN = /^[A-Za-z0-9-]{1,64}$/;
 const TAB_ID = /^browser:[A-Za-z0-9-]{1,64}$/;
-const FAVICON_BYTES = 128 * 1024;
-const FAVICON_CACHE = 256;
-/** Insertion-ordered, so the oldest entry is the first key. */
-const favicons = new Map<string, Promise<string | null>>();
+/** An .ico with every size up to 256, uncompressed, is some 370 KB. */
+const FAVICON_BYTES = 512 * 1024;
+const FAVICON_MS = 15_000;
 
 /** Fetched through the page's own session, so an icon behind a login comes back the same as in the page. */
 async function fetchFavicon(url: string, partition: string): Promise<string | null> {
   if (url.startsWith("data:image/")) return url.length <= FAVICON_BYTES * 2 ? url : null;
   if (!/^https?:\/\//i.test(url)) return null;
-  const response = await pageSession(partition).fetch(url);
-  const type = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
-  if (!response.ok || !type.startsWith("image/")) return null;
+  const response = await pageSession(partition).fetch(url, { signal: AbortSignal.timeout(FAVICON_MS) });
+  if (!response.ok) return null;
   const body = Buffer.from(await response.arrayBuffer());
-  if (body.byteLength > FAVICON_BYTES) return null;
-  return `data:${type};base64,${body.toString("base64")}`;
-}
-
-function favicon(url: string, partition: string): Promise<string | null> {
-  // What an incognito page showed is not kept past it, even in memory.
-  if (isIncognitoPartition(partition)) return fetchFavicon(url, partition).catch(() => null);
-  const key = `${partition} ${url}`;
-  const cached = favicons.get(key);
-  if (cached) return cached;
-  const pending = fetchFavicon(url, partition).catch(() => null);
-  favicons.set(key, pending);
-  if (favicons.size > FAVICON_CACHE) favicons.delete(favicons.keys().next().value as string);
-  return pending;
+  const type = body.byteLength > FAVICON_BYTES ? null : iconType(body);
+  return type && `data:${type};base64,${body.toString("base64")}`;
 }
 
 /** Keeps only well-formed entries: this list arrives from the renderer. */
@@ -91,6 +83,26 @@ export function registerBrowserIpc(): void {
   /** Resolves why the file could not open, or "" once it did. */
   ipcMain.handle(CHANNELS.downloadAction, (event, id: unknown, action: unknown) => downloadAction(event.sender, id, action));
 
+  // The page is stopped until this is answered, and it always is: a page that goes takes its questions with it (prompts.ts).
+  ipcMain.on(PAGE_DIALOG, (event, request: unknown) => {
+    void pageDialog(event.sender, event.senderFrame?.url ?? "", request)
+      .catch(() => ({ native: true }))
+      .then((answer) => (event.returnValue = answer))
+      // The page went while it was asked.
+      .catch(() => {});
+  });
+
+  ipcMain.on(FORM_TYPED, (event) => noteTyped(event.sender));
+  ipcMain.on(AGENT_HAS, (event) => (event.returnValue = isLocked(event.sender)));
+  ipcMain.on(FRAME_PRESSED, (event) => (event.returnValue = isKeptFromFrame(event.sender, event.senderFrame)));
+
+  ipcMain.handle(CHANNELS.clearSite, (event, origin: unknown, incognito: unknown) =>
+    isAppWindow(event.sender) ? clearSite(origin, incognito === true) : undefined,
+  );
+  ipcMain.handle(CHANNELS.clearData, (event, request: unknown) =>
+    isAppWindow(event.sender) && typeof request === "object" && request ? clearData(request as Partial<ClearRequest>) : undefined,
+  );
+
   /** A hung page's process is ended; the window then builds it again. */
   ipcMain.handle(CHANNELS.kill, (event, id: unknown) => {
     const guest = typeof id === "number" ? ownedGuest(event.sender, id) : null;
@@ -112,23 +124,6 @@ export function registerBrowserIpc(): void {
     }
     guest.openDevTools({ mode: "detach" });
     return true;
-  });
-
-  /** Beside the page, over the panel at `bounds`; ones already open in a window of their own move there. */
-  ipcMain.handle(CHANNELS.dockDevtools, (event, id: unknown, bounds: unknown) => {
-    const guest = typeof id === "number" ? ownedGuest(event.sender, id) : null;
-    const place = dockBounds(bounds);
-    return guest && place ? dockDevTools(event.sender, guest, place) : false;
-  });
-
-  /** Null bounds hide them and answer with how they looked. */
-  ipcMain.handle(CHANNELS.placeDevtools, (event, id: unknown, bounds: unknown) => {
-    if (typeof id !== "number") return null;
-    return placeDevTools(event.sender, id, bounds === null ? null : dockBounds(bounds));
-  });
-
-  ipcMain.handle(CHANNELS.closeDevtools, (event, id: unknown) => {
-    if (typeof id === "number") undockDevTools(event.sender, id);
   });
 
   ipcMain.handle(CHANNELS.snapshot, (event, id: unknown) => {
@@ -156,11 +151,15 @@ export function registerBrowserIpc(): void {
   });
 
   /** Into every page's session, never an incognito one. */
-  ipcMain.handle(CHANNELS.importCookies, (_event, list: unknown) => importCookies(pageSession(partitionFor()), list));
+  ipcMain.handle(CHANNELS.importCookies, (event, list: unknown) => (isAppWindow(event.sender) ? importCookies(pageSession(partitionFor()), list) : { imported: 0, failed: 0 }));
 
-  ipcMain.handle(CHANNELS.favicon, (_event, url: unknown, incognito: unknown) =>
-    typeof url === "string" ? favicon(url, partitionFor(incognito === true)) : null,
-  );
+  // `page`: whose icon it is. One from the web may not send main to this computer for it.
+  ipcMain.handle(CHANNELS.favicon, async (_event, url: unknown, incognito: unknown, page: unknown) => {
+    if (typeof url !== "string") return null;
+    const partition = partitionFor(incognito === true);
+    if (/^https?:/i.test(url) && (typeof page !== "string" || !(await mayAskFor(url, page, partition)))) return null;
+    return fetchFavicon(url, partition).catch(() => null);
+  });
   ipcMain.handle(CHANNELS.memoryPressure, () => memoryPressure());
 
   /** Takes the daemon's row as-is; parsing it here means main never trusts a renderer-built stack. */

@@ -1,88 +1,91 @@
-/**
- * What a key chord means inside the terminal, before xterm sees it:
- * ⌘ chords spell the readline line-editing keys so the terminal edits like a
- * native macOS text field, ⌥ arrows and ⌥B/F/D move by word, and every other
- * ⌘ chord belongs to the app: ⌘C copies, as in any Mac app, and never
- * interrupts; ⌃C does that. Everything else is xterm's.
- */
-export type TerminalKey =
-  | { type: "input"; data: string }
-  | { type: "scroll"; to: "top" | "bottom" }
-  | { type: "select-all" }
-  | { type: "app" }
-  | { type: "xterm" };
+/** What a key means in a terminal, before the program in it gets it. */
+export type KeyMeaning =
+  | { does: "program" }
+  /** The window's own shortcuts, and what the system does with its keys. */
+  | { does: "window" }
+  | { does: "type"; text: string }
+  | { does: "copy" | "paste" | "all" | "clear" | "find" | "leave" }
+  | { does: "scroll"; to: "top" | "bottom" };
 
-type Key = {
-  type: string;
-  key: string;
-  code: string;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
+type Key = Pick<KeyboardEvent, "type" | "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+/** What each key types alone on this keyboard, by its `code`. */
+export type Layout = Pick<ReadonlyMap<string, string>, "get">;
+
+const PROGRAM: KeyMeaning = { does: "program" };
+const WINDOW: KeyMeaning = { does: "window" };
+const type = (text: string): KeyMeaning => ({ does: "type", text });
+
+/** The keys that edit a line in any field of a Mac, as a shell knows them. */
+const MAC_EDITS: Record<string, KeyMeaning> = {
+  a: { does: "all" },
+  f: { does: "find" },
+  k: { does: "clear" },
+  Backspace: type("\x15"),
+  Delete: type("\x0b"),
+  ArrowLeft: type("\x01"),
+  ArrowRight: type("\x05"),
+  ArrowUp: { does: "scroll", to: "top" },
+  ArrowDown: { does: "scroll", to: "bottom" },
 };
 
-const INPUT = (data: string): TerminalKey => ({ type: "input", data });
-const APP: TerminalKey = { type: "app" };
-const XTERM: TerminalKey = { type: "xterm" };
+/** Elsewhere Control is the shell's, so what is about the terminal has Shift too. */
+const CONTROL_SHIFT: Record<string, KeyMeaning> = {
+  a: { does: "all" },
+  c: { does: "copy" },
+  f: { does: "find" },
+  k: { does: "clear" },
+  v: { does: "paste" },
+};
 
-export function resolveTerminalKey(
-  event: Key,
-  {
-    isMac,
-    kittyKeyboard = false,
-  }: { isMac: boolean; kittyKeyboard?: boolean },
-): TerminalKey {
-  const { metaKey, ctrlKey, altKey, shiftKey, key, code } = event;
+const BY_WORD: Record<string, string> = { Backspace: "\x1b\x7f", Delete: "\x1bd", ArrowLeft: "\x1bb", ArrowRight: "\x1bf" };
 
-  if (isMac && metaKey) {
-    // keyup of a ⌘ chord must not reach xterm either, or it types the bare key.
-    if (event.type !== "keydown" || ctrlKey || altKey || shiftKey) return APP;
-    switch (key) {
-      case "a":
-        return { type: "select-all" };
-      case "Backspace":
-        return INPUT("\x15");
-      case "Delete":
-        return INPUT("\x0b");
-      case "ArrowLeft":
-        return INPUT("\x01");
-      case "ArrowRight":
-        return INPUT("\x05");
-      case "ArrowUp":
-        return { type: "scroll", to: "top" };
-      case "ArrowDown":
-        return { type: "scroll", to: "bottom" };
-      default:
-        return APP;
-    }
+/** A US keyboard's, alone and with Shift, for when this one's is not known. */
+const US: Record<string, [string, string]> = { Comma: [",", "<"], Period: [".", ">"], Slash: ["/", "?"], Minus: ["-", "_"], Equal: ["=", "+"], Semicolon: [";", ":"], Quote: ["'", '"'] };
+
+/** Those of Polish, which has no keys of its own for them: ł and ź are on others than their letter's. */
+const POLISH = /^[ąćęłńśźż]$/;
+
+/** Whether ⌥ writes a letter of a language: the key's own with a mark on it, as ā on A. A US keyboard also puts å and ç there, and few who have one write them. */
+const isWritten = (key: string, plain: string | undefined): boolean => POLISH.test(key) || (key !== plain && !/^[åç]$/.test(key) && key.normalize("NFD").replace(/\p{M}/gu, "") === plain);
+
+/**
+ * ⌥ on a Mac is two keys in one. It types what the keyboard has no other key for, as @, [ and ~ on a Spanish one, and accents: those stay.
+ * It is also Meta, which a shell's own keys use (⌥B, ⌥.): so it is where it would type what nobody writes there, as ∫ or ≥.
+ */
+function macOption({ key, code, shiftKey }: Key, layout: Layout | null): KeyMeaning {
+  if (key === "Dead" || key === "Process" || [...key].length !== 1) return PROGRAM;
+  // Not the space that shows as one and no shell takes for one.
+  if (code === "Space") return type(" ");
+  if (/^[!-/:-@[-`{-~€¿¡]$/.test(key)) return PROGRAM;
+  const plain = layout?.get(code) ?? /^(?:Key|Digit)(.)$/.exec(code)?.[1]?.toLowerCase();
+  if (isWritten(key.toLowerCase(), plain)) return PROGRAM;
+  if (plain && /^[\p{L}\d]$/u.test(plain)) return type(`\x1b${shiftKey ? plain.toUpperCase() : plain}`);
+  const mark = plain && !shiftKey ? plain : US[code]?.[shiftKey ? 1 : 0];
+  return mark ? type(`\x1b${mark}`) : PROGRAM;
+}
+
+export function meaningOf(event: Key, { isMac, kitty, layout = null }: { isMac: boolean; /** The program asked for every key as it is. */ kitty: boolean; layout?: Layout | null }): KeyMeaning {
+  const { key, code, metaKey, ctrlKey, altKey, shiftKey } = event;
+  const down = event.type === "keydown";
+  if (ctrlKey && !metaKey && !altKey) {
+    if (key === "Tab") return WINDOW;
+    if (key === "F6") return down ? { does: "leave" } : WINDOW;
   }
-
-  if (event.type !== "keydown") return XTERM;
-
-  // With the kitty protocol on, xterm encodes ⇧⏎ as `CSI 13;2u` itself.
-  if (shiftKey && !metaKey && !ctrlKey && !altKey && key === "Enter") {
-    return kittyKeyboard ? XTERM : INPUT("\x1b\r");
+  if (isMac && metaKey) return (down && !ctrlKey && !altKey && !shiftKey && MAC_EDITS[key]) || WINDOW;
+  if (!isMac && ctrlKey) {
+    const letter = key.toLowerCase();
+    if (shiftKey && !altKey && CONTROL_SHIFT[letter]) return down ? CONTROL_SHIFT[letter] : WINDOW;
+    // What the window has with more than Control, and the workspaces by their number: no shell uses those.
+    if ((shiftKey || altKey) && /^[a-z[\]{}]$/.test(letter)) return WINDOW;
+    if (!shiftKey && !altKey && /^[1-9]$/.test(key)) return WINDOW;
   }
-  if (ctrlKey && !metaKey && !altKey && !shiftKey && key === "Backspace") return INPUT("\x17");
+  if (!down) return PROGRAM;
 
-  if (altKey && !metaKey && !ctrlKey && !shiftKey) {
-    switch (key) {
-      case "Backspace":
-        return INPUT("\x1b\x7f");
-      case "Delete":
-        return INPUT("\x1bd");
-      case "ArrowLeft":
-        return INPUT("\x1bb");
-      case "ArrowRight":
-        return INPUT("\x1bf");
-    }
-    // Option stays the compose key for accents, so these three readline words
-    // are the only letters it claims.
-    if (isMac && code === "KeyB") return INPUT("\x1bb");
-    if (isMac && code === "KeyF") return INPUT("\x1bf");
-    if (isMac && code === "KeyD") return INPUT("\x1bd");
-  }
-
-  return XTERM;
+  const alone = !metaKey && !ctrlKey;
+  // A line more, not the end of what is written: what the programs that take several lines read.
+  if (alone && shiftKey && !altKey && key === "Enter") return kitty ? PROGRAM : type("\x1b\r");
+  if (ctrlKey && !metaKey && !altKey && !shiftKey && key === "Backspace") return type("\x17");
+  if (alone && altKey && !shiftKey && BY_WORD[key]) return type(BY_WORD[key]);
+  if (isMac && alone && altKey && code) return macOption(event, layout);
+  return PROGRAM;
 }

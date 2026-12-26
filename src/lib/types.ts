@@ -75,8 +75,12 @@ export type Session = {
   wakesAt?: number | null;
   /** Changes it asked for that wait on the user's confirmation in its chat. */
   pendingConfirms?: number;
+  /** It waits for leave to use the person's browser. The window's own word: no machine says it. */
+  asksBrowser?: boolean;
   /** The folder it works in, when its workspace starts sessions in another one now. */
   folder?: string;
+  /** The last thing said in its chat, in one line; absent before the first and from an older daemon. */
+  lastMessage?: { text: string; at: number; from: "user" | "agent" };
 };
 
 /** A git worktree of a workspace's repo. The main checkout comes first; outside git there is only it, branchless. */

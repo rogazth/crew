@@ -13,6 +13,7 @@ function fakeGuest() {
     },
     isDestroyed: () => false,
     isCrashed: () => false,
+    setBackgroundThrottling: () => {},
     destroy: () => listeners.splice(0).forEach((fn) => fn()),
     listeners,
   };
@@ -73,7 +74,7 @@ describe("tab guests", () => {
           if (method === "Page.handleJavaScriptDialog") answers.push(params.accept);
         },
       });
-      const guest = Object.assign(new EventEmitter(), { debugger: debug, isDestroyed: () => false, isCrashed: () => false });
+      const guest = Object.assign(new EventEmitter(), { debugger: debug, isDestroyed: () => false, isCrashed: () => false, setBackgroundThrottling: () => {}, getURL: () => "https://app.example/", mainFrame: { url: "https://app.example/" } });
       bindTab(tab, guest as unknown as WebContents);
       return () => {
         debug.emit("message", {}, "Page.javascriptDialogOpening", { type: "beforeunload" });
@@ -85,21 +86,23 @@ describe("tab guests", () => {
     const driver = tabDriver();
     const ref = { context: "w1", url: "", title: "" };
     const all = new Set([taken, dropped, persons]);
-    releaseUnleased(all);
+    const none = new Set<string>();
+    const locked = () => releaseUnleased(all, none, all);
+    locked();
     await driver.open(taken, ref);
     await driver.open(dropped, ref);
     await driver.page(persons, ref);
     expect([leave.taken(), leave.dropped(), leave.persons()]).toEqual([[true], [true], [false]]);
 
     // While the person has control nobody answers for them, and what they left typed there is theirs after.
-    releaseUnleased(all, new Set([taken]));
+    releaseUnleased(all, new Set([taken]), new Set([dropped, persons]));
     expect(leave.taken()).toEqual([]);
-    releaseUnleased(all);
+    locked();
     expect(leave.taken()).toEqual([false]);
 
     // With no agent on it the tab was the person's to use.
     releaseUnleased(new Set([taken, persons]));
-    releaseUnleased(all);
+    locked();
     await driver.page(dropped, ref);
     expect(leave.dropped()).toEqual([false]);
     releaseUnleased(new Set());

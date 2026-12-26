@@ -1,5 +1,5 @@
 import { defineSetting } from "./settingsEngine/define";
-import { Avatar, Style, type StyleDefinition } from "@dicebear/core";
+import type { Style, StyleDefinition } from "@dicebear/core";
 
 type Definition = { default: unknown };
 
@@ -50,6 +50,9 @@ export function dealSeeds(count: number): string[] {
   return Array.from({ length: count }, () => crypto.randomUUID().slice(0, 8));
 }
 
+/** What draws a style, loaded with the first one: whoever holds a style has it. */
+let dicebear: typeof import("@dicebear/core") | null = null;
+
 const styles = new Map<BotAvatarId, Promise<Style<StyleDefinition>>>();
 
 /** One parsed style per id, shared by every avatar that draws from it. */
@@ -57,7 +60,10 @@ export function loadAvatarStyle(id: BotAvatarId): Promise<Style<StyleDefinition>
   let style = styles.get(id);
   if (!style) {
     const entry = BOT_AVATARS.find((avatar) => avatar.id === id)!;
-    style = entry.load().then((module) => new Style(module.default as StyleDefinition));
+    style = Promise.all([import("@dicebear/core"), entry.load()]).then(([core, module]) => {
+      dicebear = core;
+      return new core.Style(module.default as StyleDefinition);
+    });
     // A failed chunk load shouldn't stick; the next render gets to try again.
     style.catch(() => styles.delete(id));
     styles.set(id, style);
@@ -85,18 +91,21 @@ export function avatarRender(id: BotAvatarId): Render {
   return RENDER[id];
 }
 
+/** How much larger than its place a face is drawn so that none of it is cut, where one large enough to see it shows. One whose square is the face is all there. */
+export const uncut = (id: BotAvatarId): number => (RENDER[id].borderRadius ? 1 : (RENDER[id].scale ?? 1));
+
 const uris = new Map<string, string>();
 
 /**
  * The same seed always draws the same face, so a rendered one is kept. An
  * animated face carries the style's own motion (a glance, a blink, a sway),
- * which holds still for anyone who asked for reduced motion.
+ * which holds still for anyone who asked for reduced motion. `whole`: nothing of it is cut (`uncut`).
  */
-export function avatarUri(id: BotAvatarId, style: Style<StyleDefinition>, seed: string, animated = false): string {
-  const key = `${id}\n${seed}\n${animated}`;
+export function avatarUri(id: BotAvatarId, style: Style<StyleDefinition>, seed: string, animated = false, whole = false): string {
+  const key = `${id}\n${seed}\n${animated}\n${whole}`;
   let uri = uris.get(key);
   if (!uri) {
-    uri = new Avatar(style, { seed, ...RENDER[id], animationVariant: [animated ? "fast" : "none"] }).toDataUri();
+    uri = new dicebear!.Avatar(style, { seed, ...RENDER[id], ...(whole && { scale: (RENDER[id].scale ?? 1) / uncut(id) }), animationVariant: [animated ? "fast" : "none"] }).toDataUri();
     uris.set(key, uri);
   }
   return uri;
@@ -117,7 +126,7 @@ export function avatarColor(id: BotAvatarId, style: Style<StyleDefinition>, seed
   const key = `${id}\n${seed}`;
   let color = keyColors.get(key);
   if (color === undefined) {
-    const options = new Avatar(style, { seed, ...RENDER[id] }).toJSON().options as Record<string, unknown>;
+    const options = new dicebear!.Avatar(style, { seed, ...RENDER[id] }).toJSON().options as Record<string, unknown>;
     const picked = options[KEY_COLOR[id]];
     const first = Array.isArray(picked) ? picked[0] : undefined;
     color = typeof first === "string" && /^#[0-9a-f]{6}/i.test(first) ? first.slice(0, 7) : null;

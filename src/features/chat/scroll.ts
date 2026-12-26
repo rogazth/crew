@@ -1,0 +1,209 @@
+import type { Place } from "../../state/transcripts";
+
+/** This close to the end is at the end. */
+const AT_END = 24;
+/** The end is this far, and there is a button to go back to it. */
+const FAR = 240;
+/** More is asked for this long before the reader gets to it. */
+const NEAR = 1400;
+/** How far down the view the message a chat is opened at goes. */
+const SHOWN_AT = 1 / 3;
+/** What the person moves the view with. */
+const MOVES = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+/** Words that were looked for are in plain sight clear of the bar they were typed in, and of the end of the view. */
+const CLEAR = { top: 56, bottom: 24 };
+/** Something opened by hand moves what is under it for this long, and the view stays. */
+const OPENING_MS = 300;
+
+type Heard = {
+  /** The reader is coming near an end of what is drawn. */
+  near: (side: "top" | "end") => void;
+  /** They went far from the end, or came back. */
+  away: (away: boolean) => void;
+};
+
+export type Scroll = {
+  toEnd: () => void;
+  /** Rows came or went: puts the view right at once. Later, the browser may have moved it, and where the reader was is lost. */
+  settle: () => void;
+  /** Looks again at how near the ends are: there may be more drawn, or more to draw. */
+  look: () => void;
+  /** Puts some words in plain sight, if they are not, and stays with them whatever comes, until the person moves. With none, it lets go. */
+  show: (words: Range | null) => void;
+  /** Where the reader is, to come back to. */
+  place: () => Place;
+  stop: () => void;
+};
+
+const scrolls = new WeakMap<Element, Scroll>();
+/** What scrolls a view, for those who look for something in it. */
+export const scrollOf = (view: Element): Scroll | undefined => scrolls.get(view);
+
+/** Whether words can be read where they are. */
+export function inSight(view: Element, words: Range): boolean {
+  const [at, box] = [words.getBoundingClientRect(), view.getBoundingClientRect()];
+  return at.top >= box.top + CLEAR.top && at.bottom <= box.bottom - CLEAR.bottom;
+}
+
+/** Brings words into what scrolls by itself inside the view: a wide table, a long note. */
+function showInside(view: Element, words: Range) {
+  for (let box = words.startContainer.parentElement; box && box !== view; box = box.parentElement) {
+    if (box.scrollWidth <= box.clientWidth && box.scrollHeight <= box.clientHeight) continue;
+    const [at, around] = [words.getBoundingClientRect(), box.getBoundingClientRect()];
+    if (at.left < around.left || at.right > around.right) box.scrollLeft += at.left - around.left - box.clientWidth * SHOWN_AT;
+    if (at.top < around.top || at.bottom > around.bottom) box.scrollTop += at.top - around.top - box.clientHeight * SHOWN_AT;
+  }
+}
+
+/** The first row that starts under the top edge, or the one that fills the view: what is over it may change, and it stays. */
+function rowAt(list: Element, edge: number, bottom: number): HTMLElement | null {
+  const rows = list.children as HTMLCollectionOf<HTMLElement>;
+  let from = 0;
+  let to = rows.length;
+  while (from < to) {
+    const middle = (from + to) >> 1;
+    if (rows[middle]!.getBoundingClientRect().top < edge) from = middle + 1;
+    else to = middle;
+  }
+  const under = rows[from];
+  return under && under.getBoundingClientRect().top < bottom ? under : (rows[from - 1] ?? null);
+}
+
+/**
+ * Scrolls a chat. At the end it follows what is written; anywhere else the line that is being read stays where it is while things come
+ * or grow over it. The browser does most of that by itself, without stopping a scroll that is going on, and what it leaves is put right
+ * here before it is painted. `view` scrolls, and its first child holds the rows (`[data-row]`), and says when they get to the chat's end
+ * (`data-ends`).
+ */
+export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scroll {
+  const list = view.firstElementChild!;
+  let atEnd = from === null;
+  let top = 0;
+  let opened = -Infinity;
+  let away = false;
+  let held: { row: HTMLElement; offset: number } | null = null;
+  /** The message it was opened at. It stays where it was put, whatever comes, until the person moves. */
+  let shown: { row: HTMLElement; offset: number } | null = null;
+  /** The row that is laid out wherever it is, as something in it was gone to. */
+  let laid: HTMLElement | null = null;
+  /** It is where the chat was opened, and not somewhere gone to since. */
+  let asOpened = false;
+
+  const offsetOf = (row: Element) => row.getBoundingClientRect().top - view.getBoundingClientRect().top;
+  const hold = () => {
+    if (shown?.row.isConnected) return void (held = shown);
+    const { top, bottom } = view.getBoundingClientRect();
+    const row = atEnd ? null : rowAt(list, top, bottom);
+    held = row && { row, offset: offsetOf(row) };
+  };
+  const putRight = () => {
+    if (!held?.row.isConnected) return hold();
+    const moved = offsetOf(held.row) - held.offset;
+    // Only when it did move: a write stops a scroll that is going on.
+    if (Math.abs(moved) < 1) return;
+    const to = view.scrollTop + moved;
+    view.scrollTop = to;
+    // Close to an end of the chat it does not get that far down, or up: it stays where it got.
+    if (shown && Math.abs(view.scrollTop - to) >= 1) shown.offset = offsetOf(shown.row);
+  };
+  const left = () => view.scrollHeight - view.scrollTop - view.clientHeight;
+  // Under the last row that is drawn there may be others, to come as the reader gets there: that is no end to follow.
+  const isAtEnd = () => list.hasAttribute("data-ends") && left() <= AT_END;
+  const look = () => {
+    if (view.clientHeight === 0) return;
+    const rest = left();
+    if (away !== rest > FAR) heard.away((away = !away));
+    if (view.scrollTop < NEAR) heard.near("top");
+    if (rest < NEAR) heard.near("end");
+  };
+  const toEnd = () => {
+    shown = null;
+    atEnd = true;
+    view.scrollTop = view.scrollHeight;
+    top = view.scrollTop;
+  };
+  const settle = () => (atEnd ? toEnd() : putRight());
+
+  const scrolled = () => {
+    // What is written between two frames moves the end away from a reader who did not move: only going up leaves it.
+    if (!shown && (view.scrollTop < top - 1 || left() <= AT_END)) atEnd = isAtEnd();
+    // The browser holds the lines still anywhere but at the very top.
+    if (view.scrollTop === 0 && view.scrollHeight > view.clientHeight + 1) view.scrollTop = 1;
+    top = view.scrollTop;
+    hold();
+    look();
+  };
+  const moved = () => (shown = null);
+  const pressed = (event: Event) => {
+    if ((event.target as Element).closest("[aria-expanded]")) opened = performance.now();
+  };
+  const grew = new ResizeObserver(() => {
+    if (performance.now() - opened < OPENING_MS) {
+      atEnd = isAtEnd();
+      hold();
+    } else settle();
+    look();
+  });
+
+  if (from) {
+    const row = list.querySelector<HTMLElement>(`[data-row="${CSS.escape(from.row)}"]`);
+    if (row && from.offset === null) shown = { row: row.querySelector<HTMLElement>("[data-found]") ?? row, offset: view.clientHeight * SHOWN_AT };
+    asOpened = shown !== null;
+    held = shown ?? (row && { row, offset: from.offset! });
+    if (row) putRight();
+    else atEnd = true;
+  }
+  if (atEnd) toEnd();
+  top = view.scrollTop;
+  hold();
+
+  view.addEventListener("scroll", scrolled, { passive: true });
+  view.addEventListener("click", pressed, true);
+  for (const move of MOVES) view.addEventListener(move, moved, { passive: true });
+  grew.observe(list);
+  grew.observe(view);
+
+  /** Far from the screen a row is not laid out, and its words are nowhere. */
+  const lay = (row: HTMLElement | null) => {
+    laid?.style.removeProperty("content-visibility");
+    row?.style.setProperty("content-visibility", "visible");
+    laid = row;
+  };
+  const show = (words: Range | null) => {
+    shown = null;
+    asOpened = false;
+    lay(words?.startContainer.parentElement!.closest<HTMLElement>("[data-row]") ?? null);
+    if (!words) {
+      atEnd = isAtEnd();
+      return hold();
+    }
+    showInside(view, words);
+    if (!inSight(view, words)) view.scrollTop += words.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientHeight * SHOWN_AT;
+    atEnd = false;
+    top = view.scrollTop;
+    const row = words.startContainer.parentElement!;
+    held = shown = { row, offset: offsetOf(row) };
+    look();
+  };
+
+  const scroll: Scroll = {
+    toEnd,
+    settle,
+    look,
+    show,
+    place: () => {
+      if (shown && asOpened) return from;
+      shown = null;
+      hold();
+      return held && { row: held.row.dataset.row!, offset: held.offset };
+    },
+    stop: () => {
+      view.removeEventListener("scroll", scrolled);
+      view.removeEventListener("click", pressed, true);
+      for (const move of MOVES) view.removeEventListener(move, moved);
+      grew.disconnect();
+    },
+  };
+  scrolls.set(view, scroll);
+  return scroll;
+}

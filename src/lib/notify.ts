@@ -11,18 +11,24 @@ export const NOTIFY_CHANNELS = {
   settings: "notify:settings",
   badge: "notify:badge",
   dismiss: "notify:dismiss",
+  /** main → window: whether it is now the one the person is in. */
+  front: "notify:front",
+  /** window → main: whether it is. */
+  isFront: "notify:is-front",
 } as const;
 
 /** The Dock's count of sessions waiting on the user. */
 export type DockBadge = { count: number };
 
-/** The session a banner is about: clicking it brings the window up on that session. */
-export type NotificationTarget = { workspaceId: string; sessionId: string };
+/** What a banner is about, a chat or a service: clicking it brings the window up on it. */
+export type NotificationTarget = { workspaceId: string } & ({ sessionId: string } | { serviceId: string });
 
 export type Banner = {
   title: string;
   body: string;
   target?: NotificationTarget | null;
+  /** What it is news of, as one word. A later one of the same takes its place, and seeing that thing takes it away. */
+  about?: string;
   /** The window plays its own sound, so the OS stays quiet. */
   silent?: boolean;
 };

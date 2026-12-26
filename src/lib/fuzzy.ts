@@ -1,3 +1,5 @@
+import { plainLetters } from "./plainText";
+
 /** Sequential fuzzy match: every query character appears in order, scored so
  *  that segment starts, camelCase boundaries and unbroken runs win. */
 
@@ -75,9 +77,11 @@ function scoreFrom(
 /** Lowercase and strip accents one character at a time, so "Í" matches "i"
  *  and every index still points at the same character in the original text. */
 function fold(text: string): string {
+  // Most names are only plain letters, and a long list is folded for each key.
+  if (/^[ -~]*$/.test(text)) return text.toLowerCase();
   let out = "";
   for (const ch of text) {
-    const bare = ch.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const bare = plainLetters(ch);
     const kept = bare.length === ch.length ? bare : ch.toLowerCase();
     out += kept.length === ch.length ? kept : ch;
   }

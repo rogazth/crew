@@ -11,12 +11,16 @@
  * steer a guest, so the rules here are tested against a fake.
  */
 
+import type { BrowserCaller } from "../../src/lib/protocol";
+import type { Place } from "../../src/lib/browser/site";
+import { documentsOf, elsewhere, MOVED, type Doc, type Documents, type May } from "./document";
 import { formatAxTree, parseUid, type AXNode, type UidTarget } from "./ax-snapshot";
 import { parseChord, STROKES_SCRIPT, typingStrokes, type Stroke } from "./press";
 
 export type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
-export type PageRef = { context: string; url: string; title: string };
+/** `machine`: the one the agent is on, for a tab it opens. */
+export type PageRef = { context: string; url: string; title: string; machine?: string };
 
 export type BrowserCall = {
   callId: number;
@@ -28,6 +32,10 @@ export type BrowserCall = {
   deadline?: number;
   /** The budget as sent, which main counts from when the call got here: another machine's clock is not this one's. */
   timeoutMs?: number;
+  /** The session it is for, as its crewd says. An older one says nothing. */
+  caller?: BrowserCaller;
+  /** Whether it may be done in a document that is there, asked at each step: a page goes elsewhere by itself. Main's own (guard.ts), never a crewd's. */
+  may?: (place: Place) => boolean;
 };
 
 /** One live guest, as the tools need it. */
@@ -38,6 +46,8 @@ export interface Page {
   send<T = unknown>(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;
   /** What the guest last drew, as base64 PNG, through Electron rather than CDP; null when it has nothing. */
   capture(): Promise<string | null>;
+  /** The document that is there, as the browser last heard, whatever is on its way. */
+  at(): Place;
   url(): string;
   title(): string;
   loadURL(url: string): Promise<void>;
@@ -50,16 +60,28 @@ export interface Page {
   waitForLoad(timeoutMs: number): Promise<void>;
   /** Whether a main-frame navigation starts within `ms`. */
   navigates(ms: number): Promise<boolean>;
-  /** Console lines and requests seen since the debugger attached. */
-  consoleLog(): readonly string[];
-  networkLog(): readonly string[];
+  /** Console lines and requests seen since the debugger attached, of the documents and frames `may` lets by. */
+  consoleLog(may: May): readonly string[];
+  networkLog(may: May): readonly string[];
+  /** Where the page is going, while that waits for the person's leave. */
+  heldTo?(): string | null;
+  /** Resolves once the page is on its way nowhere: no other document comes up under a press. */
+  rests?(): Promise<void>;
+  /** Does `work` with the frames of other sites drawn empty, and fails rather than show one of them. */
+  apart?<T>(may: May, work: () => Promise<T>): Promise<T>;
   /**
-   * An agent's pointer input is on its way. A real mouse press hands the page
-   * the window's keyboard, even a page in a tab nobody is looking at; the
-   * window gives it back to wherever the person had it.
+   * An agent is about to act at `at`, which the window shows. A real mouse
+   * press hands the page the window's keyboard, even a page in a tab nobody
+   * is looking at; the window gives it back to wherever the person had it.
    */
-  shieldFocus?(): void;
+  aim?(at: { x: number; y: number } | null, press: boolean): void;
+  /** Puts files in a file field: their names and what is in them, in base64. */
+  attach?(objectId: string, files: readonly GivenFile[]): Promise<void>;
+  /** What the page did besides since this was last asked, for the agent to hear: it asked for a file, or sent one. */
+  takeNotes?(): string[];
 }
+
+export type GivenFile = { name: string; data: string };
 
 export type Driver = {
   /** The tab's live page, mounting the tab first when it is cold or its workspace is not open. */
@@ -74,9 +96,10 @@ export type Driver = {
   /**
    * A page handed over from an agent's own browser brings its site's
    * cookies: into the person's saved session (never an incognito one), so
-   * the page opens signed in where the agent was.
+   * the page opens signed in where the agent was. `kept`: the person has some
+   * of that site, and theirs are the ones there are.
    */
-  importCookies?(url: string, cookies: unknown): Promise<{ skipped: number }>;
+  importCookies?(url: string, cookies: unknown): Promise<{ kept: boolean }>;
   /** A line over the page the person may read and close, answering nothing. */
   notice?(page: Page, url: string, text: string): void;
   isMac: boolean;
@@ -90,6 +113,9 @@ const EVAL_MAX = 20_000;
 const FULL_PAGE_MAX = 16_384;
 /** A guest that is not being drawn never answers a screenshot; this long is enough for one that is. */
 const SCREENSHOT_MS = 8000;
+
+/** Two frames of the page's own, or a moment when it is not being drawn. */
+const DRAWN = "function () { return Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))), new Promise((done) => setTimeout(done, 400))]); }";
 
 /** The last snapshot of a tab: its uids name nodes of that `document` alone. */
 type TabState = { pageId: number; document: string | undefined; uids: Map<string, UidTarget> };
@@ -138,6 +164,13 @@ export const UNSAVED =
  */
 const plain = (body: string) => body.replace(/\s+/g, " ").trim().toLowerCase();
 
+/** Where the page is, as far as the agent may know. */
+const whereNow = (page: Page, may: May, named = false): string => {
+  const to = page.heldTo?.();
+  const at = may(page.at()) ? `${to ? "Still" : "Now"} at ${page.url()}${named ? ` — "${page.title()}"` : ""}` : elsewhere(page.at());
+  return to ? `${at} It is going to ${to}, which the user has not let you use: they are asked, and it waits for their answer.` : at;
+};
+
 /** What a call that was stopped rejects with: the lease went, or crewd took the call back. */
 export class Aborted extends Error {}
 
@@ -173,9 +206,14 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * that comes after the stop reaches the page (the second half of a click, a
  * late key), and every wait ends with it. A step already sent is not called back.
  */
-function guarded(page: Page, signal: AbortSignal): Page {
+function guarded(page: Page, signal: AbortSignal, may: May): Page {
   const check = () => {
     if (signal.aborted) throw reasonOf(signal);
+  };
+  /** What names no document (document.ts) goes by the one the browser last heard of. */
+  const there = () => {
+    check();
+    if (!may(page.at())) throw new Error(elsewhere(page.at()));
   };
   return {
     id: page.id,
@@ -187,6 +225,7 @@ function guarded(page: Page, signal: AbortSignal): Page {
       check();
       return abortable(page.capture(), signal);
     },
+    at: () => page.at(),
     url: () => page.url(),
     title: () => page.title(),
     loadURL: (url) => {
@@ -194,23 +233,28 @@ function guarded(page: Page, signal: AbortSignal): Page {
       return abortable(page.loadURL(url), signal);
     },
     back: () => {
-      check();
+      there();
       return page.back();
     },
     forward: () => {
-      check();
+      there();
       return page.forward();
     },
     reload: () => {
-      check();
+      there();
       page.reload();
     },
     ...(page.takeStayed ? { takeStayed: () => page.takeStayed?.() ?? false } : {}),
     waitForLoad: (ms) => abortable(page.waitForLoad(ms), signal),
     navigates: (ms) => abortable(page.navigates(ms), signal),
-    consoleLog: () => page.consoleLog(),
-    networkLog: () => page.networkLog(),
-    ...(page.shieldFocus ? { shieldFocus: () => (check(), page.shieldFocus?.()) } : {}),
+    consoleLog: () => (there(), page.consoleLog(may)),
+    networkLog: () => (there(), page.networkLog(may)),
+    ...(page.aim ? { aim: (at, press) => (there(), page.aim?.(at, press)) } : {}),
+    ...(page.attach ? { attach: (objectId, files) => (check(), abortable(page.attach!(objectId, files), signal)) } : {}),
+    ...(page.heldTo ? { heldTo: () => page.heldTo?.() ?? null } : {}),
+    ...(page.rests ? { rests: () => abortable(page.rests!(), signal) } : {}),
+    ...(page.apart ? { apart: (may, work) => abortable(page.apart!(may, work), signal) } : {}),
+    ...(page.takeNotes ? { takeNotes: () => page.takeNotes?.() ?? [] } : {}),
   };
 }
 
@@ -237,71 +281,59 @@ export function createAgentTools(driver: Driver) {
     return run;
   }
 
-  /**
-   * The agent's own input. The person cannot reach a page while an agent
-   * holds it (the window covers it and keeps the keyboard), so nothing here
-   * waits on them; the window is only told, so a real press does not leave
-   * the page with the person's keyboard.
-   */
-  async function drive<T>(page: Page, work: () => Promise<T>): Promise<T> {
-    page.shieldFocus?.();
-    return work();
-  }
-
-  /** The loader of the page's document, which a navigation changes and a route inside the page does not. */
-  async function documentOf(page: Page): Promise<string | undefined> {
-    const { frameTree } = await page.send<{ frameTree?: { frame?: { loaderId?: string } } }>("Page.getFrameTree");
-    return frameTree?.frame?.loaderId;
-  }
-
-  async function target(tab: string, page: Page, uid: string): Promise<UidTarget> {
+  async function target(tab: string, page: Page, doc: Doc, uid: string): Promise<UidTarget> {
     const state = tabs.get(tab);
     if (!uid.trim()) throw new Error("uid is required: take a browser_snapshot and pass one of its uids.");
     if (!parseUid(uid)) throw new Error(`"${uid}" is not a uid. They look like 3_12 and come from browser_snapshot.`);
     const found = state?.pageId === page.id ? state.uids.get(uid.trim()) : undefined;
     if (!state || !found) throw new Error(`There is no uid ${uid} in the last snapshot. Take a new snapshot.`);
     // In another document the same number is another element, or none.
-    if ((await documentOf(page)) !== state.document) {
-      throw new Error(`${found.label} was on the page before this one. Take a new snapshot.`);
-    }
+    if (doc.loader !== state.document) throw new Error(`${found.label} was on the page before this one. Take a new snapshot.`);
     return found;
   }
 
-  async function center(page: Page, node: UidTarget): Promise<{ x: number; y: number }> {
+  /** The element a uid names, in the document that is there. */
+  async function element(tab: string, page: Page, docs: Documents, uid: string) {
+    const doc = await docs.enter();
+    const { label, backendNodeId } = await target(tab, page, doc, uid);
+    const objectId = await docs.node(doc, backendNodeId).catch((error: unknown) => {
+      throw nodeError(error, label);
+    });
+    return { doc, label, objectId };
+  }
+
+  async function center(page: Page, { objectId, label }: { objectId: string; label: string }): Promise<{ x: number; y: number }> {
     try {
-      await page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: node.backendNodeId });
-      const { model } = await page.send<{ model: { content: number[] } }>("DOM.getBoxModel", {
-        backendNodeId: node.backendNodeId,
-      });
+      await page.send("DOM.scrollIntoViewIfNeeded", { objectId });
+      const { model } = await page.send<{ model: { content: number[] } }>("DOM.getBoxModel", { objectId });
       const q = model.content;
       const xs = [q[0]!, q[2]!, q[4]!, q[6]!];
       const ys = [q[1]!, q[3]!, q[5]!, q[7]!];
       return { x: xs.reduce((a, b) => a + b) / 4, y: ys.reduce((a, b) => a + b) / 4 };
     } catch (error) {
-      throw nodeError(error, node.label);
+      throw nodeError(error, label);
     }
   }
 
   /** Plays keys inside the page; see press.ts for why not CDP's key events. */
-  async function strokes(page: Page, list: Stroke[]): Promise<string> {
-    const out = await page.send<{ result: { value?: unknown }; exceptionDetails?: { text: string } }>("Runtime.evaluate", {
-      expression: `(${STROKES_SCRIPT})(${JSON.stringify(list)})`,
-      returnByValue: true,
-      userGesture: true,
-    });
+  async function strokes(docs: Documents, list: Stroke[]): Promise<string> {
+    const { self } = await docs.enter();
+    const out = await docs.callOn(self, `function (list) { return (${STROKES_SCRIPT})(list); }`, [list], { userGesture: true });
     if (out.exceptionDetails) throw new Error(`The page refused the keys: ${out.exceptionDetails.text}`);
     return typeof out.result.value === "string" ? out.result.value : "";
   }
 
   /** Where the page stands after an action that may have navigated it. */
-  async function settle(page: Page): Promise<string> {
+  async function settle(page: Page, may: May): Promise<string> {
     if (await page.navigates(200)) await page.waitForLoad(SETTLE_MS);
-    return `Now at ${page.url()}`;
+    return whereNow(page, may);
   }
 
-  async function snapshot(tab: string, page: Page): Promise<Content[]> {
-    const document = await documentOf(page);
-    const { nodes } = await page.send<{ nodes: AXNode[] }>("Accessibility.getFullAXTree");
+  /** The page's own document: what a frame shows is in none of it. */
+  async function snapshot(tab: string, page: Page, docs: Documents): Promise<Content[]> {
+    const doc = await docs.enter();
+    const document = doc.loader;
+    const { nodes } = await docs.read(doc, () => page.send<{ nodes: AXNode[] }>("Accessibility.getFullAXTree"));
     snapshots += 1;
     const last = tabs.get(tab);
     const before = last?.pageId === page.id && last.document === document ? last.uids : undefined;
@@ -310,42 +342,42 @@ export function createAgentTools(driver: Driver) {
     return text(body || "The page is empty.");
   }
 
-  async function click(tab: string, page: Page, args: Record<string, unknown>): Promise<Content[]> {
-    const node = await target(tab, page, str(args, "uid"));
+  async function click(tab: string, page: Page, docs: Documents, args: Record<string, unknown>, may: May): Promise<Content[]> {
+    // A press goes to whatever is there. Nothing comes up by itself on a page an agent has, but for what was on its way before.
+    await page.rests?.();
+    const node = await element(tab, page, docs, str(args, "uid"));
     const at = await center(page, node);
-    await drive(page, async () => {
-      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
-      await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", clickCount: 1 });
-      await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
-    });
-    return text(`Clicked ${node.label}. ${await settle(page)}`);
+    await docs.still(node.doc);
+    // The person cannot reach a page while an agent holds it (the window covers it and keeps the keyboard), so nothing waits on them.
+    page.aim?.(at, true);
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+    await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", clickCount: 1 });
+    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
+    return text(`Clicked ${node.label}. ${await settle(page, may)}`);
   }
 
-  async function hover(tab: string, page: Page, args: Record<string, unknown>): Promise<Content[]> {
-    const node = await target(tab, page, str(args, "uid"));
+  async function hover(tab: string, page: Page, docs: Documents, args: Record<string, unknown>): Promise<Content[]> {
+    await page.rests?.();
+    const node = await element(tab, page, docs, str(args, "uid"));
     const at = await center(page, node);
-    await drive(page, () => page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at }));
+    await docs.still(node.doc);
+    page.aim?.(at, false);
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
     return text(`Hovering over ${node.label}.`);
   }
 
-  async function fill(tab: string, page: Page, args: Record<string, unknown>): Promise<Content[]> {
-    const node = await target(tab, page, str(args, "uid"));
+  async function fill(tab: string, page: Page, docs: Documents, args: Record<string, unknown>): Promise<Content[]> {
+    const node = await element(tab, page, docs, str(args, "uid"));
     const value = typeof args.value === "string" ? args.value : String(args.value ?? "");
-    let objectId: string;
-    try {
-      const resolved = await page.send<{ object: { objectId: string } }>("DOM.resolveNode", {
-        backendNodeId: node.backendNodeId,
-      });
-      objectId = resolved.object.objectId;
-    } catch (error) {
-      throw nodeError(error, node.label);
+    if (page.aim) {
+      // Only to show it: a field that has no place on the page can still be filled.
+      const at = await center(page, node).catch(() => null);
+      if (at) page.aim(at, false);
     }
     // A select has no text to type into: pick the option by its label or value, as a person would.
-    const picked = await page.send<{ result: { value?: unknown } }>("Runtime.callFunctionOn", {
-      objectId,
-      returnByValue: true,
-      arguments: [{ value }],
-      functionDeclaration: `function (wanted) {
+    const picked = await docs.callOn(
+      node.objectId,
+      `function (wanted) {
         if (!(this instanceof HTMLSelectElement)) return null;
         const option = [...this.options].find((o) => o.label === wanted || o.value === wanted || o.text.trim() === wanted.trim());
         if (!option) return { missing: [...this.options].map((o) => o.label) };
@@ -354,13 +386,14 @@ export function createAgentTools(driver: Driver) {
         this.dispatchEvent(new Event("change", { bubbles: true }));
         return { chose: option.label };
       }`,
-    });
+      [value],
+    );
     const outcome = picked.result.value as { missing?: string[]; chose?: string } | null;
     if (outcome?.missing) throw new Error(`${node.label} has no option "${value}". It has: ${outcome.missing.join(", ")}.`);
     if (outcome?.chose !== undefined) return text(`Chose "${outcome.chose}" in ${node.label}.`);
 
     try {
-      await page.send("DOM.focus", { backendNodeId: node.backendNodeId });
+      await page.send("DOM.focus", { objectId: node.objectId });
     } catch (error) {
       throw nodeError(error, node.label);
     }
@@ -368,12 +401,9 @@ export function createAgentTools(driver: Driver) {
     // hears the input events it would from a person. A field the editing
     // commands cannot write (a date, a number) gets its value set directly,
     // through the element's own setter, which frameworks watch.
-    const filled = await page.send<{ result: { value?: unknown } }>("Runtime.callFunctionOn", {
-      objectId,
-      returnByValue: true,
-      userGesture: true,
-      arguments: [{ value }],
-      functionDeclaration: `function (value) {
+    const filled = await docs.callOn(
+      node.objectId,
+      `function (value) {
         const rich = this.isContentEditable;
         if (typeof this.select === "function") this.select();
         else {
@@ -395,27 +425,43 @@ export function createAgentTools(driver: Driver) {
         this.dispatchEvent(new Event("change", { bubbles: true }));
         return read();
       }`,
-    });
+      [value],
+      { userGesture: true },
+    );
     if (typeof filled.result.value === "string" && filled.result.value !== value) {
       throw new Error(`${node.label} kept "${filled.result.value}"; it may not accept "${value}".`);
     }
     return text(`Filled ${node.label} with "${value}".`);
   }
 
-  async function typeText(page: Page, args: Record<string, unknown>): Promise<Content[]> {
+  async function typeText(docs: Documents, args: Record<string, unknown>): Promise<Content[]> {
     const typed = str(args, "text");
     if (!typed) throw new Error("text is required.");
-    const did = await strokes(page, typingStrokes(typed));
+    const did = await strokes(docs, typingStrokes(typed));
     return text(`Typed ${typed.length} characters${did ? `; the last one ${did}` : ""}.`);
   }
 
-  async function press(page: Page, args: Record<string, unknown>): Promise<Content[]> {
+  async function press(page: Page, docs: Documents, args: Record<string, unknown>, may: May): Promise<Content[]> {
     const chord = str(args, "key");
-    const did = await strokes(page, [parseChord(chord, driver.isMac)]);
-    return text(`Pressed ${chord}${did ? ` (${did})` : ""}. ${await settle(page)}`);
+    const did = await strokes(docs, [parseChord(chord, driver.isMac)]);
+    return text(`Pressed ${chord}${did ? ` (${did})` : ""}. ${await settle(page, may)}`);
   }
 
-  async function screenshot(page: Page, args: Record<string, unknown>): Promise<Content[]> {
+  async function attach(tab: string, page: Page, docs: Documents, args: Record<string, unknown>): Promise<Content[]> {
+    const node = await element(tab, page, docs, str(args, "uid"));
+    const files = (Array.isArray(args.files) ? args.files : []).filter((file): file is GivenFile => typeof file?.name === "string" && typeof file.data === "string");
+    if (files.length === 0 || !page.attach) throw new Error("files is required: paths of files in your workspace.");
+    try {
+      await page.attach(node.objectId, files);
+    } catch (error) {
+      throw nodeError(error, node.label);
+    }
+    page.takeNotes?.();
+    return text(`Attached ${files.map(({ name }) => name).join(", ")} to ${node.label}.`);
+  }
+
+  async function screenshot(page: Page, docs: Documents, args: Record<string, unknown>, may: May): Promise<Content[]> {
+    const doc = await docs.enter();
     const params: Record<string, unknown> = { format: "png" };
     if (args.full_page === true) {
       const metrics = await page.send<{ cssContentSize: { width: number; height: number } }>("Page.getLayoutMetrics");
@@ -423,14 +469,18 @@ export function createAgentTools(driver: Driver) {
       params.captureBeyondViewport = true;
       params.clip = { x: 0, y: 0, width: Math.ceil(width), height: Math.min(Math.ceil(height), FULL_PAGE_MAX), scale: 1 };
     }
-    try {
-      const { data } = await page.send<{ data: string }>("Page.captureScreenshot", params, SCREENSHOT_MS);
-      return [{ type: "image", data, mimeType: "image/png" }];
-    } catch (error) {
-      if (!(error instanceof Error && /timed out/.test(error.message))) throw error;
-    }
-    // CDP waits for a new frame, which a page nobody is drawing never makes; the last one drawn may still be there.
-    const data = await page.capture();
+    const picture = async (): Promise<string | null> => {
+      // What was drawn last may be the page before: this one draws itself first.
+      await docs.callOn(doc.self, DRAWN, [], { awaitPromise: true });
+      try {
+        return (await page.send<{ data: string }>("Page.captureScreenshot", params, SCREENSHOT_MS)).data;
+      } catch (error) {
+        if (!(error instanceof Error && /timed out/.test(error.message))) throw error;
+      }
+      // CDP waits for a new frame, which a page nobody is drawing never makes; the last one drawn may still be there.
+      return page.capture();
+    };
+    const data = await docs.read(doc, () => (page.apart ? page.apart(may, picture) : picture()));
     if (data) return [{ type: "image", data, mimeType: "image/png" }];
     throw new Error(
       "The tab is not being drawn right now (Crew's window is hidden or minimized, or a page like Settings covers the tabs), so there is nothing to capture. browser_snapshot still reads it.",
@@ -438,16 +488,18 @@ export function createAgentTools(driver: Driver) {
   }
 
   /** Until the text is on the page or, with `gone`, until it no longer is. */
-  async function waitFor(page: Page, args: Record<string, unknown>): Promise<Content[]> {
+  async function waitFor(docs: Documents, args: Record<string, unknown>): Promise<Content[]> {
     const wanted = str(args, "text");
     const gone = args.gone === true;
     const sought = plain(wanted);
     const seconds = typeof args.timeout_s === "number" ? args.timeout_s : 10;
     const deadline = driver.now() + seconds * 1000;
     for (;;) {
-      const { result } = await page.send<{ result: { value?: unknown } }>("Runtime.evaluate", {
-        expression: "document.body ? document.body.innerText : null",
-        returnByValue: true,
+      const { self } = await docs.enter();
+      // It may be going on to the next page as it is read, which is looked at then.
+      const { result } = await docs.callOn(self, "function () { return document.body ? document.body.innerText : null; }").catch((error: unknown) => {
+        if (error instanceof Error && error.message === MOVED) return { result: { value: null } };
+        throw error;
       });
       // A page between two documents has no body, which is not the text having gone.
       if (typeof result.value === "string" && plain(result.value).includes(sought) !== gone) {
@@ -460,13 +512,10 @@ export function createAgentTools(driver: Driver) {
     }
   }
 
-  async function evaluate(page: Page, args: Record<string, unknown>): Promise<Content[]> {
+  async function evaluate(docs: Documents, args: Record<string, unknown>): Promise<Content[]> {
     const expression = str(args, "expression");
     if (!expression.trim()) throw new Error("expression is required.");
-    const out = await page.send<{
-      result: { type: string; value?: unknown; description?: string };
-      exceptionDetails?: { text: string; exception?: { description?: string } };
-    }>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+    const out = await docs.run(await docs.enter(), expression);
     if (out.exceptionDetails) {
       throw new Error(out.exceptionDetails.exception?.description ?? out.exceptionDetails.text);
     }
@@ -476,14 +525,16 @@ export function createAgentTools(driver: Driver) {
         ? "undefined"
         : "value" in result
           ? JSON.stringify(result.value, null, 2) ?? String(result.value)
-          : (result.description ?? result.type);
+          : (result.description ?? String(result.type));
     return text(body.length > EVAL_MAX ? `${body.slice(0, EVAL_MAX)}\n… cut at ${EVAL_MAX} characters.` : body);
   }
 
-  async function navigate(page: Page, args: Record<string, unknown>): Promise<Content[]> {
+  async function navigate(page: Page, args: Record<string, unknown>, may: May): Promise<Content[]> {
     const url = str(args, "url");
     const action = str(args, "action");
     if (url) {
+      // crewd says it too, but it may be another machine's: a file of this computer is not a page for it.
+      if (!/^https?:\/\//i.test(url)) throw new Error(`Only http(s) pages open in Crew's browser, not ${url}`);
       // A failure arrives as the rejection; its message is Chromium's error name.
       const loading = page.loadURL(url).catch((error: unknown) => {
         if (error instanceof Aborted) throw error;
@@ -492,7 +543,7 @@ export function createAgentTools(driver: Driver) {
       });
       // loadURL settles when the page finishes, which some never do.
       if (!(await within(loading, LOAD_WAIT_MS))) {
-        return text(`${url} is still loading after ${LOAD_WAIT_MS / 1000} s. Now at ${page.url()} — "${page.title()}"`);
+        return text(`${url} is still loading after ${LOAD_WAIT_MS / 1000} s. ${whereNow(page, may, true)}`);
       }
     } else if (action === "back" || action === "forward") {
       const moved = action === "back" ? page.back() : page.forward();
@@ -506,7 +557,7 @@ export function createAgentTools(driver: Driver) {
     }
     await page.waitForLoad(LOAD_WAIT_MS);
     if (page.takeStayed?.()) throw stayed(page);
-    return text(`Now at ${page.url()} — "${page.title()}"`);
+    return text(whereNow(page, may, true));
   }
 
   /**
@@ -521,7 +572,7 @@ export function createAgentTools(driver: Driver) {
   }
 
   async function perform(call: BrowserCall, signal: AbortSignal): Promise<Content[]> {
-    const { tab, tool, args } = call;
+    const { tab, tool, args, may = () => true } = call;
     if (signal.aborted) throw reasonOf(signal);
     checkDeadline(call);
     if (tool === "close_tab") {
@@ -533,55 +584,60 @@ export function createAgentTools(driver: Driver) {
     if (tool === "open_tab") {
       const url = str(args, "url");
       // In before the page loads, or it loads signed out. A cookie that will not go in leaves the rest, and the tab, alone.
-      let skipped = 0;
+      let kept = false;
       if (Array.isArray(args.cookies) && args.cookies.length > 0 && driver.importCookies) {
-        skipped = (await driver.importCookies(url, args.cookies).catch(() => ({ skipped: 0 }))).skipped;
+        kept = (await driver.importCookies(url, args.cookies).catch(() => ({ kept: false }))).kept;
       }
-      const page = guarded(await abortable(driver.open(tab, call.page ?? { context: "", url, title: "" }), signal), signal);
+      const page = guarded(await abortable(driver.open(tab, call.page ?? { context: "", url, title: "" }), signal), signal, may);
       await page.waitForLoad(LOAD_WAIT_MS);
       // The person was signed in there already: theirs stayed, and they should know the agent's did not come.
-      if (skipped > 0) {
+      if (kept) {
         driver.notice?.(page, url, "You were already signed in to this site, so the agent's session was not applied.");
       }
+      if (page.heldTo?.() || !may(page.at())) return text(`Opened ${tab}. It is yours. ${whereNow(page, may)}`);
       return text(`Opened ${tab} at ${page.url()} — "${page.title()}". It is yours; browser_snapshot reads it.`);
     }
-    const page = guarded(await abortable(driver.page(tab, call.page), signal), signal);
+    const page = guarded(await abortable(driver.page(tab, call.page), signal), signal, may);
     checkDeadline(call);
-    const result = await act(tab, tool, page, args);
+    const result = await act(tab, tool, page, documentsOf(page, may), args, may);
+    const notes = page.takeNotes?.() ?? [];
     // A click or a script can ask the page to leave too: what it did stands, and the page is where it was.
-    return page.takeStayed?.() ? [...result, ...text(stayed(page).message)] : result;
+    if (page.takeStayed?.()) notes.push(stayed(page).message);
+    return notes.length > 0 ? [...result, ...text(notes.join("\n"))] : result;
   }
 
-  async function act(tab: string, tool: string, page: Page, args: Record<string, unknown>): Promise<Content[]> {
+  async function act(tab: string, tool: string, page: Page, docs: Documents, args: Record<string, unknown>, may: May): Promise<Content[]> {
     switch (tool) {
       case "browser_navigate":
-        return navigate(page, args);
+        return navigate(page, args, may);
       case "browser_snapshot":
-        return snapshot(tab, page);
+        return snapshot(tab, page, docs);
       case "browser_click":
-        return click(tab, page, args);
+        return click(tab, page, docs, args, may);
       case "browser_hover":
-        return hover(tab, page, args);
+        return hover(tab, page, docs, args);
       case "browser_fill":
-        return fill(tab, page, args);
+        return fill(tab, page, docs, args);
       case "browser_type":
-        return typeText(page, args);
+        return typeText(docs, args);
       case "browser_press":
-        return press(page, args);
+        return press(page, docs, args, may);
+      case "browser_attach":
+        return attach(tab, page, docs, args);
       case "browser_screenshot":
-        return screenshot(page, args);
+        return screenshot(page, docs, args, may);
       case "browser_wait_for":
-        return waitFor(page, args);
+        return waitFor(docs, args);
       case "browser_console": {
-        const lines = page.consoleLog();
+        const lines = page.consoleLog(may);
         return text(lines.length ? lines.join("\n") : "Nothing in the console since you started driving this tab.");
       }
       case "browser_network": {
-        const lines = page.networkLog();
+        const lines = page.networkLog(may);
         return text(lines.length ? lines.join("\n") : "No requests since you started driving this tab.");
       }
       case "browser_evaluate":
-        return evaluate(page, args);
+        return evaluate(docs, args);
       default:
         throw new Error(`Unknown browser tool "${tool}".`);
     }
@@ -611,9 +667,9 @@ export function createAgentTools(driver: Driver) {
         if (set.size === 0 && live.get(call.tab) === set) live.delete(call.tab);
       });
     },
-    /** The agent lost the tab (stopped, taken back, expired, closed): every call on it ends now. */
-    stopTab: (tab: string) => {
-      for (const controller of live.get(tab) ?? []) controller.abort(new Aborted(STOPPED));
+    /** The agent lost the tab (stopped, taken, expired, closed): every call on it ends now. */
+    stopTab: (tab: string, why = STOPPED) => {
+      for (const controller of live.get(tab) ?? []) controller.abort(new Aborted(why));
       live.delete(tab);
     },
     /** crewd took one call back. */

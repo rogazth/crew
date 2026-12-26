@@ -23,7 +23,7 @@ import {
   registerFileIpc,
   registerFileScheme,
   serveFiles,
-  startBrowserHost,
+  offerBrowser,
   startBrowserMemoryTrace,
 } from "./browser";
 import { chromiumUserAgent } from "./browser/identity";
@@ -42,12 +42,12 @@ import { startMenuBar } from "./menu-bar";
 import { openTarget, registerNotifyIpc } from "./notifications";
 import { onMachinesChanged, registerRemoteIpc, remoteMachines } from "./remotes";
 import { parseColorMode, type ColorMode } from "../src/lib/colorMode";
-import { CHANNELS } from "../src/lib/browser/bridge";
 import { registerAppInfoIpc } from "./app-info";
 import { installStagedOnQuit, watchForUpdates } from "./update";
 import { iconCache } from "./icons";
 import { ICON_SCHEME } from "../src/lib/icons";
 import { errorText, initTrace, trace } from "./trace";
+import { CHANNELS } from "../src/lib/browser/bridge";
 import { TRACE_CHANNELS } from "../src/lib/trace";
 
 type DaemonInfo = { url: string; token: string };
@@ -439,6 +439,9 @@ function readColorMode(): ColorMode {
 }
 
 /** The canvas colour in each mode, so the window never flashes the other one. */
+/** Centred on the header line of each of the window's layouts (src/shell/shell.css, --cy). */
+const WINDOW_BUTTONS = { flat: { x: 16, y: 15 }, inset: { x: 16, y: 20 } };
+
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? "#0f0f0f" : "#ffffff");
 
 /* Prototype: on macOS the window is transparent over the native sidebar
@@ -462,7 +465,7 @@ function createWindow(): void {
     // that call. The dialog is not stubbed.
     show: !e2e,
     titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 12 },
+    trafficLightPosition: WINDOW_BUTTONS.inset,
     backgroundColor: windowBackground(),
     ...vibrancyOptions,
     webPreferences: {
@@ -610,6 +613,10 @@ function registerIpc(): void {
     const level = delta === 0 ? 0 : Math.min(3, Math.max(-3, contents.getZoomLevel() + delta * 0.5));
     contents.setZoomLevel(level);
   });
+  ipcMain.on("window-buttons", (event, layout: unknown) => {
+    if (process.platform !== "darwin" || !win || event.sender !== win.webContents) return;
+    win.setWindowButtonPosition(layout === "flat" ? WINDOW_BUTTONS.flat : WINDOW_BUTTONS.inset);
+  });
   ipcMain.handle("color-mode-get", () => nativeTheme.themeSource);
   ipcMain.handle("color-mode-set", (_event, raw: string) => {
     const mode = parseColorMode(raw);
@@ -628,7 +635,7 @@ function registerIpc(): void {
   registerAppInfoIpc();
 }
 
-registerFileScheme([{ scheme: ICON_SCHEME, privileges: { standard: true, secure: true } }]);
+registerFileScheme([{ scheme: ICON_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true } }]);
 // Only the published release runs on the installed app's userData, where crewd
 // keeps its database and socket: any other build there would drive the installed
 // app's sessions. A dev build takes "Crew Dev"; a package built here (npm run
@@ -748,13 +755,9 @@ app.whenReady().then(async () => {
   if (!e2e) startMenuBar((target) => openTarget(() => win, createWindow, target));
   // Crew works as before; the user only needs to know quitting stops things.
   if (notice && Notification.isSupported()) new Notification({ title: "Crew", body: notice }).show();
-  // Agents drive pages through main, over its own connection; it follows crewd across restarts.
-  const browserHost = startBrowserHost({
-    info: daemonInfo,
-    machines: () => remoteMachines(daemonInfo),
-    onMachinesChanged,
-  });
-  app.once("will-quit", () => browserHost.stop());
+  // Agents drive pages through main, over connections of its own, and only while the window says they may.
+  const offered = offerBrowser({ info: daemonInfo, machines: () => remoteMachines(daemonInfo), onMachinesChanged });
+  app.once("will-quit", () => offered.stop());
   watchForUpdates(() => {
     if (!win) createWindow();
   });

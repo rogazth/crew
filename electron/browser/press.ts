@@ -64,12 +64,13 @@ const PUNCTUATION: Record<string, { code: string; keyCode: number }> = {
   "`": { code: "Backquote", keyCode: 192 },
 };
 
+/** The clipboard is the person's, whoever has the page. */
+const CLIPBOARD = new Set(["c", "x", "v", "shift+v"]);
+export const NO_CLIPBOARD = "The clipboard is the user's: copy, cut and paste do nothing here. Read the page with browser_snapshot, and write in it with fill or type.";
+
 /** The editing shortcuts, as the commands they run: ⌘ on macOS, Ctrl elsewhere. */
 const SHORTCUTS: Record<string, string> = {
   a: "selectAll",
-  c: "copy",
-  x: "cut",
-  v: "paste",
   z: "undo",
   "shift+z": "redo",
   y: "redo",
@@ -133,7 +134,9 @@ export function parseChord(chord: string, isMac: boolean): Stroke {
   };
   const primary = isMac ? held.meta && !held.ctrl : held.ctrl && !held.meta;
   if (primary && !held.alt) {
-    const command = SHORTCUTS[`${held.shift ? "shift+" : ""}${def.key.toLowerCase()}`];
+    const keys = `${held.shift ? "shift+" : ""}${def.key.toLowerCase()}`;
+    if (CLIPBOARD.has(keys)) throw new Error(NO_CLIPBOARD);
+    const command = SHORTCUTS[keys];
     if (command) stroke.command = command;
   }
   return stroke;
