@@ -100,6 +100,14 @@ npm run web:design                  # the same profile in a browser, no Electron
 node scripts/shot.mjs               # a screenshot of the chat; SHOT=routines|history for the others
 ```
 
+`npm run app` runs everything on one computer. To keep the code and the runtime on another machine and only open the native window on a Mac, run `npm run app:host` in that machine's checkout, and on the Mac:
+
+```bash
+bash <(ssh <host> cat crew/scripts/app-window.sh) <host>    # crew/ is the checkout there
+```
+
+The Mac needs `ssh` and nothing of this repo: Electron's code comes from the host, and Electron itself is downloaded once. Everything on screen is the host's, live. An edit to `src/` reloads the page, one to a crate restarts its crewd, and one to `electron/` reopens the window. The host's crewd stands where the app's own would, so "This Mac" in the window means the host, and opening a file in a Mac app does not work. It keeps its data in `~/.crew-dev`, apart from an installed Crew's.
+
 `npm run app:design` runs next to a regular `npm run app`: it keeps its data in `~/Library/Application Support/Crew Design` and seeds it on first run with five workspaces (git repos, worktrees with diffs, a non-git folder, an empty one), bots and sessions on every provider and in every status, transcripts, routines with run history and open tabs. Statuses stay as seeded (`CREW_KEEP_STATUS`, honoured by debug builds only), so a working or waiting bot can be looked at without a live turn. `--missing=` takes a comma-separated list of providers (`claude`, `codex`, `grok`, `opencode`) that the daemon reports as not installed, to look at the first-run and empty states of Settings and the pickers; it is also debug-only.
 
 `npm run web:design` serves the window to a plain browser against this checkout's own crewd, on the same seeded profile: for a machine with no screen, and for agents, who open the same URL in their own browser. The dev server runs crewd as the app does in dev and carries its socket, so one port is all a browser needs (`dev/daemon.ts`); rebuilding crewd restarts it and reloads the page. It serves on loopback and is opened as `localhost`, since the window needs a secure context (`crypto.randomUUID`, the clipboard) that plain HTTP on another host is not: from another machine, open it in Crew's browser in a workspace on the machine that serves it, whose `localhost` is that machine's, or through `ssh -L`. A linked worktree gets a profile of its own inside it and a port worked out from its path, so several checkouts run side by side, each on its own code, and a URL survives a restart; where one serves is printed and kept in `<profile>/web.json` while it runs. What only Electron main does is absent there (the user's browser tabs, files as pages, native notifications, updates, remote machines): `npm run e2e` covers those, running the real app under Xvfb on Linux. `scripts/shot.mjs` screenshots through `web:design` on a throwaway profile.

@@ -3,7 +3,7 @@
 //! keeps the key of every remote of each of its repos, so the same repository
 //! is known on any machine that cloned it, from a fork or from upstream.
 //!
-//! Ported from refapp's `packages/shared/src/git.ts` (`canonicalRepositoryPath`,
+//! Ported from another app's `packages/shared/src/git.ts` (`canonicalRepositoryPath`,
 //! `parseGitRemoteRepository`, `normalizeGitRemoteUrl`).
 
 use std::path::Path;

@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "app": "node scripts/app.mjs",
+    "app:host": "node scripts/app-host.mjs",
     "app:design": "node scripts/app-design.mjs",
     "web:design": "node scripts/web-design.mjs",
     "seed": "node scripts/seed.mjs",

@@ -1,10 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
-import { watch } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import electron from "electron";
 import { compileElectron } from "./compile-electron.mjs";
+import { buildRust, watchRust } from "./dev-rust.mjs";
 
 function git(...args) {
   return path.resolve(execFileSync("git", ["rev-parse", ...args], { encoding: "utf8" }).trim());
@@ -91,7 +91,7 @@ process.on("SIGTERM", () => shutdown(0));
 
 try {
   await waitForPort(PORT);
-  await run("cargo", ["build", "-p", "crewd", "-p", "crew-cli"]);
+  await buildRust(env);
   // The menu bar extra; without Xcode's tools the app runs without it.
   if (process.platform === "darwin")
     await run("swift", ["build", "--package-path", "macos/menubar"]).catch((error) => console.warn(`crew: menu bar helper: ${error.message}`));
@@ -101,35 +101,8 @@ try {
 }
 
 // A crate edit rebuilds crewd and the CLI; Electron sees the new crewd and
-// restarts it. Edits during a build queue one more build. CREW_RUST_WATCH=0 opts out.
-function watchRust() {
-  let building = false;
-  let again = false;
-  let timer;
-  const build = async () => {
-    if (building) {
-      again = true;
-      return;
-    }
-    building = true;
-    do {
-      again = false;
-      console.log("crew: rust changed, rebuilding crewd");
-      await run("cargo", ["build", "-p", "crewd", "-p", "crew-cli"]).catch((error) => console.error(error.message));
-    } while (again);
-    building = false;
-  };
-  const changed = (_event, name) => {
-    if (!name || !/\.(rs|toml)$|Cargo\.lock$/.test(name)) return;
-    clearTimeout(timer);
-    timer = setTimeout(build, 300);
-  };
-  const root = git("--show-toplevel");
-  watch(path.join(root, "crates"), { recursive: true }, changed);
-  watch(root, changed);
-}
-
-if (env.CREW_RUST_WATCH !== "0") watchRust();
+// restarts it. CREW_RUST_WATCH=0 opts out.
+if (env.CREW_RUST_WATCH !== "0") watchRust({ env });
 
 if (env.CREW_USER_DATA) console.log(`crew: data in ${env.CREW_USER_DATA}, dev server on ${PORT}`);
 console.log(`crew: DevTools on http://127.0.0.1:${env.CREW_CDP_PORT}`);

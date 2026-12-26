@@ -5,7 +5,7 @@
 //!
 //! It goes to Chrome twice: the `--user-agent` flag alone leaves the
 //! high-entropy client hints empty, and a CDP override alone leaves
-//! `HeadlessChrome` in service workers (Chrome 153; the identity
+//! `HeadlessChrome` in service workers (Chrome 153, another app; the identity
 //! test here checks page, worker and request headers on the installed one).
 
 use std::path::{Path, PathBuf};

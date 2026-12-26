@@ -184,6 +184,8 @@ function csp(): string {
   return [
     "default-src 'self'",
     fromDist ? "script-src 'self'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    // Vite's client waits in a blob: worker for a dev server that went away, then reloads the page.
+    ...(fromDist ? [] : ["worker-src 'self' blob:"]),
     "style-src 'self' 'unsafe-inline'",
     // crew-file: is an image file tab's picture, served from the worktree it was opened from.
     // Google's favicon service answers from www.google.com by redirecting to a gstatic host.

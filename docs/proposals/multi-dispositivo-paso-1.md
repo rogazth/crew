@@ -61,7 +61,7 @@ La línea punteada es el único enlace entre nodos en el paso 1. Ya existe y sol
 - Cada `crewd serve` tiene un único token persistente en `<data>/token`, que el Mac lee por ssh al instalar (`electron/remote-ssh.ts`).
 - El daemon del Mac escucha solo en `127.0.0.1`, con un token nuevo en cada arranque (`Listen::local` en `crates/crewd/src/lib.rs:113`). El teléfono no puede alcanzarlo hoy.
 
-**En el paso 1, cada cliente es dueño de su libreta.** Es lo que hace refapp, que guarda su catálogo de conexiones en el propio cliente (`reference/refapp/apps/web/src/connection/storage.ts`). En el Mac, la tabla `remotes` se queda donde está, y el teléfono guarda la suya en su almacenamiento seguro.
+**En el paso 1, cada cliente es dueño de su libreta.** Es lo que hace another app, que guarda su catálogo de conexiones en el propio cliente (`reference/another app/apps/web/src/connection/storage.ts`). En el Mac, la tabla `remotes` se queda donde está, y el teléfono guarda la suya en su almacenamiento seguro.
 
 **Agregar un dispositivo**
 
@@ -97,7 +97,7 @@ El teléfono aprende toda la lista con un escaneo, y ningún token maestro sale 
 - La fila actual `workspaces` ya funciona como placement, y `Session.workspace_id` apunta a ella.
 - Se conserva ese id local como id de placement y se agrega una columna `workspace_id` global.
 - El enrutado del cliente es un mapa de un id a un nodo (`registerWorkspace` en `src/lib/client/registry.ts`). Con este esquema no se rompe, y el rail agrupa por el id global.
-- refapp hace algo parecido: sus proyectos son por environment y el cliente los agrupa por identidad del repositorio. Aquí conviene un id explícito porque un workspace de Crew también tiene bots y reglas, y porque el hub del paso 2 lo va a necesitar.
+- another app hace algo parecido: sus proyectos son por environment y el cliente los agrupa por identidad del repositorio. Aquí conviene un id explícito porque un workspace de Crew también tiene bots y reglas, y porque el hub del paso 2 lo va a necesitar.
 
 **Límites que hay que aceptar**
 
@@ -129,7 +129,7 @@ El lado Mac de este escenario casi funciona hoy. Falta el cliente móvil, su emp
 
 ### (e) Handoff
 
-**Quién transporta en el paso 1: el cliente que lo inicia**, porque es el único conectado a ambos nodos. El diario del traslado vive en el nodo origen, con fases al estilo de `reference/refapp/electron/team-move.mjs`. Si el cliente se cae a mitad de camino, cualquier otro cliente puede retomarlo.
+**Quién transporta en el paso 1: el cliente que lo inicia**, porque es el único conectado a ambos nodos. El diario del traslado vive en el nodo origen, con fases al estilo de `reference/another app/electron/team-move.mjs`. Si el cliente se cae a mitad de camino, cualquier otro cliente puede retomarlo.
 
 **Pasos**
 
@@ -143,7 +143,7 @@ El lado Mac de este escenario casi funciona hoy. Falta el cliente móvil, su emp
 6. **Archivos ignorados.** El origen lista candidatos (`.env*` y patrones configurables, con tope de tamaño), y tú marcas cuáles copiar. Nunca se copian por defecto, porque suelen ser secretos y los valores de una máquina pueden no servir en otra.
 7. **Conversación.**
    - Los bloques del transcript se copian al destino como historial de solo lectura de la sesión nueva.
-   - La sesión nueva arranca con un tramo de mensajes recientes, literales y acotados a un presupuesto de tokens (16.000 por defecto). Es el modelo de `reference/refapp/docs/user/portable-handoffs.md`: no es un resumen escrito por un agente.
+   - La sesión nueva arranca con un tramo de mensajes recientes, literales y acotados a un presupuesto de tokens (16.000 por defecto). Es el modelo de `reference/another app/docs/user/portable-handoffs.md`: no es un resumen escrito por un agente.
    - El resto del historial queda consultable con `read_session`.
 8. **Cerrar.** La sesión origen queda congelada en solo lectura, con enlace a la nueva (`handoff_to`). La nueva guarda `handoff_from` con `node_id` e id de sesión. El worktree origen no se borra; se ofrece limpiarlo después.
 
@@ -165,9 +165,9 @@ El lado Mac de este escenario casi funciona hoy. Falta el cliente móvil, su emp
 - El cliente sí lo muestra, atenuado, con "vive en falcon".
 - Tú sí puedes hablar con cualquier bot, porque tu cliente está conectado a todos los nodos.
 
-**Bots que trabajan en otros nodos: se difieren al paso 2.** Que un bot de A abra sesiones en B exige un enlace con permisos entre nodos. refapp lo tiene en beta como "Linked environments". Mientras tanto, un bot trabaja con sesiones y subagentes de su propio nodo.
+**Bots que trabajan en otros nodos: se difieren al paso 2.** Que un bot de A abra sesiones en B exige un enlace con permisos entre nodos. another app lo tiene en beta como "Linked environments". Mientras tanto, un bot trabaja con sesiones y subagentes de su propio nodo.
 
-**Mover un bot** es raro y se confirma. Sigue el modelo de refapp:
+**Mover un bot** es raro y se confirma. Sigue el modelo de another app:
 
 1. Copiar memoria, historial, buzón, rutinas y carpeta mientras el bot sigue activo.
 2. Congelarlo en el origen: sin turnos y con las rutinas apagadas.
@@ -301,5 +301,5 @@ El cliente transporta; el diario vive en el origen.
 
 - **Inicio de sesión de conectores desde el teléfono.** La captura de la redirección en un navegador móvil no está probada.
 - **Credenciales git.** No se comprobó que falcon y el VPS las tengan para clonar.
-- **Handoff entre máquinas sin referencia directa.** El documento de refapp cubre cambio de proveedor y reinicio, no traslado entre máquinas. El transporte por bundle es diseño propio.
+- **Handoff entre máquinas sin referencia directa.** El documento de another app cubre cambio de proveedor y reinicio, no traslado entre máquinas. El transporte por bundle es diseño propio.
 - **Archivos grandes.** No se midió si el canal de streams actual (`openStream` en `registry.ts`) aguanta un bundle grande. Puede hacer falta un endpoint HTTP en `crates/crewd/src/http.rs`.
