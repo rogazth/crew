@@ -16,7 +16,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crew_protocol::{BrowserCall, BrowserPageRef};
+use crew_protocol::{BrowserCall, BrowserCaller, BrowserPageRef};
 use serde_json::Value;
 
 use crate::browser::OpenPage;
@@ -36,15 +36,41 @@ const GONE_MS: i64 = 10 * 60_000;
 
 type Outcome = Result<Value, String>;
 
+/// Why a call came to nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub why: String,
+    /// The host did not let it run, or the user has not said yet: nothing was done.
+    pub refused: bool,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Self {
+        Self { why, refused: false }
+    }
+}
+
+impl From<&str> for Failed {
+    fn from(why: &str) -> Self {
+        why.to_string().into()
+    }
+}
+
 enum Reply {
     /// The host has the call; its answer may take the whole budget.
     Ack,
+    /// The host waits on the user, or no longer does.
+    Asking(bool),
     Done(Outcome),
+    Refused(String),
 }
 
 struct Pending {
     host: u64,
     tab: String,
+    /// The session whose call it is, and whether it waits on the user now.
+    session: Option<String>,
+    asking: bool,
     reply: mpsc::Sender<Reply>,
 }
 
@@ -55,6 +81,15 @@ pub struct Hello {
     pub name: String,
     /// It acks each call on arrival, so one that never acks is not there.
     pub acks: bool,
+    /// It keeps its own list of whom the user let in, and is the word on the user's tabs.
+    pub guards: bool,
+}
+
+/// Whose call it is, and how long it may wait on the user.
+#[derive(Clone, Debug)]
+pub struct Asker {
+    pub caller: BrowserCaller,
+    pub wait: Duration,
 }
 
 struct Host {
@@ -188,6 +223,11 @@ impl BrowserRelay {
         self.fail_calls_on(client, &format!("{name} went away mid-call (Crew closed, or the Mac asleep or offline)."));
     }
 
+    /// Whether a window that keeps its own list of pages is connected: what an older one saved here says nothing then.
+    pub fn is_guarded(&self) -> bool {
+        self.hosts().iter().any(|host| host.hello.guards)
+    }
+
     pub fn has_host(&self) -> bool {
         !self.hosts().is_empty()
     }
@@ -235,6 +275,21 @@ impl BrowserRelay {
         page: Option<BrowserPageRef>,
         timeout: Duration,
     ) -> Result<Value, String> {
+        self.call_for(None, host, tab, tool, args, page, timeout).map_err(|failed| failed.why)
+    }
+
+    /// [`Self::call`] for a session, which the host may ask the user about first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn call_for(
+        &self,
+        asker: Option<Asker>,
+        host: Option<u64>,
+        tab: &str,
+        tool: &str,
+        args: Value,
+        page: Option<BrowserPageRef>,
+        timeout: Duration,
+    ) -> Result<Value, Failed> {
         let (host, hello) = {
             let hosts = self.hosts();
             let found = match host {
@@ -245,8 +300,9 @@ impl BrowserRelay {
                 Some(found) => (found.client, found.hello.clone()),
                 None if host.is_some() => {
                     return Err(match self.gone_with(tab) {
-                        Some(name) => gone_message(tab, &name),
-                        None => format!("The Mac showing {tab} is no longer connected. list_tabs shows the tabs there are now."),
+                        Some(name) => gone_message(tab, &name).into(),
+                        None => format!("The Mac showing {tab} is no longer connected. list_tabs shows the tabs there are now.")
+                            .into(),
                     });
                 }
                 None => return Err(self.no_host().into()),
@@ -258,7 +314,8 @@ impl BrowserRelay {
         };
         let call_id = self.inner.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (reply, answer) = mpsc::channel();
-        self.pending().insert(call_id, Pending { host, tab: tab.to_string(), reply });
+        let session = asker.as_ref().map(|asker| asker.caller.session_id.clone());
+        self.pending().insert(call_id, Pending { host, tab: tab.to_string(), session, asking: false, reply });
         let payload = serde_json::to_value(BrowserCall {
             call_id,
             tab: tab.to_string(),
@@ -267,6 +324,7 @@ impl BrowserRelay {
             page,
             deadline: crate::store::now_millis() + timeout.as_millis() as i64,
             timeout_ms: Some(timeout.as_millis() as u64),
+            caller: asker.as_ref().map(|asker| asker.caller.clone()),
         })
         .map_err(|e| e.to_string())?;
         if !send(host, "browser-call", payload) {
@@ -274,7 +332,8 @@ impl BrowserRelay {
             self.client_gone(host);
             return Err(self.no_host().into());
         }
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
+        let mut asking = false;
         let ack_timeout = self.inner.ack_timeout.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(ACK_TIMEOUT);
         let mut acked = !hello.acks;
         let mut gave_up = true;
@@ -283,15 +342,30 @@ impl BrowserRelay {
             let wait = if acked { left } else { left.min(ack_timeout) };
             match answer.recv_timeout(wait) {
                 Ok(Reply::Ack) => acked = true,
+                // The user's time is not the call's: that starts once they said yes.
+                Ok(Reply::Asking(on)) => {
+                    acked = true;
+                    asking = on;
+                    deadline = Instant::now() + if on { asker.as_ref().map_or(timeout, |asker| asker.wait) } else { timeout };
+                }
                 Ok(Reply::Done(outcome)) => {
                     gave_up = false;
-                    break outcome;
+                    break outcome.map_err(Failed::from);
+                }
+                Ok(Reply::Refused(why)) => {
+                    gave_up = false;
+                    break Err(Failed { why, refused: true });
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) if !acked && Instant::now() < deadline => {
-                    break Err(format!("{} did not answer (asleep or offline?). Try again once it is back.", self.label(&hello)));
+                    break Err(
+                        format!("{} did not answer (asleep or offline?). Try again once it is back.", self.label(&hello)).into()
+                    );
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) if asking => {
+                    break Err(Failed { why: crate::browser_access::NO_ANSWER.into(), refused: true });
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    break Err(format!("The browser did not answer {tool} within {} s.", timeout.as_secs()));
+                    break Err(format!("The browser did not answer {tool} within {} s.", timeout.as_secs()).into());
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     gave_up = false;
@@ -314,12 +388,29 @@ impl BrowserRelay {
         }
     }
 
+    /// The host waits on the user before it runs the call, or no longer does.
+    pub fn asking(&self, client: u64, call_id: u64, on: bool) {
+        if let Some(call) = self.pending().get_mut(&call_id).filter(|call| call.host == client) {
+            call.asking = on;
+            let _ = call.reply.send(Reply::Asking(on));
+        }
+    }
+
+    /// Ends the calls of `session` that wait on the user: its turn ended.
+    pub fn cancel_asking(&self, session: &str, why: &str) -> usize {
+        self.cancel(|call| call.asking && call.session.as_deref() == Some(session), why)
+    }
+
     /// Ends every call waiting on `tab` with `why`, and tells each host
     /// (`browser-call-cancel`) to drop it; a result that comes after is ignored.
     pub fn cancel_tab(&self, tab: &str, why: &str) -> usize {
+        self.cancel(|call| call.tab == tab, why)
+    }
+
+    fn cancel(&self, theirs: impl Fn(&Pending) -> bool, why: &str) -> usize {
         let cancelled: Vec<(u64, Pending)> = {
             let mut pending = self.pending();
-            let ids: Vec<u64> = pending.iter().filter(|(_, call)| call.tab == tab).map(|(id, _)| *id).collect();
+            let ids: Vec<u64> = pending.iter().filter(|(_, call)| theirs(call)).map(|(id, _)| *id).collect();
             ids.into_iter().filter_map(|id| pending.remove(&id).map(|call| (id, call))).collect()
         };
         let send = self.inner.send.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -344,6 +435,18 @@ impl BrowserRelay {
         }
         if let Some(call) = pending.remove(&call_id) {
             let _ = call.reply.send(Reply::Done(outcome));
+        }
+        Ok(())
+    }
+
+    /// The host did not let the call run.
+    pub fn refuse(&self, client: u64, call_id: u64, why: String) -> Result<(), String> {
+        let theirs = self.pending().get(&call_id).is_some_and(|call| call.host == client);
+        if !theirs {
+            return self.resolve(client, call_id, Err(why));
+        }
+        if let Some(call) = self.pending().remove(&call_id) {
+            let _ = call.reply.send(Reply::Refused(why));
         }
         Ok(())
     }
@@ -413,6 +516,47 @@ mod tests {
     }
 
     #[test]
+    fn the_wait_on_the_user_is_outside_the_calls_time() {
+        let (relay, events) = relay();
+        relay.register_host(7, Hello::default());
+        let caller = BrowserCaller { session_id: "s-ada".into(), name: "Ada".into(), parents: vec![], turn_ms: 0 };
+        let call = |wait: u64| {
+            let asker = Asker { caller: caller.clone(), wait: Duration::from_millis(wait) };
+            let (relay, budget) = (relay.clone(), Duration::from_millis(300));
+            thread::spawn(move || relay.call_for(Some(asker), None, "browser:1", "browser_snapshot", json!({}), None, budget))
+        };
+        let next = || events.recv().unwrap().2["callId"].as_u64().unwrap();
+        let answered = call(5000);
+        let id = next();
+        relay.asking(7, id, true);
+        thread::sleep(Duration::from_millis(500));
+        relay.asking(7, id, false);
+        relay.resolve(7, id, Ok(json!("page"))).unwrap();
+        assert_eq!(answered.join().unwrap(), Ok(json!("page")));
+
+        let unanswered = call(100);
+        relay.asking(7, next(), true);
+        assert_eq!(unanswered.join().unwrap(), Err(Failed { why: crate::browser_access::NO_ANSWER.into(), refused: true }));
+        assert_eq!(events.recv().unwrap().1, "browser-call-cancel");
+
+        // Its turn ends: only what waits on the user goes with it.
+        let (waits, works) = (call(5000), call(5000));
+        let (first, second) = (next(), next());
+        relay.asking(7, first, true);
+        assert_eq!(relay.cancel_asking("s-ada", "ended"), 1);
+        relay.resolve(7, second, Ok(json!("page"))).unwrap();
+        let mut said = [waits.join().unwrap(), works.join().unwrap()];
+        said.sort_by_key(Result::is_ok);
+        assert_eq!(said, [Err("ended".into()), Ok(json!("page"))]);
+
+        assert_eq!(events.recv().unwrap().1, "browser-call-cancel");
+
+        let turned_down = call(5000);
+        relay.refuse(7, next(), "no".into()).unwrap();
+        assert_eq!(turned_down.join().unwrap(), Err(Failed { why: "no".into(), refused: true }));
+    }
+
+    #[test]
     fn a_call_goes_to_the_host_and_its_answer_comes_back() {
         let (relay, events) = relay();
         relay.register_host(7, Hello::default());
@@ -464,7 +608,7 @@ mod tests {
     fn a_call_the_host_never_acked_is_cancelled_there() {
         let (relay, events) = relay();
         relay.set_ack_timeout(Duration::from_millis(50));
-        relay.register_host(7, Hello { name: String::new(), acks: true });
+        relay.register_host(7, Hello { name: String::new(), acks: true, guards: false });
         relay.call(None, "browser:1", "browser_snapshot", json!({}), None, Duration::from_secs(10)).expect_err("asleep");
 
         let kinds: Vec<String> = events.try_iter().map(|(_, event, _)| event).collect();
@@ -515,6 +659,7 @@ mod tests {
             workspace_id: workspace.into(),
             url: "http://localhost:3000/".into(),
             title: String::new(),
+            seen_by: None,
         }
     }
 
@@ -533,8 +678,8 @@ mod tests {
     #[test]
     fn every_mac_is_a_host_and_a_tab_goes_to_the_one_that_shows_it() {
         let (relay, events) = relay();
-        relay.register_host(7, Hello { name: "Ada's Mac".into(), acks: true });
-        relay.register_host(9, Hello { name: "Studio".into(), acks: true });
+        relay.register_host(7, Hello { name: "Ada's Mac".into(), acks: true, guards: false });
+        relay.register_host(9, Hello { name: "Studio".into(), acks: true, guards: false });
         relay.set_pages(7, vec![page("browser:a", "w")]).unwrap();
         relay.set_pages(9, vec![page("browser:b", "w")]).unwrap();
         let _answering = answer_as(&relay, events);
@@ -555,7 +700,7 @@ mod tests {
         let error = relay.call(Some(7), "browser:a", "browser_snapshot", json!({}), None, Duration::from_secs(1)).unwrap_err();
         assert!(error.contains("browser:a was on Ada's Mac, which is no longer connected"), "{error}");
         // Back again, its tabs are not gone any more.
-        relay.register_host(11, Hello { name: "Ada's Mac".into(), acks: true });
+        relay.register_host(11, Hello { name: "Ada's Mac".into(), acks: true, guards: false });
         relay.set_pages(11, vec![page("browser:a", "w")]).unwrap();
         assert_eq!(relay.gone_with("browser:a"), None);
     }
@@ -564,7 +709,7 @@ mod tests {
     fn a_host_that_acks_and_goes_quiet_fails_fast() {
         let (relay, _events) = relay();
         relay.set_ack_timeout(Duration::from_millis(100));
-        relay.register_host(7, Hello { name: "Ada's Mac".into(), acks: true });
+        relay.register_host(7, Hello { name: "Ada's Mac".into(), acks: true, guards: false });
         let started = Instant::now();
         let error =
             relay.call(None, "browser:1", "browser_snapshot", json!({}), None, Duration::from_secs(10)).expect_err("asleep");
@@ -576,7 +721,7 @@ mod tests {
     fn an_acked_call_waits_its_whole_budget() {
         let (relay, events) = relay();
         relay.set_ack_timeout(Duration::from_millis(50));
-        relay.register_host(7, Hello { name: String::new(), acks: true });
+        relay.register_host(7, Hello { name: String::new(), acks: true, guards: false });
         let host = relay.clone();
         let slow = thread::spawn(move || {
             let (client, _, payload) = events.recv().unwrap();

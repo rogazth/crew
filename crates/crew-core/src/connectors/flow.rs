@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crew_protocol::{AccountState, ConnectorAccount, ConnectorConnect, SignIn};
+use crew_protocol::{AccountState, ConnectorAccount, ConnectorConnect, ConnectorKeySet, SignIn};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -267,6 +267,71 @@ impl Connectors {
             self.changed();
         }
         Ok(SignIn { state, auth_url, redirect_uri: REDIRECT_URI.into(), account_id: account.id })
+    }
+
+    /// Signs an account in with a key, for a server with no sign-in of its own.
+    /// The key is tried first: one the server turns away changes nothing.
+    pub async fn set_key(self: &Arc<Self>, req: ConnectorKeySet) -> Result<ConnectorAccount, String> {
+        let _working = self.working()?;
+        let connector = super::get(&self.store, &req.connector_id)?.ok_or("That connector is not installed")?;
+        if Builtin::of(&connector).is_some() {
+            return Err(format!("{} takes no key", connector.name));
+        }
+        let key = req.key.trim().to_string();
+        if !key.chars().all(|c| c.is_ascii_graphic()) {
+            return Err("That doesn't look like a key".into());
+        }
+        let remote = RemoteClient::new(&connector.url).map_err(|e| e.to_string())?;
+        let tools = remote.list_tools(&key).await.map_err(|e| match e {
+            RemoteError::Unauthorized { .. } | RemoteError::InsufficientScope { .. } | RemoteError::Http(401 | 403, _) => {
+                match key.is_empty() {
+                    true => format!("{} asks for a key", connector.name),
+                    false => format!("{} did not take that key", connector.name),
+                }
+            }
+            other => format!("Couldn't connect to {}: {other}", connector.name),
+        })?;
+        let (account, new_account) = match &req.account_id {
+            Some(id) => match connector.accounts.iter().find(|a| &a.id == id) {
+                Some(account) => (account.clone(), false),
+                None => return Err("That account is gone".into()),
+            },
+            None => (super::add_account(&self.store, &connector.id, None, req.workspaces.as_deref())?, true),
+        };
+        let kept = self.keep_key(&account.id, key, &tools).await;
+        if let (Err(_), true) = (&kept, new_account) {
+            let _ = self.vault.delete(&account.id);
+            let _ = super::remove_account(&self.store, &account.id);
+        }
+        kept?;
+        super::set_refused(&self.store, &connector.id, None)?;
+        self.changed();
+        self.account(&account.id)
+    }
+
+    /// A key is a grant that never runs out and that nothing refreshes.
+    async fn keep_key(&self, account_id: &str, key: String, tools: &[Value]) -> Result<(), String> {
+        let grant = Grant {
+            issuer: String::new(),
+            token_endpoint: String::new(),
+            revocation_endpoint: None,
+            resource: String::new(),
+            client_id: String::new(),
+            client_secret: None,
+            client_auth: ClientAuth::None,
+            refresh_token: None,
+            access_token: key,
+            expires_at: None,
+            scope: None,
+        };
+        let lock = self.refresh_lock(account_id);
+        let _held = lock.lock().await;
+        self.not_frozen()?;
+        self.vault.put(account_id, &grant)?;
+        super::settle(&self.store, account_id, AccountState::Connected, None)?;
+        super::set_tools(&self.store, account_id, tools)?;
+        self.remotes.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
+        Ok(())
     }
 
     /// Keeps a sign-in until its redirect comes back. Nothing comes back for
@@ -1039,6 +1104,61 @@ mod tests {
     use crate::connectors::fake_server::{self, FakeServer, Options};
     use crate::connectors::vault::MemoryVault;
     use crate::connectors::{net, NewConnector};
+
+    #[test]
+    fn a_server_with_no_sign_in_takes_a_key() {
+        net::allow_insecure_for_tests();
+        let dir = std::env::temp_dir().join(format!("cf-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(dir.join("crew.db")).expect("store");
+        let vault = Arc::new(MemoryVault::default());
+        let c = Connectors::new(store.clone(), vault.clone(), Arc::new(|| {})).expect("connectors");
+        let fake = c.block_on(fake_server::start(Options { key: Some("right".into()), ..Options::default() }));
+        let connector = super::super::add(
+            &store,
+            NewConnector {
+                name: "Fake".into(),
+                registry_name: None,
+                url: fake.mcp_url.clone(),
+                icon_url: None,
+                description: String::new(),
+                publisher: "x".into(),
+            },
+        )
+        .unwrap();
+        let set = |key: &str, account_id: Option<String>| {
+            c.block_on(c.set_key(ConnectorKeySet {
+                connector_id: connector.id.clone(),
+                account_id,
+                key: key.into(),
+                workspaces: Some(vec!["w1".into()]),
+            }))
+        };
+        let refused = c
+            .block_on(c.connect(ConnectorConnect {
+                connector_id: connector.id.clone(),
+                account_id: None,
+                label: None,
+                login_hint: None,
+                workspaces: None,
+            }))
+            .unwrap_err();
+        assert!(refused.contains("publishes no sign-in metadata"), "the window reads this to ask for a key: {refused}");
+        assert_eq!(set("", None).unwrap_err(), "Fake asks for a key");
+        assert_eq!(set("wrong", None).unwrap_err(), "Fake did not take that key");
+        assert!(super::super::get(&store, &connector.id).unwrap().unwrap().accounts.is_empty(), "nothing stays of them");
+
+        let account = set(" right ", None).unwrap();
+        assert_eq!(account.state, AccountState::Connected);
+        assert_eq!(account.workspaces, Some(vec!["w1".into()]));
+        assert!(!account.tools.is_empty());
+        let answer = c.block_on(c.call(&account.id, "echo", json!({ "text": "hi" })));
+        assert_ne!(answer["isError"], true, "{answer}");
+
+        // Another key over it: one that is not taken leaves the one there was.
+        assert!(set("wrong", Some(account.id.clone())).is_err());
+        assert_eq!(vault.get(&account.id).unwrap().unwrap().access_token, "right");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     fn signed_in(opts: Options) -> (Arc<Connectors>, Arc<MemoryVault>, FakeServer, String) {
         net::allow_insecure_for_tests();

@@ -236,6 +236,26 @@ fn row_to_block(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Block> {
 
 const BLOCK_COLUMNS: &str = "id, role, text, at, extra_json";
 
+/// The blocks the user or the agent wrote, newest first, until `read` makes something of one. Only as
+/// many rows as that takes are read.
+pub fn find_newest_said<T>(
+    conn: &Connection,
+    session_id: &str,
+    mut read: impl FnMut(&Block) -> Option<T>,
+) -> rusqlite::Result<Option<T>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {BLOCK_COLUMNS} FROM messages
+         WHERE session_id = ?1 AND role IN ('user', 'assistant') ORDER BY pos DESC"
+    ))?;
+    let mut rows = stmt.query(params![session_id])?;
+    while let Some(row) = rows.next()? {
+        if let Some(found) = read(&row_to_block(row, 0)?) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
 /// Write the blocks of one session, touching only the rows whose fingerprint
 /// moved. `prior` is the caller's cache of the last written fingerprints and is
 /// updated in place; pass an empty vec to force a full write.
@@ -423,15 +443,34 @@ const NONCE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 
 pub fn claim_nonce(store: &Store, session_id: &str, nonce: &str) -> Result<bool, String> {
     store.with(|conn| {
-        conn.prepare_cached("DELETE FROM send_nonces WHERE at < ?1")?.execute(params![now_millis() - NONCE_TTL_MS])?;
+        conn.prepare_cached("DELETE FROM send_nonces WHERE abs(at) < ?1")?.execute(params![now_millis() - NONCE_TTL_MS])?;
         let rows = conn
             .prepare_cached(
                 "INSERT INTO send_nonces (session_id, nonce, at) VALUES (?1, ?2, ?3)
                  ON CONFLICT (session_id, nonce) DO NOTHING",
             )?
-            .execute(params![session_id, nonce, now_millis()])?;
+            // A negative time until the message is on disk: a daemon that dies first forgets the claim.
+            .execute(params![session_id, nonce, -now_millis()])?;
         Ok(rows == 1)
     })
+}
+
+/// The message a nonce sent is on disk: a repeat of it is answered, never run.
+pub fn keep_nonce(store: &Store, session_id: &str, nonce: &str) -> Result<(), String> {
+    store.with(|conn| {
+        conn.prepare_cached("UPDATE send_nonces SET at = ?3 WHERE session_id = ?1 AND nonce = ?2 AND at < 0")?.execute(params![
+            session_id,
+            nonce,
+            now_millis()
+        ])
+    })?;
+    Ok(())
+}
+
+/// Forgets the claims of sends a stopped daemon never wrote down, so that asking again runs them.
+pub fn drop_unkept_nonces(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM send_nonces WHERE at < 0", [])?;
+    Ok(())
 }
 
 /// Give a nonce back, for a send that was accepted here and then refused by the
@@ -570,6 +609,7 @@ mod tests {
                 exit_code: Some(0),
                 output: Some("total 0".into()),
             }),
+            duration_ms: None,
         });
         let blocks = vec![say(BlockRole::User, "hola"), tool];
         write(&store, &id, &blocks);
@@ -1024,6 +1064,7 @@ mod review_tests {
                         exit_code: Some(0),
                         output: Some("x".repeat(2048)),
                     }),
+                    duration_ms: None,
                 });
                 b
             })

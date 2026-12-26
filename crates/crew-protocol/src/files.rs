@@ -36,6 +36,11 @@ pub struct SearchFiles {
     #[serde(default)]
     #[ts(optional)]
     pub exclude: Option<String>,
+    /// Who asks, one for each field that searches: a search gives up only the
+    /// one the same asker had running in that folder.
+    #[serde(default)]
+    #[ts(optional)]
+    pub asker: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, TS)]

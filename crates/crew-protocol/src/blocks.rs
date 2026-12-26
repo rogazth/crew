@@ -565,6 +565,49 @@ pub struct BlockTool {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub detail: Option<ToolDetail>,
+    /// How long it took, once it ended while the daemon watched. Absent on an older block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub duration_ms: Option<i64>,
+}
+
+/// What answering "Always" would allow, as the provider will keep it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct ApprovalRemember {
+    /// `session`: until this session ends. `project`: saved for the project, for good.
+    #[ts(type = "\"session\" | \"project\"")]
+    pub until: String,
+    pub rules: Vec<RememberRule>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct RememberRule {
+    /// The tool as the provider names it (`Bash`, `Edit`, `shell`, `edit`, `network`).
+    pub tool: String,
+    /// How much of it: every use (`all`), anything under a folder, one file, exactly one command, any
+    /// command starting with some words (`prefix`), a web domain, or a pattern of the provider's own.
+    #[ts(type = "\"all\" | \"folder\" | \"file\" | \"command\" | \"prefix\" | \"domain\" | \"pattern\"")]
+    pub covers: String,
+    /// The folder, file, command, prefix, domain or pattern. Absent for `all`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub value: Option<String>,
+    /// The folder a command is allowed in, when only there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<String>,
+    /// The rule as the provider is given it or will save it.
+    pub rule: String,
+}
+
+impl RememberRule {
+    pub fn new(tool: &str, covers: &str, value: Option<&str>, rule: &str) -> Self {
+        Self { tool: tool.into(), covers: covers.into(), value: value.map(str::to_string), cwd: None, rule: rule.into() }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -584,6 +627,10 @@ pub struct BlockApproval {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub always: Option<bool>,
+    /// What "Always" would allow; absent when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remember: Option<ApprovalRemember>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -978,6 +1025,9 @@ pub enum HarnessEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         always: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        remember: Option<ApprovalRemember>,
     },
     #[serde(rename = "approval.resolved")]
     #[ts(rename = "approval.resolved")]
@@ -1022,6 +1072,11 @@ pub enum HarnessEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         stale: Option<bool>,
+        /// Nothing of the last reading stands: the model changed, or the conversation is new. This one
+        /// takes its place whole, and with nothing used and no window there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reset: Option<bool>,
     },
 }
 
@@ -1064,11 +1119,13 @@ mod tests {
 
     #[test]
     fn a_context_update_leaves_out_the_window_it_does_not_have() {
-        let event = HarnessEvent::ContextUpdated { used: 12, window: None, auto_compact_at: Some(180_000), stale: None };
+        let event =
+            HarnessEvent::ContextUpdated { used: 12, window: None, auto_compact_at: Some(180_000), stale: None, reset: None };
         let wire = serde_json::to_value(&event).unwrap();
         assert_eq!(wire, serde_json::json!({ "type": "context.updated", "used": 12, "autoCompactAt": 180000 }));
         assert_eq!(serde_json::from_value::<HarnessEvent>(wire).unwrap(), event);
-        let stale = HarnessEvent::ContextUpdated { used: 12, window: Some(100), auto_compact_at: None, stale: Some(true) };
+        let stale =
+            HarnessEvent::ContextUpdated { used: 12, window: Some(100), auto_compact_at: None, stale: Some(true), reset: None };
         let wire = serde_json::to_value(&stale).unwrap();
         assert_eq!(wire, serde_json::json!({ "type": "context.updated", "used": 12, "window": 100, "stale": true }));
     }

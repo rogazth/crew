@@ -67,6 +67,7 @@ pub struct Store {
     central: Arc<Mutex<Option<Central>>>,
     /// The folder the database is in: Crew's data dir, where what is kept beside it goes.
     dir: Option<PathBuf>,
+    said: Arc<Mutex<crate::last_message::Cache>>,
 }
 
 /// A failed step of opening the database, written down before it is handed back as text.
@@ -106,18 +107,26 @@ impl Store {
         if !keep_status() {
             settle_open_turns(&conn).map_err(|e| e.to_string())?;
         }
+        crate::messages::drop_unkept_nonces(&conn).map_err(|e| e.to_string())?;
         // Letters a turn was carrying when the daemon stopped: that turn is
         // gone, so they are handed over again (`TurnHost::deliver_waiting`).
         let handed_back = crate::mailbox::release_unfinished(&conn).map_err(|e| e.to_string())?;
         if handed_back > 0 {
             tracing::info!(letters = handed_back, "store.recovered_letters");
         }
+        conn.execute_batch(crate::last_message::WATCH).map_err(failed("watch"))?;
         Ok(Self {
+            said: Arc::default(),
             conn: Arc::new(Mutex::new(conn)),
             listener: Arc::new(Mutex::new(None)),
             central: Arc::new(Mutex::new(None)),
             dir,
         })
+    }
+
+    /// The last message of each session, as far as it has been read.
+    pub(crate) fn said(&self) -> std::sync::MutexGuard<'_, crate::last_message::Cache> {
+        self.said.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Crew's data dir, the database's folder.

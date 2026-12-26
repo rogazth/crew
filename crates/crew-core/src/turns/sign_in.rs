@@ -194,6 +194,7 @@ impl TurnHost {
             // The user's own message, sent again after they signed in, is still
             // theirs; "carry on" is Crew's.
             again,
+            false,
         )?;
         // A hidden turn reads as nobody's, and a subagent would report it to
         // its parent; this one is the user's, as the turn it repeats was.

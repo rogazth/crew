@@ -1,3 +1,5 @@
+use crate::schedule::{clock_on, local_tm, noon};
+
 const MONTHS: &[&str] = &["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const DAYS: &[&str] = &["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const SEARCH_DAYS: i32 = 1830;
@@ -19,11 +21,14 @@ pub fn parse_cron(expression: &str) -> Option<CronSpec> {
     if parts.len() != 5 {
         return None;
     }
-    let minute = parse_field(parts[0], 0, 59, None, 0)?;
-    let hour = parse_field(parts[1], 0, 23, None, 0)?;
-    let dom = parse_field(parts[2], 1, 31, None, 0)?;
-    let month = parse_field(parts[3], 1, 12, Some(MONTHS), 1)?;
-    let dow = parse_field(parts[4], 0, 6, Some(DAYS), 0)?;
+    let minute = parse_field(parts[0], 0, 59, 59, None, 0)?;
+    let hour = parse_field(parts[1], 0, 23, 23, None, 0)?;
+    let dom = parse_field(parts[2], 1, 31, 31, None, 0)?;
+    let month = parse_field(parts[3], 1, 12, 12, Some(MONTHS), 1)?;
+    // 7 is Sunday too, also at the end of a range: expanded first, then read as 0.
+    let mut dow: Vec<u32> = parse_field(parts[4], 0, 6, 7, Some(DAYS), 0)?.into_iter().map(|day| day % 7).collect();
+    dow.sort_unstable();
+    dow.dedup();
     Some(CronSpec { minute, hour, dom, month, dow, dom_restricted: parts[2] != "*", dow_restricted: parts[4] != "*" })
 }
 
@@ -32,29 +37,30 @@ pub fn is_valid_cron(expression: &str) -> bool {
 }
 
 pub fn next_cron(spec: &CronSpec, from_ms: i64) -> Option<i64> {
-    let mut cursor = add_minute(floor_minute(from_ms));
-    let start = cursor;
-    for day in 0..SEARCH_DAYS {
-        if matches_day(spec, cursor) {
-            let (floor_hour, floor_minute) = if day == 0 { hour_minute(start) } else { (0, 0) };
-            for &hour in &spec.hour {
-                if hour < floor_hour {
+    for ahead in 0..SEARCH_DAYS {
+        let day = noon(from_ms, ahead);
+        if !matches_day(spec, day) {
+            continue;
+        }
+        let (floor_hour, floor_minute) = if ahead == 0 { hour_minute(from_ms) } else { (0, 0) };
+        for &hour in &spec.hour {
+            for &minute in &spec.minute {
+                if (hour, minute) < (floor_hour, floor_minute) {
                     continue;
                 }
-                for &minute in &spec.minute {
-                    if hour == floor_hour && minute < floor_minute {
-                        continue;
-                    }
-                    return Some(set_clock(cursor, hour, minute));
+                // Later than `from`, not only by the clock: a repeated hour reads as earlier than it is.
+                let at = clock_on(day, hour, minute);
+                if at > from_ms {
+                    return Some(at);
                 }
             }
         }
-        cursor = next_midnight(cursor);
     }
     None
 }
 
-fn parse_field(field: &str, min: u32, max: u32, names: Option<&[&str]>, name_base: u32) -> Option<Vec<u32>> {
+/// `max` is where `*`, and a step with no end, go up to; `top` the highest that may be written.
+fn parse_field(field: &str, min: u32, max: u32, top: u32, names: Option<&[&str]>, name_base: u32) -> Option<Vec<u32>> {
     let mut values = std::collections::BTreeSet::new();
     for part in field.split(',') {
         let (range, step) = match part.split_once('/') {
@@ -68,7 +74,7 @@ fn parse_field(field: &str, min: u32, max: u32, names: Option<&[&str]>, name_bas
             Some(step) => step.parse().ok().filter(|n| *n >= 1)?,
             None => 1,
         };
-        let (mut lo, mut hi) = if range == "*" {
+        let (lo, hi) = if range == "*" {
             (min, max)
         } else {
             let mut bits = range.split('-');
@@ -85,15 +91,7 @@ fn parse_field(field: &str, min: u32, max: u32, names: Option<&[&str]>, name_bas
             };
             (parsed_lo, parsed_hi)
         };
-        if names == Some(DAYS) {
-            if lo == 7 {
-                lo = 0;
-            }
-            if hi == 7 {
-                hi = 0;
-            }
-        }
-        if lo < min || hi > max || lo > hi {
+        if lo < min || hi > top || lo > hi {
             return None;
         }
         let mut value = lo;
@@ -140,43 +138,6 @@ fn matches_day(spec: &CronSpec, at: i64) -> bool {
     true
 }
 
-fn local_tm(ms: i64) -> libc::tm {
-    let secs = (ms / 1000) as libc::time_t;
-    let mut tm = unsafe { std::mem::zeroed() };
-    unsafe {
-        libc::localtime_r(&secs, &mut tm);
-    }
-    tm
-}
-
-fn from_tm(mut tm: libc::tm) -> i64 {
-    tm.tm_sec = 0;
-    tm.tm_isdst = -1;
-    let secs = unsafe { libc::mktime(&mut tm) };
-    secs as i64 * 1000
-}
-
-fn floor_minute(ms: i64) -> i64 {
-    let mut tm = local_tm(ms);
-    tm.tm_sec = 0;
-    from_tm(tm)
-}
-
-fn add_minute(ms: i64) -> i64 {
-    let mut tm = local_tm(ms);
-    tm.tm_min += 1;
-    from_tm(tm)
-}
-
-fn next_midnight(ms: i64) -> i64 {
-    let mut tm = local_tm(ms);
-    tm.tm_mday += 1;
-    tm.tm_hour = 0;
-    tm.tm_min = 0;
-    tm.tm_sec = 0;
-    from_tm(tm)
-}
-
 fn hour_minute(ms: i64) -> (u32, u32) {
     let tm = local_tm(ms);
     (tm.tm_hour as u32, tm.tm_min as u32)
@@ -187,27 +148,13 @@ fn day_parts(ms: i64) -> (u32, u32, u32) {
     (tm.tm_mon as u32 + 1, tm.tm_mday as u32, tm.tm_wday as u32)
 }
 
-fn set_clock(ms: i64, hour: u32, minute: u32) -> i64 {
-    let mut tm = local_tm(ms);
-    tm.tm_hour = hour as i32;
-    tm.tm_min = minute as i32;
-    tm.tm_sec = 0;
-    from_tm(tm)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Local wall clock: a cron line is read in the user's own day.
     fn at(year: i32, month: i32, day: i32, hour: i32, minute: i32) -> i64 {
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        tm.tm_year = year - 1900;
-        tm.tm_mon = month - 1;
-        tm.tm_mday = day;
-        tm.tm_hour = hour;
-        tm.tm_min = minute;
-        from_tm(tm)
+        crate::schedule::parse_time(&format!("{year}-{month}-{day}T{hour}:{minute}")).expect("time")
     }
 
     fn next(expression: &str, from: i64) -> Option<i64> {
@@ -245,6 +192,22 @@ mod tests {
         assert_eq!(parse_cron("0 0 1 jan,jul *").unwrap().month, vec![1, 7]);
         // Both spellings of Sunday.
         assert_eq!(parse_cron("0 0 * * 7").unwrap().dow, vec![0]);
+    }
+
+    #[test]
+    fn a_range_of_days_may_end_in_seven() {
+        for (expression, days) in [
+            ("0 0 * * 0-7", vec![0, 1, 2, 3, 4, 5, 6]),
+            ("0 0 * * 5-7", vec![0, 5, 6]),
+            ("0 0 * * 1-7", vec![0, 1, 2, 3, 4, 5, 6]),
+            ("0 0 * * 7-7", vec![0]),
+            ("0 0 * * fri-7", vec![0, 5, 6]),
+            ("0 0 * * 1-7/2", vec![0, 1, 3, 5]),
+            ("0 0 * * 1/2", vec![1, 3, 5]),
+        ] {
+            assert_eq!(parse_cron(expression).expect(expression).dow, days, "{expression}");
+        }
+        assert!(!is_valid_cron("0 0 * * 0-8"));
     }
 
     #[test]

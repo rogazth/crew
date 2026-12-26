@@ -25,15 +25,38 @@ const PREVIEW_CHARS: usize = 250;
 const PREVIEW_LEAD: usize = 40;
 const MAX_RANGES: usize = 50;
 
-/// The search running in each folder. A new one flags the one before it,
-/// which gives up: typing never queues searches behind each other.
-static RUNNING: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
+/// A folder and who asks in it: nobody is named by an older window.
+type Asker = (String, Option<String>);
+
+/// The search each asker has running in a folder. A new one flags the one before
+/// it, which gives up: typing never queues searches behind each other.
+static RUNNING: LazyLock<Mutex<HashMap<Asker, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
+
+/// A search's place in `RUNNING`, left when it is over unless another took it.
+struct Running(Asker, Arc<AtomicBool>);
+
+impl Running {
+    fn take(request: &SearchFiles) -> Self {
+        let asker = (request.cwd.clone(), request.asker.clone());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if let Some(previous) = RUNNING.lock().unwrap().insert(asker.clone(), Arc::clone(&cancelled)) {
+            previous.store(true, Ordering::Relaxed);
+        }
+        Self(asker, cancelled)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut running = RUNNING.lock().unwrap();
+        if running.get(&self.0).is_some_and(|held| Arc::ptr_eq(held, &self.1)) {
+            running.remove(&self.0);
+        }
+    }
+}
 
 pub fn search(request: &SearchFiles) -> Result<FileSearchResult, String> {
-    let cancelled = Arc::new(AtomicBool::new(false));
-    if let Some(previous) = RUNNING.lock().unwrap().insert(request.cwd.clone(), Arc::clone(&cancelled)) {
-        previous.store(true, Ordering::Relaxed);
-    }
+    let running = Running::take(request);
     if request.query.is_empty() {
         return Ok(FileSearchResult::default());
     }
@@ -45,7 +68,7 @@ pub fn search(request: &SearchFiles) -> Result<FileSearchResult, String> {
         .filter(|file| include.as_ref().is_none_or(|set| set.is_match(&file.relative)))
         .filter(|file| exclude.as_ref().is_none_or(|set| !set.is_match(&file.relative)))
         .collect();
-    let stale = || cancelled.load(Ordering::Relaxed);
+    let stale = || running.1.load(Ordering::Relaxed);
 
     let next = AtomicUsize::new(0);
     let found = AtomicUsize::new(0);
@@ -219,6 +242,22 @@ mod tests {
         assert_eq!(found(&result), [("a/c.md".into(), 1), ("b.ts".into(), 2)]);
         assert_eq!(result.matches, 2);
         assert!(!result.truncated && !result.cancelled);
+    }
+
+    #[test]
+    fn a_search_gives_up_only_the_last_one_of_the_same_asker() {
+        let dir = scratch(&[("a.txt", "needle\n")]);
+        let asked = |asker: Option<&str>| Running::take(&SearchFiles { asker: asker.map(Into::into), ..request(&dir, "needle") });
+        let given_up = |running: &Running| running.1.load(Ordering::Relaxed);
+        let (one, other, unnamed) = (asked(Some("one")), asked(Some("other")), asked(None));
+        assert!(!given_up(&one) && !given_up(&other) && !given_up(&unnamed));
+        let again = asked(Some("one"));
+        assert!(given_up(&one) && !given_up(&again) && !given_up(&other) && !given_up(&unnamed));
+        let older = asked(None);
+        assert!(given_up(&unnamed) && !given_up(&older) && !given_up(&again));
+        drop((one, other, unnamed, again, older));
+        let cwd = dir.to_string_lossy();
+        assert!(!RUNNING.lock().unwrap().keys().any(|(folder, _)| *folder == cwd));
     }
 
     #[test]

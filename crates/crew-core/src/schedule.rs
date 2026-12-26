@@ -198,20 +198,23 @@ pub fn next_run(schedule: &Schedule, from_ms: i64) -> Option<i64> {
         // Once is once: a time already gone has no next run.
         Schedule::Once { at } => (*at > from_ms).then_some(*at),
         Schedule::Cron { expression } => next_cron(&parse_cron(expression)?, from_ms),
-        Schedule::Daily { hour, minute, days } => {
-            let mut at = set_clock(from_ms, *hour, *minute);
-            if at <= from_ms {
-                at = add_days(at, 1);
-            }
-            for _ in 0..8 {
-                if days.is_empty() || days.contains(&weekday(at)) {
-                    return Some(at);
-                }
-                at = add_days(at, 1);
-            }
-            Some(at)
-        }
+        // Day by day, today included, so that a time the clocks skip on one day is itself again the next.
+        Schedule::Daily { hour, minute, days } => (0..=8).find_map(|ahead| {
+            let day = noon(from_ms, ahead);
+            let at = clock_on(day, *hour, *minute);
+            (at > from_ms && (days.is_empty() || days.contains(&weekday(day)))).then_some(at)
+        }),
     }
+}
+
+/// The name of the zone this machine reads its clock in ("America/Santiago"), when it has one.
+pub fn time_zone() -> Option<String> {
+    let name = match std::env::var("TZ").ok().filter(|zone| !zone.is_empty()) {
+        Some(zone) => zone.trim_start_matches(':').to_string(),
+        None => std::fs::read_link("/etc/localtime").ok()?.to_str()?.to_string(),
+    };
+    let name = name.split_once("zoneinfo/").map_or(name.as_str(), |(_, zone)| zone);
+    (name == "UTC" || (name.contains('/') && !name.starts_with('/'))).then(|| name.to_string())
 }
 
 pub fn describe_schedule(schedule: &Schedule) -> String {
@@ -263,7 +266,7 @@ fn integer(value: Option<&Value>) -> Option<u32> {
     None
 }
 
-fn local_tm(ms: i64) -> libc::tm {
+pub(crate) fn local_tm(ms: i64) -> libc::tm {
     let secs = (ms / 1000) as libc::time_t;
     let mut tm = unsafe { std::mem::zeroed() };
     unsafe {
@@ -279,33 +282,45 @@ fn from_tm(mut tm: libc::tm) -> i64 {
     secs as i64 * 1000
 }
 
-fn set_clock(ms: i64, hour: u32, minute: u32) -> i64 {
+/// Noon of the day `ahead` days after the one `ms` is in: a time every day has, once.
+pub(crate) fn noon(ms: i64, ahead: i32) -> i64 {
+    let mut tm = local_tm(ms);
+    tm.tm_mday += ahead;
+    tm.tm_hour = 12;
+    tm.tm_min = 0;
+    from_tm(tm)
+}
+
+/// The moment on the local day of `ms` when the clock reads `hour:minute`. Clocks that go back read some
+/// times twice, and it is the first of the two; going forward they skip some, and it is that much later.
+pub(crate) fn clock_on(ms: i64, hour: u32, minute: u32) -> i64 {
     let mut tm = local_tm(ms);
     tm.tm_hour = hour as i32;
     tm.tm_min = minute as i32;
-    tm.tm_sec = 0;
-    from_tm(tm)
-}
-
-/// The moment on the same local day as `ms` when the clock reads `hour:minute`.
-pub(crate) fn clock_on(ms: i64, hour: u32, minute: u32) -> i64 {
-    set_clock(ms, hour, minute)
-}
-
-fn add_days(ms: i64, days: i32) -> i64 {
-    let mut tm = local_tm(ms);
-    tm.tm_mday += days;
-    from_tm(tm)
+    let day = tm.tm_mday;
+    let at = from_tm(tm);
+    let reads = |at: i64| {
+        let tm = local_tm(at);
+        (tm.tm_mday, tm.tm_hour as u32, tm.tm_min as u32)
+    };
+    // mktime picks either of two readings: look for an earlier one, as far back as any zone moves.
+    let first = [7_200_000, 3_600_000, 1_800_000].iter().map(|back| at - back).find(|at| reads(*at) == (day, hour, minute));
+    match first {
+        Some(first) => first,
+        // Skipped, and read as before the gap: take it past it instead.
+        None if reads(at) < (day, hour, minute) => at + 3_600_000,
+        None => at,
+    }
 }
 
 /// The latest moment at or before `now` when the local clock read `hour:minute`:
 /// today's if it has passed, yesterday's if not.
 pub(crate) fn last_clock(now: i64, hour: u32, minute: u32) -> i64 {
-    let today = set_clock(now, hour, minute);
+    let today = clock_on(now, hour, minute);
     if today <= now {
         today
     } else {
-        set_clock(add_days(now, -1), hour, minute)
+        clock_on(noon(now, -1), hour, minute)
     }
 }
 
@@ -409,6 +424,96 @@ mod tests {
         let default = Schedule::Daily { hour: 9, minute: 0, days: vec![] };
         assert_eq!(parse_schedule("{oh no"), None);
         assert_eq!(parse_schedule(&default.to_json()), Some(default));
+    }
+
+    /// The clocks of real zones, each in a process of its own: `TZ` is read by the whole process, and the
+    /// other tests run beside this one.
+    #[test]
+    fn a_run_comes_once_and_later_when_the_clocks_change() {
+        const CASE: &str = "CREW_TEST_ZONE";
+        match std::env::var(CASE).as_deref() {
+            Ok("America/Santiago") => clocks_of_santiago(),
+            Ok("Europe/Madrid") => clocks_of_madrid(),
+            _ => {
+                for zone in ["America/Santiago", "Europe/Madrid"] {
+                    let out = std::process::Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", "schedule::tests::a_run_comes_once_and_later_when_the_clocks_change"])
+                        .env("TZ", zone)
+                        .env(CASE, zone)
+                        .output()
+                        .unwrap();
+                    let said = String::from_utf8_lossy(&out.stdout);
+                    assert!(out.status.success() && said.contains("1 passed"), "{zone}: {said}");
+                }
+            }
+        }
+    }
+
+    fn utc(text: &str) -> i64 {
+        parse_time(text).expect("time")
+    }
+
+    fn daily(hour: u32, minute: u32) -> [Schedule; 2] {
+        [Schedule::Daily { hour, minute, days: vec![] }, Schedule::Cron { expression: format!("{minute} {hour} * * *") }]
+    }
+
+    /// Every quarter of an hour across a change: always later, and no reading of the clock twice.
+    fn walk(from: i64, to: i64) {
+        let every = Schedule::Cron { expression: "*/15 * * * *".into() };
+        let mut at = from;
+        let mut read = std::collections::HashSet::new();
+        while at < to {
+            let next = next_run(&every, at).expect("next");
+            assert!(next > at && next - at <= 75 * 60_000, "{} after {}", local_time(next), local_time(at));
+            let tm = local_tm(next);
+            assert!(read.insert((tm.tm_mday, tm.tm_hour, tm.tm_min)), "twice: {}", local_time(next));
+            at = next;
+        }
+        // And from any moment, the answer is later than it.
+        for step in 0..=(to - from) / 300_000 {
+            let now = from + step * 300_000;
+            assert!(next_run(&every, now).is_some_and(|next| next > now), "{now}");
+        }
+    }
+
+    fn runs(schedule: &Schedule, from: i64, expected: &[&str]) {
+        let mut at = from;
+        for text in expected {
+            at = next_run(schedule, at).expect("next");
+            assert_eq!(at, utc(text), "{schedule:?}: {}", local_time(at));
+        }
+    }
+
+    fn clocks_of_santiago() {
+        // 4 April 2026: at midnight it is 23:00 again.
+        for schedule in daily(23, 30) {
+            runs(&schedule, utc("2026-04-04T12:00Z"), &["2026-04-05T02:30Z", "2026-04-06T03:30Z"]);
+            // Asked during the second 23:xx, its time of the first is gone.
+            runs(&schedule, utc("2026-04-05T03:10Z"), &["2026-04-06T03:30Z"]);
+        }
+        walk(utc("2026-04-05T01:00Z"), utc("2026-04-05T05:00Z"));
+        // 6 September 2026: there is no midnight, 00:00 is 01:00.
+        for schedule in daily(0, 30) {
+            runs(&schedule, utc("2026-09-05T12:00Z"), &["2026-09-06T04:30Z", "2026-09-07T03:30Z"]);
+        }
+        for schedule in daily(9, 30) {
+            runs(&schedule, utc("2026-09-04T20:00Z"), &["2026-09-05T13:30Z", "2026-09-06T12:30Z", "2026-09-07T12:30Z"]);
+        }
+        walk(utc("2026-09-06T02:00Z"), utc("2026-09-06T06:00Z"));
+    }
+
+    fn clocks_of_madrid() {
+        // 25 October 2026: at 03:00 it is 02:00 again.
+        for schedule in daily(2, 30) {
+            runs(&schedule, utc("2026-10-24T12:00Z"), &["2026-10-25T00:30Z", "2026-10-26T01:30Z"]);
+            runs(&schedule, utc("2026-10-25T01:10Z"), &["2026-10-26T01:30Z"]);
+        }
+        walk(utc("2026-10-24T23:00Z"), utc("2026-10-25T03:00Z"));
+        // 29 March 2026: 02:00 is 03:00, so half past two is half past three, that day only.
+        for schedule in daily(2, 30) {
+            runs(&schedule, utc("2026-03-28T12:00Z"), &["2026-03-29T01:30Z", "2026-03-30T00:30Z"]);
+        }
+        walk(utc("2026-03-28T23:00Z"), utc("2026-03-29T03:00Z"));
     }
 
     /// `at` comes as ISO-8601, local unless zoned, or as epoch milliseconds,

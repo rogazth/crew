@@ -3,10 +3,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crew_protocol::{Block, HarnessEvent, MessagePage};
+use crew_protocol::{Block, HarnessEvent, LastMessage, MessagePage, ToolDetail, ToolStatus};
 use tokio::task::AbortHandle;
 
 use crate::blocks::apply_event;
+use crate::last_message;
 use crate::session;
 use crate::store::{now_millis, Store};
 
@@ -35,6 +36,10 @@ struct Live {
     /// Fingerprints of the rows already in `messages`, so a flush writes the
     /// blocks that moved instead of the whole transcript.
     synced: Vec<u64>,
+    /// The last message the windows were told of.
+    last: Option<LastMessage>,
+    /// A bot talks: what it wrote between calls is not a message.
+    bot: bool,
 }
 
 #[derive(Clone)]
@@ -79,24 +84,15 @@ impl TranscriptHub {
 
     fn hydrate(&self, session_id: &str) -> Live {
         let blocks = self.store.with(|conn| crate::messages::all(conn, session_id)).unwrap_or_default();
-        let status = session::get(&self.store, session_id.to_string())
-            .ok()
-            .flatten()
-            .map(|row| row.status)
-            .unwrap_or_else(|| "idle".into());
+        let session = session::get(&self.store, session_id.to_string()).ok().flatten();
+        let bot = session.as_ref().is_some_and(|row| row.kind == "bot");
+        let status = session.map(|row| row.status).unwrap_or_else(|| "idle".into());
         // From the blocks just read, not a second pass over the same rows:
         // fingerprints() re-runs the whole SELECT and re-parses every payload.
         let synced = blocks.iter().map(crate::messages::fingerprint).collect();
-        Live {
-            blocks,
-            working: status == "working" || status == "needs-input",
-            status,
-            synced,
-            seq: 0,
-            dirty: false,
-            save_gen: 0,
-            save: None,
-        }
+        let working = status == "working" || status == "needs-input";
+        let last = last_message::latest(&blocks, bot, working);
+        Live { bot, last, blocks, working, status, synced, seq: 0, dirty: false, save_gen: 0, save: None }
     }
 
     /// Make sure the session is in the map, without handing back a copy of it.
@@ -272,11 +268,17 @@ impl TranscriptHub {
                 | HarnessEvent::SystemMessage { .. }
                 // A card the user settled: what they decided is not to be lost to a restart.
                 | HarnessEvent::ConfirmResolved { .. }
+        ) || matches!(
+            // What the user typed shows under the chat's name at once, not when the reply pauses.
+            &event,
+            HarnessEvent::UserMessage { hidden, from_bot: None, .. } if *hidden != Some(true)
         );
         let (seq, emit_event) = {
             let mut map = self.lock();
             let row = map.entry(session_id.to_string()).or_insert_with(|| self.hydrate(session_id));
             row.blocks = apply_event(std::mem::take(&mut row.blocks), event.clone());
+            // Here and not in `apply_event`: a history read from a CLI's file is applied long after it happened.
+            time_tool(&mut row.blocks, &event, now_millis());
             row.seq += 1;
             row.dirty = true;
             (row.seq, event.clone())
@@ -337,6 +339,26 @@ impl TranscriptHub {
         if let Some(events) = self.events() {
             events.status(session_id, status, provider_session_id, updated_at);
         }
+        // A turn that is over makes a message of its last words.
+        if status != "working" && status != "needs-input" {
+            self.flush(session_id);
+            self.announce(session_id);
+        }
+    }
+
+    /// Tells whoever shows the session that its last message is another one. A routine's run is in no list.
+    fn announce(&self, session_id: &str) {
+        let moved = {
+            let mut map = self.lock();
+            let Some(row) = map.get_mut(session_id) else { return };
+            let last = last_message::latest(&row.blocks, row.bot, row.working);
+            let moved = row.last != last;
+            row.last = last;
+            moved
+        };
+        if moved && !session::is_run_id(session_id) {
+            self.store.session_changed(session_id);
+        }
     }
 
     pub fn flush(&self, session_id: &str) {
@@ -365,6 +387,10 @@ impl TranscriptHub {
                 // with an empty cache so it rewrites what never arrived.
                 row.dirty = true;
             }
+        }
+        // After the write, so the row the windows are sent reads it.
+        if written {
+            self.announce(session_id);
         }
     }
 
@@ -427,6 +453,26 @@ impl TranscriptHub {
     }
 }
 
+/// The tool `event` ended, its own or a subagent's step, keeps how long it took.
+fn time_tool(blocks: &mut [Block], event: &HarnessEvent, now: i64) {
+    match event {
+        HarnessEvent::ToolUpdated { call_id, status: Some(status), .. } if *status != ToolStatus::Pending => {
+            let found = blocks.iter_mut().rev().find(|block| block.tool.as_ref().is_some_and(|tool| tool.call_id == *call_id));
+            let Some(block) = found else { return };
+            if let (Some(tool), Some(started)) = (block.tool.as_mut(), block.at) {
+                tool.duration_ms.get_or_insert((now - started).max(0));
+            }
+        }
+        HarnessEvent::SubagentEvent { call_id, event } => {
+            let agent = blocks.iter_mut().rev().filter_map(|block| block.tool.as_mut()).find(|tool| tool.call_id == *call_id);
+            if let Some(ToolDetail::Agent { steps: Some(steps), .. }) = agent.and_then(|tool| tool.detail.as_mut()) {
+                time_tool(steps, event, now);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,6 +509,101 @@ mod tests {
         assert_eq!(snap.blocks.iter().filter(|b| b.role == BlockRole::Assistant).count(), 1);
         let stored = store.with(|conn| crate::messages::all(conn, &session.id)).expect("read back");
         assert!(stored.iter().any(|block| block.text == "ok"));
+    }
+
+    /// The row carries the last message, and whoever shows it hears when it changes: not while a
+    /// reply is still streaming.
+    #[test]
+    fn the_session_is_told_of_a_new_last_message() {
+        let store = tmp_store();
+        let id = super::review_tests::bot(&store);
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let (heard, rows) = (told.clone(), store.clone());
+        store.set_listener(Arc::new(move |what| {
+            if let crate::store::Changed::Session(id) = what {
+                let row = session::get_listed(&rows, id.to_string()).unwrap().unwrap();
+                heard.lock().unwrap().push(row.last_message.map(|last| last.text));
+            }
+        }));
+        let hear = || std::mem::take(&mut *told.lock().unwrap());
+        let hub = TranscriptHub::new(store.clone());
+        hub.append_user(&id, "check the deploy", false, None, None);
+        assert_eq!(hear(), [Some("check the deploy".to_string())]);
+
+        hub.apply(&id, HarnessEvent::MessageDelta { text: "It is green.".into() });
+        hub.flush(&id);
+        assert_eq!(hear(), []);
+        assert_eq!(session::get_listed(&store, id.clone()).unwrap().unwrap().last_message.unwrap().text, "check the deploy");
+
+        hub.apply(&id, HarnessEvent::MessageCompleted {});
+        hub.apply(&id, HarnessEvent::TurnCompleted { usage: None });
+        assert_eq!(hear(), [Some("It is green.".to_string())]);
+
+        // A new hub reads where the last one left it, and has nothing to say.
+        let again = TranscriptHub::new(store.clone());
+        again.append_system(&id, "Stopped", crew_protocol::NoteKind::Note);
+        assert_eq!(hear(), []);
+        let listed = session::list(&store, session::get(&store, id.clone()).unwrap().unwrap().workspace_id).unwrap();
+        assert_eq!(listed[0].last_message.as_ref().map(|last| last.from.as_str()), Some("agent"));
+    }
+
+    #[test]
+    fn a_tool_that_ends_keeps_how_long_it_took() {
+        let store = tmp_store();
+        let id = super::review_tests::bot(&store);
+        let hub = TranscriptHub::new(store.clone());
+        let started = |call: &str| HarnessEvent::ToolStarted {
+            call_id: call.into(),
+            name: "bash".into(),
+            title: "ls".into(),
+            detail: None,
+        };
+        let ended = |call: &str| HarnessEvent::ToolUpdated {
+            call_id: call.into(),
+            title: None,
+            status: Some(ToolStatus::Completed),
+            detail: None,
+        };
+        hub.apply(&id, started("c1"));
+        hub.apply(&id, started("c2"));
+        thread::sleep(Duration::from_millis(20));
+        hub.apply(&id, ended("c1"));
+        hub.apply(&id, HarnessEvent::TurnCompleted { usage: None });
+        let stored = store.with(|conn| crate::messages::all(conn, &id)).unwrap();
+        let took: Vec<_> = stored.iter().map(|block| block.tool.as_ref().unwrap().duration_ms).collect();
+        assert!(took[0].is_some_and(|ms| (20..5_000).contains(&ms)), "{took:?}");
+        // Nobody saw the other end.
+        assert_eq!(took[1], None);
+    }
+
+    #[test]
+    fn a_bots_last_words_are_its_message_once_the_turn_is_over() {
+        let store = tmp_store();
+        let id = super::review_tests::bot(&store);
+        let workspace = session::get(&store, id.clone()).unwrap().unwrap().workspace_id;
+        let listed = || session::list(&store, workspace.clone()).unwrap()[0].last_message.clone().map(|last| last.text);
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let (heard, rows) = (told.clone(), store.clone());
+        store.set_listener(Arc::new(move |what| {
+            if let crate::store::Changed::Session(id) = what {
+                let row = session::get_listed(&rows, id.to_string()).unwrap().unwrap();
+                heard.lock().unwrap().push(row.last_message.map(|last| last.text));
+            }
+        }));
+        let hub = TranscriptHub::new(store.clone());
+        hub.append_user(&id, "check", false, None, None);
+        hub.set_status(&id, "working", None);
+        hub.apply(&id, HarnessEvent::MessageDelta { text: "It is green.".into() });
+        hub.apply(&id, HarnessEvent::MessageCompleted {});
+        hub.apply(&id, HarnessEvent::TurnCompleted { usage: None });
+        assert_eq!(listed().as_deref(), Some("check"));
+        hub.set_status(&id, "done", None);
+        assert_eq!(listed().as_deref(), Some("It is green."));
+        assert_eq!(*told.lock().unwrap(), [Some("check".to_string()), Some("It is green.".to_string())]);
+        // A write from anywhere else is read again too.
+        store.with(|conn| conn.execute("DELETE FROM messages WHERE session_id = ?1 AND pos > 1", [&id])).unwrap();
+        assert_eq!(listed().as_deref(), Some("check"));
+        assert_eq!(session::get(&store, id.clone()).unwrap().unwrap().last_message, None);
     }
 
     /// Whatever the provider, a request settled passes through `apply`, and the trace says
@@ -523,7 +664,7 @@ mod tests {
         let before = hub.window(&session.id, None, None);
         let seq = hub.emit_live(
             &session.id,
-            HarnessEvent::ContextUpdated { used: 10, window: Some(100), auto_compact_at: None, stale: None },
+            HarnessEvent::ContextUpdated { used: 10, window: Some(100), auto_compact_at: None, stale: None, reset: None },
         );
         assert_eq!(seq, before.seq + 1);
         assert_eq!(hub.window(&session.id, None, None).seq, seq);
@@ -808,6 +949,7 @@ mod cost_tests {
                 exit_code: Some(0),
                 output: Some("x".repeat(2048)),
             }),
+            duration_ms: None,
         });
         block
     }
@@ -878,6 +1020,7 @@ mod window_review {
                 exit_code: Some(0),
                 output: Some("x".repeat(2048)),
             }),
+            duration_ms: None,
         });
         block
     }

@@ -4,6 +4,7 @@
 //! that turns these into a session's turns is `turns/opencode.rs`. Shapes
 //! were read off 2.0.26 (`scratchpad/opencode-api/live`, step 5 §4).
 
+use crew_protocol::{ApprovalRemember, RememberRule};
 use std::collections::HashMap;
 
 use crew_protocol::{CommandEntry, EditHunk, McpServer, McpState, Question, QuestionOption, ToolDetail, ToolStatus, TurnUsage};
@@ -480,6 +481,35 @@ pub struct Ask {
     pub tool: String,
     pub title: String,
     pub input: Value,
+    /// Whether "always" would save anything, when opencode says.
+    pub always: Option<bool>,
+    pub remember: Option<ApprovalRemember>,
+}
+
+/// "Allow always" saves the patterns in `save` for the project, for good (opencode 2, Permissions).
+fn remembered(action: &str, patterns: &[&str]) -> Option<ApprovalRemember> {
+    let rules: Vec<RememberRule> = patterns
+        .iter()
+        .map(|pattern| {
+            let (covers, value) = match *pattern {
+                "*" => ("all", None),
+                text if action == "shell" => match text.strip_suffix(" *").filter(|words| !words.contains('*')) {
+                    Some(words) => ("prefix", Some(words)),
+                    None if text.contains('*') => ("pattern", Some(text)),
+                    None => ("command", Some(text)),
+                },
+                text => match (action, text.strip_suffix("/*").filter(|start| !start.contains('*'))) {
+                    ("webfetch", Some(site)) if site.contains("://") => ("domain", site.split_once("://").map(|(_, host)| host)),
+                    ("external_directory", Some(folder)) => ("folder", Some(folder)),
+                    _ if text.contains('*') => ("pattern", Some(text)),
+                    ("edit" | "read", _) => ("file", Some(text)),
+                    _ => ("pattern", Some(text)),
+                },
+            };
+            RememberRule::new(action, covers, value, pattern)
+        })
+        .collect();
+    (!rules.is_empty()).then(|| ApprovalRemember { until: "project".into(), rules })
 }
 
 /// `permission.asked` names the action (`shell`, `edit`) and the resources it
@@ -495,7 +525,7 @@ pub fn ask_of(asked: &Value, calls: &HashMap<String, (String, Map<String, Value>
         .filter_map(|resource| resource.as_str().map(str::to_string))
         .collect();
     let call = asked.pointer("/source/id").and_then(Value::as_str).and_then(|id| calls.get(id));
-    let (tool, input) = match call {
+    let (tool, mut input) = match call {
         Some((name, input)) => (name.clone(), Value::Object(input.clone())),
         None => (action.clone(), json!({ "resources": resources })),
     };
@@ -508,8 +538,25 @@ pub fn ask_of(asked: &Value, calls: &HashMap<String, (String, Map<String, Value>
     };
     // An edit's card is decided by a parent that may edit: it names the
     // action, which is what `may_decide` reads.
-    let tool = if action == "edit" { action } else { tool };
-    Ask { tool, title, input }
+    let tool = if action == "edit" { action.clone() } else { tool };
+    // Asked for something other than the call's own work (a path outside the folder, by a shell), the call's
+    // arguments do not say what: the request does.
+    if let Some((name, _)) = call {
+        if action != *name {
+            let touched = asked.get("resources").cloned().unwrap_or_else(|| json!([]));
+            input["asks"] = json!({ "action": &action, "resources": touched });
+        }
+        let metadata = asked.get("metadata").filter(|said| said.as_object().is_some_and(|map| !map.is_empty()));
+        if let (Some(metadata), None) = (metadata, input.get("metadata")) {
+            input["metadata"] = metadata.clone();
+        }
+    }
+    let save: Option<Vec<&str>> =
+        asked.get("save").and_then(Value::as_array).map(|rows| rows.iter().filter_map(Value::as_str).collect());
+    // Said to save nothing, "always" would be this once.
+    let always = save.as_ref().is_some_and(Vec::is_empty).then_some(false);
+    let remember = save.and_then(|patterns| remembered(&action, &patterns));
+    Ask { tool, title, input, always, remember }
 }
 
 /// A form's fields as the questions Crew's card asks, each with its key.
@@ -735,6 +782,29 @@ mod tests {
 
     /// Each status says the state Crew shows; a failure or a login keeps the
     /// provider's words, clipped, and a connected server keeps none.
+    #[test]
+    fn a_call_asking_for_something_else_says_what() {
+        let input = json!({ "command": "cat /etc/hosts" }).as_object().unwrap().clone();
+        let calls = HashMap::from([("c1".to_string(), ("shell".to_string(), input))]);
+        let asked = json!({ "action": "external_directory", "resources": ["/etc/*"], "source": { "id": "c1" } });
+        assert_eq!(ask_of(&asked, &calls).input["asks"], json!({ "action": "external_directory", "resources": ["/etc/*"] }));
+    }
+
+    #[test]
+    fn always_says_the_patterns_saved_for_the_project() {
+        let asked =
+            |action: &str, save: Value| ask_of(&json!({ "action": action, "resources": [], "save": save }), &HashMap::new());
+        let said = asked("shell", json!(["git status *", "make", "*"])).remember.expect("rules");
+        assert_eq!(said.until, "project");
+        let seen: Vec<_> = said.rules.iter().map(|rule| (rule.covers.as_str(), rule.value.as_deref())).collect();
+        assert_eq!(seen, [("prefix", Some("git status")), ("command", Some("make")), ("all", None)]);
+        let rules = asked("webfetch", json!(["https://opencode.ai/*"])).remember.unwrap().rules;
+        assert_eq!((rules[0].covers.as_str(), rules[0].value.as_deref()), ("domain", Some("opencode.ai")));
+        assert_eq!(asked("shell", json!([])).always, Some(false));
+        let unsaid = ask_of(&json!({ "action": "shell", "resources": ["ls"] }), &HashMap::new());
+        assert_eq!((unsaid.always, unsaid.remember), (None, None));
+    }
+
     #[test]
     fn mcp_servers_map_opencodes_statuses_to_crews_states() {
         let answer = json!({

@@ -419,11 +419,11 @@ async fn always_never_and_the_user_himself() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn stopping_a_session_bars_it_from_the_tab() {
+async fn stopping_a_session_bars_it_until_its_next_turn() {
     let daemon = daemon("stop");
     daemon.setting("browser.user_access", "always");
     let mut window = Window::open(&daemon.handle, &daemon.workspace).await;
-    let (_, ada) = daemon.session("Ada");
+    let (ada_id, ada) = daemon.session("Ada");
     daemon.call(&ada, "browser_snapshot", snapshot()).await.expect("drives it");
     // "Take back" is a stop.
     window.request("browser_lease_release", json!({ "tab": "browser:a" })).await;
@@ -434,9 +434,18 @@ async fn stopping_a_session_bars_it_from_the_tab() {
     );
     let leases = window.request("browser_leases_list", json!({})).await;
     assert_eq!(leases["leases"], json!([]), "the stopped session holds nothing");
+    // Nor any other of their tabs.
+    let open = json!({ "url": "http://localhost:5173/", "browser": "user" });
+    assert_eq!(daemon.call(&ada, "open_tab", open).await, Err(STOPPED.into()));
     // Another session may take it.
     let (_, bob) = daemon.session("Bob");
     daemon.call(&bob, "browser_snapshot", snapshot()).await.expect("bob");
+    daemon.call(&bob, "release_tab", json!({})).await.expect("release");
+    // Taking its leave back is a stop too, and its next turn starts anew.
+    daemon.handle.set_session_status(&ada_id, "idle");
+    daemon.call(&ada, "browser_snapshot", snapshot()).await.expect("in its next turn");
+    window.request("browser_grant_revoke", json!({ "sessionId": ada_id })).await;
+    assert_eq!(daemon.call(&ada, "browser_snapshot", snapshot()).await, Err(STOPPED.into()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -570,85 +579,44 @@ async fn a_late_allow_never_runs_the_stale_call() {
     assert_eq!(calls.iter().map(|call| call["tool"].as_str().unwrap_or("")).collect::<Vec<_>>(), ["browser_snapshot"]);
 }
 
-/// The request of a subagent, while it waits on its parent.
-async fn asked_of_parent(window: &mut Window, session: &str) -> Value {
-    loop {
-        let request = window.asked_for_session(session).await;
-        if request["parentId"].is_string() {
-            return request;
-        }
+/// Only the user lets a session in. A parent passes on the leave it has and
+/// none that it does not, whatever its autonomy: neither by a decision nor by
+/// having started it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parent_passes_on_only_the_leave_it_has() {
+    for autonomy in ["full", "auto"] {
+        let daemon = daemon(&format!("parent-{autonomy}"));
+        daemon.handle.browser().access().set_call_wait(Duration::from_secs(20));
+        let mut window = Window::open(&daemon.handle, &daemon.workspace).await;
+        let (ada_id, ada) = daemon.session_with("Ada", autonomy);
+        let (helper_id, helper) = daemon.child_with(&ada_id, "Helper", autonomy);
+        let (_, other) = daemon.child(&ada_id, "Other");
+        let asking = |token: &str| {
+            let (socket, token) = (daemon.bridge.socket_path(), token.to_string());
+            tokio::task::spawn_blocking(move || call(&socket, &token, "browser_snapshot", snapshot()))
+        };
+
+        let hers = asking(&helper);
+        let request = window.asked_for_session(&helper_id).await;
+        assert!(request.get("parentId").is_none(), "it went to its parent: {request}");
+        let letters = crew_core::mailbox::pending(&daemon.store, &ada_id).expect("letters");
+        assert!(!letters.iter().any(|letter| letter.kind == "approval"), "{letters:?}");
+        let refused = daemon.call(&ada, "send_message", json!({ "to": helper_id, "decision": "allow" })).await;
+        assert!(refused.as_ref().is_err_and(|e| e.contains("only the user gives")), "{refused:?}");
+        assert!(!hers.is_finished(), "nobody has answered yet");
+        window.answer(&request, true).await;
+        assert_eq!(hers.await.expect("join"), Ok(format!("browser_snapshot\n{GRANTED}")));
+        daemon.call(&helper, "release_tab", json!({})).await.expect("release");
+
+        // The helper's is not Ada's. Ada's own is for all she starts.
+        let hers = asking(&ada);
+        let request = window.asked_for_session(&ada_id).await;
+        window.answer(&request, true).await;
+        hers.await.expect("join").expect("hers");
+        daemon.call(&ada, "release_tab", json!({})).await.expect("release");
+        assert_eq!(daemon.call(&other, "browser_snapshot", snapshot()).await, Ok("browser_snapshot".into()));
+        window.not_asked().await;
     }
-}
-
-/// A subagent asks the session that started it, which lets it in when it runs
-/// with full autonomy. The grant covers the subagent alone: not its parent,
-/// and not a sibling.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_subagent_asks_its_parent_and_a_full_parent_lets_it_in() {
-    let daemon = daemon("parent-yes");
-    daemon.handle.browser().access().set_call_wait(Duration::from_secs(20));
-    let mut window = Window::open(&daemon.handle, &daemon.workspace).await;
-    let (ada_id, ada) = daemon.session("Ada");
-    let (helper_id, helper) = daemon.child(&ada_id, "Helper");
-    let (other_id, other) = daemon.child(&ada_id, "Other");
-
-    let asking = {
-        let (socket, token) = (daemon.bridge.socket_path(), helper.clone());
-        tokio::task::spawn_blocking(move || call(&socket, &token, "browser_snapshot", snapshot()))
-    };
-    let request = asked_of_parent(&mut window, &helper_id).await;
-    assert_eq!(request["parentId"], ada_id.as_str());
-    let letters = crew_core::mailbox::pending(&daemon.store, &ada_id).expect("letters");
-    assert!(
-        letters.iter().any(|letter| letter.kind == "approval" && letter.text.contains("user's own browser")),
-        "Ada was asked: {letters:?}"
-    );
-    daemon.call(&ada, "send_message", json!({ "to": helper_id, "decision": "allow" })).await.expect("allowed");
-    assert_eq!(asking.await.expect("join"), Ok(format!("browser_snapshot\n{GRANTED}")));
-    // Answered: the letter has nothing left to ask, unless the parent's turn already took it.
-    let gone = crew_core::mailbox::waiting(&daemon.store, &ada_id).expect("letters");
-    assert!(!gone.iter().any(|letter| letter.kind == "approval"), "the answered request's letter stayed: {gone:?}");
-    daemon.call(&helper, "release_tab", json!({})).await.expect("release");
-
-    // Not Ada's own grant, nor her other subagent's: each still asks.
-    let theirs = {
-        let (socket, token) = (daemon.bridge.socket_path(), other.clone());
-        tokio::task::spawn_blocking(move || call(&socket, &token, "browser_snapshot", snapshot()))
-    };
-    let request = window.asked_for_session(&other_id).await;
-    window.answer(&request, false).await;
-    assert_eq!(theirs.await.expect("join"), Err(DECLINED.into()));
-    let hers = {
-        let (socket, token) = (daemon.bridge.socket_path(), ada.clone());
-        tokio::task::spawn_blocking(move || call(&socket, &token, "browser_snapshot", snapshot()))
-    };
-    let request = window.asked_for_session(&ada_id).await;
-    assert!(request.get("parentId").is_none(), "{request}");
-    window.answer(&request, true).await;
-    hers.await.expect("join").expect("hers");
-}
-
-/// A parent without full autonomy cannot let a subagent in, so it is not
-/// asked: the request goes up on the user's screen at once, and the parent
-/// cannot allow it.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_subagent_of_a_parent_without_full_autonomy_asks_the_user() {
-    let daemon = daemon("parent-no");
-    daemon.handle.browser().access().set_call_wait(Duration::from_secs(20));
-    let mut window = Window::open(&daemon.handle, &daemon.workspace).await;
-    let (bea_id, bea) = daemon.session_with("Bea", "auto");
-    let (helper_id, helper) = daemon.child_with(&bea_id, "Helper", "auto");
-
-    let asking = {
-        let (socket, token) = (daemon.bridge.socket_path(), helper.clone());
-        tokio::task::spawn_blocking(move || call(&socket, &token, "browser_snapshot", snapshot()))
-    };
-    let request = window.asked_for_session(&helper_id).await;
-    assert!(request.get("parentId").is_none(), "it went to the parent: {request}");
-    let refused = daemon.call(&bea, "send_message", json!({ "to": helper_id, "decision": "allow" })).await;
-    assert!(refused.as_ref().is_err_and(|e| e.contains("full autonomy")), "{refused:?}");
-    window.answer(&request, true).await;
-    asking.await.expect("join").expect("the user let it in");
 }
 
 /// A request waits as long as the turn that made it: when the turn ends,
@@ -676,19 +644,18 @@ async fn a_turn_ending_withdraws_its_request() {
     assert!(window.drain_calls().is_empty(), "nothing reached the user's browser");
 }
 
-/// Without the user's leave, a session sees which sites their tabs are on, no more.
+/// Without the user's leave, a session hears how many tabs they have, and not where.
 #[tokio::test(flavor = "multi_thread")]
-async fn without_a_grant_the_users_tabs_show_their_host_only() {
-    let daemon = daemon("host-only");
+async fn without_a_grant_the_users_tabs_are_only_counted() {
+    let daemon = daemon("count-only");
     daemon.handle.browser().access().set_grant(Duration::from_secs(60));
     let mut window = Window::open(&daemon.handle, &daemon.workspace).await;
     let strip = json!({ "tabs": [{ "id": "browser:a", "kind": "browser", "url": "https://bank.example/accounts?id=7", "title": "My Bank" }] });
     window.request("state_set", json!({ "key": format!("tabs:{}", daemon.workspace), "value": strip.to_string() })).await;
     let (_, ada) = daemon.session("Ada");
     let listed = daemon.call(&ada, "list_tabs", json!({})).await.expect("list");
-    assert!(listed.contains("browser:a") && listed.contains("bank.example"), "{listed}");
-    assert!(!listed.contains("accounts") && !listed.contains("id=7") && !listed.contains("My Bank"), "{listed}");
-    assert!(listed.contains("Asking to use one of the user's tabs shows the rest."), "{listed}");
+    assert!(listed.starts_with("The user has 1 tab here, on a site you may not see."), "{listed}");
+    assert!(!listed.contains("bank") && !listed.contains("Bank") && !listed.contains("browser:a"), "{listed}");
     let asking = {
         let (socket, token) = (daemon.bridge.socket_path(), ada.clone());
         tokio::task::spawn_blocking(move || call(&socket, &token, "browser_snapshot", snapshot()))

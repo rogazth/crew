@@ -530,6 +530,43 @@ pub struct PtySpawn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub anywhere: Option<bool>,
+    /// The workspace it is opened for, for `pty_list`. Without it crewd goes by the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workspace_id: Option<String>,
+}
+
+/// The answer of `pty_info`: what a terminal's shell is at.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct PtyInfo {
+    /// The program that has the terminal; null while the shell itself waits.
+    pub program: Option<String>,
+    /// The shell's folder.
+    pub folder: Option<String>,
+    /// Anything but the shell runs in it: in front, in the background or stopped.
+    pub busy: bool,
+}
+
+/// One running terminal, as `pty_list` gives it.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct PtyEntry {
+    pub id: String,
+    pub pid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workspace_id: Option<String>,
+    #[ts(type = "number")]
+    pub started_at: i64,
+    /// Since when no window has watched it; null while one does.
+    #[ts(type = "number | null")]
+    pub unattended_since: Option<i64>,
+    pub program: Option<String>,
+    pub folder: Option<String>,
+    pub busy: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
@@ -798,6 +835,118 @@ pub enum RuleOrigin {
     Dreaming,
 }
 
+/// `library_list`: the files that went through a conversation, the last one
+/// first. A bot's are those of all its sessions.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct Library {
+    pub files: Vec<LibraryFile>,
+}
+
+/// One file of a conversation's library.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct LibraryFile {
+    /// Its id, as the agents' `library` tool says it: `f3`.
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    #[ts(type = "number")]
+    pub size: u64,
+    /// When it was last sent, in epoch milliseconds.
+    #[ts(type = "number")]
+    pub sent_at: i64,
+    /// Whether the user gave it, and not the agent.
+    pub given: bool,
+}
+
+/// `library_workspace`: a page of the files of all of a workspace's
+/// conversations on a machine, the last one first. File types are extensions,
+/// lowercase and without the dot: the window says what kind each is.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct LibraryAsk {
+    pub workspace_id: String,
+    /// `next` of the page before this one.
+    #[serde(default)]
+    #[ts(optional)]
+    pub before: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub limit: Option<u32>,
+    /// Looked for in the names of files and of who made them.
+    #[serde(default)]
+    #[ts(optional)]
+    pub query: Option<String>,
+    /// Only files of these types.
+    #[serde(default)]
+    #[ts(optional)]
+    pub only: Option<Vec<String>>,
+    /// None of these types.
+    #[serde(default)]
+    #[ts(optional)]
+    pub except: Option<Vec<String>>,
+    /// Only those of one `LibrarySource`, or `you`: the ones the user gave.
+    #[serde(default)]
+    #[ts(optional)]
+    pub from: Option<String>,
+}
+
+/// What `library_workspace` answers.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspaceLibrary {
+    pub files: Vec<WorkspaceFile>,
+    /// Asks for the files after these, as `before`; null when there are none.
+    pub next: Option<String>,
+    /// The types there are in the whole library, however it was asked for.
+    pub types: Vec<String>,
+    /// Who there are files from, the last first.
+    pub sources: Vec<LibrarySource>,
+}
+
+/// A bot, across its sessions, or a chat with what it started. `you` is the user's own.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct LibrarySource {
+    pub id: String,
+    pub name: String,
+    pub bot: bool,
+}
+
+/// One file of a workspace's library.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspaceFile {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    #[ts(type = "number")]
+    pub size: u64,
+    #[ts(type = "number")]
+    pub sent_at: i64,
+    /// Whether the user gave it, and not an agent.
+    pub given: bool,
+    /// The `LibrarySource` it went through.
+    pub from: String,
+    /// The conversation it came in; null when that one is gone or is not one to open.
+    pub session_id: Option<String>,
+    /// It is no longer on the disk.
+    pub missing: bool,
+}
+
+/// `library_place`: where in its conversation a file came, for going there.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct LibraryPlace {
+    /// The message's position, as `messages_page` counts; null when none names it.
+    #[ts(type = "number | null")]
+    pub pos: Option<i64>,
+}
+
 /// What the user wrote about a workspace for every session and bot in it:
 /// its description and its rules, oldest first.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -989,6 +1138,37 @@ pub struct RoutineRunNow {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct RoutineRuns {
+    pub routine_id: String,
+}
+
+/// One run of a routine, as `routine_runs` lists it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct RoutineRunRecord {
+    pub id: String,
+    #[ts(type = "number")]
+    pub started_at: i64,
+    /// Null while it runs.
+    #[ts(type = "number | null")]
+    pub finished_at: Option<i64>,
+    #[ts(type = "\"running\" | \"ok\" | \"error\" | \"skipped\"")]
+    pub status: String,
+    #[ts(type = "\"schedule\" | \"manual\"")]
+    pub trigger: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+    /// What the run told the user; absent when it said nothing, or its report is no longer kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub report: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[ts(export, export_to = "../../../src/lib/protocol.ts")]
 pub struct Key {
     pub key: String,
@@ -1054,6 +1234,20 @@ pub struct WorktreesChanged {
 pub struct PathContents {
     pub path: String,
     pub contents: String,
+    /// Write only if the file still has the text of this stamp (`stampOf` in
+    /// `src/lib/fileText.ts`); empty, only if there is no file. A daemon that
+    /// does not know it writes anyway, and answers null.
+    #[serde(default)]
+    #[ts(optional)]
+    pub expect: Option<String>,
+}
+
+/// What `write_text_file` answers when it did not fail.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WroteText {
+    /// The file was not the one expected: it is as it was, and nothing was written.
+    pub conflict: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
@@ -1438,6 +1632,24 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub folder: Option<String>,
+    /// The last thing said in its chat; absent before the first, and from a daemon that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_message: Option<LastMessage>,
+}
+
+/// A chat's last message, as a list shows it under a name.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct LastMessage {
+    /// One line of at most 140 characters, without markdown marks.
+    pub text: String,
+    #[ts(type = "number")]
+    pub at: i64,
+    /// `user` or `agent`.
+    #[ts(type = "\"user\" | \"agent\"")]
+    pub from: String,
 }
 
 /// A session's last event, as a chip reads it. With the status: `working`
@@ -1497,6 +1709,10 @@ pub struct ScheduledRoutine {
     pub routine: Routine,
     pub session: Session,
     pub cwd: String,
+    /// The zone of the machine whose clock it runs on; absent when it has no name, or from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub time_zone: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
@@ -1793,6 +2009,26 @@ pub struct BrowserCall {
     #[serde(default)]
     #[ts(optional, type = "number")]
     pub timeout_ms: Option<u64>,
+    /// The session that asks. The host keeps its own list of whom the user let
+    /// in and goes by this: it refuses a call that names nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub caller: Option<BrowserCaller>,
+}
+
+/// The session a `browser-call` is for.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct BrowserCaller {
+    pub session_id: String,
+    pub name: String,
+    /// Whoever started it, and so on up: leave that one of them has covers it.
+    pub parents: Vec<String>,
+    /// Milliseconds since its turn first used the browser: one the user stopped
+    /// may ask again in a turn that began after.
+    #[ts(type = "number")]
+    pub turn_ms: u64,
 }
 
 /// The host's answer to one `browser-call`. `result` is an array of MCP
@@ -1810,6 +2046,10 @@ pub struct BrowserResult {
     #[serde(default)]
     #[ts(optional)]
     pub error: Option<String>,
+    /// The host did not let it run: nothing was done, and a tab it was to open is not there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused: Option<bool>,
 }
 
 /// Who is driving a tab, and until when unless they call again.
@@ -1866,7 +2106,7 @@ pub struct BrowserAccessRequest {
     pub session_name: String,
     pub workspace_id: String,
     /// The session that started the asking one, while the request waits on
-    /// it; none once it is the user's to answer (or always was).
+    /// it. Only an older Crew asks a session first: here it is the user's to answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parent_id: Option<String>,
@@ -1878,6 +2118,10 @@ pub struct BrowserAccessRequest {
     pub title: String,
     /// The tab's page, or the page it wants to open.
     pub url: String,
+    /// The page comes from the session's own browser, with its sign-in to that site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub signs_in: Option<bool>,
     #[ts(type = "number")]
     pub created_at: i64,
 }
@@ -1996,6 +2240,11 @@ pub struct BrowserHostRegister {
     /// It answers each `browser-call` with `browser_ack` as it arrives.
     #[serde(default)]
     pub acks: bool,
+    /// It keeps its own list of whom the user let in: it says which sessions
+    /// may see each page (`BrowserHostPage::seen_by`), and asks the user itself
+    /// where that list does not have the caller.
+    #[serde(default)]
+    pub guards: bool,
 }
 
 /// A browser tab in one of this Mac's strips: what `browser_pages_list`
@@ -2007,8 +2256,13 @@ pub struct BrowserHostPage {
     pub page_id: String,
     /// The strip: the workspace id, or `<workspace>@<worktree path>`.
     pub context: String,
+    /// Empty, and the title too, for a page no session here may see.
     pub url: String,
     pub title: String,
+    /// The sessions the user let see the page's site. None: the host keeps no such list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seen_by: Option<Vec<String>>,
 }
 
 /// Every tab a host shows for this machine's workspaces, replacing the last list.
@@ -2026,6 +2280,11 @@ pub struct BrowserHostPages {
 pub struct BrowserAck {
     #[ts(type = "number")]
     pub call_id: u64,
+    /// The host waits on the user before it runs the call, or no longer does:
+    /// that wait is outside the call's own time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asking: Option<bool>,
 }
 
 /// A browser tool run as the user, from the window or `crew`.

@@ -172,7 +172,13 @@ fn redact_destinations(text: &str) -> String {
 
 /// A tool's error for the trace: what `error_text` keeps, with every quoted
 /// part dropped too, since a tool quotes back the names and text it was given.
-pub fn tool_error_text(error: &str) -> String {
+/// A browser tool's may be a page's own words, or what was typed in it, with
+/// no quotes around them: only its size is kept. `browser_tool` is the window's
+/// call for any of them.
+pub fn tool_error_text(tool: &str, error: &str) -> String {
+    if tool == "browser_tool" || crate::browser_tools::is_browser_tool(tool) {
+        return format!("withheld, {} bytes", error.len());
+    }
     redact_quoted(&error_text(error))
 }
 
@@ -323,6 +329,14 @@ pub mod capture {
 mod tests {
     use super::capture;
     use super::*;
+
+    #[test]
+    fn a_browser_tools_error_keeps_nothing_of_the_page() {
+        for tool in ["browser_evaluate", "browser_act", "browser_tool"] {
+            assert_eq!(tool_error_text(tool, "Error: my balance is 1,200"), "withheld, 26 bytes");
+        }
+        assert_eq!(tool_error_text("read_session", "No session \"abc\""), "No session \"…\"");
+    }
 
     #[test]
     fn parse_errors_lose_the_value_they_quote() {

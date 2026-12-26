@@ -757,10 +757,7 @@ impl TurnHost {
     /// letter delivered.
     fn opencode_read(&self, session_id: &str, steer: Steer) {
         for event in steer.read() {
-            if let HarnessEvent::UserMessage { letter_id: Some(id), .. } = &event {
-                let _ = mailbox::delivered(&self.store, std::slice::from_ref(id));
-            }
-            self.transcripts.apply(session_id, event);
+            self.apply_one(session_id, event);
         }
     }
 
@@ -1204,7 +1201,8 @@ impl TurnHost {
                 name: ask.tool,
                 title: ask.title,
                 input: Some(ask.input),
-                always: None,
+                always: ask.always,
+                remember: ask.remember,
             },
         );
         self.child_asks(session_id, asked);

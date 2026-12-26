@@ -42,6 +42,8 @@ pub struct Options {
     pub google: Option<String>,
     /// Say the sign-in takes `prompt=select_account`.
     pub account_picker: bool,
+    /// Have no sign-in at all, and take this key instead.
+    pub key: Option<String>,
 }
 
 impl Default for Options {
@@ -53,6 +55,7 @@ impl Default for Options {
             confidential: false,
             google: None,
             account_picker: false,
+            key: None,
         }
     }
 }
@@ -261,6 +264,9 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Recorded
 fn handle(state: &mut State, req: &Recorded) -> Reply {
     let (path, query) = req.path.split_once('?').unwrap_or((&req.path, ""));
     let base = state.url.clone();
+    if state.opts.key.is_some() && path != "/mcp" {
+        return reply(404, json!({ "error": "not_found" }));
+    }
     match (req.method.as_str(), path) {
         ("GET", "/.well-known/oauth-protected-resource/mcp") => reply(
             200,
@@ -500,6 +506,9 @@ fn google_token(state: &mut State, email: &str, form: &HashMap<String, String>) 
 
 fn bearer(state: &State, req: &Recorded) -> bool {
     let token = req.header("authorization").and_then(|h| h.strip_prefix("Bearer ")).unwrap_or_default();
+    if let Some(key) = &state.opts.key {
+        return token == key;
+    }
     state.access.get(token).is_some_and(|(grant, until)| Instant::now() < *until && !state.revoked.contains(grant))
 }
 

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::caller::{Caller, CallerKind};
 use crate::routine::{self, Routine};
-use crate::schedule::{describe_schedule, local_time, next_run, parse_schedule, schedule_help, validate_schedule, Schedule};
+use crate::schedule::{describe_schedule, local_time, parse_schedule, schedule_help, validate_schedule, Schedule};
 use crate::session::{self, Session};
 use crate::store::{now_millis, Store};
 use crate::transcript::TranscriptHub;
@@ -994,7 +994,7 @@ pub fn handle(host: &Host<'_>, caller: &Caller, method: &str, params: Value) -> 
             match &outcome {
                 Ok(_) => tracing::info!(%tool, %caller_kind, session_id, duration_ms, "tool.call"),
                 Err(error) => {
-                    tracing::warn!(%tool, %caller_kind, session_id, duration_ms, error = %crate::trace::tool_error_text(error), "tool.failed")
+                    tracing::warn!(%tool, %caller_kind, session_id, duration_ms, error = %crate::trace::tool_error_text(name, error), "tool.failed")
                 }
             }
             match outcome {
@@ -1566,8 +1566,7 @@ fn save_routine(
             ));
         }
     }
-    let next = if enabled { next_run(&schedule, now) } else { None };
-    let row = routine::upsert(
+    let row = routine::save(
         store,
         id.clone(),
         target.id.clone(),
@@ -1575,7 +1574,7 @@ fn save_routine(
         enabled,
         prompt,
         schedule.to_json(),
-        next,
+        None,
         caller.session_id().map(str::to_string),
     )?;
     if Some(target.id.as_str()) != caller.session_id() {
@@ -1788,6 +1787,7 @@ mod tests {
             parent_name: None,
             user_seen: 0,
             last_event: None,
+            last_message: None,
         })
     }
 

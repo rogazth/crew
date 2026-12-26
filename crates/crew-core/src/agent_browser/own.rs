@@ -996,6 +996,18 @@ impl OwnBrowser {
                 Ok(text(format!("Clicked {}. Now at {}", node.label, page.location().0)))
             }
             "browser_fill" => self.fill(page, uids, args),
+            "browser_attach" => {
+                let node = target(page, uids, str_arg(args, "uid"))?;
+                let files = args["files"].as_array().map_or(0, Vec::len);
+                page_conn(page)
+                    .send(
+                        Some(&node.session),
+                        "DOM.setFileInputFiles",
+                        json!({ "backendNodeId": node.backend_id, "files": args["files"] }),
+                    )
+                    .map_err(|e| node_error(&e, &node.label))?;
+                Ok(text(format!("Attached {files} file{} to {}.", if files == 1 { "" } else { "s" }, node.label)))
+            }
             "browser_type" => {
                 let typed = str_arg(args, "text");
                 if typed.is_empty() {

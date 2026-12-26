@@ -894,6 +894,7 @@ fn proto_session(row: &crew_core::session::Session) -> proto::Session {
         limit_until: row.limit_until,
         wakes_at: row.wakes_at,
         folder: row.folder.clone(),
+        last_message: row.last_message.clone(),
     }
 }
 
@@ -937,7 +938,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
             }
         }
         crew_core::store::Changed::Session(id) => {
-            if let Ok(Some(row)) = session::get(&rows, id.to_string()) {
+            if let Ok(Some(row)) = session::get_listed(&rows, id.to_string()) {
                 heard.emit("session-updated", SessionUpdated { session: proto_session(&row) });
             }
         }
@@ -990,7 +991,6 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     let to_all = hub.clone();
     browser.own().set_on_change(Arc::new(move |all| to_all.emit("agent-browser-tabs", all)));
     let _ = hub.turn_end.set(browser.clone());
-    // A subagent asks its parent for the user's browser before the user.
     turns.attach_browser_access(browser.access());
     config.pty.set_events(hub.clone());
     let _ = hub.unwatch.set(Box::new(config.pty.unwatcher()));
@@ -1696,7 +1696,7 @@ async fn handle_text(hosts: &Hosts, hub: &Arc<Hub>, client_id: u64, text: &str) 
     if request.method == "browser_host_register" {
         let hello = parse::<proto::BrowserHostRegister>(request.params).unwrap_or_default();
         hub.hush(client_id);
-        let hello = crew_core::browser_relay::Hello { name: hello.name, acks: hello.acks };
+        let hello = crew_core::browser_relay::Hello { name: hello.name, acks: hello.acks, guards: hello.guards };
         hosts.browser.relay().register_host(client_id, hello);
         let leases = hosts.browser.leases().list(app_state::now_millis());
         return Some(encode(&match json(leases) {
@@ -1706,7 +1706,10 @@ async fn handle_text(hosts: &Hosts, hub: &Arc<Hub>, client_id: u64, text: &str) 
     }
     if request.method == "browser_ack" {
         if let Ok(ack) = parse::<proto::BrowserAck>(request.params) {
-            hosts.browser.relay().ack(client_id, ack.call_id);
+            match ack.asking {
+                Some(on) => hosts.browser.relay().asking(client_id, ack.call_id, on),
+                None => hosts.browser.relay().ack(client_id, ack.call_id),
+            }
         }
         return None;
     }
@@ -1725,6 +1728,7 @@ async fn handle_text(hosts: &Hosts, hub: &Arc<Hub>, client_id: u64, text: &str) 
                     context: page.context,
                     url: page.url,
                     title: page.title,
+                    seen_by: page.seen_by,
                 })
                 .collect();
             hosts.browser.relay().set_pages(client_id, pages)
@@ -1736,6 +1740,9 @@ async fn handle_text(hosts: &Hosts, hub: &Arc<Hub>, client_id: u64, text: &str) 
     }
     if request.method == "browser_result" {
         let result = parse::<proto::BrowserResult>(request.params).and_then(|answer| {
+            if answer.refused == Some(true) {
+                return hosts.browser.relay().refuse(client_id, answer.call_id, answer.error.unwrap_or_default());
+            }
             let outcome = if answer.ok {
                 Ok(answer.result.unwrap_or(Value::Null))
             } else {
@@ -1766,6 +1773,8 @@ const HOT_METHODS: &[&str] = &[
     "pty_write",
     "pty_resize",
     "pty_ack",
+    "pty_info",
+    "pty_list",
     "ping",
     "machine_metrics",
     "daemon_info",
@@ -1803,6 +1812,7 @@ const HOT_METHODS: &[&str] = &[
     "browser_host_pages",
     "usage_read",
     "mailbox_pending",
+    "routine_runs",
 ];
 
 /// A hot call slower than this is worth a line anyway.
@@ -1835,7 +1845,13 @@ fn session_of(params: &Value) -> Option<&str> {
 fn rpc_done(method: &str, started: Instant, error: Option<&String>) {
     let duration_ms = crew_core::trace::ms(started.elapsed());
     match error {
-        Some(error) => tracing::warn!(method, duration_ms, error = %crew_core::trace::error_text(error), "rpc.failed"),
+        Some(error) => {
+            let error = match method {
+                "browser_tool" => crew_core::trace::tool_error_text(method, error),
+                _ => crew_core::trace::error_text(error),
+            };
+            tracing::warn!(method, duration_ms, %error, "rpc.failed")
+        }
         None if !is_hot(method) || started.elapsed() >= SLOW_CALL => tracing::info!(method, duration_ms, "rpc.done"),
         None => tracing::debug!(method, duration_ms, "rpc.done"),
     }
@@ -2024,6 +2040,8 @@ async fn start_once(
                 // The send was refused, so the id must not count as spent: the
                 // retry has to run, not be answered with the turn that never was.
                 let _ = messages::release_nonce(&store, &session_id, &nonce);
+            } else {
+                let _ = messages::keep_nonce(&store, &session_id, &nonce);
             }
             started
         })
@@ -2039,6 +2057,11 @@ fn json(value: impl serde::Serialize) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|e| e.to_string())
 }
 
+/// The provider and model a session runs, to tell whether a save changed them.
+fn model_of(store: &Store, id: &str) -> Option<(String, String)> {
+    session::get(store, id.to_string()).ok().flatten().map(|row| (row.provider, row.model))
+}
+
 /// Told to a window from before folders were linked, which still offers to bring one in.
 const BRING_IN_GONE: &str = "Crew works with your folder where it is now, so there is nothing to bring in. \
      This window is from an older version: update Crew, or quit it and open it again.";
@@ -2046,12 +2069,13 @@ const BRING_IN_GONE: &str = "Crew works with your folder where it is now, so the
 async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, String> {
     match method {
         "pty_spawn" => {
-            let PtySpawn { id, cwd, command, cols, rows, reuse, dark, anywhere } = parse(params)?;
+            let PtySpawn { id, cwd, command, cols, rows, reuse, dark, anywhere, workspace_id } = parse(params)?;
             let host = hosts.pty.clone();
             let store = hosts.store.clone();
-            let options = SpawnOptions { dark, ..SpawnOptions::default() };
             json(
                 block(move || {
+                    let workspace = workspace_id.or_else(|| workspace::holding(&store, &cwd));
+                    let options = SpawnOptions { dark, workspace, ..SpawnOptions::default() };
                     // A CLI signing in, or a shell to repair one, does as well in the home folder.
                     let stays = reuse == Some(true) && host.is_live(&id);
                     if command.is_empty() && anywhere != Some(true) && !stays {
@@ -2065,6 +2089,27 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                 })
                 .await?,
             )
+        }
+        "pty_info" => {
+            let proto::Id { id } = parse(params)?;
+            let host = hosts.pty.clone();
+            let at = block(move || host.at_work(&id)).await?;
+            json(proto::PtyInfo { program: at.program, folder: at.folder, busy: at.busy })
+        }
+        "pty_list" => {
+            let host = hosts.pty.clone();
+            let listed = block(move || Ok(host.list())).await?;
+            let entry = |row: crew_core::pty::PtyEntry| proto::PtyEntry {
+                id: row.id,
+                pid: row.pid,
+                workspace_id: row.workspace,
+                started_at: row.started_at,
+                unattended_since: row.unattended_since,
+                program: row.at_work.program,
+                folder: row.at_work.folder,
+                busy: row.at_work.busy,
+            };
+            json(listed.into_iter().map(entry).collect::<Vec<_>>())
         }
         "pty_write" => {
             let PtyWrite { id, data } = parse(params)?;
@@ -2270,7 +2315,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "session_get" => {
             let Id { id } = parse(params)?;
             let store = hosts.store.clone();
-            json(block(move || session::get(&store, id)).await?)
+            json(block(move || session::get_listed(&store, id)).await?)
         }
         "session_create" => {
             let p: SessionCreate = parse(params)?;
@@ -2332,10 +2377,15 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "session_set_options" => {
             let p: SessionOptions = parse(params)?;
             let store = hosts.store.clone();
+            let turns = hosts.turns.clone();
             let id = p.id.clone();
             let row = block(move || {
+                let before = model_of(&store, &id);
                 session::set_options(&store, p.id, p.model, p.effort, p.service_tier, p.autonomy)?;
-                session::get(&store, id)
+                if before != model_of(&store, &id) {
+                    turns.model_changed(&id);
+                }
+                session::get_listed(&store, id)
             })
             .await?;
             // Every window's composer shows the same chips.
@@ -2360,7 +2410,8 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                 }
                 turns.release(&p.id);
                 session::switch_provider(&store, p.id.clone(), p.provider, p.model, p.effort, p.service_tier, p.autonomy)?;
-                session::get(&store, p.id)
+                turns.model_changed(&p.id);
+                session::get_listed(&store, p.id)
             })
             .await?;
             if let Some(row) = row {
@@ -2371,9 +2422,14 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         "session_update" => {
             let p: SessionUpdate = parse(params)?;
             let store = hosts.store.clone();
+            let turns = hosts.turns.clone();
             let row = block(move || {
+                let before = model_of(&store, &p.id);
                 session::update(&store, p.id.clone(), p.name, p.provider, p.model, p.description, p.notifications, p.autonomy)?;
-                session::get(&store, p.id)
+                if before != model_of(&store, &p.id) {
+                    turns.model_changed(&p.id);
+                }
+                session::get_listed(&store, p.id)
             })
             .await?;
             // A bot moved to another CLI from its composer: every window shows the new chips.
@@ -2394,6 +2450,21 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let store = hosts.store.clone();
             let id = save.id.clone();
             json(block(move || bot_rules(&store, &id, Some(save))).await?)
+        }
+        "library_list" => {
+            let Id { id } = parse(params)?;
+            let store = hosts.store.clone();
+            json(block(move || Ok(proto::Library { files: crew_core::library::shown(&store, &id)? })).await?)
+        }
+        "library_workspace" => {
+            let ask: proto::LibraryAsk = parse(params)?;
+            let store = hosts.store.clone();
+            json(block(move || crew_core::library::workspace(&store, &ask)).await?)
+        }
+        "library_place" => {
+            let Id { id } = parse(params)?;
+            let store = hosts.store.clone();
+            json(block(move || Ok(proto::LibraryPlace { pos: crew_core::library::place_of(&store, &id)? })).await?)
         }
         "workspace_icon_get" => {
             let get: proto::WorkspaceIconGet = parse(params)?;
@@ -2566,7 +2637,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let p: RoutineUpsert = parse(params)?;
             let store = hosts.store.clone();
             let row = block(move || {
-                routine::upsert(&store, p.id, p.session_id, p.name, p.enabled, p.prompt, p.schedule, p.next_run_at, p.created_by)
+                routine::save(&store, p.id, p.session_id, p.name, p.enabled, p.prompt, p.schedule, p.next_run_at, p.created_by)
             })
             .await?;
             let scheduler = hosts.scheduler.clone();
@@ -2581,6 +2652,11 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             // Stops a run still going, so its report never lands in the bot's chat.
             block(move || scheduler.delete(id)).await?;
             Ok(Value::Null)
+        }
+        "routine_runs" => {
+            let proto::RoutineRuns { routine_id } = parse(params)?;
+            let store = hosts.store.clone();
+            json(block(move || routine::runs(&store, &routine_id)).await?)
         }
         "routine_run_now" => {
             let RoutineRunNow { routine_id } = parse(params)?;
@@ -2661,6 +2737,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                         context: page.context,
                         url: page.url,
                         title: page.title,
+                        seen_by: None,
                     })
                     .collect::<Vec<_>>(),
             )
@@ -2726,9 +2803,8 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             json(block(move || files::read_text(&path)).await?)
         }
         "write_text_file" => {
-            let PathContents { path, contents } = parse(params)?;
-            block(move || files::write_text(&path, &contents)).await?;
-            Ok(Value::Null)
+            let PathContents { path, contents, expect } = parse(params)?;
+            json(block(move || files::write_text(&path, &contents, expect.as_deref())).await?)
         }
         "path_exists" => {
             let PathArg { path } = parse(params)?;
@@ -3302,6 +3378,11 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let req: proto::ConnectorConnect = parse(params)?;
             json(hosts.connectors.run(move |c| async move { c.connect(req).await }).await?)
         }
+        "connector_key_set" => {
+            hosts.vault.owns_config()?;
+            let req: proto::ConnectorKeySet = parse(params)?;
+            json(hosts.connectors.run(move |c| async move { c.set_key(req).await }).await?)
+        }
         "vault_callback" => {
             hosts.vault.owns_config()?;
             let proto::VaultCallback { state, url } = parse(params)?;
@@ -3438,12 +3519,12 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
         }
         "browser_access_answer" => {
             let proto::BrowserAccessAnswer { request_id, allow } = parse(params)?;
-            hosts.browser.access().answer(&request_id, allow, crew_core::browser_access::Answerer::User)?;
+            hosts.browser.access().answer(&request_id, allow)?;
             Ok(Value::Null)
         }
         "browser_grant_revoke" => {
             let proto::BrowserGrantRevoke { session_id } = parse(params)?;
-            hosts.browser.access().revoke(&hosts.store, &session_id);
+            hosts.browser.revoke(&session_id);
             Ok(Value::Null)
         }
         // The user closed a tab: no agent's next call may bring it back.
@@ -3707,6 +3788,7 @@ mod tests {
                 reuse: None,
                 dark: None,
                 anywhere: None,
+                workspace_id: None,
             })
             .unwrap(),
         }
@@ -3943,6 +4025,24 @@ mod tests {
     }
 
     /// A window away when a terminal finished hears how, and one it never had is an error.
+    #[tokio::test]
+    async fn the_running_terminals_can_be_listed_and_asked_what_they_run() {
+        let dir = test_dir("pty-list");
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let spawn = serde_json::json!({ "id": "t", "cwd": dir.to_string_lossy(), "command": ["/bin/sh", "-c", "sleep 30"],
+            "cols": 80, "rows": 24, "workspaceId": "w1" });
+        rpc(&mut ws, 2, "pty_spawn", spawn).await;
+        let listed = rpc(&mut ws, 3, "pty_list", serde_json::json!({})).await.result.expect("list");
+        assert_eq!((listed[0]["id"].as_str(), listed[0]["workspaceId"].as_str()), (Some("t"), Some("w1")), "{listed}");
+        assert!(listed[0]["unattendedSince"].is_i64() && listed[0]["startedAt"].is_i64(), "{listed}");
+        let info = rpc(&mut ws, 4, "pty_info", serde_json::json!({ "id": "t" })).await.result.expect("info");
+        assert!(info["folder"].is_string() && info["busy"].is_boolean(), "{info}");
+        let gone = rpc(&mut ws, 5, "pty_info", serde_json::json!({ "id": "none" })).await;
+        assert!(!gone.ok);
+        rpc(&mut ws, 6, "pty_kill", serde_json::json!({ "id": "t" })).await;
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn pty_attach_says_a_terminal_ended_while_nobody_listened() {
         let dir = test_dir("pty-ended");
@@ -4034,6 +4134,7 @@ mod tests {
                     reuse: None,
                     dark: None,
                     anywhere: None,
+                    workspace_id: None,
                 })
                 .unwrap(),
             },
@@ -4101,6 +4202,7 @@ mod tests {
             reuse: None,
             dark: None,
             anywhere: None,
+            workspace_id: None,
         })
         .unwrap();
         let spawn = rpc(&mut ws, 1, "pty_spawn", params).await;
@@ -4140,6 +4242,7 @@ mod tests {
                     reuse: None,
                     dark: None,
                     anywhere: None,
+                    workspace_id: None,
                 })
                 .unwrap(),
             },
@@ -6995,6 +7098,7 @@ for line in sys.stdin:
                         reuse: None,
                         dark: None,
                         anywhere: None,
+                        workspace_id: None,
                     })
                     .unwrap(),
                 },

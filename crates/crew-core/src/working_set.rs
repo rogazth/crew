@@ -566,15 +566,27 @@ mod tests {
     fn named(name: &str, status: ToolStatus) -> Block {
         let mut block = new_block(BlockRole::Tool, "");
         let detail = ToolDetail::Output { text: "page text".into() };
-        block.tool =
-            Some(BlockTool { call_id: "c1".into(), name: name.into(), title: name.into(), status, detail: Some(detail) });
+        block.tool = Some(BlockTool {
+            call_id: "c1".into(),
+            name: name.into(),
+            title: name.into(),
+            status,
+            detail: Some(detail),
+            duration_ms: None,
+        });
         block
     }
 
     fn tool(title: &str, detail: ToolDetail, status: ToolStatus) -> Block {
         let mut block = new_block(BlockRole::Tool, "");
-        block.tool =
-            Some(BlockTool { call_id: "c1".into(), name: "bash".into(), title: title.into(), status, detail: Some(detail) });
+        block.tool = Some(BlockTool {
+            call_id: "c1".into(),
+            name: "bash".into(),
+            title: title.into(),
+            status,
+            detail: Some(detail),
+            duration_ms: None,
+        });
         block
     }
 
@@ -813,6 +825,7 @@ mod tests {
             input: None,
             decided: Some(ApprovalDecision::Deny),
             always: None,
+            remember: None,
         });
         let long = vec![
             named("Bash", ToolStatus::Completed),
@@ -1026,6 +1039,7 @@ mod tests {
                     input: Some("{\"action\": \"add\"}".into()),
                     output: Some(answer.into()),
                 }),
+                duration_ms: None,
             });
             block
         };
@@ -1057,6 +1071,7 @@ mod tests {
                     input: None,
                     output: Some(answer.into()),
                 }),
+                duration_ms: None,
             });
             block
         };

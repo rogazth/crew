@@ -4,6 +4,7 @@ use crew_protocol::{
     ApprovalDecision, AttachedFile, EditHunk, HarnessEvent, McpServer, McpSignIn, McpState, Question, QuestionOption,
     SubagentState, ToolDetail, ToolStatus, TurnUsage,
 };
+use crew_protocol::{ApprovalRemember, RememberRule};
 use serde_json::{json, Map, Value};
 
 use super::runtime::{Autonomy, InlineImage};
@@ -445,6 +446,43 @@ pub fn always_rules(suggestions: &[Value], cwd: &str) -> Vec<Value> {
         return Vec::new();
     }
     vec![add(Value::Array(edits))]
+}
+
+/// [`always_rules`] in words a window can say: each rule's tool and how much of it.
+pub fn remembered(always: &[Value]) -> Option<ApprovalRemember> {
+    let rules: Vec<RememberRule> = always
+        .iter()
+        .filter_map(|update| update.get("rules")?.as_array())
+        .flatten()
+        .filter_map(|rule| {
+            let tool = rule.get("toolName")?.as_str()?;
+            let Some(content) = rule.get("ruleContent").and_then(Value::as_str) else {
+                return Some(RememberRule::new(tool, "all", None, tool));
+            };
+            let written = format!("{tool}({content})");
+            let (covers, value) = if tool == "Bash" {
+                match content.strip_suffix(" *").or_else(|| content.strip_suffix(":*")) {
+                    Some(prefix) if !prefix.contains('*') => ("prefix", prefix),
+                    _ if content.contains('*') => ("pattern", content),
+                    _ => ("command", content),
+                }
+            } else if let Some(domain) = content.strip_prefix("domain:") {
+                ("domain", domain)
+            } else if let Some(path) = content.strip_prefix('/').filter(|path| path.starts_with('/')) {
+                // Two slashes are an absolute path; one is relative to the settings it is written in.
+                match path.strip_suffix("/**") {
+                    Some(folder) if !folder.contains('*') => ("folder", folder),
+                    _ if path.contains('*') => ("pattern", content),
+                    _ => ("file", path),
+                }
+            } else {
+                ("pattern", content)
+            };
+            Some(RememberRule::new(tool, covers, Some(value), &written))
+        })
+        .collect();
+    // `always_rules` gives them to the session alone.
+    (!rules.is_empty()).then(|| ApprovalRemember { until: "session".into(), rules })
 }
 
 pub fn parse_questions(input: &Map<String, Value>) -> Vec<Question> {
@@ -2711,6 +2749,30 @@ mod tests {
             json!([{ "toolName": "Edit", "ruleContent": "//tmp/x/**" }, { "toolName": "Edit", "ruleContent": "//private/tmp/x/**" }])
         );
         assert!(always_rules(&[mode], "").is_empty(), "no folder, no rule over everything");
+    }
+
+    #[test]
+    fn what_always_would_allow_is_said_rule_by_rule() {
+        let rules = json!([{ "type": "addRules", "behavior": "allow", "destination": "session", "rules": [
+            { "toolName": "Bash", "ruleContent": "git push *" }, { "toolName": "Bash", "ruleContent": "rm -rf dist" },
+            { "toolName": "Edit", "ruleContent": "//tmp/p/**" }, { "toolName": "WebFetch", "ruleContent": "domain:x.dev" },
+            { "toolName": "Read", "ruleContent": "/src/**" }, { "toolName": "mcp__mail__send" } ] }]);
+        let said = remembered(rules.as_array().unwrap()).expect("rules");
+        assert_eq!(said.until, "session");
+        let seen: Vec<_> =
+            said.rules.iter().map(|rule| (rule.covers.as_str(), rule.value.as_deref(), rule.rule.as_str())).collect();
+        assert_eq!(
+            seen,
+            [
+                ("prefix", Some("git push"), "Bash(git push *)"),
+                ("command", Some("rm -rf dist"), "Bash(rm -rf dist)"),
+                ("folder", Some("/tmp/p"), "Edit(//tmp/p/**)"),
+                ("domain", Some("x.dev"), "WebFetch(domain:x.dev)"),
+                ("pattern", Some("/src/**"), "Read(/src/**)"),
+                ("all", None, "mcp__mail__send"),
+            ]
+        );
+        assert_eq!(remembered(&[]), None);
     }
 
     #[test]

@@ -698,3 +698,134 @@ fn a_library_from_before_keeps_the_paths_it_gave() {
     let next = one(sent(&desk.store, &me, &[desk.write("notes.md", b"two")], false).unwrap());
     assert_eq!(leaf(&next.path), "notes-2.md");
 }
+
+#[test]
+fn the_window_is_told_what_was_given_and_what_was_made_the_last_first() {
+    let desk = desk();
+    let me = desk.session("bot", "Shop");
+    received(&desk.store, &me, vec![pasted("first")]);
+    let list = desk.write("prices.csv", b"cup,18");
+    sent(&desk.store, &me, &[list], false).unwrap();
+    // Somebody else's are not told.
+    received(&desk.store, &desk.session("terminal", "Other"), vec![pasted("theirs")]);
+
+    let shown = shown(&desk.store, &me.id).unwrap();
+    assert_eq!(shown.iter().map(|file| file.given).collect::<Vec<_>>(), [false, true]);
+    assert_eq!((shown[0].name.as_str(), shown[0].size, shown[0].id.as_str()), ("prices.csv", 6, "f2"));
+    assert!(shown[0].sent_at >= shown[1].sent_at);
+}
+
+fn all(store: &Store, ask: LibraryAsk) -> WorkspaceLibrary {
+    workspace(store, &ask).unwrap()
+}
+
+fn of(session: &Session) -> LibraryAsk {
+    LibraryAsk { workspace_id: session.workspace_id.clone(), ..Default::default() }
+}
+
+fn names(library: &WorkspaceLibrary) -> Vec<&str> {
+    library.files.iter().map(|file| file.name.as_str()).collect()
+}
+
+#[test]
+fn a_workspaces_library_has_every_conversations_files_by_pages() {
+    let desk = desk();
+    let ana = desk.session("bot", "Ána");
+    let chat = desk.session("terminal", "Kitchen");
+    received(&desk.store, &chat, vec![pasted("plan")]);
+    sent(&desk.store, &ana, &[desk.write("quote.pdf", b"q")], false).unwrap();
+    let guests = desk.write("guests.csv", b"g");
+    sent(&desk.store, &chat, std::slice::from_ref(&guests), false).unwrap();
+
+    let first = all(&desk.store, LibraryAsk { limit: Some(2), ..of(&ana) });
+    assert_eq!(names(&first), ["guests.csv", "quote.pdf"]);
+    assert_eq!(first.types, ["csv", "pdf", "png"]);
+    assert_eq!(
+        first.sources.iter().map(|s| (s.name.as_str(), s.bot)).collect::<Vec<_>>(),
+        [("Kitchen", false), ("Ána", true), ("You", false)]
+    );
+    assert_eq!(first.files[1].from, ana.id);
+    assert_eq!(first.files[0].session_id.as_deref(), Some(chat.id.as_str()));
+    let second = all(&desk.store, LibraryAsk { limit: Some(2), before: first.next.clone(), ..of(&ana) });
+    assert_eq!(second.files.len(), 1);
+    assert!(second.files[0].given && second.next.is_none());
+
+    // By who, with no case or accent, and by name.
+    assert_eq!(names(&all(&desk.store, LibraryAsk { query: Some("ana".into()), ..of(&ana) })), ["quote.pdf"]);
+    assert_eq!(names(&all(&desk.store, LibraryAsk { query: Some("GUEST".into()), ..of(&ana) })), ["guests.csv"]);
+    assert_eq!(names(&all(&desk.store, LibraryAsk { only: Some(vec!["pdf".into()]), ..of(&ana) })), ["quote.pdf"]);
+    assert_eq!(all(&desk.store, LibraryAsk { except: Some(vec!["pdf".into()]), ..of(&ana) }).files.len(), 2);
+    assert_eq!(names(&all(&desk.store, LibraryAsk { from: Some(chat.id.clone()), ..of(&ana) })), ["guests.csv"]);
+    assert_eq!(all(&desk.store, LibraryAsk { from: Some("you".into()), ..of(&ana) }).files.len(), 1);
+
+    // One that is not on the disk any more says so.
+    assert!(!first.files[0].missing);
+    std::fs::remove_file(&first.files[0].path).unwrap();
+    assert!(all(&desk.store, of(&ana)).files[0].missing);
+}
+
+#[test]
+fn a_file_is_found_in_the_message_it_came_in() {
+    let desk = desk();
+    let me = desk.session("terminal", "Chat");
+    let file = one(sent(&desk.store, &me, &[desk.write("a \"b\".md", b"x")], false).unwrap());
+    let id = all(&desk.store, of(&me)).files[0].id.clone();
+    assert_eq!(place_of(&desk.store, &id).unwrap(), None);
+    let extra = json!({ "files": [file] }).to_string();
+    desk.store
+        .with(|conn| conn.execute("INSERT INTO messages (session_id, pos, id, role, text, at, extra_json) VALUES (?1, 3, 'm', 'assistant', '', 0, ?2)", params![me.id, extra]))
+        .unwrap();
+    assert_eq!(place_of(&desk.store, &id).unwrap(), Some(3));
+}
+
+#[test]
+fn a_full_workspace_answers_its_first_page_fast() {
+    let desk = desk();
+    let me = desk.session("terminal", "Chat");
+    desk.store
+        .with_tx(|conn| {
+            let fail = |e: rusqlite::Error| e.to_string();
+            for n in 0..500 {
+                conn.execute(
+                    "INSERT INTO sessions (id, workspace_id, kind, name, provider, model, description, created_at, updated_at)
+                     VALUES (?1, ?2, 'terminal', ?3, 'claude', '', '', 0, 0)",
+                    params![format!("s{n}"), me.workspace_id, format!("Chat {n}")],
+                )
+                .map_err(fail)?;
+            }
+            let mut add = conn
+                .prepare(
+                    "INSERT INTO library_files (workspace_id, session_id, agent, direction, name, path, copy, kind, size, sent_at)
+                     VALUES (?1, ?2, 'x', 'agent', ?3, ?4, 1, 'file', 1, ?5)",
+                )
+                .map_err(fail)?;
+            for n in 0..20_000i64 {
+                add.execute(params![
+                    me.workspace_id,
+                    format!("s{}", n % 500),
+                    format!("quote {n}.pdf"),
+                    format!("/nowhere/{n}.pdf"),
+                    n
+                ])
+                .map_err(fail)?;
+            }
+            Ok::<_, String>(())
+        })
+        .unwrap();
+    let mut took = Vec::new();
+    let mut searched = Vec::new();
+    for _ in 0..5 {
+        let at = std::time::Instant::now();
+        let page = all(&desk.store, of(&me));
+        took.push(at.elapsed());
+        assert_eq!((page.files.len(), page.sources.len()), (90, 500));
+        let at = std::time::Instant::now();
+        all(&desk.store, LibraryAsk { query: Some("nothing like it".into()), ..of(&me) });
+        searched.push(at.elapsed());
+    }
+    took.sort();
+    searched.sort();
+    println!("first page of 20,000: {:?}; a search that finds nothing: {:?}", took[2], searched[2]);
+    let most = if cfg!(debug_assertions) { 500 } else { 50 };
+    assert!(took[2] < Duration::from_millis(most), "{:?}", took[2]);
+}

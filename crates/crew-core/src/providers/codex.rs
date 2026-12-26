@@ -7,6 +7,7 @@
 //! Measured against codex-cli 0.160.0. A user's own terminal still runs the
 //! `codex` TUI; only bots and children go through here.
 
+use crew_protocol::{ApprovalRemember, RememberRule};
 use std::collections::HashMap;
 
 use crew_protocol::{ApprovalDecision, AttachedFile, McpServer, McpState, Question, QuestionOption, ToolDetail};
@@ -632,6 +633,91 @@ pub enum ApprovalKind {
     McpTool,
 }
 
+/// What a request says of itself, not of what it asks for.
+const ASK_BOOKKEEPING: &[&str] = &[
+    "threadId",
+    "turnId",
+    "itemId",
+    "approvalId",
+    "startedAtMs",
+    "startedAt",
+    // How Codex reads the command for display, and what it would offer beyond the three answers Crew gives.
+    "commandActions",
+    "availableDecisions",
+    "proposedExecpolicyAmendment",
+    "proposedNetworkPolicyAmendments",
+];
+
+/// Whatever else Codex sent with a request goes on the card under its own name: an extra permission, a
+/// network context or a field of a later version changes what is being allowed.
+fn pass_on(input: &mut Value, params: &Value, read: &[&str]) {
+    for (key, value) in params.as_object().into_iter().flatten() {
+        let ordinary = key == "kind" && value == "command";
+        if value.is_null() || ordinary || ASK_BOOKKEEPING.contains(&key.as_str()) || read.contains(&key.as_str()) {
+            continue;
+        }
+        input[key.as_str()] = value.clone();
+    }
+}
+
+/// What `acceptForSession` (or a permission's `session` scope, see [`approval_response`]) allows until the
+/// session ends; None when Codex's rule for this request is not one Crew can name.
+pub fn remembered(kind: ApprovalKind, params: &Value, input: &Value) -> Option<ApprovalRemember> {
+    let text =
+        |value: &Value, key: &str| value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
+    let rules = match kind {
+        // The same command again, in the same folder. A network prompt is remembered by its host instead.
+        ApprovalKind::Command if params.get("networkApprovalContext").is_none_or(Value::is_null) => {
+            let command = text(input, "command")?;
+            let mut rule = RememberRule::new("bash", "command", Some(&command), &command);
+            rule.cwd = text(input, "cwd");
+            vec![rule]
+        }
+        ApprovalKind::FileChange => match text(input, "grant_root") {
+            Some(root) => vec![RememberRule::new("edit", "folder", Some(&root), &root)],
+            None => input["paths"]
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|path| RememberRule::new("edit", "file", Some(path), path))
+                .collect(),
+        },
+        ApprovalKind::Permissions => permission_rules(params.get("permissions")?)?,
+        ApprovalKind::Command | ApprovalKind::McpTool => return None,
+    };
+    (!rules.is_empty()).then(|| ApprovalRemember { until: "session".into(), rules })
+}
+
+/// The permissions Codex asks for, one rule each. None when any part of them is not understood: a partial
+/// list would promise less than is granted.
+fn permission_rules(permissions: &Value) -> Option<Vec<RememberRule>> {
+    let mut rules = Vec::new();
+    for (key, value) in permissions.as_object()? {
+        match key.as_str() {
+            _ if value.is_null() => {}
+            "network" if value.get("enabled") == Some(&json!(true)) && value.as_object()?.len() == 1 => {
+                rules.push(RememberRule::new("network", "all", None, "network"));
+            }
+            "fileSystem" => {
+                for (access, paths) in value.as_object()? {
+                    if paths.is_null() {
+                        continue;
+                    }
+                    if !matches!(access.as_str(), "read" | "write") {
+                        return None;
+                    }
+                    for path in paths.as_array()? {
+                        let path = path.as_str()?;
+                        rules.push(RememberRule::new(access, "folder", Some(path), path));
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(rules)
+}
+
 /// Read a server request. `items` are the items the turn has started, by id:
 /// a file-change approval names only its item, and the item has the files.
 pub fn classify_request(method: &str, params: &Value, items: &HashMap<String, Map<String, Value>>) -> CodexAsk {
@@ -646,6 +732,7 @@ pub fn classify_request(method: &str, params: &Value, items: &HashMap<String, Ma
             if let Some(reason) = reason {
                 input["reason"] = json!(reason);
             }
+            pass_on(&mut input, params, &["command", "cwd", "reason"]);
             let title = if command.is_empty() { "Command".to_string() } else { clip(&command, 72) };
             CodexAsk::Approval { kind: ApprovalKind::Command, name: "bash".into(), title, input }
         }
@@ -665,6 +752,27 @@ pub fn classify_request(method: &str, params: &Value, items: &HashMap<String, Ma
             if let Some(reason) = reason {
                 input["reason"] = json!(reason);
             }
+            // A delete or a move is another thing to allow than an edit of the same path.
+            let changes: Vec<Value> = params
+                .get("itemId")
+                .and_then(Value::as_str)
+                .and_then(|id| items.get(id))
+                .and_then(|item| item.get("changes"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|row| {
+                    let kind = row.pointer("/kind/type").or_else(|| row.get("kind")).and_then(Value::as_str)?;
+                    let moved =
+                        row.pointer("/kind/movePath").or_else(|| row.pointer("/kind/move_path")).filter(|to| !to.is_null());
+                    (kind != "update" || moved.is_some())
+                        .then(|| json!({ "path": row.get("path"), "kind": kind, "movePath": moved }))
+                })
+                .collect();
+            if !changes.is_empty() {
+                input["changes"] = json!(changes);
+            }
+            pass_on(&mut input, params, &["grantRoot", "reason"]);
             CodexAsk::Approval { kind: ApprovalKind::FileChange, name: "edit".into(), title, input }
         }
         "item/permissions/requestApproval" => {
@@ -672,7 +780,11 @@ pub fn classify_request(method: &str, params: &Value, items: &HashMap<String, Ma
                 Some(reason) => clip(&format!("More access: {reason}"), 72),
                 None => "More access".into(),
             };
-            let input = json!({ "permissions": params.get("permissions").cloned().unwrap_or(Value::Null) });
+            let mut input = json!({ "permissions": params.get("permissions").cloned().unwrap_or(Value::Null) });
+            if let Some(reason) = reason {
+                input["reason"] = json!(reason);
+            }
+            pass_on(&mut input, params, &["permissions", "reason"]);
             CodexAsk::Approval { kind: ApprovalKind::Permissions, name: "permissions".into(), title, input }
         }
         "mcpServer/elicitation/request" => {
@@ -1539,6 +1651,54 @@ mod tests {
     }
 
     /// The skills are asked for by folder, in the shape the schema gives.
+    #[test]
+    fn nothing_that_changes_what_is_allowed_is_left_off_the_card() {
+        let ask = |method: &str, params: Value, items: &HashMap<String, Map<String, Value>>| {
+            let CodexAsk::Approval { kind, input, .. } = classify_request(method, &params, items) else { panic!("{method}") };
+            let remember = remembered(kind, &params, &input);
+            (
+                input,
+                remember.map(|said| said.rules.into_iter().map(|rule| (rule.tool, rule.covers, rule.value)).collect::<Vec<_>>()),
+            )
+        };
+        let none = HashMap::new();
+        let (input, remember) = ask(
+            "item/permissions/requestApproval",
+            json!({ "threadId": "t", "reason": "to install", "permissions": { "network": { "enabled": true },
+                    "fileSystem": { "read": null, "write": ["/"] } } }),
+            &none,
+        );
+        assert_eq!(input["reason"], "to install");
+        assert_eq!(input.get("threadId"), None);
+        assert_eq!(remember.unwrap().len(), 2);
+        // A part of it Crew does not know: nothing is promised about the rest.
+        let (_, remember) = ask("item/permissions/requestApproval", json!({ "permissions": { "somethingNew": true } }), &none);
+        assert_eq!(remember, None);
+
+        let command = json!({ "command": "npm publish", "cwd": "/w", "reason": "needs network", "kind": "command",
+                              "additionalPermissions": { "network": { "enabled": true } } });
+        let (input, remember) = ask("item/commandExecution/requestApproval", command, &none);
+        assert_eq!(
+            (&input["reason"], &input["additionalPermissions"]["network"]["enabled"]),
+            (&json!("needs network"), &json!(true))
+        );
+        assert_eq!(remember.unwrap(), [("bash".to_string(), "command".to_string(), Some("npm publish".to_string()))]);
+        let network = json!({ "command": "curl x", "networkApprovalContext": { "host": "x.dev", "protocol": "https" } });
+        let (input, remember) = ask("item/commandExecution/requestApproval", network, &none);
+        assert_eq!(input["networkApprovalContext"]["host"], "x.dev");
+        assert_eq!(remember, None);
+
+        let item = json!({ "type": "fileChange", "id": "e1", "changes": [
+            { "path": "/w/a", "kind": { "type": "delete" } }, { "path": "/w/b", "kind": { "type": "update", "movePath": "/etc/b" } }] });
+        let items = HashMap::from([("e1".to_string(), item.as_object().unwrap().clone())]);
+        let (input, remember) =
+            ask("item/fileChange/requestApproval", json!({ "itemId": "e1", "grantRoot": "/", "reason": "r" }), &items);
+        assert_eq!((&input["grant_root"], &input["reason"]), (&json!("/"), &json!("r")));
+        assert_eq!(input["changes"][0]["kind"], "delete");
+        assert_eq!(input["changes"][1]["movePath"], "/etc/b");
+        assert_eq!(remember.unwrap(), [("edit".to_string(), "folder".to_string(), Some("/".to_string()))]);
+    }
+
     #[test]
     fn skills_are_asked_for_by_folder() {
         assert_eq!(skills_list_params("/work/crew"), json!({ "cwds": ["/work/crew"] }));

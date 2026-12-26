@@ -293,6 +293,22 @@ pub struct ConnectorConnect {
     pub workspaces: Option<Vec<String>>,
 }
 
+/// `connector_key_set`: signs an account in with a key the person was given,
+/// for a server with no sign-in of its own. No `Debug`: nothing prints the key.
+#[derive(Serialize, Deserialize, Clone, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct ConnectorKeySet {
+    pub connector_id: String,
+    /// Another key for this account; `None` adds an account.
+    pub account_id: Option<String>,
+    /// Empty for a server that asks for nothing.
+    pub key: String,
+    /// The workspaces a new account is for; `None` is every one.
+    #[serde(default)]
+    pub workspaces: Option<Vec<String>>,
+}
+
 /// What the window opens for a sign-in, in the person's browser. Crew hears
 /// the redirect to `redirect_uri` and hands its URL to `vault_callback`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]

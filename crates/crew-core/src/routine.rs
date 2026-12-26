@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+
+use crew_protocol::RoutineRunRecord;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::schedule::{describe_schedule, Schedule};
+use crate::schedule::{describe_schedule, next_run, parse_schedule, time_zone, Schedule};
 use crate::session::{folder, row_to_session, Session, SESSION_COLUMNS, SESSION_COLUMN_COUNT, STARTED_IN};
 use crate::store::{now_millis, Store};
 
@@ -31,6 +34,9 @@ pub struct ScheduledRoutine {
     pub routine: Routine,
     pub session: Session,
     pub cwd: String,
+    /// The zone of the machine whose clock it runs on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
 }
 
 const ROUTINE_COLUMNS: &str =
@@ -76,7 +82,7 @@ pub fn list(store: &Store) -> Result<Vec<ScheduledRoutine>, String> {
             let routine = row_to_routine(row, 0)?;
             let session = row_to_session(row, ROUTINE_COLUMN_COUNT)?;
             let cwd = folder(session.worktree.as_deref(), row.get(ROUTINE_COLUMN_COUNT + SESSION_COLUMN_COUNT)?);
-            Ok(ScheduledRoutine { routine, session, cwd })
+            Ok(ScheduledRoutine { routine, session, cwd, time_zone: time_zone() })
         })?;
         rows.collect()
     })
@@ -100,6 +106,7 @@ pub fn scheduled(store: &Store, id: String) -> Result<Option<ScheduledRoutine>, 
                     routine: row_to_routine(row, 0)?,
                     cwd: folder(session.worktree.as_deref(), row.get(ROUTINE_COLUMN_COUNT + SESSION_COLUMN_COUNT)?),
                     session,
+                    time_zone: time_zone(),
                 })
             })
             .optional()
@@ -118,23 +125,135 @@ pub fn upsert(
     next_run_at: Option<i64>,
     created_by: Option<String>,
 ) -> Result<Routine, String> {
+    write(store, id, session_id, name, enabled, prompt, schedule, created_by, |_| next_run_at)
+}
+
+/// The user's or an agent's save, with the next run by this machine's clock. It stays as it was unless the
+/// schedule or the switch changed, so a new name or prompt does not restart an interval. `sent` is what the
+/// client computed, used only for a schedule this daemon cannot read.
+#[allow(clippy::too_many_arguments)]
+pub fn save(
+    store: &Store,
+    id: Option<String>,
+    session_id: String,
+    name: String,
+    enabled: bool,
+    prompt: String,
+    schedule: String,
+    sent: Option<i64>,
+    created_by: Option<String>,
+) -> Result<Routine, String> {
+    let read = parse_schedule(&schedule);
+    let raw = schedule.clone();
+    write(store, id, session_id, name, enabled, prompt, schedule, created_by, move |before| {
+        if !enabled {
+            return None;
+        }
+        let same =
+            |row: &&Routine| row.enabled && (row.schedule == raw || (read.is_some() && parse_schedule(&row.schedule) == read));
+        match (before.filter(same).and_then(|row| row.next_run_at), &read) {
+            (Some(kept), _) => Some(kept),
+            (None, Some(schedule)) => next_run(schedule, now_millis()),
+            (None, None) => sent,
+        }
+    })
+}
+
+/// `next` is asked, with the row as it is, under the same lock that writes: a run that fires meanwhile is
+/// not undone.
+#[allow(clippy::too_many_arguments)]
+fn write(
+    store: &Store,
+    id: Option<String>,
+    session_id: String,
+    name: String,
+    enabled: bool,
+    prompt: String,
+    schedule: String,
+    created_by: Option<String>,
+    next: impl FnOnce(Option<&Routine>) -> Option<i64>,
+) -> Result<Routine, String> {
     let now = now_millis();
     let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let moved = moves(store, &id, &session_id)?;
     store.with(|conn| {
-        conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        let by_id = format!("SELECT {ROUTINE_COLUMNS} FROM routines r WHERE r.id = ?1");
+        let before = tx.prepare_cached(&by_id)?.query_row(params![id], |row| row_to_routine(row, 0)).optional()?;
+        let next_run_at = next(before.as_ref());
+        // What its old bot was not yet told is in that bot's chat: the new one did not say it.
+        if moved {
+            tx.execute("UPDATE routine_reports SET told = 1 WHERE routine_id = ?1", params![id])?;
+        }
+        tx.execute(
             "INSERT INTO routines
                (id, session_id, name, enabled, prompt, schedule, next_run_at, created_by, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?9, ?8, ?8)
              ON CONFLICT(id) DO UPDATE SET
-               name = excluded.name, enabled = excluded.enabled, prompt = excluded.prompt,
+               session_id = excluded.session_id, name = excluded.name, enabled = excluded.enabled, prompt = excluded.prompt,
                schedule = excluded.schedule, next_run_at = excluded.next_run_at,
                created_by = COALESCE(routines.created_by, excluded.created_by),
                updated_at = excluded.updated_at",
             params![id, session_id, name, enabled, prompt, schedule, next_run_at, now, created_by],
         )?;
-        conn.prepare_cached(&format!("SELECT {ROUTINE_COLUMNS} FROM routines r WHERE r.id = ?1"))?
-            .query_row(params![id], |row| row_to_routine(row, 0))
+        let saved = tx.prepare_cached(&by_id)?.query_row(params![id], |row| row_to_routine(row, 0))?;
+        tx.commit()?;
+        Ok(saved)
     })
+}
+
+/// Whether saving routine `id` for `session_id` takes it from another bot. Only a bot of the same
+/// workspace can be given it.
+fn moves(store: &Store, id: &str, session_id: &str) -> Result<bool, String> {
+    let from: Option<String> = store.with(|conn| {
+        conn.prepare_cached("SELECT session_id FROM routines WHERE id = ?1")?.query_row(params![id], |row| row.get(0)).optional()
+    })?;
+    let Some(from) = from.filter(|from| from != session_id) else { return Ok(false) };
+    let workspace = crate::session::get(store, from)?.map(|owner| owner.workspace_id);
+    let takes = crate::session::get(store, session_id.to_string())?
+        .is_some_and(|to| to.kind == "bot" && Some(to.workspace_id) == workspace);
+    if !takes {
+        return Err("A routine can only move to a bot of its own workspace.".into());
+    }
+    Ok(true)
+}
+
+/// The history of a routine, newest first, each run with what it told the user.
+pub fn runs(store: &Store, routine_id: &str) -> Result<Vec<RoutineRunRecord>, String> {
+    let found = store.with(|conn| {
+        let raw: Option<String> = conn
+            .prepare_cached("SELECT runs_json FROM routines WHERE id = ?1")?
+            .query_row(params![routine_id], |row| row.get(0))
+            .optional()?;
+        let reports: HashMap<String, String> = conn
+            .prepare_cached("SELECT run_id, text FROM routine_reports WHERE routine_id = ?1")?
+            .query_map(params![routine_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(raw.map(|raw| (raw, reports)))
+    })?;
+    let (raw, mut reports) = found.ok_or_else(|| format!("No routine {routine_id}"))?;
+    Ok(parse_runs(&raw)
+        .into_iter()
+        .map(|run| RoutineRunRecord {
+            report: reports.remove(&run.id),
+            status: match run.status {
+                RunStatus::Running => "running",
+                RunStatus::Ok => "ok",
+                RunStatus::Error => "error",
+                RunStatus::Skipped => "skipped",
+            }
+            .into(),
+            trigger: match run.trigger {
+                RunTrigger::Schedule => "schedule",
+                RunTrigger::Manual => "manual",
+            }
+            .into(),
+            id: run.id,
+            started_at: run.started_at,
+            finished_at: run.finished_at,
+            error: run.error,
+        })
+        .collect())
 }
 
 /// Switch a routine off and clear its next run: a once routine that has fired.
@@ -384,9 +503,19 @@ pub fn set_notes(store: &Store, routine_id: &str, text: &str) -> Result<(), Stri
 pub fn add_report(store: &Store, routine: &Routine, run_id: &str, text: &str, at: i64) -> Result<(), String> {
     store.with(|conn| {
         conn.prepare_cached(
-            "INSERT INTO routine_reports (id, routine_id, run_id, routine_name, at, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            // A run of a routine that moved while it ran posted in the old bot's chat.
+            "INSERT INTO routine_reports (id, routine_id, run_id, routine_name, at, text, told)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE((SELECT session_id <> ?7 FROM routines WHERE id = ?2), 0))",
         )?
-        .execute(params![uuid::Uuid::new_v4().to_string(), routine.id, run_id, routine.name, at, text])?;
+        .execute(params![
+            uuid::Uuid::new_v4().to_string(),
+            routine.id,
+            run_id,
+            routine.name,
+            at,
+            text,
+            routine.session_id
+        ])?;
         conn.prepare_cached(
             "DELETE FROM routine_reports WHERE routine_id = ?1 AND id NOT IN
                (SELECT id FROM routine_reports WHERE routine_id = ?1 ORDER BY at DESC, rowid DESC LIMIT ?2)",
@@ -760,6 +889,110 @@ mod tests {
         assert!(untold_for_bot(&store, &routine.session_id).unwrap().is_empty());
         // What a run reads is not what was told: the reports are still there for the next run.
         assert_eq!(last_reports(&store, &routine.id, 5).unwrap().len(), 2);
+    }
+
+    fn saved(store: &Store, row: &Routine, name: &str, schedule: &Schedule, enabled: bool, sent: Option<i64>) -> Option<i64> {
+        let id = Some(row.id.clone());
+        let bot = row.session_id.clone();
+        save(store, id, bot, name.into(), enabled, "p".into(), schedule.to_json(), sent, None).expect("save").next_run_at
+    }
+
+    #[test]
+    fn a_save_computes_the_next_run_and_keeps_it_unless_the_schedule_or_the_switch_changed() {
+        let store = store();
+        let row = a_routine(&store);
+        let half = Schedule::Interval { minutes: 30 };
+        // Renamed, with a time a client computed: neither restarts the count.
+        assert_eq!(saved(&store, &row, "Renamed", &half, true, Some(9_999)), Some(1_000));
+        let before = now_millis();
+        let hourly = saved(&store, &row, "Renamed", &Schedule::Interval { minutes: 60 }, true, Some(9_999)).unwrap();
+        assert!(hourly >= before + 3_600_000 && hourly <= now_millis() + 3_600_000, "{hourly}");
+        assert_eq!(saved(&store, &row, "Renamed", &half, false, Some(9_999)), None);
+        assert!(saved(&store, &row, "Renamed", &half, true, None).unwrap() > before);
+        // Once has its own date, and a date gone has no next run.
+        let at = before + 600_000;
+        assert_eq!(saved(&store, &row, "Once", &Schedule::Once { at }, true, Some(1)), Some(at));
+        assert_eq!(saved(&store, &row, "Once", &Schedule::Once { at: before - 1 }, true, Some(1)), None);
+        let unread = save(&store, None, row.session_id.clone(), "x".into(), true, "p".into(), "{}".into(), Some(7), None);
+        assert_eq!(unread.unwrap().next_run_at, Some(7));
+    }
+
+    /// A bot of the workspace of `owner`.
+    fn another_bot(store: &Store, owner: &str, name: &str) -> String {
+        let workspace = crate::session::get(store, owner.into()).unwrap().unwrap().workspace_id;
+        crate::session::create(store, workspace, "bot".into(), name.into(), "claude".into(), "m".into(), "".into(), "ask".into())
+            .expect("bot")
+            .id
+    }
+
+    fn save_for(store: &Store, routine: &Routine, session_id: &str) -> Result<Routine, String> {
+        let (id, name, prompt) = (Some(routine.id.clone()), routine.name.clone(), routine.prompt.clone());
+        upsert(store, id, session_id.into(), name, true, prompt, routine.schedule.clone(), routine.next_run_at, None)
+    }
+
+    #[test]
+    fn a_routine_moves_to_another_bot_with_its_history_and_notes() {
+        let store = store();
+        let routine = a_routine(&store);
+        let next = another_bot(&store, &routine.session_id, "Writer");
+        record_run(&store, &routine.id, Some(1), Some(2), &run("one", RunStatus::Ok)).unwrap();
+        set_notes(&store, &routine.id, "stopped at page 3").unwrap();
+        add_report(&store, &routine, "one", "all green", 5).unwrap();
+
+        assert_eq!(save_for(&store, &routine, &next).unwrap().session_id, next);
+        assert!(list_for_session(&store, routine.session_id.clone()).unwrap().is_empty());
+        assert_eq!(list_for_session(&store, next.clone()).unwrap().len(), 1);
+        assert_eq!(notes(&store, &routine.id).unwrap(), "stopped at page 3");
+        assert_eq!(runs(&store, &routine.id).unwrap()[0].report.as_deref(), Some("all green"));
+        // The new bot is not told it said what the old one did, nor what a run still going then posts.
+        add_report(&store, &routine, "two", "posted in the old chat", 6).unwrap();
+        assert!(untold_for_bot(&store, &next).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_routine_moves_only_to_a_bot_of_its_workspace() {
+        let store = store();
+        let routine = a_routine(&store);
+        let elsewhere = a_routine(&store).session_id;
+        let workspace = crate::session::get(&store, routine.session_id.clone()).unwrap().unwrap().workspace_id;
+        let terminal = crate::session::create(
+            &store,
+            workspace,
+            "terminal".into(),
+            "Shell".into(),
+            "claude".into(),
+            "m".into(),
+            "".into(),
+            "ask".into(),
+        )
+        .unwrap()
+        .id;
+        for target in [elsewhere.as_str(), terminal.as_str(), "nobody"] {
+            let refused = save_for(&store, &routine, target).unwrap_err();
+            assert_eq!(refused, "A routine can only move to a bot of its own workspace.", "{target}");
+        }
+        assert_eq!(list_for_session(&store, routine.session_id.clone()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn runs_come_newest_first_with_the_report_of_those_that_said_something() {
+        let store = store();
+        let routine = a_routine(&store);
+        record_run(&store, &routine.id, Some(1), None, &run("silent", RunStatus::Ok)).unwrap();
+        record_run(&store, &routine.id, Some(2), None, &run("said", RunStatus::Ok)).unwrap();
+        record_run(&store, &routine.id, None, None, &run("going", RunStatus::Running)).unwrap();
+        add_report(&store, &routine, "said", "the deploy is out", 3).unwrap();
+
+        let listed = runs(&store, &routine.id).unwrap();
+        let seen: Vec<_> = listed.iter().map(|run| (run.id.as_str(), run.status.as_str(), run.report.as_deref())).collect();
+        assert_eq!(seen, [("going", "running", None), ("said", "ok", Some("the deploy is out")), ("silent", "ok", None)]);
+        let wire = serde_json::to_value(&listed[0]).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({ "id": "going", "startedAt": 1, "finishedAt": null, "status": "running", "trigger": "schedule" })
+        );
+        assert!(runs(&store, &a_routine(&store).id).unwrap().is_empty());
+        assert_eq!(runs(&store, "nothing").unwrap_err(), "No routine nothing");
     }
 
     /// Reports go with their routine.

@@ -161,6 +161,23 @@ pub fn open_terminal_in(store: &Store, folder: &str) -> Result<(), String> {
     Err(format!("This terminal’s folder can’t be found: {folder}. Put it back where it was, or open another terminal."))
 }
 
+/// The workspace whose folders hold `folder`, the closest when they nest.
+pub fn holding(store: &Store, folder: &str) -> Option<String> {
+    let folder = std::path::Path::new(folder);
+    let rows: Vec<(String, String, String)> = store
+        .with(|conn| {
+            conn.prepare_cached("SELECT id, path, COALESCE(root, '') FROM workspaces")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect()
+        })
+        .ok()?;
+    rows.into_iter()
+        .flat_map(|(id, path, root)| [(id.clone(), path), (id, root)])
+        .filter(|(_, own)| !own.is_empty() && folder.starts_with(own))
+        .max_by_key(|(_, own)| own.len())
+        .map(|(id, _)| id)
+}
+
 const COLUMNS: &str = "id, name, path, created_at, slug, COALESCE(root, '')";
 
 pub fn list(store: &Store) -> Result<Vec<Workspace>, String> {

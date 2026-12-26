@@ -439,16 +439,15 @@ fn has_skipped_dir(relative: &str) -> bool {
     relative.split('/').any(|segment| SKIPPED_DIRS.contains(&segment))
 }
 
+mod write;
+pub use write::write_text;
+
 pub fn read_text(path: &str) -> Result<String, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if meta.len() > MAX_TEXT_FILE_BYTES {
         return Err("File is too large to open".into());
     }
     std::fs::read_to_string(path).map_err(|e| e.to_string())
-}
-
-pub fn write_text(path: &str, contents: &str) -> Result<(), String> {
-    std::fs::write(path, contents).map_err(|e| e.to_string())
 }
 
 #[derive(Serialize, Clone, Debug)]

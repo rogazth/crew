@@ -23,7 +23,7 @@ use crate::providers::claude::{
     build_claude_spawn_args, build_claude_user_message, build_control_request, build_control_response, get_context_usage_request,
     get_task_output_request, input_json_delta_from_event, is_compact_boundary, is_compact_hook_done, is_message_start,
     is_subagent_message, parse_context_usage, parse_control_cancel_id, parse_control_request, parse_control_response,
-    parse_questions, reload_plugins_request, reload_skills_request, result_context_window, session_id_from_message,
+    parse_questions, reload_plugins_request, reload_skills_request, remembered, result_context_window, session_id_from_message,
     stop_task_request, stream_text_delta, to_permission_result, to_question_result, tool_detail as claude_tool_detail,
     tool_label as claude_tool_label, tool_result_detail as claude_tool_result_detail,
     tool_result_files as claude_tool_result_files, tool_results_from_user_message, tool_start_from_event, try_parse_json_record,
@@ -182,6 +182,15 @@ enum Driven {
 
 /// How Crew drives `session`, if it does. The one place that says which sessions are driven; the checks that mean
 /// "carries the provider's conversation" or "is the user's own" ask it.
+/// `app_state`, by session: what the user typed into a bot's turn that no provider has confirmed yet.
+const TYPED: &str = "typed:";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Typed {
+    at: i64,
+    turn: TurnStart,
+}
+
 fn driven(session: &crate::session::Session) -> Option<Driven> {
     match session.kind.as_str() {
         // A routine's run is the bot, in a conversation of its own: it takes a bot's turns and not its episode.
@@ -957,6 +966,8 @@ pub struct TurnHost {
     /// confirms it read them (plan decision 18): a daemon that stops before
     /// that hands them over again.
     carrying: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    /// The user's own letters a turn carries, delivered once the provider has them (see `confirm_typed`).
+    typed: Arc<Mutex<HashMap<String, Vec<String>>>>,
     /// The outcomes of changes the agent asked for that its running turn was
     /// handed, sealed as told once the provider read them (or the turn ended
     /// without failing), so a turn that fails first does not use them up.
@@ -1027,8 +1038,7 @@ pub struct TurnHost {
     naming: Arc<naming::Naming>,
     /// The overnight tidy-up of the bots' memory (see [`dreaming`]).
     dreaming: Arc<dreaming::Dreaming>,
-    /// Who may use the user's browser: a subagent's request goes to its
-    /// parent through here, and the parent decides it with `send_message`.
+    /// Who may use the user's browser, and who waits on the user for it.
     browser_access: Arc<std::sync::OnceLock<crate::browser_access::Access>>,
     /// Run once by the next Claude turn just before its message goes in: a
     /// test puts the CLI's own turn there, the race that is otherwise a
@@ -1078,6 +1088,7 @@ impl TurnHost {
             user_started: Arc::new(Mutex::new(HashSet::new())),
             greeting: Arc::default(),
             carrying: Arc::new(Mutex::new(HashMap::new())),
+            typed: Arc::default(),
             confirming: Arc::new(Mutex::new(HashMap::new())),
             noting: Arc::new(Mutex::new(HashMap::new())),
             batching: Arc::new(Mutex::new(HashSet::new())),
@@ -1113,49 +1124,9 @@ impl TurnHost {
         self.browser_access.get()
     }
 
-    /// Ties the gate on the user's browser to the turns: a subagent's request
-    /// goes to its parent as an approval letter, and the letter goes once the
-    /// request is answered or withdrawn, whoever answered it.
+    /// The gate on the user's browser, which says what session waits on the user there.
     pub fn attach_browser_access(&self, access: &crate::browser_access::Access) {
         let _ = self.browser_access.set(access.clone());
-        let host = self.clone();
-        access.set_router(move |request| host.browser_asks(request));
-        let host = self.clone();
-        access.set_on_settled(move |request| host.browser_settled(request));
-    }
-
-    /// A subagent asks its parent for the user's browser, when the parent can
-    /// be woken to decide; `None` leaves it to the user.
-    fn browser_asks(&self, request: &crew_protocol::BrowserAccessRequest) -> Option<String> {
-        let session = session::get(&self.store, request.session_id.clone()).ok().flatten()?;
-        if session.kind != "child" {
-            return None;
-        }
-        let parent = session::get(&self.store, session.parent_id.clone()?).ok().flatten()?;
-        let ask = json!({
-            "kind": "browser",
-            "id": request.id,
-            "url": request.url,
-            "tab": request.tab,
-            "title": request.title,
-            "asks_of": "parent",
-        });
-        // Only a parent with full autonomy may let it in: anyone else's is the user's to answer.
-        if !self.asks_parent(&parent, &ask) {
-            return None;
-        }
-        self.child_event(&session, "needs-input", "", Some(&ask));
-        Some(parent.id)
-    }
-
-    /// A request for the user's browser left: a letter about it still waiting
-    /// to wake the parent has nothing left to ask.
-    fn browser_settled(&self, request: &crew_protocol::BrowserAccessRequest) {
-        if let Ok(Some(row)) = session::get(&self.store, request.session_id.clone()) {
-            if let Some(parent) = row.parent_id.as_deref() {
-                let _ = mailbox::dispose_approvals(&self.store, parent, &row.id);
-            }
-        }
     }
 
     /// Every session's background commands: crewd lists them, and hears
@@ -1629,7 +1600,7 @@ impl TurnHost {
     }
 
     pub fn start(&self, params: TurnStart) -> Result<TurnStarted, String> {
-        self.begin(params, Vec::new(), false)
+        self.begin(params, Vec::new(), false, false)
     }
 
     /// The turn a new bot opens its chat with: hidden, in its own conversation, on its own model. `by` is the bot
@@ -1680,7 +1651,43 @@ impl TurnHost {
     /// A turn the user's message starts: [`TurnHost::start`], marked as one the
     /// user wrote in.
     fn start_user_turn(&self, params: TurnStart) -> Result<TurnStarted, String> {
-        self.begin(params, Vec::new(), true)
+        self.begin(params, Vec::new(), true, false)
+    }
+
+    /// The message of this send is on disk: the id that sent it is spent, whatever happens next.
+    fn keep_nonce(&self, session_id: &str, nonce: Option<&str>) {
+        if let Some(nonce) = nonce {
+            let _ = crate::messages::keep_nonce(&self.store, session_id, nonce);
+        }
+    }
+
+    /// Sends a bot, again, what its user typed into a turn a stopped daemon never saw it take: the only
+    /// copy of it is the chat's line, and no letter brings it back.
+    fn say_again(&self) {
+        for key in crate::store::keys(&self.store, TYPED.to_string()).unwrap_or_default() {
+            let session_id = key[TYPED.len()..].to_string();
+            let kept = crate::store::get(&self.store, key.clone()).ok().flatten();
+            let Some(Typed { at, turn }) = kept.and_then(|kept| serde_json::from_str(&kept).ok()) else {
+                let _ = crate::store::delete(&self.store, key);
+                continue;
+            };
+            if session::get(&self.store, session_id.clone()).ok().flatten().is_none() {
+                let _ = crate::store::delete(&self.store, key);
+                continue;
+            }
+            let written = self.transcripts.read(&session_id, |blocks| {
+                blocks.iter().any(|block| {
+                    block.role == crew_protocol::BlockRole::User
+                        && block.from_bot.is_none()
+                        && block.hidden != Some(true)
+                        && block.text == turn.text
+                        && block.at.is_some_and(|written| written >= at)
+                })
+            });
+            if let Err(error) = self.begin(turn, Vec::new(), true, written) {
+                tracing::warn!(session_id = %session_id, error = %crate::trace::error_text(&error), "turn.not_said_again");
+            }
+        }
     }
 
     /// Whether the user wrote in the turn this session has running: what lets
@@ -1776,6 +1783,7 @@ impl TurnHost {
             files,
             dispatch_of(&params),
         )?;
+        self.keep_nonce(&session.id, params.nonce.as_deref());
         params.letter_id = Some(letter.id.clone());
         match self.start_user_turn(params) {
             Ok(started) => {
@@ -1805,6 +1813,7 @@ impl TurnHost {
             // not taken, it is released and waits like any other.
             let letter =
                 mailbox::record_claimed_with_files(&self.store, id, &mailbox::user(), &params.text, files.clone(), None)?;
+            self.keep_nonce(id, params.nonce.as_deref());
             match self.steer_files(id, &params.text, mailbox::user(), Some(letter.id.clone()), files.clone(), Vec::new()) {
                 Ok(()) => {
                     self.tell_parent(session, &letter.id);
@@ -1820,6 +1829,7 @@ impl TurnHost {
             Some(letter) => letter,
             None => mailbox::enqueue_with_files(&self.store, id, &mailbox::user(), &params.text, files, dispatch)?,
         };
+        self.keep_nonce(id, params.nonce.as_deref());
         self.tell_parent(session, &letter.id);
         // Behind a turn that ended meanwhile, or onto a queue a stop held.
         let started = self.drain_mailbox(id);
@@ -1914,7 +1924,14 @@ impl TurnHost {
     /// handed their envelopes one after the other. They count as delivered
     /// when this turn ends. A hidden text beside them, what Crew says of the
     /// turn itself, goes ahead.
-    fn begin(&self, mut params: TurnStart, letters: Vec<mailbox::Letter>, by_user: bool) -> Result<TurnStarted, String> {
+    /// `written`: the chat already has this message, from before a restart.
+    fn begin(
+        &self,
+        mut params: TurnStart,
+        letters: Vec<mailbox::Letter>,
+        by_user: bool,
+        written: bool,
+    ) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, params.session_id.clone())?.ok_or_else(|| "Session not found".to_string())?;
         // Every turn starts here, whoever asked: a retired provider's session takes none.
         session::refuse_closed(&self.store, &session)?;
@@ -1996,6 +2013,10 @@ impl TurnHost {
         });
         // A new bot has no description and has not answered the user yet: this turn, if the user
         // is in it, is its first conversation. Read before this turn's blocks are written.
+        // `/clear` starts a conversation with nothing in it.
+        if params.command.as_deref() == Some("clear") && session.provider == "claude" {
+            self.forget_context(&params.session_id);
+        }
         let new_bot = drive == Driven::Bot
             && session.description.trim().is_empty()
             && self.transcripts.read(&params.session_id, |blocks| !has_answered_the_user(blocks));
@@ -2006,6 +2027,29 @@ impl TurnHost {
         let hidden = params.hidden.unwrap_or(false);
         let ahead = (hidden && !letters.is_empty() && !params.text.is_empty()).then(|| std::mem::take(&mut params.text));
         let appended = letters.len().max(1) + usize::from(ahead.is_some());
+        // Kept before the line is written, so no moment has the line and nothing that would send it.
+        let typed_here = by_user
+            && drive == Driven::Bot
+            && session.kind == "bot"
+            && letters.is_empty()
+            && !hidden
+            && params.from_bot.is_none()
+            && params.letter_id.is_none();
+        if typed_here && !written {
+            let kept = Typed { at: crate::store::now_millis(), turn: params.clone() };
+            if let Ok(kept) = serde_json::to_string(&kept) {
+                let _ = crate::store::set(&self.store, format!("{TYPED}{}", params.session_id), kept);
+                self.keep_nonce(&params.session_id, params.nonce.as_deref());
+            }
+        }
+        // A letter handed over again after a restart, or after a turn that never read it, has its line.
+        let shown = |letter: &str| {
+            self.transcripts.read(&params.session_id, |blocks| {
+                blocks
+                    .iter()
+                    .any(|block| block.role == crew_protocol::BlockRole::User && block.letter_id.as_deref() == Some(letter))
+            })
+        };
         if !letters.is_empty() {
             if let Some(ahead) = &ahead {
                 self.transcripts.append_user(&params.session_id, ahead, true, None, None);
@@ -2014,6 +2058,9 @@ impl TurnHost {
             // name of whoever wrote it; the envelopes are for the model. What
             // the user typed is their message, not mail, and keeps its files.
             for letter in &letters {
+                if shown(&letter.id) {
+                    continue;
+                }
                 if typed_by_user(&letter.from) {
                     self.transcripts.append_user(
                         &params.session_id,
@@ -2063,18 +2110,21 @@ impl TurnHost {
             }
             params.skills = Some(skills).filter(|skills| !skills.is_empty());
         } else {
+            let there = written || params.letter_id.as_deref().is_some_and(shown);
             match params.from_bot.clone() {
                 Some(from) => {
                     // The transcript keeps the letter as it was written: the
                     // envelope is for the model, and the sender's name is already
                     // on the block for the reader.
-                    self.transcripts.append_from_bot(
-                        &params.session_id,
-                        &params.text,
-                        from.clone(),
-                        params.letter_id.clone(),
-                        params.letter_id.as_deref().and_then(|id| mailbox::letter_kind(&self.store, id)),
-                    );
+                    if !there {
+                        self.transcripts.append_from_bot(
+                            &params.session_id,
+                            &params.text,
+                            from.clone(),
+                            params.letter_id.clone(),
+                            params.letter_id.as_deref().and_then(|id| mailbox::letter_kind(&self.store, id)),
+                        );
+                    }
                     params.text = mailbox::envelope(
                         &from,
                         &params.text,
@@ -2082,6 +2132,7 @@ impl TurnHost {
                         session.parent_id.as_deref(),
                     );
                 }
+                None if there => {}
                 None => self.transcripts.append_user(
                     &params.session_id,
                     &params.text,
@@ -2091,6 +2142,7 @@ impl TurnHost {
                 ),
             }
         }
+        self.keep_nonce(&params.session_id, params.nonce.as_deref());
         // How the turn opens: what the changes it asked for came to, and what the user changed
         // since its instructions were written. A message that joins a turn already running (a
         // steer) carries none: the next turn does.
@@ -2139,6 +2191,15 @@ impl TurnHost {
         }
         let letters_from_others: Vec<String> =
             letters.iter().filter(|letter| letter.from.kind.as_deref() != Some("user")).map(|letter| letter.id.clone()).collect();
+        let mine: Vec<String> = letters
+            .iter()
+            .filter(|letter| typed_by_user(&letter.from))
+            .map(|letter| letter.id.clone())
+            .chain(params.letter_id.clone().filter(|_| by_user))
+            .collect();
+        if !mine.is_empty() {
+            self.typed.lock().unwrap_or_else(|e| e.into_inner()).insert(params.session_id.clone(), mine);
+        }
         let carried: Vec<String> = letters.into_iter().map(|letter| letter.id).chain(params.letter_id.clone()).collect();
         // Only the letters of other sessions are held back until the provider
         // confirms them: what the user typed is on their screen already.
@@ -2529,8 +2590,59 @@ impl TurnHost {
     /// Forgets the session's reading: its conversation starts anew.
     pub(crate) fn forget_context(&self, session_id: &str) {
         let mut contexts = self.contexts.lock().unwrap_or_else(|e| e.into_inner());
+        let had = self.loaded_context(&mut contexts, session_id).is_some();
         let _ = self.store.with(|conn| crate::session_context::clear(conn, session_id));
         contexts.insert(session_id.to_string(), None);
+        // A routine's run is in no window.
+        if had && !session::is_run_id(session_id) {
+            self.replace_context(session_id, None);
+        }
+    }
+
+    /// Tells the windows that this reading, or none, takes the last one's place.
+    fn replace_context(&self, session_id: &str, reading: Option<&ContextReading>) {
+        self.transcripts.emit_live(
+            session_id,
+            HarnessEvent::ContextUpdated {
+                used: reading.map_or(0, |reading| reading.used),
+                window: reading.and_then(|reading| reading.window),
+                auto_compact_at: None,
+                stale: reading.and_then(|reading| reading.stale),
+                reset: Some(true),
+            },
+        );
+    }
+
+    /// The session runs another model from here: what was used stands, the window is the new model's when it
+    /// is known, and nothing is said of where it compacts until its CLI says.
+    pub fn model_changed(&self, session_id: &str) {
+        let Ok(Some(session)) = session::get(&self.store, session_id.to_string()) else { return };
+        // opencode's server lists each model's window; no other CLI says one before it runs the model.
+        let window = (session.provider == "opencode")
+            .then(|| crate::providers::opencode::model_ref(&session.model, &session.effort))
+            .flatten()
+            .and_then(|model| self.opencode.window(&format!("{}/{}", model["providerID"].as_str()?, model["id"].as_str()?)));
+        let mut contexts = self.contexts.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(last) = self.loaded_context(&mut contexts, session_id) else { return };
+        let next = ContextReading { used: last.used, window, auto_compact_at: None, stale: last.stale };
+        if *last == next {
+            return;
+        }
+        self.keep_context(&mut contexts, session_id, next.clone());
+        self.replace_context(session_id, Some(&next));
+    }
+
+    /// Whether the process a session has still runs a model the session has moved on from: what it says of
+    /// its window is the old one's.
+    fn on_another_model(&self, session_id: &str) -> bool {
+        let applied = match self.lock().get(session_id) {
+            Some(Live::Claude(live)) => live.applied.model.clone(),
+            Some(Live::Codex(live)) => live.applied.model.clone(),
+            _ => None,
+        };
+        applied.is_some_and(|applied| {
+            session::get(&self.store, session_id.to_string()).ok().flatten().is_some_and(|row| row.model != applied)
+        })
     }
 
     /// Keeps a reading as the session's newest and returns the merged one: a
@@ -2566,6 +2678,7 @@ impl TurnHost {
                 window: merged.window,
                 auto_compact_at: merged.auto_compact_at,
                 stale: merged.stale,
+                reset: None,
             },
         );
     }
@@ -2588,6 +2701,10 @@ impl TurnHost {
                 .claude_control_on(&id, Some(epoch), get_context_usage_request())
                 .ok()
                 .and_then(|response| parse_context_usage(&response));
+            // The model changed while the turn ran: the answer is of the one before.
+            if host.on_another_model(&id) {
+                return;
+            }
             match (usage, fallback) {
                 (Some(usage), _) => host.publish_context(&id, |last| {
                     let used = if compacted {
@@ -3390,6 +3507,8 @@ impl TurnHost {
             }
             self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.clone());
         }
+        self.typed.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
+        let _ = crate::store::delete(&self.store, format!("{TYPED}{session_id}"));
         self.settle_handoffs(&session_id, &outcome);
         let delivered: Vec<String> = carried.into_iter().filter(|id| !released.contains(id)).collect();
         let _ = mailbox::delivered(&self.store, &delivered);
@@ -3731,6 +3850,7 @@ impl TurnHost {
             },
             letters.clone(),
             false,
+            false,
         );
         if let Err(error) = started {
             // Something else took the bot between the turn ending and this
@@ -3778,8 +3898,24 @@ impl TurnHost {
         if let Some(read) = read {
             let _ = mailbox::delivered(&self.store, &read);
         }
+        self.confirm_typed(session_id);
         self.seal_outcomes(session_id);
         self.seal_notes(session_id);
+    }
+
+    /// The provider has the user's message and its conversation can be resumed, so a restart carries the
+    /// turn on and does not say it twice. Grok's is only written to its pipe here, which says nothing of
+    /// whether it was taken: that one waits for the turn's end.
+    fn confirm_typed(&self, session_id: &str) {
+        let Ok(Some(session)) = session::get(&self.store, session_id.to_string()) else { return };
+        if session.provider == "grok" || conversation_to_resume(&session).is_none() {
+            return;
+        }
+        let mine = self.typed.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
+        if let Some(mine) = mine {
+            let _ = mailbox::delivered(&self.store, &mine);
+        }
+        let _ = crate::store::delete(&self.store, format!("{TYPED}{session_id}"));
     }
 
     /// What a turn's end does with what it opened with and the provider never confirmed it read.
@@ -3957,6 +4093,8 @@ impl TurnHost {
     /// ending, or a daemon that stopped between the two — are invisible: only
     /// the end of a turn looks in a box. This is the sweep at startup.
     pub fn deliver_waiting(&self) {
+        // What was typed into a turn goes ahead of what was waiting behind it.
+        self.say_again();
         let Ok(sessions) = crate::session::list_all(&self.store) else {
             return;
         };
@@ -4029,7 +4167,17 @@ impl TurnHost {
 
     fn apply_one(&self, session_id: &str, event: HarnessEvent) {
         let compacted = matches!(&event, HarnessEvent::SessionNote { message, .. } if message == crate::prompt_state::COMPACTED);
+        // A steer the turn has read: its letter is delivered, once its line is on disk. The other way round, a
+        // daemon that dies between the two loses the line.
+        let read = match &event {
+            HarnessEvent::UserMessage { letter_id: Some(id), .. } => Some(id.clone()),
+            _ => None,
+        };
         self.transcripts.apply(session_id, event);
+        if let Some(id) = read {
+            self.transcripts.flush(session_id);
+            let _ = mailbox::delivered(&self.store, &[id]);
+        }
         if compacted {
             self.child_compacted(session_id);
         }
@@ -4214,10 +4362,6 @@ impl TurnHost {
                 }
                 Some("approval") => {
                     let body = mailbox::approval_text(request);
-                    Some(mailbox::Letter::new(&parent.id, &from, &body, mailbox::APPROVAL, Some(cursor)))
-                }
-                Some("browser") => {
-                    let body = mailbox::browser_text(request);
                     Some(mailbox::Letter::new(&parent.id, &from, &body, mailbox::APPROVAL, Some(cursor)))
                 }
                 _ => None,
@@ -5735,11 +5879,6 @@ impl TurnHost {
                         live.steers = slots.into_iter().flatten().collect();
                         for steer in taken {
                             let read = steer.read();
-                            for event in &read {
-                                if let HarnessEvent::UserMessage { letter_id: Some(id), .. } = event {
-                                    let _ = mailbox::delivered(&self.store, std::slice::from_ref(id));
-                                }
-                            }
                             events.extend(read);
                         }
                     } else {
@@ -6052,6 +6191,7 @@ impl TurnHost {
                 title,
                 input: Some(Value::Object(control.input.clone())),
                 always: always.is_empty().then_some(false),
+                remember: remembered(&always),
             },
         );
         self.child_asks(&session_id, asked);
@@ -6529,6 +6669,163 @@ mod mailbox_tests {
 
     fn blocks(world: &World, session_id: &str) -> Vec<crew_protocol::Block> {
         world.host.transcripts().window(session_id, Some(500), None).blocks
+    }
+
+    /// What is on disk this instant: what a daemon killed now would start again from.
+    fn killed(world: &World) -> std::path::PathBuf {
+        let copy = world.dir.join(format!("{}.sqlite3", uuid::Uuid::new_v4().simple()));
+        let to = copy.to_string_lossy().into_owned();
+        world.host.test_store().with(|conn| conn.execute("VACUUM INTO ?1", [&to])).expect("copy");
+        copy
+    }
+
+    /// The next daemon, over that disk, doing what it does when it starts.
+    fn started_again(world: &World, disk: std::path::PathBuf, opencode: &str) -> World {
+        let dir = world.dir.clone();
+        let store = crate::store::Store::open(disk).expect("store");
+        let transcripts = crate::transcript::TranscriptHub::new(store.clone());
+        let bridge_dir = std::path::PathBuf::from(format!("/tmp/c{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
+        std::fs::create_dir_all(&bridge_dir).expect("dir");
+        let bridge = crate::bridge::Bridge::start(bridge_dir).expect("bridge");
+        let host = TurnHost::new(crate::agent::AgentHost::new(), store, transcripts, bridge);
+        host.test_agents().set_events(Arc::new(Fanout(host.clone())));
+        host.override_binary("opencode", opencode);
+        host.deliver_waiting();
+        host.resume_interrupted();
+        World { host, dir }
+    }
+
+    /// How many turns' messages ended in `words`, by the fake's own log.
+    fn heard(dir: &std::path::Path, words: &str) -> usize {
+        std::fs::read_to_string(dir.join("launches.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|line| line["prompt"].as_str().is_some_and(|prompt| prompt.trim_end().ends_with(words)))
+            .count()
+    }
+
+    fn typed(world: &World, session: &crate::session::Session, text: &str) -> TurnStart {
+        TurnStart {
+            session_id: session.id.clone(),
+            cwd: world.dir.to_string_lossy().into_owned(),
+            text: text.into(),
+            files: None,
+            mentions: None,
+            hidden: None,
+            from_bot: None,
+            sent_at: None,
+            nonce: Some("n1".into()),
+            letter_id: None,
+            mode: None,
+            command: None,
+            skills: None,
+        }
+    }
+
+    fn lines_saying(world: &World, session_id: &str, words: &str) -> usize {
+        blocks(world, session_id)
+            .iter()
+            .filter(|block| block.role == crew_protocol::BlockRole::User && block.text == words)
+            .count()
+    }
+
+    fn a_chat(world: &World, kind: &str) -> crate::session::Session {
+        let ws = workspace(world);
+        let row = bot(world, &ws, "Ada");
+        if kind == "bot" {
+            return row;
+        }
+        crate::session::create(
+            world.host.test_store(),
+            ws,
+            "terminal".into(),
+            "Mine".into(),
+            "opencode".into(),
+            "m".into(),
+            "".into(),
+            "full".into(),
+        )
+        .expect("terminal")
+    }
+
+    /// Killed with the message on disk and its provider not yet up: it goes again, and the chat has it once.
+    #[test]
+    fn a_message_killed_before_its_provider_had_it_is_said_once() {
+        for kind in ["bot", "terminal"] {
+            let world = world();
+            let hangs = crate::fakes::install(&world.dir, "hangs", "#!/bin/sh\nexec sleep 20\n");
+            world.host.override_binary("opencode", hangs.to_string_lossy().into_owned());
+            let chat = a_chat(&world, kind);
+            assert!(crate::messages::claim_nonce(world.host.test_store(), &chat.id, "n1").unwrap());
+            world.host.start_by_user(typed(&world, &chat, "precious words")).expect("start");
+            let disk = killed(&world);
+            let _ = world.host.stop(&chat.id);
+
+            let (opencode, _) = crate::turns::opencode::fake_opencode_server(&world.dir);
+            let next = started_again(&world, disk, &opencode);
+            settle(&next, &chat.id);
+            assert_eq!(lines_saying(&next, &chat.id, "precious words"), 1, "{kind}: {:?}", blocks(&next, &chat.id));
+            assert_eq!(heard(&world.dir, "precious words"), 1, "{kind}");
+            // The window asking again with the same id is answered, not run.
+            assert!(!crate::messages::claim_nonce(next.host.test_store(), &chat.id, "n1").unwrap(), "{kind}");
+        }
+    }
+
+    /// Killed between keeping the message and writing its line in the chat: the letter of a session, the
+    /// bot's own note of what was typed.
+    #[test]
+    fn a_message_killed_before_its_line_was_written_is_said_once() {
+        for kind in ["bot", "terminal"] {
+            let world = world();
+            let chat = a_chat(&world, kind);
+            let store = world.host.test_store();
+            if kind == "bot" {
+                let kept = Typed { at: crate::store::now_millis(), turn: typed(&world, &chat, "precious words") };
+                crate::store::set(store, format!("{TYPED}{}", chat.id), serde_json::to_string(&kept).unwrap()).unwrap();
+            } else {
+                mailbox::record_claimed(store, &chat.id, &mailbox::user(), "precious words").unwrap();
+            }
+            let disk = killed(&world);
+            let (opencode, _) = crate::turns::opencode::fake_opencode_server(&world.dir);
+            let next = started_again(&world, disk, &opencode);
+            settle(&next, &chat.id);
+            assert_eq!(lines_saying(&next, &chat.id, "precious words"), 1, "{kind}");
+            assert_eq!(heard(&world.dir, "precious words"), 1, "{kind}");
+        }
+    }
+
+    /// Killed while the provider works on a message it has: the turn carries on, and the message is not
+    /// said to it again.
+    #[test]
+    fn a_message_its_provider_had_is_not_said_again() {
+        for kind in ["bot", "terminal"] {
+            let world = world();
+            let (opencode, _) = crate::turns::opencode::fake_opencode_server(&world.dir);
+            world.host.override_binary("opencode", opencode.clone());
+            let chat = a_chat(&world, kind);
+            let store = world.host.test_store();
+            world.host.start_by_user(typed(&world, &chat, "precious words SILENT")).expect("start");
+            let confirmed = || {
+                heard(&world.dir, "SILENT") == 1
+                    && crate::store::get(store, format!("{TYPED}{}", chat.id)).unwrap().is_none()
+                    && !mailbox::in_flight(store, &chat.id)
+            };
+            for _ in 0..300 {
+                if confirmed() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(confirmed(), "{kind}: never confirmed");
+            let disk = killed(&world);
+            let _ = world.host.stop(&chat.id);
+
+            let next = started_again(&world, disk, &opencode);
+            settle(&next, &chat.id);
+            assert_eq!(lines_saying(&next, &chat.id, "precious words SILENT"), 1, "{kind}");
+            assert_eq!(heard(&world.dir, "precious words SILENT"), 1, "{kind}: {:?}", blocks(&next, &chat.id));
+        }
     }
 
     /// Measured: a stop while Claude was still starting waited out
@@ -9568,7 +9865,13 @@ mod context_tests {
         next.handle_claude_line(&id, &assistant("m1", None, 100, 5));
         assert!(applied.take().iter().any(|event| matches!(
             event,
-            HarnessEvent::ContextUpdated { used: 1115, window: Some(200_000), auto_compact_at: Some(160_000), stale: None }
+            HarnessEvent::ContextUpdated {
+                used: 1115,
+                window: Some(200_000),
+                auto_compact_at: Some(160_000),
+                stale: None,
+                reset: None
+            }
         )));
         assert_eq!(restarted(&next).context(&id), Some(reading(1115, Some(200_000), Some(160_000))));
     }
@@ -9584,6 +9887,35 @@ mod context_tests {
         host.record_context(&id, reading(20, Some(200_000), None));
         crate::session::delete(host.test_store(), id.clone()).expect("delete");
         assert_eq!(restarted(&host).context(&id), None);
+    }
+
+    #[test]
+    fn the_windows_hear_that_a_reading_no_longer_stands() {
+        let host = TurnHost::test_new();
+        let id = a_session(&host);
+        let heard = Arc::new(Applied::default());
+        host.transcripts().set_events(heard.clone());
+        let said = || {
+            heard
+                .take()
+                .into_iter()
+                .filter_map(|event| match event {
+                    HarnessEvent::ContextUpdated { used, window, reset, .. } => Some((used, window, reset)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // Nothing held, nothing to say.
+        host.model_changed(&id);
+        host.forget_context(&id);
+        assert_eq!(said(), []);
+        host.record_context(&id, reading(40_000, Some(1_000_000), Some(800_000)));
+        host.model_changed(&id);
+        assert_eq!(said(), [(40_000, None, Some(true))]);
+        assert_eq!(host.context(&id), Some(reading(40_000, None, None)));
+        host.forget_context(&id);
+        assert_eq!(said(), [(0, None, Some(true))]);
+        assert_eq!(host.context(&id), None);
     }
 
     #[test]

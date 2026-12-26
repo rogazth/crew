@@ -361,11 +361,6 @@ impl SessionTools {
                 "approval".into()
             }
             // Waiting on the user's browser is a call that runs, to the session's status.
-            _ if self.pending_browser(row).is_some_and(|request| request.parent_id.is_some())
-                && self.decides(caller, row, &json!({ "kind": "browser" })) =>
-            {
-                "approval".into()
-            }
             _ if self.pending_browser(row).is_some() => "waiting_for_user".into(),
             "needs-input" => "waiting_for_user".into(),
             "starting" => "working".into(),
@@ -956,67 +951,6 @@ impl SessionTools {
         Ok(json!({ "to": target.name, "id": target.id, "letter_id": letter.id, "delivery": "answered", "note": note }))
     }
 
-    /// A decision on a subagent's request to use the user's browser. Letting
-    /// it in is the user's, or a parent's with full autonomy; anyone who
-    /// drives it may say no.
-    fn decide_browser(
-        &self,
-        caller: &Caller,
-        target: &Session,
-        request: &crew_protocol::BrowserAccessRequest,
-        allow: bool,
-        note: Option<&str>,
-    ) -> Result<Value, String> {
-        use crate::browser_access::Answerer;
-        let access = self.turns.browser_access().ok_or("The browser is not available")?;
-        if allow && !self.may_decide(caller, target, &json!({ "kind": "browser" })) {
-            return Err(format!(
-                "Only a session with full autonomy may let {} into the user's browser. Nothing was decided: deny it, or \
-                 leave it to the user, who can answer it in Crew.",
-                target.name
-            ));
-        }
-        let name = caller.session().map(|me| me.name.clone()).unwrap_or_default();
-        let by = match caller {
-            Caller::User { .. } => Answerer::User,
-            _ => Answerer::Parent(&name),
-        };
-        access.answer(&request.id, allow, by).map_err(|_| {
-            format!(
-                "{}'s request to use the user's browser was already answered (the user may have decided it in Crew). \
-                 Nothing was decided.",
-                target.name
-            )
-        })?;
-        let who = if matches!(by, Answerer::User) { "The user" } else { name.as_str() };
-        let verb = if allow { "let it use the user's browser" } else { "said no to its use of the user's browser" };
-        self.turns.transcripts().apply(
-            &target.id,
-            crew_protocol::HarnessEvent::SessionNote {
-                message: format!("{who} {verb}"),
-                kind: Some(crew_protocol::NoteKind::Note),
-            },
-        );
-        self.saw(caller, target, target.cursor);
-        let mut out = json!({ "to": target.name, "id": target.id, "delivery": "answered" });
-        let mut text = if allow {
-            format!("{} may use the user's browser. It carries on.", target.name)
-        } else {
-            format!("{} was told no. It carries on.", target.name)
-        };
-        if let Some(note) = note.filter(|note| !note.trim().is_empty()) {
-            let queued = mailbox::enqueue(&self.store, &target.id, &caller.sender(), note)?;
-            self.turns.deliver_to(target);
-            out["message_letter_id"] = json!(queued.id);
-            text.push_str(" Your text follows as a message, read when its current turn ends.");
-        }
-        if Self::woken_by_reports(caller) {
-            text.push_str(" Its result wakes you when its turn ends.");
-        }
-        out["note"] = json!(text);
-        Ok(out)
-    }
-
     /// `send_message` with a decision: allow or deny the approval a child is
     /// waiting on, through the same door the window's card uses, so the first
     /// answer wins. Allowing is only for a parent that could do it itself;
@@ -1031,8 +965,12 @@ impl SessionTools {
             ));
         }
         let allow = decision == ApprovalDecision::Allow;
-        if let Some(request) = self.pending_browser(target) {
-            return self.decide_browser(caller, target, &request, allow, note);
+        if self.pending_browser(target).is_some() {
+            return Err(format!(
+                "{} waits for leave to use the user's browser, which only the user gives, in Crew. Nothing was decided. \
+                 With leave of your own, the sessions you start have it too.",
+                target.name
+            ));
         }
         let verb = if allow { "allowed" } else { "denied" };
         let by = match caller {
@@ -1499,17 +1437,13 @@ impl SessionTools {
                     let event = &out["sessions"][0];
                     if event["event"] == "needs-input" {
                         let request = &event["request"];
-                        if matches!(request["kind"].as_str(), Some("approval" | "browser")) {
+                        if matches!(request["kind"].as_str(), Some("approval")) {
                             // Not this caller's to decide: it went to the user, and the wait would only
                             // hold the caller until the user is back.
                             if !self.decides(caller, &now, request) {
                                 return Ok(json!({ "status": "waiting_for_user", "note": WAITS_ON_USER }));
                             }
-                            let asked = if request["kind"] == "browser" {
-                                mailbox::browser_text(request)
-                            } else {
-                                mailbox::approval_text(request)
-                            };
+                            let asked = mailbox::approval_text(request);
                             return Ok(json!({
                                 "status": "approval",
                                 "approval": asked,
@@ -2613,7 +2547,7 @@ pub fn catalog() -> Vec<Tool> {
                     "text": { "type": "string", "description": "What to say. Give it everything it needs; it cannot see your conversation." },
                     "steer": { "type": "boolean", "description": "True by default: a busy reader takes it into its running turn at its next step, without interrupting a tool (Grok and Cursor read it when their turn ends). false holds it until the turn ends, for something that must not touch the work in progress." },
                     "answers": { "type": "array", "items": { "type": "string" }, "description": "To a subagent waiting on several questions: one answer per question, in the order asked. With one question, text is enough." },
-                    "decision": { "type": "string", "enum": ["allow", "deny"], "description": "To a subagent you started that waits on an approval you were told of (a command, an edit, the user's browser; only full autonomy hears of them): allow or deny it. text, if any, follows as a message." },
+                    "decision": { "type": "string", "enum": ["allow", "deny"], "description": "To a subagent you started that waits on an approval you were told of (a command, an edit; only full autonomy hears of them): allow or deny it. text, if any, follows as a message." },
                     "options": {
                         "type": "array",
                         "items": { "type": "object", "properties": { "label": { "type": "string" }, "description": { "type": "string" } }, "required": ["label"] },
@@ -6890,7 +6824,7 @@ time.sleep(600)
             .take()
             .into_iter()
             .filter_map(|event| match event {
-                crew_protocol::HarnessEvent::ContextUpdated { used, window, auto_compact_at, stale } => {
+                crew_protocol::HarnessEvent::ContextUpdated { used, window, auto_compact_at, stale, .. } => {
                     Some(crew_protocol::ContextReading { used, window, auto_compact_at, stale })
                 }
                 _ => None,

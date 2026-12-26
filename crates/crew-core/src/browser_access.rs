@@ -7,18 +7,23 @@
 //! remembered: it answers that one request, and the session's next use asks
 //! again, as a question does. The agent is told not to ask again unless asked.
 //!
-//! A subagent whose parent runs with full autonomy asks that parent (the
-//! router, which the turn host sets), which lets it in or denies it; the user
-//! may answer it first. Any other session asks the user directly: one with
-//! nobody above it, a parent that cannot decide it, or one that cannot be woken. A request waits on the user for as
+//! Only the user gives leave. A session passes on what it has to those it
+//! starts, and nothing it does not have: with none above it, a subagent's
+//! request is the user's to answer, whatever its parent's autonomy.
+//!
+//! This is a courtesy, so an agent asks in its own turn and hears why not. What
+//! holds is the list the window keeps (`electron/browser/leaves.ts`), which goes
+//! by site and takes no crewd's word for it.
+//!
+//! A request waits on the user for as
 //! long as it takes, as an approval does: it goes when they answer or when the
 //! turn of the session that asked ends. One call waits at most what its caller
 //! allows, then tells the agent to call again, which waits on the same
 //! request. `browser.user_access` can say
 //! `always` (never ask) or `never` (the user's browser is off).
 //!
-//! The user stopping a session on a tab bars it from that tab until they next
-//! allow one of its requests.
+//! The user stopping a session on a tab bars it, and all in its tree, from
+//! their browser until its next turn or their next yes.
 //!
 //! In memory only, as the leases: a restart forgets every grant.
 
@@ -36,10 +41,8 @@ pub const ACCESS_KEY: &str = "browser.user_access";
 pub const GRANT_MS: i64 = 30 * 60_000;
 
 pub const DECLINED: &str = "Declined by the user. Don't ask again unless they ask you to. Your own browser still works: open_tab without browser \"user\".";
-/// What a subagent hears when its parent says no: who did is in the message.
-pub fn declined_by(parent: &str) -> String {
-    format!("Declined by {parent}, the session that started you. Don't ask again unless it tells you to. Your own browser still works: open_tab without browser \"user\".")
-}
+/// How long a stop holds for a session with no turns of its own to end (a CLI in a terminal).
+const STOP_MS: i64 = 10 * 60_000;
 /// What the call that waited on the answer hears with a yes: how long the grant lasts, `grant_ms` past its last use.
 pub fn granted(grant_ms: i64) -> String {
     format!("Granted; lapses after {} unused. Covers sessions you start.", crate::duration::minutes(grant_ms))
@@ -74,6 +77,8 @@ pub struct Want {
     pub tab: Option<String>,
     pub title: String,
     pub url: String,
+    /// It brings its own sign-in to that site.
+    pub signs_in: bool,
 }
 
 struct Grant {
@@ -96,14 +101,13 @@ struct Pending {
 struct State {
     /// By the session the grant was given to; it covers its subagents too.
     grants: HashMap<String, Grant>,
-    /// A no the asking session has not heard yet, by session: what it hears
-    /// (the user's no, or its parent's) once, on its next call. Set when the
-    /// call that asked gave up before the answer came.
-    refused: HashMap<String, String>,
+    /// The sessions with a no they have not heard yet: each hears it once, on
+    /// its next call. Set when the call that asked gave up before the answer came.
+    refused: HashSet<String>,
     /// By the asking session: one request each at a time.
     pending: HashMap<String, Pending>,
-    /// (root session, tab) pairs the user stopped.
-    barred: HashSet<(String, String)>,
+    /// The trees the user stopped, by the session at their top, and when that is over at the latest.
+    barred: HashMap<String, i64>,
     seq: u64,
 }
 
@@ -115,26 +119,11 @@ struct Timings {
 }
 
 type OnChange = Arc<dyn Fn(BrowserAccess) + Send + Sync>;
-/// Where a new request goes first: its parent's id when the parent was told,
-/// or `None` for the user.
-type Router = Arc<dyn Fn(&BrowserAccessRequest) -> Option<String> + Send + Sync>;
-/// A request left, whoever answered it or however it went.
-type OnSettled = Arc<dyn Fn(&BrowserAccessRequest) + Send + Sync>;
-
-/// Who answers a request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answerer<'a> {
-    User,
-    /// The session that started the asking one, by name.
-    Parent(&'a str),
-}
 
 #[derive(Clone)]
 pub struct Access {
     shared: Arc<(Mutex<State>, Condvar)>,
     on_change: Arc<Mutex<Option<OnChange>>>,
-    router: Arc<Mutex<Option<Router>>>,
-    on_settled: Arc<Mutex<Option<OnSettled>>>,
     timings: Arc<Mutex<Timings>>,
 }
 
@@ -150,8 +139,6 @@ impl Access {
         Self {
             shared: Arc::new((Mutex::new(state), Condvar::new())),
             on_change: Arc::default(),
-            router: Arc::default(),
-            on_settled: Arc::default(),
             timings: Arc::new(Mutex::new(Timings { grant: GRANT_MS, call_wait: None })),
         }
     }
@@ -159,16 +146,6 @@ impl Access {
     /// Told every time the requests or grants change (not on a renewal).
     pub fn set_on_change(&self, f: impl Fn(BrowserAccess) + Send + Sync + 'static) {
         *lock(&self.on_change) = Some(Arc::new(f));
-    }
-
-    /// Where a new request goes first. Without one, every request is the user's.
-    pub fn set_router(&self, f: impl Fn(&BrowserAccessRequest) -> Option<String> + Send + Sync + 'static) {
-        *lock(&self.router) = Some(Arc::new(f));
-    }
-
-    /// Told when a request leaves, answered or withdrawn.
-    pub fn set_on_settled(&self, f: impl Fn(&BrowserAccessRequest) + Send + Sync + 'static) {
-        *lock(&self.on_settled) = Some(Arc::new(f));
     }
 
     /// For a test: how long a grant lasts.
@@ -198,7 +175,7 @@ impl Access {
     }
 
     /// Ok when `holder` may use the user's browser for `want`, asking first
-    /// when it has to (its parent, or the user); the call waits for the answer.
+    /// the user when it has to; the call waits for the answer.
     /// The first call to see a yes given to this session gets [`granted`] to
     /// pass on; a renewal, a grant above it and `always` get nothing.
     /// Waits at most `wait`, which the caller keeps below the time its own
@@ -228,7 +205,7 @@ impl Access {
         let mut state = lock(lock_);
         let now = now_millis();
         expire(&mut state, now);
-        if want.tab.as_ref().is_some_and(|tab| state.barred.contains(&(root.clone(), tab.clone()))) {
+        if state.barred.contains_key(&root) {
             return Err(STOPPED.into());
         }
         if mode == Mode::Always {
@@ -242,13 +219,13 @@ impl Access {
             return Ok(tell(&mut state, id, session, timings.grant));
         }
         // A no that came after the call that asked gave up: this one hears it, and the next asks again.
-        if let Some(message) = state.refused.remove(session) {
-            return Err(message);
+        if state.refused.remove(session) {
+            return Err(DECLINED.into());
         }
         let id = match state.pending.get(session) {
             Some(pending) => pending.request.id.clone(),
             None => {
-                let mut request = BrowserAccessRequest {
+                let request = BrowserAccessRequest {
                     id: uuid::Uuid::new_v4().to_string(),
                     session_id: session.to_string(),
                     session_name: holder.label.clone(),
@@ -257,15 +234,11 @@ impl Access {
                     tab: want.tab.clone(),
                     title: want.title.clone(),
                     url: want.url.clone(),
+                    signs_in: want.signs_in.then_some(true),
                     created_at: now,
                 };
                 let id = request.id.clone();
-                // Up on the user's screen only once it is known not to be the parent's.
-                drop(state);
-                let router = lock(&self.router).clone();
-                request.parent_id = router.and_then(|route| route(&request));
-                state = lock(lock_);
-                tracing::info!(to_parent = request.parent_id.is_some(), "browser.access_asked");
+                tracing::info!("browser.access_asked");
                 state.pending.insert(session.to_string(), Pending { request, root: root.clone() });
                 let all = announce(&mut state, now_millis());
                 drop(state);
@@ -279,15 +252,14 @@ impl Access {
             let answered = if let Some(id) = chain.iter().find(|id| state.grants.contains_key(*id)) {
                 Some(Ok(tell(&mut state, id, session, timings.grant)))
             } else {
-                state.refused.remove(session).map(Err)
+                state.refused.remove(session).then(|| Err(DECLINED.into()))
             };
             if let Some(result) = answered {
                 // A yes above this session answers its own request too.
-                if let Some(pending) = state.pending.remove(session) {
+                if state.pending.remove(session).is_some() {
                     let all = announce(&mut state, now_millis());
                     drop(state);
                     self.publish(all);
-                    self.settled(&pending.request);
                 }
                 return result;
             }
@@ -305,10 +277,9 @@ impl Access {
         }
     }
 
-    /// An answer to a request: the user's, from any of its cards, or the
-    /// asking session's parent's. A yes covers the asking session and those
-    /// under it; the user's also lifts the tabs they stopped its tree on.
-    pub fn answer(&self, request_id: &str, allow: bool, by: Answerer<'_>) -> Result<(), String> {
+    /// The user's answer to a request, from any of its cards. A yes covers the
+    /// asking session and those under it, and lifts a stop on its tree.
+    pub fn answer(&self, request_id: &str, allow: bool) -> Result<(), String> {
         let timings = *lock(&self.timings);
         let (lock_, cond) = &*self.shared;
         let mut state = lock(lock_);
@@ -329,79 +300,58 @@ impl Access {
                 untold: true,
             };
             state.grants.insert(session.clone(), grant);
-            if by == Answerer::User {
-                state.barred.retain(|(root, _)| root != &pending.root);
-            }
+            state.barred.remove(&pending.root);
         } else {
-            let message = match by {
-                Answerer::User => DECLINED.to_string(),
-                Answerer::Parent(name) => declined_by(name),
-            };
-            state.refused.insert(session, message);
+            state.refused.insert(session);
         }
-        tracing::info!(allow, by_parent = matches!(by, Answerer::Parent(_)), "browser.access_answered");
+        tracing::info!(allow, "browser.access_answered");
         let all = announce(&mut state, now);
         drop(state);
         cond.notify_all();
         self.publish(all);
-        self.settled(&pending.request);
         Ok(())
     }
 
-    /// The parent passes a request to the user: it goes up on their screen.
-    pub fn escalate(&self, request_id: &str) -> Result<BrowserAccessRequest, String> {
-        let (lock_, _) = &*self.shared;
-        let mut state = lock(lock_);
-        let pending = state
-            .pending
-            .values_mut()
-            .find(|pending| pending.request.id == request_id)
-            .ok_or("That request is no longer waiting.")?;
-        pending.request.parent_id = None;
-        let request = pending.request.clone();
-        let all = announce(&mut state, now_millis());
-        drop(state);
-        self.publish(all);
-        Ok(request)
-    }
-
-    /// `session_id`'s turn ended: a request it made goes, and a call still
-    /// waiting on it is let go.
-    pub fn cancel(&self, session_id: &str) {
+    /// `session_id`'s turn ended: a request it made goes, a call still waiting
+    /// on it is let go, and a stop on it is over.
+    pub fn turn_ended(&self, store: &Store, session_id: &str) {
+        let root = root_of(store, session_id);
         let (lock_, cond) = &*self.shared;
         let mut state = lock(lock_);
+        state.barred.remove(&root);
         // A no it never heard is no news to a later turn.
         state.refused.remove(session_id);
-        let Some(pending) = state.pending.remove(session_id) else { return };
+        if state.pending.remove(session_id).is_none() {
+            return;
+        }
         tracing::info!("browser.access_withdrawn");
         let all = announce(&mut state, now_millis());
         drop(state);
         cond.notify_all();
         self.publish(all);
-        self.settled(&pending.request);
     }
 
-    /// The user withdraws a session's grant, or the one above it that it rides.
-    pub fn revoke(&self, store: &Store, session_id: &str) {
-        let chain = chain_of(store, session_id);
+    /// The user stopped `session_id`, on a tab or by taking its leave back:
+    /// every grant in its tree goes, and their browser is barred to the tree
+    /// until its next turn, or until the user next allows one of its requests.
+    pub fn stop(&self, store: &Store, session_id: &str) {
+        let root = root_of(store, session_id);
         let (lock_, _) = &*self.shared;
         let mut state = lock(lock_);
-        let Some(id) = chain.iter().find(|id| state.grants.contains_key(*id)).cloned() else { return };
-        state.grants.remove(&id);
+        state.grants.retain(|_, grant| grant.root != root);
+        state.barred.insert(root, now_millis() + STOP_MS);
         let all = announce(&mut state, now_millis());
         drop(state);
         self.publish(all);
     }
 
-    /// The user stopped `session_id` on `tab`: every grant in its tree goes,
-    /// and the tab is barred to the tree until the user next allows one of
-    /// its requests.
-    pub fn stop(&self, store: &Store, session_id: &str, tab: &str) {
-        let root = root_of(store, session_id);
+    /// A deleted session's grant goes with it.
+    pub fn session_gone(&self, session_id: &str) {
         let (lock_, _) = &*self.shared;
         let mut state = lock(lock_);
-        state.grants.retain(|_, grant| grant.root != root);
-        state.barred.insert((root, tab.to_string()));
+        if state.grants.remove(session_id).is_none() {
+            return;
+        }
         let all = announce(&mut state, now_millis());
         drop(state);
         self.publish(all);
@@ -420,18 +370,11 @@ impl Access {
             hook(all);
         }
     }
-
-    fn settled(&self, request: &BrowserAccessRequest) {
-        let hook = lock(&self.on_settled).clone();
-        if let Some(hook) = hook {
-            hook(request);
-        }
-    }
 }
 
 /// The session, the one that started it, and so on up: whose grants it goes
 /// by, nearest first.
-fn chain_of(store: &Store, session_id: &str) -> Vec<String> {
+pub fn chain_of(store: &Store, session_id: &str) -> Vec<String> {
     let mut chain = vec![session_id.to_string()];
     for _ in 0..8 {
         let at = chain.last().cloned().unwrap_or_default();
@@ -444,7 +387,7 @@ fn chain_of(store: &Store, session_id: &str) -> Vec<String> {
 }
 
 /// The top of a session's tree.
-fn root_of(store: &Store, session_id: &str) -> String {
+pub fn root_of(store: &Store, session_id: &str) -> String {
     chain_of(store, session_id).pop().unwrap_or_else(|| session_id.to_string())
 }
 
@@ -456,6 +399,7 @@ fn tell(state: &mut State, id: &str, session: &str, grant_ms: i64) -> Option<Str
 }
 
 fn expire(state: &mut State, now: i64) {
+    state.barred.retain(|_, until| *until > now);
     state.grants.retain(|_, grant| grant.until > now);
 }
 

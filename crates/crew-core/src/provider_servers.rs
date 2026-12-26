@@ -1014,8 +1014,8 @@ impl ProviderServers {
         let bin = self.resolve(provider);
         let read = match &bin {
             None => Ok(Vec::new()),
-            // The e2e harness runs no CLI of the user's.
-            Some(_) if sandboxed() => Ok(Vec::new()),
+            // The e2e harness runs no CLI of the user's; a spec with stand-ins for them says so.
+            Some(_) if sandboxed() && std::env::var_os("CREW_SANDBOX_SERVERS").is_none() => Ok(Vec::new()),
             Some(bin) => match provider {
                 "claude" => read_claude(bin),
                 "codex" => read_codex(bin),

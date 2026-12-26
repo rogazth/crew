@@ -158,6 +158,7 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
                 title: title.clone(),
                 status: ToolStatus::Pending,
                 detail: detail.map(ToolDetail::clipped),
+                duration_ms: None,
             });
             // The approval row was this same call asking first; one line, not two.
             if let Some(last) = settled.last() {
@@ -255,10 +256,10 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             }
             next
         }
-        HarnessEvent::ApprovalRequested { request_id, name, title, input, always } => {
+        HarnessEvent::ApprovalRequested { request_id, name, title, input, always, remember } => {
             let mut next = settle_streaming(blocks);
             let mut card = new_block(BlockRole::Approval, title);
-            card.approval = Some(BlockApproval { request_id, name, input, decided: None, always });
+            card.approval = Some(BlockApproval { request_id, name, input, decided: None, always, remember });
             next.push(card);
             next
         }
@@ -982,6 +983,7 @@ mod tests {
                     title: "npm run lint".into(),
                     input: Some(json!({ "command": "npm run lint" })),
                     always: Some(false),
+                    remember: None,
                 },
                 HarnessEvent::ApprovalResolved { request_id: 1, decision: ApprovalResolution::Always },
                 HarnessEvent::ToolStarted {
@@ -1008,6 +1010,7 @@ mod tests {
                     title: "rm -rf dist".into(),
                     input: None,
                     always: None,
+                    remember: None,
                 },
                 HarnessEvent::ApprovalResolved { request_id: 1, decision: ApprovalResolution::Deny },
                 HarnessEvent::ToolStarted {
@@ -1237,7 +1240,14 @@ mod tests {
             HarnessEvent::MessageCompleted {},
             HarnessEvent::ToolStarted { call_id: "c9".into(), name: "bash".into(), title: "ls".into(), detail: None },
             HarnessEvent::ToolUpdated { call_id: "c9".into(), title: None, status: Some(ToolStatus::Completed), detail: None },
-            HarnessEvent::ApprovalRequested { request_id: 7, name: "bash".into(), title: "rm".into(), input: None, always: None },
+            HarnessEvent::ApprovalRequested {
+                request_id: 7,
+                name: "bash".into(),
+                title: "rm".into(),
+                input: None,
+                always: None,
+                remember: None,
+            },
             HarnessEvent::ApprovalResolved { request_id: 7, decision: ApprovalResolution::Allow },
             HarnessEvent::QuestionRequested { request_id: 8, questions: Vec::new() },
             HarnessEvent::QuestionResolved { request_id: 8, answers: None },
@@ -1334,11 +1344,19 @@ mod id_reuse_review {
                 title: "rm -rf /".into(),
                 input: None,
                 always: None,
+                remember: None,
             },
             HarnessEvent::ApprovalResolved { request_id: 1, decision: ApprovalResolution::Deny },
             HarnessEvent::TurnCompleted { usage: None },
             // Turn two: the counter started over, so this is approval 1 too.
-            HarnessEvent::ApprovalRequested { request_id: 1, name: "Bash".into(), title: "ls".into(), input: None, always: None },
+            HarnessEvent::ApprovalRequested {
+                request_id: 1,
+                name: "Bash".into(),
+                title: "ls".into(),
+                input: None,
+                always: None,
+                remember: None,
+            },
             HarnessEvent::ApprovalResolved { request_id: 1, decision: ApprovalResolution::Allow },
         ];
         let blocks = events.into_iter().fold(Vec::<Block>::new(), apply_event);

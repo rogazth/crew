@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crew_protocol::{AttachedFile, AttachedFileKind};
+use crew_protocol::{AttachedFile, AttachedFileKind, LibraryAsk, LibraryFile, LibrarySource, WorkspaceFile, WorkspaceLibrary};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -623,6 +623,214 @@ pub fn tool(store: &Store, caller: &Caller, args: &Value) -> Result<Value, Strin
     } else {
         format!("{} is off the list. The user's own file is where it was.", row.name)
     }))
+}
+
+/// The most files the window is told of, newest first.
+const SHOWN: usize = 500;
+
+/// The files of a conversation, for the window: a bot's are those of all its sessions.
+pub fn shown(store: &Store, session_id: &str) -> Result<Vec<LibraryFile>, String> {
+    let session = session::get(store, session_id.to_string())?.ok_or_else(|| format!("No session {session_id}"))?;
+    let rows = Owner::of(&session).rows(store)?;
+    Ok(rows
+        .into_iter()
+        .take(SHOWN)
+        .map(|row| LibraryFile {
+            id: label(row.id),
+            given: row.direction == FROM_USER,
+            name: row.name,
+            path: row.path,
+            size: row.size,
+            sent_at: row.sent_at,
+        })
+        .collect())
+}
+
+// ---- A whole workspace's, for the window ----
+
+/// How many a page has when it is not said, and the most.
+const PAGE: usize = 90;
+const MOST: usize = 200;
+
+/// Who the files of a conversation are from.
+struct From {
+    source: LibrarySource,
+    /// The conversation to open for them.
+    open: Option<String>,
+}
+
+/// A conversation as the library needs it.
+struct Talk {
+    name: String,
+    kind: String,
+    parent: Option<String>,
+    bot: Option<String>,
+}
+
+fn talks(store: &Store, workspace_id: &str) -> Result<HashMap<String, Talk>, String> {
+    store.with(|conn| {
+        conn.prepare_cached("SELECT id, name, kind, parent_id, bot_id FROM sessions WHERE workspace_id = ?1")?
+            .query_map([workspace_id], |row| {
+                Ok((row.get(0)?, Talk { name: row.get(1)?, kind: row.get(2)?, parent: row.get(3)?, bot: row.get(4)? }))
+            })?
+            .collect()
+    })
+}
+
+/// A bot's files are the bot's, whichever conversation they went through; a
+/// subagent's are those of the chat that started it. `agent` is the name the
+/// conversation had, for one that is gone.
+fn from_of(talks: &HashMap<String, Talk>, session_id: Option<&str>, bot_id: Option<&str>, agent: &str) -> From {
+    let talk = session_id.and_then(|id| talks.get(id));
+    // A routine's run is on no list of the window's.
+    let open = session_id.filter(|_| talk.is_some_and(|talk| talk.kind != "routine")).map(str::to_string);
+    if let Some(bot) = bot_id {
+        let name = talks.get(bot).map_or(agent, |talk| &talk.name).to_string();
+        return From { source: LibrarySource { id: bot.to_string(), name, bot: true }, open };
+    }
+    let Some(mut id) = session_id.filter(|_| talk.is_some()) else {
+        return From { source: LibrarySource { id: format!("gone:{agent}"), name: agent.to_string(), bot: false }, open };
+    };
+    // No chat is this many deep, and a loop ends.
+    for _ in 0..8 {
+        match talks[id].parent.as_deref().filter(|parent| talks.contains_key(*parent)) {
+            Some(parent) => id = parent,
+            None => break,
+        }
+    }
+    let top = &talks[id];
+    let bot = top.kind == "bot" || top.kind == "routine";
+    let id = top.bot.as_deref().filter(|_| bot).unwrap_or(id);
+    let name = talks.get(id).map_or(&top.name, |talk| &talk.name).clone();
+    From { source: LibrarySource { id: id.to_string(), name, bot }, open }
+}
+
+/// As a search compares: no case and no accents.
+fn plain(text: &str) -> String {
+    icu_normalizer::DecomposingNormalizerBorrowed::new_nfd()
+        .normalize(text)
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn type_of(name: &str) -> String {
+    split(name).1.trim_start_matches('.').to_lowercase()
+}
+
+/// A place in the list: the date and the id of the last one of a page.
+fn cursor(sent_at: i64, id: i64) -> String {
+    format!("{sent_at}:{id}")
+}
+
+/// A page of a workspace's files. Every row is read, for what there is of each
+/// type and from whom, but only those of the page are read whole and looked
+/// for on the disk.
+pub fn workspace(store: &Store, ask: &LibraryAsk) -> Result<WorkspaceLibrary, String> {
+    let limit = ask.limit.map_or(PAGE, |limit| (limit as usize).clamp(1, MOST));
+    let before = ask.before.as_deref().map(|before| {
+        let (at, id) = before.split_once(':').ok_or("before is not a place in the list")?;
+        Ok::<_, String>((at.parse().map_err(|_| "before is not a date")?, id.parse().map_err(|_| "before is not an id")?))
+    });
+    let before: Option<(i64, i64)> = before.transpose()?;
+    let query = ask.query.as_deref().map(str::trim).filter(|query| !query.is_empty()).map(plain);
+    let talks = talks(store, &ask.workspace_id)?;
+
+    let mut types = std::collections::BTreeSet::new();
+    let mut sources: Vec<LibrarySource> = Vec::new();
+    // By conversation: who it is from, and its name as a search compares.
+    let mut whose: HashMap<(Option<String>, Option<String>, String), (From, String)> = HashMap::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut page: Vec<(i64, i64, String, Option<String>)> = Vec::new();
+    store.with(|conn| {
+        let mut read = conn.prepare_cached(
+            "SELECT id, sent_at, name, direction, session_id, bot_id, agent FROM library_files
+             WHERE workspace_id = ?1 AND gone = 0 ORDER BY sent_at DESC, id DESC",
+        )?;
+        let mut rows = read.query([&ask.workspace_id])?;
+        while let Some(row) = rows.next()? {
+            let (id, sent_at): (i64, i64) = (row.get(0)?, row.get(1)?);
+            let name = row.get_ref(2)?.as_str()?;
+            let given = row.get_ref(3)?.as_str()? == FROM_USER;
+            let key = (row.get(4)?, row.get(5)?, row.get(6)?);
+            let (from, called) = whose.entry(key).or_insert_with_key(|(session, bot, agent)| {
+                let from = from_of(&talks, session.as_deref(), bot.as_deref(), agent);
+                let called = plain(&from.source.name);
+                (from, called)
+            });
+            let kind = type_of(name);
+            let whose_id = if given { "you" } else { &from.source.id };
+            if !seen.contains(whose_id) {
+                seen.insert(whose_id.to_string());
+                sources.push(if given {
+                    LibrarySource { id: "you".into(), name: "You".into(), bot: false }
+                } else {
+                    from.source.clone()
+                });
+            }
+            let fits = page.len() <= limit
+                && before.is_none_or(|(at, last)| (sent_at, id) < (at, last))
+                && ask.only.as_ref().is_none_or(|only| only.contains(&kind))
+                && ask.except.as_ref().is_none_or(|except| !except.contains(&kind))
+                && ask.from.as_deref().is_none_or(|wanted| if given { wanted == "you" } else { wanted == from.source.id })
+                && query.as_deref().is_none_or(|query| {
+                    plain(name).contains(query) || if given { "you".contains(query) } else { called.contains(query) }
+                });
+            if fits {
+                page.push((id, sent_at, from.source.id.clone(), from.open.clone()));
+            }
+            types.insert(kind);
+        }
+        Ok(())
+    })?;
+
+    let next = (page.len() > limit).then(|| {
+        let (id, sent_at, ..) = page[limit - 1];
+        cursor(sent_at, id)
+    });
+    page.truncate(limit);
+    let mut files = Vec::with_capacity(page.len());
+    for (id, _, from, session_id) in page {
+        let row = store.with(|conn| {
+            conn.prepare_cached(&format!("SELECT {COLUMNS} FROM library_files WHERE id = ?1 AND gone = 0"))?
+                .query_row([id], row_of)
+                .optional()
+        })?;
+        // Deleted since it was read.
+        let Some(row) = row else { continue };
+        files.push(WorkspaceFile {
+            id: label(row.id),
+            given: row.direction == FROM_USER,
+            missing: !Path::new(&row.path).is_file(),
+            name: row.name,
+            path: row.path,
+            size: row.size,
+            sent_at: row.sent_at,
+            from,
+            session_id,
+        });
+    }
+    Ok(WorkspaceLibrary { files, next, types: types.into_iter().collect(), sources })
+}
+
+/// The last message of a file's conversation that names it.
+pub fn place_of(store: &Store, file: &str) -> Result<Option<i64>, String> {
+    let id: i64 = file.strip_prefix('f').and_then(|id| id.parse().ok()).ok_or_else(|| format!("No file {file}"))?;
+    store.with(|conn| {
+        let found: Option<(Option<String>, String)> = conn
+            .query_row("SELECT session_id, path FROM library_files WHERE id = ?1", [id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        let Some((Some(session), path)) = found else { return Ok(None) };
+        // As the path is written in the message's own record.
+        let written = serde_json::Value::from(path).to_string();
+        conn.query_row(
+            "SELECT pos FROM messages WHERE session_id = ?1 AND instr(extra_json, ?2) ORDER BY pos DESC LIMIT 1",
+            params![session, written],
+            |row| row.get(0),
+        )
+        .optional()
+    })
 }
 
 fn label(id: i64) -> String {

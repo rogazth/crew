@@ -370,6 +370,9 @@ pub struct OpenPage {
     pub workspace_id: String,
     pub url: String,
     pub title: String,
+    /// The sessions that may see it, as a window that keeps that list says; the
+    /// others hear only that there is one, and its address is empty with none.
+    pub seen_by: Option<Vec<String>>,
 }
 
 /// The workspace a strip key belongs to. A worktree's own strip is keyed
@@ -410,6 +413,7 @@ pub fn open_pages(store: &Store) -> Result<Vec<OpenPage>, String> {
                 workspace_id: workspace_of(context).to_string(),
                 url: field("url"),
                 title: field("title"),
+                seen_by: None,
             });
         }
     }

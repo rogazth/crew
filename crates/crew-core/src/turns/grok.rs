@@ -15,6 +15,8 @@
 //!
 //! The protocol itself is in `providers/grok.rs`.
 
+use crate::providers::grok::ALLOW_EDITS_SESSION;
+use crew_protocol::{ApprovalRemember, RememberRule};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -745,7 +747,7 @@ impl TurnHost {
         session_edits: Option<String>,
     ) {
         let (tx, rx) = mpsc::channel();
-        let ui_id = {
+        let (ui_id, cwd) = {
             let mut map = self.lock();
             let Some(Live::Grok(live)) = map.get_mut(session_id) else {
                 return;
@@ -754,7 +756,7 @@ impl TurnHost {
             live.next_ui += 1;
             live.approvals.insert(ui_id, Pending { tx });
             live.saw_output = true;
-            ui_id
+            (ui_id, live.cwd.clone())
         };
         self.transcripts.set_status(session_id, "needs-input", None);
         let asked = json!({
@@ -766,9 +768,15 @@ impl TurnHost {
         });
         // Without it "always" would be this once (see `permission_answer`).
         let always = session_edits.is_none().then_some(false);
+        // "Yes, allow edits in this folder and memory for this session", held in memory only (Grok's guide,
+        // Permissions). The folder is the session's own, wherever the file of this card is.
+        let remember = (session_edits.is_some() && !cwd.is_empty()).then(|| ApprovalRemember {
+            until: "session".into(),
+            rules: vec![RememberRule::new("edit", "folder", Some(&cwd), ALLOW_EDITS_SESSION)],
+        });
         self.transcripts.apply(
             session_id,
-            HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input.clone()), always },
+            HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input.clone()), always, remember },
         );
         self.child_asks(session_id, asked);
         let decision = rx.recv().unwrap_or(ApprovalResolution::Cancelled);

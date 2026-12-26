@@ -17,6 +17,7 @@
 //! The protocol itself (params, items, request shapes) is in
 //! `providers/codex.rs`.
 
+use crate::providers::codex::remembered;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -1079,9 +1080,16 @@ impl TurnHost {
             "input": input,
         });
         // An MCP call is accepted once and no more (see `approval_response`).
-        let always = (kind == ApprovalKind::McpTool).then_some(false);
-        self.transcripts
-            .apply(session_id, HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input), always });
+        let not_offered = params
+            .get("availableDecisions")
+            .and_then(Value::as_array)
+            .is_some_and(|offered| !offered.iter().any(|decision| decision == "acceptForSession"));
+        let always = (kind == ApprovalKind::McpTool || not_offered).then_some(false);
+        let remember = (always.is_none()).then(|| remembered(kind, &params, &input)).flatten();
+        self.transcripts.apply(
+            session_id,
+            HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input), always, remember },
+        );
         self.child_asks(session_id, asked);
         let decision = rx.recv().unwrap_or(ApprovalResolution::Cancelled);
         self.transcripts.apply(session_id, HarnessEvent::ApprovalResolved { request_id: ui_id, decision: decision.clone() });
@@ -1153,6 +1161,7 @@ impl TurnHost {
         let Some((used, window)) = token_reading(params) else {
             return;
         };
+        let window = window.filter(|_| !self.on_another_model(session_id));
         self.publish_context(session_id, |_| Some(ContextReading { used, window, auto_compact_at: None, stale: None }));
     }
 
@@ -1377,10 +1386,6 @@ impl TurnHost {
             self.background.touch(session_id, |board| board.codex_item(&item, completed, now));
         }
         for event in events {
-            // A steer the turn has read: its letter is delivered.
-            if let HarnessEvent::UserMessage { letter_id: Some(id), .. } = &event {
-                let _ = mailbox::delivered(&self.store, std::slice::from_ref(id));
-            }
             self.apply_one(session_id, event);
         }
         // After the parent's own: the call a child's steps nest under is

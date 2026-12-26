@@ -12,14 +12,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crew_protocol::BrowserPageRef;
+use crew_protocol::{BrowserCaller, BrowserPageRef};
 use serde_json::{json, Value};
 
 use crate::agent_browser::{Device, OpenError, OwnBrowser, OwnTab, TAB_PREFIX};
 use crate::browser::{self, OpenPage};
 use crate::browser_access::{self, Access, Want};
 use crate::browser_leases::{Holder, Leases};
-use crate::browser_relay::{gone_message, BrowserRelay};
+use crate::browser_relay::{gone_message, Asker, BrowserRelay, Failed};
 use crate::caller::Caller;
 use crate::store::{now_millis, Store};
 use crate::tools::{cli, Audience, Tool, ToolFamily, ToolOutput};
@@ -103,12 +103,13 @@ fn with_tab(mut properties: Value, required: &[&str]) -> Value {
 
 /// What `browser_act` does, by its `action`, and the window's name for each:
 /// the window still takes one call per action.
-const ACTS: [(&str, &str); 5] = [
+const ACTS: [(&str, &str); 6] = [
     ("click", "browser_click"),
     ("hover", "browser_hover"),
     ("fill", "browser_fill"),
     ("type", "browser_type"),
     ("press", "browser_press"),
+    ("attach", "browser_attach"),
 ];
 
 /// What `browser_activity` reads, by its `kind`, and the window's name for each.
@@ -121,6 +122,7 @@ fn act_needs(action: &str) -> &'static [&'static str] {
         "fill" => &["uid", "value"],
         "type" => &["text"],
         "press" => &["key"],
+        "attach" => &["uid", "files"],
         _ => &[],
     }
 }
@@ -162,14 +164,14 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "show_tab",
-            description: "Move a page from your own browser to the user's, signed in as you were: use it when the user asks to see a page you have, or when you need them to do something on it. Your tab closes, and you hold the new one.",
+            description: "Move a page from your own browser to the user's, signed in as you were: use it when they ask to see a page you have, or you need them to do something on it. Your tab closes, and you hold the new one.",
             schema: with_tab(json!({}), &[]),
             audience: Audience::EVERYONE,
             cli: vec![cli("tabs", "show").eg("crew tabs show --tab agent:5f0c…")],
         },
         Tool {
             name: "release_tab",
-            description: "Let go of a tab you hold without closing it, so someone else can drive it. Tabs you stop using free themselves after two minutes.",
+            description: "Let go of a tab you hold without closing it, so someone else can drive it. One left alone frees itself after two minutes.",
             schema: with_tab(json!({}), &[]),
             audience: Audience::EVERYONE,
             cli: vec![cli("tabs", "release").eg("crew tabs release --tab 12")],
@@ -196,19 +198,20 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "browser_act",
-            description: "Act on the page like a person: click or hover an element, fill a text field, text area or select with value (replacing what is there), type text key by key into whatever has focus, or press a key or chord (Enter, ArrowDown, Meta+A, Control+Shift+K). It answers what changed on the page, so there is no need for a browser_snapshot after it.",
+            description: "Act on the page: click or hover an element, fill a text field, text area or select with value (replacing what is there), type text key by key into whatever has focus, press a key or chord (Enter, ArrowDown, Meta+A, Control+Shift+K), or attach files to a field. It answers what changed on the page: no browser_snapshot needed.",
             schema: with_tab(
                 json!({
                     "action": { "type": "string", "enum": ACTS.map(|(action, _)| action) },
-                    "uid": { "type": "string", "description": "click, hover, fill: the element, from browser_snapshot." },
+                    "uid": { "type": "string", "description": "click, hover, fill, attach: the element, from browser_snapshot." },
                     "value": { "type": "string", "description": "fill: the new value." },
                     "text": { "type": "string", "description": "type: what to type." },
                     "key": { "type": "string", "description": "press: a key or chord." },
+                    "files": { "type": "array", "items": { "type": "string" }, "description": "attach: workspace paths." },
                     "steps": {
                         "type": "array",
                         "maxItems": STEPS_MAX,
                         "items": { "type": "object" },
-                        "description": "Instead of action: several in order, such as a whole form, each an object with action and its fields. It stops at the first that fails."
+                        "description": "Instead of action: several in order, each an object with action and its fields. It stops at the first that fails."
                     }
                 }),
                 &[],
@@ -220,11 +223,12 @@ pub fn catalog() -> Vec<Tool> {
                 cli("tabs", "fill").sets("action", "fill").about("Replace the value of a text field, text area or select from the last snapshot.").rest(&["uid", "value"]).flags(&["tab"]).eg("crew tabs fill 4_9 ada@example.com"),
                 cli("tabs", "type").sets("action", "type").about("Type text into whatever has focus in the page, key by key.").rest(&["text"]).flags(&["tab"]).eg("crew tabs type hello world"),
                 cli("tabs", "press").sets("action", "press").about("Press a key or a chord: Enter, Tab, Escape, Meta+A.").pos(&["key"]).flags(&["tab"]).eg("crew tabs press Enter\n  crew tabs press Meta+A"),
+                cli("tabs", "attach").sets("action", "attach").about("Give a file field files of the workspace.").pos(&["uid", "files"]).flags(&["tab"]).eg("crew tabs attach 4_9 docs/cv.pdf"),
             ],
         },
         Tool {
             name: "browser_screenshot",
-            description: "A PNG of the tab: what is in view, or the whole page. The result also gives the path of a copy saved to disk.",
+            description: "A PNG of the tab: what is in view, or the whole page. The result also gives the path of a saved copy.",
             schema: with_tab(json!({ "full_page": { "type": "boolean" } }), &[]),
             audience: Audience::EVERYONE,
             cli: vec![cli("tabs", "screenshot").eg("crew tabs screenshot --full-page")],
@@ -245,7 +249,7 @@ pub fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "browser_activity",
-            description: "What the tab did since you started driving it: kind console is its console messages and uncaught errors (in your own browser, a page's own console only on dev hosts); kind network its requests, with method, status and URL.",
+            description: "What the tab did since you started driving it: kind console is its console messages and uncaught errors (in your own browser, only on dev hosts); kind network its requests, with method, status and URL.",
             schema: with_tab(
                 json!({ "kind": { "type": "string", "enum": ACTIVITY.map(|(kind, _)| kind) } }),
                 &["kind"],
@@ -297,6 +301,9 @@ pub struct BrowserTools {
     openers: Arc<Mutex<HashMap<String, String>>>,
     /// What each tab's driver last read of it, by holder key: what an action's answer is compared with.
     seen: Arc<Mutex<HashMap<String, (String, String)>>>,
+    /// When each session first used the browser in the turn it is in: what tells
+    /// the window that one it stopped has begun another.
+    turns: Arc<Mutex<HashMap<String, std::time::Instant>>>,
     /// Tabs `open_tab` made, until the window's strip has them, and the host each went to.
     opened: Arc<Mutex<HashMap<String, (Located, i64)>>>,
 }
@@ -324,6 +331,7 @@ impl BrowserTools {
             access: Access::new(),
             openers: Arc::default(),
             seen: Arc::default(),
+            turns: Arc::default(),
             opened: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -333,24 +341,55 @@ impl BrowserTools {
     }
 
     /// The user stops whoever drives `tab`: the lease goes, the session's
-    /// grant goes, and the tab stays barred to it until the user next allows
-    /// one of its requests. What "take back" does.
+    /// grant goes, and their browser is barred to it until its next turn, or
+    /// until they allow one of its requests. What "take back" does.
     pub fn stop_tab(&self, tab: &str) {
         let now = now_millis();
         // Its lease may have lapsed already: the last session to hold it is the one stopped.
         if let Some(session) = self.leases.last_holder(tab).and_then(|holder| holder.session_id) {
-            self.access.stop(&self.store, &session, tab);
+            self.access.stop(&self.store, &session);
         }
         self.leases.force_release(tab, now);
         // What it is doing there now ends too, and the window drops it.
         self.relay.cancel_tab(tab, browser_access::STOPPED);
     }
 
+    /// The user takes back the leave of a session, which stops it, and all in
+    /// its tree, on every tab of theirs.
+    pub fn revoke(&self, session_id: &str) {
+        self.access.stop(&self.store, session_id);
+        let root = browser_access::root_of(&self.store, session_id);
+        for lease in self.leases.list(now_millis()).leases {
+            let theirs = lease.session_id.is_some_and(|id| browser_access::root_of(&self.store, &id) == root);
+            if theirs && !lease.tab.starts_with(TAB_PREFIX) {
+                self.leases.force_release(&lease.tab, now_millis());
+                self.relay.cancel_tab(&lease.tab, browser_access::STOPPED);
+            }
+        }
+    }
+
+    /// Whose call this is, for the window's own list of whom the user let in. None is the user's own.
+    fn asker(&self, holder: &Holder) -> Option<Asker> {
+        let session = holder.session_id.clone()?;
+        let began = *lock(&self.turns).entry(session.clone()).or_insert_with(std::time::Instant::now);
+        let mut parents = browser_access::chain_of(&self.store, &session);
+        parents.remove(0);
+        let caller = BrowserCaller {
+            session_id: session,
+            name: holder.label.clone(),
+            parents,
+            turn_ms: began.elapsed().as_millis() as u64,
+        };
+        Some(Asker { caller, wait: self.user_wait_for(holder) })
+    }
+
     /// A session's turn ended: it lets go of the user's tabs, and a request
     /// it left on their screen goes.
     pub fn turn_ended(&self, session_id: &str) {
+        lock(&self.turns).remove(session_id);
         self.leases.release_user_tabs(session_id, now_millis());
-        self.access.cancel(session_id);
+        self.access.turn_ended(&self.store, session_id);
+        self.relay.cancel_asking(session_id, browser_access::CANCELLED);
     }
 
     /// Ok when `holder` may use the user's browser for `want`. With no window
@@ -404,8 +443,10 @@ impl BrowserTools {
     /// A deleted session's tabs in its own browser close, and its jar goes.
     pub fn session_gone(&self, session_id: &str) {
         self.own.session_gone(session_id);
+        self.access.session_gone(session_id);
         lock(&self.openers).retain(|_, opener| opener != session_id);
         lock(&self.seen).retain(|_, (key, _)| key != session_id);
+        lock(&self.turns).remove(session_id);
     }
 
     pub fn relay(&self) -> &BrowserRelay {
@@ -456,12 +497,14 @@ impl BrowserTools {
             .into_iter()
             .filter(|tab| holder.session_id.is_none() || tab.identity.is_some() || tab.opener.0 == holder.key)
             .collect();
-        // Without the user's leave, a session sees which sites their tabs are on, and no more.
-        let host_only = holder.session_id.is_some()
-            && !pages.is_empty()
-            && browser_access::mode(&self.store) == browser_access::Mode::Ask
-            && !self.access.granted(&self.store, holder);
+        let all = pages.len();
+        pages.retain(|located| self.may_see(holder, &located.page));
+        // Of the others it hears how many there are, and not where.
+        let hidden = all - pages.len();
         if pages.is_empty() && own.is_empty() {
+            if hidden > 0 {
+                return Ok(text(hidden_tabs(hidden, true)));
+            }
             if self.relay.is_remote() && !self.relay.has_host() {
                 return Ok(text(format!("No browser tabs here. {}", self.relay.no_host())));
             }
@@ -502,19 +545,33 @@ impl BrowserTools {
                 Some(name) if named => format!("the user's browser on {name}"),
                 _ => "the user's browser".into(),
             };
-            if host_only {
-                let host = url::Url::parse(&page.url).ok().and_then(|url| url.host_str().map(String::from)).unwrap_or_default();
-                return line(&page.page_id, "(ask to see)", &host, place);
+            // One it opened, that went on to a site it has no leave for.
+            if page.url.is_empty() && page.seen_by.is_some() {
+                return line(&page.page_id, "(ask to see)", "(another site)", place);
             }
             line(&page.page_id, &page.title, &page.url, place)
         }));
-        if host_only {
-            lines.push("Asking to use one of the user's tabs shows the rest.".into());
+        if hidden > 0 {
+            lines.push(hidden_tabs(hidden, false));
         }
         Ok(text(match self.remote_note() {
             Some(note) if !pages.is_empty() => format!("{note}\n{}", lines.join("\n")),
             _ => lines.join("\n"),
         }))
+    }
+
+    /// Whether `holder` is told of a page of the user's: one it opened, or one
+    /// on a site the user let it, or one above it, use. The window says which;
+    /// an older one does not, and there any leave is for them all.
+    fn may_see(&self, holder: &Holder, page: &OpenPage) -> bool {
+        let Some(session) = holder.session_id.as_deref() else { return page.seen_by.is_none() };
+        if lock(&self.openers).get(&page.page_id).is_some_and(|key| *key == holder.key) {
+            return true;
+        }
+        match &page.seen_by {
+            Some(sessions) => browser_access::chain_of(&self.store, session).iter().any(|id| sessions.contains(id)),
+            None => browser_access::mode(&self.store) == browser_access::Mode::Always || self.access.granted(&self.store, holder),
+        }
     }
 
     /// On a remote machine, one line on what these tabs are: a Mac's, over the
@@ -591,10 +648,15 @@ impl BrowserTools {
             workspace_id: workspace_id.to_string(),
             url: url.to_string(),
             title: String::new(),
+            seen_by: None,
         };
         // It opens on the Mac the user was at last.
         let host = self.relay.default_host().ok_or_else(|| self.user_error(self.relay.no_host().to_string()))?;
-        let granted = self.user_access(workspace_id, holder, Want { tab: None, title: String::new(), url: url.to_string() })?;
+        let granted = self.user_access(
+            workspace_id,
+            holder,
+            Want { url: url.to_string(), signs_in: cookies.is_some(), ..Want::default() },
+        )?;
         // The page's own time starts once the user has said yes.
         let budget = &budget.restart();
         // Taken before it exists, so the window pins it from the first moment.
@@ -608,7 +670,7 @@ impl BrowserTools {
         if let Some(cookies) = cookies {
             args["cookies"] = json!(cookies);
         }
-        match self.relay.call(Some(host), &tab, "open_tab", args, Some(page_ref(&page)), budget.left()) {
+        match self.relay.call_for(self.asker(holder), Some(host), &tab, "open_tab", args, Some(page_ref(&page)), budget.left()) {
             Ok(out) if self.relay.is_remote() => {
                 let name = self.relay.host_name(host).unwrap_or_else(|| "the Mac".into());
                 let note =
@@ -616,16 +678,17 @@ impl BrowserTools {
                 Ok((tab, noted(with_note(out, &note), granted)))
             }
             Ok(out) => Ok((tab, noted(out, granted))),
-            // No window heard of it, so there is no tab.
-            Err(error) if error == self.relay.no_host() || !self.relay.is_host(host) => {
+            // No window heard of it, or the user's did not let it be, so there is no tab.
+            Err(Failed { why, refused }) if refused || why == self.relay.no_host() || !self.relay.is_host(host) => {
                 self.tab_closed(&tab);
-                Err(self.user_error(error))
+                lock(&self.openers).remove(&tab);
+                Err(self.user_error(why))
             }
             // The window may have made the tab anyway, or be making it still:
             // it stays the caller's, and is named, so no tab is left open that
             // the agent never heard of.
-            Err(error) => {
-                Err(format!("{error} The tab is {tab} and it is yours; it may still come up: list_tabs shows whether it did."))
+            Err(Failed { why, .. }) => {
+                Err(format!("{why} The tab is {tab} and it is yours; it may still come up: list_tabs shows whether it did."))
             }
         }
     }
@@ -726,8 +789,9 @@ impl BrowserTools {
         if holder.session_id.is_some() && self.leases.under_control(&tab, now) {
             return Err(browser_access::IN_CONTROL.into());
         }
+        let held = self.leases.holder_of(&tab, now).is_some();
         self.leases.claim(&tab, workspace_id, holder, now)?;
-        let want = Want { tab: Some(tab.clone()), title: page.title.clone(), url: page.url.clone() };
+        let want = Want { tab: Some(tab.clone()), title: page.title.clone(), url: page.url.clone(), signs_in: false };
         let granted = match self.user_access(workspace_id, holder, want) {
             Ok(granted) => granted,
             Err(error) => {
@@ -739,8 +803,8 @@ impl BrowserTools {
         self.leases.claim(&tab, workspace_id, holder, now_millis())?;
         let budget = Budget::of("close_tab", args);
         self.relay
-            .call(host, &tab, "close_tab", json!({}), Some(page_ref(&page)), budget.left())
-            .map_err(|e| self.user_error(e))?;
+            .call_for(self.asker(holder), host, &tab, "close_tab", json!({}), Some(page_ref(&page)), budget.left())
+            .map_err(|failed| self.not_run(&tab, holder, held, failed))?;
         self.tab_closed(&tab);
         lock(&self.openers).remove(&tab);
         lock(&self.seen).remove(&tab);
@@ -816,13 +880,19 @@ impl BrowserTools {
     /// `browser_act`: one action, or its `steps` in order up to the first that
     /// fails, and then what changed on the page since the caller last read it.
     pub fn act(&self, workspace_id: &str, holder: &Holder, args: &Value) -> Result<Value, String> {
-        let steps: Vec<Value> = match steps(args) {
+        let mut steps: Vec<Value> = match steps(args) {
             None => vec![args.clone()],
             Some(_) if arg(args, "action").is_some() => return Err("Give action or steps, not both".into()),
             Some(steps) if steps.len() > STEPS_MAX => return Err(format!("steps takes up to {STEPS_MAX}")),
             Some(steps) => steps.clone(),
         };
         let many = steps.len() > 1;
+        for step in &mut steps {
+            if arg(step, "action") == Some("attach") {
+                let files = step["files"].as_array().cloned().unwrap_or_default();
+                step["files"] = json!(crate::attach::find(&self.store, workspace_id, holder.session_id.as_deref(), &files)?);
+            }
+        }
         // All of them before any: half a form is worse than none.
         let mut calls = Vec::new();
         for (at, step) in steps.iter().enumerate() {
@@ -939,8 +1009,9 @@ impl BrowserTools {
         if holder.session_id.is_some() && INPUT_TOOLS.contains(&tool) && self.leases.under_control(&tab, now) {
             return Err(browser_access::IN_CONTROL.into());
         }
+        let held = self.leases.holder_of(&tab, now).is_some();
         self.leases.claim(&tab, workspace_id, holder, now)?;
-        let want = Want { tab: Some(tab.clone()), title: page.title.clone(), url: page.url.clone() };
+        let want = Want { tab: Some(tab.clone()), title: page.title.clone(), url: page.url.clone(), signs_in: false };
         let granted = match self.user_access(workspace_id, holder, want) {
             Ok(granted) => granted,
             Err(error) => {
@@ -951,10 +1022,23 @@ impl BrowserTools {
         // The wait may have outlasted the lease: taken again, and the call's time starts now.
         self.leases.claim(&tab, workspace_id, holder, now_millis())?;
         let budget = within.map_or_else(|| Budget::of(tool, args), Budget::new);
+        let mut args = args.clone();
+        if tool == "browser_attach" {
+            args["files"] = crate::attach::contents(args["files"].as_array().map_or(&[], Vec::as_slice))?;
+        }
         self.relay
-            .call(host, &tab, tool, args.clone(), Some(page_ref(&page)), budget.left())
+            .call_for(self.asker(holder), host, &tab, tool, args, Some(page_ref(&page)), budget.left())
             .map(|out| noted(out, granted))
-            .map_err(|e| self.user_error(e))
+            .map_err(|failed| self.not_run(&tab, holder, held, failed))
+    }
+
+    /// Why a call on `tab` came to nothing. One the window did not let run
+    /// never got to the tab, and unless `held` already keeps it from nobody.
+    fn not_run(&self, tab: &str, holder: &Holder, held: bool, Failed { why, refused }: Failed) -> String {
+        if refused && !held {
+            self.leases.release(tab, holder, now_millis());
+        }
+        self.user_error(why)
     }
 
     /// The user's browser is not there: what to do instead.
@@ -1010,7 +1094,9 @@ impl BrowserTools {
     /// The page, if it is in the caller's workspace. A page elsewhere reads the
     /// same as one that does not exist: its URL is none of this caller's business.
     fn page(&self, workspace_id: &str, tab: &str, now: i64) -> Result<Located, String> {
-        let saved = match browser::find_page(&self.store, tab)? {
+        // What a window saved here is of an older one, once one that says its pages itself is connected.
+        let kept = if self.relay.is_guarded() { None } else { browser::find_page(&self.store, tab)? };
+        let saved = match kept {
             Some(page) => Some(Located { page, host: None }),
             None => self
                 .relay
@@ -1040,8 +1126,8 @@ impl BrowserTools {
     }
 
     fn pages_of(&self, workspace_id: &str, now: i64) -> Result<Vec<Located>, String> {
-        let mut pages: Vec<Located> =
-            browser::workspace_pages(&self.store, workspace_id)?.into_iter().map(|page| Located { page, host: None }).collect();
+        let kept = if self.relay.is_guarded() { Vec::new() } else { browser::workspace_pages(&self.store, workspace_id)? };
+        let mut pages: Vec<Located> = kept.into_iter().map(|page| Located { page, host: None }).collect();
         for hosted in self.relay.hosted_pages() {
             if hosted.page.workspace_id == workspace_id && !pages.iter().any(|known| known.page.page_id == hosted.page.page_id) {
                 pages.push(Located { page: hosted.page, host: Some(hosted.host) });
@@ -1058,10 +1144,10 @@ impl BrowserTools {
 
     /// The tabs `open_tab` made recently enough that the window may not have
     /// saved them yet; older ones are dropped, since a strip that still lacks
-    /// them has closed them.
+    /// them has closed them, and those of a window that went went with it.
     fn fresh_opened(&self, now: i64) -> HashMap<String, Located> {
         let mut opened = self.opened();
-        opened.retain(|_, (_, at)| now - *at < OPENED_GRACE_MS);
+        opened.retain(|_, (located, at)| now - *at < OPENED_GRACE_MS && located.host.is_none_or(|host| self.relay.is_host(host)));
         opened.iter().map(|(id, (located, _))| (id.clone(), located.clone())).collect()
     }
 
@@ -1140,8 +1226,16 @@ fn opener_name(opener: &(String, String)) -> String {
 }
 
 /// The calls that act on a page; the user's control of a tab stops these and lets reads through.
-const INPUT_TOOLS: &[&str] =
-    &["browser_click", "browser_hover", "browser_fill", "browser_type", "browser_press", "browser_navigate", "browser_evaluate"];
+const INPUT_TOOLS: &[&str] = &[
+    "browser_click",
+    "browser_hover",
+    "browser_fill",
+    "browser_type",
+    "browser_press",
+    "browser_attach",
+    "browser_navigate",
+    "browser_evaluate",
+];
 
 /// What is left of a call's time before its caller (the MCP shim, `crew`)
 /// gives up on it. Waiting on the user is outside it: the caller allows for
@@ -1201,6 +1295,7 @@ fn act_call(args: &Value) -> Result<&'static str, String> {
         .copied()
         .filter(|name| match *name {
             "value" => args.get("value").and_then(Value::as_str).is_none(),
+            "files" => args.get("files").and_then(Value::as_array).is_none_or(Vec::is_empty),
             _ => arg(args, name).is_none(),
         })
         .collect();
@@ -1302,6 +1397,17 @@ fn with_note(out: Value, note: &str) -> Value {
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a list says of the user's tabs the caller may not see.
+fn hidden_tabs(count: usize, alone: bool) -> String {
+    let some = match (count, alone) {
+        (1, true) => "The user has 1 tab here, on a site".to_string(),
+        (1, false) => "The user has 1 more, on a site".to_string(),
+        (_, true) => format!("The user has {count} tabs here, on sites"),
+        (_, false) => format!("The user has {count} more, on sites"),
+    };
+    format!("{some} you may not see. For one of them, open its address with open_tab and browser \"user\": once they let you use that site, this lists their tabs of it.")
 }
 
 fn page_ref(page: &OpenPage) -> BrowserPageRef {
@@ -1406,6 +1512,7 @@ mod tests {
             parent_name: None,
             user_seen: 0,
             last_event: None,
+            last_message: None,
         })
     }
 
@@ -1564,6 +1671,23 @@ mod tests {
         tools.stop_tab("browser:a");
         let error = tools.snapshot("w1", &ada, &json!({ "tab": "browser:a" })).expect_err("barred");
         assert_eq!(error, crate::browser_access::STOPPED);
+    }
+
+    #[test]
+    fn a_stop_is_for_every_tab_until_its_next_turn() {
+        let store = store();
+        strip(&store, "w1", &["browser:a", "browser:b"]);
+        let (tools, _) = tools(store);
+        let ada = Holder::session("s-ada", "Ada");
+        let reads = |tab: &str| tools.snapshot("w1", &ada, &json!({ "tab": tab }));
+        reads("browser:a").expect("drives it");
+        reads("browser:b").expect("and another");
+        tools.revoke("s-ada");
+        assert!(tools.leases().list(now_millis()).leases.is_empty(), "it holds none");
+        assert_eq!(reads("browser:a").unwrap_err(), browser_access::STOPPED);
+        assert_eq!(reads("browser:b").unwrap_err(), browser_access::STOPPED);
+        tools.turn_ended("s-ada");
+        reads("browser:b").expect("in its next turn");
     }
 
     #[test]
@@ -1880,7 +2004,61 @@ mod tests {
             workspace_id: workspace.into(),
             url: "http://localhost:5173/".into(),
             title: title.into(),
+            seen_by: None,
         }
+    }
+
+    /// Tools whose window keeps its own list of whom the user let in.
+    fn guarded(pages: Vec<OpenPage>) -> (BrowserTools, mpsc::Receiver<Value>) {
+        let store = store();
+        // What an older window left behind says nothing any more.
+        strip(&store, "w1", &["browser:old"]);
+        let (tools, seen) = tools(store);
+        tools.relay().register_host(1, crate::browser_relay::Hello { name: String::new(), acks: false, guards: true });
+        tools.relay().set_pages(1, pages).unwrap();
+        (tools, seen)
+    }
+
+    #[test]
+    fn a_list_has_the_tabs_the_window_shows_the_caller_and_counts_the_rest() {
+        let unseen =
+            |id: &str| OpenPage { url: String::new(), title: String::new(), seen_by: Some(vec![]), ..hosted(id, "w1", "") };
+        let seen_by_ada = OpenPage { seen_by: Some(vec!["s-ada".into()]), ..hosted("browser:a", "w1", "App") };
+        let (tools, seen) = guarded(vec![seen_by_ada, unseen("browser:b"), unseen("browser:c")]);
+        let list = |holder: &Holder| body(&tools.list_tabs("w1", holder, &json!({})).unwrap()).to_string();
+        let (ada, bob) = (Holder::session("s-ada", "Ada"), Holder::session("s-bob", "Bob"));
+        let hers = list(&ada);
+        assert!(hers.contains("browser:a") && hers.contains("The user has 2 more, on sites you may not see."), "{hers}");
+        assert!(!hers.contains("browser:b") && !hers.contains("browser:old"), "{hers}");
+        for other in [&bob, &Holder::user()] {
+            let theirs = list(other);
+            assert!(theirs.starts_with("The user has 3 tabs here, on sites you may not see."), "{theirs}");
+            assert!(!theirs.contains("5173") && !theirs.contains("App"), "{theirs}");
+        }
+        // One it opened is on its list wherever it went, without saying where.
+        tools.open_tab("w1", &bob, &json!({ "url": "http://localhost:3000/", "browser": "user" })).expect("opened");
+        let tab = seen.recv().unwrap()["tab"].as_str().unwrap().to_string();
+        tools.relay().set_pages(1, vec![unseen(&tab)]).unwrap();
+        assert!(list(&bob).contains(&format!("{tab} (default)  \"(ask to see)\"")), "{}", list(&bob));
+        assert!(!list(&ada).contains(&tab));
+    }
+
+    #[test]
+    fn a_call_says_whose_it_is_and_since_when_its_turn_uses_the_browser() {
+        let (tools, seen) = guarded(vec![hosted("browser:a", "w1", "App")]);
+        let ada = Holder::session("s-ada", "Ada");
+        let call = |holder: &Holder| {
+            tools.snapshot("w1", holder, &json!({ "tab": "browser:a" })).expect("drives it");
+            seen.recv().unwrap()["caller"].clone()
+        };
+        let first = call(&ada);
+        assert_eq!((&first["sessionId"], &first["name"], &first["parents"]), (&json!("s-ada"), &json!("Ada"), &json!([])));
+        thread::sleep(Duration::from_millis(60));
+        assert!(call(&ada)["turnMs"].as_u64().unwrap() >= 60);
+        tools.turn_ended("s-ada");
+        assert!(call(&ada)["turnMs"].as_u64().unwrap() < 60);
+        tools.turn_ended("s-ada");
+        assert_eq!(call(&Holder::user()), Value::Null, "the user's own names nobody");
     }
 
     /// A remote machine's tools: no strips of its own, two Macs connected,
@@ -1890,8 +2068,8 @@ mod tests {
         let relay = tools.relay().clone();
         relay.set_remote(true);
         relay.client_gone(1);
-        relay.register_host(7, crate::browser_relay::Hello { name: "Ada's Mac".into(), acks: false });
-        relay.register_host(9, crate::browser_relay::Hello { name: "Studio".into(), acks: false });
+        relay.register_host(7, crate::browser_relay::Hello { name: "Ada's Mac".into(), acks: false, guards: false });
+        relay.register_host(9, crate::browser_relay::Hello { name: "Studio".into(), acks: false, guards: false });
         relay.set_pages(7, vec![hosted("browser:a", "w1", "App"), hosted("browser:x", "w2", "Other")]).unwrap();
         relay.set_pages(9, vec![hosted("browser:b", "w1", "Docs")]).unwrap();
         (tools, seen)

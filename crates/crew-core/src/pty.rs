@@ -7,6 +7,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::pty_inspect::{AtWork, Processes};
+
 const READ_CHUNK: usize = 32 * 1024;
 /// Each `emit` is a JS eval in the webview. A busy PTY read thousands of small
 /// chunks per second and froze keyboard input until they were batched.
@@ -49,6 +51,8 @@ pub struct SpawnOptions {
     pub supervised: Option<Arc<dyn PtySink>>,
     /// Whether the window paints the terminal dark, for COLORFGBG.
     pub dark: Option<bool>,
+    /// The workspace it was opened for, when the caller knows.
+    pub workspace: Option<String>,
 }
 
 pub trait PtyEvents: Send + Sync {
@@ -76,6 +80,8 @@ struct LivePty {
     state: Mutex<PtyState>,
     credit: Condvar,
     supervised: Option<Arc<dyn PtySink>>,
+    started_at: i64,
+    workspace: Option<String>,
 }
 
 struct PtyState {
@@ -87,6 +93,18 @@ struct PtyState {
     /// The window let go of it, its tab closed. It drains as if read: a CLI
     /// left working must not block on a write nobody is there to take.
     detached: bool,
+    /// Since when no window has watched it: its spawn, or the last one leaving. `None` while one does.
+    unattended_since: Option<i64>,
+}
+
+/// One running terminal, as [`PtyHost::list`] gives it.
+pub struct PtyEntry {
+    pub id: String,
+    pub pid: u32,
+    pub workspace: Option<String>,
+    pub started_at: i64,
+    pub unattended_since: Option<i64>,
+    pub at_work: AtWork,
 }
 
 pub struct PtyAttached {
@@ -122,9 +140,18 @@ impl LivePty {
             pid,
             stream_id,
             exited: AtomicBool::new(false),
-            state: Mutex::new(PtyState { ring: Ring::default(), emitted: 0, acked: 0, behind: false, detached: false }),
+            state: Mutex::new(PtyState {
+                ring: Ring::default(),
+                emitted: 0,
+                acked: 0,
+                behind: false,
+                detached: false,
+                unattended_since: Some(crate::store::now_millis()),
+            }),
             credit: Condvar::new(),
             supervised: None,
+            started_at: crate::store::now_millis(),
+            workspace: None,
         }
     }
 
@@ -414,7 +441,7 @@ impl PtyHost {
         rows: u16,
         options: SpawnOptions,
     ) -> Result<u32, String> {
-        spawn_unix(self, id, cwd, command, cols.max(2), rows.max(2), options.env, options.supervised, options.dark)
+        spawn_unix(self, id, cwd, command, cols.max(2), rows.max(2), options)
     }
 
     /// Sends `signal` to the child's whole process group, so a server's
@@ -479,6 +506,7 @@ impl PtyHost {
             live.credit.notify_all();
         }
         let skip = start.saturating_sub(state.ring.start).min(state.ring.buf.len() as u64) as usize;
+        state.unattended_since = None;
         let attached = PtyAttached { start, emitted: state.emitted };
         send(&attached, live.stream_id, &state.ring.buf[skip..]);
         drop(state);
@@ -530,6 +558,7 @@ impl PtyHost {
         if live.supervised.is_none() {
             let mut state = live.state.lock().unwrap_or_else(|e| e.into_inner());
             state.detached = true;
+            state.unattended_since.get_or_insert_with(crate::store::now_millis);
             state.acked = state.emitted;
             live.credit.notify_all();
         }
@@ -553,6 +582,37 @@ impl PtyHost {
                 PtyHost { inner }.unwatch(stream_id);
             }
         }
+    }
+
+    /// What the shell of `id` is at.
+    pub fn at_work(&self, id: &str) -> Result<AtWork, String> {
+        let pid = self.pid(id).ok_or_else(|| "Terminal is not running".to_string())?;
+        Ok(Processes::read().at_work(pid))
+    }
+
+    /// The terminals that are running, oldest first. A supervised process is not one: it has its own list.
+    pub fn list(&self) -> Vec<PtyEntry> {
+        let mut live: Vec<(String, Arc<LivePty>)> = self
+            .inner
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, live)| live.supervised.is_none() && !live.exited.load(Ordering::Acquire))
+            .map(|(id, live)| (id.clone(), live.clone()))
+            .collect();
+        live.sort_by(|a, b| (a.1.started_at, &a.0).cmp(&(b.1.started_at, &b.0)));
+        let processes = Processes::read();
+        live.into_iter()
+            .map(|(id, live)| PtyEntry {
+                id,
+                pid: live.pid,
+                workspace: live.workspace.clone(),
+                started_at: live.started_at,
+                unattended_since: live.state.lock().unwrap_or_else(|e| e.into_inner()).unattended_since,
+                at_work: processes.at_work(live.pid),
+            })
+            .collect()
     }
 
     pub fn is_live(&self, id: &str) -> bool {
@@ -594,13 +654,12 @@ fn spawn_unix(
     command: Vec<String>,
     cols: u16,
     rows: u16,
-    env: Vec<(String, String)>,
-    sink: Option<Arc<dyn PtySink>>,
-    dark: Option<bool>,
+    options: SpawnOptions,
 ) -> Result<u32, String> {
     use std::fs::File;
     use std::os::unix::io::FromRawFd;
 
+    let SpawnOptions { env, supervised: sink, dark, workspace } = options;
     let workdir = working_dir(&cwd);
     let (program, args) = match command.split_first() {
         Some((program, args)) => (program.clone(), args.to_vec()),
@@ -666,7 +725,9 @@ fn spawn_unix(
     let writer = unsafe { File::from_raw_fd(writer) };
 
     let stream_id = host.inner.next_stream.fetch_add(1, Ordering::Relaxed);
-    let live = Arc::new(LivePty::new(Box::new(writer), master, pid, stream_id).with_sink(sink.clone()));
+    let mut live = LivePty::new(Box::new(writer), master, pid, stream_id).with_sink(sink.clone());
+    live.workspace = workspace;
+    let live = Arc::new(live);
     host.insert(id.clone(), live.clone());
 
     let data_host = host.clone();
@@ -1297,6 +1358,36 @@ mod tests {
     }
 
     #[test]
+    fn a_running_terminal_is_listed_with_what_it_is_at_and_whether_anyone_watches() {
+        let host = PtyHost::new();
+        let folder = std::env::temp_dir().canonicalize().expect("tmp");
+        let options = SpawnOptions { workspace: Some("w1".into()), ..SpawnOptions::default() };
+        let script = vec!["/bin/bash".into(), "-c".into(), "set -m; sleep 30 & sleep 30; true".into()];
+        host.spawn_with("t".into(), folder.to_string_lossy().into_owned(), script, 80, 24, options).expect("spawn");
+        let mut at = host.at_work("t").expect("running");
+        for _ in 0..200 {
+            if at.busy && at.program.as_deref() == Some("sleep") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+            at = host.at_work("t").expect("running");
+        }
+        assert_eq!((at.program.as_deref(), at.busy), (Some("sleep"), true));
+        assert_eq!(at.folder.as_deref(), folder.to_str());
+        let listed = &host.list()[0];
+        assert_eq!((listed.id.as_str(), listed.workspace.as_deref()), ("t", Some("w1")));
+        let since = listed.unattended_since.expect("nobody yet");
+        assert!(since >= listed.started_at);
+        host.attach("t", 0, |_, _, _| {}).expect("attach");
+        assert_eq!(host.list()[0].unattended_since, None);
+        host.detach("t");
+        assert!(host.list()[0].unattended_since.is_some_and(|left| left >= since));
+        host.kill("t");
+        assert!(host.list().is_empty());
+        assert!(host.at_work("t").is_err());
+    }
+
+    #[test]
     fn closing_its_master_hangs_up_the_child_while_other_terminals_live() {
         // Both masters are open while both children start, so each child
         // could inherit the other's master as well as its own.
@@ -1493,7 +1584,14 @@ mod tests {
 
     #[test]
     fn a_supervised_viewer_that_falls_behind_resyncs_once_and_attach_resumes_it() {
-        let mut state = PtyState { ring: Ring::default(), emitted: VIEWER_HIGH, acked: 0, behind: false, detached: false };
+        let mut state = PtyState {
+            ring: Ring::default(),
+            emitted: VIEWER_HIGH,
+            acked: 0,
+            behind: false,
+            detached: false,
+            unattended_since: None,
+        };
         assert_eq!(forward(&mut state), Forward::Send);
         state.emitted += 1;
         assert_eq!(forward(&mut state), Forward::Resync);

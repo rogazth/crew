@@ -86,6 +86,10 @@ pub struct Session {
     /// one now (see [`cwd`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// The last thing said in its chat. Read by [`list`] and [`get_listed`], which the windows hear; `None`
+    /// from every other query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<crew_protocol::LastMessage>,
 }
 
 /// How many turns in a row letters may start in a session before it waits for
@@ -262,6 +266,7 @@ pub fn row_to_session(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Sessio
         limit_until: row.get(at + 26)?,
         wakes_at: row.get(at + 27)?,
         folder: row.get(at + 28)?,
+        last_message: None,
     })
 }
 
@@ -384,7 +389,9 @@ pub fn list(store: &Store, workspace_id: String) -> Result<Vec<Session>, String>
              ORDER BY s.sort_order ASC, s.created_at ASC"
         ))?;
         let rows = stmt.query_map(params![workspace_id], |row| row_to_session(row, 0))?;
-        rows.collect()
+        let mut sessions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        crate::last_message::fill(store, conn, &mut sessions)?;
+        Ok(sessions)
     })
 }
 
@@ -417,6 +424,13 @@ pub fn get(store: &Store, id: String) -> Result<Option<Session>, String> {
             .query_row(params![id], |row| row_to_session(row, 0))
             .optional()
     })
+}
+
+/// [`get`], with its last message: for the windows, which show it. The daemon's own reads have no use for it.
+pub fn get_listed(store: &Store, id: String) -> Result<Option<Session>, String> {
+    let Some(mut session) = get(store, id)? else { return Ok(None) };
+    store.with(|conn| crate::last_message::fill(store, conn, std::slice::from_mut(&mut session)))?;
+    Ok(Some(session))
 }
 
 /// Whether a session started a child that is in the middle of a turn: its
@@ -626,6 +640,7 @@ fn insert(
         limit_until: None,
         wakes_at: None,
         folder: None,
+        last_message: None,
         parent_name: None,
         user_seen: 0,
         last_event: None,
@@ -1157,7 +1172,7 @@ pub fn set_access_everywhere(store: &Store, level: &str) -> Result<Vec<Session>,
     })?;
     let mut changed = Vec::with_capacity(moved.len());
     for (id, _) in moved {
-        changed.extend(get(store, id)?);
+        changed.extend(get_listed(store, id)?);
     }
     Ok(changed)
 }
