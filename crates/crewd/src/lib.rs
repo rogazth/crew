@@ -1303,6 +1303,17 @@ async fn run(
             let _ = tokio::task::spawn_blocking(move || turns.release_idle(RELEASE_AFTER, PIN_CAP)).await;
         }
     });
+    // A chat nobody has asked for in a while leaves memory; whoever asks next reads it again.
+    let transcripts = hosts.turns.transcripts().clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(REST_EVERY);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            every.tick().await;
+            let transcripts = transcripts.clone();
+            let _ = tokio::task::spawn_blocking(move || transcripts.tidy(REST_AFTER)).await;
+        }
+    });
     // The first tick waits: a choice made while this daemon was down reaches it
     // through a client, and that client gets the time to connect before anything goes.
     let expiring = hosts.clone();
@@ -1937,6 +1948,7 @@ async fn delete_session(hosts: &Hosts, id: String) -> Result<(), String> {
     let gone = id.clone();
     block(move || session::delete(&store, id)).await?;
     // Its background entries went with its row; the board in memory goes too.
+    hosts.turns.transcripts().forget(&gone);
     hosts.turns.background().forget(&gone);
     hosts.turns.mcp_status().forget(&gone);
     Ok(())
@@ -1955,6 +1967,11 @@ const DREAM_GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// How often idle processes are looked at.
 const RELEASE_EVERY: Duration = Duration::from_secs(20);
+
+/// How often chats at rest are looked for, and how long one stays in memory after the last time
+/// it was asked for: longer than `DREAM_EVERY`, whose look would read every bot's again each time.
+const REST_EVERY: Duration = Duration::from_secs(60);
+const REST_AFTER: Duration = Duration::from_secs(15 * 60);
 
 fn stale_before(days: u32) -> i64 {
     app_state::now_millis() - i64::from(days) * DAY_MS
@@ -3223,7 +3240,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let store = hosts.store.clone();
             json(
                 block(move || {
-                    let mut page = turns.transcripts().window(&session_id, limit, before_pos);
+                    let mut page = turns.transcripts().page(&session_id, limit, before_pos)?;
                     // The newest page also names the cards waiting on the user that it does not reach back to.
                     if before_pos.is_none() {
                         let held: Vec<&str> =
@@ -7398,8 +7415,11 @@ for line in sys.stdin:
             assert!(set.ok, "{}", set.error.unwrap_or_default());
         }
 
+        let read = rpc(&mut ws, next(), "transcript_tail", serde_json::json!({ "sessionId": sessions[0] })).await;
+        assert!(read.ok && handle.turns.transcripts().holds(&sessions[0]));
         let deleted = rpc(&mut ws, next(), "session_delete", serde_json::json!({ "id": sessions[0] })).await;
         assert!(deleted.ok, "{}", deleted.error.unwrap_or_default());
+        assert!(!handle.turns.transcripts().holds(&sessions[0]), "its chat is still in memory");
         let left = rpc(&mut ws, next(), "state_keys", serde_json::json!({ "prefix": "draft:" })).await;
         keys.retain(|key| *key != typed(&sessions[0]));
         assert_eq!(left.result, Some(serde_json::json!(keys)), "only the deleted session's draft goes");

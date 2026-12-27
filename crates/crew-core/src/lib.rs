@@ -68,6 +68,7 @@ pub mod providers;
 pub mod pty;
 pub mod pty_inspect;
 pub mod quota_tools;
+pub(crate) mod reading;
 pub mod registry;
 pub mod remote;
 pub mod repo_key;

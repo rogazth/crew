@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::central_changes::{Asking, Told};
 use crate::memory::Applied;
+use crate::reading::{Lane, Readers};
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -62,6 +63,8 @@ pub type Central = Arc<dyn Fn(Asking) -> Result<(Told, Option<Applied>), String>
 
 #[derive(Clone)]
 pub struct Store {
+    /// Dropped before `conn`: the last connection to close is the one that empties the WAL, and these cannot.
+    readers: Arc<Readers>,
     conn: Arc<Mutex<Connection>>,
     listener: Arc<Mutex<Option<Listener>>>,
     central: Arc<Mutex<Option<Central>>>,
@@ -85,7 +88,7 @@ impl Store {
         if let Some(parent) = &dir {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let conn = Connection::open(path).map_err(failed("open"))?;
+        let conn = Connection::open(&path).map_err(failed("open"))?;
         // WAL keeps reads from blocking the write that persists a turn.
         conn.pragma_update(None, "journal_mode", "WAL").map_err(failed("pragma"))?;
         // With WAL a NORMAL sync only loses the last transactions on power loss, never
@@ -115,7 +118,10 @@ impl Store {
             tracing::info!(letters = handed_back, "store.recovered_letters");
         }
         conn.execute_batch(crate::last_message::WATCH).map_err(failed("watch"))?;
+        // Once the schema is whole and what the last daemon left open is settled.
+        let readers = Arc::new(Readers::open(&conn));
         Ok(Self {
+            readers,
             said: Arc::default(),
             conn: Arc::new(Mutex::new(conn)),
             listener: Arc::new(Mutex::new(None)),
@@ -137,6 +143,16 @@ impl Store {
     pub fn with<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         f(&conn).map_err(|e| e.to_string())
+    }
+
+    /// A long read, on a connection of its own, so that nobody waits for it: `with` holds every other
+    /// call meanwhile. It sees all that was committed before it began. `f` only reads, and runs
+    /// again on the main connection if it could not here.
+    pub(crate) fn read<T>(&self, lane: Lane, f: impl Fn(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
+        match self.readers.read(lane, &f) {
+            Some(read) => Ok(read),
+            None => self.with(f),
+        }
     }
 
     /// `with`, in one transaction: committed when `f` succeeds, rolled back
@@ -345,25 +361,16 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         // be all or nothing: dying between the DROP and the version row would
         // leave a database that can never be opened again, because the retry
         // starts by reading the column that is gone.
-        conn.execute_batch("BEGIN")?;
-        let applied = (|| -> rusqlite::Result<()> {
-            // Belt and braces: a database half-migrated by an older build has
-            // no column left, and reading it again would lock the user out.
-            if has_column(conn, "sessions", "blocks_json")? {
-                // The rows become the only copy, so repair any that fell behind.
-                crate::messages::backfill_missing(conn)?;
-                conn.execute_batch("ALTER TABLE sessions DROP COLUMN blocks_json;")?;
-            }
-            conn.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (13, ?1)", params![now_millis()])?;
-            Ok(())
-        })();
-        match applied {
-            Ok(()) => conn.execute_batch("COMMIT")?,
-            Err(error) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                return Err(error);
-            }
+        let tx = conn.unchecked_transaction()?;
+        // Belt and braces: a database half-migrated by an older build has
+        // no column left, and reading it again would lock the user out.
+        if has_column(&tx, "sessions", "blocks_json")? {
+            // The rows become the only copy, so repair any that fell behind.
+            crate::messages::backfill_missing(&tx)?;
+            tx.execute_batch("ALTER TABLE sessions DROP COLUMN blocks_json;")?;
         }
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (13, ?1)", params![now_millis()])?;
+        tx.commit()?;
     }
     if current < 14 {
         conn.execute_batch("ALTER TABLE sessions ADD COLUMN provider_title TEXT;")?;
@@ -1032,21 +1039,13 @@ pub fn write_state(conn: &Connection, key: &str, value: Option<&str>) -> rusqlit
 /// One transaction, one fsync: row by row, a drag over twenty rows would sync twenty times.
 pub fn set_order(conn: &Connection, table: &str, ids: &[String]) -> rusqlite::Result<()> {
     let sql = format!("UPDATE {table} SET sort_order = ?2 WHERE id = ?1");
-    conn.execute_batch("BEGIN")?;
-    let result = (|| {
-        let mut stmt = conn.prepare_cached(&sql)?;
-        for (index, id) in ids.iter().enumerate() {
-            stmt.execute(params![id, index as i64])?;
-        }
-        Ok(())
-    })();
-    match result {
-        Ok(()) => conn.execute_batch("COMMIT"),
-        Err(err) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(err)
-        }
+    let tx = conn.unchecked_transaction()?;
+    let mut stmt = tx.prepare_cached(&sql)?;
+    for (index, id) in ids.iter().enumerate() {
+        stmt.execute(params![id, index as i64])?;
     }
+    drop(stmt);
+    tx.commit()
 }
 
 /// A turn that was running when the daemon stopped left tool rows spinning.
@@ -2262,5 +2261,27 @@ mod trace_tests {
         assert_eq!(last.level, tracing::Level::ERROR);
         assert!(matches!(last.get("stage"), Some("pragma" | "migrate" | "open")), "{last:?}");
         assert!(failed.iter().all(|e| e.fields.values().all(|v| !v.contains("SECRET-CONTENT"))));
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    /// Without WAL a reader makes the commit wait, and then it is refused with its transaction still open.
+    #[test]
+    fn a_refused_order_leaves_no_transaction_open() {
+        let dir = std::env::temp_dir().join(format!("crew-order-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = Connection::open(dir.join("x.sqlite3")).unwrap();
+        conn.execute_batch("CREATE TABLE t (id TEXT, sort_order INTEGER); INSERT INTO t VALUES ('a', 0), ('b', 0)").unwrap();
+        conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let reader = Connection::open(dir.join("x.sqlite3")).unwrap();
+        let mut reading = reader.prepare("SELECT id FROM t").unwrap();
+        let mut rows = reading.query([]).unwrap();
+        rows.next().unwrap();
+        assert!(set_order(&conn, "t", &["b".into(), "a".into()]).is_err());
+        assert!(conn.is_autocommit());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

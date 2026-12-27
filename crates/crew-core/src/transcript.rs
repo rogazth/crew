@@ -1,13 +1,16 @@
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crew_protocol::{Block, HarnessEvent, LastMessage, MessagePage, ToolDetail, ToolStatus};
 use tokio::task::AbortHandle;
 
 use crate::blocks::apply_event;
 use crate::last_message;
+use crate::reading::Lane;
 use crate::session;
 use crate::store::{now_millis, Store};
 
@@ -25,7 +28,22 @@ pub trait TranscriptEvents: Send + Sync {
     fn status(&self, session_id: &str, status: &str, provider_session_id: Option<&str>, updated_at: i64);
 }
 
+/// Where a transcript's blocks are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// All of them in memory.
+    Whole,
+    /// Let go of: `messages` has them all, and the rest of the row stays.
+    Resting,
+    /// `messages` could not be read. In memory is only what was said since, which goes after what is
+    /// there: nothing is written until that is known, or it would be written over it.
+    Unread,
+}
+
 struct Live {
+    held: Held,
+    /// When somebody last asked for it.
+    asked: Instant,
     blocks: Vec<Block>,
     working: bool,
     status: String,
@@ -33,6 +51,12 @@ struct Live {
     dirty: bool,
     save_gen: u64,
     save: Option<AbortHandle>,
+    /// Held while its blocks are being written: one write at a time, so an older one never lands last.
+    writing: Arc<Mutex<()>>,
+    /// Blocks are on their way to `messages`.
+    saving: bool,
+    /// How many times its blocks were let go of.
+    let_go: u64,
     /// Fingerprints of the rows already in `messages`, so a flush writes the
     /// blocks that moved instead of the whole transcript.
     synced: Vec<u64>,
@@ -42,10 +66,28 @@ struct Live {
     bot: bool,
 }
 
+impl Live {
+    /// The blocks just read, before the ones said while they could not be. All else is as it was here:
+    /// the row knows more of the session than the database does.
+    fn take_back(&mut self, read: Live) {
+        if self.held == Held::Whole {
+            return;
+        }
+        self.held = read.held;
+        if read.held == Held::Whole {
+            self.synced = read.synced;
+            let since = std::mem::replace(&mut self.blocks, read.blocks);
+            self.blocks.extend(since);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct TranscriptHub {
     store: Store,
     inner: Arc<Mutex<HashMap<String, Live>>>,
+    /// How many sessions were forgotten.
+    forgotten: Arc<AtomicU64>,
     events: Arc<Mutex<Option<Arc<dyn TranscriptEvents>>>>,
     runtime: Arc<Mutex<Option<tokio::runtime::Handle>>>,
 }
@@ -55,6 +97,7 @@ impl TranscriptHub {
         Self {
             store,
             inner: Arc::new(Mutex::new(HashMap::new())),
+            forgotten: Arc::default(),
             events: Arc::new(Mutex::new(None)),
             runtime: Arc::new(Mutex::new(None)),
         }
@@ -76,97 +119,223 @@ impl TranscriptHub {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Let go of a session's blocks in memory: it was deleted, and its rows
-    /// went with it.
+    /// Let go of a session in memory: it was deleted, and its rows went with it.
     pub fn forget(&self, session_id: &str) {
-        self.lock().remove(session_id);
+        let mut map = self.lock();
+        map.remove(session_id);
+        self.forgotten.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn hydrate(&self, session_id: &str) -> Live {
-        let blocks = self.store.with(|conn| crate::messages::all(conn, session_id)).unwrap_or_default();
-        let session = session::get(&self.store, session_id.to_string()).ok().flatten();
-        let bot = session.as_ref().is_some_and(|row| row.kind == "bot");
-        let status = session.map(|row| row.status).unwrap_or_else(|| "idle".into());
+    /// Whether it has anything of the session in memory.
+    pub fn holds(&self, session_id: &str) -> bool {
+        self.lock().contains_key(session_id)
+    }
+
+    /// Every little while: forgets the sessions that are gone, tries again what the disk refused, for a
+    /// chat that says nothing more, and lets go of the ones at rest. Says how many rest.
+    pub fn tidy(&self, after: Duration) -> usize {
+        let held: Vec<String> = self.lock().keys().cloned().collect();
+        // After the look at what is held, so that one just made is there.
+        let there = self.store.with(|conn| {
+            conn.prepare_cached("SELECT id FROM sessions")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<HashSet<String>, _>>()
+        });
+        if let Ok(there) = there {
+            held.iter().filter(|id| !there.contains(*id)).for_each(|id| self.forget(id));
+        }
+        self.flush_all();
+        self.rest(after)
+    }
+
+    /// Lets go of the blocks of every transcript nobody asked for in `after`, that is over and whole in
+    /// `messages`, and says how many. The next to ask reads them again. The live counter stays, so to a
+    /// window that shows the chat nothing happened: the next event is still the next number.
+    fn rest(&self, after: Duration) -> usize {
+        let at_rest = |row: &Live| {
+            let busy = row.dirty || row.saving || row.working || matches!(row.status.as_str(), "working" | "needs-input");
+            row.held == Held::Whole && !busy && !row.blocks.is_empty() && row.asked.elapsed() >= after
+        };
+        let idle: Vec<(String, Instant)> =
+            self.lock().iter().filter(|(_, row)| at_rest(row)).map(|(id, row)| (id.clone(), row.asked)).collect();
+        let mut rested = 0;
+        for (id, asked) in idle {
+            // Read back, and not trusted to be there: what is let go of is what the next one gets.
+            let stored = self.store.read(Lane::Transcript, |conn| crate::messages::all(conn, &id));
+            let blocks = {
+                let mut map = self.lock();
+                let Some(row) = map.get_mut(&id).filter(|row| at_rest(row) && row.asked == asked) else { continue };
+                if !stored.is_ok_and(|stored| same(&row.blocks, &stored)) {
+                    row.asked = Instant::now();
+                    continue;
+                }
+                row.held = Held::Resting;
+                row.synced = Vec::new();
+                row.let_go += 1;
+                std::mem::take(&mut row.blocks)
+            };
+            // Out of the lock: a long one takes a while to free.
+            drop(blocks);
+            rested += 1;
+            // Whoever opens a chat meanwhile goes first.
+            thread::sleep(Duration::from_millis(1));
+        }
+        if rested > 0 {
+            give_back_memory();
+        }
+        rested
+    }
+
+    fn stored(&self, session_id: &str) -> Result<(Vec<Block>, Vec<u64>), String> {
+        let blocks = self.store.read(Lane::Transcript, |conn| crate::messages::all(conn, session_id))?;
         // From the blocks just read, not a second pass over the same rows:
         // fingerprints() re-runs the whole SELECT and re-parses every payload.
         let synced = blocks.iter().map(crate::messages::fingerprint).collect();
+        Ok((blocks, synced))
+    }
+
+    fn hydrate(&self, session_id: &str) -> Live {
+        let (held, (blocks, synced)) = match self.stored(session_id) {
+            Ok(stored) => (Held::Whole, stored),
+            Err(error) => {
+                tracing::warn!(session_id, error = %crate::trace::error_text(&error), "transcript.unread");
+                (Held::Unread, Default::default())
+            }
+        };
+        let session = session::get(&self.store, session_id.to_string()).ok().flatten();
+        let bot = session.as_ref().is_some_and(|row| row.kind == "bot");
+        let status = session.map(|row| row.status).unwrap_or_else(|| "idle".into());
         let working = status == "working" || status == "needs-input";
         let last = last_message::latest(&blocks, bot, working);
-        Live { bot, last, blocks, working, status, synced, seq: 0, dirty: false, save_gen: 0, save: None }
-    }
-
-    /// Make sure the session is in the map, without handing back a copy of it.
-    fn ensure(&self, session_id: &str) {
-        if self.lock().contains_key(session_id) {
-            return;
+        Live {
+            held,
+            asked: Instant::now(),
+            bot,
+            last,
+            blocks,
+            working,
+            status,
+            synced,
+            seq: 0,
+            dirty: false,
+            save_gen: 0,
+            save: None,
+            writing: Arc::default(),
+            saving: false,
+            let_go: 0,
         }
-        let created = self.hydrate(session_id);
-        self.lock().entry(session_id.to_string()).or_insert(created);
     }
 
+    /// `f` over the session's row, with its blocks in memory, under the lock. They are read outside it,
+    /// so that a cold chat holds no other.
+    fn with_row<R>(&self, session_id: &str, f: impl FnOnce(&mut Live) -> R) -> R {
+        loop {
+            let began = {
+                let mut map = self.lock();
+                if let Some(row) = map.get_mut(session_id).filter(|row| row.held == Held::Whole) {
+                    row.asked = Instant::now();
+                    return f(row);
+                }
+                self.let_go_of(&map, session_id)
+            };
+            let read = self.hydrate(session_id);
+            let mut map = self.lock();
+            if let Some(row) = self.take_in(&mut map, session_id, began, read) {
+                row.asked = Instant::now();
+                return f(row);
+            }
+        }
+    }
+
+    /// Changes each time the session's blocks are let go of.
+    fn let_go_of(&self, map: &HashMap<String, Live>, session_id: &str) -> (u64, Option<u64>) {
+        (self.forgotten.load(Ordering::Relaxed), map.get(session_id).map(|row| row.let_go))
+    }
+
+    /// Puts in the map what was read from `began` on. `None` if the session was let go of meanwhile: another
+    /// thread may have read it, written more and let go, all since this one read, and these are the older rows.
+    fn take_in<'a>(
+        &self,
+        map: &'a mut HashMap<String, Live>,
+        session_id: &str,
+        began: (u64, Option<u64>),
+        read: Live,
+    ) -> Option<&'a mut Live> {
+        if self.let_go_of(map, session_id) != began {
+            return None;
+        }
+        Some(match map.entry(session_id.to_string()) {
+            Entry::Vacant(free) => free.insert(read),
+            Entry::Occupied(row) => {
+                let row = row.into_mut();
+                row.take_back(read);
+                row
+            }
+        })
+    }
+
+    /// A page of the chat, or an error while its rows cannot be read: what is in memory then is not the
+    /// chat, and its `seq` would tell the window that it is.
+    pub fn page(&self, session_id: &str, limit: Option<u32>, before_pos: Option<i64>) -> Result<MessagePage, String> {
+        let (page, held) = self.page_and_held(session_id, limit, before_pos);
+        if held == Held::Unread {
+            return Err("This chat could not be read".into());
+        }
+        Ok(page)
+    }
+
+    /// `page`, also of a chat that could not be read.
+    #[cfg(test)]
     pub fn window(&self, session_id: &str, limit: Option<u32>, before_pos: Option<i64>) -> MessagePage {
+        self.page_and_held(session_id, limit, before_pos).0
+    }
+
+    fn page_and_held(&self, session_id: &str, limit: Option<u32>, before_pos: Option<i64>) -> (MessagePage, Held) {
         let limit = limit.unwrap_or(WINDOW_LIMIT).clamp(1, MAX_WINDOW) as usize;
-        self.ensure(session_id);
         // Sliced under the lock: copying a whole transcript to hand back a page
         // of it is the copy this window exists to avoid.
-        let map = self.lock();
-        let Some(row) = map.get(session_id) else {
-            return MessagePage {
-                blocks: Vec::new(),
-                from_pos: 0,
-                to_pos: 0,
-                more: false,
-                working: false,
-                status: "idle".into(),
-                seq: 0,
+        self.with_row(session_id, |row| {
+            let end = match before_pos {
+                Some(pos) => (pos.max(1) as usize - 1).min(row.blocks.len()),
+                None => row.blocks.len(),
+            };
+            let start = end.saturating_sub(limit);
+            let blocks = row.blocks[start..end].to_vec();
+            let from_pos = if blocks.is_empty() { 0 } else { start as i64 + 1 };
+            let page = MessagePage {
+                to_pos: if blocks.is_empty() { 0 } else { end as i64 },
+                blocks,
+                from_pos,
+                more: from_pos > 1,
+                working: row.working,
+                status: row.status.clone(),
+                seq: row.seq,
                 waiting: None,
             };
-        };
-        let end = match before_pos {
-            Some(pos) => (pos.max(1) as usize - 1).min(row.blocks.len()),
-            None => row.blocks.len(),
-        };
-        let start = end.saturating_sub(limit);
-        let blocks = row.blocks[start..end].to_vec();
-        let from_pos = if blocks.is_empty() { 0 } else { start as i64 + 1 };
-        MessagePage {
-            to_pos: if blocks.is_empty() { 0 } else { end as i64 },
-            blocks,
-            from_pos,
-            more: from_pos > 1,
-            working: row.working,
-            status: row.status.clone(),
-            seq: row.seq,
-            waiting: None,
-        }
+            (page, row.held)
+        })
     }
 
     /// `f` over the session's blocks, under the lock: for a reader that needs
     /// a few of them, or one line from each, and not a copy of all of them.
     /// Keep `f` short; every write to the transcript waits for it.
     pub fn read<R>(&self, session_id: &str, f: impl FnOnce(&[Block]) -> R) -> R {
-        self.ensure(session_id);
-        let map = self.lock();
-        f(map.get(session_id).map(|row| row.blocks.as_slice()).unwrap_or_default())
+        self.with_row(session_id, |row| f(&row.blocks))
     }
 
     /// How many blocks the transcript holds: the cursor a child session's
     /// events are written at.
     pub fn len(&self, session_id: &str) -> usize {
-        self.ensure(session_id);
-        self.lock().get(session_id).map(|row| row.blocks.len()).unwrap_or(0)
+        self.with_row(session_id, |row| row.blocks.len())
     }
 
     /// The blocks from index `from` (0-based, so a cursor) to the end, and
     /// the final message of the turn the transcript ends on.
     pub fn since(&self, session_id: &str, from: usize) -> (Vec<Block>, String) {
-        self.ensure(session_id);
-        let map = self.lock();
-        let Some(row) = map.get(session_id) else {
-            return (Vec::new(), String::new());
-        };
-        let start = from.min(row.blocks.len());
-        (row.blocks[start..].to_vec(), crate::session_events::report(&row.blocks))
+        self.with_row(session_id, |row| {
+            let start = from.min(row.blocks.len());
+            (row.blocks[start..].to_vec(), crate::session_events::report(&row.blocks))
+        })
     }
 
     pub fn append_user(
@@ -273,16 +442,14 @@ impl TranscriptHub {
             &event,
             HarnessEvent::UserMessage { hidden, from_bot: None, .. } if *hidden != Some(true)
         );
-        let (seq, emit_event) = {
-            let mut map = self.lock();
-            let row = map.entry(session_id.to_string()).or_insert_with(|| self.hydrate(session_id));
+        let (seq, emit_event) = self.with_row(session_id, |row| {
             row.blocks = apply_event(std::mem::take(&mut row.blocks), event.clone());
             // Here and not in `apply_event`: a history read from a CLI's file is applied long after it happened.
             time_tool(&mut row.blocks, &event, now_millis());
             row.seq += 1;
             row.dirty = true;
             (row.seq, event.clone())
-        };
+        });
         if let Some(events) = self.events() {
             events.apply(session_id, seq, &emit_event);
         }
@@ -300,12 +467,10 @@ impl TranscriptHub {
     /// marked unsaved and no save is armed, so a reading per model request
     /// costs the transcript nothing.
     pub fn emit_live(&self, session_id: &str, event: HarnessEvent) -> u64 {
-        let seq = {
-            let mut map = self.lock();
-            let row = map.entry(session_id.to_string()).or_insert_with(|| self.hydrate(session_id));
+        let seq = self.with_row(session_id, |row| {
             row.seq += 1;
             row.seq
-        };
+        });
         if let Some(events) = self.events() {
             events.apply(session_id, seq, &event);
         }
@@ -322,19 +487,15 @@ impl TranscriptHub {
     }
 
     pub fn set_working(&self, session_id: &str, working: bool) {
-        let mut map = self.lock();
-        let row = map.entry(session_id.to_string()).or_insert_with(|| self.hydrate(session_id));
-        row.working = working;
+        self.with_row(session_id, |row| row.working = working);
     }
 
     pub fn set_status(&self, session_id: &str, status: &str, provider_session_id: Option<&str>) {
         let _ = session::set_status(&self.store, session_id.to_string(), status.to_string());
-        {
-            let mut map = self.lock();
-            let row = map.entry(session_id.to_string()).or_insert_with(|| self.hydrate(session_id));
+        self.with_row(session_id, |row| {
             row.status = status.to_string();
             row.working = status == "working" || status == "needs-input";
-        }
+        });
         let updated_at = now_millis();
         if let Some(events) = self.events() {
             events.status(session_id, status, provider_session_id, updated_at);
@@ -348,20 +509,32 @@ impl TranscriptHub {
 
     /// Tells whoever shows the session that its last message is another one. A routine's run is in no list.
     fn announce(&self, session_id: &str) {
-        let moved = {
-            let mut map = self.lock();
-            let Some(row) = map.get_mut(session_id) else { return };
+        if !self.lock().contains_key(session_id) {
+            return;
+        }
+        let moved = self.with_row(session_id, |row| {
             let last = last_message::latest(&row.blocks, row.bot, row.working);
             let moved = row.last != last;
             row.last = last;
             moved
-        };
+        });
         if moved && !session::is_run_id(session_id) {
             self.store.session_changed(session_id);
         }
     }
 
+    /// Writes what is not written yet. One write of a session at a time: this waits for one that is on its way.
     pub fn flush(&self, session_id: &str) {
+        let (writing, unread) = {
+            let map = self.lock();
+            let Some(row) = map.get(session_id) else { return };
+            (row.writing.clone(), row.held == Held::Unread)
+        };
+        if unread {
+            // Tries to read what these blocks go after.
+            self.with_row(session_id, |_| ());
+        }
+        let turn = writing.lock().unwrap_or_else(|e| e.into_inner());
         let (blocks, mut synced) = {
             let mut map = self.lock();
             let Some(row) = map.get_mut(session_id) else {
@@ -370,15 +543,18 @@ impl TranscriptHub {
             if let Some(save) = row.save.take() {
                 save.abort();
             }
-            if !row.dirty {
+            // Resting is never unsaved.
+            if !row.dirty || row.held != Held::Whole {
                 return;
             }
             row.dirty = false;
+            row.saving = true;
             row.save_gen += 1;
             (row.blocks.clone(), std::mem::take(&mut row.synced))
         };
         let written = self.store.with(|conn| crate::messages::sync(conn, session_id, &blocks, &mut synced)).is_ok();
         if let Some(row) = self.lock().get_mut(session_id) {
+            row.saving = false;
             if written {
                 row.synced = synced;
             } else {
@@ -388,6 +564,7 @@ impl TranscriptHub {
                 row.dirty = true;
             }
         }
+        drop(turn);
         // After the write, so the row the windows are sent reads it.
         if written {
             self.announce(session_id);
@@ -397,7 +574,7 @@ impl TranscriptHub {
     pub fn flush_all(&self) {
         let ids: Vec<String> = {
             let map = self.lock();
-            map.iter().filter(|(_, row)| row.dirty).map(|(id, _)| id.clone()).collect()
+            map.iter().filter(|(_, row)| row.dirty || row.saving).map(|(id, _)| id.clone()).collect()
         };
         for id in ids {
             self.flush(&id);
@@ -450,6 +627,31 @@ impl TranscriptHub {
             }
         }
         self.flush(session_id);
+    }
+}
+
+/// Whether the rows are these blocks. What a turn cost may come back from its JSON off in the last digit.
+fn same(blocks: &[Block], stored: &[Block]) -> bool {
+    let cost = |block: &Block| block.usage.as_ref().and_then(|usage| usage.cost_usd);
+    blocks.len() == stored.len()
+        && blocks.iter().zip(stored).all(|(block, row)| {
+            block == row
+                || cost(block).zip(cost(row)).is_some_and(|(cost, read)| {
+                    let mut block = block.clone();
+                    if let Some(usage) = block.usage.as_mut().filter(|_| (cost - read).abs() <= f64::EPSILON * cost.abs()) {
+                        usage.cost_usd = Some(read);
+                    }
+                    block == *row
+                })
+        })
+}
+
+/// What was freed goes back to the system: glibc keeps it, in small pieces, for itself.
+fn give_back_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it takes no pointer and touches only free memory.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
@@ -1158,3 +1360,309 @@ mod window_cost_tests {
         println!("a 200-block window: {narrow:?} on 200 blocks, {wide:?} on 4000");
     }
 }
+
+/// Letting go of what is at rest. Each test is a way a message could be lost, doubled or hidden.
+#[cfg(test)]
+mod rest_tests {
+    use super::review_tests::{bot, tmp_store};
+    use super::*;
+    use crew_protocol::{BlockRole, NoteKind};
+
+    #[derive(Default)]
+    struct Heard(Mutex<HashMap<String, Vec<u64>>>);
+
+    impl TranscriptEvents for Heard {
+        fn apply(&self, session_id: &str, seq: u64, _: &HarnessEvent) {
+            self.0.lock().unwrap().entry(session_id.into()).or_default().push(seq);
+        }
+        fn status(&self, _: &str, _: &str, _: Option<&str>, _: i64) {}
+    }
+
+    fn held(hub: &TranscriptHub, id: &str) -> Held {
+        hub.lock().get(id).expect("row").held
+    }
+
+    fn texts(blocks: &[Block]) -> Vec<&str> {
+        blocks.iter().map(|block| block.text.as_str()).collect()
+    }
+
+    fn stored(store: &Store, id: &str) -> Vec<Block> {
+        store.with(|conn| crate::messages::all(conn, id)).unwrap()
+    }
+
+    fn say(hub: &TranscriptHub, id: &str, text: &str) -> u64 {
+        hub.apply(
+            id,
+            HarnessEvent::SystemMessage { text: text.into(), letter_id: None, kind: Some(NoteKind::Note), confirm: None },
+        )
+    }
+
+    /// A window, here or on another machine, holds a page and the number of its last event. Neither
+    /// moves, and the next event is the next number: with a new count it would read its page again.
+    #[test]
+    fn a_window_cannot_tell_that_a_chat_rested() {
+        let store = tmp_store();
+        let id = bot(&store);
+        let hub = TranscriptHub::new(store.clone());
+        hub.append_user(&id, "hi", false, None, None);
+        hub.apply(&id, HarnessEvent::MessageDelta { text: "ok".into() });
+        hub.apply(&id, HarnessEvent::MessageCompleted {});
+        hub.set_status(&id, "done", None);
+        let before = hub.window(&id, None, None);
+        assert_eq!(hub.rest(Duration::ZERO), 1);
+        assert_eq!((held(&hub, &id), hub.lock()[&id].blocks.capacity()), (Held::Resting, 0));
+        let after = hub.window(&id, None, None);
+        assert_eq!(after.blocks, before.blocks);
+        assert_eq!((after.seq, after.status.as_str(), after.to_pos), (before.seq, "done", before.to_pos));
+        hub.rest(Duration::ZERO);
+        assert_eq!(say(&hub, &id, "more"), before.seq + 1);
+        assert_eq!(texts(&stored(&store, &id)), ["hi", "ok", "more"]);
+        // An event that is no block counts too.
+        hub.rest(Duration::ZERO);
+        let used = HarnessEvent::ContextUpdated { used: 1, window: None, auto_compact_at: None, stale: None, reset: None };
+        assert_eq!(hub.emit_live(&id, used), before.seq + 2);
+    }
+
+    #[test]
+    fn only_what_is_over_saved_and_not_asked_for_rests() {
+        let store = tmp_store();
+        let id = bot(&store);
+        let hub = TranscriptHub::new(store.clone());
+        say(&hub, &id, "one");
+        assert_eq!(hub.rest(Duration::from_secs(60)), 0, "somebody has just asked for it");
+        // Said, and on disk only in 600 ms.
+        hub.apply(&id, HarnessEvent::MessageDelta { text: "not saved".into() });
+        assert_eq!(hub.rest(Duration::ZERO), 0);
+        hub.flush(&id);
+        for status in ["working", "needs-input"] {
+            hub.set_status(&id, status, None);
+            assert_eq!(hub.rest(Duration::ZERO), 0, "{status}");
+        }
+        hub.set_status(&id, "idle", None);
+        hub.set_working(&id, true);
+        assert_eq!(hub.rest(Duration::ZERO), 0);
+        hub.set_working(&id, false);
+        assert_eq!(hub.rest(Duration::ZERO), 1);
+        assert_eq!(hub.rest(Duration::ZERO), 0, "it rests already");
+    }
+
+    /// The flush takes the blocks, says there is nothing unsaved, and writes: until it has, the table is behind.
+    #[test]
+    fn a_chat_does_not_rest_while_it_is_being_written() {
+        let store = tmp_store();
+        let id = bot(&store);
+        let hub = TranscriptHub::new(store.clone());
+        say(&hub, &id, "one");
+        hub.apply(&id, HarnessEvent::MessageDelta { text: "two".into() });
+        let writing = store
+            .with(|_| {
+                // The write waits for this connection.
+                let flush = thread::spawn({
+                    let (hub, id) = (hub.clone(), id.clone());
+                    move || hub.flush(&id)
+                });
+                while hub.lock()[&id].dirty {
+                    thread::yield_now();
+                }
+                assert_eq!(hub.rest(Duration::ZERO), 0);
+                Ok(flush)
+            })
+            .unwrap();
+        writing.join().unwrap();
+        assert_eq!(hub.rest(Duration::ZERO), 1);
+        assert_eq!(texts(&hub.window(&id, None, None).blocks), ["one", "two"]);
+    }
+
+    /// What is not in the table as it is in memory stays in memory, whoever is to blame.
+    #[test]
+    fn a_chat_whose_rows_are_not_its_blocks_does_not_rest() {
+        let store = tmp_store();
+        let id = bot(&store);
+        let hub = TranscriptHub::new(store.clone());
+        say(&hub, &id, "one");
+        say(&hub, &id, "two");
+        store.with(|conn| conn.execute("UPDATE messages SET text = 'tw' WHERE session_id = ?1 AND pos = 2", [&id])).unwrap();
+        assert_eq!(hub.rest(Duration::ZERO), 0);
+        store.with(|conn| conn.execute("DELETE FROM messages WHERE session_id = ?1", [&id])).unwrap();
+        assert_eq!(hub.rest(Duration::ZERO), 0);
+        assert_eq!(texts(&hub.window(&id, None, None).blocks), ["one", "two"]);
+    }
+
+    /// One thread reads a chat to open it; before it is done another opens it too, a turn writes, and it
+    /// rests again. What the first read is from before the turn.
+    #[test]
+    fn rows_read_before_a_rest_are_not_taken_in_after_it() {
+        for cold in [true, false] {
+            let store = tmp_store();
+            let id = bot(&store);
+            let mut hub = TranscriptHub::new(store.clone());
+            say(&hub, &id, "one");
+            hub.rest(Duration::ZERO);
+            if cold {
+                hub = TranscriptHub::new(store.clone());
+            }
+            let began = hub.let_go_of(&hub.lock(), &id);
+            let old = hub.hydrate(&id);
+            say(&hub, &id, "two");
+            assert_eq!(hub.rest(Duration::ZERO), 1);
+            assert!(hub.take_in(&mut hub.lock(), &id, began, old).is_none());
+            assert_eq!(texts(&hub.window(&id, None, None).blocks), ["one", "two"]);
+
+            // The same without the rest: what is in memory wins.
+            hub.rest(Duration::ZERO);
+            let began = hub.let_go_of(&hub.lock(), &id);
+            let old = hub.hydrate(&id);
+            say(&hub, &id, "three");
+            assert_eq!(hub.take_in(&mut hub.lock(), &id, began, old).expect("row").blocks.len(), 3);
+
+            // And a session that was forgotten meanwhile.
+            hub.forget(&id);
+            let began = hub.let_go_of(&hub.lock(), &id);
+            let old = hub.hydrate(&id);
+            hub.len(&id);
+            hub.forget(&id);
+            assert!(hub.take_in(&mut hub.lock(), &id, began, old).is_none());
+        }
+    }
+
+    /// The rows cannot be read when a turn begins. Its blocks go after them, not over them.
+    #[test]
+    fn what_is_said_while_the_rows_cannot_be_read_goes_after_them() {
+        let store = tmp_store();
+        let id = bot(&store);
+        let hub = TranscriptHub::new(store.clone());
+        say(&hub, &id, "one");
+        say(&hub, &id, "two");
+        assert_eq!(hub.rest(Duration::ZERO), 1);
+        let rename = |from: &str, to: &str| {
+            store.with(|conn| conn.execute_batch(&format!("ALTER TABLE messages RENAME COLUMN {from} TO {to}"))).unwrap()
+        };
+        rename("extra_json", "lost");
+        let seq = say(&hub, &id, "three");
+        assert_eq!(held(&hub, &id), Held::Unread);
+        assert_eq!(hub.rest(Duration::ZERO), 0);
+        rename("lost", "extra_json");
+        assert_eq!(stored(&store, &id).len(), 2, "written over the rows it had not read");
+        hub.flush(&id);
+        assert_eq!(texts(&stored(&store, &id)), ["one", "two", "three"]);
+        let page = hub.window(&id, None, None);
+        assert_eq!((texts(&page.blocks), page.seq), (vec!["one", "two", "three"], seq));
+    }
+
+    /// Two writes of one chat at once: the older one must not be the last to land, now that the rows are
+    /// all there is of a chat at rest.
+    #[test]
+    fn a_flush_waits_for_the_one_on_its_way() {
+        let store = tmp_store();
+        let id = bot(&store);
+        let hub = TranscriptHub::new(store.clone());
+        say(&hub, &id, "one");
+        let writing = hub.lock()[&id].writing.clone();
+        let on_its_way = writing.lock().unwrap();
+        hub.apply(&id, HarnessEvent::MessageDelta { text: "two".into() });
+        let second = thread::spawn({
+            let (hub, id) = (hub.clone(), id.clone());
+            move || hub.flush(&id)
+        });
+        thread::sleep(Duration::from_millis(50));
+        assert!(!second.is_finished());
+        assert!(hub.lock()[&id].dirty);
+        drop(on_its_way);
+        second.join().unwrap();
+        assert_eq!(texts(&stored(&store, &id)), ["one", "two"]);
+    }
+
+    #[test]
+    fn a_cost_off_in_its_last_digit_is_the_same_block() {
+        let costing = |cost: f64| {
+            let mut block = crate::blocks::new_block(BlockRole::Assistant, "ok");
+            (block.id, block.at) = ("a".into(), Some(1));
+            block.usage = Some(crew_protocol::TurnUsage { cost_usd: Some(cost), ..Default::default() });
+            block
+        };
+        let cost = 0.10243125000000001_f64;
+        assert!(same(&[costing(cost)], &[costing(f64::from_bits(cost.to_bits() + 1))]));
+        assert!(!same(&[costing(cost)], &[costing(0.1024)]));
+        let mut other = costing(f64::from_bits(cost.to_bits() + 1));
+        other.text = "no".into();
+        assert!(!same(&[costing(cost)], &[other]));
+    }
+
+    /// All of it at once: chats written to and read by several threads while they are let go of as fast
+    /// as they can be, with the timers of a real daemon.
+    #[test]
+    fn nothing_is_lost_or_said_twice_while_chats_come_and_go() {
+        const CHATS: usize = 3;
+        const LINES: usize = 150;
+        let store = tmp_store();
+        let ids: Vec<String> = (0..CHATS).map(|_| bot(&store)).collect();
+        let hub = TranscriptHub::new(store.clone());
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_time().build().unwrap();
+        hub.set_runtime(runtime.handle().clone());
+        let heard = Arc::new(Heard::default());
+        hub.set_events(heard.clone());
+        let over = std::sync::atomic::AtomicBool::new(false);
+        let rested = thread::scope(|scope| {
+            let resting = scope.spawn(|| {
+                let mut rested = 0;
+                while !over.load(Ordering::Relaxed) {
+                    rested += hub.rest(Duration::ZERO);
+                }
+                rested
+            });
+            for id in &ids {
+                scope.spawn(|| {
+                    while !over.load(Ordering::Relaxed) {
+                        let page = hub.window(id, Some(MAX_WINDOW), None);
+                        // Each says how many were before it: a page with a hole or a repeat shows it.
+                        let said: Vec<usize> = page.blocks.iter().map(|b| b.text.parse().expect("a number")).collect();
+                        assert_eq!(said, (0..said.len()).collect::<Vec<_>>());
+                        assert_eq!(page.seq as usize, said.len());
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                });
+            }
+            let writers: Vec<_> = ids
+                .iter()
+                .map(|id| {
+                    let hub = &hub;
+                    scope.spawn(move || {
+                        for n in 0..LINES {
+                            // Some are written at once, and some wait for the timer or for the next.
+                            let kind = if n % 3 == 0 { None } else { Some(NoteKind::Note) };
+                            let text = n.to_string();
+                            if n % 3 == 0 {
+                                hub.append_user(id, &text, true, None, None);
+                            } else {
+                                hub.apply(id, HarnessEvent::SystemMessage { text, letter_id: None, kind, confirm: None });
+                            }
+                            // Bursts, and gaps to rest in.
+                            if n % 4 == 0 {
+                                thread::sleep(Duration::from_millis(20));
+                            }
+                        }
+                    })
+                })
+                .collect();
+            let wrote: Vec<_> = writers.into_iter().map(|writer| writer.join()).collect();
+            over.store(true, Ordering::Relaxed);
+            assert!(wrote.iter().all(Result::is_ok));
+            resting.join().unwrap()
+        });
+        assert!(rested > 10 * CHATS, "they hardly rested while it ran: {rested}");
+        hub.flush_all();
+        let all: Vec<String> = (0..LINES).map(|n| n.to_string()).collect();
+        for id in &ids {
+            assert_eq!(texts(&stored(&store, id)), all);
+            assert_eq!(heard.0.lock().unwrap()[id].len(), LINES);
+            let mut seqs = heard.0.lock().unwrap()[id].clone();
+            seqs.sort();
+            assert_eq!(seqs, (1..=LINES as u64).collect::<Vec<_>>());
+        }
+    }
+}
+
+#[cfg(test)]
+mod failure_tests;
+#[cfg(test)]
+mod random_tests;

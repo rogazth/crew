@@ -17,9 +17,10 @@ use crew_protocol::{
     AttachedFile, Block, BlockApproval, BlockQuestion, BlockRole, BlockTool, BotRef, SearchHit, SearchQuery, SearchSort,
     TurnUsage,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, types::ValueRef, Connection};
 use serde::{Deserialize, Serialize};
 
+use crate::reading::Lane;
 use crate::store::{now_millis, Store};
 
 /// The optional half of a block. The columns carry what queries filter and sort
@@ -208,15 +209,26 @@ fn role_from(raw: &str) -> BlockRole {
     }
 }
 
+/// The words of a row, whatever is in it: one byte gone bad must not hide a whole chat, nor keep what is
+/// said after it off the disk.
+fn words(row: &rusqlite::Row, at: usize) -> rusqlite::Result<String> {
+    Ok(match row.get_ref(at)? {
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        ValueRef::Integer(number) => number.to_string(),
+        ValueRef::Real(number) => number.to_string(),
+        ValueRef::Null => String::new(),
+    })
+}
+
 fn row_to_block(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Block> {
-    let role: String = row.get(at + 1)?;
-    let extra: String = row.get(at + 4)?;
+    let role = words(row, at + 1)?;
+    let extra = words(row, at + 4)?;
     let extra: Extra = serde_json::from_str(&extra).unwrap_or_default();
     Ok(Block {
-        id: row.get(at)?,
+        id: words(row, at)?,
         role: role_from(&role),
-        text: row.get(at + 2)?,
-        at: Some(row.get(at + 3)?),
+        text: words(row, at + 2)?,
+        at: Some(row.get_ref(at + 3)?.as_i64().unwrap_or_default()),
         hidden: extra.hidden,
         streaming: extra.streaming,
         files: extra.files,
@@ -269,6 +281,7 @@ pub fn sync(conn: &Connection, session_id: &str, blocks: &[Block], prior: &mut V
 
     // A savepoint, not a transaction: the v13 migration wraps its own repair in
     // one, and a transaction inside a transaction is an error.
+    let alone = conn.is_autocommit();
     conn.execute_batch("SAVEPOINT crew_sync")?;
     let result = (|| -> rusqlite::Result<()> {
         {
@@ -297,16 +310,21 @@ pub fn sync(conn: &Connection, session_id: &str, blocks: &[Block], prior: &mut V
             conn.prepare_cached("DELETE FROM messages WHERE session_id = ?1 AND pos > ?2")?
                 .execute(params![session_id, blocks.len() as i64])?;
         }
-        Ok(())
+        // This is the commit, and a full disk refuses it here. SQLite stays in the transaction then, so it
+        // is undone below as any other error.
+        conn.execute_batch("RELEASE crew_sync")
     })();
     match result {
         Ok(()) => {
-            conn.execute_batch("RELEASE crew_sync")?;
             *prior = next;
             Ok(())
         }
         Err(err) => {
             let _ = conn.execute_batch("ROLLBACK TO crew_sync; RELEASE crew_sync");
+            // And if that did not end it: inside a transaction every later write looks saved, and none is.
+            if alone && !conn.is_autocommit() {
+                let _ = conn.execute_batch("ROLLBACK");
+            }
             Err(err)
         }
     }
@@ -410,7 +428,7 @@ pub fn find(store: &Store, query: SearchQuery, find: &Find) -> Result<Vec<Found>
     };
     sql.push_str(&format!(" ORDER BY {order} LIMIT ?{} OFFSET ?{}", binds.len() - 1, binds.len()));
 
-    store.with(|conn| {
+    store.read(Lane::Search, |conn| {
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(binds.iter()), |row| {
             Ok(Found {
