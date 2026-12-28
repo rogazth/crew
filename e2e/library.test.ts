@@ -154,7 +154,7 @@ describe("here", () => {
     // By its machine, and not only here.
     const isKept = async (yes: boolean) => {
       await waitFor(async () => (await file.getAttribute("aria-description")) === (yes ? "Kept forever" : null), { message: `kept: ${yes}` });
-      const [{ id }] = await crew.request<[Workspace]>("workspace_list");
+      const { id } = crew.workspaces[0]!;
       const { files } = await crew.request<WorkspaceLibrary>("library_workspace", { workspaceId: id, query: "guests" });
       assert.deepEqual(files.map((one) => [one.name, one.kept, one.expiresAt !== undefined]), [["guests.csv", yes, !yes]]);
     };
