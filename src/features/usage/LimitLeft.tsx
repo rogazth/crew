@@ -24,7 +24,7 @@ export function PaceBar({ name, provider, limit, now }: { name: string; provider
         <Meter label={`${name}, left`} filled={left} mark={pace?.even} />
       </span>
       {renewsAt !== null && (
-        <span className="flex items-center justify-between gap-2 text-small text-t3">
+        <span className="flex flex-wrap items-center justify-between gap-x-2 text-small text-t3">
           <span className="truncate">Renews {renewalSaid(renewsAt, now)}</span>
           {pace?.runsOutIn != null && <span className="flex-none text-t2 tabular-nums">Runs out in {aboutLong(pace.runsOutIn)}</span>}
         </span>

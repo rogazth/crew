@@ -44,6 +44,10 @@
   padding-inline: 6px;
   scrollbar-width: none;
 }
+/* Three accounts, each with a line more where the card is narrow. */
+.over-card[data-card="usage"] .over-rows {
+  max-height: 256px;
+}
 .over-files {
   display: grid;
   grid-auto-columns: minmax(0, 128px);
