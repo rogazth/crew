@@ -10,7 +10,7 @@ export function AddMenu({ sessionId, onAdd }: { sessionId: string; onAdd: (what:
   const chose = useRef(false);
   return (
     <Menu.Root onOpenChange={(open) => open && (chose.current = false)}>
-      <Menu.Trigger render={<IconButton icon="plus" label="Add" />} />
+      <Menu.Trigger render={<IconButton icon="plus" label="Add" className="write-add" />} />
       <MenuPopup label="Add" side="top" finalFocus={() => !chose.current}>
         {addsIn(sessionId).map(({ what, name, icon }) => (
           <MenuItem

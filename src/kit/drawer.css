@@ -182,6 +182,10 @@
   border-radius: 12px;
   color: var(--t2);
 
+  /* The weight of the one over every page (shell/phone/phone.css). */
+  path {
+    stroke-width: 2.2;
+  }
   &:active {
     background: var(--on);
   }

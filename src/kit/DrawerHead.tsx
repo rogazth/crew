@@ -29,7 +29,7 @@ function Head({ name, onBack }: { name: string | undefined; onBack: (() => void)
     // What has a search gives it the focus of whatever else is pressed.
     <div ref={head} className="drawer-head" onMouseDown={(event) => event.preventDefault()}>
       <button type="button" tabIndex={-1} aria-label="Back" className="drawer-back" data-on={onBack && ""} onClick={onBack ?? closeDrawer}>
-        <Icon name="chevron-left" size={18} />
+        <Icon name="chevron-left" size={22} />
       </button>
       <span ref={title} aria-hidden className="drawer-title" />
       <Turns page={onBack ? (name ?? "") : null} card={() => head.current!.closest<HTMLElement>(".floats")!} />

@@ -330,6 +330,10 @@
 .phone-new {
   right: 6px;
 }
+/* The same weight for both, and that of the name between them. */
+:is(.phone-back, .phone-new) path {
+  stroke-width: 2.2;
+}
 :is(.phone-back, .phone-new, .phone-title):is(button):active {
   background: var(--on);
 }
@@ -476,7 +480,7 @@
     min-width: 36px;
     height: 40px;
   }
-  .write-tools > button:first-child {
+  .write-tools > .write-add {
     width: 44px;
   }
   .write-tools .write-send {
