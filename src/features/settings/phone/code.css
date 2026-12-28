@@ -1,0 +1,58 @@
+/* The code's place on the phone's dialog (PhoneCode.tsx): how it is waited for, and how it comes. What takes 440ms is COMES in usePlace.ts. */
+
+[data-code="seen"] {
+  animation: code-seen 200ms ease-out;
+}
+/* The line that waits rolls out, and the address into its place, as its words do (kit/waitLine.css). */
+[data-code="line"] {
+  animation: code-seen 240ms ease-out;
+}
+[data-code="line"][data-gone] {
+  animation: words-leave 320ms var(--ease) forwards;
+}
+[data-code="address"] {
+  animation: words-come 460ms var(--ease) backwards;
+}
+[data-code="account"] {
+  animation: code-seen 300ms ease-out 140ms backwards;
+}
+@keyframes code-seen {
+  from {
+    opacity: 0;
+  }
+}
+
+/* All of the phone, in the middle of that place. */
+.code-phone {
+  position: absolute;
+  left: -47px;
+  top: -11px;
+}
+.code-phone[data-gone] {
+  opacity: 0;
+  scale: 0.96;
+  transition:
+    opacity 220ms ease-out,
+    scale 320ms var(--ease);
+}
+/* From where the page is on the phone, lying as it does, and as large. */
+[data-code="page"] {
+  --page: matrix(0.217, 0.125, 0, 0.288, 85, 40);
+  transform-origin: 0 0;
+  animation: code-comes 440ms var(--ease);
+}
+@keyframes code-comes {
+  from {
+    opacity: 0;
+    transform: var(--page);
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-code] {
+    animation: none !important;
+  }
+}

@@ -22,11 +22,14 @@ export function Https({ url, envId }: { url: string | null; envId: string }) {
   };
   return (
     <>
-      <p role="status">
-        Turn on HTTPS in {again ? "the page that opened" : "Tailscale"}.<span className="block">Your code comes up here.</span>
-      </p>
-      {/* Its room is there from the start. */}
-      <span className="flex h-8 items-center">{!awaited && <Button data-first onClick={press}>{again ? "Open Tailscale again" : "Open Tailscale"}</Button>}</span>
+      <p role="status">Turn it on in {again ? "the page that opened" : "Tailscale"}</p>
+      {!awaited && (
+        <span data-code="seen" className="mt-1">
+          <Button data-first onClick={press}>
+            {again ? "Open Tailscale again" : "Open Tailscale"}
+          </Button>
+        </span>
+      )}
     </>
   );
 }

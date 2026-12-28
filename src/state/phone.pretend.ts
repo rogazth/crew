@@ -55,7 +55,7 @@ async function goOn(envId: string) {
   const acting = actingOf(envId);
   const mine = ++acting.turn;
   const { address, account } = await begins(envId);
-  await later(1300);
+  await later(envId === NOBODY && useLooks.getState().look === "code" ? 5000 : 1300);
   if (mine !== acting.turn) return;
   const [next = null] = acting.needs;
   if (next) return void say(envId, { busy: false, needs: next, account: ["https", "taken", "page"].includes(next.kind) ? account : null });

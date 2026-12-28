@@ -174,7 +174,7 @@ main
 
 test("HTTPS turned on, its code is not given out until its address opens", async () => {
   await button("Show code").click();
-  await dialog().getByText(/^Turn on HTTPS in /).waitFor();
+  await dialog().getByText(/^Turn it on in /).waitFor();
   // Turned on, it goes on by itself.
   await tool("no-certificate", "");
   await put("https");

@@ -88,9 +88,9 @@ const InTheWay = ({ words, then, problem = null, children }: InTheWayProps) => (
   </>
 );
 
-/** As high as the button whose place it has. */
+/** In the middle of where the button was, and nothing under its words. */
 const Awaited = ({ text }: { text: string }) => (
-  <span className="flex h-8 w-full items-center justify-center">
+  <span className="-mb-1.5 flex h-8 w-full items-center justify-center">
     <WaitLine text={text} />
   </span>
 );

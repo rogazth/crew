@@ -116,7 +116,6 @@ const Fact = ({ icon, children }: { icon: IconName; children: ReactNode }) => (
   </li>
 );
 
-/** The three are as high as each other, with the foot or without it. */
 function Moving({ from, to, move: { state, over, phone } }: { from: MachineNow | undefined; to: string; move: Move }) {
   const on = from?.standing === "on";
   const was = from?.name ?? "The other one";
@@ -140,7 +139,7 @@ function Moving({ from, to, move: { state, over, phone } }: { from: MachineNow |
       aria-label={words}
       tabIndex={-1}
       data-first={state === "going" ? true : undefined}
-      className={`flex flex-col items-center justify-center px-5 py-6 text-center outline-none ${state === "going" ? "min-h-88" : "min-h-[303px] in-data-phone:min-h-[295px]"}`}
+      className="flex flex-col items-center p-5 text-center outline-none"
     >
       {phone && state === "done" ? <QrCode text={phone} label="Code to scan with your phone" size={184} /> : <Drawing of={state === "stuck" ? "unplugged" : "central"} />}
       <h2 className="mt-4 text-name leading-7 font-strong text-pretty wrap-anywhere text-t1">{words}</h2>

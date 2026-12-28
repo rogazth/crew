@@ -206,7 +206,7 @@ test("HTTPS is turned on in Tailscale's page, and it goes on by itself", async (
   await lose("https");
   const said = await banner().innerText();
   await getCode();
-  await says(/^Turn on HTTPS in the page that opened\./);
+  await says("Turn it on in the page that opened");
   await waitFor(async () => (await opened()).length === 1, { message: "its page opens by itself" });
   await shot("https");
   // Left, the banner is the same as ever, and what is in the way is said again once it is asked for.

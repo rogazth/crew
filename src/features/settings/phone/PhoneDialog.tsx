@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { CopyButton } from "../../../kit/CopyButton";
 import { Dialog } from "../../../kit/Dialog";
-import { QrCode } from "../../../kit/QrCode";
 import type { PhoneStatus } from "../../../lib/protocol";
 import { turnPhoneOn, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
 import { goInSettings } from "../../../state/settings";
-import { CodeToCome } from "./CodeToCome";
 import { Https } from "./Https";
 import { Failed, MainOff, Needed } from "./InTheWay";
 import { useMainOff } from "./mainOff";
+import { PhoneCode } from "./PhoneCode";
 
 const none = { on: false, question: "", onStay: () => {}, onDiscard: () => {} };
 
@@ -26,7 +24,7 @@ export function PhoneDialog({ open }: { open: boolean }) {
       open={open && door !== null}
       label="On your phone"
       width={440}
-      tall={396}
+      tall={340}
       head={null}
       foot={null}
       onLeave={() => goInSettings(null)}
@@ -39,7 +37,7 @@ export function PhoneDialog({ open }: { open: boolean }) {
   );
 }
 
-/** As high in any of them. What was in the way stays, with its button at work, until it is known what comes after it: not HTTPS, which waits in the
+/** What was in the way stays, with its button at work, until it is known what comes after it: not HTTPS, which waits in the
  *  code's own place. */
 function Moment({ door, status, off }: { door: string; status: PhoneStatus | undefined; off: string | null }) {
   const [held, setHeld] = useState<PhoneStatus | null>(null);
@@ -48,26 +46,23 @@ function Moment({ door, status, off }: { door: string; status: PhoneStatus | und
   const way = now ?? (status?.ready || held?.needs?.kind === "https" ? null : held);
   const { needs = null, problem = null } = way ?? {};
   const https = needs?.kind === "https" ? needs : null;
-  const address = status?.ready ? status.address : null;
   const busy = status?.busy === true;
   const which = off !== null ? "off" : needs ? `${needs.kind} ${needs.kind === "permission" ? needs.ask : ""}` : problem ? "failed" : "code";
   return (
-    <div ref={useKeys(which)} className="flex min-h-96 in-data-phone:min-h-100 flex-col items-center justify-center px-5 py-5 in-data-phone:pb-8 text-center">
+    <div ref={useKeys(which)} className="flex flex-col items-center p-5 text-center">
       {off !== null ? (
         <MainOff name={off} />
       ) : https ? (
-        // The same place as with none, for its words to change in it.
-        <CodeToCome waits="Waiting for HTTPS">
+        // The same one as with none: only what it says is other.
+        <PhoneCode status={status} waits="Waiting for HTTPS">
           <Https url={https.url} envId={door} />
-        </CodeToCome>
+        </PhoneCode>
       ) : needs && needs.kind !== "https" ? (
         <Needed key={needs.kind} needs={needs} envId={door} busy={busy} problem={problem} />
       ) : problem ? (
         <Failed problem={problem} envId={door} busy={busy} />
-      ) : address ? (
-        <Code address={address} status={status} />
       ) : (
-        <CodeToCome waits="Getting your code ready" />
+        <PhoneCode status={status} waits="Getting your code ready" />
       )}
     </div>
   );
@@ -84,26 +79,4 @@ function useKeys(which: string) {
     to?.focus({ preventScroll: true });
   }, [which]);
   return all;
-}
-
-function Code({ address, status }: { address: string; status: PhoneStatus | undefined }) {
-  return (
-    <>
-      <QrCode text={address} label="Code to scan with your phone" size={208} />
-      <span className="mt-3 flex min-h-8 max-w-full min-w-0 items-center gap-1 pl-8">
-        <span className="min-w-0 font-medium wrap-anywhere text-t1 select-text">{address}</span>
-        <CopyButton text={address} label="Copy address" />
-      </span>
-      {status?.problem ? (
-        <p role="alert" className="mt-2 line-clamp-2 min-h-10 leading-5 text-balance wrap-anywhere text-bad select-text">
-          {status.problem}
-        </p>
-      ) : (
-        <p className="mt-2 min-h-10 leading-5 text-pretty text-t2">
-          Your phone needs Tailscale, signed in {status?.account ? "as" : "to"}
-          <b className="block font-medium wrap-anywhere text-t1">{status?.account ?? "the same account"}</b>
-        </p>
-      )}
-    </>
-  );
 }
