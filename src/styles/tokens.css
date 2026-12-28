@@ -1,4 +1,4 @@
-/* The design's numbers, from the prototype's kit (dev/prototype/crew/KIT.md, "The language"). Light, then dark, which follows the
+/* The design's numbers, from the kit (docs/design/KIT.md, "The language"). Light, then dark, which follows the
    window's own colour mode: Electron main sets it, and the page only reads it. theme.css names them for Tailwind. */
 :root {
   color-scheme: light dark;

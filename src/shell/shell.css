@@ -1,7 +1,7 @@
 /* The window's frame: the sidebar, the middle and the right panel, in its two layouts. Flat: side by side, a line between them.
    Inset: the middle and the panel are two sheets on the ground, 8 from the window and 4 apart.
    A side slides past the window's edge as one sheet, and the middle's edge goes with it: see "A side that opens or closes". The numbers are the design's, measured
-   (dev/prototype/crew/BRIEF.md, "Shell"). What is inside a side never asks which layout it is in: it reads these. */
+   (docs/design/BRIEF.md, "Shell"). What is inside a side never asks which layout it is in: it reads these. */
 .win {
   /* The sidebar's column. Beside it there is always room for the middle and for the panel at its least, open or not: so opening the
      panel never moves the sidebar. */

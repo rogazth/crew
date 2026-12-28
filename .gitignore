@@ -26,3 +26,6 @@ out/
 
 # Swift build output of the menu bar helper
 .build/
+
+# The prototype the design came from: it stays on disk. Its rules are in docs/design.
+dev/prototype/

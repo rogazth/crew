@@ -49,7 +49,7 @@ The window adds four, which the daemon does not use:
 
 ## The window
 
-`src/` is being written again, one surface at a time, after the prototype in `dev/prototype/crew` (`BRIEF.md` has the decisions, `KIT.md` the pieces). The window before it is at the tag `ui-before-redesign`: a surface that is ported takes from there what is still right, with its tests, and brings back its specs from `e2e/pending/`.
+`src/` is being written again, one surface at a time, after the design in `docs/design` (`BRIEF.md` has the decisions, `KIT.md` the pieces). The window before it is at the tag `ui-before-redesign`: a surface that is ported takes from there what is still right, with its tests, and brings back its specs from `e2e/pending/`.
 
 ```
 src/lib/        plain TypeScript, no React: the link to crewd, the protocol, what Electron main shares

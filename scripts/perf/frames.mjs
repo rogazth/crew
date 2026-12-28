@@ -12,7 +12,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { launch } from "../../dev/prototype/crew/tools/browser.mjs";
+import { launch } from "./browser.mjs";
 import { machines, sockets } from "./fakeCrewd.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));

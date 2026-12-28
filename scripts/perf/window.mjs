@@ -18,7 +18,7 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
-import { launch } from "../../dev/prototype/crew/tools/browser.mjs";
+import { launch } from "./browser.mjs";
 import { bareChrome } from "./bareChrome.mjs";
 import { machines, sockets } from "./fakeCrewd.mjs";
 import { whoDraws, windowProbe } from "./windowProbe.mjs";
