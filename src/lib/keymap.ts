@@ -233,6 +233,12 @@ export function matchChord(spec: ChordSpec, input: ChordInput, isMac: boolean, l
   return matches(chordOf(spec, isMac), pressed(input, isMac, layout));
 }
 
+/** Two ways of writing the same keys. */
+export function sameChord(one: ChordSpec, other: ChordSpec, isMac: boolean): boolean {
+  const [a, b] = [chordOf(one, isMac), chordOf(other, isMac)];
+  return a.token === b.token && a.meta === b.meta && a.ctrl === b.ctrl && a.alt === b.alt && a.shift === b.shift;
+}
+
 /** A command the window can run right now, as it publishes them to the main process. */
 export type LiveCommand = { id: string; keys: ChordSpec; repeat: boolean };
 export type ForwardInput = ChordInput & { type: string; isAutoRepeat: boolean };

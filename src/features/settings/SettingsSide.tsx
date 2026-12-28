@@ -26,7 +26,7 @@ export function SettingsSide() {
   const phone = useMedia(PHONE);
   useEffect(() => {
     // On its network each would be waited for.
-    if (phone) for (const { page } of sections()) void page.get().catch(() => {});
+    if (phone) for (const { page } of sections(phone)) void page.get().catch(() => {});
   }, [phone]);
   return (
     <>
@@ -41,7 +41,7 @@ export function SettingsSide() {
         </>
       )}
       <nav aria-label="Settings">
-        {sections().map(({ id, name, icon, apart }) => (
+        {sections(phone).map(({ id, name, icon, apart }) => (
           <Row
             key={id}
             className={apart ? "mt-3" : ""}

@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import { openPalette } from "../features/palette/open";
 import { openNewWorkspace } from "../features/workspace/new/open";
 import { stepOf } from "../kit/findBars";
-import { MODIFIER_KEYS, resolveForward, type LiveCommand } from "../lib/keymap";
+import { COMMAND_KEYS, WORKSPACE_KEYS, type CommandId } from "../lib/commandKeys";
+import { MODIFIER_KEYS, resolveForward, type ChordSpec, type LiveCommand } from "../lib/keymap";
 import { matches, NARROW } from "../lib/media";
 import { IS_MAC } from "../lib/platform";
 import { askFind, chatInUse } from "../state/chatFind";
@@ -50,37 +51,32 @@ export type Command = LiveCommand & {
   settings?: "window" | "waits";
 };
 
-/** What the shell answers whatever has focus. The ids are the old window's, which people's own bindings name; one may have two keys. */
-const COMMANDS: Command[] = [
-  { id: "toggle-sidebar", keys: "Mod+B", repeat: false, settings: "window", run: () => toggleSidebar(matches(NARROW)) },
-  { id: "toggle-explorer", keys: { key: "b", mod: true, alt: true }, repeat: false, settings: "waits", run: turnRightSide },
-  { id: "open-palette", keys: "Mod+K", repeat: false, settings: "window", run: openPalette },
-  { id: "open-settings", keys: "Mod+,", repeat: false, settings: "window", run: turnSettings },
-  { id: "new-session", keys: "Mod+N", repeat: false, run: inWorkspace(newSession) },
-  { id: "open-launcher", keys: "Mod+T", repeat: false, run: inSide(goToNewTab) },
-  { id: "close", keys: "Mod+W", repeat: false, run: inSide((id, side) => closeTab(id, side, stripOf(useTabs.getState(), id, side).active)) },
-  { id: "reopen-tab", keys: "Mod+Shift+T", repeat: false, run: inWorkspace(reopenTab) },
-  { id: "open-workspace", keys: "Mod+O", repeat: false, when: canMakeWorkspace, run: openNewWorkspace },
+/** A command with the keys it has (lib/commandKeys.ts), once for each. */
+export const keyed = <T extends object>(command: T & { id: CommandId }) => (COMMAND_KEYS[command.id] as readonly ChordSpec[]).map((keys) => ({ ...command, keys }));
+
+/** What the shell answers whatever has focus. */
+const OWN: ({ id: CommandId } & Omit<Command, "id" | "keys">)[] = [
+  { id: "toggle-sidebar", repeat: false, settings: "window", run: () => toggleSidebar(matches(NARROW)) },
+  { id: "toggle-explorer", repeat: false, settings: "waits", run: turnRightSide },
+  { id: "open-palette", repeat: false, settings: "window", run: openPalette },
+  { id: "open-settings", repeat: false, settings: "window", run: turnSettings },
+  { id: "new-session", repeat: false, run: inWorkspace(newSession) },
+  { id: "open-launcher", repeat: false, run: inSide(goToNewTab) },
+  { id: "close", repeat: false, run: inSide((id, side) => closeTab(id, side, stripOf(useTabs.getState(), id, side).active)) },
+  { id: "reopen-tab", repeat: false, run: inWorkspace(reopenTab) },
+  { id: "open-workspace", repeat: false, when: canMakeWorkspace, run: openNewWorkspace },
   // In a chat. A page of the browser has its own (pageKeys.ts), a terminal and a file too.
-  { id: "find", keys: "Mod+F", repeat: false, when: () => chatInUse() !== null, run: () => askFind(chatInUse()) },
+  { id: "find", repeat: false, when: () => chatInUse() !== null, run: () => askFind(chatInUse()) },
   // What was said in every chat, and what files say.
-  { id: "search", keys: "Mod+Shift+F", repeat: false, run: inWorkspace((id) => openSearch(id)) },
-  { id: "find-next", keys: "Mod+G", repeat: true, when: () => barInUse() !== undefined, run: () => barInUse()?.(1) },
-  { id: "find-prev", keys: "Mod+Shift+G", repeat: true, when: () => barInUse() !== undefined, run: () => barInUse()?.(-1) },
-  { id: "next-tab", keys: { key: "]", mod: true, shift: true }, repeat: true, settings: "waits", run: next },
-  { id: "prev-tab", keys: { key: "[", mod: true, shift: true }, repeat: true, settings: "waits", run: before },
-  // The Control key on a Mac too, as in every browser.
-  { id: "next-tab", keys: "Ctrl+Tab", repeat: true, settings: "waits", run: next },
-  { id: "prev-tab", keys: "Ctrl+Shift+Tab", repeat: true, settings: "waits", run: before },
-  { id: "next-workspace", keys: { key: "]", mod: true, alt: true }, repeat: false, run: () => stepWorkspace(1) },
-  { id: "prev-workspace", keys: { key: "[", mod: true, alt: true }, repeat: false, run: () => stepWorkspace(-1) },
-  ...Array.from({ length: 9 }, (_, at) => ({
-    id: `workspace-${at + 1}`,
-    keys: `Mod+${at + 1}`,
-    repeat: false,
-    run: () => goToWorkspace(at),
-  })),
+  { id: "search", repeat: false, run: inWorkspace((id) => openSearch(id)) },
+  { id: "find-next", repeat: true, when: () => barInUse() !== undefined, run: () => barInUse()?.(1) },
+  { id: "find-prev", repeat: true, when: () => barInUse() !== undefined, run: () => barInUse()?.(-1) },
+  { id: "next-tab", repeat: true, settings: "waits", run: next },
+  { id: "prev-tab", repeat: true, settings: "waits", run: before },
+  { id: "next-workspace", repeat: false, run: () => stepWorkspace(1) },
+  { id: "prev-workspace", repeat: false, run: () => stepWorkspace(-1) },
 ];
+const COMMANDS: Command[] = [...OWN.flatMap(keyed), ...WORKSPACE_KEYS.map((keys, at) => ({ id: `workspace-${at + 1}`, keys, repeat: false, run: () => goToWorkspace(at) }))];
 
 /** Some are only a part's own, and come with it (pageKeys.ts). */
 export const addCommands = (more: readonly Command[]) => void COMMANDS.push(...more);

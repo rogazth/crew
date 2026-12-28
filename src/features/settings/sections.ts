@@ -10,6 +10,8 @@ type Section = {
   page: ReturnType<typeof ahead<object>>;
   /** It starts another group of the list, with a space over it. */
   apart?: boolean;
+  /** A phone has none of what is in it. */
+  notOnPhone?: boolean;
 };
 
 /** Acted out until crewd keeps what is chosen in them. */
@@ -17,6 +19,7 @@ const ACTED: readonly Section[] = PRETENDS
   ? [
       { id: "appearance", name: "Appearance", icon: "theme", page: ahead(() => import("./appearance/Appearance.pretend")), apart: true },
       { id: "notifications", name: "Notifications", icon: "notifications", page: ahead(() => import("./notifications/Notifications.pretend")) },
+      { id: "shortcuts", name: "Shortcuts", icon: "shortcuts", page: ahead(() => import("./shortcuts/Shortcuts.pretend")), notOnPhone: true },
     ]
   : [];
 
@@ -34,6 +37,6 @@ export const FOR_WORKSPACE = {
   machines: ahead<{ workspaceId: string }>(() => import("./machines/InWorkspace")),
 };
 
-export const sections = (): readonly Section[] => SECTIONS;
+export const sections = (phone: boolean): readonly Section[] => (phone ? SECTIONS.filter(({ notOnPhone }) => !notOnPhone) : SECTIONS);
 /** The one with that id, or the first. */
 export const sectionOf = (id: string | null): Section => SECTIONS.find((section) => section.id === id) ?? SECTIONS[0];

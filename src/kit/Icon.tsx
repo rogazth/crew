@@ -21,6 +21,7 @@ import Browser from "@hugeicons/core-free-icons/BrowserIcon";
 import CalendarSync from "@hugeicons/core-free-icons/CalendarSyncIcon";
 import Cancel01 from "@hugeicons/core-free-icons/Cancel01Icon";
 import Clock01 from "@hugeicons/core-free-icons/Clock01Icon";
+import Command from "@hugeicons/core-free-icons/CommandIcon";
 import Computer from "@hugeicons/core-free-icons/ComputerIcon";
 import ComputerTerminal01 from "@hugeicons/core-free-icons/ComputerTerminal01Icon";
 import Copy01 from "@hugeicons/core-free-icons/Copy01Icon";
@@ -80,6 +81,7 @@ import Stop from "@hugeicons/core-free-icons/StopIcon";
 import Task01 from "@hugeicons/core-free-icons/Task01Icon";
 import TabletSmartphone from "@hugeicons/core-free-icons/TabletSmartphoneIcon";
 import Tick02 from "@hugeicons/core-free-icons/Tick02Icon";
+import Undo02 from "@hugeicons/core-free-icons/Undo02Icon";
 import Wrench01 from "@hugeicons/core-free-icons/Wrench01Icon";
 import { webIcons, type WebIcon } from "./iconsLater";
 
@@ -153,6 +155,7 @@ const ICONS = {
   server: Computer,
   services: Server,
   settings: Settings01,
+  shortcuts: Command,
   shuffle: Shuffle,
   sort: ArrowUpDown,
   sidebar: SidebarLeft,
@@ -162,6 +165,7 @@ const ICONS = {
   stop: Stop,
   tasks: Task01,
   theme: DarkMode,
+  undo: Undo02,
   thought: Idea01,
   "to-end": ArrowDown02,
   "to-mark": ArrowTurnUp,
