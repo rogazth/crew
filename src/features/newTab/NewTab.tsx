@@ -17,6 +17,7 @@ import { askedFor, keepWritten, whileShown, writtenIn } from "./arrival";
 import { useFound, useRecent } from "./offered";
 import { Option } from "./Option";
 import { TOOLS } from "./tools";
+import { byMouse } from "../../lib/media";
 
 type Places = Record<Place, { name: string }>;
 /** Who a chat is with, drawn as in the sidebar. */
@@ -78,8 +79,8 @@ export function NewTab({ workspaceId, places, Mark }: { workspaceId: string; pla
     id: rowId(key),
     lit: key === litKey,
     onMouseDown: (event: { preventDefault: () => void }) => event.preventDefault(),
-    onPointerMove: (event: { movementX: number; movementY: number }) => {
-      if (event.movementX || event.movementY) setLit(key);
+    onPointerMove: (event: { pointerType: string; movementX: number; movementY: number }) => {
+      if (byMouse(event) && (event.movementX || event.movementY)) setLit(key);
     },
     onClick: picks.find((one) => one.key === key)?.go,
   });
@@ -105,7 +106,7 @@ export function NewTab({ workspaceId, places, Mark }: { workspaceId: string; pla
         />
       </div>
       <div data-fade className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none]">
-        <div id={listId} role="listbox" aria-label="Open a tab" onPointerLeave={() => setLit(null)} className="mx-auto flex max-w-[592px] flex-col gap-5.5 px-4 pt-5.5 pb-8 empty:hidden">
+        <div id={listId} role="listbox" aria-label="Open a tab" onPointerLeave={(event) => byMouse(event) && setLit(null)} className="mx-auto flex max-w-[592px] flex-col gap-5.5 px-4 pt-5.5 pb-8 empty:hidden">
           {!query && (
             <Group name="Tools">
               {TOOLS.map(({ name, picture }) => (

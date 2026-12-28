@@ -6,6 +6,7 @@ import type { Run } from "../lib/runs";
 import { FileIcon } from "./FileIcon";
 import "./lines.css";
 import { sayCut } from "./sayCut";
+import { byMouse } from "../lib/media";
 
 /** How high each row of what was found is, whatever it says. */
 export const FOUND_ROW = 28;
@@ -25,7 +26,7 @@ export function FoundRow({ id, top, height, lit, onLight, onPress, carry, childr
       className="line-row pl-2"
       onMouseDown={(event) => event.preventDefault()}
       // Rows that come under a pointer that is still are not pointed at.
-      onPointerMove={({ movementX, movementY }) => (movementX || movementY) && !lit && onLight()}
+      onPointerMove={(event) => byMouse(event) && (event.movementX || event.movementY) && !lit && onLight()}
       onClick={({ detail }) => onPress(detail > 1)}
     >
       {children}

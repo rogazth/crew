@@ -31,7 +31,7 @@ export function VisitRow({ visit: { urlKey, url, title, lastVisitedAt }, workspa
           <span className="truncate text-t1">{name}</span>
           {title && <span className="truncate text-small text-t3 @min-[480px]:max-w-1/2 @min-[480px]:flex-none @min-[480px]:text-body">{siteName(url)}</span>}
         </span>
-        <IconButton icon="x" label={`Remove ${name}`} className="pointer-events-auto opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100" onClick={remove} />
+        <IconButton icon="x" label={`Remove ${name}`} className="pointer-events-auto opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 no-mouse:opacity-100" onClick={remove} />
       </span>
     </div>
   );

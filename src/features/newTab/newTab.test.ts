@@ -7,8 +7,8 @@ const fake = vi.hoisted(() => {
 });
 vi.mock("../../state/sessions", () => ({ useSessions: { getState: () => ({ rows: {} }) }, onSessionsGone: () => {}, onSessionsWhole: () => {} }));
 vi.mock("../../state/frame", () => ({ useFrame: { getState: () => ({ panel: true }) } }));
-vi.mock("../../state/media", () => ({ matches: () => false, TIGHT: "" }));
-vi.mock("../../state/workspaces", () => ({}));
+vi.mock("../../lib/media", () => ({ matches: () => false, TIGHT: "", PHONE: "" }));
+vi.mock("../../state/workspaces", () => ({ useWorkspaces: { getState: () => ({ activeId: null }) } }));
 vi.mock("../../lib/client", () => ({}));
 vi.mock("../../lib/client/registry", () => ({ newIdOf: () => null }));
 

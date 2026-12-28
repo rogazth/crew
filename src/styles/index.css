@@ -76,8 +76,15 @@
   --ease-out: var(--ease);
 }
 
-/* A row that is lit: by its list, or by the pointer where all of it can be pressed (kit/Card.tsx). */
-@custom-variant lit (&:is([data-lit], [data-press]:not([data-disabled]):is(:hover, :focus-visible)));
+/* Without a real mouse nothing is pointed at (dev/hover.ts): what only shows to a pointer says here how it is reached. */
+@custom-variant no-mouse (@media not all and (hover: hover) and (pointer: fine));
+
+/* A row that is lit: by its list, or by the pointer where all of it can be pressed (kit/Card.tsx). In a phone's drawers, which have no keys, only
+   what is pressed is, while it is. */
+@custom-variant lit (&:is([data-lit]:not([data-drawer] *), [data-press]:not([data-disabled]):is(:hover, :focus-visible), [data-drawer] :is([data-lit], [data-press], [role="option"]):active));
+
+/* The row a menu says is the one for the keys: the same there. */
+@custom-variant data-highlighted (&:is([data-highlighted]:not([data-drawer] *), [data-drawer] :active));
 
 @layer base {
   html,
@@ -104,8 +111,8 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    /* But what goes with a scroll: it moves only as the person does. */
-    :not([data-fade], [data-by-scroll]),
+    /* But what goes with a scroll, which moves only as the person does, and a phone's drawers, which fade (kit/drawer.css). */
+    :not([data-fade], [data-by-scroll], .drawer-veil, [data-drawer] > *),
     ::before,
     ::after {
       animation: none !important;

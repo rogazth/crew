@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./sessions", () => ({ onSessionsGone: () => {}, onSessionsWhole: () => {} }));
 vi.mock("./frame", () => ({ useFrame: { getState: () => ({ panel: true, panelOver: true }) }, togglePanel: () => {} }));
-vi.mock("./media", () => ({ matches: () => false, TIGHT: "" }));
+vi.mock("../lib/media", () => ({ matches: () => false, TIGHT: "", PHONE: "" }));
 vi.mock("./workspaces", () => ({ useWorkspaces: { getState: () => ({ activeId: null }) } }));
 vi.mock("../lib/client", () => ({}));
 vi.mock("../lib/client/registry", () => ({ newIdOf: () => null }));

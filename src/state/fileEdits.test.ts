@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({ kept: new Map<string, object>(), full: false }));
 vi.mock("./sessions", () => ({ onSessionsGone: () => {}, onSessionsWhole: () => {} }));
 vi.mock("./frame", () => ({ useFrame: { getState: () => ({ panel: true, panelOver: true }) }, togglePanel: () => {} }));
-vi.mock("./media", () => ({ matches: () => false, TIGHT: "" }));
+vi.mock("../lib/media", () => ({ matches: () => false, TIGHT: "", PHONE: "" }));
 vi.mock("./workspaces", () => ({ useWorkspaces: { getState: () => ({ list: [{ id: "a" }, { id: "b" }], activeId: "a" }) } }));
 vi.mock("../lib/client", () => ({}));
 vi.mock("../lib/client/registry", () => ({ newIdOf: () => null }));

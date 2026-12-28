@@ -4,7 +4,7 @@ import { browserTab, closed, closes, closeTab, moveTab, onRightEmptied, keptStri
 // Only the strips are under test: the stores they hear from talk to crewd.
 const frame = vi.hoisted(() => ({ panel: true }));
 vi.mock("./frame", () => ({ useFrame: { getState: () => frame }, togglePanel: () => void (frame.panel = !frame.panel) }));
-vi.mock("./media", () => ({ matches: () => false, TIGHT: "" }));
+vi.mock("../lib/media", () => ({ matches: () => false, TIGHT: "", PHONE: "" }));
 vi.mock("./sessions", () => ({}));
 vi.mock("./workspaces", () => ({ useWorkspaces: { getState: () => ({ activeId: "w" }) } }));
 vi.mock("../lib/client", () => ({}));

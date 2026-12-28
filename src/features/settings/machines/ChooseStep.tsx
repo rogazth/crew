@@ -32,7 +32,7 @@ export function ChooseStep({ onGo }: { onGo: () => void }) {
                 <AppTile>
                   <Icon name="server" size={17} />
                 </AppTile>
-                <span className="flex min-w-0 flex-1 items-center gap-3 self-stretch pr-1 shadow-[0_-1px_var(--line)] group-first/row:shadow-none group-hover/row:shadow-none [:hover+*>&]:shadow-none">
+                <span className="flex min-w-0 flex-1 items-center gap-3 self-stretch pr-1 shadow-[0_-1px_var(--line)] group-first/row:shadow-none group-hover/row:shadow-none [.group\/row:hover+.group\/row>&]:shadow-none">
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate font-medium text-t1">{name}</span>
                     <span className="truncate text-label text-t3">{line}</span>

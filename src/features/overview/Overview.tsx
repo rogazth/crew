@@ -18,6 +18,7 @@ import { Made } from "./Made";
 import { useMoves } from "./moves";
 import { Usage } from "./Usage";
 import { Waiting } from "./Waiting";
+import { byMouse } from "../../lib/media";
 import "./overview.css";
 
 const HEADS: Record<Kind, { title: string; picture: ReactNode }> = {
@@ -119,7 +120,7 @@ export default function Overview({ workspaceId, Mark, first, onLeave }: Overview
           className="over"
           data-alone={kinds.length === 1 || undefined}
           data-used={pointed || keyed || undefined}
-          onPointerMove={(event: PointerEvent) => !pointed && (event.movementX || event.movementY) && setPointed(true)}
+          onPointerMove={(event: PointerEvent) => byMouse(event) && !pointed && (event.movementX || event.movementY) && setPointed(true)}
           onPointerLeave={() => setPointed(false)}
           onFocus={() => setKeyed(true)}
           onBlur={({ currentTarget, relatedTarget }) => currentTarget.contains(relatedTarget) || setKeyed(false)}

@@ -1,3 +1,4 @@
+import { byMouse } from "../lib/media";
 import { readAhead } from "../state/transcripts";
 
 /** The pointer passes over a chat in less than this. */
@@ -29,17 +30,19 @@ export function readIntent(list: HTMLElement): () => void {
     on = id;
     if (id) resting = setTimeout(read, RESTS_MS);
   };
+  /** A finger that goes by scrolls the list, and rests on nothing. */
+  const moved = (event: PointerEvent) => byMouse(event) && over(event);
   const press = (event: Event) => {
     over(event);
     if (on) read();
   };
 
-  list.addEventListener("pointerover", over);
+  list.addEventListener("pointerover", moved);
   list.addEventListener("pointerdown", press);
   list.addEventListener("pointerleave", leave);
   return () => {
     leave();
-    list.removeEventListener("pointerover", over);
+    list.removeEventListener("pointerover", moved);
     list.removeEventListener("pointerdown", press);
     list.removeEventListener("pointerleave", leave);
   };

@@ -1,5 +1,5 @@
 import { togglePanel } from "../state/frame";
-import { matches, TIGHT } from "../state/media";
+import { matches, TIGHT } from "../lib/media";
 
 /** Held this near the window's right edge for this long, what is carried opens the right side. */
 const DOOR = 48;

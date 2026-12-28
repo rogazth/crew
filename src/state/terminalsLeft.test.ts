@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { PtyEntry } from "../lib/protocol";
 
-vi.mock("./media", () => ({ TIGHT: "", matches: () => false, onMatch: () => () => {} }));
+vi.mock("../lib/media", () => ({ TIGHT: "", PHONE: "", matches: () => false, onMatch: () => () => {} }));
 const crewd = vi.hoisted(() => ({ list: [] as unknown[], fails: false, killed: [] as string[] }));
 vi.mock("../lib/client", () => ({
   client: {

@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from "react";
 import { effortOf, EFFORTS, modelOf, providerName, searchModels, withModel, type Choice, type Listed, type ModelRow } from "../lib/models";
+import { byMouse, matches, PHONE } from "../lib/media";
 import { Dial } from "./Dial";
 import { Glide } from "./Glide";
 import { Icon } from "./Icon";
@@ -56,10 +57,10 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
 
   return (
     <>
-      <label className={FIND}>
+      <label data-find className={FIND}>
         <Icon name="search" size={15} />
         <input
-          autoFocus
+          autoFocus={!matches(PHONE)}
           role="combobox"
           aria-label="Search models"
           aria-expanded
@@ -91,7 +92,7 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
             className={ITEM}
             // The keys stay in the search.
             onMouseDown={(event) => event.preventDefault()}
-            onPointerMove={(event) => (event.movementX || event.movementY) && setLit(place)}
+            onPointerMove={(event) => byMouse(event) && (event.movementX || event.movementY) && setLit(place)}
             onClick={() => pick(row)}
           >
             <Lead>

@@ -21,7 +21,7 @@ export function ConnectorsStep({ accounts }: { /** Nothing until they are read. 
         {accounts?.list.map((account) => (
           <label key={account.id} className="group/row flex h-14 min-w-0 items-center gap-3 rounded-r2 px-2.5 transition-colors duration-120 not-has-data-disabled:hover:bg-lit">
             <ConnectorLogo name={account.connector} logo={account.logo} />
-            <span className="flex min-w-0 flex-1 items-center gap-3 self-stretch shadow-[0_-1px_var(--line)] group-first/row:shadow-none group-hover/row:shadow-none [:hover+*>&]:shadow-none">
+            <span className="flex min-w-0 flex-1 items-center gap-3 self-stretch shadow-[0_-1px_var(--line)] group-first/row:shadow-none group-hover/row:shadow-none [.group\/row:hover+.group\/row>&]:shadow-none">
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate font-medium text-t1">{account.connector}</span>
                 <span className="truncate text-small text-t3">{account.who}</span>

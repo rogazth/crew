@@ -9,6 +9,7 @@ import { siteName } from "../../lib/browser/url";
 import { useIcon } from "../../state/browserIcons";
 import { usePages } from "../../state/browserPages";
 import { rowId, type Choice } from "./suggestions";
+import { byMouse } from "../../lib/media";
 
 type Props = {
   id: string;
@@ -29,7 +30,7 @@ export function Suggestions({ id, anchor, rows, lit, onLight, onPick }: Props) {
       <Popover.Portal>
         <Popover.Positioner anchor={anchor} align="start" alignOffset={-SIDE} sideOffset={6} collisionPadding={4} collisionAvoidance={{ align: "shift" }} className="no-drag z-40">
           <Popover.Popup initialFocus={false} finalFocus={false} style={{ width: `calc(max(var(--anchor-width), 260px) + ${2 * SIDE}px)` }} className={`${POPUP} max-w-(--available-width)`}>
-            <div id={id} role="listbox" aria-label="Suggestions" className="relative flex flex-col gap-px" onMouseLeave={() => onLight(null)}>
+            <div id={id} role="listbox" aria-label="Suggestions" className="relative flex flex-col gap-px" onPointerLeave={(event) => byMouse(event) && onLight(null)}>
               <Glide />
               {rows.map((row, at) => (
                 <div
@@ -41,7 +42,7 @@ export function Suggestions({ id, anchor, rows, lit, onLight, onPick }: Props) {
                   className={ITEM}
                   onMouseDown={(event) => event.preventDefault()}
                   // Rows that come under a pointer that is still are not pointed at.
-                  onMouseMove={({ movementX, movementY }) => (movementX || movementY) && onLight(at)}
+                  onPointerMove={(event) => byMouse(event) && (event.movementX || event.movementY) && onLight(at)}
                   onClick={() => onPick(row)}
                 >
                   <Lead>{row.tab ? <TabIcon id={row.tab} /> : <Icon name="history" size={15} />}</Lead>

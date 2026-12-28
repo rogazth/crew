@@ -1,5 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { byMouse, matches, PHONE } from "../lib/media";
 import { Button } from "./Button";
 import { Glide } from "./Glide";
 import { Icon, type IconName } from "./Icon";
@@ -89,7 +90,7 @@ function Choices({ hint, rows, heading, ways, onAdd, onDone }: Omit<AddCardProps
     "aria-disabled": off || undefined,
     "data-highlighted": key === now ? "" : undefined,
     onMouseDown: (event: { preventDefault: () => void }) => event.preventDefault(),
-    onPointerMove: () => !off && key !== lit && setLit(key),
+    onPointerMove: (event: { pointerType: string }) => byMouse(event) && !off && key !== lit && setLit(key),
     onClick: () => !off && pick(key),
   });
 
@@ -137,10 +138,10 @@ function Choices({ hint, rows, heading, ways, onAdd, onDone }: Omit<AddCardProps
     );
   return (
     <>
-      <label className={`${FIND} -mx-1 -mt-1 mb-1`}>
+      <label data-find className={`${FIND} -mx-1 -mt-1 mb-1`}>
         <Icon name="search" size={15} />
         <input
-          autoFocus
+          autoFocus={!matches(PHONE)}
           aria-label={hint}
           aria-expanded
           aria-controls={list}

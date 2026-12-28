@@ -3,7 +3,7 @@ import { openPalette } from "../features/palette/open";
 import { openNewWorkspace } from "../features/workspace/new/open";
 import { stepOf } from "../kit/findBars";
 import { MODIFIER_KEYS, resolveForward, type LiveCommand } from "../lib/keymap";
-import { matches, NARROW } from "../state/media";
+import { matches, NARROW } from "../lib/media";
 import { askFind, chatInUse } from "../state/chatFind";
 import { closeOver, toggleSidebar } from "../state/frame";
 import { leaveSettings, openSettings, overIs, settingsOpen } from "../state/settings";

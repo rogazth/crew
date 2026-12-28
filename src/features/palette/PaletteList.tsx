@@ -2,6 +2,7 @@ import type { ComponentProps, MouseEvent } from "react";
 import { LABEL, measure, ROW, rowId } from "./geometry";
 import type { Group, Item, Window } from "./item";
 import { PaletteRow } from "./PaletteRow";
+import { byMouse } from "../../lib/media";
 
 type ListProps = {
   id: string;
@@ -25,7 +26,7 @@ export function PaletteList({ id, groups, window, at, view, onLight, onPick }: L
     // The keys stay in the field.
     onMouseDown: (event) => event.preventDefault(),
     // A list that scrolls under a pointer that is still says it moved, by nothing.
-    onPointerMove: ({ movementX, movementY }) => (movementX || movementY) && place !== at && onLight(item.key),
+    onPointerMove: (event) => byMouse(event) && (event.movementX || event.movementY) && place !== at && onLight(item.key),
     onClick: (event) => onPick(item, event),
   });
   return (

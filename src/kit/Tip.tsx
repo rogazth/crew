@@ -72,13 +72,17 @@ export function Tip() {
 
     const over = ({ target, pointerType, buttons }: PointerEvent) => {
       const of = (target as Element).closest<HTMLElement>("[data-tip]");
-      if (of && pointerType !== "touch" && !buttons) tell(of, REST);
+      if (of && pointerType === "mouse" && !buttons) tell(of, REST);
       else if (on) leave();
     };
     const focused = ({ target }: FocusEvent) => {
       const of = target as HTMLElement;
       // Only where the keys took it: a menu that closes gives its button the focus back, and that is not to ask what it does.
       if (GOES.test(key) && of.dataset.tip) tell(of, 0);
+    };
+    /** A line of a menu takes the focus as the pointer comes to it: what had it before is not what this is about. */
+    const blurred = ({ target }: FocusEvent) => {
+      if (target === on) leave();
     };
     const pressed = (event: KeyboardEvent) => {
       key = event.key;
@@ -98,7 +102,7 @@ export function Tip() {
     const all = { capture: true, passive: true };
     document.addEventListener("pointerover", over, all);
     document.addEventListener("focusin", focused, all);
-    document.addEventListener("focusout", leave, all);
+    document.addEventListener("focusout", blurred, all);
     document.addEventListener("pointerdown", pointed, all);
     document.addEventListener("keydown", pressed, all);
     document.addEventListener("keyup", released, all);
@@ -109,7 +113,7 @@ export function Tip() {
       leave();
       document.removeEventListener("pointerover", over, all);
       document.removeEventListener("focusin", focused, all);
-      document.removeEventListener("focusout", leave, all);
+      document.removeEventListener("focusout", blurred, all);
       document.removeEventListener("pointerdown", pointed, all);
       document.removeEventListener("keydown", pressed, all);
       document.removeEventListener("keyup", released, all);
@@ -126,7 +130,7 @@ export function Tip() {
         <Tooltip.Positioner anchor={told.of} side="bottom" sideOffset={6} collisionPadding={8} className="pointer-events-none z-210 data-anchor-hidden:hidden">
           <Tooltip.Popup
             aria-hidden
-            className="max-w-80 truncate rounded-r1 bg-ink px-2 py-1 text-mini leading-4 font-medium text-onink shadow-float transition-opacity duration-120 ease-out starting:opacity-0"
+            className="max-w-80 overflow-hidden rounded-r1 bg-ink px-2 py-1 text-mini leading-4 font-medium text-ellipsis whitespace-pre text-onink shadow-float transition-opacity duration-120 ease-out starting:opacity-0"
           >
             {told.says}
           </Tooltip.Popup>

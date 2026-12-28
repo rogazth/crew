@@ -1,5 +1,5 @@
 import { useFrame } from "./frame";
-import { matches, onMedia, TIGHT } from "./media";
+import { matches, onMedia, TIGHT } from "../lib/media";
 import { settingsOpen, useSettings } from "./settings";
 import { subviewOf, useSubviews } from "./subviews";
 import { activeTab, stripOf, useTabs } from "./tabs";

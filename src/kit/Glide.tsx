@@ -1,3 +1,5 @@
+import { byMouse } from "../lib/media";
+
 /** A list's one light: it goes from row to row, for the pointer and for the arrows alike. It is put in the list, before its rows. `rows`: the list
  *  is only buttons, and no menu that says which one is lit: those with `data-row` are, under the pointer. */
 export function Glide({ rows = false }: { rows?: boolean }) {
@@ -42,7 +44,7 @@ function followPointer(light: HTMLElement | null) {
     row?.setAttribute("data-highlighted", "");
     lit = row;
   };
-  const over = ({ target }: Event) => put((target as Element).closest("[data-row]"));
+  const over = (event: PointerEvent) => byMouse(event) && put((event.target as Element).closest("[data-row]"));
   const leave = () => put(null);
   list.addEventListener("pointerover", over);
   list.addEventListener("pointerleave", leave);

@@ -19,7 +19,7 @@ vi.mock("./sessions", () => ({
   onSessionsWhole: (listener: (typeof fake.whole)[0]) => fake.whole.push(listener),
 }));
 vi.mock("./frame", () => ({ useFrame: { getState: () => ({ panel: true, panelOver: true }) }, togglePanel: () => {} }));
-vi.mock("./media", () => ({ matches: () => false, TIGHT: "" }));
+vi.mock("../lib/media", () => ({ matches: () => false, TIGHT: "", PHONE: "" }));
 vi.mock("./workspaces", () => ({ useWorkspaces: { getState: () => ({ activeId: null }) } }));
 vi.mock("../lib/client", () => ({}));
 vi.mock("../lib/client/registry", () => ({ newIdOf: (id: string) => fake.renamed[id] ?? null }));
