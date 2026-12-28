@@ -40,27 +40,22 @@ export function foundIn(devices: readonly TailscaleDevice[], hosts: readonly Ssh
 }
 
 /** What is done on it, as it is said, and by which of the installer's own steps. */
-export const DOING: readonly { name: string; of: readonly InstallStepId[] }[] = [
-  { name: "Reach it", of: ["reach"] },
-  { name: "Sign in", of: ["ssh"] },
-  { name: "Look for an earlier install", of: ["existing"] },
-  { name: "Install", of: ["upload", "service"] },
-  { name: "Connect", of: ["pair", "clis"] },
+const DOING: readonly { text: string; of: readonly InstallStepId[] }[] = [
+  { text: "Connecting", of: ["reach"] },
+  { text: "Signing in", of: ["ssh"] },
+  { text: "Getting ready", of: ["existing"] },
+  { text: "Installing", of: ["upload", "service"] },
+  { text: "Almost done", of: ["pair", "clis"] },
 ];
 
 export type Steps = Partial<Record<InstallStepId, InstallStep>>;
-export type Shown = { name: string; state: "todo" | "doing" | "done" | "failed" | "there"; /** Of what is copied, from 0 to 1. */ part: number | null };
 
-export function shownSteps(steps: Steps): Shown[] {
-  return DOING.map(({ name, of }) => {
-    const states = of.map((id) => steps[id]?.state);
-    const { received, total, state } = steps.upload ?? {};
-    const part = of.includes("upload") && state === "running" && received !== undefined && total ? received / total : null;
-    const failed = states.includes("error");
-    const there = states.every((one) => one === "skipped");
-    const done = states.every((one) => one === "done" || one === "skipped");
-    return { name, part, state: failed ? "failed" : there ? "there" : done ? "done" : states.some(Boolean) ? "doing" : "todo" };
-  });
+/** What is being done on it now. `part`: of what is copied, from 0 to 1. */
+export function doingNow(steps: Steps): { text: string; part: number | null } {
+  const over = (id: InstallStepId) => steps[id]?.state === "done" || steps[id]?.state === "skipped";
+  const { text, of } = DOING.find(({ of }) => !of.every(over)) ?? DOING.at(-1)!;
+  const { received, total, state } = steps.upload ?? {};
+  return { text, part: of.includes("upload") && state === "running" && received !== undefined && total ? received / total : null };
 }
 
 /** Why it could not be added, and what the person can do. */

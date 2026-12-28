@@ -1,9 +1,9 @@
 import { CommandLine } from "../../../kit/CommandLine";
 import { Field } from "../../../kit/Field";
 import { FormField } from "../../../kit/Form";
-import { shownSteps, type Trouble } from "../../../lib/addingMachine";
+import { WaitLine } from "../../../kit/WaitLine";
+import { doingNow, type Trouble } from "../../../lib/addingMachine";
 import { useAdding } from "../../../state/machineAdding";
-import { Doing } from "./Doing";
 import { Step } from "./Step";
 
 /** What is done on it, as it is done. What stops it is said in the person's words, with what they can do. */
@@ -14,7 +14,7 @@ export function SetupStep({ onGo }: { onGo: () => void }) {
       {trouble ? (
         <Mending trouble={trouble} />
       ) : (
-        <Doing steps={shownSteps(steps)} />
+        <WaitLine {...doingNow(steps)} />
       )}
     </Step>
   );

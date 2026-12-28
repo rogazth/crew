@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foundIn, nameFor, reachOf, shownSteps, troubleOf } from "./addingMachine";
+import { doingNow, foundIn, nameFor, reachOf, troubleOf } from "./addingMachine";
 import type { TailscaleDevice } from "./remotes";
 
 const device = (host: string, ip: string, more: Partial<TailscaleDevice> = {}): TailscaleDevice => ({ host, dns: `${host}.net`, ip, os: "Linux", online: true, self: false, relay: false, reason: null, ...more });
@@ -35,11 +35,16 @@ it("finds the machines in Tailscale, by the person's own way to each, and none t
   ]);
 });
 
-it("says how far it is, and that it was there already", () => {
+it("says what is being done now, and how far a copy is", () => {
   const job = "install";
-  expect(shownSteps({ reach: { id: "reach", state: "done", job }, ssh: { id: "ssh", state: "running", job } }).map(({ state }) => state)).toEqual(["done", "doing", "todo", "todo", "todo"]);
-  expect(shownSteps({ upload: { id: "upload", state: "running", received: 5, total: 20, job } })[3]).toMatchObject({ state: "doing", part: 0.25 });
-  expect(shownSteps({ upload: { id: "upload", state: "skipped", job }, service: { id: "service", state: "skipped", job } })[3]!.state).toBe("there");
+  const reach = { id: "reach", state: "done", job } as const;
+  const ssh = { id: "ssh", state: "done", job } as const;
+  expect(doingNow({})).toEqual({ text: "Connecting", part: null });
+  // Between one and the next, the next.
+  expect(doingNow({ reach })).toEqual({ text: "Signing in", part: null });
+  const existing = { id: "existing", state: "skipped", job } as const;
+  expect(doingNow({ reach, ssh, existing, upload: { id: "upload", state: "running", received: 5, total: 20, job } })).toEqual({ text: "Installing", part: 0.25 });
+  expect(doingNow({ reach, ssh, existing, upload: { id: "upload", state: "done", job }, service: { id: "service", state: "running", job } })).toEqual({ text: "Installing", part: null });
 });
 
 it("tells the person what to do about each trouble", () => {

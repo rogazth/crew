@@ -5,6 +5,7 @@ import { Dialog, DialogFoot, DialogTitle } from "../../../kit/Dialog";
 import { Icon, type IconName } from "../../../kit/Icon";
 import { QrCode } from "../../../kit/QrCode";
 import { StepStage } from "../../../kit/Steps";
+import { WaitLine } from "../../../kit/WaitLine";
 import { PRETENDS } from "../../../lib/pretend";
 import { shutCentral, useCentral, useCentralAsk, useCentralMove, type Move } from "../../../state/centralMove";
 import { useMachinesSeen, useSaidHere, type MachineNow } from "../../../state/machineList";
@@ -13,7 +14,6 @@ import { settingsOpen, useSettings } from "../../../state/settings";
 import { Drawing } from "../drawings/Drawing";
 import { Looks } from "../Looks";
 import { sectionOf } from "../sections";
-import { Doing } from "./Doing";
 import { MachineTile } from "./MachineTile";
 import { PickMachine } from "./PickMachine";
 import { Step } from "./Step";
@@ -126,13 +126,13 @@ function Moving({ from, to, move: { state, over, phone } }: { from: MachineNow |
     const at = all.current!;
     (state === "going" ? at : at.closest("[role=dialog]")?.querySelector<HTMLElement>("[data-first]"))?.focus({ preventScroll: true });
   }, [state]);
-  const parts = on ? ["Pause your connectors", `Move them to ${to}`, "Tell your other devices"] : [`Give ${to} your workspaces`, "Tell your other devices"];
+  const parts = on ? ["Getting ready", "Moving your workspaces", "Almost done"] : ["Moving your workspaces", "Almost done"];
   const [words, line] =
     state === "stuck"
       ? ["Move not finished", `${was} stopped answering. Your connectors are paused until the move ends.`]
       : state === "going"
         ? [`Moving to ${to}`, "Keep the app open until it’s done"]
-        : [`${to} is your main computer`, !on ? `Your connectors come back when ${was} is on again.` : phone ? "Scan this with your phone, which has a new address." : "Your connectors are there, signed in."];
+        : [`${to} is your main computer`, !on ? `Your connectors come back when ${was} is on again.` : phone ? "Scan this with your phone. Its address is new." : "Your connectors are there, signed in."];
   return (
     <div
       ref={all}
@@ -140,7 +140,7 @@ function Moving({ from, to, move: { state, over, phone } }: { from: MachineNow |
       aria-label={words}
       tabIndex={-1}
       data-first={state === "going" ? true : undefined}
-      className={`flex flex-col items-center justify-center px-5 py-6 text-center outline-none ${state === "going" ? "min-h-97" : "min-h-[339px] in-data-phone:min-h-[331px]"}`}
+      className={`flex flex-col items-center justify-center px-5 py-6 text-center outline-none ${state === "going" ? "min-h-88" : "min-h-[303px] in-data-phone:min-h-[295px]"}`}
     >
       {phone && state === "done" ? <QrCode text={phone} label="Code to scan with your phone" size={184} /> : <Drawing of={state === "stuck" ? "unplugged" : "central"} />}
       <h2 className="mt-4 text-name leading-7 font-strong text-pretty wrap-anywhere text-t1">{words}</h2>
@@ -148,8 +148,8 @@ function Moving({ from, to, move: { state, over, phone } }: { from: MachineNow |
         {line}
       </p>
       {state === "going" && (
-        <div className="mt-4 w-64 max-w-full text-left">
-          <Doing steps={parts.map((name, at) => ({ name, state: at < over ? "done" : at === over ? "doing" : "todo", part: null }))} />
+        <div className="mt-4 flex max-w-full">
+          <WaitLine text={parts[over]!} />
         </div>
       )}
     </div>
