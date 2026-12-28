@@ -11,7 +11,6 @@ import Notification01 from "@hugeicons/core-free-icons/Notification01Icon";
 import Printer from "@hugeicons/core-free-icons/PrinterIcon";
 import SquareLock02 from "@hugeicons/core-free-icons/SquareLock02Icon";
 import Tablet01 from "@hugeicons/core-free-icons/Tablet01Icon";
-import TabletSmartphone from "@hugeicons/core-free-icons/TabletSmartphoneIcon";
 import Video01 from "@hugeicons/core-free-icons/Video01Icon";
 import ZoomIn from "@hugeicons/core-free-icons/ZoomInIcon";
 import { webIcons, type WebIcon } from "./iconsLater";
@@ -30,7 +29,6 @@ Object.assign(webIcons, {
   notifications: Notification01,
   print: Printer,
   private: Anonymous,
-  responsive: TabletSmartphone,
   swap: ArrowLeftRight,
   tablet: Tablet01,
   zoom: ZoomIn,

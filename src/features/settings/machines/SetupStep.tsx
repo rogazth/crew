@@ -6,12 +6,13 @@ import { useAdding } from "../../../state/machineAdding";
 import { Doing } from "./Doing";
 import { Joined } from "./Joined";
 import { Step } from "./Step";
+import { TileOf } from "./TileOf";
 
 /** What is done on it, as it is done. What stops it is said in the person's words, with what they can do. */
 export function SetupStep({ onGo }: { onGo: () => void }) {
   const { steps, target, trouble } = useAdding();
   return (
-    <Step words={trouble ? trouble.title : `Setting up ${target?.name ?? "it"}`} art={!trouble && <Joined os={target?.os ?? ""} live />} onGo={onGo}>
+    <Step words={trouble ? trouble.title : `Setting up ${target?.name ?? "it"}`} art={!trouble && <Joined middle={<TileOf os={target?.os ?? ""} size={60} />} live />} onGo={onGo}>
       {trouble ? (
         <Mending trouble={trouble} />
       ) : (

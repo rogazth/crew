@@ -15,13 +15,15 @@ const all = new Map<string, Acting>();
 
 const OFF: PhoneStatus = { on: false, ready: false, busy: false, address: null, account: null, needs: null, problem: null };
 const SAMPLE = { address: "https://this-mac.tail1a2b.ts.net", account: "ana@example.com" };
+const KEPT = "crew:pretend-phone:";
 const later = (ms: number) => new Promise((next) => setTimeout(next, ms));
 
 const actingOf = (envId: string): Acting => {
   const found = all.get(envId);
   if (found) return found;
-  // Seen on the phone, it is on.
-  const fresh = { status: ON_PHONE ? { ...OFF, on: true, ready: true, address: window.location.origin } : OFF, needs: [], turn: 0 };
+  // Seen on the phone, it is on. Elsewhere it is as it was left.
+  const kept = envId === NOBODY ? null : localStorage.getItem(KEPT + envId);
+  const fresh = { status: ON_PHONE ? { ...OFF, on: true, ready: true, address: window.location.origin } : kept ? (JSON.parse(kept) as PhoneStatus) : OFF, needs: [], turn: 0 };
   all.set(envId, fresh);
   return fresh;
 };
@@ -30,6 +32,8 @@ function say(envId: string, change: Partial<PhoneStatus>): PhoneStatus {
   const acting = actingOf(envId);
   acting.status = { ...acting.status, ...change };
   usePhone.setState(({ of }) => ({ of: { ...of, [envId]: acting.status } }));
+  if (envId !== NOBODY && !acting.status.on) localStorage.removeItem(KEPT + envId);
+  else if (envId !== NOBODY && acting.status.ready) localStorage.setItem(KEPT + envId, JSON.stringify(acting.status));
   return acting.status;
 }
 
@@ -89,7 +93,8 @@ export const act: Act = async (method, params, envId, ask) => {
 };
 
 const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/admin/dns" };
-const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { missing: [{ kind: "install" }, { kind: "signIn", url: null }, HTTPS], signedOut: [{ kind: "signIn", url: null }, HTTPS], https: [HTTPS] };
+/** What it runs into once it is turned on, in the looks where something is missing. */
+const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { https: [HTTPS], signedOut: [{ kind: "signIn", url: null }] };
 
 /** How it is in one of the looks. */
 export function showPhone(look: Look) {
@@ -97,9 +102,8 @@ export function showPhone(look: Look) {
   const acting = actingOf(NOBODY);
   acting.turn++;
   acting.needs = [...(NEEDS[look] ?? [])];
-  const [needs = null] = acting.needs;
-  say(NOBODY, needs ? { ...OFF, on: true, needs, account: needs.kind === "https" ? SAMPLE.account : null } : look === "ready" ? { ...OFF, ...SAMPLE, on: true, ready: true } : OFF);
-  usePhone.setState({ setting: needs ? NOBODY : null, another: false });
+  if (look === "signedOut") return void say(NOBODY, { ...OFF, on: true, needs: acting.needs[0]! });
+  say(NOBODY, look === "ready" || look === "phones" ? { ...OFF, ...SAMPLE, on: true, ready: true } : OFF);
 }
 
 /** Another machine serves it: its new address, if it is on. Only in a look, for that address is of nobody. */
@@ -111,7 +115,8 @@ export function movePhone(name: string): string | null {
 /** A page of Tailscale was to be opened: here it is as if one had come back from it. */
 function opened(envId: string): boolean {
   if (envId !== NOBODY && knows(envId, "phone_status")) return false;
-  setTimeout(() => given(envId), 900);
+  if (envId === NOBODY && useLooks.getState().seen?.tailnet?.state === "stopped") useLooks.getState().acts?.join();
+  else setTimeout(() => given(envId), 900);
   return true;
 }
 usePhone.setState({ opened });

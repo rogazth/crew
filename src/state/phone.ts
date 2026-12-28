@@ -7,16 +7,14 @@ import type { PhoneStatus } from "../lib/protocol";
 import { machineAnswers } from "./machineAnswers";
 
 type Phone = {
-  /** How each machine is on the person's phone, once it has said. */
+  /** How each machine is on letting the person's phones in, once it has said. */
   of: Readonly<Record<string, PhoneStatus>>;
-  /** The machine it is being set up on, until the person says they are done. */
-  setting: string | null;
-  /** One more, where there was one: that the first is there says nothing of it. */
-  another: boolean;
+  /** The first one is on its way in: until it is, there is none. */
+  adding: boolean;
   /** Answers whether it took care of a page that was to be opened. Null in a release. */
   opened: ((envId: string) => boolean) | null;
 };
-export const usePhone = create<Phone>()(() => ({ of: {}, setting: null, another: false, opened: null }));
+export const usePhone = create<Phone>()(() => ({ of: {}, adding: false, opened: null }));
 
 /** How many times each has told it by itself: what was asked before that is old by then. */
 const told = new Map<string, number>();
@@ -59,12 +57,6 @@ export async function connectPhone(envId: string) {
 /** Opens a page where something is done that it waits for: crewd looks again and again, and goes on by itself. */
 export function openForPhone(envId: string, url: string) {
   if (!usePhone.getState().opened?.(envId)) void openUrl(url);
-}
-
-/** Begins, from nothing: it stays in its steps until the person is done. */
-export function setUpPhone(envId: string) {
-  usePhone.setState({ setting: envId, another: false });
-  void turnPhone(envId, true);
 }
 
 /** Keeps it current while it is on screen: it can also change outside, and one comes back from there. The answer ends it. */

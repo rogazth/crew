@@ -7,8 +7,11 @@ import { remotesHost } from "../lib/host";
 import { PRETENDS } from "../lib/pretend";
 import type { RemoteEnv } from "../lib/protocol";
 import { DEFAULT_PORT, INSTALL_JOB, type InstallStep, type Tailnet } from "../lib/remotes";
+import { phonesIn } from "../lib/phones";
 import { useLooks } from "./looks";
 import { shareWith } from "./machineShare";
+import { leavePhone } from "./phoneAdding";
+import { noteTailnet } from "./phones";
 import { putOnMachine } from "./workspaceMachines";
 
 type Adding = {
@@ -17,8 +20,10 @@ type Adding = {
   net: Pick<Tailnet, "state" | "account" | "message"> | null;
   /** The machines in it. */
   found: Found[];
-  /** The one that was chosen. */
+  /** The one that was chosen: a machine by its key, a phone by its id, or one that is not there yet (NEW_ONES). */
   picked: string | null;
+  /** How a computer gets into that Tailscale is being shown: it is not in it yet. */
+  computer: boolean;
   port: string;
   steps: Steps;
   trouble: Trouble | null;
@@ -34,7 +39,10 @@ type Adding = {
   ending: boolean;
   problem: string | null;
 };
-const FRESH: Adding = { stage: "choose", net: null, found: [], picked: null, port: String(DEFAULT_PORT), steps: {}, trouble: null, target: null, made: null, name: "", agents: [], shares: null, ending: false, problem: null };
+const FRESH: Adding = { stage: "choose", net: null, found: [], picked: null, computer: false, port: String(DEFAULT_PORT), steps: {}, trouble: null, target: null, made: null, name: "", agents: [], shares: null, ending: false, problem: null };
+
+/** What is chosen when it is none of those that are there. */
+export const NEW_ONES = { phone: "new phone", computer: "new computer" };
 
 /** A machine on its way into Crew. */
 export const useAdding = create<Adding>()(() => FRESH);
@@ -58,8 +66,15 @@ export async function lookForMachines() {
   const [net, hosts] = seen ? [seen.tailnet, []] : host ? await Promise.all([host.tailnet().catch(failed), host.sshHosts().catch(() => [])]) : [AWAY, []];
   if (useLooks.getState().seen !== seen || get().stage !== "choose") return;
   if (!net) return set({ net, found: [], picked: null });
+  if (!seen && host) noteTailnet(net);
   const found = foundIn(net.devices, hosts, seen ? [] : inCrew());
-  set(({ picked }) => ({ net: { state: net.state, account: net.account, message: net.message }, found, picked: found.some(({ key, off }) => key === picked && off === null) ? picked : null }));
+  const phones = phonesIn(net.devices);
+  set(({ picked, found: before, computer, net: had }) => {
+    const there = found.some(({ key, off }) => key === picked && off === null) || phones.some(({ id }) => id === picked) || Object.values(NEW_ONES).includes(picked ?? "");
+    // The one that was waited for came.
+    const came = computer && had ? found.find(({ key, off }) => off === null && !before.some((one) => one.key === key)) : undefined;
+    return { net: { state: net.state, account: net.account, message: net.message }, found, picked: came?.key ?? (there ? picked : null), computer: computer && !came };
+  });
 }
 
 /** Looks again and again, for what is missing is done elsewhere: in Tailscale, or on the machine that is to come. */
@@ -100,6 +115,7 @@ export function startAdding(): () => void {
   return () => {
     rest();
     stop?.();
+    leavePhone();
     void stopSetup();
   };
 }
@@ -158,6 +174,9 @@ export async function chooseAgain() {
   await stopSetup();
   set({ stage: "choose", steps: {}, trouble: null });
 }
+
+/** What puts a computer in that Tailscale, or back from it. */
+export const showComputer = (computer: boolean) => set({ computer });
 
 /** Keeps its name, and puts the workspace it was wanted for on it. Whether it all went well. */
 export async function endAdding(workspaceId: string | null): Promise<boolean> {

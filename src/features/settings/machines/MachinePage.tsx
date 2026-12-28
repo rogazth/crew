@@ -13,7 +13,7 @@ import { reconnect, remotesLoaded } from "../../../lib/client/registry";
 import { useIsCentral } from "../../../state/centralMove";
 import { useKeeps, useMachinesSeen, useSaidHere, useWorkspacesOn, type MachineNow } from "../../../state/machineList";
 import { removeMachine, useMachineWork } from "../../../state/machineWork";
-import { goInSettings } from "../../../state/settings";
+import { goInSettings, useSettings } from "../../../state/settings";
 import { useWorkspaces } from "../../../state/workspaces";
 import { Facts } from "../connectors/Facts";
 import { EditMachine } from "./EditMachine";
@@ -25,8 +25,6 @@ import { RunsOn } from "./RunsOn";
 import { UpdateButton } from "./UpdateButton";
 import { useMakeCentral } from "./useMakeCentral";
 import { useLine } from "./words";
-
-const back = { name: "Machines", go: () => goInSettings(null) };
 
 /** The page of a machine: how it is, what is on it, and what is done to it. */
 export function MachinePage({ id }: { id: string }) {
@@ -52,6 +50,8 @@ function Shown({ machine }: { machine: MachineNow }) {
   const { id, name, local, standing, how, newer, where, os, version } = machine;
   const keeps = useKeeps(id);
   const central = useIsCentral(id);
+  // A workspace is only on machines: its list has no other device.
+  const list = useSettings((state) => (state.of === "workspace" ? "Machines" : "Devices"));
   const [open, setOpen] = useState(false);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const restart = useRestart(machine, actions);
@@ -65,7 +65,7 @@ function Shown({ machine }: { machine: MachineNow }) {
   ] as const;
   return (
     <Page label={name} lands>
-      <PageHead title={name} lead={<MachineTile local={local} off={standing === "off" && !busy} />} back={back}>
+      <PageHead title={name} lead={<MachineTile local={local} off={standing === "off" && !busy} />} back={{ name: list, go: () => goInSettings(null) }}>
         {(busy || standing === "connecting") && <Spinner />}
         {!busy && newer && <UpdateButton machine={machine} waits={waits} small={false} />}
         {!busy && standing === "off" && <Button onClick={() => reconnect(id)}>Try again</Button>}

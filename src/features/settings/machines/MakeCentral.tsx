@@ -8,21 +8,13 @@ import { StepStage } from "../../../kit/Steps";
 import { LOCAL } from "../../../lib/client/registry";
 import { useCentral, useCentralMove, type Move } from "../../../state/centralMove";
 import { keepConnectors } from "../../../state/connectors";
-import { useKeeper, useMachinesSeen, type MachineNow } from "../../../state/machineList";
-import { NOBODY, useLooks } from "../../../state/looks";
-import { usePhone } from "../../../state/phone";
+import { useMachinesSeen, type MachineNow } from "../../../state/machineList";
+import { usePhones } from "../../../state/phones";
 import { Doing } from "./Doing";
 import { Handover } from "./Handover";
 import { Step } from "./Step";
 
 const none = { on: false, question: "", onStay: () => {}, onDiscard: () => {} };
-
-/** Whether the person has their phone set up. */
-function useHasPhone(): boolean {
-  const looked = useLooks((state) => state.look !== "real");
-  const keeper = useKeeper();
-  return usePhone((state) => state.of[looked ? NOBODY : (keeper ?? "")]?.on ?? false);
-}
 
 /** Makes another machine their Central: what it means, how it goes and what it came to. It goes on if it is closed. */
 export function MakeCentral({ machine, open, onDone }: { machine: MachineNow; open: boolean; onDone: () => void }) {
@@ -70,14 +62,14 @@ export function MakeCentral({ machine, open, onDone }: { machine: MachineNow; op
 type Between = { from: MachineNow; to: MachineNow; onGo: () => void };
 
 function Asked({ from, to, onGo }: Between) {
-  const phone = useHasPhone();
+  const phones = usePhones().phones.length;
   const on = from.standing === "on";
   return (
-    <Step words={`Use ${to.name} as Central?`} line="Central keeps your connectors and your list of workspaces for all your machines." art={<Handover from={from} to={to} state="asked" />} onGo={onGo}>
+    <Step words={`Use ${to.name} as Central?`} line="Central keeps your connectors and your list of workspaces for all your devices." art={<Handover from={from} to={to} state="asked" />} onGo={onGo}>
       <ul className="mx-auto flex max-w-84 flex-col gap-2.5">
         <Fact icon="connectors">{on ? "Your connectors move there and stay signed in" : `${from.name} is off, so your connectors pause until it is on again`}</Fact>
-        <Fact icon="server">Keep {to.name} on: your other machines need it</Fact>
-        {phone && <Fact icon="phone">Your phone gets a new code to scan</Fact>}
+        <Fact icon="server">Keep {to.name} on: your other devices need it</Fact>
+        {phones > 0 && <Fact icon="phone">{phones > 1 ? "Your phones get" : "Your phone gets"} a new code to scan</Fact>}
       </ul>
     </Step>
   );
@@ -104,7 +96,7 @@ function Moving({ from, to, move: { state, over, phone }, onGo }: Between & { mo
         )}
       </Step>
     );
-  const parts = on ? ["Pause your connectors", `Move them to ${to.name}`, "Tell your other machines"] : [`Give ${to.name} your workspaces`, "Tell your other machines"];
+  const parts = on ? ["Pause your connectors", `Move them to ${to.name}`, "Tell your other devices"] : [`Give ${to.name} your workspaces`, "Tell your other devices"];
   return (
     <Step words={`Moving to ${to.name}`} art={art} onGo={onGo}>
       <Doing steps={parts.map((name, at) => ({ name, state: at < over ? "done" : at === over ? "doing" : "todo", part: null }))} />

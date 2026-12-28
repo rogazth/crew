@@ -19,7 +19,7 @@ import { MachinePage } from "./MachinePage";
 import { MachineTile } from "./MachineTile";
 import { lineIn } from "./words";
 
-/** Settings' Machines, seen from one workspace: those it is on. */
+/** The machines a workspace is on, in its own settings. */
 export default function InWorkspace({ workspaceId }: { workspaceId: string }) {
   // As it goes, what is open is of the app’s own settings.
   const inside = useSettings((state) => (state.of === "workspace" ? state.inside : null));
@@ -57,7 +57,7 @@ function On({ workspaceId }: { workspaceId: string }) {
     <AddCard
       hint="Search machines"
       rows={others.map(({ id, envId, name, local, fixed }) => ({ id, picture: <MachineTile local={local} />, name, line: fixed ?? lineOf(envId), off: fixed !== null }))}
-      ways={[{ icon: "server", name: "New machine", go: () => openForWorkspace(workspaceId, "machines", envOf(workspaceId), "new") }]}
+      ways={[{ icon: "server", name: "New machine", go: () => openForWorkspace(workspaceId, "devices", envOf(workspaceId), "new") }]}
       onAdd={(id) => void put(id)}
     />
   );

@@ -77,6 +77,7 @@ import Sparkles from "@hugeicons/core-free-icons/SparklesIcon";
 import Star from "@hugeicons/core-free-icons/StarIcon";
 import Stop from "@hugeicons/core-free-icons/StopIcon";
 import Task01 from "@hugeicons/core-free-icons/Task01Icon";
+import TabletSmartphone from "@hugeicons/core-free-icons/TabletSmartphoneIcon";
 import Tick02 from "@hugeicons/core-free-icons/Tick02Icon";
 import Wrench01 from "@hugeicons/core-free-icons/Wrench01Icon";
 import { webIcons, type WebIcon } from "./iconsLater";
@@ -141,6 +142,7 @@ const ICONS = {
   providers: AiBrain01,
   plus: Add01,
   reopen: ArrowTurnBackward,
+  responsive: TabletSmartphone,
   restart: Reload,
   routines: CalendarSync,
   rules: Book02,

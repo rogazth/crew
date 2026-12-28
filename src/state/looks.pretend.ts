@@ -27,15 +27,18 @@ const attic = other("attic", "Debian 13", "100.64.0.9");
 const device = (host: string, os: string, at: number, reason: string | null, more: Partial<TailscaleDevice> = {}): TailscaleDevice => ({ host, dns: `${host}.tail1a2b.ts.net`, ip: `100.64.0.${at}`, os, online: reason !== "Off", self: false, relay: false, reason, ...more });
 const net = (devices: TailscaleDevice[]): Tailnet => ({ state: "running", account: "ana@example.com", message: null, devices: [device("this-mac", "macOS", 2, "This Mac", { self: true }), ...devices] });
 const FOUND = [device("garage", "linux", 11, null), device("build-box", "linux", 12, null), device("old-tower", "linux", 13, "Off"), device("anas-iphone", "iOS", 20, "iOS isn’t supported")];
+const PIXEL = device("pixel-9", "android", 21, "Android isn’t supported");
 
 const THREE = [studio(), attic];
 const LOOKS: Record<Exclude<Look, "real">, { others: MachineNow[]; central?: string; tailnet: Tailnet | null }> = {
   three: { others: THREE, tailnet: net(FOUND) },
   ready: { others: THREE, tailnet: net(FOUND) },
+  phones: { others: THREE, tailnet: net([...FOUND, PIXEL]) },
   https: { others: THREE, tailnet: net(FOUND) },
   alone: { others: [], tailnet: net([]) },
   looking: { others: [], tailnet: null },
   missing: { others: [], tailnet: { state: "missing", account: null, message: "Tailscale is not installed", devices: [] } },
+  // It was on, with a phone: signed out, nobody gets in.
   signedOut: { others: [], tailnet: { state: "stopped", account: null, message: "Tailscale is signed out", devices: [] } },
   centralOff: { others: [studio(true), attic], central: "looked:studio", tailnet: net(FOUND) },
   unfinished: { others: THREE, tailnet: net(FOUND) },
@@ -91,6 +94,18 @@ export const begin = () =>
         useMachineUse.setState(({ of }) => ({ of: { ...of, [made.id]: { samples: samplesOf(made.id), load: { now: 0.4, cpus: 8 } } } }));
         return { id: made.id, name, host: ip, port: DEFAULT_PORT, user: "", ssh: ip, token: "" } as RemoteEnv;
       },
-      join: () => void setTimeout(() => ["missing", "signedOut"].includes(useLooks.getState().look) && show("three"), 2500),
+      join: () => void setTimeout(() => {
+          const { look } = useLooks.getState();
+          if (look === "missing") show("three");
+          else if (look === "signedOut") show("ready");
+        }, 2500),
+      phone() {
+        const { look } = useLooks.getState();
+        setTimeout(() => {
+          const { seen, look: now } = useLooks.getState();
+          if (now !== look || !seen?.tailnet || seen.tailnet.devices.some(({ ip }) => ip === PIXEL.ip)) return;
+          useLooks.setState({ seen: { ...seen, tailnet: { ...seen.tailnet, devices: [...seen.tailnet.devices, PIXEL] } } });
+        }, 5000);
+      },
     },
   });

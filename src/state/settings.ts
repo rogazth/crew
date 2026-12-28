@@ -28,8 +28,8 @@ export const useSettings = create<Settings>()(
   persist((): Settings => ({ ...SHUT, of: "app" }), {
     name: "crew:settings",
     storage: createJSONStorage(() => sessionStorage),
-    // Until version 1 a workspace was made here too.
-    version: 1,
+    // Until version 1 a workspace was made here too. Until 2, Devices was Machines and Phone.
+    version: 2,
     migrate: () => ({ ...SHUT, of: "app" }) as const,
   }),
 );
@@ -52,11 +52,17 @@ export function openSettings(section: string | null = null, envId: string | null
   openOver("app", { section, envId });
 }
 
-/** For something new of a section, from the same section of a workspace's settings. */
+/** A workspace is only put on machines, which are some of the person's devices. */
+const HERE: Readonly<Record<string, string>> = { devices: "machines" };
+
+/** For something new of a section, from what is that same section in a workspace's settings. */
 export const openForWorkspace = (errand: string, section: string, envId: string, inside: string | null = null) => openOver("app", { section, envId, inside, errand });
 
 /** Back to them. `made`: what is there now because of it, which has the keys. */
-export const backToWorkspace = (made: string | null = null) => openOver("workspace", { section: useSettings.getState().section, from: made });
+export const backToWorkspace = (made: string | null = null) => {
+  const { section } = useSettings.getState();
+  openOver("workspace", { section: HERE[section ?? ""] ?? section, from: made });
+};
 
 export function openOver(of: Over, at: Partial<Pick<Settings, "section" | "envId" | "inside" | "errand" | "from">> = {}) {
   if (!settingsOpen()) from = document.activeElement;
