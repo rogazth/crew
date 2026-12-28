@@ -7,7 +7,7 @@ import { Glide } from "./Glide";
 import { Lead, MenuHead } from "./Menu";
 import { FIELD, FIELD_MORE, ITEM, POPUP } from "./popup";
 
-export type Option<T extends string> = { value: T; label: string; picture?: ReactNode; /** What it and those after it are, over it. */ head?: string; /** Why it can't be chosen, in the place of its mark. */ off?: string | null; /** A font, by its name: written in itself. */ font?: string };
+export type Option<T extends string> = { value: T; label: string; picture?: ReactNode; /** What it and those after it are, over it. */ head?: string; /** Why it can't be chosen, at its end. */ off?: string | null; /** A font, by its name: written in itself. */ font?: string };
 
 type SelectProps<T extends string> = {
   label: string;
@@ -16,14 +16,12 @@ type SelectProps<T extends string> = {
   disabled?: boolean;
   /** Said while none of them is chosen. */
   hint?: string;
-  /** What is chosen is filled in the list, with no mark at its end. */
-  fills?: boolean;
   className?: string;
   onChange: (value: T) => void;
 };
 
-/** One of a list, in a field that opens it. */
-export function Select<T extends string>({ label, options, value, disabled = false, hint = "", fills = false, className, onChange }: SelectProps<T>) {
+/** One of a list, in a field that opens it. The one there is, is filled in the list. */
+export function Select<T extends string>({ label, options, value, disabled = false, hint = "", className, onChange }: SelectProps<T>) {
   const chosen = options.find((option) => option.value === value);
   return (
     <Base.Root value={value} disabled={disabled} modal={false} onValueChange={(next) => next !== null && onChange(next)}>
@@ -44,18 +42,10 @@ export function Select<T extends string>({ label, options, value, disabled = fal
               {options.map((option) => (
                 <Fragment key={option.value}>
                   {option.head && <MenuHead>{option.head}</MenuHead>}
-                  <Base.Item value={option.value} disabled={Boolean(option.off)} data-fill={fills ? "one" : undefined} className={ITEM}>
+                  <Base.Item value={option.value} disabled={Boolean(option.off)} data-fill="one" className={ITEM}>
                     <Lead>{option.picture}</Lead>
                     <Base.ItemText style={{ fontFamily: option.font }} className="min-w-0 flex-1 truncate">{option.label}</Base.ItemText>
-                    {option.off ? (
-                      <span className="flex-none pl-3 text-label text-t3">{option.off}</span>
-                    ) : fills ? null : (
-                      <span className="w-3.5 flex-none">
-                        <Base.ItemIndicator>
-                          <Icon name="check" size={14} />
-                        </Base.ItemIndicator>
-                      </span>
-                    )}
+                    {option.off && <span className="flex-none pl-3 text-label text-t3">{option.off}</span>}
                   </Base.Item>
                 </Fragment>
               ))}

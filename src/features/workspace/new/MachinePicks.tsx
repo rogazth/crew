@@ -1,7 +1,8 @@
 import { Popover } from "@base-ui/react/popover";
+import { PickMark } from "../../../kit/Checkbox";
 import { FormButtons } from "../../../kit/Form";
 import { Icon } from "../../../kit/Icon";
-import { Check, Lead } from "../../../kit/Menu";
+import { Lead } from "../../../kit/Menu";
 import { PopCard } from "../../../kit/PopCard";
 import { FIELD, FIELD_MORE, ITEM } from "../../../kit/popup";
 import { Select } from "../../../kit/Select";
@@ -63,12 +64,12 @@ export function MachinePicks({ disabled }: { disabled: boolean }) {
                   className={`${ITEM} transition-colors duration-120 enabled:hover:bg-hover`}
                   onClick={() => pickMachine(id)}
                 >
+                  <PickMark on={picked} />
                   <Lead>
                     <Icon name={iconOf(local)} size={15} />
                   </Lead>
                   <span className={`min-w-0 flex-1 truncate text-left ${blocked ? "text-t3" : ""}`}>{name}</span>
                   {(why ?? fact) && <span className="flex-none pl-3 text-label text-t3">{why ?? fact}</span>}
-                  <Check on={picked} />
                 </button>
               );
             })}

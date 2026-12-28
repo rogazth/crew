@@ -43,9 +43,6 @@ export const Lead = ({ children }: { children?: ReactNode }) => (
   </span>
 );
 
-/** The end of a line that can be chosen: where every menu says which one is. */
-export const Check = ({ on }: { on: boolean }) => <span className="w-3.5 flex-none">{on && <Icon name="check" size={14} />}</span>;
-
 /** `tells`: what its tip says and its words do not, which a phone has under them (shell/phone/phone.css). */
 const Words = ({ tells, children }: { tells?: string | undefined; children: ReactNode }) => <span data-tells={tells} className="min-w-0 flex-1 truncate">{children}</span>;
 
@@ -75,19 +72,19 @@ type MenuPickProps = {
   on: boolean;
   picture?: ReactNode;
   title?: string;
-  /** Why it can't be picked, in the place of its mark. */
+  /** Why it can't be picked, at its end. */
   off?: string | null | undefined;
   children: ReactNode;
   onClick: () => void;
 };
 
-/** One of those a menu chooses from. */
+/** One of those a menu chooses from: the one there is, is filled. */
 export function MenuPick({ on, picture, title, off, children, onClick }: MenuPickProps) {
   return (
-    <Menu.Item role="menuitemradio" aria-checked={on} disabled={Boolean(off)} title={title} className={ITEM} onClick={onClick}>
+    <Menu.Item role="menuitemradio" aria-checked={on} disabled={Boolean(off)} title={title} data-fill="one" className={ITEM} onClick={onClick}>
       <Lead>{picture}</Lead>
       <Words tells={title === children ? undefined : title}>{children}</Words>
-      {off ? <span className="flex-none pl-3 text-label text-t3">{off}</span> : <Check on={on} />}
+      {off && <span className="flex-none pl-3 text-label text-t3">{off}</span>}
     </Menu.Item>
   );
 }

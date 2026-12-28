@@ -5,7 +5,8 @@ import "./popup.css";
 export const POPUP =
   "floats relative flex max-h-(--available-height) origin-(--transform-origin) flex-col rounded-r3 bg-pop p-1 text-t1 shadow-float outline-none transition-[opacity,scale] duration-200 ease-out data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-96 data-starting-style:opacity-0";
 
-/** A line of a menu: its picture (Lead), its words, and at its end what is chosen (Check). What lights it is the list's own (Glide). */
+/** A line of a menu: its picture (Lead) and its words. What lights it is the list's own (Glide). Where one is chosen among them each has `data-fill="one"`, and the
+ *  one that is, by its `aria-checked` or `aria-selected`, is filled (styles/index.css). Where several are, each starts with its box (PickMark). */
 export const ITEM = "group/item relative flex h-7 flex-none items-center gap-2 rounded-r2 px-2.5 text-left outline-none data-disabled:opacity-45";
 
 /** The lines of a menu that may be many: they scroll. */

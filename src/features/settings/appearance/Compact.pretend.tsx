@@ -58,7 +58,7 @@ export function Compact() {
         <Card>
           {phone ? (
             <CardRow name="Font">
-              <Select fills label="Terminal font" options={fonts} value={font} className="w-42" onChange={choose} />
+              <Select label="Terminal font" options={fonts} value={font} className="w-42" onChange={choose} />
             </CardRow>
           ) : (
             <RadioGroup aria-label="Terminal font" value={font} onValueChange={choose} ref={toChosen} data-fade className="relative flex max-h-48 flex-col gap-px overflow-y-auto [scrollbar-width:none]">

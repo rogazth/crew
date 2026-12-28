@@ -8,6 +8,8 @@ export function Card({ className, ...rest }: ComponentProps<"div">) {
 }
 
 type CardRowProps = {
+  /** Before all of it, where several can be chosen: its box. */
+  mark?: ReactNode;
   /** What leads it, on a small soft square: an icon, or a logo. */
   lead?: IconName | { logo: ReactNode };
   name: string;
@@ -30,7 +32,7 @@ type CardRowProps = {
 };
 
 /** A row of a card. The line over it starts where the names do, and goes while it or the row before is lit (`lit:` is in styles/index.css). */
-export function CardRow({ lead, name, beside, fact, bad = false, off = false, press = false, lit = false, wraps = false, className, children, ...rest }: CardRowProps & Omit<ComponentProps<"div">, keyof CardRowProps>) {
+export function CardRow({ mark, lead, name, beside, fact, bad = false, off = false, press = false, lit = false, wraps = false, className, children, ...rest }: CardRowProps & Omit<ComponentProps<"div">, keyof CardRowProps>) {
   return (
     <div
       data-press={press || undefined}
@@ -38,6 +40,7 @@ export function CardRow({ lead, name, beside, fact, bad = false, off = false, pr
       className={`group/row relative flex min-h-11 gap-2.5 rounded-r2 px-2 outline-none lit:z-1 lit:bg-lit focus-visible:shadow-[inset_0_0_0_1px_var(--t3)] ${className ?? ""}`}
       {...rest}
     >
+      {mark}
       {lead && (
         <span className={`grid size-7 flex-none place-items-center self-center rounded-r2 bg-box text-t2 ${off ? "opacity-60" : ""}`}>
           {typeof lead === "string" ? <Icon name={lead} size={15} /> : lead.logo}

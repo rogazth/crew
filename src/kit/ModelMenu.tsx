@@ -6,7 +6,7 @@ import { Dial } from "./Dial";
 import { Glide } from "./Glide";
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
-import { Check, Lead } from "./Menu";
+import { Lead } from "./Menu";
 import { FIND, ITEM } from "./popup";
 
 type ModelMenuProps = {
@@ -90,6 +90,7 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
             role="option"
             aria-selected={isNow(row)}
             title={`${providerName(row.provider)} ${row.model.label}`}
+            data-fill="one"
             data-highlighted={place === at ? "" : undefined}
             className={ITEM}
             // The keys stay in the search.
@@ -101,7 +102,6 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
               <Mark provider={row.provider} />
             </Lead>
             <span className="min-w-0 flex-1 truncate">{row.model.label}</span>
-            <Check on={isNow(row)} />
           </div>
         ))}
         {found.length === 0 && <p className="px-2 py-4 text-center text-t3">No model is called that</p>}

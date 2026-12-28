@@ -413,7 +413,7 @@ Las pruebas que pasan no prueban que se vea bien.
 - **Se cierran con un clic en cualquier parte** *(pedido por el usuario)*, también en las franjas de tabs, el sidebar, una página, un terminal u otro botón, que con ese mismo clic abre el suyo. Un menú o una lista se cierra también al irse a otra app; una tarjeta en la que se escribe, no.
 - **Sin columna en blanco** *(pedido por el usuario)*: el lugar del ícono solo existe si alguna línea del menú tiene uno.
 - **Una sola medida:** líneas de 32 separadas por 1, 10 a los lados, ícono de 15 en una columna de 16, 9 hasta las palabras, esquinas de 8 dentro de 12, a 6 de su botón. Tan ancho como sus palabras. Una luz que se desliza; el ícono de esa línea pasa a tinta.
-- **Donde se elige, la marca va a la izquierda, nunca un check a la derecha** *(pedido por el usuario, 28 dic)*, en un menú o en una lista. Un workspace elegido lleva su fila en azul suave, sin check; entre varios, una casilla al inicio de cada fila.
+- **Lo elegido nunca se marca con un check a la derecha** *(pedido por el usuario, 28 dic)*, en un menú o en una lista: pasa inadvertido y deja un hueco en las demás filas. Si se elige uno, su fila va en azul suave, sin marca; si se eligen varios, una casilla al inicio de cada fila. Un interruptor suelto en un menú lleva su casilla a la izquierda, sin dejar hueco en las otras.
 - **Lo que borra va en rojo** en su menú, con su ícono.
 - **A propósito:** las palabras van en tinta y no en gris, la elegida no va en negrita (nada cambia de peso) y no hay atajos.
 - En el menú de workspaces, el agarre para ordenar sale con el puntero, en el margen izquierdo de la fila.

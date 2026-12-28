@@ -2,7 +2,6 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { byMouse, matches, PHONE } from "../lib/media";
 import { ALL_WORKSPACES, findWorkspaces, hasWords, type WorkspaceRow } from "../lib/workspaceRows";
 import { PickMark } from "./Checkbox";
-import { useChosenLook } from "./chosenLook";
 import { Clear } from "./Clear";
 import { Glide } from "./Glide";
 import { Icon } from "./Icon";
@@ -18,7 +17,7 @@ type WorkspacePickerProps = {
   workspaces: readonly WorkspaceRow[];
   /** Those that are chosen; null is every one, those to come too. */
   chosen: readonly string[] | null;
-  /** Many can be chosen, and choosing one closes nothing. Of only one, the chosen row is filled. */
+  /** Many can be chosen, each by its box, and choosing one closes nothing. Of only one, the chosen row is filled. */
   several?: boolean;
   /** “All workspaces” can be chosen, over them. */
   all?: boolean;
@@ -33,7 +32,6 @@ export function WorkspacePicker({ workspaces, chosen, several = false, all = fal
   const [focused, setFocused] = useState(false);
   const typed = useRef({ text: "", when: 0 });
   const list = useId();
-  const boxes = useChosenLook((state) => state.look === "checkbox") && several;
 
   const many = workspaces.length > FEW;
   const lines: (WorkspaceRow | null)[] = [...(all && hasWords(ALL_WORKSPACES, query) ? [null] : []), ...findWorkspaces(workspaces, query)];
@@ -129,10 +127,8 @@ export function WorkspacePicker({ workspaces, chosen, several = false, all = fal
             id={`${list}-${place}`}
             role="option"
             aria-selected={isOn(line)}
-            data-fill={boxes ? undefined : several ? "several" : "one"}
+            data-fill={several ? undefined : "one"}
             title={[line?.name ?? ALL_WORKSPACES, line?.place].filter(Boolean).join(", ")}
-            // A line is between it and the rest.
-            data-apart={line === null ? "" : undefined}
             data-highlighted={place === shown ? "" : undefined}
             className={`${ITEM} ${line === null && lines.length > 1 ? "mb-2 after:absolute after:inset-x-1.5 after:-bottom-1 after:h-px after:bg-line" : ""}`}
             // The keys stay where they are.
@@ -140,7 +136,7 @@ export function WorkspacePicker({ workspaces, chosen, several = false, all = fal
             onPointerMove={(event) => byMouse(event) && (event.movementX || event.movementY) && setLit({ at: place, byKeys: false })}
             onClick={() => onPick(line?.id ?? null)}
           >
-            {boxes && <PickMark on={isOn(line)} />}
+            {several && <PickMark on={isOn(line)} />}
             <WorkspaceLine workspace={line} />
           </div>
         ))}

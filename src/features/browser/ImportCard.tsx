@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "../../kit/Button";
-import { Checkbox, PickMark } from "../../kit/Checkbox";
+import { Checkbox } from "../../kit/Checkbox";
 import { SearchField } from "../../kit/Field";
 import { PopCard } from "../../kit/PopCard";
 import { ITEM } from "../../kit/popup";
@@ -58,8 +58,7 @@ export function ImportCard({ id, sources, anchor, onDone }: ImportCardProps) {
         <>
           <div role="radiogroup" aria-label="Browser" className="-mx-1.5 flex max-h-56 flex-col overflow-y-auto [scrollbar-width:none]">
             {sources.map((one) => (
-              <button key={one.id} type="button" role="radio" aria-checked={one === source} disabled={state.busy} onClick={() => setSource(one)} className={`${ITEM} w-full text-left transition-colors duration-120 hover:bg-hover`}>
-                <PickMark on={one === source} only />
+              <button key={one.id} type="button" role="radio" aria-checked={one === source} disabled={state.busy} onClick={() => setSource(one)} data-fill="one" className={`${ITEM} w-full text-left transition-colors duration-120 hover:bg-hover`}>
                 <span className="min-w-0 truncate">{sourceName(one)}</span>
               </button>
             ))}

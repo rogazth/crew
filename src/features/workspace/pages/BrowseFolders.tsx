@@ -41,7 +41,9 @@ export function BrowseFolders({ envId, has, chosen, onToggle, onLook, onGo }: Ad
         typeInFolders(text);
       }}
       view={`${here}\n${find}`}
-      choices={entries.map((entry) => ({ id: entry.path, name: entry.name, icon: { logo: <FolderArt size={18} /> }, opens: !entry.repo, ...marksOf({ path: entry.path }, entry.repo) }))}
+      choices={entries.map((entry) => ({ id: entry.path, name: entry.name, icon: { logo: <FolderArt size={18} /> }, opens: !entry.repo, passes: holdsHome(entry.path, home), ...marksOf({ path: entry.path }, entry.repo) }))}
+      several={!chosen}
+      onMark={toggle}
       // Nothing is lit before it is looked for: what is chosen is then the folder it is in.
       starts={find !== ""}
       onPick={(path, again) => {

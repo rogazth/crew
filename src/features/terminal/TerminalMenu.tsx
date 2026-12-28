@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import type { ReactNode } from "react";
-import { Icon } from "../../kit/Icon";
+import { PickMark } from "../../kit/Checkbox";
 import { MenuItem, MenuLine, MenuPopup } from "../../kit/Menu";
 import { ITEM } from "../../kit/popup";
 import { useTerminals } from "../../state/terminals";
@@ -21,12 +21,8 @@ export function TerminalMenu({ view }: { view: TerminalView }) {
       <Item onClick={() => view.act("clear")}>Clear</Item>
       <MenuLine />
       <Menu.CheckboxItem checked={aloud} onCheckedChange={toggleAloud} className={ITEM}>
-        <span className="flex-1">Screen reader support</span>
-        <span className="w-3.5 flex-none">
-          <Menu.CheckboxItemIndicator>
-            <Icon name="check" size={14} />
-          </Menu.CheckboxItemIndicator>
-        </span>
+        <PickMark on={aloud} />
+        Screen reader support
       </Menu.CheckboxItem>
     </MenuPopup>
   );

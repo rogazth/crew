@@ -142,6 +142,7 @@ function Listed({ envId, has, chosen, onToggle, onAdd, onLook, onDone }: AddFrom
       }}
       view={query}
       choices={choices}
+      several
       onPick={(url, again) => !(chosen && again) && void (link ? add(url) : onToggle({ url }))}
       above={(unlinked || connecting) && <ConnectGit envId={envId} />}
     >

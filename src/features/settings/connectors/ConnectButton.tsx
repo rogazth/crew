@@ -2,7 +2,6 @@ import { Popover } from "@base-ui/react/popover";
 import { useState, type ReactElement } from "react";
 import { Button } from "../../../kit/Button";
 import { PopCard } from "../../../kit/PopCard";
-import { Check } from "../../../kit/Menu";
 import { ITEM } from "../../../kit/popup";
 import { WorkspacePicker } from "../../../kit/WorkspacePicker";
 import { offeredAccounts, type Entry } from "../../../lib/connectorEntries";
@@ -83,9 +82,8 @@ function Asked({ entry, known, several, onDone }: { entry: Entry; known: readonl
 /** One of the accounts to sign in with. */
 function Who({ name, on, onPick }: { name: string; on: boolean; onPick: () => void }) {
   return (
-    <button type="button" role="radio" aria-checked={on} className={`${ITEM} transition-colors duration-120 hover:bg-hover`} onClick={onPick}>
+    <button type="button" role="radio" aria-checked={on} data-fill="one" className={`${ITEM} transition-colors duration-120 hover:bg-hover`} onClick={onPick}>
       <span className="min-w-0 flex-1 truncate">{name}</span>
-      <Check on={on} />
     </button>
   );
 }

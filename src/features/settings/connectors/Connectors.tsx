@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { envOf } from "../../../lib/client/registry";
-import { PRETENDS } from "../../../lib/pretend";
 import { watchAgentConnectors } from "../../../state/agentConnectors";
 import { lookInCatalog } from "../../../state/connectorCatalog";
 import { useConnectorList, watchConnectorList } from "../../../state/connectorList";
@@ -14,7 +13,6 @@ import { forgetLook, useLook } from "./look";
 import { NotHere } from "./NotHere";
 import { One } from "./One";
 import { OwnPage } from "./OwnPage";
-import { PickerLook } from "./PickerLook";
 
 /** What the person's agents can use: the list, or the page of one. */
 export default function Connectors() {
@@ -34,12 +32,7 @@ export default function Connectors() {
     if (state === "ready") lookInCatalog(useLook.getState().text);
   }, [state]);
   if (state !== "ready") return <NotHere />;
-  return (
-    <>
-      <Shown inside={inside} />
-      {PRETENDS && <PickerLook />}
-    </>
-  );
+  return <Shown inside={inside} />;
 }
 
 function Shown({ inside }: { inside: string | null }) {

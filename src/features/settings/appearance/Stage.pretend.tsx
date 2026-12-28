@@ -32,7 +32,7 @@ export function Stage() {
           <Dial inRow label="Chat text" steps={CHAT_SIZES} value={`${chatSize}`} none="" onChange={(size) => setAppearance({ chatSize: Number(size) })} />
         </CardRow>
         <CardRow name="Terminal font" data-of="terminal">
-          <Select fills label="Terminal font" options={fonts} value={font} className="w-42" onChange={choose} />
+          <Select label="Terminal font" options={fonts} value={font} className="w-42" onChange={choose} />
         </CardRow>
         <CardRow name="Terminal text" data-of="terminal">
           {/* A phone has no terminal to see it in. */}

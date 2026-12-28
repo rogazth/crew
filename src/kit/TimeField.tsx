@@ -4,7 +4,6 @@ import { useMedia } from "./useMedia";
 import { PHONE } from "../lib/media";
 import { clockOf, readClock } from "../lib/time";
 import { Glide } from "./Glide";
-import { Check } from "./Menu";
 import { ITEM, POPUP } from "./popup";
 
 const HALF_HOURS = Array.from({ length: 48 }, (_, half) => clockOf(Math.floor(half / 2), (half % 2) * 30));
@@ -46,9 +45,8 @@ export function TimeField({ label, hour, minute, disabled = false, className, on
             <Autocomplete.List className="relative flex max-h-64 flex-col gap-px overflow-y-auto outline-none [scrollbar-width:none] [&>[data-glide]]:w-full!">
               <Glide />
               {HALF_HOURS.map((time) => (
-                <Autocomplete.Item key={time} value={time} ref={time === near ? toMiddle : undefined} className={ITEM}>
-                  <span className="flex-1">{time}</span>
-                  <Check on={time === now} />
+                <Autocomplete.Item key={time} value={time} aria-selected={time === now} ref={time === near ? toMiddle : undefined} data-fill="one" className={ITEM}>
+                  {time}
                 </Autocomplete.Item>
               ))}
             </Autocomplete.List>
