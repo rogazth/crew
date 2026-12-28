@@ -23,7 +23,7 @@ export function Attachments({ sessionId, onHold }: { sessionId: string; onHold: 
   const pastes = extras.filter(({ kind }) => kind === "paste");
   const lines = [files.filter((file) => file.kind === "image"), files.filter((file) => file.kind !== "image")];
   return (
-    <div role="list" aria-label="Attached files" className="write-files">
+    <div role="list" aria-label="Attached files" data-fade className="write-files">
       {extras.map((extra) => extra.kind === "quote" && <Quote key={extra.id} extra={extra} extras={extras} onHold={onHold} />)}
       {lines.map(
         (line, at) =>
