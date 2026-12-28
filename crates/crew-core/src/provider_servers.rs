@@ -1310,8 +1310,8 @@ impl ProviderServers {
             // flow then too.
             let completed = |app: &crate::usage::codex::AppServer, wait: Duration| -> Option<Result<(), String>> {
                 let until = Instant::now() + wait;
-                while let Some(left) = until.checked_duration_since(Instant::now()) {
-                    let Ok(message) = app.rx.recv_timeout(left) else { return None };
+                // With no time left it still reads what already came.
+                while let Ok(message) = app.rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     if message.get("method").and_then(Value::as_str) != Some("mcpServer/oauthLogin/completed") {
                         continue;
                     }

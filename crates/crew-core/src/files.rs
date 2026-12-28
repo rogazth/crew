@@ -257,7 +257,7 @@ fn walk_from(root: &Path, start: &Path, cap: usize, files: &mut Vec<ProjectFile>
                 return true;
             }
             if git.is_dir() {
-                found.lock().unwrap().push(entry.path().to_path_buf());
+                crate::fault::lock(&found).push(entry.path().to_path_buf());
             }
             false
         })
@@ -276,7 +276,7 @@ fn walk_from(root: &Path, start: &Path, cap: usize, files: &mut Vec<ProjectFile>
             files.push(file);
         }
     }
-    let found = std::mem::take(&mut *repos.lock().unwrap());
+    let found = std::mem::take(&mut *crate::fault::lock(&repos));
     found
 }
 

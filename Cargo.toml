@@ -25,7 +25,8 @@ tracing-appender = "0.2"
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# A panic in a call ends only the call; the hook in crew-core/src/fault.rs aborts on any other.
+panic = "unwind"
 strip = true
 
 [profile.dev]

@@ -39,7 +39,7 @@ impl Running {
     fn take(request: &SearchFiles) -> Self {
         let asker = (request.cwd.clone(), request.asker.clone());
         let cancelled = Arc::new(AtomicBool::new(false));
-        if let Some(previous) = RUNNING.lock().unwrap().insert(asker.clone(), Arc::clone(&cancelled)) {
+        if let Some(previous) = crate::fault::lock(&RUNNING).insert(asker.clone(), Arc::clone(&cancelled)) {
             previous.store(true, Ordering::Relaxed);
         }
         Self(asker, cancelled)
@@ -48,7 +48,7 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let mut running = RUNNING.lock().unwrap();
+        let mut running = crate::fault::lock(&RUNNING);
         if running.get(&self.0).is_some_and(|held| Arc::ptr_eq(held, &self.1)) {
             running.remove(&self.0);
         }
@@ -107,7 +107,7 @@ pub fn search(request: &SearchFiles) -> Result<FileSearchResult, String> {
                     );
                     if !lines.is_empty() {
                         let matches = FileMatches { path: file.path.clone(), relative: file.relative.clone(), lines };
-                        results.lock().unwrap().push(matches);
+                        crate::fault::lock(&results).push(matches);
                     }
                 }
             });

@@ -70,87 +70,91 @@ pub fn is_open(block: &Block) -> bool {
     }
 }
 
-pub fn settle_streaming(blocks: Vec<Block>) -> Vec<Block> {
+pub fn settle_streaming(mut blocks: Vec<Block>) -> Vec<Block> {
+    settle_streaming_in(&mut blocks);
     blocks
-        .into_iter()
-        .map(|mut block| {
-            if block.streaming == Some(true) {
-                block.streaming = Some(false);
-            }
-            block
-        })
-        .collect()
 }
 
-pub fn settle_turn(blocks: Vec<Block>, tools: ToolStatus) -> Vec<Block> {
-    settle_streaming(blocks)
-        .into_iter()
-        .map(|mut block| {
-            if let Some(tool) = block.tool.as_mut() {
-                if tool.status == ToolStatus::Pending {
-                    tool.status = tools.clone();
-                }
-                // A turn that ends leaves a background subagent running; a
-                // process that dies takes it along.
-                if tools == ToolStatus::Interrupted {
-                    if let Some(ToolDetail::Agent { state, steps, .. }) = tool.detail.as_mut() {
-                        if matches!(state, None | Some(SubagentState::Running)) {
-                            if state.is_some() {
-                                *state = Some(SubagentState::Stopped);
-                            }
-                            *steps = steps.take().map(|steps| settle_turn(steps, ToolStatus::Interrupted));
+fn settle_streaming_in(blocks: &mut [Block]) {
+    for block in blocks.iter_mut().filter(|block| block.streaming == Some(true)) {
+        block.streaming = Some(false);
+    }
+}
+
+pub fn settle_turn(mut blocks: Vec<Block>, tools: ToolStatus) -> Vec<Block> {
+    settle_turn_in(&mut blocks, tools);
+    blocks
+}
+
+fn settle_turn_in(blocks: &mut [Block], tools: ToolStatus) {
+    settle_streaming_in(blocks);
+    for block in blocks {
+        if let Some(tool) = block.tool.as_mut() {
+            if tool.status == ToolStatus::Pending {
+                tool.status = tools.clone();
+            }
+            // A turn that ends leaves a background subagent running; a
+            // process that dies takes it along.
+            if tools == ToolStatus::Interrupted {
+                if let Some(ToolDetail::Agent { state, steps, .. }) = tool.detail.as_mut() {
+                    if matches!(state, None | Some(SubagentState::Running)) {
+                        if state.is_some() {
+                            *state = Some(SubagentState::Stopped);
+                        }
+                        if let Some(steps) = steps {
+                            settle_turn_in(steps, ToolStatus::Interrupted);
                         }
                     }
                 }
             }
-            if let Some(approval) = block.approval.as_mut() {
-                if approval.decided.is_none() {
-                    approval.decided = Some(ApprovalDecision::Deny);
-                }
+        }
+        if let Some(approval) = block.approval.as_mut() {
+            if approval.decided.is_none() {
+                approval.decided = Some(ApprovalDecision::Deny);
             }
-            if let Some(question) = block.question.as_mut() {
-                if question.answers.is_none() && question.dismissed != Some(true) {
-                    question.dismissed = Some(true);
-                }
+        }
+        if let Some(question) = block.question.as_mut() {
+            if question.answers.is_none() && question.dismissed != Some(true) {
+                question.dismissed = Some(true);
             }
-            block
-        })
-        .collect()
+        }
+    }
 }
 
-pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
+pub fn apply_event(mut blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
+    apply_event_in(&mut blocks, event);
+    blocks
+}
+
+/// In place, so a failure half way leaves the chat with its blocks.
+pub fn apply_event_in(blocks: &mut Vec<Block>, event: HarnessEvent) {
     match event {
         HarnessEvent::MessageDelta { text } => append_streaming(blocks, BlockRole::Assistant, text),
         HarnessEvent::ReasoningDelta { text } => append_streaming(blocks, BlockRole::Reasoning, text),
-        HarnessEvent::MessageCompleted {} => settle_streaming(blocks),
+        HarnessEvent::MessageCompleted {} => settle_streaming_in(blocks),
         HarnessEvent::MessageSent { text, choices, files } => {
             // Whole at once, after whatever the model had half-said before the call.
-            let mut next = settle_streaming(blocks);
+            settle_streaming_in(blocks);
             let mut block = new_block(BlockRole::Assistant, text);
             block.sent = Some(true);
             block.choices = choices;
             block.files = files.filter(|files| !files.is_empty());
-            next.push(block);
-            next
+            blocks.push(block);
         }
         HarnessEvent::TurnCompleted { usage } => {
-            let mut settled = settle_turn(blocks, ToolStatus::Completed);
-            let Some(usage) = usage else {
-                return settled;
-            };
+            settle_turn_in(blocks, ToolStatus::Completed);
+            let Some(usage) = usage else { return };
             // The last block of the turn, whatever it is. A run that ends on a
             // tool call would otherwise hang its cost on a reply fifty rows
             // above — which reads as what that reply cost — or lose it, when
             // the turn had no reply at all.
-            let Some(index) = settled.len().checked_sub(1) else {
-                return settled;
-            };
-            settled[index].usage = Some(usage);
-            settled[index].at = Some(now_ms());
-            settled
+            if let Some(last) = blocks.last_mut() {
+                last.usage = Some(usage);
+                last.at = Some(now_ms());
+            }
         }
         HarnessEvent::ToolStarted { call_id, name, title, detail } => {
-            let settled = settle_streaming(blocks);
+            settle_streaming_in(blocks);
             let mut tool = new_block(BlockRole::Tool, title.clone());
             tool.tool = Some(BlockTool {
                 call_id,
@@ -161,31 +165,21 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
                 duration_ms: None,
             });
             // The approval row was this same call asking first; one line, not two.
-            if let Some(last) = settled.last() {
+            if let Some(last) = blocks.last_mut() {
                 if let Some(approval) = &last.approval {
                     if approval.decided != Some(ApprovalDecision::Deny) && last.text == title {
                         tool.id = last.id.clone();
                         tool.approval = last.approval.clone();
-                        let mut next = settled;
-                        next.pop();
-                        next.push(tool);
-                        return next;
+                        *last = tool;
+                        return;
                     }
                 }
             }
-            let mut next = settled;
-            next.push(tool);
-            next
+            blocks.push(tool);
         }
-        HarnessEvent::ToolUpdated { call_id, title, status, detail } => blocks
-            .into_iter()
-            .map(|mut block| {
-                let Some(tool) = block.tool.as_mut() else {
-                    return block;
-                };
-                if tool.call_id != call_id {
-                    return block;
-                }
+        HarnessEvent::ToolUpdated { call_id, title, status, detail } => {
+            for block in blocks {
+                let Some(tool) = block.tool.as_mut().filter(|tool| tool.call_id == call_id) else { continue };
                 if let Some(title) = title.clone() {
                     block.text = title.clone();
                     tool.title = title;
@@ -196,32 +190,24 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
                 // An update that carries no detail is a status change, not an
                 // erasure: the command a row already showed stays on it.
                 if let Some(detail) = detail.clone() {
-                    tool.detail = Some(merged(tool.detail.take(), detail.clipped()));
+                    let detail = detail.clipped();
+                    tool.detail = Some(merged(tool.detail.take(), detail));
                 }
-                block
-            })
-            .collect(),
-        HarnessEvent::ToolFiles { call_id, files } => blocks
-            .into_iter()
-            .map(|mut block| {
-                if block.tool.as_ref().is_some_and(|tool| tool.call_id == call_id) {
-                    block.files = with_files(block.files.take(), &files);
-                }
-                block
-            })
-            .collect(),
+            }
+        }
+        HarnessEvent::ToolFiles { call_id, files } => {
+            for block in blocks.iter_mut().filter(|block| block.tool.as_ref().is_some_and(|tool| tool.call_id == call_id)) {
+                block.files = with_files(block.files.take(), &files);
+            }
+        }
         HarnessEvent::SubagentEvent { call_id, event } => {
-            let Some(event) = step_event(*event) else {
-                return blocks;
-            };
-            let mut next = blocks;
-            if let Some(ToolDetail::Agent { state, steps, .. }) = subagent_of(&mut next, &call_id) {
-                *steps = Some(apply_event(steps.take().unwrap_or_default(), event));
+            let Some(event) = step_event(*event) else { return };
+            if let Some(ToolDetail::Agent { state, steps, .. }) = subagent_of(blocks, &call_id) {
+                apply_event_in(steps.get_or_insert_default(), event);
                 if state.is_none() {
                     *state = Some(SubagentState::Running);
                 }
             }
-            next
         }
         HarnessEvent::SubagentUpdated {
             call_id,
@@ -230,8 +216,7 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             output: new_output,
             background: new_background,
         } => {
-            let mut next = blocks;
-            if let Some(ToolDetail::Agent { state, activity, output, background, steps, .. }) = subagent_of(&mut next, &call_id) {
+            if let Some(ToolDetail::Agent { state, activity, output, background, steps, .. }) = subagent_of(blocks, &call_id) {
                 if new_background.is_some() {
                     *background = new_background;
                 }
@@ -248,20 +233,20 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
                         SubagentState::Failed | SubagentState::Stopped => Some(ToolStatus::Interrupted),
                     };
                     if let Some(tools) = ended {
-                        *steps = steps.take().map(|steps| settle_turn(steps, tools));
+                        if let Some(steps) = steps {
+                            settle_turn_in(steps, tools);
+                        }
                         *activity = None;
                     }
                     *state = Some(new_state);
                 }
             }
-            next
         }
         HarnessEvent::ApprovalRequested { request_id, name, title, input, always, remember } => {
-            let mut next = settle_streaming(blocks);
+            settle_streaming_in(blocks);
             let mut card = new_block(BlockRole::Approval, title);
             card.approval = Some(BlockApproval { request_id, name, input, decided: None, always, remember });
-            next.push(card);
-            next
+            blocks.push(card);
         }
         HarnessEvent::ApprovalResolved { request_id, decision } => {
             let decided = match decision {
@@ -273,19 +258,17 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             // Request ids restart with every turn, so the id alone names an
             // approval in every turn that ever ran. Only the newest one still
             // waiting can be the one being answered.
-            let mut next = blocks;
-            let waiting = next.iter().rposition(|block| {
+            let waiting = blocks.iter().rposition(|block| {
                 block.approval.as_ref().is_some_and(|approval| approval.request_id == request_id && approval.decided.is_none())
             });
             if let Some(index) = waiting {
-                if let Some(approval) = next[index].approval.as_mut() {
+                if let Some(approval) = blocks[index].approval.as_mut() {
                     approval.decided = Some(decided);
                 }
             }
-            next
         }
         HarnessEvent::QuestionRequested { request_id, questions } => {
-            let settled = settle_streaming(blocks);
+            settle_streaming_in(blocks);
             let text = questions
                 .first()
                 .map(|first| {
@@ -301,62 +284,52 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             let mut card = new_block(BlockRole::Question, text);
             card.question = Some(BlockQuestion { request_id, questions, answers: None, dismissed: None });
             // The provider announced the ask as a tool call first; the card is that call.
-            if let Some(last) = settled.last() {
+            if let Some(last) = blocks.last_mut() {
                 if last.tool.as_ref().is_some_and(|tool| tool.status == ToolStatus::Pending && is_question_tool(&tool.name)) {
                     card.id = last.id.clone();
-                    let mut next = settled;
-                    next.pop();
-                    next.push(card);
-                    return next;
+                    *last = card;
+                    return;
                 }
             }
-            let mut next = settled;
-            next.push(card);
-            next
+            blocks.push(card);
         }
         HarnessEvent::QuestionResolved { request_id, answers } => {
             // Same as an approval: the id is only unique within its turn.
-            let mut next = blocks;
-            let waiting = next.iter().rposition(|block| {
+            let waiting = blocks.iter().rposition(|block| {
                 block.question.as_ref().is_some_and(|question| {
                     question.request_id == request_id && question.answers.is_none() && question.dismissed != Some(true)
                 })
             });
             if let Some(index) = waiting {
-                if let Some(question) = next[index].question.as_mut() {
+                if let Some(question) = blocks[index].question.as_mut() {
                     match answers {
                         Some(answers) => question.answers = Some(answers),
                         None => question.dismissed = Some(true),
                     }
                 }
             }
-            next
         }
         HarnessEvent::SessionError { message, kind } => {
             // The CLI says a failed turn twice: once as the assistant's text and
             // once as this error. Hiding the reply leaves the note. The block
             // stays put, because a transcript only grows at the end, and search
             // skips a hidden row.
-            let mut next = settle_turn(blocks, ToolStatus::Interrupted);
-            let usage = hide_duplicate_reply(&mut next, &message);
+            settle_turn_in(blocks, ToolStatus::Interrupted);
+            let usage = hide_duplicate_reply(blocks, &message);
             let mut block = new_block(BlockRole::System, message);
             block.kind = Some(kind.unwrap_or(NoteKind::Error));
             block.usage = usage;
-            next.push(block);
-            next
+            blocks.push(block);
         }
-        HarnessEvent::SessionEnded { .. } => settle_turn(blocks, ToolStatus::Interrupted),
+        HarnessEvent::SessionEnded { .. } => settle_turn_in(blocks, ToolStatus::Interrupted),
         HarnessEvent::ReplyQuiet {} => {
-            let mut next = blocks;
-            hide_quiet_reply(&mut next);
-            next
+            hide_quiet_reply(blocks);
         }
         HarnessEvent::SessionNote { message, kind } => {
-            let mut next = settle_streaming(blocks);
+            settle_streaming_in(blocks);
             let mut block = new_block(BlockRole::System, message);
             block.kind = kind;
-            next.push(block);
-            next
+            blocks.push(block);
         }
         HarnessEvent::UserMessage { text, hidden, files, from_bot, letter_id, letter_kind } => {
             let mut block = new_block(BlockRole::User, text);
@@ -369,34 +342,30 @@ pub fn apply_event(blocks: Vec<Block>, event: HarnessEvent) -> Vec<Block> {
             block.from_bot = from_bot;
             block.letter_id = letter_id;
             block.letter_kind = letter_kind;
-            let mut next = blocks;
-            next.push(block);
-            next
+            blocks.push(block);
         }
         HarnessEvent::SystemMessage { text, letter_id, kind, confirm } => {
             // A card lands while the agent may be mid-sentence: its text is whole by now.
-            let mut next = if confirm.is_some() { settle_streaming(blocks) } else { blocks };
+            if confirm.is_some() {
+                settle_streaming_in(blocks);
+            }
             let mut block = new_block(BlockRole::System, text);
             block.letter_id = letter_id;
             block.kind = kind;
             block.confirm = confirm;
-            next.push(block);
-            next
+            blocks.push(block);
         }
         HarnessEvent::ConfirmResolved { confirm_id, state, text } => {
-            let mut next = blocks;
             if let Some(block) =
-                next.iter_mut().rev().find(|block| block.confirm.as_ref().is_some_and(|confirm| confirm.id == confirm_id))
+                blocks.iter_mut().rev().find(|block| block.confirm.as_ref().is_some_and(|confirm| confirm.id == confirm_id))
             {
                 if let Some(confirm) = block.confirm.as_mut() {
                     confirm.state = state;
                 }
                 block.text = text;
             }
-            next
         }
-        HarnessEvent::SessionStarted {} | HarnessEvent::SessionProviderBound { .. } => blocks,
-        HarnessEvent::ContextUpdated { .. } => blocks,
+        HarnessEvent::SessionStarted {} | HarnessEvent::SessionProviderBound { .. } | HarnessEvent::ContextUpdated { .. } => {}
     }
 }
 
@@ -631,21 +600,15 @@ fn hide_quiet_reply(blocks: &mut [Block]) {
     }
 }
 
-fn append_streaming(blocks: Vec<Block>, role: BlockRole, text: String) -> Vec<Block> {
-    if let Some(last) = blocks.last() {
-        if last.role == role && last.streaming == Some(true) {
-            let mut next = blocks;
-            if let Some(last) = next.last_mut() {
-                last.text.push_str(&text);
-            }
-            return next;
-        }
+fn append_streaming(blocks: &mut Vec<Block>, role: BlockRole, text: String) {
+    if let Some(last) = blocks.last_mut().filter(|last| last.role == role && last.streaming == Some(true)) {
+        last.text.push_str(&text);
+        return;
     }
-    let mut next = settle_streaming(blocks);
+    settle_streaming_in(blocks);
     let mut block = new_block(role, text);
     block.streaming = Some(true);
-    next.push(block);
-    next
+    blocks.push(block);
 }
 
 fn now_ms() -> i64 {

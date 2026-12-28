@@ -101,4 +101,13 @@ pub struct TranscriptTail {
     #[serde(default)]
     #[ts(optional, type = "number")]
     pub before_pos: Option<i64>,
+    /// False leaves out the steps of each subagent's call, which can weigh more than the rest of the chat. A window
+    /// that says nothing gets them.
+    #[serde(default)]
+    #[ts(optional)]
+    pub steps: Option<bool>,
+    /// The page starts later than `limit` says once it weighs this much. It always has a block.
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub max_bytes: Option<u32>,
 }

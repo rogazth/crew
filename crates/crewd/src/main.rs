@@ -29,6 +29,7 @@ Kept for one version, for configs that still name it:
   crewd --mcp                   now `crew mcp`";
 
 fn main() -> ExitCode {
+    crew_core::fault::abort_outside_calls();
     // A Linux machine gets crewd alone, with `crew` a link to it beside it:
     // one binary to upload, and the `crew` a session there is told about.
     if invoked_as_crew(std::env::args_os().next()) {

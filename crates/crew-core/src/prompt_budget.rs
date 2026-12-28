@@ -173,7 +173,7 @@ fn texts() -> BTreeMap<String, String> {
             id: "p1".into(),
             routine_id: "r1".into(),
             routine_name: "Mail".into(),
-            at: 1_791_000_000_000,
+            at: one_in_the_morning(),
             text: "Two new mails: Ana asks for the invoice, Bruno confirms Friday.".into(),
         }],
         notes: "Read up to the mail from Bruno.".into(),
@@ -227,6 +227,12 @@ fn texts() -> BTreeMap<String, String> {
     let told = tools::handle_opencode(&host, None, "instructions", json!({})).expect("instructions");
     out.insert("mcp_instructions_opencode".into(), told["instructions"].as_str().expect("a text").to_string());
     out
+}
+
+/// Oct 3, 2026, 1:00 AM on this machine's clock: the snapshot reads the same in every zone.
+fn one_in_the_morning() -> i64 {
+    let utc = 1_790_989_200_000;
+    utc - crate::schedule::local_tm(utc).tm_gmtoff * 1000
 }
 
 fn budget() -> BTreeMap<String, Value> {

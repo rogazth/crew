@@ -810,15 +810,21 @@ mod tests {
         for (action, state) in [("start", "running"), ("pause", "paused"), ("resume", "running"), ("restart", "running")] {
             let out = f.call(&user, "control_process", json!({ "process": "web", "action": action })).unwrap();
             assert_eq!(out["runs"][0]["state"], state, "{action}: {out}");
+            // Each run says its lines before the next action, or the restart could end the first one silent.
+            if action == "start" || action == "restart" {
+                let line =
+                    f.call(&user, "wait_for_log", json!({ "process": "web", "pattern": "ERROR", "timeout_s": 60 })).unwrap();
+                assert_eq!(line["result"], "matched", "{line}");
+            }
         }
-        let line = f.call(&user, "wait_for_log", json!({ "process": "web", "pattern": "ERROR", "timeout_s": 5 })).unwrap();
-        assert_eq!(line["result"], "matched", "{line}");
 
         // read_logs with a pattern searches, as grep_logs did.
         let found = f.call(&user, "read_logs", json!({ "process": "web", "pattern": "ERROR \\d", "context": 1 })).unwrap();
-        assert_eq!(found["total"], 1, "{found}");
-        assert_eq!(found["matches"][0]["line"], "ERROR 1", "{found}");
-        assert_eq!(found["matches"][0]["before"], json!(["up"]), "{found}");
+        assert_eq!(found["total"], 2, "one of each run: {found}");
+        for run in 0..2 {
+            assert_eq!(found["matches"][run]["line"], "ERROR 1", "{found}");
+            assert_eq!(found["matches"][run]["before"], json!(["up"]), "{found}");
+        }
         let refused = f.call(&user, "read_logs", json!({ "process": "web", "pattern": "x", "since": 0 })).unwrap_err();
         assert!(refused.contains("since is for reading"), "{refused}");
         let refused = f.call(&user, "read_logs", json!({ "process": "web", "max_matches": 3 })).unwrap_err();

@@ -121,13 +121,14 @@ impl Connectors {
         self.runtime().block_on(work)
     }
 
-    /// Runs `work` on the connectors' runtime, for a caller on another one.
+    /// Runs `work` on the connectors' runtime, for a caller on another one. A panic in it is that caller's error.
     pub async fn run<T, Fut>(self: &Arc<Self>, work: impl FnOnce(Arc<Self>) -> Fut) -> Result<T, String>
     where
         T: Send + 'static,
         Fut: std::future::Future<Output = Result<T, String>> + Send + 'static,
     {
-        self.runtime().spawn(work(self.clone())).await.map_err(|e| e.to_string())?
+        let work = crate::fault::contained(work(self.clone()));
+        self.runtime().spawn(work).await.map_err(|e| e.to_string())?.unwrap_or_else(|| Err(crate::fault::FAILED.into()))
     }
 
     /// Points Google's sign-in elsewhere, with another client: the fake server, in tests.

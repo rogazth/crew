@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1927,10 +1928,36 @@ impl TurnHost {
     /// `written`: the chat already has this message, from before a restart.
     fn begin(
         &self,
+        params: TurnStart,
+        letters: Vec<mailbox::Letter>,
+        by_user: bool,
+        written: bool,
+    ) -> Result<TurnStarted, String> {
+        let id = params.session_id.clone();
+        let claimed = Cell::new(false);
+        crate::fault::contain(|| self.begin_claimed(params, letters, by_user, written, &claimed)).unwrap_or_else(|_| {
+            // It failed on its way to a turn: the session is free for the next one, and nothing of this
+            // one is sent again after a restart, since whoever sent it is told here.
+            if claimed.get() {
+                self.typed.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                self.confirming.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                self.carrying.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                let _ = crate::store::delete(&self.store, format!("{TYPED}{id}"));
+                self.transcripts.set_working(&id, false);
+                self.transcripts.set_status(&id, "idle", None);
+                self.running.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            }
+            Err(crate::fault::FAILED.into())
+        })
+    }
+
+    fn begin_claimed(
+        &self,
         mut params: TurnStart,
         letters: Vec<mailbox::Letter>,
         by_user: bool,
         written: bool,
+        claimed: &Cell<bool>,
     ) -> Result<TurnStarted, String> {
         let session = session::get(&self.store, params.session_id.clone())?.ok_or_else(|| "Session not found".to_string())?;
         // Every turn starts here, whoever asked: a retired provider's session takes none.
@@ -1949,6 +1976,7 @@ impl TurnHost {
             if live || !running.insert(params.session_id.clone()) {
                 return Err(ALREADY_RUNNING.into());
             }
+            claimed.set(true);
         }
         self.clear_stop(&params.session_id);
         // It has a turn again, whoever asked: if the limit still holds, this one says so.
@@ -2182,6 +2210,8 @@ impl TurnHost {
         });
         self.transcripts.set_working(&params.session_id, true);
         self.transcripts.set_status(&params.session_id, "working", session.provider_session_id.as_deref());
+        #[cfg(test)]
+        assert!(!params.text.contains(mailbox_tests::PROVOKES), "provoked");
         let host = self.clone();
         // A letter handed over with the turn rather than through the box (a
         // first prompt, the user writing to a child) is delivered with it too.
@@ -9224,6 +9254,28 @@ mod mailbox_tests {
         let talked = bot(&world, &ws, "Talked");
         world.host.transcripts().append_user(&talked.id, "hola", false, None, None);
         assert!(!world.host.greet(&talked, Some("Mail"), None).expect("ignored"));
+        assert_eq!(launches(&world).len(), 1);
+    }
+
+    /// A message with it panics when its turn is about to run.
+    pub(super) const PROVOKES: &str = "PROVOKE A PANIC";
+
+    #[test]
+    fn a_turn_that_fails_while_starting_leaves_the_session_free() {
+        let world = world();
+        let ws = workspace(&world);
+        let bot = bot(&world, &ws, "Falls");
+        let send = |text: &str| {
+            let turn: TurnStart = serde_json::from_value(json!({ "sessionId": bot.id, "cwd": world.dir, "text": text })).unwrap();
+            world.host.start(turn)
+        };
+        assert_eq!(send(PROVOKES).unwrap_err(), crate::fault::FAILED);
+        assert!(!world.host.is_running(&bot.id));
+        assert_eq!(session::get(&world.host.store, bot.id.clone()).unwrap().unwrap().status, "idle");
+        assert_eq!(crate::store::get(&world.host.store, format!("{TYPED}{}", bot.id)).unwrap(), None);
+
+        send("hola").expect("the next one starts");
+        settle(&world, &bot.id);
         assert_eq!(launches(&world).len(), 1);
     }
 

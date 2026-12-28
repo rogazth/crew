@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -183,8 +183,14 @@ impl Store {
         self.dir.as_deref()
     }
 
+    /// After a panic under it, the lock would refuse every call from then on. A
+    /// transaction it cut short has rolled back as it unwound.
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        crate::fault::lock(&self.conn)
+    }
+
     pub fn with<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.conn();
         f(&conn).map_err(|e| e.to_string())
     }
 
@@ -201,7 +207,7 @@ impl Store {
     /// `with`, in one transaction: committed when `f` succeeds, rolled back
     /// when it fails with its own message.
     pub fn with_tx<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = self.conn();
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         let out = f(&tx)?;
         tx.commit().map_err(|e| e.to_string())?;

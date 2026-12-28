@@ -34,6 +34,7 @@ pub mod dreaming;
 pub mod duration;
 #[cfg(test)]
 pub(crate) mod fakes;
+pub mod fault;
 pub mod file_search;
 pub mod files;
 pub mod github;
@@ -53,6 +54,7 @@ pub mod memory;
 pub mod messages;
 pub mod oneshot;
 pub mod paths;
+pub mod phone;
 pub mod placement;
 pub mod process;
 pub mod process_tools;

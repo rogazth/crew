@@ -9,7 +9,7 @@
 //! A line is never worth the daemon: writes go through a lossy, bounded
 //! channel to a worker thread, a rotation or write failure is counted and
 //! survived, and the stderr writer ignores a closed stderr (`eprintln!` would
-//! panic, and release builds abort on panic).
+//! panic, which ends the process outside a call: see [`install_panic_hook`]).
 //!
 //! What is recorded: ids, kinds, durations, sizes, counts, status names and
 //! error text. Never prompts, responses, tool arguments or results, terminal
@@ -181,7 +181,7 @@ struct Sinks {
     _guards: Vec<WorkerGuard>,
 }
 
-/// `panic = "abort"` in release: a static is never dropped, so the guards
+/// A static is never dropped, so the guards
 /// are here for the panic hook and for a clean exit to take.
 static SINKS: Mutex<Option<Sinks>> = Mutex::new(None);
 static DROPS: Mutex<Vec<Drops>> = Mutex::new(Vec::new());
@@ -306,13 +306,15 @@ pub fn init(data_dir: &Path) -> Result<(), String> {
     }
 }
 
-/// A panic in a release build aborts without dropping anything, so the hook
-/// writes the panic and flushes the files itself, then lets the old hook run.
+/// Every panic is written here. One inside a call ends that call and nothing
+/// more (`crew_core::fault`). Any other ends the process without dropping
+/// anything, so the files are flushed before the hook that does it runs.
 fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let mut backtrace = std::backtrace::Backtrace::force_capture().to_string();
-        backtrace.truncate(BACKTRACE_CAP);
+        let cut = (0..=BACKTRACE_CAP.min(backtrace.len())).rev().find(|at| backtrace.is_char_boundary(*at)).unwrap_or(0);
+        backtrace.truncate(cut);
         // Where it happened, and its message cut to a line: a payload can quote data.
         let payload = info.payload();
         let said = payload
@@ -322,8 +324,12 @@ fn install_panic_hook() {
             .unwrap_or("");
         let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
         let panic = format!("{at}: {}", crew_core::trace::error_text(said));
-        tracing::error!(target: "daemon", panic = %panic, backtrace = %backtrace, "daemon.panic");
-        flush();
+        let contained = crew_core::fault::is_contained();
+        tracing::error!(target: "daemon", panic = %panic, contained, backtrace = %backtrace, "daemon.panic");
+        if !contained {
+            // It closes the files, and after a call that failed there is more to write.
+            flush();
+        }
         previous(info);
     }));
 }
@@ -511,10 +517,11 @@ mod tests {
     #[test]
     fn panic_child() {
         let Some(dir) = std::env::var_os("CREW_TRACE_TEST_CHILD") else { return };
-        // What panic = "abort" does after the hooks: the process is gone at once.
-        std::panic::set_hook(Box::new(|_| std::process::abort()));
+        crew_core::fault::abort_outside_calls();
         init(Path::new(&dir)).expect("init");
         tracing::info!("child.started");
+        assert!(crew_core::fault::contain(|| panic!("only this call")).is_err());
+        tracing::info!("child.after_contained");
         // The writer thread is still behind when the panic comes.
         SLOW_WRITES.store(5, Ordering::Relaxed);
         for i in 0..40 {
@@ -540,9 +547,14 @@ mod tests {
         let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).expect("json line")).collect();
         let message = |l: &serde_json::Value| l["fields"]["message"].as_str().unwrap_or("").to_string();
         assert!(lines.iter().any(|l| message(l) == "child.started"));
+        assert!(lines.iter().any(|l| message(l) == "daemon.panic" && l["fields"]["contained"] == true));
+        assert!(
+            lines.iter().any(|l| message(l) == "child.after_contained"),
+            "a call that fails leaves the process and its trace"
+        );
         let before = lines.iter().find(|l| message(l) == "child.before_panic").expect("last line before the panic");
         assert_eq!(before["span"]["turn_id"], "t-1", "current span fields ride along");
-        let panic = lines.iter().find(|l| message(l) == "daemon.panic").expect("panic record");
+        let panic = lines.iter().rfind(|l| message(l) == "daemon.panic").expect("panic record");
         assert_eq!(panic["level"], "ERROR");
         assert!(panic["fields"]["panic"].as_str().unwrap().contains("boom"));
         let errors = fs::read_to_string(dir.join(DIR).join(ERRORS_FILE)).expect("errors");

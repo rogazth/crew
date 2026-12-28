@@ -403,9 +403,10 @@ fn serve(bridge: Bridge, stream: UnixStream) {
     let Some(handler) = handler else {
         return reply(stream, json!({ "error": "Tool handler is not set" }));
     };
-    let body = match answer(&bridge, handler.as_ref(), bearer, request) {
-        Ok(result) => json!({ "result": result }),
-        Err(error) => json!({ "error": error }),
+    let body = match crate::fault::contain(|| answer(&bridge, handler.as_ref(), bearer, request)) {
+        Ok(Ok(result)) => json!({ "result": result }),
+        Ok(Err(error)) => json!({ "error": error }),
+        Err(_) => json!({ "error": crate::fault::FAILED }),
     };
     reply(stream, body);
 }

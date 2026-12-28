@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use crew_core::connectors::flow::Connectors;
 use crew_core::connectors::machines::{self, InFlight, RateLimit, RelayError, VaultLink};
+use crew_core::fault;
 use crew_core::store::{self as app_state, Store};
 use crew_protocol::{self as proto, Request, VaultMachine, VaultMinted, VaultStatus};
 use futures_util::stream::FuturesUnordered;
@@ -522,7 +523,8 @@ impl VaultHost {
                         break "revoked";
                     }
                     running.push(async move {
-                        match this.peer_call(peer, line, &request.method, request.params).await {
+                        let answer = fault::contained(this.peer_call(peer, line, &request.method, request.params)).await;
+                        match answer.unwrap_or_else(|| Err(fault::FAILED.into())) {
                             // Another machine's token: told so, it is let go.
                             Ok(value) => (request.method == "central_register" && value["copy"] == true, proto::ok(request.id, value)),
                             Err(error) => (false, proto::err(request.id, error)),

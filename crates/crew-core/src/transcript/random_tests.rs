@@ -128,7 +128,7 @@ fn check(
             }
         }
         let Some((_, event)) = events.get(at as usize) else { break };
-        blocks = apply_event(blocks, event.clone());
+        apply_event_in(&mut blocks, event.clone());
         at += 1;
     }
     assert!(pages.peek().is_none(), "{what}: a page from the future");

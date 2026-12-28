@@ -97,14 +97,14 @@ pub async fn preview(raw: &str) -> Option<LinkPreview> {
 }
 
 fn cached(key: &str) -> Option<Option<LinkPreview>> {
-    let cache = CACHE.lock().ok()?;
+    let cache = crate::fault::lock(&CACHE);
     let entry = cache.0.get(key)?;
     let ttl = if entry.preview.is_some() && entry.whole { FRESH } else { FRESH_EMPTY };
     (entry.at.elapsed() < ttl).then(|| entry.preview.clone())
 }
 
 fn remember(key: String, preview: Option<LinkPreview>, whole: bool) {
-    let Ok(mut cache) = CACHE.lock() else { return };
+    let mut cache = crate::fault::lock(&CACHE);
     let (map, order) = &mut *cache;
     if map.insert(key.clone(), Cached { at: Instant::now(), preview, whole }).is_none() {
         order.push(key);

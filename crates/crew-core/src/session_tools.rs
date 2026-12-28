@@ -3324,7 +3324,9 @@ while True:
         fn settle(&self, id: &str) -> Session {
             for _ in 0..400 {
                 let row = self.row(id);
-                if !matches!(row.status.as_str(), "starting" | "working") && !self.turns.is_running(id) {
+                // A turn still ending hands over the box: what is sent meanwhile goes with it, and reads as queued.
+                let ending = self.turns.is_running(id) || self.turns.is_settling(id);
+                if !matches!(row.status.as_str(), "starting" | "working") && !ending {
                     return row;
                 }
                 std::thread::sleep(Duration::from_millis(25));
@@ -7757,6 +7759,7 @@ time.sleep(600)
         let lead = bot.session_id().unwrap().to_string();
         let mid = w.start(&bot, "plan");
         w.settle(&mid);
+        w.heard(&lead, &mid);
         w.settle(&lead);
         assert_eq!(letters_from(&w, &mid, "report"), 1, "the first turn had nothing running");
         let mid_caller = Caller::from_session(w.row(&mid));
@@ -8112,9 +8115,14 @@ time.sleep(600)
     impl World {
         /// Until a block from `from` is in `to`'s transcript.
         fn heard(&self, to: &str, from: &str) -> Vec<Block> {
+            self.heard_times(to, from, 1)
+        }
+
+        /// A report is posted a moment after its turn ends: settled is not yet told.
+        fn heard_times(&self, to: &str, from: &str, times: usize) -> Vec<Block> {
             for _ in 0..200 {
                 let blocks = self.turns.transcripts().since(to, 0).0;
-                if blocks.iter().any(|b| b.from_bot.as_ref().is_some_and(|f| f.id == from)) {
+                if blocks.iter().filter(|b| b.from_bot.as_ref().is_some_and(|f| f.id == from)).count() >= times {
                     return blocks;
                 }
                 std::thread::sleep(Duration::from_millis(25));
@@ -9241,7 +9249,7 @@ time.sleep(600)
         let sent = w.call(&bot, "send_message", json!({ "to": child, "text": "and the signup" })).expect("send");
         let second = sent["letter_id"].as_str().expect("send_message names its letter").to_string();
         w.settle(&child);
-        w.heard(&me, &child);
+        w.heard_times(&me, &child, 2);
         w.settle(&me);
 
         let read: Vec<String> = w

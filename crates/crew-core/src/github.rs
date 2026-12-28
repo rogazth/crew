@@ -159,7 +159,7 @@ fn at_most<T: Sync, R: Send>(items: &[T], run: impl Fn(&T) -> R + Sync) -> Vec<O
             scope.spawn(|| loop {
                 let at = next.fetch_add(1, Ordering::Relaxed);
                 let Some(item) = items.get(at) else { break };
-                let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(item))).ok();
+                let out = crate::fault::contain(|| run(item)).ok();
                 done.lock().unwrap_or_else(|e| e.into_inner())[at] = out;
             });
         }
@@ -689,7 +689,22 @@ esac ;;"#,
     /// `git credential fill` for github.com in `repo`, with no global or
     /// system config.
     fn fill(repo: &Path) -> std::process::Output {
-        fill_with(repo, "/usr/bin:/bin")
+        fill_with(repo, no_gh())
+    }
+
+    /// A PATH with what git and the fakes run and no `gh`, which this machine may have beside them.
+    fn no_gh() -> &'static str {
+        static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        PATH.get_or_init(|| {
+            let dir = crate::test_dir::shared("crew-no-gh");
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = std::env::var_os("PATH").expect("PATH");
+            for tool in ["git", "sh", "cat"] {
+                let real = std::env::split_paths(&path).map(|at| at.join(tool)).find(|at| at.is_file()).expect(tool);
+                std::os::unix::fs::symlink(real, dir.join(tool)).unwrap();
+            }
+            dir.to_string_lossy().into_owned()
+        })
     }
 
     /// `fill` with `path` as the PATH git and its helpers see.
@@ -751,7 +766,7 @@ esac ;;"#,
         let moved = dir.join("moved");
         std::fs::create_dir_all(&moved).unwrap();
         fake_gh(&moved, GIVES);
-        let out = fill_with(&repo, &format!("{}:/usr/bin:/bin", moved.display()));
+        let out = fill_with(&repo, &format!("{}:{}", moved.display(), no_gh()));
         assert!(String::from_utf8_lossy(&out.stdout).contains("password=from-gh"), "{}", String::from_utf8_lossy(&out.stderr));
 
         // Only a GitHub CLI at an absolute path: not a `gh` in whatever folder git runs it from.
@@ -759,7 +774,7 @@ esac ;;"#,
         let out = std::process::Command::new(helper_file())
             .args(["gh", "get"])
             .current_dir(&repo)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", no_gh())
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();

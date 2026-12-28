@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crew_protocol::{Block, HarnessEvent, LastMessage, MessagePage, SessionTurn, ToolDetail, ToolStatus};
+use crew_protocol::{Block, HarnessEvent, LastMessage, MessagePage, SessionTurn, ToolDetail, ToolStatus, TranscriptTail};
 use tokio::task::AbortHandle;
 
-use crate::blocks::apply_event;
+use crate::blocks::apply_event_in;
 use crate::last_message;
 use crate::live_turn;
 use crate::reading::Lane;
@@ -292,6 +292,18 @@ impl TranscriptHub {
         Ok(page)
     }
 
+    /// `page` for a window that draws no steps of a subagent, or that wants no more than so many bytes at once.
+    pub fn light_page(&self, ask: &TranscriptTail) -> Result<MessagePage, String> {
+        let mut page = self.page(&ask.session_id, ask.limit, ask.before_pos)?;
+        if ask.steps == Some(false) {
+            page.blocks.iter_mut().for_each(drop_steps);
+        }
+        if let Some(most) = ask.max_bytes {
+            keep_the_last(&mut page, most as usize);
+        }
+        Ok(page)
+    }
+
     /// `page`, also of a chat that could not be read.
     #[cfg(test)]
     pub fn window(&self, session_id: &str, limit: Option<u32>, before_pos: Option<i64>) -> MessagePage {
@@ -457,8 +469,8 @@ impl TranscriptHub {
                     *kind = Some(crew_protocol::NoteKind::Quiet);
                 }
             }
-            row.blocks = apply_event(std::mem::take(&mut row.blocks), event.clone());
-            // Here and not in `apply_event`: a history read from a CLI's file is applied long after it happened.
+            apply_event_in(&mut row.blocks, event.clone());
+            // Here and not in `apply_event_in`: a history read from a CLI's file is applied long after it happened.
             time_tool(&mut row.blocks, &event, now_millis());
             row.seq += 1;
             row.dirty = true;
@@ -607,7 +619,15 @@ impl TranscriptHub {
             row.save_gen += 1;
             (row.blocks.clone(), std::mem::take(&mut row.synced))
         };
-        let written = self.store.with(|conn| crate::messages::sync(conn, session_id, &blocks, &mut synced)).is_ok();
+        // A write that panics is one that did not land, and is written again: `saving` left on would hold it back for good.
+        let wrote = crate::fault::contain(|| {
+            self.store.with(|conn| {
+                #[cfg(test)]
+                assert!(!rest_tests::PROVOKE.take(), "provoked");
+                crate::messages::sync(conn, session_id, &blocks, &mut synced)
+            })
+        });
+        let written = matches!(wrote, Ok(Ok(_)));
         if let Some(row) = self.lock().get_mut(session_id) {
             row.saving = false;
             if written {
@@ -727,6 +747,33 @@ fn time_tool(blocks: &mut [Block], event: &HarnessEvent, now: i64) {
             }
         }
         _ => {}
+    }
+}
+
+fn drop_steps(block: &mut Block) {
+    if let Some(ToolDetail::Agent { steps, .. }) = block.tool.as_mut().and_then(|tool| tool.detail.as_mut()) {
+        *steps = None;
+    }
+}
+
+/// Leaves out the first blocks of a page that weighs more than `most`.
+fn keep_the_last(page: &mut MessagePage, most: usize) {
+    let mut weight = 0;
+    let fits = page
+        .blocks
+        .iter()
+        .rev()
+        .take_while(|block| {
+            weight += serde_json::to_vec(block).map_or(0, |json| json.len());
+            weight <= most
+        })
+        .count()
+        .max(1);
+    let cut = page.blocks.len().saturating_sub(fits);
+    if cut > 0 {
+        page.blocks.drain(..cut);
+        page.from_pos += cut as i64;
+        page.more = true;
     }
 }
 
@@ -1414,6 +1461,68 @@ mod window_review {
         blocks
     }
 
+    fn asked(id: &str, limit: u32, steps: Option<bool>, max_bytes: Option<u32>) -> TranscriptTail {
+        TranscriptTail { session_id: id.into(), limit: Some(limit), before_pos: None, steps, max_bytes }
+    }
+
+    fn weight(blocks: &[Block]) -> usize {
+        blocks.iter().map(|block| serde_json::to_vec(block).expect("json").len()).sum()
+    }
+
+    #[test]
+    fn a_page_weighs_no_more_than_it_was_asked_to() {
+        let store = tmp_store();
+        let id = bot(&store);
+        let blocks = seed(&store, &id, 40);
+        let hub = TranscriptHub::new(store);
+        let page = hub.light_page(&asked(&id, 30, None, Some(10_000))).expect("page");
+        let held = page.blocks.len();
+        assert_eq!(page.blocks, blocks[40 - held..], "the end of the chat, whole");
+        assert!(weight(&page.blocks) <= 10_000 && weight(&blocks[39 - held..]) > 10_000, "as many as fit");
+        assert_eq!((page.from_pos, page.to_pos, page.more), (41 - held as i64, 40, true));
+
+        // Going back from there leaves nothing out.
+        let before = TranscriptTail { before_pos: Some(page.from_pos), ..asked(&id, 30, None, Some(10_000)) };
+        assert_eq!(hub.light_page(&before).expect("before").to_pos, page.from_pos - 1);
+
+        let one = hub.light_page(&asked(&id, 30, None, Some(1))).expect("one");
+        assert_eq!((one.blocks.len(), one.from_pos, one.more), (1, 40, true), "one that weighs more goes alone");
+        let all = hub.light_page(&asked(&id, 40, None, Some(1_000_000))).expect("all");
+        assert_eq!((all.blocks.len(), all.from_pos, all.more), (40, 1, false));
+        assert!(hub.light_page(&asked(&bot(&tmp_store()), 40, None, Some(1))).expect("empty").blocks.is_empty());
+    }
+
+    #[test]
+    fn the_steps_of_a_subagent_go_only_to_whoever_draws_them() {
+        let store = tmp_store();
+        let id = bot(&store);
+        let mut call = tool_block(0);
+        call.tool.as_mut().expect("tool").detail = Some(ToolDetail::Agent {
+            description: "look".into(),
+            agent_type: None,
+            prompt: None,
+            output: Some("found".into()),
+            background: None,
+            state: None,
+            activity: None,
+            steps: Some((1..50).map(tool_block).collect()),
+            thread: None,
+        });
+        let blocks = vec![call];
+        store.with(|conn| crate::messages::sync(conn, &id, &blocks, &mut Vec::new())).expect("seed");
+        let hub = TranscriptHub::new(store);
+        let light = hub.light_page(&asked(&id, 5, Some(false), None)).expect("light");
+        assert!(weight(&light.blocks) < 1_000);
+        let Some(ToolDetail::Agent { steps: None, output, .. }) =
+            light.blocks[0].tool.as_ref().and_then(|tool| tool.detail.as_ref())
+        else {
+            panic!("the call stays, with no steps");
+        };
+        assert_eq!(output.as_deref(), Some("found"));
+        // A window from before asks for nothing, and what the hub holds is whole.
+        assert_eq!(hub.light_page(&asked(&id, 5, None, None)).expect("whole").blocks, blocks);
+    }
+
     /// What `hydrate` leaves behind has to match what is on disk, or the first
     /// flush of every session rewrites a transcript that never changed. This is
     /// the deterministic half of the test above.
@@ -1728,6 +1837,25 @@ mod rest_tests {
         assert_eq!(texts(&stored(&store, &id)), ["one", "two", "three"]);
         let page = hub.window(&id, None, None);
         assert_eq!((texts(&page.blocks), page.seq), (vec!["one", "two", "three"], seq));
+    }
+
+    thread_local! {
+        /// The next write on this thread panics.
+        pub(super) static PROVOKE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[test]
+    fn a_write_that_panics_loses_nothing_and_is_written_again() {
+        let store = tmp_store();
+        let id = bot(&store);
+        let hub = TranscriptHub::new(store.clone());
+        say(&hub, &id, "one");
+        PROVOKE.set(true);
+        say(&hub, &id, "two");
+        assert_eq!(texts(&stored(&store, &id)), ["one"], "the lock is free, and what was there still is");
+        assert!(hub.lock()[&id].dirty);
+        say(&hub, &id, "three");
+        assert_eq!(texts(&stored(&store, &id)), ["one", "two", "three"]);
     }
 
     /// Two writes of one chat at once: the older one must not be the last to land, now that the rows are
