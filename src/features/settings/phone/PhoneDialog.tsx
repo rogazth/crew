@@ -1,54 +1,70 @@
-import { Button } from "../../../kit/Button";
+import { useEffect, useRef, useState } from "react";
 import { CopyButton } from "../../../kit/CopyButton";
-import { Dialog, DialogFoot, DialogTitle } from "../../../kit/Dialog";
+import { Dialog, DialogTitle } from "../../../kit/Dialog";
 import { QrCode } from "../../../kit/QrCode";
 import { Spinner } from "../../../kit/Signal";
 import type { PhoneStatus } from "../../../lib/protocol";
 import { turnPhoneOn, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
 import { goInSettings } from "../../../state/settings";
-import { Drawing } from "../drawings/Drawing";
-import { Needed } from "./Needed";
-import { useWhere } from "./where";
+import { Failed, MainOff, Needed } from "./InTheWay";
+import { useMainOff } from "./mainOff";
 
 const none = { on: false, question: "", onStay: () => {}, onDiscard: () => {} };
-const leave = () => goInSettings(null);
 
-/** How the person's chats are opened on their phone: what its camera reads, or the one thing in the way of it. */
+/** How the person's chats are opened on their phone: what its camera reads, or the one thing in the way of it. While it is open, phones are let in. */
 export function PhoneDialog({ open }: { open: boolean }) {
   const door = usePhoneDoor();
   const status = usePhoneStatus();
-  const ready = status?.on === true && status.ready;
+  const off = useMainOff();
+  const idle = open && off === null && status !== undefined && !status.on && !status.busy && !status.problem;
+  useEffect(() => {
+    if (idle && door !== null) void turnPhoneOn(door);
+  }, [idle, door]);
   return (
     <Dialog
       open={open && door !== null}
       label="On your phone"
       width={440}
-      tall={480}
+      tall={396}
       head={<DialogTitle>On your phone</DialogTitle>}
-      foot={
-        <DialogFoot lined problem={ready ? status.problem : null} notice={null}>
-          {ready ? (
-            <Button data-first autoFocus small look="main" onClick={leave}>
-              Done
-            </Button>
-          ) : (
-            // As high as with its button, which comes with the code.
-            <span className="h-7 in-data-phone:h-10" />
-          )}
-        </DialogFoot>
-      }
-      onSubmit={leave}
-      onLeave={leave}
+      foot={null}
+      onLeave={() => goInSettings(null)}
       asks={none}
       // OnPhone takes them.
       goesOn={() => true}
     >
-      {door !== null && (
-        // As high in any of its moments.
-        <div className="flex min-h-83 flex-col items-center px-5 pt-4 pb-5 text-center">{status?.needs || (status?.problem && !ready) ? <InTheWay door={door} status={status} /> : <Code status={status} />}</div>
-      )}
+      {door !== null && <Moment door={door} status={status} off={off} />}
     </Dialog>
   );
+}
+
+/** As high in any of them. What was in the way stays, with its button at work, until it is known what comes after it. */
+function Moment({ door, status, off }: { door: string; status: PhoneStatus | undefined; off: string | null }) {
+  const [held, setHeld] = useState<PhoneStatus | null>(null);
+  const now = status && !status.ready && (status.needs || status.problem) ? status : null;
+  if (now ? now !== held : status?.ready && held) setHeld(now);
+  const way = now ?? (status?.ready ? null : held);
+  const { needs = null, problem = null } = way ?? {};
+  const busy = status?.busy === true;
+  const which = off !== null ? "off" : needs ? `${needs.kind} ${needs.kind === "permission" ? needs.ask : ""}` : problem ? "failed" : "code";
+  return (
+    <div ref={useKeys(which)} className="flex min-h-86 in-data-phone:min-h-90 flex-col items-center justify-center px-5 pt-2 pb-5 text-center">
+      {off !== null ? <MainOff name={off} /> : needs ? <Needed key={needs.kind} needs={needs} envId={door} busy={busy} problem={problem} /> : problem ? <Failed problem={problem} envId={door} busy={busy} /> : <Code status={status} />}
+    </div>
+  );
+}
+
+/** As one takes the place of another, the keys go to what is pressed in it, or to the way out. */
+function useKeys(which: string) {
+  const all = useRef<HTMLDivElement>(null);
+  const was = useRef(which);
+  useEffect(() => {
+    if (was.current === which) return;
+    was.current = which;
+    const to = all.current?.querySelector<HTMLElement>("[data-first]") ?? all.current?.closest("[role=dialog]")?.querySelector<HTMLElement>("[data-leaves]");
+    to?.focus({ preventScroll: true });
+  }, [which]);
+  return all;
 }
 
 function Code({ status }: { status: PhoneStatus | undefined }) {
@@ -72,33 +88,16 @@ function Code({ status }: { status: PhoneStatus | undefined }) {
           Getting its address
         </span>
       )}
-      <p className={`mt-2 leading-5 text-pretty text-t2 ${address ? "" : "invisible"}`}>
-        Your phone needs Tailscale, signed in {status?.account ? "as" : "to"}
-        <b className="block font-medium wrap-anywhere text-t1">{status?.account ?? "the same account"}</b>
-      </p>
-    </>
-  );
-}
-
-function InTheWay({ door, status: { needs, busy, problem } }: { door: string; status: PhoneStatus }) {
-  const where = useWhere(door);
-  return (
-    <>
-      <Drawing of="unplugged" />
-      <div className="mt-5 flex w-full max-w-84 flex-col items-center gap-3">
-        {needs ? (
-          <Needed key={needs.kind} needs={needs} envId={door} on={where} busy={busy} />
-        ) : (
-          <>
-            <p role="alert" className="leading-5 wrap-anywhere text-bad select-text">
-              {problem}
-            </p>
-            <Button look="main" onClick={() => void turnPhoneOn(door)}>
-              Try again
-            </Button>
-          </>
-        )}
-      </div>
+      {address && status?.problem ? (
+        <p role="alert" className="mt-2 line-clamp-2 min-h-10 leading-5 text-balance wrap-anywhere text-bad select-text">
+          {status.problem}
+        </p>
+      ) : (
+        <p className={`mt-2 min-h-10 leading-5 text-pretty text-t2 ${address ? "" : "invisible"}`}>
+          Your phone needs Tailscale, signed in {status?.account ? "as" : "to"}
+          <b className="block font-medium wrap-anywhere text-t1">{status?.account ?? "the same account"}</b>
+        </p>
+      )}
     </>
   );
 }

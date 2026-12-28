@@ -58,7 +58,7 @@ async function does(method: Asked, envId: string): Promise<PhoneStatus | null> {
 }
 
 export const turnPhoneOn = (envId: string) => does("phone_on", envId);
-export const allowPhone = (envId: string) => void does("phone_allow", envId);
+export const allowPhone = (envId: string) => does("phone_allow", envId);
 
 /** Connects Tailscale there. Where that takes a sign in, its page opens. */
 export async function connectPhone(envId: string) {

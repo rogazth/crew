@@ -62,11 +62,6 @@ async function goOn(envId: string) {
 
 /** What was asked of the person was done, wherever it is done. */
 function given(envId: string) {
-  const { seen, acts } = useLooks.getState();
-  if (envId === NOBODY && seen?.tailnet && seen.tailnet.state !== "running") {
-    say(envId, { busy: true });
-    return acts?.join();
-  }
   actingOf(envId).needs.shift();
   say(envId, { busy: true });
   void goOn(envId);
@@ -94,8 +89,8 @@ export const act: Act = async (method, params, envId, ask) => {
 };
 
 const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/admin/dns" };
-/** What it runs into once it is turned on, in the looks where something is missing. */
-const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { https: [HTTPS], permission: [{ kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" }], signedOut: [{ kind: "signIn", url: null }] };
+/** What it ran into as it was turned on, in the looks where something is missing. */
+const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { https: [HTTPS], permission: [{ kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" }] };
 
 /** How it is in one of the looks. */
 export function showPhone(look: Look) {
@@ -103,8 +98,8 @@ export function showPhone(look: Look) {
   const acting = actingOf(NOBODY);
   acting.turn++;
   acting.needs = [...(NEEDS[look] ?? [])];
-  if (look === "signedOut") return void say(NOBODY, { ...OFF, on: true, needs: acting.needs[0]! });
-  say(NOBODY, look === "ready" ? { ...OFF, ...SAMPLE, on: true, ready: true } : OFF);
+  const [needs] = acting.needs;
+  say(NOBODY, needs ? { ...OFF, on: true, needs } : OFF);
 }
 
 /** Another machine serves it: its new address, if it is on. Only in a look, for that address is of nobody. */

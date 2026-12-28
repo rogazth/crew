@@ -6,7 +6,7 @@ import { leftKey } from "../../../lib/left";
 import { NOBODY, useLooks } from "../../../state/looks";
 import { useMachinesSeen, useSaidHere } from "../../../state/machineList";
 import { watchMachineWork } from "../../../state/machineWork";
-import { usePhoneDoor, usePhoneStatus, watchPhone } from "../../../state/phone";
+import { usePhoneDoor, watchPhone } from "../../../state/phone";
 import { goInSettings, useSettings } from "../../../state/settings";
 import { useTailscaleLack, watchTailscaleHere } from "../../../state/tailscaleHere";
 import { useBackToWorkspace } from "../back";
@@ -40,7 +40,6 @@ export default function Devices() {
 function Listed({ inside }: { inside: string | null }) {
   const lack = useTailscaleLack();
   const machines = useMachinesSeen();
-  const on = usePhoneStatus()?.on === true;
   const here = useSaidHere();
   const looked = useLooks((state) => state.look !== "real");
   const from = useSettings((state) => state.from);
@@ -49,9 +48,8 @@ function Listed({ inside }: { inside: string | null }) {
   return (
     <Page label="Devices" of={leftKey("settings", "devices")} lands>
       <PageHead title="Devices" {...useBackToWorkspace()}>
-        {/* One button of the page is the main one: the phone's, until it is on. */}
         {able && (
-          <Button look={on ? "main" : "raised"} icon="plus" onClick={() => goInSettings(NEW)}>
+          <Button icon="plus" onClick={() => goInSettings(NEW)}>
             Add computer
           </Button>
         )}
