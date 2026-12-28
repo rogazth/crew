@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Card, CardRow } from "../../../kit/Card";
 import { Dial } from "../../../kit/Dial";
 import { Page, PageHead, PagePart } from "../../../kit/Page";
@@ -35,11 +34,12 @@ export default function Appearance() {
           </PagePart>
         )}
         <PagePart name="Chat">
-          <Sampled sample={<ChatSample />}>
+          <Card>
+            <ChatSample />
             <CardRow name="Text size">
               <Dial inRow label="Text size" steps={CHAT_SIZES} value={`${chatSize}`} none="" onChange={(size) => setAppearance({ chatSize: Number(size) })} />
             </CardRow>
-          </Sampled>
+          </Card>
         </PagePart>
         {/* A phone has none. */}
         {!phone && <TerminalPart />}
@@ -54,7 +54,8 @@ function TerminalPart() {
   const joins = (name: string) => (fonts.find((font) => font.name === name) ?? SYSTEM_FONT).joins;
   return (
     <PagePart name="Terminal">
-      <Sampled sample={<TerminalSample />}>
+      <Card>
+        <TerminalSample />
         <CardRow name="Font">
           <Select label="Font" options={fonts.map(({ name }) => ({ value: name, label: name }))} value={terminalFont} className="w-42" onChange={(font) => setAppearance({ terminalFont: font, ligatures: ligatures && joins(font) })} />
         </CardRow>
@@ -65,15 +66,7 @@ function TerminalPart() {
         <CardRow name="Ligatures" off={!joins(terminalFont)}>
           <Switch label="Ligatures" on={ligatures} disabled={!joins(terminalFont)} onChange={(on) => setAppearance({ ligatures: on })} />
         </CardRow>
-      </Sampled>
+      </Card>
     </PagePart>
   );
 }
-
-/** What is chosen, and beside it how it comes out. */
-const Sampled = ({ sample, children }: { sample: ReactNode; children: ReactNode }) => (
-  <div className="grid grid-cols-[minmax(0,1fr)] gap-4 @min-[760px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-    <Card className="self-start">{children}</Card>
-    {sample}
-  </div>
-);
