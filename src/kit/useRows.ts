@@ -21,6 +21,7 @@ export function useRows(count: number, height: number, start = 0, tops?: readonl
     };
     read();
     const sized = new ResizeObserver(read);
+    // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- it is: the ref answers what stops it
     sized.observe(box);
     box.addEventListener("scroll", read, { passive: true });
     return () => {

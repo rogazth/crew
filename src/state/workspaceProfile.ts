@@ -28,6 +28,7 @@ export async function readProfile(id: string) {
 
 /** Reads it while it shows, and again whenever it changes: an agent writes a rule when it is asked to. */
 export function useWatchedProfile(id: string) {
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- it is: every one in `stops` is called
   useEffect(() => {
     const read = () => void readProfile(id);
     read();
