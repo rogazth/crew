@@ -7,7 +7,7 @@ import { PRETENDS } from "../../../lib/pretend";
 import type { PhoneStatus } from "../../../lib/protocol";
 import { askCentral, useCentral, useCentralFree } from "../../../state/centralMove";
 import { useMachinesSeen } from "../../../state/machineList";
-import { turnPhone, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
+import { turnPhoneOn, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
 import { goInSettings, useSettings } from "../../../state/settings";
 import { Banner } from "../machines/Banner";
 import { fixOf } from "./fix";
@@ -28,7 +28,7 @@ export function OnPhone({ still }: { still: boolean }) {
   if (ON_PHONE && status && !status.on) return null;
   const { line, bad = false, does, go } = away ? { ...AWAY, ...(free && { does: "Change main computer", go: () => askCentral(null) }) } : door === null || !status ? UNKNOWN : saidOf(door, status);
   return (
-    <Banner of="phone" title="Your chats on your phone" line={line} bad={bad} still={still}>
+    <Banner title="Your chats on your phone" line={line} bad={bad} still={still}>
       <Button ref={button} look={status && !status.on && !away ? "main" : "raised"} busy={status?.on === true && !status.ready && status.busy} disabled={!go} onClick={go}>
         {does}
       </Button>
@@ -50,7 +50,7 @@ function saidOf(door: string, status: PhoneStatus): Said {
       does: "Get code",
       go: () => {
         open();
-        void turnPhone(door, true);
+        void turnPhoneOn(door);
       },
     };
   const trouble = phoneTrouble(status);

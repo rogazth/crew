@@ -5,8 +5,7 @@ import { useLanding } from "../../../kit/useLanding";
 import { goInSettings } from "../../../state/settings";
 
 type DeviceCardProps = {
-  /** Null: it has no page. */
-  id: string | null;
+  id: string;
   name: string;
   tile: ReactNode;
   tag?: string | undefined;
@@ -26,21 +25,19 @@ type DeviceCardProps = {
   foot?: ReactNode;
 };
 
-/** One of the person's devices, in their list. All of it opens its page, but its control. */
+/** One of the person's computers, in their list. All of it opens its page, but its control. */
 export function DeviceCard({ id, name, tile, tag, line, bad = false, off, title, from = false, end, glance, children, foot }: DeviceCardProps) {
   const open = useLanding<HTMLButtonElement>(from);
   return (
     <div role="listitem" title={title} className={`relative flex min-w-0 flex-col gap-3.5 rounded-r3 p-3.5 ${off ? "bg-frame shadow-[0_0_0_0.5px_var(--edge)]" : "bg-card shadow-lift"}`}>
-      {id !== null && (
-        <button
-          ref={open}
-          type="button"
-          aria-label={name}
-          onPointerEnter={({ currentTarget }) => sayCut(currentTarget.parentElement!.querySelector("[data-line]")!, currentTarget)}
-          className="absolute inset-0 rounded-r3 transition-colors duration-120 hover:bg-hover"
-          onClick={() => goInSettings(id)}
-        />
-      )}
+      <button
+        ref={open}
+        type="button"
+        aria-label={name}
+        onPointerEnter={({ currentTarget }) => sayCut(currentTarget.parentElement!.querySelector("[data-line]")!, currentTarget)}
+        className="absolute inset-0 rounded-r3 transition-colors duration-120 hover:bg-hover"
+        onClick={() => goInSettings(id)}
+      />
       {/* Over what opens it, and letting it through but for the control. In the dark, what stands on a card is lit one step more. */}
       <div className="pointer-events-none relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-3 [--card:var(--raised)] [&_button]:pointer-events-auto">
         {tile}

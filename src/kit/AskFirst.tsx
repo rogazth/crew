@@ -8,8 +8,7 @@ import { besideIt } from "./passFocus";
 import { PopCard } from "./PopCard";
 
 type AskFirstProps = {
-  /** Null: words alone, and `named`. */
-  icon: IconName | null;
+  icon: IconName;
   label: string;
   /** The button says what it does in words, at the start of a foot: its icon is at the edge of what is over it, and what it asks starts where it does. */
   named?: boolean;
@@ -38,7 +37,7 @@ export function AskFirst({ icon, label, named = false, question, fact, yes, prob
   };
   return (
     <Popover.Root onOpenChange={(open) => open && setStep("ask")}>
-      <Popover.Trigger ref={button} disabled={disabled} render={icon === null ? <Button small look="quiet" className="-ml-2.5" children={label} /> : named ? <Button small look="quiet" icon={icon} className="-ml-[11.3px]" children={label} /> : <IconButton icon={icon} label={label} />} />
+      <Popover.Trigger ref={button} disabled={disabled} render={named ? <Button small look="quiet" icon={icon} className="-ml-[11.3px]" children={label} /> : <IconButton icon={icon} label={label} />} />
       <PopCard label={question} align={named ? "start" : "end"}>
         <Asking question={question} {...(fact && { fact })} problem={step === "tried" ? problem : undefined}>
           <Popover.Close render={<Button small look="quiet" />}>Cancel</Popover.Close>

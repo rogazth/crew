@@ -3,7 +3,6 @@ import { client } from "../lib/client";
 import { subscribeLinks } from "../lib/client/registry";
 import { failureText } from "../lib/failure";
 import { openUrl } from "../lib/host";
-import type { Phone as PhoneIn } from "../lib/phones";
 import type { PhoneStatus } from "../lib/protocol";
 import { NOBODY, useLooks } from "./looks";
 import { machineAnswers } from "./machineAnswers";
@@ -12,14 +11,10 @@ import { useKeeper } from "./machineList";
 type Phone = {
   /** How each machine is on letting the person's phones in, once it has said. */
   of: Readonly<Record<string, PhoneStatus>>;
-  /** Those that opened it, once it is on. crewd can't tell yet which they are: in a release there are none. */
-  into: readonly PhoneIn[];
-  /** Keeps them current. The answer ends it. */
-  lookIn: (() => () => void) | null;
   /** Answers whether it took care of a page that was to be opened. Null in a release. */
   opened: ((envId: string) => boolean) | null;
 };
-export const usePhone = create<Phone>()(() => ({ of: {}, into: [], lookIn: null, opened: null }));
+export const usePhone = create<Phone>()(() => ({ of: {}, opened: null }));
 
 /** Who lets phones in: the machine that keeps everything, or nobody while they are looked at another way. Null while it is not known. */
 export function usePhoneDoor(): string | null {
@@ -42,7 +37,7 @@ client.on("phone", (payload, envId) => {
   put(envId, payload as PhoneStatus);
 });
 
-type Asked = "phone_status" | "phone_on" | "phone_off" | "phone_connect" | "phone_allow";
+type Asked = "phone_status" | "phone_on" | "phone_connect" | "phone_allow";
 
 async function ask(method: Asked, envId: string): Promise<PhoneStatus> {
   const before = told.get(envId);
@@ -62,7 +57,7 @@ async function does(method: Asked, envId: string): Promise<PhoneStatus | null> {
   }
 }
 
-export const turnPhone = (envId: string, on: boolean) => does(on ? "phone_on" : "phone_off", envId);
+export const turnPhoneOn = (envId: string) => does("phone_on", envId);
 export const allowPhone = (envId: string) => void does("phone_allow", envId);
 
 /** Connects Tailscale there. Where that takes a sign in, its page opens. */

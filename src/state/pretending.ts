@@ -1,7 +1,7 @@
 import { actOut } from "../lib/client/acting";
 import { PRETENDS } from "../lib/pretend";
 
-const PHONE = ["phone_status", "phone_on", "phone_off", "phone_connect", "phone_allow"];
+const PHONE = ["phone_status", "phone_on", "phone_connect", "phone_allow"];
 const FILES = ["path_move", "path_trash", "path_restore", "list_folder", "path_is_file", "read_text_file", "write_text_file", "read_file_range"];
 const LIBRARY = ["library_workspace", "library_folder_create", "library_folder_move", "library_folder_delete", "library_move", "library_delete", "library_keep", "library_undo"];
 

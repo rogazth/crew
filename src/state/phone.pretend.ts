@@ -2,7 +2,6 @@ import type { Act } from "../lib/client/acting";
 import { knows, linkOf } from "../lib/client/registry";
 import { remotesHost } from "../lib/host";
 import { ON_PHONE } from "../lib/phoneHost";
-import { phonesIn, thisPhone, type Phone } from "../lib/phones";
 import type { PhoneNeed, PhoneStatus } from "../lib/protocol";
 import { usePhone } from "./phone";
 import { NOBODY, useLooks, type Look } from "./looks";
@@ -33,8 +32,7 @@ function say(envId: string, change: Partial<PhoneStatus>): PhoneStatus {
   const acting = actingOf(envId);
   acting.status = { ...acting.status, ...change };
   usePhone.setState(({ of }) => ({ of: { ...of, [envId]: acting.status } }));
-  if (envId !== NOBODY && !acting.status.on) localStorage.removeItem(KEPT + envId);
-  else if (envId !== NOBODY && acting.status.ready) localStorage.setItem(KEPT + envId, JSON.stringify(acting.status));
+  if (envId !== NOBODY && acting.status.ready) localStorage.setItem(KEPT + envId, JSON.stringify(acting.status));
   return acting.status;
 }
 
@@ -60,10 +58,6 @@ async function goOn(envId: string) {
   const [next = null] = acting.needs;
   if (next) return void say(envId, { busy: false, needs: next, account: ["https", "taken", "page"].includes(next.kind) ? account : null });
   say(envId, { busy: false, ready: true, needs: null, address, account });
-  if (envId !== NOBODY) return;
-  // Someone reads the code.
-  await later(5000);
-  if (mine === acting.turn) usePhone.setState({ into: [IPHONE] });
 }
 
 /** What was asked of the person was done, wherever it is done. */
@@ -95,11 +89,7 @@ export const act: Act = async (method, params, envId, ask) => {
     }
   }
   if (method === "phone_on") await on(id);
-  else if (method === "phone_off") {
-    actingOf(id).turn++;
-    say(id, OFF);
-    if (id === NOBODY) usePhone.setState({ into: [] });
-  } else if (method !== "phone_status") given(id);
+  else if (method !== "phone_status") given(id);
   return actingOf(id).status;
 };
 
@@ -107,18 +97,14 @@ const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/admi
 /** What it runs into once it is turned on, in the looks where something is missing. */
 const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { https: [HTTPS], permission: [{ kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" }], missing: [{ kind: "install" }], signedOut: [{ kind: "signIn", url: null }] };
 
-const IPHONE: Phone = { id: "phone:iphone", name: "anas-iphone", kind: "ios", on: true };
-const PIXEL: Phone = { id: "phone:pixel", name: "pixel-9", kind: "android", on: false };
-
 /** How it is in one of the looks. */
 export function showPhone(look: Look) {
-  if (look === "real") return void readIn();
-  usePhone.setState({ into: look === "phones" ? [IPHONE, PIXEL] : [] });
+  if (look === "real") return;
   const acting = actingOf(NOBODY);
   acting.turn++;
   acting.needs = [...(NEEDS[look] ?? [])];
   if (look === "signedOut") return void say(NOBODY, { ...OFF, on: true, needs: acting.needs[0]! });
-  say(NOBODY, look === "ready" || look === "phones" ? { ...OFF, ...SAMPLE, on: true, ready: true } : OFF);
+  say(NOBODY, look === "ready" ? { ...OFF, ...SAMPLE, on: true, ready: true } : OFF);
 }
 
 /** Another machine serves it: its new address, if it is on. Only in a look, for that address is of nobody. */
@@ -134,16 +120,5 @@ function opened(envId: string): boolean {
   return true;
 }
 
-/** Those that are in the person's Tailscale, as if each had opened it; on a phone, that one. */
-async function readIn() {
-  const net = ON_PHONE ? null : await remotesHost()?.tailnet().catch(() => null);
-  if (useLooks.getState().look === "real") usePhone.setState({ into: ON_PHONE ? [thisPhone(navigator.userAgent)] : phonesIn(net?.devices ?? []) });
-}
-function lookIn(): () => void {
-  const look = () => void (document.visibilityState === "visible" && useLooks.getState().look === "real" && readIn());
-  look();
-  const timer = setInterval(look, 10_000);
-  return () => clearInterval(timer);
-}
 export const isOn = () => actingOf(NOBODY).status.on;
-usePhone.setState({ opened, lookIn });
+usePhone.setState({ opened, });

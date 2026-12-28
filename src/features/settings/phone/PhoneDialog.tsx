@@ -1,13 +1,10 @@
-import { useEffect, useRef } from "react";
-import { AskFirst } from "../../../kit/AskFirst";
 import { Button } from "../../../kit/Button";
 import { CopyButton } from "../../../kit/CopyButton";
 import { Dialog, DialogFoot, DialogTitle } from "../../../kit/Dialog";
 import { QrCode } from "../../../kit/QrCode";
 import { Spinner } from "../../../kit/Signal";
-import { ON_PHONE } from "../../../lib/phoneHost";
 import type { PhoneStatus } from "../../../lib/protocol";
-import { turnPhone, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
+import { turnPhoneOn, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
 import { goInSettings } from "../../../state/settings";
 import { Drawing } from "../drawings/Drawing";
 import { Needed } from "./Needed";
@@ -20,9 +17,7 @@ const leave = () => goInSettings(null);
 export function PhoneDialog({ open }: { open: boolean }) {
   const door = usePhoneDoor();
   const status = usePhoneStatus();
-  const on = status?.on === true;
-  const ready = on && status.ready;
-  useLeavesOff(open, on, !status?.problem);
+  const ready = status?.on === true && status.ready;
   return (
     <Dialog
       open={open && door !== null}
@@ -31,18 +26,7 @@ export function PhoneDialog({ open }: { open: boolean }) {
       tall={480}
       head={<DialogTitle>On your phone</DialogTitle>}
       foot={
-        <DialogFoot
-          lined
-          problem={ready ? status.problem : null}
-          notice={null}
-          // Seen on the phone, it would be gone from under the hand.
-          start={
-            on &&
-            !ON_PHONE && (
-              <AskFirst icon={null} label="Turn off" named question="Turn off on all your phones?" fact="They can’t open your chats until you turn it on again. What your agents are doing goes on." yes="Turn off" problem={status.problem ?? undefined} onYes={() => turnPhone(door!, false)} />
-            )
-          }
-        >
+        <DialogFoot lined problem={ready ? status.problem : null} notice={null}>
           {ready ? (
             <Button data-first autoFocus small look="main" onClick={leave}>
               Done
@@ -65,15 +49,6 @@ export function PhoneDialog({ open }: { open: boolean }) {
       )}
     </Dialog>
   );
-}
-
-/** Turned off, from here or from anywhere, there is nothing to see in it. What went wrong is still read. */
-function useLeavesOff(open: boolean, on: boolean, well: boolean) {
-  const was = useRef(false);
-  useEffect(() => {
-    if (open && was.current && !on && well) leave();
-    was.current = open && on;
-  }, [open, on, well]);
 }
 
 function Code({ status }: { status: PhoneStatus | undefined }) {
@@ -118,7 +93,7 @@ function InTheWay({ door, status: { needs, busy, problem } }: { door: string; st
             <p role="alert" className="leading-5 wrap-anywhere text-bad select-text">
               {problem}
             </p>
-            <Button look="main" onClick={() => void turnPhone(door, true)}>
+            <Button look="main" onClick={() => void turnPhoneOn(door)}>
               Try again
             </Button>
           </>
