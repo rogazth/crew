@@ -18,7 +18,7 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Methods never sent. With `Runtime.enable` V8 builds console previews (an
 /// Error's getters run once more per `console.log`), which pages read as a CDP
-/// client (Chrome 153, measured by another app; the probe test here holds it on
+/// client (measured on Chrome 153; the probe test here holds it on
 /// 158). `addBinding` leaves a global; the others are as visible.
 const NEVER: &[&str] = &["Runtime.enable", "Runtime.addBinding", "Console.", "Debugger.", "Profiler.", "HeapProfiler."];
 

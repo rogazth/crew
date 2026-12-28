@@ -294,7 +294,7 @@ branch_repos (
 
 ### 2.4 Clave canónica de repo (fase L1)
 
-Se porta `canonicalRepositoryPath` y `parseGitRemoteRepository` de `reference/another app/packages/shared/src/git.ts:140` y `:153` a un módulo nuevo, `crates/crew-core/src/repo_key.rs`.
+Un módulo nuevo, `crates/crew-core/src/repo_key.rs`, saca la clave de la URL del remoto.
 - Las formas `git@host:owner/repo.git`, `ssh://...` y `https://...` dan la misma clave `host/owner/repo`.
 - Un repo sin remoto recibe la clave `local:<node_id>:<uuid>` y aparece como "solo en esta máquina".
 
@@ -693,7 +693,7 @@ Los adjuntos de 2.6 se sirven por la misma vía, en `/central/file`.
 - `PROTOCOL` sigue en 1 (`lib.rs:98`; el chequeo está en `src/lib/client/registry.ts:380`).
 - Las capacidades viajan en `caps`: `central-v1`, `registry-v1`, `branches-v1`, `sessions-v1`, `live-v1`, `orders-v1`, `transcripts-v1`, `handoff-v1` y `bots-v1`. Central solo usa con un nodo lo que ese nodo anuncia.
 - Se actualiza Central primero.
-- Si Central recibe una fila de un `kind` que no conoce, responde `unknown_kind` y el nodo la conserva. Es la regla de `reference/another app/docs/design/relay-layer.md:280`.
+- Si Central recibe una fila de un `kind` que no conoce, responde `unknown_kind` y el nodo la conserva. Así una versión vieja de Central no pierde datos de un nodo más nuevo.
 - Un nodo sin capacidad aparece con "Actualiza Crew en <máquina>". El escritorio ya actualiza los crewd remotos (`electron/remote-updates-plan.ts`).
 
 ### 3.8 Respaldo de Central y traspaso del rol (hueco 12, aceptado; fase C2b)
@@ -1426,7 +1426,7 @@ Necesita C9a y C7 (para mover la carpeta).
 
 **Alcance:**
 - `central_bots`;
-- el traslado en fases, como en `reference/another app/electron/team-move.mjs`:
+- el traslado en fases:
   1. copiar;
   2. congelar;
   3. copia final;

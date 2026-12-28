@@ -38,7 +38,7 @@ impl Default for Screen {
 
 /// What new headless keeps of a window's height for its (invisible) chrome on
 /// macOS and Linux: `--window-size=1280,863` shows a 1280x720 page (Chrome 153
-/// to 158, measured by another app and again here).
+/// to 158, measured).
 const HEADLESS_FRAME_HEIGHT: u32 = 143;
 
 /// Drops the renderers new headless keeps for UI it never shows (the omnibox
