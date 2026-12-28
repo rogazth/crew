@@ -189,6 +189,43 @@ test("what a form opens, and back to it", async () => {
   await none();
 });
 
+test("the step that goes keeps its title and its height until it is gone", async () => {
+  await button("New", phone.getByRole("complementary", { name: "Sidebar" })).tap();
+  await line("New workspace").tap();
+  const form = phone.getByRole("dialog", { name: "New workspace" });
+  await form.getByRole("textbox").first().fill("Trips");
+  await phone.waitForTimeout(700);
+  /** What is said of the card before a press, and of its copy in every frame after it. */
+  const goes = async (press: () => Promise<unknown>) => {
+    await phone.evaluate(() => {
+      const say = (card: HTMLElement) => `${card.querySelector("h2")?.textContent} ${card.offsetHeight} ${Math.round(card.getBoundingClientRect().left)}`;
+      const was = say(document.querySelector<HTMLElement>("[data-drawer=dialog] > [role=dialog]")!);
+      const copies = new Set<string>();
+      let on = true;
+      const look = () => {
+        const copy = document.querySelector<HTMLElement>("[data-copy]");
+        if (copy) copies.add(say(copy));
+        if (on) requestAnimationFrame(look);
+      };
+      look();
+      (window as unknown as { stopSaying: () => { was: string; copies: string[] } }).stopSaying = () => {
+        on = false;
+        return { was, copies: [...copies] };
+      };
+    });
+    await press();
+    await phone.waitForTimeout(900);
+    return phone.evaluate(() => (window as unknown as { stopSaying: () => { was: string; copies: string[] } }).stopSaying());
+  };
+  const on = await goes(() => button("Continue", form).tap());
+  assert.deepEqual(on.copies, [on.was]);
+  const undone = await goes(() => button("Back", form).first().tap());
+  assert.deepEqual(undone.copies, [undone.was]);
+  assert.notEqual(undone.was, on.was);
+  await button("Close", form).tap();
+  await none();
+});
+
 test("a drawer with a search stays where it is as the keyboard comes and goes", async () => {
   await phone.evaluate(() => {
     // As an iPhone does: the window is as high as it was, and what is seen of it is said once the keyboard is up.

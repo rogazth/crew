@@ -1,8 +1,9 @@
-import { Component, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useMedia } from "./useMedia";
 import { PHONE } from "../lib/media";
-import { closeDrawer, hold, switchCard } from "./drawers";
+import { closeDrawer, hold } from "./drawers";
 import { Icon } from "./Icon";
+import { Turns } from "./Turns";
 import "./drawer.css";
 
 /**
@@ -32,22 +33,9 @@ function Head({ name, onBack }: { name: string | undefined; onBack: (() => void)
         <Icon name="chevron-left" size={22} />
       </button>
       <span ref={title} aria-hidden className="drawer-title" />
-      <Turns page={onBack ? (name ?? "") : null} card={() => head.current!.closest<HTMLElement>(".floats")!} />
+      <Turns of={onBack ? (name ?? "") : null} back={!onBack} card={() => head.current!.closest<HTMLElement>(".floats")!} />
     </div>
   );
-}
-
-/** Sees the card as it was before what is in it changes, which only a class is told of. */
-class Turns extends Component<{ /** What took the place of what it was opened with; null: nothing did. */ page: string | null; card: () => HTMLElement }> {
-  override getSnapshotBeforeUpdate(before: Turns["props"]) {
-    return before.page === this.props.page ? null : switchCard(this.props.card(), this.props.page === null);
-  }
-  override componentDidUpdate(_: Turns["props"], __: object, turn: (() => void) | null) {
-    turn?.();
-  }
-  override render() {
-    return null;
-  }
 }
 
 /** What it is called, or what the button that opens it is. */

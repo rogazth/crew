@@ -250,8 +250,8 @@ const SPRING = 480;
 const AFTER = 90;
 
 /**
- * What is in a card is about to give its place to something else, which on a phone is another card: the answer, called once that is there, sends
- * the old one down, a copy, as the new one comes up. `back`: it is come back to, so it was under this one.
+ * What is in a card is about to give its place to something else, which on a phone is another card. Called before any of it changes, its title too
+ * (Turns.tsx): the answer, called once that is there, sends the old one down, a copy, as the new one comes up. `back`: it is come back to, so it was under this one.
  */
 export function switchCard(card: HTMLElement, back: boolean): () => void {
   const scrolled = [card, ...card.querySelectorAll("*")].map((one) => one.scrollTop);
