@@ -1,63 +1,38 @@
-/* The drawings of Devices (Drawing.tsx). Each piece comes once, and then rises and turns a little, back and forth, at its own pace. */
+/* The drawings of Devices (Drawing.tsx). They come once, and then a layer of theirs moves a little and goes back. */
 .drawing {
   position: relative;
   display: block;
   flex: none;
   width: 236px;
   height: 160px;
+  animation: drawing-comes 280ms var(--ease) backwards;
 }
-/* The ground they are over. */
-.drawing::before {
-  content: "";
+.drawing > svg {
   position: absolute;
-  inset: auto 48px -4px;
-  height: 18px;
-  background: radial-gradient(closest-side, rgb(30 45 80 / 0.16), transparent);
-}
-@media (prefers-color-scheme: dark) {
-  .drawing::before {
-    background: radial-gradient(closest-side, rgb(0 0 0 / 0.5), transparent);
-  }
-}
-.drawing-piece {
-  position: absolute;
-  width: 0;
-  height: 0;
-  animation: drawing-comes 420ms var(--ease) backwards;
-}
-.drawing-piece:nth-child(n + 2) {
-  animation-delay: 70ms;
-}
-.drawing-piece:nth-child(n + 3) {
-  animation-delay: 160ms;
-}
-.drawing-piece > svg {
-  position: absolute;
-  top: -1px;
-  left: -1px;
+  inset: 0;
   overflow: visible;
-  animation: drawing-floats var(--secs) ease-in-out infinite alternate paused;
 }
-.drawing[data-moves] .drawing-piece > svg {
+.drawing > [data-goes] {
+  animation: drawing-goes 5s ease-in-out infinite paused;
+}
+.drawing[data-moves] > [data-goes] {
   animation-play-state: running;
 }
 @keyframes drawing-comes {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.86);
+    transform: translateY(6px);
   }
 }
-@keyframes drawing-floats {
-  from {
-    transform: rotate(calc(var(--turn) / -2));
-  }
-  to {
-    transform: translateY(calc(var(--rise) * -1)) rotate(calc(var(--turn) / 2));
+@keyframes drawing-goes {
+  45%,
+  70% {
+    translate: var(--by);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .drawing-piece,
-  .drawing-piece > svg {
+  .drawing,
+  .drawing > [data-goes] {
     animation: none;
   }
 }

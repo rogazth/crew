@@ -1,21 +1,25 @@
-import type { ReactNode } from "react";
-import type { Paint } from "./shapes";
+import { useId, type ReactNode } from "react";
+import { LIES, type Shape } from "./isometry";
 
-type SolidProps = { d: string; paint: Paint; /** How thick it is. */ deep?: number; tilt?: number; at?: readonly [number, number]; /** Makes it fatter, and its corners round. */ fat?: number; children?: ReactNode };
+type SolidProps = Shape & { /** How much light there is on its edge. */ bright?: number; /** What is on its face. */ children?: ReactNode };
 
-/** A thing: what it is cut like, the same again under it for its edge, and what is on its face. */
-export function Solid({ d, paint: { face, edge }, deep = 4, tilt = 0, at: [x, y] = [0, 0], fat = 0, children }: SolidProps) {
-  const cut = (color: string) => <path d={d} fill={color} {...(fat > 0 && { stroke: color, strokeWidth: fat, strokeLinejoin: "round", strokeLinecap: "round" })} />;
+/** A block, drawn: its walls, its face, the light on the face's upper edges, and what is on it, drawn flat. */
+export function Solid({ of: { side, at, around, walls }, tones, wide, high, round, bright = 0.5, children }: SolidProps) {
+  const id = useId();
+  const r = round - 0.6;
   return (
     <>
-      <g transform={`translate(${x} ${y + deep}) rotate(${tilt})`}>{cut(edge)}</g>
-      <g transform={`translate(${x} ${y}) rotate(${tilt})`}>
-        {cut(face)}
+      <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={walls.from[0]} y1={walls.from[1]} x2={walls.to[0]} y2={walls.to[1]}>
+        {walls.stops.map(({ at: offset, color }, stop) => (
+          <stop key={stop} offset={offset} stopColor={color} />
+        ))}
+      </linearGradient>
+      <path d={around} fill={`url(#${id})`} />
+      <g transform={LIES[side](at)}>
+        <rect width={wide} height={high} rx={round} fill={tones[side]} />
+        <path d={side === "up" ? `M.6 ${high - round}V${round}a${r} ${r} 0 0 1 ${r}-${r}H${wide - round}` : `M.6 ${round}a${r} ${r} 0 0 1 ${r}-${r}H${wide - round}a${r} ${r} 0 0 1 ${r} ${r}`} fill="none" stroke="#fff" strokeOpacity={bright} strokeWidth=".9" />
         {children}
       </g>
     </>
   );
 }
-
-/** The light on it: a short line, up on the left. */
-export const Shine = ({ d, paint, wide = 4 }: { d: string; paint: Paint; wide?: number }) => <path d={d} fill="none" stroke={paint.light} strokeWidth={wide} strokeLinecap="round" />;
