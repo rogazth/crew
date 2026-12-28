@@ -946,6 +946,55 @@ mod tests {
         assert_eq!((hear(), listed()), (vec![None], None));
     }
 
+    /// A subagent's row says what all its turns spent, once one ends that says, and is told anew after each.
+    #[test]
+    fn a_subagents_row_says_the_tokens_of_all_its_turns() {
+        let store = tmp_store();
+        let bot = super::review_tests::bot(&store);
+        let child = super::review_tests::bot(&store);
+        store
+            .with(|conn| {
+                conn.execute("UPDATE sessions SET kind = 'child', bot_id = NULL, parent_id = ?1 WHERE id = ?2", [&bot, &child])
+            })
+            .unwrap();
+        let hub = TranscriptHub::new(store.clone());
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (rows, heard_too, of) = (store.clone(), heard.clone(), child.clone());
+        store.set_listener(Arc::new(move |what| {
+            if let crate::store::Changed::Session(id) = what {
+                if id == of {
+                    heard_too.lock().unwrap().push(session::get_listed(&rows, id.to_string()).unwrap().unwrap().tokens);
+                }
+            }
+        }));
+        let turn = |id: &str, cursor: i64, input: Option<u64>, output: Option<u64>| {
+            heard.lock().unwrap().clear();
+            hub.append_user(id, "go on", false, None, None);
+            hub.set_status(id, "working", None);
+            hub.apply(id, HarnessEvent::MessageDelta { text: "Done.".into() });
+            hub.apply(id, HarnessEvent::MessageCompleted {});
+            let usage = crew_protocol::TurnUsage { input_tokens: input, output_tokens: output, ..Default::default() };
+            hub.apply(id, HarnessEvent::TurnCompleted { usage: Some(usage) });
+            hub.set_status(id, "done", None);
+            crate::session_events::record(&store, id, cursor, "turn", "completed", "Done.", None).unwrap();
+            let last = heard.lock().unwrap().last().copied();
+            last.flatten()
+        };
+
+        // A provider that does not say leaves it with no figure, never a zero.
+        assert_eq!(turn(&child, 2, None, None), None);
+        assert_eq!(turn(&child, 4, Some(31_400), Some(1_020)), Some(32_420));
+        assert_eq!(turn(&child, 6, Some(8_000), None), Some(40_420));
+        assert_eq!(hub.read(&child, crate::blocks::spend_of_all_work).0, Some(40_420));
+
+        // Whoever else lists it reads the same, and nobody but a subagent carries one.
+        turn(&bot, 2, Some(5_000), Some(50));
+        let workspace = session::get(&store, child.clone()).unwrap().unwrap().workspace_id;
+        let listed = session::list(&store, workspace).unwrap();
+        let tokens = |id: &str| listed.iter().find(|row| row.id == id).and_then(|row| row.tokens);
+        assert_eq!((tokens(&child), session::get_listed(&store, bot).unwrap().unwrap().tokens), (Some(40_420), None));
+    }
+
     #[test]
     fn an_unnamed_session_is_listed_by_what_was_first_said_in_it() {
         let store = tmp_store();

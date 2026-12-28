@@ -952,6 +952,7 @@ fn proto_session(row: &crew_core::session::Session) -> proto::Session {
         folder: row.folder.clone(),
         last_message: row.last_message.clone(),
         turn: row.turn.clone(),
+        tokens: row.tokens,
     }
 }
 

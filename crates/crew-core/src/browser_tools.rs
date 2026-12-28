@@ -1514,6 +1514,7 @@ mod tests {
             last_event: None,
             last_message: None,
             turn: None,
+            tokens: None,
         })
     }
 

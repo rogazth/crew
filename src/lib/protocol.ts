@@ -2534,7 +2534,12 @@ lastMessage?: LastMessage,
  * For a subagent, the turn it is on: when it began and its step. Null while it is on none, so a window
  * drops the one it had; absent from a daemon that predates it. Its changes come as `session-turn`.
  */
-turn?: SessionTurn | null, };
+turn?: SessionTurn | null, 
+/**
+ * For a subagent, the tokens all its turns read and wrote; absent before one ends that says, and from a
+ * daemon that predates it.
+ */
+tokens?: number, };
 
 export type SessionCreate = { workspaceId: string, kind: string, name: string, provider: string, model: string, 
 /**

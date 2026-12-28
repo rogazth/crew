@@ -291,6 +291,20 @@ fn find_said<T>(
     Ok(None)
 }
 
+/// The tokens all the turns of a session read and wrote, as [`crate::blocks::spend_of_all_work`] counts them:
+/// `None` when none of them says.
+pub fn spent(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<u64>> {
+    conn.prepare_cached(
+        "SELECT SUM(COALESCE(input, 0) + COALESCE(output, 0)) FROM (
+           SELECT json_extract(extra_json, '$.usage.inputTokens') AS input,
+                  json_extract(extra_json, '$.usage.outputTokens') AS output
+             FROM messages WHERE session_id = ?1 AND instr(extra_json, '\"usage\":') > 0)
+         WHERE input IS NOT NULL OR output IS NOT NULL",
+    )?
+    .query_row(params![session_id], |row| row.get::<_, Option<i64>>(0))
+    .map(|tokens| tokens.map(|tokens| tokens as u64))
+}
+
 /// Write the blocks of one session, touching only the rows whose fingerprint
 /// moved. `prior` is the caller's cache of the last written fingerprints and is
 /// updated in place; pass an empty vec to force a full write.

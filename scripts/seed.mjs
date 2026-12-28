@@ -1180,6 +1180,8 @@ settle(scout, scoutBlocks, "turn", "completed", { report: SCOUT_REPORT });
 const flakeBlocks = [
   started(flake, 36 * MIN),
   tool("Bash", "Run playwright 20 times", { kind: "command", command: "npx playwright test e2e/worktrees.spec.ts --repeat-each 20", exitCode: 1, output: "  4 failed\n    [electron] › worktrees.spec.ts:12:3 › W1: a worktree is made, worked in, dirtied and removed\n  16 passed (3.8m)" }, "failed"),
+  { role: "assistant", text: "I can make it fail: 4 of 20 runs.", ...usage(241, 38_600, 720, 0.0), ago: 31 * MIN },
+  { role: "user", text: "Good. Find out why, then fix it.", ago: 29 * MIN },
   tool("Read", "Read e2e/worktrees.spec.ts", { kind: "file", path: "e2e/worktrees.spec.ts", lineStart: 1, lineEnd: 60 }),
   { role: "reasoning", text: "Every failure is the `git lists the new worktree` wait. The list runs while `git worktree add` still holds its lock." },
   steerReceived,
@@ -1192,6 +1194,8 @@ const notesBlocks = [
   started(notes, 35 * MIN),
   tool("Bash", "Run git log", { kind: "command", command: "git log --oneline v0.3.13..HEAD", exitCode: 0, output: "adc0090 fix: drop the wake note for tasks that ran in the foreground\nfe0e1ca feat: upload big attachments to remote machines in pieces\n5f4c244 feat: show a nameless shell's command as a one-line preview" }),
   tool("Read", "Read CHANGELOG.md", { kind: "file", path: "CHANGELOG.md", lineStart: 1, lineEnd: 40 }),
+  { role: "assistant", text: "41 commits since v0.3.13, in six groups. The first draft is written.", ...usage(118, 52_300, 1_900, 0.0), ago: 12 * MIN },
+  { role: "user", text: "Shorten it, and lead with one change.", ago: 6 * MIN },
   { role: "assistant", text: "The draft is ready except for its lead. One call is yours." },
   {
     role: "question",
@@ -1220,7 +1224,7 @@ const portBlocks = [
   started(port, 34 * MIN),
   tool("Bash", "Run the tests in ubuntu:24.04", { kind: "command", command: "docker run --rm -v $PWD:/app -w /app ubuntu:24.04 npx vitest run src/lib/keymap.test.ts", exitCode: 1, output: "Error: libxkbcommon.so.0: cannot open shared object file: No such file or directory" }, "failed"),
   { role: "assistant", text: "The container has no `xkbcommon`, so the layout tests can't load a keymap. Installing it next." },
-  { role: "system", text: "grok exited with code 1." },
+  { role: "system", text: "grok exited with code 1.", ...usage(164, 127_400, 860, 0.0) },
 ];
 transcript(port.id, portBlocks);
 settle(port, portBlocks, "error", "grok exited with code 1");
@@ -1229,7 +1233,7 @@ const spikeBlocks = [
   started(spike, 33 * MIN),
   tool("Read", "Read vite.config.ts", { kind: "file", path: "vite.config.ts" }),
   tool("Edit", "Edit src/surfaces/chat/Message.tsx", { kind: "edit", path: "src/surfaces/chat/Message.tsx", added: 3, removed: 1 }, "interrupted"),
-  { role: "system", text: "Stopped by Conductor. The session has exited; its transcript stays here." },
+  { role: "system", text: "Stopped by Lead. The session has exited; its transcript stays here.", ...usage(73, 19_800, 510, 0.02) },
 ];
 transcript(spike.id, spikeBlocks);
 settle(spike, spikeBlocks, "exited", "stopped by Lead");

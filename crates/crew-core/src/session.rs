@@ -93,6 +93,9 @@ pub struct Session {
     /// The turn a subagent is on. Read as `last_message` is.
     #[serde(default)]
     pub turn: Option<crew_protocol::SessionTurn>,
+    /// The tokens all of a subagent's turns read and wrote. Read as `last_message` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
 }
 
 /// How many turns in a row letters may start in a session before it waits for
@@ -271,6 +274,7 @@ pub fn row_to_session(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Sessio
         folder: row.get(at + 28)?,
         last_message: None,
         turn: None,
+        tokens: None,
     })
 }
 
@@ -649,6 +653,7 @@ fn insert(
         folder: None,
         last_message: None,
         turn: None,
+        tokens: None,
         parent_name: None,
         user_seen: 0,
         last_event: None,

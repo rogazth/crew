@@ -1748,6 +1748,11 @@ pub struct Session {
     #[serde(default)]
     #[ts(optional, type = "SessionTurn | null")]
     pub turn: Option<SessionTurn>,
+    /// For a subagent, the tokens all its turns read and wrote; absent before one ends that says, and from a
+    /// daemon that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub tokens: Option<u64>,
 }
 
 /// A subagent's turn, as a list shows it.

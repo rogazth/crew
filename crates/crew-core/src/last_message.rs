@@ -107,14 +107,14 @@ fn opening(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<Strin
     })
 }
 
-/// What the cache was read with: the same transcript reads another way for a bot, while it works, and
-/// for a session with no name of its own.
-type Key = (bool, bool, bool);
+/// What the cache was read with: the same transcript reads another way for a bot, while it works, for
+/// a session with no name of its own, and for a subagent.
+type Key = (bool, bool, bool, bool);
 
-/// Each session's last message and, unnamed, its [`opening`], so that a list reads a transcript again
-/// only after it was written.
+/// Each session's last message, unnamed its [`opening`], and a subagent's tokens, so that a list reads a
+/// transcript again only after it was written.
 #[derive(Default)]
-pub(crate) struct Cache(HashMap<String, (Key, Option<LastMessage>, Option<String>)>);
+pub(crate) struct Cache(HashMap<String, (Key, Option<LastMessage>, Option<String>, Option<u64>)>);
 
 /// Notes every write to a transcript, whoever makes it, on this connection and for as long as it lasts.
 pub(crate) const WATCH: &str = "
@@ -129,8 +129,9 @@ pub(crate) const WATCH: &str = "
       INSERT INTO said_stale SELECT old.session_id WHERE NOT EXISTS (SELECT 1 FROM said_stale WHERE session_id = old.session_id);
     END;";
 
-/// Puts on each session its last message, and on an unnamed one the name it is listed by. A transcript
-/// that cannot be read leaves them as they are, and the session is still listed.
+/// Puts on each session its last message, on an unnamed one the name it is listed by, and on a subagent
+/// the tokens it has spent. A transcript that cannot be read leaves them as they are, and the session is
+/// still listed.
 pub(crate) fn fill(store: &Store, conn: &Connection, sessions: &mut [Session]) -> rusqlite::Result<()> {
     let mut cache = store.said();
     let stale: Vec<String> = conn
@@ -142,18 +143,21 @@ pub(crate) fn fill(store: &Store, conn: &Connection, sessions: &mut [Session]) -
     }
     for session in sessions {
         let unnamed = session.kind == "terminal" && crate::session::is_placeholder_name(&session.name, &session.provider);
-        let key = (session.kind == "bot", session.status == "working" || session.status == "needs-input", unnamed);
-        let (said, name) = match cache.0.get(&session.id).filter(|(read, ..)| *read == key) {
-            Some((_, said, name)) => (said.clone(), name.clone()),
+        let child = session.kind == "child";
+        let key = (session.kind == "bot", session.status == "working" || session.status == "needs-input", unnamed, child);
+        let (said, name, tokens) = match cache.0.get(&session.id).filter(|(read, ..)| *read == key) {
+            Some((_, said, name, tokens)) => (said.clone(), name.clone(), *tokens),
             None => {
                 let mut reader = Reader::new(key.0, key.1);
                 let Ok(said) = crate::messages::find_newest_said(conn, &session.id, |block| reader.read(block)) else { continue };
                 let name = if unnamed { opening(conn, &session.id).unwrap_or_default() } else { None };
-                cache.0.insert(session.id.clone(), (key, said.clone(), name.clone()));
-                (said, name)
+                let tokens = if child { crate::messages::spent(conn, &session.id).unwrap_or_default() } else { None };
+                cache.0.insert(session.id.clone(), (key, said.clone(), name.clone(), tokens));
+                (said, name, tokens)
             }
         };
         session.last_message = said;
+        session.tokens = tokens;
         if let Some(name) = name {
             session.name = name;
         }
