@@ -1,0 +1,111 @@
+import type { Act } from "../lib/client/acting";
+import { knows, linkOf } from "../lib/client/registry";
+import { remotesHost } from "../lib/host";
+import { ON_PHONE } from "../lib/phoneHost";
+import type { PhoneNeed, PhoneStatus } from "../lib/protocol";
+import { usePhone } from "./phone";
+import { NOBODY, type Look } from "./looks";
+
+/**
+ * Acted out: the person's phone on a machine whose Crew is from before that, and in the looks of Preview. Nothing is turned on, off or changed in
+ * Tailscale; how it is there is only read.
+ */
+type Acting = { status: PhoneStatus; /** What is in the way still, in its order. */ needs: PhoneNeed[]; turn: number };
+const all = new Map<string, Acting>();
+
+const OFF: PhoneStatus = { on: false, ready: false, busy: false, address: null, account: null, needs: null, problem: null };
+const SAMPLE = { address: "https://this-mac.tail1a2b.ts.net", account: "ana@example.com" };
+const later = (ms: number) => new Promise((next) => setTimeout(next, ms));
+
+const actingOf = (envId: string): Acting => {
+  const found = all.get(envId);
+  if (found) return found;
+  // Seen on the phone, it is on.
+  const fresh = { status: ON_PHONE ? { ...OFF, on: true, ready: true, address: window.location.origin } : OFF, needs: [], turn: 0 };
+  all.set(envId, fresh);
+  return fresh;
+};
+
+function say(envId: string, change: Partial<PhoneStatus>): PhoneStatus {
+  const acting = actingOf(envId);
+  acting.status = { ...acting.status, ...change };
+  usePhone.setState(({ of }) => ({ of: { ...of, [envId]: acting.status } }));
+  return acting.status;
+}
+
+/** As it is found in this computer's Tailscale, where that can be read. */
+async function begins(envId: string): Promise<{ address: string; account: string | null; needs: PhoneNeed[] }> {
+  if (envId === NOBODY) return { ...SAMPLE, needs: actingOf(envId).needs };
+  const net = await remotesHost()?.tailnet().catch(() => null);
+  const own = net?.devices.find(({ self }) => self);
+  return {
+    address: own?.dns ? `https://${own.dns}` : SAMPLE.address,
+    account: net?.account ?? SAMPLE.account,
+    needs: net?.state === "missing" ? [{ kind: "install" }] : net?.state === "stopped" ? [{ kind: "connect" }] : [],
+  };
+}
+
+/** Goes on to what is in the way next, or to its end. */
+async function goOn(envId: string) {
+  const acting = actingOf(envId);
+  const mine = ++acting.turn;
+  const { address, account } = await begins(envId);
+  await later(1300);
+  if (mine !== acting.turn) return;
+  const [next = null] = acting.needs;
+  if (next) return void say(envId, { busy: false, needs: next, account: ["https", "taken", "page"].includes(next.kind) ? account : null });
+  say(envId, { busy: false, ready: true, needs: null, address, account });
+}
+
+/** What was asked of the person was done, wherever it is done. */
+function given(envId: string) {
+  actingOf(envId).needs.shift();
+  say(envId, { busy: true });
+  void goOn(envId);
+}
+
+async function on(envId: string) {
+  const acting = actingOf(envId);
+  say(envId, { on: true, busy: true, problem: null });
+  if (envId !== NOBODY) acting.needs = (await begins(envId)).needs;
+  void goOn(envId);
+}
+
+export const act: Act = async (method, params, envId, ask) => {
+  const id = envId!;
+  if (id !== NOBODY && knows(id, method)) {
+    try {
+      return await ask(method, params, id);
+    } catch (failure) {
+      if (knows(id, method) || linkOf(id)?.version === null) throw failure;
+    }
+  }
+  if (method === "phone_on") await on(id);
+  else if (method === "phone_off") {
+    actingOf(id).turn++;
+    say(id, OFF);
+  } else if (method !== "phone_status") given(id);
+  return actingOf(id).status;
+};
+
+const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/admin/dns" };
+const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { missing: [{ kind: "install" }, { kind: "signIn", url: null }, HTTPS], signedOut: [{ kind: "signIn", url: null }, HTTPS], https: [HTTPS] };
+
+/** How it is in one of the looks. */
+export function showPhone(look: Look) {
+  if (look === "real") return;
+  const acting = actingOf(NOBODY);
+  acting.turn++;
+  acting.needs = [...(NEEDS[look] ?? [])];
+  const [needs = null] = acting.needs;
+  say(NOBODY, needs ? { ...OFF, on: true, needs, account: needs.kind === "https" ? SAMPLE.account : null } : look === "ready" ? { ...OFF, ...SAMPLE, on: true, ready: true } : OFF);
+  usePhone.setState({ setting: needs ? NOBODY : null, another: false });
+}
+
+/** A page of Tailscale was to be opened: here it is as if one had come back from it. */
+function opened(envId: string): boolean {
+  if (envId !== NOBODY && knows(envId, "phone_status")) return false;
+  setTimeout(() => given(envId), 900);
+  return true;
+}
+usePhone.setState({ opened });

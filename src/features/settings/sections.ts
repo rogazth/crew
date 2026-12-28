@@ -13,6 +13,7 @@ type Section = {
 const SECTIONS: readonly [Section, ...Section[]] = [
   { id: "connectors", name: "Connectors", icon: "connectors", page: ahead(() => import("./connectors/Connectors")) },
   { id: "machines", name: "Machines", icon: "server", page: ahead(() => import("./machines/Machines")) },
+  { id: "phone", name: "Phone", icon: "phone", page: ahead(() => import("./phone/Phone")) },
   { id: "providers", name: "Providers", icon: "providers", page: ahead(() => import("./providers/Providers")) },
 ];
 

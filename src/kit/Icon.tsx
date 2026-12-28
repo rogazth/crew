@@ -63,6 +63,7 @@ import Pin from "@hugeicons/core-free-icons/PinIcon";
 import PinOff from "@hugeicons/core-free-icons/PinOffIcon";
 import Play from "@hugeicons/core-free-icons/PlayIcon";
 import Plug01 from "@hugeicons/core-free-icons/Plug01Icon";
+import SmartPhone01 from "@hugeicons/core-free-icons/SmartPhone01Icon";
 import Reload from "@hugeicons/core-free-icons/ReloadIcon";
 import Download04 from "@hugeicons/core-free-icons/Download04Icon";
 import Search01 from "@hugeicons/core-free-icons/Search01Icon";
@@ -133,6 +134,7 @@ const ICONS = {
   "new-tab": Browser,
   panel: SidebarRight,
   pause: Pause,
+  phone: SmartPhone01,
   pin: Pin,
   play: Play,
   profile: IdentityCard,

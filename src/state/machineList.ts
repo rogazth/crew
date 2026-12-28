@@ -4,6 +4,7 @@ import { isOff, lastSeenText, whereOf } from "../lib/envText";
 import { compareVersions } from "../lib/remotes";
 import { findKeeper, keeperOf } from "./connectors";
 import { isHere, machineName } from "./machines";
+import { useLooks } from "./looks";
 import { useWorkspaces } from "./workspaces";
 
 /** One of the person's machines, as it is now. */
@@ -51,6 +52,13 @@ export function useMachineList(): MachineNow[] {
   return JSON.parse(key) as MachineNow[];
 }
 
+/** The same as Settings show it, where they can be looked at another way (Preview). */
+export function useMachinesSeen(): MachineNow[] {
+  const all = useMachineList();
+  const seen = useLooks((state) => state.seen);
+  return seen ? [...all.filter(({ local }) => local), ...seen.others] : all;
+}
+
 /** Whether the window's own machine is the computer it is seen on. One that is called so does not need it said. */
 export function useSaidHere(): boolean {
   const [here, setHere] = useState(false);
@@ -62,8 +70,8 @@ export function useSaidHere(): boolean {
   return here;
 }
 
-/** Whether that machine keeps the list of workspaces and the connectors this one uses. */
-export function useKeeps(envId: string): boolean {
+/** The machine that keeps the list of workspaces and the connectors this one uses; null until it is known. */
+export function useKeeper(): string | null {
   const [keeper, setKeeper] = useState<string | null>(null);
   useEffect(() => {
     let left = false;
@@ -74,12 +82,14 @@ export function useKeeps(envId: string): boolean {
     );
     return () => void (left = true);
   }, []);
-  return keeper === envId;
+  const seen = useLooks((state) => state.seen?.central);
+  return seen ?? keeper;
 }
+export const useKeeps = (envId: string): boolean => useKeeper() === envId;
 
 /** The same, where there is another it could be. */
 export function useIsCentral(envId: string): boolean {
-  const several = useSyncExternalStore(subscribeLinks, () => getLinks().length > 1);
+  const several = useMachinesSeen().length > 1;
   return useKeeps(envId) && several;
 }
 

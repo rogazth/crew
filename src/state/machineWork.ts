@@ -7,6 +7,7 @@ import type { RemoteEnv } from "../lib/protocol";
 import type { RemoteUpdateState } from "../lib/remotes";
 import { attemptsIn } from "./attempts";
 import { stopSharing } from "./machineShare";
+import { actsOn } from "./looks";
 
 /** What stops a machine's Crew for a moment. */
 export type Work = "update" | "restart";
@@ -58,6 +59,8 @@ async function quietly<Value>(envId: string, cause: DropCause, act: () => Promis
 }
 
 export async function doToMachine(envId: string, work: Work) {
+  const acts = actsOn(envId);
+  if (acts) return void (await acts.machine(envId, work));
   const host = remotesHost();
   if (!host || envId in useMachineWork.getState().doing) return;
   useMachineWork.setState(({ doing }) => ({ doing: { ...doing, [envId]: work } }));
@@ -80,6 +83,8 @@ export const stopWaiting = (envId: string) => attempt(envId, async () => remotes
 
 /** What it is called, and how ssh reaches it. */
 export async function saveMachine(envId: string, { name, ssh, user }: { name: string; ssh: string; user: string }) {
+  const acts = actsOn(envId);
+  if (acts) return void (await acts.machine(envId, { name }));
   const link = linkOf(envId);
   if (!link?.host || link.port === null) throw new Error("Its address is not known, so it can’t be changed. Remove it and add it again.");
   // Its own address is kept as none: it is what ssh is given then.
@@ -89,6 +94,8 @@ export async function saveMachine(envId: string, { name, ssh, user }: { name: st
 
 /** Takes it out of Crew, and stops Crew on it. What it has stays there. What was left undone, if it could not be reached. */
 export async function removeMachine(envId: string): Promise<boolean> {
+  const acts = actsOn(envId);
+  if (acts) return acts.machine(envId, "remove");
   return attempt(envId, () =>
     quietly(envId, "remove", async () => {
       await stopSharing(envId).catch(() => {});

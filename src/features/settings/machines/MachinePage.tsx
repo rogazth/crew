@@ -10,9 +10,7 @@ import { Page, PageHead, PagePart } from "../../../kit/Page";
 import { Spinner } from "../../../kit/Signal";
 import { Tile } from "../../../kit/Tile";
 import { reconnect, remotesLoaded } from "../../../lib/client/registry";
-import { ON_PHONE } from "../../../lib/phoneHost";
-import { useIsCentral, useKeeps, useMachineList, useSaidHere, useWorkspacesOn, type MachineNow } from "../../../state/machineList";
-import { useCan } from "../../../state/machineCan";
+import { useIsCentral, useKeeps, useMachinesSeen, useSaidHere, useWorkspacesOn, type MachineNow } from "../../../state/machineList";
 import { removeMachine, useMachineWork } from "../../../state/machineWork";
 import { goInSettings } from "../../../state/settings";
 import { useWorkspaces } from "../../../state/workspaces";
@@ -20,7 +18,6 @@ import { Facts } from "../connectors/Facts";
 import { EditMachine } from "./EditMachine";
 import { MachineTile } from "./MachineTile";
 import { MachineUse } from "./MachineUse";
-import { PhoneOn } from "./PhoneOn";
 import { ProvidersOn } from "./ProvidersOn";
 import { useRestart } from "./Restart";
 import { RunsOn } from "./RunsOn";
@@ -31,7 +28,7 @@ const back = { name: "Machines", go: () => goInSettings(null) };
 
 /** The page of a machine: how it is, what is on it, and what is done to it. */
 export function MachinePage({ id }: { id: string }) {
-  const machine = useMachineList().find((one) => one.id === id);
+  const machine = useMachinesSeen().find((one) => one.id === id);
   // A window that is loaded again on it does not know them all yet.
   const [known, setKnown] = useState(false);
   useEffect(() => {
@@ -53,8 +50,6 @@ function Shown({ machine }: { machine: MachineNow }) {
   const { id, name, local, standing, how, newer, where, os, version } = machine;
   const keeps = useKeeps(id);
   const central = useIsCentral(id);
-  // Seen on the phone there is nothing to scan, and turned off it would be gone from under the hand.
-  const phone = useCan("phone_status", id) && keeps && !ON_PHONE;
   const [open, setOpen] = useState(false);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const restart = useRestart(machine, actions);
@@ -93,7 +88,6 @@ function Shown({ machine }: { machine: MachineNow }) {
       {standing === "on" && (
         <>
           <MachineUse envId={id} />
-          {phone && <PhoneOn envId={id} name={name} />}
           <RunsOn envId={id} />
           <ProvidersOn envId={id} />
         </>

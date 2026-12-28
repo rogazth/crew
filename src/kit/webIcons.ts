@@ -9,7 +9,6 @@ import Mic01 from "@hugeicons/core-free-icons/Mic01Icon";
 import MinusSign from "@hugeicons/core-free-icons/MinusSignIcon";
 import Notification01 from "@hugeicons/core-free-icons/Notification01Icon";
 import Printer from "@hugeicons/core-free-icons/PrinterIcon";
-import SmartPhone01 from "@hugeicons/core-free-icons/SmartPhone01Icon";
 import SquareLock02 from "@hugeicons/core-free-icons/SquareLock02Icon";
 import Tablet01 from "@hugeicons/core-free-icons/Tablet01Icon";
 import TabletSmartphone from "@hugeicons/core-free-icons/TabletSmartphoneIcon";
@@ -29,7 +28,6 @@ Object.assign(webIcons, {
   microphone: Mic01,
   minus: MinusSign,
   notifications: Notification01,
-  phone: SmartPhone01,
   print: Printer,
   private: Anonymous,
   responsive: TabletSmartphone,
