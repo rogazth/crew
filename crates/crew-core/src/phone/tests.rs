@@ -156,12 +156,47 @@ fn https_is_turned_on_in_the_browser_and_it_goes_on_by_itself() {
             rig.put("leaves", "");
         }
         let said = rig.phone.on();
-        assert_eq!(said.needs, Some(PhoneNeed::Https { url: Some(LINK.into()) }), "leaves: {leaves}");
+        assert_eq!(said.needs, Some(PhoneNeed::Https { url: Some(LINK.into()), admin: false }), "leaves: {leaves}");
         thread::sleep(AGAIN * 6);
         assert_eq!(rig.calls("serve --bg"), 1, "asked again; leaves: {leaves}");
         rig.put("https", "");
         rig.until_ready();
     }
+}
+
+#[test]
+fn an_admin_turns_https_on_for_who_is_not_one() {
+    let rig = Rig::new();
+    rig.lose("https");
+    rig.put("member", "");
+    assert_eq!(rig.phone.on().needs, Some(PhoneNeed::Https { url: Some(LINK.into()), admin: true }));
+    rig.put("https", "");
+    rig.until_ready();
+}
+
+#[test]
+fn it_is_ready_once_its_address_opens() {
+    let rig = Rig::new();
+    rig.lose("https");
+    rig.put("no-certificate", "");
+    rig.phone.on();
+    rig.put("https", "");
+    let said = rig.until("getting its certificate", |said| said.busy && said.needs.is_none());
+    assert!(said.on && !said.ready, "{said:?}");
+    rig.lose("no-certificate");
+    assert_eq!(rig.until_ready().problem, None);
+}
+
+#[test]
+fn an_address_that_never_opens_is_said_and_can_be_tried_again() {
+    let rig = Rig::new();
+    rig.put("no-certificate", "");
+    let said = rig.phone.on();
+    assert!(said.problem.as_deref().is_some_and(|problem| problem.contains("certificate")), "{said:?}");
+    assert!(!said.on && !said.ready && !said.busy, "{said:?}");
+    rig.lose("no-certificate");
+    assert!(rig.phone.on().ready);
+    assert_eq!(rig.calls("serve --bg"), 1);
 }
 
 #[test]
@@ -280,7 +315,7 @@ fn turned_off_while_it_waits_it_stops() {
 
 #[test]
 fn what_serve_has_is_read_as_it_says_it() {
-    let read = |json: &str| serde_json::from_str::<Option<tailscale::Served>>(json).unwrap().unwrap_or_default();
+    let read = |json: &str| serde_json::from_str::<Option<crate::tailscale::cli::Served>>(json).unwrap().unwrap_or_default();
     let name = "box.tail1.ts.net";
     assert_eq!(read("null").taken_by(name, 443), None);
     assert_eq!(read(r#"{"TCP": {"443": {"TCPForward": "localhost:22"}}}"#).taken_by(name, 443).as_deref(), Some("localhost:22"));

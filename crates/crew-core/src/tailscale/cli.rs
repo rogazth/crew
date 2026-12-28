@@ -1,16 +1,18 @@
 //! What is asked of the `tailscale` on this machine, in its own words
 //! (checked against its 1.106 source): `status --json`, `serve`, `up`, and
-//! `set --operator`.
+//! `set --operator`; and of the system, to put it there.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crew_protocol::{PhoneAsk, PhoneNeed};
+use crew_protocol::PhoneAsk;
+use serde::de::IgnoredAny;
 use serde::Deserialize;
 
 use crate::{child_env, shell_path};
@@ -18,8 +20,29 @@ use crate::{child_env, shell_path};
 /// The Mac app's own, where nobody linked its CLI.
 const MAC: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 const ANSWERS: Duration = Duration::from_secs(15);
+const KNOCKS: Duration = Duration::from_secs(3);
 /// How long someone has for the system's password dialog.
 const DIALOG: Duration = Duration::from_secs(5 * 60);
+
+/// Where the system has what checks a package and what opens it: never another of that name.
+const PKGUTIL: &str = "/usr/sbin/pkgutil";
+const OPEN: &str = "/usr/bin/open";
+
+/// How whoever runs this daemon can be let to change Tailscale.
+pub struct Asking {
+    pub user: String,
+    pub ask: PhoneAsk,
+    /// The same, by hand.
+    pub command: String,
+}
+
+/// The installer comes in by its input. Its service takes a moment to answer, and one that never does is no reason to say that it was not
+/// installed: what is lacking is asked for later, by itself.
+const INSTALL: &str = r#"/bin/sh || exit; for try in 1 2 3 4 5 6 7 8 9 10; do "$2" set --operator="$1" 2>/dev/null && break; sleep "$3"; done; exit 0"#;
+const INSTALL_WAITS: &str = if cfg!(test) { "0.01" } else { "1" };
+
+/// How `pkexec` begins when it is it that failed, and not what it ran.
+const PKEXEC: &str = "Error executing command as another user";
 
 pub struct Tailscale {
     /// Where the commands are looked for in a test, and nowhere else: what the machine's own is told, it does.
@@ -34,6 +57,10 @@ pub struct Machine {
     pub account: Option<String>,
     /// The tailnet gives HTTPS certificates.
     pub https: bool,
+    /// Who is signed in can't change the tailnet. No where Tailscale does not say.
+    pub not_admin: bool,
+    /// Where it is on the tailnet, for one that this machine itself can reach there.
+    pub at: Option<IpAddr>,
     pub sign_in: Option<String>,
 }
 
@@ -57,6 +84,8 @@ struct Status {
     this: Option<This>,
     user: Option<BTreeMap<String, User>>,
     cert_domains: Option<Vec<String>>,
+    #[serde(rename = "TUN")]
+    tun: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -66,6 +95,11 @@ struct This {
     user: i64,
     #[serde(rename = "DNSName")]
     name: String,
+    #[serde(rename = "TailscaleIPs")]
+    ips: Option<Vec<IpAddr>>,
+    /// What the tailnet lets who is signed in on this machine do.
+    #[serde(rename = "CapMap")]
+    may: Option<BTreeMap<String, IgnoredAny>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -200,6 +234,8 @@ impl Tailscale {
         let status: Status = serde_json::from_str(&run(status, ANSWERS).ok()?).ok()?;
         let some = |text: String| Some(text).filter(|text| !text.is_empty());
         let this = status.this.unwrap_or_default();
+        let may = |what: &str| this.may.as_ref().is_none_or(|may| may.contains_key(&format!("https://tailscale.com/cap/{what}")));
+        let not_admin = !may("is-owner") && !may("is-admin");
         let user = status.user.and_then(|mut users| users.remove(&this.user.to_string()));
         Some(Machine {
             backend: match status.backend_state.as_str() {
@@ -212,6 +248,8 @@ impl Tailscale {
             name: some(this.name.trim_end_matches('.').to_lowercase()),
             account: user.and_then(|user| some(user.login)),
             https: status.cert_domains.is_some_and(|names| !names.is_empty()),
+            not_admin,
+            at: this.ips.and_then(|ips| ips.first().copied()).filter(|_| status.tun),
             sign_in: some(status.auth_url),
         })
     }
@@ -222,6 +260,22 @@ impl Tailscale {
         serde_json::from_str::<Option<Served>>(&said)
             .map(Option::unwrap_or_default)
             .map_err(|e| format!("tailscale serve status: {e}"))
+    }
+
+    /// Whether that address opens, asked for as a phone does. The first time Tailscale gets its certificate, which can take a minute, and it goes on
+    /// getting it when this no longer waits. None: this machine can't reach itself there, which says nothing of the phone.
+    pub fn opens(&self, name: &str, at: IpAddr, port: u16) -> Option<bool> {
+        if let Some(dir) = &self.only {
+            // There is no such address: its certificate is there unless the test says.
+            return Some(!dir.join("no-certificate").exists());
+        }
+        let at = SocketAddr::new(at, port);
+        TcpStream::connect_timeout(&at, KNOCKS).ok()?;
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(ANSWERS);
+        let client = client.resolve(name, at).build().ok()?;
+        // Whatever the page says: that it did takes the certificate.
+        Some(runtime.block_on(async { client.get(format!("https://{name}:{port}/")).send().await }).is_ok())
     }
 
     /// Gives the tailnet the page. Where HTTPS is off it says the link to turn it on, and waits for it.
@@ -239,42 +293,96 @@ impl Tailscale {
         Talk::start(self.command(&["up"])?)
     }
 
-    /// How whoever runs this daemon can be let to change it. Only Linux asks: elsewhere who uses the computer may already, or, on a Mac, who
-    /// administers it, and then there is only the command.
-    pub fn permission(&self) -> PhoneNeed {
+    /// How whoever runs this daemon can be let to change it.
+    pub fn permission(&self) -> Asking {
         let user = me();
-        let dialog = || self.find("pkexec").is_some() && self.has_screen();
-        let ask = if !cfg!(target_os = "linux") {
+        Asking { command: format!("sudo tailscale set --operator={user}"), user, ask: self.asks() }
+    }
+
+    /// How this machine lets an administrator do something from here. Only Linux does: elsewhere who uses the computer may already, or, on a
+    /// Mac, who administers it, and then there is only the command.
+    pub fn asks(&self) -> PhoneAsk {
+        if !cfg!(target_os = "linux") {
             PhoneAsk::Terminal
-        } else if self.sudo(&["-n", "true"]).is_ok_and(|asks| run(asks, ANSWERS).is_ok()) {
+        } else if self.is_root() || self.sudo(&["-n", "true"]).is_ok_and(|asks| run(asks, ANSWERS).is_ok()) {
             PhoneAsk::Now
-        } else if dialog() {
+        } else if self.find("pkexec").is_some() && self.has_screen() {
             PhoneAsk::Dialog
         } else {
             PhoneAsk::Terminal
-        };
-        PhoneNeed::Permission { command: format!("sudo tailscale set --operator={user}"), user, ask }
+        }
     }
 
     /// Lets this user change it, as its own help says: `tailscale set --operator`, once.
     pub fn allow(&self, ask: PhoneAsk) -> Result<(), String> {
         let bin = self.bin().ok_or("Tailscale is not on this machine")?;
         let (bin, operator) = (bin.to_string_lossy().into_owned(), format!("--operator={}", me()));
+        let within = if ask == PhoneAsk::Dialog { DIALOG } else { ANSWERS };
+        run(self.as_root(ask, &[&bin, "set", &operator])?, within).map(drop)
+    }
+
+    /// Runs Tailscale's installer as an administrator, from memory: what was checked is what runs. It lets this user change Tailscale in the same
+    /// go, which would otherwise take the password again right after.
+    pub fn install(&self, ask: PhoneAsk, script: Vec<u8>) -> Result<Talk, String> {
+        if self.is_root() {
+            return Talk::told(self.as_root(ask, &["/bin/sh"])?, script);
+        }
+        let bin = self.only.as_ref().map_or("tailscale".into(), |dir| dir.join("tailscale").to_string_lossy().into_owned());
+        Talk::told(self.as_root(ask, &["/bin/sh", "-c", INSTALL, "sh", &me(), &bin, INSTALL_WAITS])?, script)
+    }
+
+    /// The same, by hand: Tailscale's own words.
+    pub fn install_by_hand(&self) -> String {
+        format!("curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale set --operator={}", me())
+    }
+
+    fn as_root(&self, ask: PhoneAsk, args: &[&str]) -> Result<Command, String> {
         match ask {
-            PhoneAsk::Now => run(self.sudo(&["-n", &bin, "set", &operator])?, ANSWERS).map(drop),
+            PhoneAsk::Now if self.is_root() => {
+                let mut command = Command::new(args[0]);
+                command.args(&args[1..]);
+                Ok(quiet(command))
+            }
+            PhoneAsk::Now => self.sudo(&[&["-n"], args].concat()),
             PhoneAsk::Dialog => {
                 let mut dialog = Command::new(self.find("pkexec").ok_or("pkexec is not on this machine")?);
-                dialog.args([&bin, "set", &operator]);
-                run(quiet(dialog), DIALOG).map(drop)
+                dialog.args(args);
+                Ok(quiet(dialog))
             }
             PhoneAsk::Terminal => Err("This machine can only be asked in a terminal".into()),
         }
+    }
+
+    fn is_root(&self) -> bool {
+        self.only.is_none() && unsafe { libc::geteuid() } == 0
     }
 
     fn sudo(&self, args: &[&str]) -> Result<Command, String> {
         let mut sudo = Command::new(self.find("sudo").ok_or("sudo is not on this machine")?);
         sudo.args(args);
         Ok(quiet(sudo))
+    }
+
+    /// What a Mac's `pkgutil` says of who signed a package.
+    pub fn signature(&self, package: &Path) -> Result<String, String> {
+        run(self.of_the_system(PKGUTIL, &["--check-signature"], package), ANSWERS * 4)
+    }
+
+    /// Opens a package in the Mac's installer, on its screen.
+    pub fn open(&self, package: &Path) -> Result<(), String> {
+        run(self.of_the_system(OPEN, &[], package), ANSWERS).map(drop)
+    }
+
+    fn of_the_system(&self, path: &str, args: &[&str], file: &Path) -> Command {
+        let path = Path::new(path);
+        let mut command = Command::new(match &self.only {
+            Some(dir) => dir.join(path.file_name().unwrap_or_default()),
+            None => path.to_path_buf(),
+        });
+        command.args(args).arg(file);
+        let mut command = quiet(command);
+        command.env("LC_ALL", "C");
+        command
     }
 
     /// Whether this user has a desktop open on this machine: a daemon the system started has none of its variables.
@@ -339,6 +447,7 @@ pub struct Talk {
     child: Child,
     said: Arc<Mutex<Said>>,
     well: Option<bool>,
+    code: Option<i32>,
 }
 
 impl Talk {
@@ -353,7 +462,21 @@ impl Talk {
         if let Some(err) = err {
             hear(err, said.clone(), |said| &mut said.err);
         }
-        Ok(Self { child, said, well: None })
+        Ok(Self { child, said, well: None, code: None })
+    }
+
+    /// The same, with something to read, and nothing after it.
+    fn told(mut command: Command, what: Vec<u8>) -> Result<Self, String> {
+        let mut talk = Self::start({
+            command.stdin(Stdio::piped());
+            command
+        })?;
+        if let Some(mut into) = talk.child.stdin.take() {
+            // One that ends without reading it all says why by itself.
+            let telling = move || drop(into.write_all(&what));
+            thread::Builder::new().name("tailscale-tell".into()).spawn(telling).map_err(|e| e.to_string())?;
+        }
+        Ok(talk)
     }
 
     fn read<T>(&self, read: impl FnOnce(&Said) -> T) -> T {
@@ -363,7 +486,8 @@ impl Talk {
     /// Whether it ended well, once all it said is read.
     pub fn ended(&mut self) -> Option<bool> {
         if self.well.is_none() {
-            self.well = self.child.try_wait().ok().flatten().map(|status| status.success());
+            let status = self.child.try_wait().ok().flatten();
+            (self.well, self.code) = (status.map(|status| status.success()), status.and_then(|status| status.code()));
         }
         self.well.filter(|_| self.read(|said| said.ended == 2))
     }
@@ -390,6 +514,25 @@ impl Talk {
         })
     }
 
+    /// The person closed the system's password dialog (`pkexec`'s own code for it).
+    pub fn dismissed(&self) -> bool {
+        self.code == Some(126) && self.read(|said| said.err.contains(PKEXEC))
+    }
+
+    /// The system's password dialog could not be had, or did not let them.
+    pub fn unasked(&self) -> bool {
+        self.code == Some(127) && self.read(|said| said.err.contains(PKEXEC) || said.err.contains("authentication agent"))
+    }
+
+    /// The last a script complained of: before it goes all it did, each line of it after a `+`.
+    pub fn last_words(&self) -> String {
+        let last = |text: &str| {
+            let said = text.lines().rev().map(str::trim).find(|line| !line.is_empty() && !line.starts_with('+'));
+            said.map(str::to_string)
+        };
+        self.read(|said| last(&said.err).or_else(|| last(&said.out))).unwrap_or_else(|| "It ended without saying why".into())
+    }
+
     pub fn denied(&self) -> bool {
         self.read(|said| is_denied(&said.err) || is_denied(&said.out))
     }
@@ -398,15 +541,17 @@ impl Talk {
 impl Drop for Talk {
     fn drop(&mut self) {
         if self.well.is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            // One that is an administrator's by now is not ours to end, nor to wait for.
+            if self.child.kill().is_ok() {
+                let _ = self.child.wait();
+            }
         }
     }
 }
 
 fn hear(from: impl Read + Send + 'static, said: Arc<Mutex<Said>>, which: fn(&mut Said) -> &mut String) {
     let hearing = said.clone();
-    let heard = thread::Builder::new().name("phone-hear".into()).spawn(move || {
+    let heard = thread::Builder::new().name("tailscale-hear".into()).spawn(move || {
         let mut from = BufReader::new(from);
         let mut line = Vec::new();
         while from.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {

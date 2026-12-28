@@ -1,5 +1,6 @@
 #!/bin/sh
 # A `tailscale` for tests: how it is stands in files beside it. `state` (Running, Stopped, NeedsLogin), `https` and `operator`, there or not;
+# `member`, who is signed in is no admin; `no-certificate`, its address does not open yet (crewd looks at that one);
 # `web/<port>`, what a port opens; `leaves`, it doesn't wait for HTTPS; `silent`, it doesn't answer; `signed`, someone signed in; `calls`, what
 # it was asked.
 cd "$(dirname "$0")" || exit 1
@@ -15,7 +16,8 @@ case "$*" in
 "status --json --peers=false")
   [ -e silent ] && { echo "failed to connect to local tailscaled" >&2; exit 1; }
   certs=null; [ -e https ] && certs='["box.tail1.ts.net"]'
-  echo '{"BackendState": "'"$(cat state)"'",' "$(sign)" '"Self": {"UserID": 7, "DNSName": "box.tail1.ts.net."},
+  may='"https": null'; [ -e member ] || may="$may"', "https://tailscale.com/cap/is-owner": null'
+  echo '{"TUN": true, "BackendState": "'"$(cat state)"'",' "$(sign)" '"Self": {"UserID": 7, "DNSName": "box.tail1.ts.net.", "TailscaleIPs": ["100.64.0.1"], "CapMap": {'"$may"'}},
     "User": {"7": {"LoginName": "ana@example.com"}, "8": {"LoginName": "tagged-devices"}}, "CertDomains": '"$certs"'}' ;;
 "serve status --json")
   web=""; tcp=""

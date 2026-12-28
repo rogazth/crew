@@ -89,6 +89,7 @@ pub mod settings;
 pub mod shell_path;
 pub mod store;
 mod store_guard;
+pub mod tailscale;
 #[cfg(any(test, feature = "fakes"))]
 pub mod test_dir;
 pub mod titles;

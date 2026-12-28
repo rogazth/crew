@@ -30,6 +30,7 @@ use crew_core::session;
 use crew_core::session_tools::SessionTools;
 use crew_core::settings;
 use crew_core::store::{self as app_state, Store};
+use crew_core::tailscale::Setup as Tailscale;
 use crew_core::tools::{self, Toolbox};
 use crew_core::transcript::TranscriptEvents;
 use crew_core::turns::{TurnHost, PIN_CAP, RELEASE_AFTER};
@@ -101,6 +102,7 @@ struct Hosts {
     provider_logins: crew_core::provider_login::ProviderLogins,
     /// This machine's page on the person's tailnet.
     phone: Phone,
+    tailscale: Tailscale,
     /// What each workspace's repo offered as its icon when last looked at.
     icons: Arc<workspace_icon::Looks>,
     /// The `turn_start`s being answered now, so a repeat of one gets the same answer.
@@ -1070,6 +1072,10 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     // `gws`, for Google's apps, and the link to a vault elsewhere are kept in the data dir.
     let data_dir = config.vault.as_ref().and_then(|at| at.file.parent()).map(|dir| dir.to_path_buf());
     let tools_dir = data_dir.as_ref().map(|dir| dir.join("bin"));
+    let tailscale_dir = match &data_dir {
+        Some(dir) => dir.join("tailscale-download"),
+        None => std::env::temp_dir().join(format!("crew-tailscale-{}", std::process::id())),
+    };
     let app = app_watch::AppWatch::new(data_dir.as_deref());
     let vault: Arc<dyn connectors::vault::VaultStore> = match config.vault.take() {
         Some(at) => connectors::vault::open(at),
@@ -1145,6 +1151,9 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     let phone = Phone::new();
     let phone_events = hub.clone();
     phone.set_listener(move |status| phone_events.emit("phone", status));
+    let tailscale = Tailscale::new(tailscale_dir);
+    let tailscale_events = hub.clone();
+    tailscale.set_listener(move |status| tailscale_events.emit("tailscale", status));
     let provider_logins = crew_core::provider_login::ProviderLogins::new();
     let login_events = hub.clone();
     let login_store = config.store.clone();
@@ -1188,6 +1197,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         provider_jobs,
         provider_logins,
         phone,
+        tailscale,
         icons: Arc::new(workspace_icon::Looks::default()),
         sends: Sends::default(),
         worktrees: {
@@ -3169,6 +3179,17 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                 _ => Phone::status,
             };
             json(block(move || Ok::<_, String>(ask(&phone))).await?)
+        }
+        "tailscale_status" | "tailscale_install" | "tailscale_connect" | "tailscale_allow" | "tailscale_cancel" => {
+            let tailscale = hosts.tailscale.clone();
+            let ask = match method {
+                "tailscale_install" => Tailscale::install,
+                "tailscale_connect" => Tailscale::connect,
+                "tailscale_allow" => Tailscale::allow,
+                "tailscale_cancel" => Tailscale::cancel,
+                _ => Tailscale::status,
+            };
+            json(block(move || Ok::<_, String>(ask(&tailscale))).await?)
         }
         "agent_models" => {
             let proto::AgentModels { provider } = parse(params)?;

@@ -11,7 +11,6 @@
 //! Only a handler that leads to our own page is ever taken away, and a port
 //! that opens something else is left alone: there are others.
 
-mod tailscale;
 #[cfg(test)]
 mod tests;
 
@@ -22,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use crew_protocol::{PhoneNeed, PhoneStatus};
 
-use tailscale::{Backend, Machine, Tailscale, Talk};
+use crate::tailscale::cli::{is_denied, Asking, Backend, Machine, Tailscale, Talk};
 
 /// Where the page is served; `CREW_PHONE_PORT` says another.
 const PAGE_PORT: u16 = 1460;
@@ -31,6 +30,8 @@ const PORTS: [u16; 3] = [443, 8443, 10443];
 const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 30 } else { 2500 });
 /// How long what it lacks is waited for before it is off again.
 const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 20 } else { 30 * 60 });
+/// How long its address has to open: its first certificate takes seconds, or a minute.
+const OPENS: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 * 60 });
 /// How long an answer waits for how the first try went.
 const FIRST_TRY: Duration = Duration::from_secs(20);
 
@@ -66,13 +67,15 @@ struct Now {
     upping: Option<Talk>,
     /// Where HTTPS is turned on for the tailnet, once `serve` said it.
     https: Option<Option<String>>,
+    /// Since when it is given out and its address does not open.
+    opening: Option<Instant>,
 }
 
 impl Now {
     /// Stops what is going on, for another to go on in its place.
     fn stop(&mut self) -> u64 {
         self.turn += 1;
-        (self.connect, self.serving, self.upping, self.https) = (false, None, None, None);
+        (self.connect, self.serving, self.upping, self.https, self.opening) = (false, None, None, None, None);
         self.turn
     }
 
@@ -88,6 +91,8 @@ enum Tried {
     Done,
     /// It is on its way: Tailscale is starting, or `serve` has not said anything yet.
     Soon,
+    /// Nothing is in its way any more, and its address does not open yet.
+    Opening,
     Needs(PhoneNeed),
     Failed(String),
 }
@@ -211,6 +216,7 @@ impl Phone {
                 let asking = now.asking;
                 match tried {
                     Tried::Soon => now.said.busy = true,
+                    Tried::Opening => (now.said.busy, now.said.needs, now.said.problem) = (true, None, None),
                     Tried::Needs(need) => {
                         // What went wrong with one of them is not of the next.
                         if now.said.needs.as_ref() != Some(&need) {
@@ -253,8 +259,8 @@ impl Phone {
             Err(problem) => return Tried::Failed(problem),
         };
         let Some(name) = &machine.name else { return Tried::Failed("Tailscale gave this machine no name".into()) };
-        if served.ours(name, self.inner.page).is_some() {
-            return if self.page_answers() { Tried::Done } else { Tried::Needs(PhoneNeed::Page) };
+        if let Some(port) = served.ours(name, self.inner.page) {
+            return if self.page_answers() { self.opens(turn, &machine, name, port) } else { Tried::Needs(PhoneNeed::Page) };
         }
         // Not given out while there is nothing to give.
         if !self.page_answers() {
@@ -270,7 +276,7 @@ impl Phone {
         if now.serving.is_none() {
             // It was said, and nobody has turned it on.
             if let Some(url) = now.https.clone().filter(|_| !machine.https) {
-                return Tried::Needs(PhoneNeed::Https { url });
+                return Tried::Needs(PhoneNeed::Https { url, admin: machine.not_admin });
             }
             match tools.serve(port, self.inner.page) {
                 Ok(talk) => now.serving = Some(talk),
@@ -286,28 +292,47 @@ impl Phone {
         match ended {
             None if link.is_some() => {
                 now.https = Some(link.clone());
-                Tried::Needs(PhoneNeed::Https { url: link })
+                Tried::Needs(PhoneNeed::Https { url: link, admin: machine.not_admin })
             }
             None => Tried::Soon,
             Some(well) => {
                 now.serving = None;
                 drop(now);
                 if denied {
-                    return Tried::Needs(tools.permission());
+                    return Tried::Needs(permission(tools));
                 }
                 if !well {
                     return Tried::Failed(words);
                 }
-                if tools.served().is_ok_and(|served| served.ours(name, self.inner.page).is_some()) {
-                    return Tried::Done;
+                if let Some(port) = tools.served().ok().and_then(|served| served.ours(name, self.inner.page)) {
+                    return self.opens(turn, &machine, name, port);
                 }
                 // It says where to turn it on and leaves, with nothing served.
                 if link.is_none() && machine.https {
                     return Tried::Failed(words);
                 }
                 self.now().https = Some(link.clone());
-                Tried::Needs(PhoneNeed::Https { url: link })
+                Tried::Needs(PhoneNeed::Https { url: link, admin: machine.not_admin })
             }
+        }
+    }
+
+    /// Given out, it is there once a phone can open it: until then it would show an empty page.
+    fn opens(&self, turn: u64, machine: &Machine, name: &str, port: u16) -> Tried {
+        let since = {
+            let mut now = self.now();
+            if now.turn != turn {
+                return Tried::Soon;
+            }
+            // It takes a while the first time, and that is said meanwhile.
+            (now.said.busy, now.said.needs, now.said.problem) = (true, None, None);
+            *now.opening.get_or_insert_with(Instant::now)
+        };
+        self.tell();
+        match machine.at.and_then(|at| self.inner.tools.opens(name, at, port)) {
+            Some(true) | None => Tried::Done,
+            Some(false) if since.elapsed() < OPENS => Tried::Opening,
+            Some(false) => Tried::Failed("Its address doesn’t open yet: Tailscale is still getting its certificate".into()),
         }
     }
 
@@ -345,7 +370,7 @@ impl Phone {
         }
         drop(now);
         Err(match ended {
-            Some(_) if denied => Tried::Needs(self.inner.tools.permission()),
+            Some(_) if denied => Tried::Needs(permission(tools)),
             Some(false) => Tried::Failed(words),
             Some(true) => Tried::Soon,
             None => match link.or(machine.sign_in) {
@@ -389,7 +414,7 @@ impl Phone {
             let Some(port) = served.ours(&name, self.inner.page) else { return Tried::Done };
             match tools.unserve(port) {
                 Ok(()) => {}
-                Err(said) if tailscale::is_denied(&said) => return Tried::Needs(tools.permission()),
+                Err(said) if is_denied(&said) => return Tried::Needs(permission(tools)),
                 Err(said) => return Tried::Failed(said),
             }
         }
@@ -455,6 +480,11 @@ impl Phone {
             listener(&said);
         }
     }
+}
+
+fn permission(tools: &Tailscale) -> PhoneNeed {
+    let Asking { user, ask, command } = tools.permission();
+    PhoneNeed::Permission { user, ask, command }
 }
 
 /// `https://name`, with its port where a browser needs it said.

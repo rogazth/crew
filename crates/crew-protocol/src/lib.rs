@@ -18,6 +18,7 @@ mod provider_servers;
 mod providers;
 mod sessions;
 mod shared;
+mod tailscale;
 mod turns;
 mod usage;
 pub use background::*;
@@ -34,6 +35,7 @@ pub use provider_servers::*;
 pub use providers::*;
 pub use sessions::*;
 pub use shared::*;
+pub use tailscale::*;
 pub use turns::*;
 pub use usage::*;
 
