@@ -87,7 +87,11 @@ export function OwnFolderPage({ scope, side }: { scope: Scope; side: TabSide }) 
         waiting
       >
         <Folders scope={scope} />
-        {standing === "empty" && !coming && !naming && inside.length === 0 && <Empty lead={<Thing name="files" size={30} />} title="This folder is empty" />}
+        {standing === "empty" && !coming && !naming && inside.length === 0 && (
+          <Empty lead={<Thing name="files" size={30} />} title="This folder is empty">
+            {takes && !gone && <Add scope={scope} look="raised" />}
+          </Empty>
+        )}
         {(files || coming) && <FilesPart scope={scope} side={side} />}
       </ListPage>
       <FolderAsks workspaceId={workspaceId} asks={asks} onClose={() => setAsks(null)} />
