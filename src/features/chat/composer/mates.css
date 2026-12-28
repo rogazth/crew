@@ -1,4 +1,4 @@
-/* The menu of a chat's subagents (TeamMenu.pretend.tsx): each on two lines, with what it is at and what it has spent on the right edge. */
+/* The menu of a chat's subagents (TeamMenu.tsx): each on two lines, with what it is at and what it has spent on the right edge. */
 /* As high as it can be, always: were it as high as what is in it, its foot would be a frame behind while that changes. */
 .mates-room {
   display: flex;
@@ -138,21 +138,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* At the foot of the window is the composer. */
-[data-look-corner]:has(.mates-look) {
-  top: 60px;
-  bottom: auto;
-}
 [data-phone] {
   .mates {
     --mate-high: 60px;
     max-height: none;
     flex: none;
-  }
-  [data-look-corner]:has(.mates-look) {
-    top: calc(var(--safe-top) + 60px) !important;
-    bottom: auto !important;
-    /* The drawer it is seen with has the whole window. */
-    z-index: 41;
   }
 }

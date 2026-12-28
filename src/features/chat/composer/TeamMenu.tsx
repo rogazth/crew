@@ -7,12 +7,12 @@ import { envOfSession } from "../../../lib/client/registry";
 import { tokenCount } from "../../../lib/context";
 import { modelLabel } from "../../../lib/models";
 import { agentsOn, useAgents } from "../../../state/models";
+import { useSessions } from "../../../state/sessions";
 import { openMate } from "../mate";
 import { Swap } from "../Swap";
 import { TalkLight } from "../TalkLight";
 import { useSteady } from "../useSteady";
 import { doingOf, isAt } from "./team";
-import { useMateRow } from "./teamLook";
 import "./mates.css";
 
 /** What the place of one that ends takes to close (mates.css). */
@@ -61,11 +61,11 @@ function useLast<T>(value: T, ended: boolean): T {
 }
 
 function Mate({ id, gone }: { id: string; gone: boolean }) {
-  const name = useMateRow(id, (row) => row?.name ?? "");
-  const provider = useMateRow(id, (row) => row?.provider ?? "");
-  const model = useMateRow(id, (row) => row?.model ?? "");
-  const tokens = useMateRow(id, (row) => row?.tokens);
-  const at = useLast(useMateRow(id, isAt), gone);
+  const name = useSessions(({ rows }) => rows[id]?.name ?? "");
+  const provider = useSessions(({ rows }) => rows[id]?.provider ?? "");
+  const model = useSessions(({ rows }) => rows[id]?.model ?? "");
+  const tokens = useSessions(({ rows }) => rows[id]?.tokens);
+  const at = useLast(useSessions(({ rows }) => isAt(rows[id])), gone);
   const listed = useAgents((state) => agentsOn(state, envOfSession(id)).listed);
   return (
     <Popover.Close data-row data-cover data-mate={gone ? undefined : id} title={name} className="mate" onClick={() => openMate(id)}>
@@ -89,8 +89,8 @@ function Mate({ id, gone }: { id: string; gone: boolean }) {
 /** The step it is at. Alone, so another step draws nothing else. */
 function Doing({ id, gone }: { id: string; gone: boolean }) {
   // Its turn is over just before it is said to have ended.
-  const over = useMateRow(id, (row) => !row?.turn) || gone;
-  const doing = useSteady(useLast(useMateRow(id, (row) => doingOf(row?.turn)), over));
+  const over = useSessions(({ rows }) => !rows[id]?.turn) || gone;
+  const doing = useSteady(useLast(useSessions(({ rows }) => doingOf(rows[id]?.turn)), over));
   return (
     <span data-doing className="mate-at">
       <TalkLight>

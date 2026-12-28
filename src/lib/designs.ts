@@ -1,8 +1,6 @@
 /** The `*.pretend.ts` that are designs and make up nothing, by where they are in src: what DESIGNS (pretend.ts) may ask for. Any other is acted out, and
  *  is empty in the phone's page (vite.config.ts). A sample is not a design, even if it is only seen when it is chosen. */
 export const DESIGN_FILES: readonly string[] = [
-  "features/chat/composer/TeamMenu.pretend.tsx",
-  "features/chat/composer/teamLook.pretend.ts",
   "features/face/whichEditor.pretend.ts",
   "features/settings/appearance/Appearance.pretend.tsx",
   "features/settings/appearance/Compact.pretend.tsx",

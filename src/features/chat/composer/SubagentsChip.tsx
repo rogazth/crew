@@ -3,15 +3,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { useShallow } from "zustand/shallow";
 import { Chip } from "../../../kit/Chip";
 import { DrawerHead } from "../../../kit/DrawerHead";
-import { isInCorner } from "../../../kit/inCorner";
 import { Mark } from "../../../kit/Mark";
 import { useSessions } from "../../../state/sessions";
 import { openMate } from "../mate";
 import { TalkLight } from "../TalkLight";
 import { follow, pushRest, type Places } from "./deck";
-import { SubagentsSheet } from "./SubagentsSheet";
 import { isAt, shownOf, teamOf, wordsOf, type Word } from "./team";
-import { useMateRow, useSample, useTeamLook } from "./teamLook";
+import { TeamMenu } from "./TeamMenu";
 import "./team.css";
 
 /** What a card takes to leave the deck (team.css). */
@@ -23,13 +21,11 @@ type Deck = { shown: readonly string[]; cards: readonly Held[]; words: readonly 
 
 const cardsOf = (shown: readonly string[]): Held[] => shown.map((id, at) => ({ id, at }));
 
-/** Whoever works for this chat now, as a deck of cards that opens a sheet of them. One alone opens as the chat it is. */
+/** Whoever works for this chat now, as a deck of cards that opens a menu of them. One alone opens as the chat it is. */
 export function SubagentsChip({ sessionId }: { sessionId: string }) {
-  const { Menu, Corner } = useTeamLook();
-  const sample = useSample(sessionId);
-  const ids = useSessions(useShallow(({ rows }) => teamOf(sample?.rows ?? rows, sessionId)));
-  const shown = useSessions(useShallow(({ rows }) => shownOf(ids, (id) => (sample?.rows ?? rows)[id]?.provider ?? "")));
-  const team = useSessions(useShallow(({ rows }) => ids.flatMap((id) => isAt((sample?.rows ?? rows)[id]) ?? [])));
+  const ids = useSessions(useShallow(({ rows }) => teamOf(rows, sessionId)));
+  const shown = useSessions(useShallow(({ rows }) => shownOf(ids, (id) => rows[id]?.provider ?? "")));
+  const team = useSessions(useShallow(({ rows }) => ids.flatMap((id) => isAt(rows[id]) ?? [])));
   const [deck, setDeck] = useState<Deck>({ shown: [], cards: [], words: [] });
   const [open, setOpen] = useState(false);
   const place = useRef<HTMLSpanElement>(null);
@@ -50,16 +46,11 @@ export function SubagentsChip({ sessionId }: { sessionId: string }) {
   useMoves(place, `${said(words)} ${ids.join(" ")} ${count}`);
 
   const alone = ids.length === 1 && !open;
-  const change = (next: boolean, { reason, event, cancel }: Popover.Root.ChangeEventDetails) => {
-    if (!next && reason !== "escape-key" && isInCorner(event)) cancel();
-    else if (next && alone) openMate(ids[0]!);
-    else setOpen(next);
-  };
   const loud = words.some(({ of }) => of !== "working");
   return (
     <span ref={place} className="contents">
       {count > 0 && (
-        <Popover.Root open={open} onOpenChange={change}>
+        <Popover.Root open={open} onOpenChange={(next) => (next && alone ? openMate(ids[0]!) : setOpen(next))}>
           <Popover.Trigger
             render={
               <Chip
@@ -88,16 +79,15 @@ export function SubagentsChip({ sessionId }: { sessionId: string }) {
             </span>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Positioner anchor={() => place.current?.closest(".writer") ?? null} side="top" sideOffset={8} collisionPadding={8} className={`no-drag z-40 w-(--anchor-width) ${Menu ? "mates-room" : ""}`}>
+            <Popover.Positioner anchor={() => place.current?.closest(".writer") ?? null} side="top" sideOffset={8} collisionPadding={8} className="mates-room no-drag z-40 w-(--anchor-width)">
               <Popover.Popup aria-label="Subagents" className="floats sheet team">
                 <DrawerHead />
-                {Menu ? <Menu key={sample?.of} ids={ids} /> : <SubagentsSheet ids={ids} />}
+                <TeamMenu ids={ids} />
               </Popover.Popup>
             </Popover.Positioner>
           </Popover.Portal>
         </Popover.Root>
       )}
-      {Corner && (open || alone) && <Corner sessionId={sessionId} />}
     </span>
   );
 }
@@ -114,7 +104,7 @@ const Lit = ({ text }: { text: string }) => (
 );
 
 function DeckCard({ id, at, over, gone }: { id: string; at: number; over: number; gone: boolean }) {
-  const provider = useMateRow(id, (row) => row?.provider ?? "");
+  const provider = useSessions(({ rows }) => rows[id]?.provider ?? "");
   return (
     <span data-card={id} data-gone={gone || undefined} className="deck-card" style={{ "--at": at, zIndex: over } as CSSProperties}>
       <Mark provider={provider} size={12} />

@@ -1,4 +1,4 @@
-// Who works for a chat, against the real daemon: a deck of cards under the writer that says how many are at what, opens the sheet of them, the
+// Who works for a chat, against the real daemon: a deck of cards under the writer that says how many are at what, opens the menu of them, the
 // same as the composer's other menus.
 import assert from "node:assert/strict";
 import { rm, writeFile } from "node:fs/promises";
