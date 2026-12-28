@@ -9,7 +9,7 @@ import { Thing } from "../kit/Thing";
 import { endPeek } from "../state/frame";
 import { usePlacesIn } from "../state/machineCan";
 import { matches, PHONE } from "../lib/media";
-import { PRETENDS } from "../lib/pretend";
+import { DESIGNS } from "../lib/pretend";
 import { openSettings } from "../state/settings";
 import { goBack, showInside, subviewOf, useSubviews } from "../state/subviews";
 import { activeTab, openPlace, stripOf, useTabs, type Place } from "../state/tabs";
@@ -62,7 +62,7 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
           {workspaceId && <UsageButton workspaceId={workspaceId} />}
           <div className="flex h-8 flex-none items-center">
             {/* Where Settings have a page for it, it is there. */}
-            {!PRETENDS && <AppearancePopover />}
+            {!DESIGNS && <AppearancePopover />}
             <IconButton icon="settings" label="Settings" onPointerEnter={getSettings} onClick={() => openSettings()} />
           </div>
         </div>

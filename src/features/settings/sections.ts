@@ -1,6 +1,6 @@
 import { ahead } from "../../kit/ahead";
 import type { IconName } from "../../kit/Icon";
-import { PRETENDS } from "../../lib/pretend";
+import { DESIGNS } from "../../lib/pretend";
 
 /** What is of the app itself, and what the agents have. */
 type Group = "App" | "Agents";
@@ -16,8 +16,8 @@ type Section = {
   notOnPhone?: boolean;
 };
 
-/** Acted out until crewd keeps what is chosen in them. */
-const ACTED: readonly Section[] = PRETENDS
+/** Only designs until crewd keeps what is chosen in them. */
+const DESIGNED: readonly Section[] = DESIGNS
   ? [
       { id: "appearance", group: "App", name: "Appearance", icon: "theme", page: ahead(() => import("./appearance/Appearance.pretend")) },
       { id: "notifications", group: "App", name: "Notifications", icon: "notifications", page: ahead(() => import("./notifications/Notifications.pretend")) },
@@ -27,7 +27,7 @@ const ACTED: readonly Section[] = PRETENDS
 
 /** What Settings has, in the order of its list, those of a group together. One is added here and nowhere else. */
 const SECTIONS: readonly [...Section[], Section] = [
-  ...ACTED,
+  ...DESIGNED,
   { id: "providers", group: "Agents", name: "Providers", icon: "providers", page: ahead(() => import("./providers/Providers")) },
   { id: "connectors", group: "Agents", name: "Connectors", icon: "connectors", page: ahead(() => import("./connectors/Connectors")) },
   { id: "devices", group: "Agents", name: "Devices", icon: "responsive", page: ahead(() => import("./machines/Devices")) },

@@ -1,6 +1,7 @@
 // Compiles the page for the phone (scripts/phone-host.mjs) and gives it to it
-// only if it comes out whole: its types hold, it builds, and a browser draws
-// it. If not, the phone goes on with the one it has.
+// only if it comes out whole: its types hold, it builds with the designs and
+// nothing acted out (src/lib/pretend.ts), and a browser draws it. If not, the
+// phone goes on with the one it has.
 //
 // scripts/phone-host.mjs runs it by itself when the code changes and rests.
 import { spawnSync } from "node:child_process";
@@ -8,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync }
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { actedIn } from "./phone/acted.mjs";
 import { codeNow } from "./phone/code.mjs";
 import { dress } from "./phone/dress.mjs";
 import { drawn } from "./phone/drawn.mjs";
@@ -36,9 +38,9 @@ process.on("exit", () => rmSync(making, { recursive: true, force: true }));
 
 run("typescript/bin/tsc", ["--noEmit"]);
 // A build made elsewhere at the same time is not touched: this has a folder of its own.
-run("vite/bin/vite.js", ["build", "--outDir", making, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { VITE_PRETEND: "", CREW_WEB_DAEMON: "" });
+run("vite/bin/vite.js", ["build", "--outDir", making, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { VITE_PRETEND: "designs", CREW_WEB_DAEMON: "" });
 dress(making, name);
-const wrong = await drawn(making);
+const wrong = actedIn(making) ?? (await drawn(making));
 if (wrong) fail(wrong);
 
 renameSync(making, join(home, name));
