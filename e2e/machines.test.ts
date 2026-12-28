@@ -1,4 +1,4 @@
-// Settings' Machines: the list with this one first, the page of one, and adding one, from the person's Tailscale to its place in the workspace it was wanted
+// The computers in Settings' Devices: the list with this one first, the page of one, and adding one, from the person's Tailscale to its place in the workspace it was wanted
 // for. What is done on it over ssh is acted out in the app's main, so each trouble can be had: no ssh leaves the sandbox. The machine itself is
 // another crewd. With E2E_REMOTE_CREWD that one is older; with E2E_SHOTS=<dir> it leaves pictures there.
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import type { InstallInput } from "../src/lib/remotes.ts";
 import type { Workspace } from "../src/lib/types.ts";
 import { sections, settings } from "./connectors.ts";
-import { addRemote, enableSsh, launchCrew, remoteRequest, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, enableSsh, externalOpens, launchCrew, remoteRequest, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
 import { makeChat, makeService, startService, write } from "./notices.ts";
 
 const SHOTS = process.env.E2E_SHOTS;
@@ -18,11 +18,12 @@ let studio: RemoteDaemon;
 
 const page = () => settings(crew);
 const ofIt = () => crew.window.getByRole("dialog", { name: "Workspace settings" });
-const row = (name: string) => page().getByRole("list", { name: "Machines" }).getByRole("listitem").filter({ hasText: name });
+const row = (name: string) => page().getByRole("list", { name: "Computers" }).getByRole("listitem").filter({ hasText: name });
 const press = (key: string) => crew.window.keyboard.press(key);
-const adding = () => crew.window.getByRole("dialog", { name: "Add machine" });
+const adding = () => crew.window.getByRole("dialog", { name: "Add computer" });
 const next = (name: string) => adding().getByRole("button", { name, exact: true });
-const found = () => adding().getByRole("radiogroup", { name: "In your network" }).getByRole("radio");
+/** Those in the person's Tailscale. */
+const found = () => adding().getByRole("radio");
 
 async function shot(name: string) {
   if (!SHOTS) return;
@@ -30,7 +31,7 @@ async function shot(name: string) {
   for (const colorScheme of ["light", "dark"] as const) {
     await crew.window.emulateMedia({ colorScheme });
     await crew.window.waitForTimeout(350);
-// Taken by main: over Settings, Playwright's own waits for a frame that never comes under Xvfb.
+    // Taken by main: over Settings, Playwright's own waits for a frame that never comes under Xvfb.
     const png = await crew.app.evaluate(async ({ BrowserWindow }) => {
       const { webContents } = BrowserWindow.getAllWindows()[0]!;
       // The first ones may be of a moment before.
@@ -46,10 +47,10 @@ async function shot(name: string) {
   await crew.window.emulateMedia({ colorScheme: null });
 }
 
-async function openMachines() {
+async function openDevices() {
   if (!(await page().count())) await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Settings", exact: true }).click();
-  await sections(crew).getByRole("button", { name: "Machines" }).click();
-  await page().getByRole("heading", { name: "Machines", level: 1 }).waitFor();
+  await sections(crew).getByRole("button", { name: "Devices" }).click();
+  await page().getByRole("heading", { name: "Devices", level: 1 }).waitFor();
 }
 
 type Outcome = { fails: string; code: string; at: string; fix?: string } | { waits: true } | { host: string; port: number; token: string };
@@ -96,6 +97,10 @@ before(async () => {
   // Another that Crew does not know yet.
   studio = await addRemote(crew, "studio", { direct: true });
   await crew.request("remote_delete", { id: studio.id });
+  // A test that fails with a move under way does not keep the app open: whoever closes it here means to.
+  await crew.app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = () => Promise.resolve({ response: 1, checkboxChecked: false });
+  });
   await crew.app.evaluate(({ ipcMain }) => {
     for (const channel of ["remotes:tailnet", "remotes:ssh-hosts"]) ipcMain.removeHandler(channel);
     const device = (host: string, ip: string, more: object = {}) => ({ host, dns: `${host}.example.ts.net`, ip, os: "Linux", online: true, self: false, relay: false, reason: null, ...more });
@@ -111,20 +116,25 @@ after(async () => {
 });
 
 test("the list has this one first, and each says how it is and what it runs", async () => {
-  await openMachines();
+  await openDevices();
   await row("attic").getByText(/^On, version \d/).waitFor();
-  const lines = await page().getByRole("list", { name: "Machines" }).getByRole("listitem").allInnerTexts();
+  const lines = await page().getByRole("list", { name: "Computers" }).getByRole("listitem").allInnerTexts();
   assert.equal(lines.length, 2);
   assert.match(lines[0]!, /ersion \d/);
   assert.match(lines[1]!, /attic/);
-  assert.deepEqual(lines.map((line) => /\bCentral\b/.test(line)), [true, false], "the one that keeps everything says so");
+  assert.deepEqual(lines.map((line) => /Main computer/.test(line)), [true, false], "the one that keeps everything says so");
+  // It is said with its name too, and only of that one.
+  assert.equal(await page().getByRole("list", { name: "Computers" }).getByRole("button", { name: /, main computer$/ }).count(), 1);
+  // What that is, and where it is changed: under its card, which does not open its page.
+  const strip = page().getByRole("list", { name: "Computers" }).getByRole("listitem").first().getByRole("note", { name: "Main computer" });
+  await strip.getByText("Keeps your workspaces and connectors. Leave it on.").waitFor();
   await shot("machines");
   for (const name of ["this", "attic"]) {
-    const one = name === "attic" ? row("attic") : page().getByRole("list", { name: "Machines" }).getByRole("listitem").first();
+    const one = name === "attic" ? row("attic") : page().getByRole("list", { name: "Computers" }).getByRole("listitem").first();
     for (const figure of ["CPU", "Memory", "Disk"]) await one.getByRole("meter", { name: figure }).waitFor();
   }
   // There is nothing to change of this one but what it is.
-  await page().getByRole("list", { name: "Machines" }).getByRole("listitem").first().getByRole("button").first().click();
+  await page().getByRole("list", { name: "Computers" }).getByRole("listitem").first().getByRole("button").first().click();
   await page().getByRole("heading", { name: "About" }).waitFor();
   assert.equal(await page().getByRole("button", { name: /^More for/ }).count(), 0);
   await press("Escape");
@@ -159,7 +169,7 @@ test("the page of one: what is on it, and what it is called and how it is reache
   await page().getByRole("heading", { name: "The attic", level: 1 }).waitFor();
   const kept = await crew.request<{ id: string; name: string }[]>("remote_list");
   assert.equal(kept.find(({ id }) => id === attic.id)!.name, "The attic");
-  await page().getByRole("button", { name: "Back to Machines" }).click();
+  await page().getByRole("button", { name: "Back to Devices" }).click();
   await waitFor(() => row("The attic").getByRole("button", { name: "The attic", exact: true }).evaluate((one) => one === document.activeElement), { message: "the keys are on it" });
 });
 
@@ -202,9 +212,9 @@ test("the page of one: what it uses, with what was before, and the services that
 });
 
 test("what goes wrong says what to do, asks for what only the person knows, and is tried again", async () => {
-  await page().getByRole("button", { name: "Add machine" }).click();
+  await page().getByRole("button", { name: "Add computer" }).click();
   await found().first().waitFor();
-  assert.deepEqual((await found().allInnerTexts()).map((text) => text.split("\n")[0]), ["studio", "falcon", "mini"], "those in Tailscale, and no phone");
+  assert.deepEqual((await found().allInnerTexts()).map((text) => text.split("\n")[0]), ["studio", "falcon", "mini"], "the computers in Tailscale, and no phone");
   assert.ok(await found().last().isDisabled());
   assert.equal(await adding().getByRole("textbox").count(), 0, "there is no address to type");
   await shot("add-choose");
@@ -235,6 +245,8 @@ test("what goes wrong says what to do, asks for what only the person knows, and 
   assert.equal(await found().nth(1).getAttribute("aria-checked"), "true", "it is still the one");
   await willBe({ waits: true });
   await next("Continue").click();
+  // In one line: what is done now, and how much of it.
+  await adding().getByRole("status").getByText("Installing").waitFor();
   await adding().getByText("37%").waitFor();
   await shot("add-setup");
   await press("Escape");
@@ -243,7 +255,7 @@ test("what goes wrong says what to do, asks for what only the person knows, and 
   assert.equal((await crew.request<unknown[]>("remote_list")).length, 1);
 });
 
-test("without Tailscale, or with nobody else in it, adding one says what to do and goes on by itself", async () => {
+test("without Tailscale Devices only offers to install it, and signed out to sign in, in the same place; turned off or with nobody else in it, adding one says what to do, and all goes on by itself", async () => {
   type Net = { state: string; account: string | null; message: string | null; devices: object[] };
   const tailnetIs = (net: Net) =>
     crew.app.evaluate(({ ipcMain }, now) => {
@@ -253,20 +265,58 @@ test("without Tailscale, or with nobody else in it, adding one says what to do a
       if (now) handlers.set("remotes:tailnet", () => now);
     }, net);
   await tailnetIs({ state: "missing", account: null, message: "Tailscale is not installed", devices: [] });
-  await page().getByRole("button", { name: "Add machine" }).click();
-  await adding().getByRole("heading", { name: "Your machines find each other over Tailscale" }).waitFor();
-  await next("Get Tailscale").waitFor();
-  await shot("add-missing");
-  await tailnetIs({ state: "stopped", account: null, message: "Tailscale is signed out", devices: [] });
-  await adding().getByRole("heading", { name: "Tailscale is signed out" }).waitFor();
+  // It is all there is in Devices, and only the way to it is offered. It is looked for as the page is opened.
+  await sections(crew).getByRole("button", { name: "Providers" }).click();
+  await page().getByRole("heading", { name: "Providers", level: 1 }).waitFor();
+  await openDevices();
+  await page().getByText("Connect your computers and your phone").waitFor();
+  const nothingElse = async () => {
+    assert.equal(await page().getByRole("list", { name: "Computers" }).count(), 0, "no computers");
+    assert.equal(await page().getByRole("region", { name: "Your chats on your phone" }).count(), 0, "no banner");
+    assert.equal(await page().getByRole("button", { name: "Add computer" }).count(), 0, "nothing to add to");
+  };
+  const install = page().getByRole("button", { name: "Install Tailscale" });
+  const signIn = page().getByRole("button", { name: "Sign in to Tailscale" });
+  const title = page().getByText("Connect your computers and your phone");
+  await nothingElse();
+  await shot("without-tailscale");
+  const were = await title.boundingBox();
+  await install.click();
+  // Nobody can be asked for a password in here. All it goes through is in tailscale-setup.test.ts.
+  await page().getByText("Run this in a terminal").waitFor();
+  assert.equal(await install.count(), 0, "what is awaited is said where the button was");
+  assert.deepEqual(await title.boundingBox(), were, "waiting, nothing moves");
+  await page().getByRole("button", { name: "Cancel" }).click();
+  await install.waitFor();
+  const signedOut = { state: "signedOut", account: null, message: "Tailscale is signed out", devices: [] };
+  await tailnetIs(signedOut);
+  await signIn.waitFor();
+  await nothingElse();
+  assert.deepEqual(await title.boundingBox(), were, "only the button's words change");
+  await shot("signed-out");
   await tailnetIs({ state: "running", account: "ana@example.com", message: null, devices: [] });
-  await adding().getByRole("heading", { name: "No other machine in your network" }).waitFor();
+  await page().getByRole("list", { name: "Computers" }).waitFor();
+  // Signed out of while it is looked at, it goes back by itself.
+  await tailnetIs(signedOut);
+  await signIn.waitFor();
+  await nothingElse();
+  // Only turned off, the computers are there.
+  await tailnetIs({ state: "stopped", account: null, message: "Tailscale is not running", devices: [] });
+  await page().getByRole("list", { name: "Computers" }).waitFor();
+  await page().getByRole("button", { name: "Add computer" }).click();
+  await adding().getByRole("heading", { name: "Tailscale is off" }).waitFor();
+  await tailnetIs({ state: "running", account: "ana@example.com", message: null, devices: [] });
+  await adding().getByRole("heading", { name: "No new computers in your Tailscale network" }).waitFor();
   await adding().getByText("ana@example.com").waitFor();
   await shot("add-alone");
+  await next("Add in Tailscale").click();
+  await waitFor(async () => (await externalOpens(crew)).includes("https://login.tailscale.com/admin/machines"), { message: "Tailscale's own page opens" });
   await crew.app.evaluate(({ ipcMain }) => {
     (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers.set("remotes:tailnet", (globalThis as unknown as { tailnet: unknown }).tailnet);
   });
+  // What is not in the list is told how to get there.
   await found().first().waitFor();
+  await next("Add in Tailscale").waitFor();
   await press("Escape");
   await adding().waitFor({ state: "detached" });
 });
@@ -283,6 +333,7 @@ test("one that is new is wanted for a workspace: it is there once it is in Crew,
   await ofIt().waitFor();
   await ofIt().getByRole("button", { name: "Add", exact: true }).click();
   await crew.window.getByRole("dialog", { name: "Add", exact: true }).getByRole("option", { name: "New machine" }).click();
+  await found().first().waitFor();
   await willBe({ host: "127.1", port: studio.port, token: studio.token });
   await adding().getByRole("radio", { name: /^studio/ }).click();
   await next("Continue").click();
@@ -301,7 +352,7 @@ test("one that is new is wanted for a workspace: it is there once it is in Crew,
 
 test("one that is off says so, comes back when it does, and is removed once it is asked", async () => {
   await press("Escape");
-  await openMachines();
+  await openDevices();
   await attic.stop();
   await row("The attic").getByText(/^Off/).waitFor({ timeout: 30_000 });
   await shot("machines-off");

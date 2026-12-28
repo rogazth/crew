@@ -1,4 +1,4 @@
-// Settings' Phone: what it gives, the steps to it, which tick themselves, how it is once it is on, and what can be in the way. Tailscale is a
+// Settings' Devices, on a phone: the code it scans, which turns it on by itself, and what can be in the way of it. Tailscale is a
 // stand-in (crates/crew-core/src/phone/tailscale-fake.sh): in a sandbox crewd looks for it, and for sudo, in the sandbox's own folder only. With E2E_SHOTS=<dir> it leaves pictures.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { sections, settings } from "./connectors.ts";
 import { externalOpens, launchCrew, waitFor, type Crew } from "./harness.ts";
+import { openPhone } from "./phone.ts";
 
 const SHOTS = process.env.E2E_SHOTS;
 let crew: Crew;
@@ -32,18 +33,28 @@ const inTailscale = (...phones: string[]) =>
     ipcMain.handle("remotes:tailnet", () => ({ state: "running", account: "ana@example.com", message: null, devices: [device("box", "Linux", true), ...names.map((name) => device(name, "iOS"))] }));
   }, phones);
 
-const part = () => settings(crew);
-const step = (name: string) => part().getByRole("list", { name: "Steps" }).getByRole("listitem", { name, exact: true });
-const button = (name: string | RegExp) => part().getByRole("button", { name, exact: true });
-const says = (words: string | RegExp) => part().getByText(words).waitFor();
+const list = () => settings(crew).getByRole("list", { name: "Computers" });
+const inPage = (name: string) => settings(crew).getByRole("button", { name, exact: true });
+const banner = () => settings(crew).getByRole("region", { name: "Your chats on your phone" });
+const dialog = () => crew.window.getByRole("dialog", { name: "On your phone" });
+const button = (name: string | RegExp) => dialog().getByRole("button", { name, exact: true });
+const says = (words: string | RegExp) => dialog().getByText(words).waitFor();
 const press = (name: string | RegExp) => button(name).click();
-const code = () => part().getByRole("img", { name: "Code to scan with your phone" });
 const status = () => crew.request<{ on: boolean; busy: boolean }>("phone_status");
-/** The computer's side is done: it is the phone's turn. */
-const phonesTurn = () => step("Tailscale on your phone").getByRole("img", { name: "Code to get Tailscale on your phone" }).waitFor();
-const cancel = async () => {
-  await press("Cancel");
-  await button("Set up").waitFor();
+const getCode = () => inPage("Show code").click();
+const leave = async () => {
+  await crew.window.keyboard.press("Escape");
+  await dialog().waitFor({ state: "detached" });
+};
+const code = () => dialog().getByRole("img", { name: "Code to scan with your phone" }).waitFor();
+const isOff = (message: string) => waitFor(async () => !(await status()).on && !(await status()).busy, { message });
+const hasTheKeys = (name: string) => waitFor(() => inPage(name).evaluate((one) => one === document.activeElement), { message: `the keys are on ${name}` });
+/** The window has nothing to turn it off with. */
+const undo = async () => {
+  if (await dialog().count()) await leave();
+  await crew.request("phone_off");
+  await isOff("it is off");
+  await waitFor(() => inPage("Show code").isEnabled(), { message: "its code can be asked for" });
 };
 
 async function shot(name: string) {
@@ -89,8 +100,8 @@ before(async () => {
   assert.ok(existsSync(at("calls")), "the machine's own Tailscale is not the one asked");
   await inTailscale();
   await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Settings", exact: true }).click();
-  await sections(crew).getByRole("button", { name: "Phone" }).click();
-  await button("Set up").waitFor();
+  await sections(crew).getByRole("button", { name: "Devices" }).click();
+  await waitFor(() => inPage("Show code").isEnabled(), { message: "its code can be asked for" });
 });
 
 after(async () => {
@@ -98,154 +109,181 @@ after(async () => {
   page?.close();
 });
 
-/** Each starts with it off, and Tailscale as it should be. */
+/** Each starts with it off, and Tailscale as it should be. The dialog is left first: while it is open it turns it on again by itself. */
 beforeEach(async () => {
-  for (const file of ["leaves", "silent", "signed", "web/443", "web/8443", "web/10443"]) await lose(file);
+  if (await dialog().count()) await leave();
+  for (const file of ["leaves", "silent", "signed"]) await lose(file);
   await put("state", "Running");
   await put("https");
   await put("operator");
   await inTailscale();
-  if (await button("Cancel").count()) await press("Cancel");
-  else if (await button("Turn off").count()) await turnOff();
-  await waitFor(async () => !(await status()).on && !(await status()).busy, { message: "it is off" });
-  await button("Set up").waitFor();
+  if ((await status()).on) await crew.request("phone_off");
+  await isOff("it is off");
+  for (const port of ["443", "8443", "10443"]) await lose(`web/${port}`);
+  await waitFor(() => inPage("Show code").isEnabled(), { message: "its code can be asked for" });
 });
 
-async function turnOff() {
-  await press("Turn off");
-  await crew.window.getByRole("dialog").getByRole("button", { name: "Turn off", exact: true }).click();
-  await button("Set up").waitFor();
-}
-
-test("set up step by step it says how to open it, and turned off, once asked, it is gone from the tailnet", async () => {
-  await says("Your chats and all your machines on your phone");
-  await shot("off");
-  await press("Set up");
-  await phonesTurn();
-  await step("Tailscale").getByText("ana@example.com").waitFor();
+test("its code is asked for once, which turns it on, and it stays on", async () => {
+  await shot("alone");
+  assert.equal(await list().getByRole("listitem").count(), 1, "only this computer");
+  const seen = async () => ({ at: await banner().boundingBox(), says: await banner().innerText() });
+  const was = await seen();
+  assert.ok(was.at!.y < (await list().boundingBox())!.y, "it is over the list");
+  await getCode();
+  await code();
   assert.equal((await readFile(at("web/443"), "utf8")).trim(), `http://127.0.0.1:${port}`);
-  await shot("get-tailscale");
-  await step("Tailscale on your phone").getByRole("button", { name: "Continue" }).click();
-  await step("Open it there").getByText("https://box.tail1.ts.net").waitFor();
-  await says("Tap Share, then Add to Home Screen");
-  await shot("open");
-  await press("Done");
-  await part().getByRole("list", { name: "Machines it reaches" }).getByRole("listitem").first().waitFor();
-  await code().waitFor();
   await says("https://box.tail1.ts.net");
-  await shot("on");
-  // Another one is only its own two steps, and leaving them turns nothing off.
-  await press("Add another phone");
-  await phonesTurn();
-  await press("Cancel");
-  await code().waitFor();
+  await button("Copy address").waitFor();
+  await says(/^Your phone needs Tailscale, signed in as/);
+  await shot("code");
+  await leave();
+  await hasTheKeys("Show code");
+  assert.ok((await status()).on, "leaving it turns nothing off");
+  assert.deepEqual(await seen(), was, "on or off, it is the same");
+
+  await getCode();
+  await code();
+  await press("Close");
+  await dialog().waitFor({ state: "detached" });
   assert.ok((await status()).on);
-  // It asks first.
-  await press("Turn off");
-  await crew.window.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
-  assert.ok((await status()).on);
-  await turnOff();
-  await waitFor(async () => !existsSync(at("web/443")), { message: "it is taken out" });
 });
 
-test("a phone that is in the person's Tailscale already ticks its step", async () => {
-  await press("Set up");
-  await phonesTurn();
+test("a phone in Tailscale is not one of the computers, nor one to add", async () => {
   await inTailscale("anas-iphone");
-  await step("Tailscale on your phone").getByText("anas-iphone").waitFor();
-  await step("Open it there").getByRole("img", { name: "Code to scan with your phone" }).waitFor();
+  await getCode();
+  await code();
+  await leave();
+  await inPage("Add computer").click();
+  const adding = crew.window.getByRole("dialog", { name: "Add computer" });
+  await adding.getByRole("heading", { name: "No new computers in your Tailscale network" }).waitFor();
+  assert.equal(await crew.window.getByText("anas-iphone").count(), 0);
+  await crew.window.keyboard.press("Escape");
+  await adding.waitFor({ state: "detached" });
+  assert.equal(await list().getByRole("listitem").count(), 1, "only this computer");
+  await shot("on");
+});
+
+test("on the phone it is not offered, on or off", async () => {
+  await getCode();
+  await code();
+  const { page: phone, close } = await openPhone(crew);
+  try {
+    const on = (name: string) => phone.getByRole("button", { name, exact: true });
+    await on("Settings").tap();
+    await phone.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Devices", exact: true }).tap();
+    const has = async () => {
+      await phone.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
+      await phone.getByRole("list", { name: "Computers" }).waitFor();
+      assert.equal(await phone.getByText("Your chats on your phone").count(), 0);
+      assert.equal(await on("Show code").count(), 0);
+    };
+    await has();
+    if (SHOTS) await phone.screenshot({ path: path.join(SHOTS, "cel-settings-on-the-phone.png") });
+    await undo();
+    await has();
+  } finally {
+    await close();
+  }
 });
 
 test("where something else is already open, it takes another address and leaves that one be", async () => {
   await put("web/443", "http://127.0.0.1:3000");
-  await press("Set up");
-  await phonesTurn();
+  await getCode();
+  await code();
   assert.ok(existsSync(at("web/8443")));
-  await cancel();
+  await undo();
   for (const other of ["8443", "10443"]) await put(`web/${other}`, "http://127.0.0.1:3000");
-  await press("Set up");
-  await says(/already opens something else/);
+  await getCode();
+  await says(/^The address your phone needs is taken by /);
   await shot("taken");
   await lose("web/8443");
-  await phonesTurn();
+  await code();
   assert.equal((await readFile(at("web/443"), "utf8")).trim(), "http://127.0.0.1:3000");
 });
 
 test("HTTPS is turned on in Tailscale's page, and it goes on by itself", async () => {
+  const opened = async () => (await externalOpens(crew)).filter((url) => url === "https://login.tailscale.com/f/serve?node=n1");
   await lose("https");
-  await press("Set up");
-  await step("HTTPS").getByRole("button", { name: "Turn on HTTPS" }).waitFor();
+  const said = await banner().innerText();
+  await getCode();
+  await says(/^Turn on HTTPS in the page that opened\./);
+  await waitFor(async () => (await opened()).length === 1, { message: "its page opens by itself" });
   await shot("https");
-  await press("Turn on HTTPS");
-  await waitFor(async () => (await externalOpens(crew)).includes("https://login.tailscale.com/f/serve?node=n1"), { message: "its page opens" });
-  await step("HTTPS").getByText("Waiting for Tailscale").waitFor();
+  // Left, the banner is the same as ever, and what is in the way is said again once it is asked for.
+  await leave();
+  assert.equal(await banner().innerText(), said);
+  await getCode();
+  await waitFor(async () => (await opened()).length === 2, { message: "it opens once for each time the code is asked for" });
+  // Back here for a while without it, it can be opened again.
+  await press("Open Tailscale again");
+  await waitFor(async () => (await opened()).length === 3, { message: "it opens again" });
   await put("https");
-  await phonesTurn();
+  await code();
 });
 
 test("whoever may not change Tailscale is let to once they press, or is told the command", async () => {
   await lose("operator");
-  await press("Set up");
-  await says(/^Only an administrator can change Tailscale on .+ Run this there, once:$/);
+  await getCode();
+  await says(/^Only an administrator can change Tailscale/);
   await says(/^sudo tailscale set --operator=/);
   await shot("permission-terminal");
   // From here on, one that asks for no password.
   await tool("sudo", '#!/bin/sh\nshift\nexec "$@"\n');
-  await cancel();
-  await press("Set up");
+  await undo();
+  await getCode();
   const allow = button(/^Let .+ change it too$/);
   await allow.waitFor();
   await shot("permission");
   assert.ok(!existsSync(at("operator")), "nothing is changed until it is pressed");
   await allow.click();
-  await phonesTurn();
+  await code();
 });
 
 test("signed out, turned off, away or not there, it says so and what to do", async () => {
   await put("state", "NeedsLogin");
-  await press("Set up");
+  await getCode();
   await says(/^Tailscale is signed out on /);
   await shot("sign-in");
-  await press("Sign in");
+  await press("Sign in to Tailscale");
   await waitFor(async () => (await externalOpens(crew)).includes("https://login.tailscale.com/a/1"), { message: "its page opens" });
   await put("signed");
-  await phonesTurn();
-  await cancel();
+  await code();
+  await undo();
 
   await put("state", "Stopped");
-  await press("Set up");
+  await getCode();
   await says(/^Tailscale is turned off on /);
   await shot("connect");
   await press("Turn it on");
-  await phonesTurn();
-  await cancel();
+  await code();
+  await undo();
 
   await put("silent");
-  await press("Set up");
-  await says(/^Open Tailscale on /);
+  await getCode();
+  await says(/^Tailscale isn’t running/);
   await shot("start");
   await lose("silent");
-  await phonesTurn();
+  await code();
 });
 
 test("what Tailscale refuses is said, and can be tried again", async () => {
   // The next call of `serve` fails, for a reason of its own.
   await tool("tailscale", `#!/bin/sh\n[ "$1 $2" = "serve --bg" ] && { echo 'error: listener already exists for port 443' >&2; exit 1; }\nexec "${at("tailscale")}" "$@"\n`);
-  await press("Set up");
+  await getCode();
   await says("listener already exists for port 443");
   assert.equal((await status()).on, false);
   await shot("failed");
   await tool("tailscale", `#!/bin/sh\nexec "${at("tailscale")}" "$@"\n`);
   await press("Try again");
-  await phonesTurn();
+  await code();
 });
 
 test("with nothing serving its page it is not given out", async () => {
   await new Promise((done) => page.close(done));
-  await press("Set up");
+  await getCode();
   await says(/^The page your phone opens isn’t running on /);
   await shot("page");
   assert.ok(!existsSync(at("web/443")));
   await new Promise<void>((done) => page.listen(port, "127.0.0.1", done));
-  await phonesTurn();
+  await code();
 });
