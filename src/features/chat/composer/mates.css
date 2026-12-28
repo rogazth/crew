@@ -1,0 +1,158 @@
+/* The menu of a chat's subagents (TeamMenu.pretend.tsx): each on two lines, with what it is at and what it has spent on the right edge. */
+/* As high as it can be, always: were it as high as what is in it, its foot would be a frame behind while that changes. */
+.mates-room {
+  display: flex;
+  height: min(340px, var(--available-height, 340px));
+  flex-direction: column;
+  justify-content: flex-end;
+  pointer-events: none;
+
+  &:not([data-closed]) > .sheet {
+    pointer-events: auto;
+  }
+}
+.mates {
+  --mate-high: 48px;
+  position: relative;
+  max-height: min(324px, calc(var(--available-height, 100vh) - 16px));
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+  scrollbar-width: none;
+}
+.mates-list {
+  position: relative;
+}
+/* The place of one that ends closes, and that of one that comes opens: the others and the menu go with it. */
+[data-place] {
+  height: var(--mate-high);
+
+  &[data-gone] {
+    height: 0;
+    overflow: hidden;
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      height 320ms var(--ease),
+      opacity 180ms;
+
+    &[data-late] {
+      animation: mate-in 320ms var(--ease);
+    }
+  }
+}
+@keyframes mate-in {
+  from {
+    height: 0;
+    overflow: hidden;
+    opacity: 0;
+  }
+}
+
+.mate {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: var(--mate-high);
+  flex-direction: column;
+  justify-content: center;
+  padding-inline: 10px;
+  border-radius: 8px;
+  gap: 2px;
+  text-align: left;
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 50%, transparent);
+  }
+}
+.mate-line {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  white-space: nowrap;
+}
+.mate-name {
+  overflow: hidden;
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--t1);
+  text-overflow: ellipsis;
+}
+.mate-at {
+  flex: none;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: right;
+
+  /* Always as wide, whatever the step: the name beside it is cut in one place. */
+  &[data-doing] {
+    width: 42%;
+    /* Many at once, and small. Where the light is they thin out less than in the chat, to what a quiet word has: they can always be read. */
+    color: color-mix(in srgb, var(--t1) 84%, transparent);
+  }
+  /* The dots of a line that is cut can go a little past the edge. */
+  .talk-light {
+    display: block;
+    margin-right: -3px;
+  }
+  .talk-light > span {
+    mask-image: linear-gradient(90deg, #000 33.33%, rgb(0 0 0 / 0.72) 50%, #000 66.67%);
+  }
+  .swap {
+    grid-template-columns: minmax(0, 1fr);
+
+    /* A line that is broken to be cut stays on the right edge; one that runs over is cut from the left. */
+    > span {
+      display: -webkit-box;
+      padding-right: 3px;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 1;
+      white-space: normal;
+      word-break: break-all;
+    }
+  }
+}
+.mate-under {
+  align-items: center;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--t2);
+}
+.mate-model {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+
+  > :first-child {
+    flex: none;
+  }
+}
+.mate-spent {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* At the foot of the window is the composer. */
+[data-look-corner]:has(.mates-look) {
+  top: 60px;
+  bottom: auto;
+}
+[data-phone] {
+  .mates {
+    --mate-high: 60px;
+    max-height: none;
+    flex: none;
+  }
+  [data-look-corner]:has(.mates-look) {
+    top: calc(var(--safe-top) + 60px) !important;
+    bottom: auto !important;
+    /* The drawer it is seen with has the whole window. */
+    z-index: 41;
+  }
+}

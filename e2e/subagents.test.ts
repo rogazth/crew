@@ -50,18 +50,15 @@ const shot = async (name: string) => {
 };
 const stop = (row: Session) => crew.request("turn_stop", { sessionId: row.id });
 
-/** It has come all the way: a busy machine shows few frames. */
-const isStill = (sheet: Locator) => waitFor(() => sheet.evaluate((sheet) => sheet.getAnimations().length === 0), { message: "the sheet is still" });
+/** It has come all the way, and so has who came to it: a busy machine shows few frames. The light over a step never ends. */
+const isStill = (sheet: Locator) => waitFor(() => sheet.evaluate((sheet) => sheet.getAnimations({ subtree: true }).every(({ timeline, effect }) => timeline !== document.timeline || effect!.getTiming().iterations === Infinity)), { message: "the sheet is still" });
 
-/** How a sheet over the composer is made. */
-const madeOf = (sheet: Locator, row: string) =>
-  sheet.evaluate((sheet, row) => {
-    const [first, scrolls] = [sheet.querySelector<HTMLElement>(row)!, sheet.firstElementChild!];
-    const [box, line] = [sheet.getBoundingClientRect(), first.getBoundingClientRect()];
-    const lead = first.querySelector("[data-lead]")!.getBoundingClientRect();
-    const [look, text] = [getComputedStyle(sheet), getComputedStyle(first)];
-    return { left: box.left, wide: box.width, foot: Math.round(box.bottom), row: [line.left, line.width, line.height], lead: [lead.left, lead.width], font: [text.fontSize, text.lineHeight, text.color, text.gap, text.padding, text.borderRadius], box: [look.padding, look.borderRadius, look.boxShadow, look.backgroundColor], most: getComputedStyle(scrolls).maxHeight };
-  }, row);
+/** Where a sheet over the composer is, and what it is drawn as. */
+const madeOf = (sheet: Locator) =>
+  sheet.evaluate((sheet) => {
+    const [box, look] = [sheet.getBoundingClientRect(), getComputedStyle(sheet)];
+    return { left: box.left, wide: box.width, foot: Math.round(box.bottom), box: [look.padding, look.borderRadius, look.boxShadow, look.backgroundColor] };
+  });
 
 test("one alone is said without its name, and opens as the chat it is", async () => {
   await start("The one with a name that would never fit in the middle of a sentence");
@@ -94,7 +91,7 @@ test("the deck opens into all of them, and closes with Escape, a press outside a
   await sheet().waitFor();
   assert.equal((await names())[0], "Asks");
   assert.equal((await names()).length, 5);
-  await sheet().getByText(/touch asked/).waitFor();
+  await sheet().getByRole("button", { name: /^Asks Needs you/ }).waitFor();
   await picturesOf(crew, "equipo-5-abierto");
   await crew.window.keyboard.press("Escape");
   await sheet().waitFor({ state: "detached" });
@@ -108,7 +105,7 @@ test("the deck opens into all of them, and closes with Escape, a press outside a
   await sheet().waitFor({ state: "detached" });
 });
 
-test("it is the sheet the / menu has, and the deck stays in its place under it", async () => {
+test("it is in the place of the / menu and drawn as it, and the deck stays in its place under it", async () => {
   const deck = () => chip().locator(".deck").boundingBox();
   const before = await deck();
   await chip().click();
@@ -117,7 +114,7 @@ test("it is the sheet the / menu has, and the deck stays in its place under it",
   assert.equal(await cards(), 3);
   await crew.window.mouse.move(5, 5);
   await isStill(sheet());
-  const mine = await madeOf(sheet(), "[data-mate]");
+  const mine = await madeOf(sheet());
   await shot("equipo-al-lado-a");
   await crew.window.keyboard.press("Escape");
   await sheet().waitFor({ state: "detached" });
@@ -126,8 +123,28 @@ test("it is the sheet the / menu has, and the deck stays in its place under it",
   await slash.waitFor();
   await isStill(slash);
   await shot("equipo-al-lado-b");
-  assert.deepEqual(mine, await madeOf(slash, "[role=option]"));
+  assert.deepEqual(mine, await madeOf(slash));
   await messageField(page()).fill("");
+});
+
+test("each has its lines on the same two edges, however long its name is, and says its model", async () => {
+  await chip().click();
+  await sheet().waitFor();
+  await isStill(sheet());
+  const edges = await sheet().locator("[data-mate]").evaluateAll((rows) =>
+    rows.map((row) => {
+      const box = (part: string) => row.querySelector(part)!.getBoundingClientRect();
+      return { edges: [box(".mate-name").left, box(".mate-model").left, box(".mate-at").right, row.clientHeight].map(Math.round), apart: box(".mate-at").left - box(".mate-name").right, model: row.querySelector(".mate-model")!.textContent, spent: row.querySelector(".mate-spent")?.textContent ?? "" };
+    }),
+  );
+  assert.equal(new Set(edges.map(({ edges }) => edges.join())).size, 1);
+  assert.equal(edges[0]!.edges[0], edges[0]!.edges[1]);
+  assert.ok(edges.every(({ apart }) => apart > 8));
+  assert.ok(edges.every(({ model }) => model === "Sonnet 5.5"), JSON.stringify(edges));
+  await crew.window.keyboard.press("Escape");
+  await sheet().waitFor({ state: "detached" });
+  // Only the first one, "Asks", has ended a turn: the rest have nothing to say yet, and say no zero.
+  assert.deepEqual(edges.map(({ spent }) => spent), ["20k tokens", "", "", "", ""]);
 });
 
 test("pressed many times in a row, the last press rules", async () => {
@@ -172,45 +189,35 @@ test("twelve: the same three cards, and a list that scrolls", async () => {
   await says("11 working, 1 needs you");
   assert.equal(await cards(), 3);
   assert.equal((await names()).length, 12);
+  // Each opens its place as it comes.
+  await isStill(sheet());
   await shot("equipo-12-abierto");
-  assert.ok(await sheet().locator(".sheet-rows").evaluate((list) => list.scrollHeight > list.clientHeight));
+  assert.ok(await sheet().locator(".mates").evaluate((list) => list.scrollHeight > list.clientHeight));
   await crew.window.keyboard.press("Escape");
   await sheet().waitFor({ state: "detached" });
 });
 
-test("each says the step it is at and since when, and another step moves nothing and draws only its row", async () => {
+test("each says the step it is at, and another step moves nothing and draws only its row", async () => {
   await chip().click();
   await sheet().waitFor();
-  const [quiet, busy] = await Promise.all(["Mate 11", "Mate 12"].map(async (name) => (await children()).find((row) => row.name === name)!));
+  const busy = (await children()).find(({ name }) => name === "Mate 12")!;
   const mate = (row: Session) => sheet().locator(`[data-mate="${row.id}"]`);
-  await mate(quiet!).scrollIntoViewIfNeeded();
-  await waitFor(async () => /\d/.test((await mate(quiet!).locator("[data-since]").textContent())!), { message: "it says how long" });
-  const room = await mate(quiet!).locator("[data-since]").evaluate((cell) => {
-    const long = cell.cloneNode(true) as HTMLElement;
-    long.firstElementChild!.textContent = "59 min 59 s";
-    cell.after(long);
-    const room = [long.scrollWidth, long.clientWidth];
-    long.remove();
-    return room;
-  });
-  assert.ok(room[0]! <= room[1]!, `the longest time fits: ${room}`);
-  await stop(busy!);
-  await mate(busy!).waitFor({ state: "detached" });
-  await tell(busy!, "steps 8 2500");
-  await mate(busy!).waitFor();
-  await mate(busy!).scrollIntoViewIfNeeded();
+  await stop(busy);
+  await mate(busy).waitFor({ state: "detached" });
+  await tell(busy, "steps 8 2500");
+  await mate(busy).waitFor();
+  await mate(busy).scrollIntoViewIfNeeded();
   await isStill(sheet());
   await sheet().evaluate((sheet) => {
     const seen = { steps: [] as string[], places: [] as string[], others: [] as string[] };
     (window as unknown as { seen: typeof seen }).seen = seen;
-    const places = () => JSON.stringify([...sheet.querySelectorAll("[data-mate], [data-mate] > *")].map((part) => { const box = part.getBoundingClientRect(); return part.matches("[data-since]") ? [box.left, box.width] : [box.left, box.top, box.width, box.height]; }));
+    const places = () => JSON.stringify([...sheet.querySelectorAll("[data-mate], .mate-line, .mate-line > *")].map((part) => { const box = part.getBoundingClientRect(); return [box.left, box.top, box.width, box.height]; }));
     const last = [...sheet.querySelectorAll<HTMLElement>("[data-mate]")].at(-1)!;
     seen.steps.push(last.querySelector("[data-doing]")!.textContent!);
     seen.places.push(places());
     new MutationObserver((changes) => {
       for (const { target, type } of changes) {
         const at = target instanceof Element ? target : target.parentElement!;
-        if (at.closest("[data-since]")) continue;
         if (!last.contains(at)) seen.others.push(`${type} ${at.outerHTML.slice(0, 120)}`);
       }
       const step = last.querySelector("[data-doing]")?.textContent;
@@ -226,15 +233,15 @@ test("each says the step it is at and since when, and another step moves nothing
   assert.equal(new Set(places).size, 1);
   assert.deepEqual(others, []);
   await picturesOf(crew, "equipo-pasos");
-  await waitFor(async () => (await children()).find(({ id }) => id === busy!.id)!.status !== "working", { message: "its turn is over", timeout: 60_000 });
-  await mate(busy!).waitFor({ state: "detached" });
+  await waitFor(async () => (await children()).find(({ id }) => id === busy.id)!.status !== "working", { message: "its turn is over", timeout: 60_000 });
+  await mate(busy).waitFor({ state: "detached" });
   await start("Mate 13");
   await waitFor(async () => (await names()).length === 12, { message: "twelve again" });
   await crew.window.keyboard.press("Escape");
   await sheet().waitFor({ state: "detached" });
 });
 
-test("Answer goes to who asks", async () => {
+test("pressed, who asks opens as the chat it is", async () => {
   await chip().click();
   await sheet().getByRole("button", { name: /Asks/ }).click();
   await crew.window.getByRole("tab", { name: "Asks", selected: true }).waitFor();

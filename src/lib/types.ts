@@ -69,6 +69,8 @@ export type Session = {
   lastEvent?: SessionLastEvent;
   /** The turn it is in, and the step it is at (a child's). Null or absent while none goes. */
   turn?: SessionTurn | null;
+  /** All it has read and written (a child's), in tokens; absent before its first turn ends and from an older daemon. */
+  tokens?: number;
   /** Letters no longer wake it (20 automatic turns in a row); the user's next message resumes it. */
   paused?: boolean;
   /** When it carries on by itself: its plan's limit cut its turn. Null while none does. */
