@@ -25,7 +25,8 @@ const rest = (provider: string) => list(`Other accounts of ${provider}`).getByRo
 const adder = () => crew.window.getByRole("dialog", { name: "Add provider" });
 const inAdder = (name: string) => adder().getByRole("button", { name, exact: true });
 const look = async (name: string) => {
-  await page().getByRole("combobox", { name: "Preview" }).click();
+  // It is in the window's corner, out of the page.
+  await crew.window.getByRole("combobox", { name: "Preview" }).click();
   await crew.window.getByRole("option", { name, exact: true }).click();
 };
 const machine = (name: string) => list("Machines").getByRole("listitem").filter({ hasText: name });

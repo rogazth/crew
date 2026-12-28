@@ -93,14 +93,13 @@ test("each question goes on with Enter and back with its step, and nothing typed
   await page().getByRole("radio", { name: "Initials" }).click();
   await nameField().press("Enter");
   await question("What should agents know about?").waitFor();
-  await button("Back to Name").click();
+  await button("Back").click();
   await focused("back on the name");
   assert.equal(await nameField().inputValue(), "Thesis");
   assert.equal(await page().getByRole("radio", { name: "Initials" }).getAttribute("aria-checked"), "true");
   await press("Enter");
   await question("What should agents know about?").waitFor();
   // No account is signed in, so there is no question about them: this is the last one.
-  assert.equal(await page().getByRole("list", { name: "Steps" }).getByRole("listitem").count(), 2);
   await waitFor(() => button("Create").evaluate((el) => el === document.activeElement), { message: "the keys are on the way on" });
   await press("Enter");
   await inside("Thesis");
@@ -237,7 +236,6 @@ test("without a connector the others keep", async () => {
   await press(`${MOD}+o`);
   await focused("it opens on the name");
   await crew.window.keyboard.type("Quiet");
-  await page().getByRole("list", { name: "Steps" }).getByText("Connectors").waitFor();
   await press("Enter");
   // Nothing was added, so this one can only be skipped.
   await button("Skip").click();

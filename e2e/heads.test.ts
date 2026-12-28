@@ -65,9 +65,9 @@ const SETTINGS: Stop[] = [
   ["Connectors", back],
   ["Add your own", () => press("Add your own")],
   ["Connectors", back],
-  ["Machines", () => section("Settings", "Machines")],
-  [hostname(), () => press(hostname(), region("Machines"))],
-  ["Machines", back],
+  ["Devices", () => section("Settings", "Devices")],
+  [hostname(), () => press(hostname(), region("Devices"))],
+  ["Devices", back],
 ];
 const WORKSPACE: Stop[] = [
   ["General", () => side("Workspace settings")],
@@ -80,6 +80,11 @@ const WORKSPACE: Stop[] = [
 before(async () => {
   crew = await prepare(await launchCrew());
   crew.window.setDefaultTimeout(30_000);
+  // Without it there would be no computers in Devices.
+  await crew.app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("remotes:tailnet");
+    ipcMain.handle("remotes:tailnet", () => ({ state: "running", account: "ana@example.com", message: null, devices: [] }));
+  });
   await crew.window.evaluate(watchHeads);
 });
 after(() => crew?.close());
