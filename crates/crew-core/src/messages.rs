@@ -751,7 +751,7 @@ mod tests {
     fn search_skips_a_quiet_line_and_the_kind_is_stored() {
         let store = store();
         let id = session(&store, "quiet");
-        let mut quiet = say(BlockRole::System, "Routine: marketplace sweep set up by Conductor");
+        let mut quiet = say(BlockRole::System, "Routine: marketplace sweep set up by Lead");
         quiet.kind = Some(crew_protocol::NoteKind::Quiet);
         let mut said = say(BlockRole::System, "Routine: marketplace sweep");
         said.kind = Some(crew_protocol::NoteKind::Note);

@@ -352,7 +352,7 @@ await session("landing", "bot", "Copywriter", { provider: "opencode", ago: 2 * 2
 // and a session it launched for the user. The daemon only makes subagents
 // through `delegate`, so they start as terminals and the database makes them
 // children of the lead once it stops.
-const conductor = await session("crew", "bot", "Conductor", {
+const leadBot = await session("crew", "bot", "Lead", {
   model: "claude-opus-5-5",
   description: "Splits the 0.4 release into subagents and stitches their reports.",
   status: "working",
@@ -363,13 +363,13 @@ async function child(parent, name, options) {
   row.parentId = parent.id;
   return row;
 }
-const scout = await child(conductor, "Scout", { model: "claude-sonnet-5-5", description: "Audit the dependencies for 0.4", ago: 9 * MIN });
-const flake = await child(conductor, "Flake hunter", { provider: "codex", model: "gpt-5.5-codex", description: "Find why W1 fails one run in five", status: "working" });
-const notes = await child(conductor, "Release notes", { provider: "opencode", description: "Draft the 0.4 release notes", status: "needs-input", ago: 2 * MIN });
-const port = await child(conductor, "Linux port", { provider: "grok", description: "Port the keymap tests to Linux", status: "error", ago: 6 * MIN });
-const spike = await child(conductor, "Bundle spike", { model: "claude-haiku-5-5", description: "Try splitting the chat bundle", status: "exited", ago: 20 * MIN });
+const scout = await child(leadBot, "Scout", { model: "claude-sonnet-5-5", description: "Audit the dependencies for 0.4", ago: 9 * MIN });
+const flake = await child(leadBot, "Flake hunter", { provider: "codex", model: "gpt-5.5-codex", description: "Find why W1 fails one run in five", status: "working" });
+const notes = await child(leadBot, "Release notes", { provider: "opencode", description: "Draft the 0.4 release notes", status: "needs-input", ago: 2 * MIN });
+const port = await child(leadBot, "Linux port", { provider: "grok", description: "Port the keymap tests to Linux", status: "error", ago: 6 * MIN });
+const spike = await child(leadBot, "Bundle spike", { model: "claude-haiku-5-5", description: "Try splitting the chat bundle", status: "exited", ago: 20 * MIN });
 const checklist = await session("crew", "terminal", "Release checklist", { description: "Walk through the release by hand", ago: 15 * MIN });
-checklist.launchedBy = conductor.id;
+checklist.launchedBy = leadBot.id;
 
 // The same from a session of the user's, not a bot: a terminal that delegated
 // two subagents and left shells running, so its Work panel fills up too.
@@ -436,7 +436,7 @@ await routine(tabsBot.id, "Nightly e2e", { kind: "cron", expression: "0 2 * * 1-
 // keeps the definitions and app-design.mjs starts some once the app is up
 // (seed-live.json): Web and API run, Worker crash-loops into crashed, Migrate
 // exits 1, Storybook is started and stopped, Docs preview never runs, and
-// Tunnel waits for the user to approve what Conductor asked for.
+// Tunnel waits for the user to approve what Lead asked for.
 async function processDef(name, command, { autoRestart = false, env = {} } = {}) {
   return rpc("process_create", { workspaceId: workspaces.crew.id, name, command, env, autoRestart });
 }
@@ -531,7 +531,7 @@ await rpc("state_set", {
   value: JSON.stringify({
     tabs: [
       ...crewSessions.slice(0, 6).map(sessionTab),
-      sessionTab(conductor),
+      sessionTab(leadBot),
       sessionTab(payments),
       { id: `file:${crewRepo}/README.md`, kind: "file", path: `${crewRepo}/README.md`, relative: "README.md" },
       { id: "browser:seed-linear", kind: "browser", url: "https://linear.app", title: "Linear" },
@@ -1023,12 +1023,12 @@ function settle(s, blocks, kind, outcome, { report = "", request = null, out = s
   out.push(`UPDATE sessions SET cursor = ${blocks.length} WHERE id = ${q(s.id)};`);
 }
 
-// ---------- orchestration: Conductor, its subagents and its background work ----------
+// ---------- orchestration: Lead, its subagents and its background work ----------
 
 for (const c of [scout, flake, notes, port, spike, schemaCheck, backfill]) {
   sql.push(`UPDATE sessions SET kind = 'child', parent_id = ${q(c.parentId)} WHERE id = ${q(c.id)};`);
 }
-sql.push(`UPDATE sessions SET launched_by = ${q(conductor.id)} WHERE id = ${q(checklist.id)};`);
+sql.push(`UPDATE sessions SET launched_by = ${q(leadBot.id)} WHERE id = ${q(checklist.id)};`);
 
 const JOBS = {
   scout: "Audit the dependencies for 0.4: what is outdated, what has advisories, and what we can bump without touching code. Report a table.",
@@ -1040,7 +1040,7 @@ const JOBS = {
 };
 const delegated = {};
 function delegate(c, prompt, ago) {
-  const id = mail(conductor, c, prompt, ago);
+  const id = mail(leadBot, c, prompt, ago);
   delegated[c.id] = { id, text: prompt };
   return [
     {
@@ -1050,8 +1050,8 @@ function delegate(c, prompt, ago) {
     { role: "system", text: `Delegated to subagent ${c.name} (${c.id})`, letter_id: id },
   ];
 }
-/** A subagent's first block: the prompt it was started on, as a letter from Conductor. */
-const started = (c, ago) => received(conductor, delegated[c.id].text, delegated[c.id].id, ago, { letterKind: "started" });
+/** A subagent's first block: the prompt it was started on, as a letter from Lead. */
+const started = (c, ago) => received(leadBot, delegated[c.id].text, delegated[c.id].id, ago, { letterKind: "started" });
 
 const SCOUT_REPORT = `Dependencies for 0.4: **4 safe bumps, 1 advisory, 1 to hold**.
 
@@ -1065,7 +1065,7 @@ const SCOUT_REPORT = `Dependencies for 0.4: **4 safe bumps, 1 advisory, 1 to hol
 
 \`npm audit\` flags \`tar-fs\` (moderate, via electron-builder): dev only, never shipped.`;
 
-const checklistLaunch = mail(conductor, checklist, JOBS.checklist, 32 * MIN);
+const checklistLaunch = mail(leadBot, checklist, JOBS.checklist, 32 * MIN);
 const backgroundTask = tool("Task", "Audit bundle size", {
   kind: "agent",
   description: "Audit bundle size",
@@ -1086,7 +1086,7 @@ const monitor = tool("Monitor", "Watch crewd for errors", { kind: "command", com
 const typecheck = tool("Bash", "Type check", { kind: "command", command: "npx tsc --noEmit", exitCode: 0, output: "" });
 const e2e = tool("Bash", "Run npm run e2e -- --grep W1", { kind: "command", command: "npm run e2e -- --grep W1", exitCode: 1, output: "Command running in background with ID: bg-e2e" });
 
-const conductorBlocks = [
+const leadBotBlocks = [
   { role: "user", text: "Ship 0.4: audit the deps, fix the flaky W1, write the release notes and get the keymap tests green on Linux. Use subagents.", ago: 40 * MIN },
   { role: "reasoning", text: "Four independent jobs, one per provider so they run side by side. A fifth, the bundle split, is a spike I can stop if it drags." },
   tool("TodoWrite", "Todos", {
@@ -1134,7 +1134,7 @@ const conductorBlocks = [
     }),
     ago: 12 * MIN,
   },
-  received(scout, SCOUT_REPORT, mail(scout, conductor, SCOUT_REPORT, 9 * MIN, { kind: "report", fromKind: "session" }), 9 * MIN, {
+  received(scout, SCOUT_REPORT, mail(scout, leadBot, SCOUT_REPORT, 9 * MIN, { kind: "report", fromKind: "session" }), 9 * MIN, {
     letterKind: "report",
     fromKind: "session",
   }),
@@ -1142,29 +1142,29 @@ const conductorBlocks = [
 // A peer bot in the same transcript as the subagents, a letter each way: the two kinds of party read differently.
 {
   const ask = "Could you review the W1 fix once Flake hunter pushes it? It touches the e2e harness, which you know better than I do.";
-  const [out] = letter(conductor, reviewer, ask, 11 * MIN, "queued");
+  const [out] = letter(leadBot, reviewer, ask, 11 * MIN, "queued");
   const reply = "Yes. Ping me with the commit. I'll check the lock wait doesn't hide a real hang.";
-  const at = conductorBlocks.findIndex((b) => b.letter_kind === "report");
-  const [out2] = letter(conductor, reviewer, "Could you also look at how the harness waits on the lock?", 9 * MIN, "queued");
+  const at = leadBotBlocks.findIndex((b) => b.letter_kind === "report");
+  const [out2] = letter(leadBot, reviewer, "Could you also look at how the harness waits on the lock?", 9 * MIN, "queued");
   const reply2 = "On it. I'll start with the retry loop.";
-  conductorBlocks.splice(at, 0, out, received(reviewer, reply, mail(reviewer, conductor, reply, 10 * MIN), 10 * MIN), out2, received(reviewer, reply2, mail(reviewer, conductor, reply2, 8 * MIN), 8 * MIN));
+  leadBotBlocks.splice(at, 0, out, received(reviewer, reply, mail(reviewer, leadBot, reply, 10 * MIN), 10 * MIN), out2, received(reviewer, reply2, mail(reviewer, leadBot, reply2, 8 * MIN), 8 * MIN));
 }
 const PORT_FAIL = "Its turn failed: grok exited with code 1\nWhat it said last:\n\nThe container has no `xkbcommon`, so the layout tests can't load a keymap. Installing it next.";
-conductorBlocks.push(
-  received(port, PORT_FAIL, mail(port, conductor, PORT_FAIL, 6 * MIN, { kind: "report", fromKind: "session" }), 6 * MIN, { letterKind: "report", fromKind: "session" }),
+leadBotBlocks.push(
+  received(port, PORT_FAIL, mail(port, leadBot, PORT_FAIL, 6 * MIN, { kind: "report", fromKind: "session" }), 6 * MIN, { letterKind: "report", fromKind: "session" }),
   {
     ...tool("mcp__crew__read_session", "Read Flake hunter", { kind: "crew", verb: "read_session", targets: [{ id: flake.id, name: flake.name, provider: "codex" }], count: 12 }),
     ago: 3 * MIN,
   },
 );
 const NOTES_ASK = "Which change leads the 0.4 notes?\n- Subagents: delegate work to any provider\n- Remote machines over Tailscale\n- Commands panel";
-conductorBlocks.push(
-  received(notes, NOTES_ASK, mail(notes, conductor, NOTES_ASK, 2 * MIN, { kind: "question", fromKind: "session" }), 2 * MIN, { letterKind: "question", fromKind: "session" }),
+leadBotBlocks.push(
+  received(notes, NOTES_ASK, mail(notes, leadBot, NOTES_ASK, 2 * MIN, { kind: "question", fromKind: "session" }), 2 * MIN, { letterKind: "question", fromKind: "session" }),
 );
 const steer = "The race is in `git worktree list` while the add is still writing. Wait on the lock file instead of polling.";
-const [steerSent, steerReceived] = letter(conductor, flake, steer, MIN, "steered");
-conductorBlocks.push(steerSent, tool("Edit", "Edit package.json", { kind: "edit", path: "package.json", added: 4, removed: 4 }, "pending"));
-transcript(conductor.id, conductorBlocks);
+const [steerSent, steerReceived] = letter(leadBot, flake, steer, MIN, "steered");
+leadBotBlocks.push(steerSent, tool("Edit", "Edit package.json", { kind: "edit", path: "package.json", added: 4, removed: 4 }, "pending"));
+transcript(leadBot.id, leadBotBlocks);
 
 const scoutBlocks = [
   started(scout, 37 * MIN),
@@ -1232,10 +1232,10 @@ const spikeBlocks = [
   { role: "system", text: "Stopped by Conductor. The session has exited; its transcript stays here." },
 ];
 transcript(spike.id, spikeBlocks);
-settle(spike, spikeBlocks, "exited", "stopped by Conductor");
+settle(spike, spikeBlocks, "exited", "stopped by Lead");
 
 const CHECKLIST = "Here's the order, one step at a time:\n\n1. `npm version minor`\n2. `git push --follow-tags`\n3. Wait for the notarize job\n4. Upload the DMG\n\nTell me when step 1 is done.";
-const checklistBlocks = [received(conductor, JOBS.checklist, checklistLaunch, 32 * MIN, { letterKind: "started" }), { role: "assistant", text: CHECKLIST }];
+const checklistBlocks = [received(leadBot, JOBS.checklist, checklistLaunch, 32 * MIN, { letterKind: "started" }), { role: "assistant", text: CHECKLIST }];
 transcript(checklist.id, checklistBlocks);
 settle(checklist, checklistBlocks, "turn", "completed", { report: CHECKLIST });
 sql.push(`UPDATE sessions SET user_seen = cursor WHERE id IN (${[flake, port, spike].map((c) => q(c.id)).join(", ")});`);
@@ -1251,7 +1251,7 @@ function background(sessionId, entries) {
   });
 }
 const VITE_LOG = ["", "  VITE v6.3.5  ready in 412 ms", "", "  ➜  Local:   http://localhost:5173/", ...Array.from({ length: 12 }, (_, i) => `${i % 2 ? "2:41:0" : "2:40:5"}${i % 10} [vite] hmr update /src/${["App.tsx", "index.css", "chrome/TabBar.tsx"][i % 3]}`)].join("\n");
-background(conductor.id, [
+background(leadBot.id, [
   {
     id: "task-bundle",
     command: "Audit bundle size",
@@ -1360,8 +1360,8 @@ background(payments.id, [
   { id: "bg-billing-tests", command: "npx vitest --watch src/billing", kind: "shell", startedAt: now - 19 * MIN, state: "running", toolCallId: migrationWatch.tool.callId, activity: "✓ 42 tests", stoppable: true, output: " ✓ src/billing/ledger.test.ts (42 tests) 31ms\n\n Waiting for file changes..." },
 ]);
 
-// Conductor wrote Tunnel itself: the Commands page says so.
-sql.push(`UPDATE processes SET created_by = ${q(conductor.id)} WHERE id = ${q(tunnel.id)};`);
+// Lead wrote Tunnel itself: the Commands page says so.
+sql.push(`UPDATE processes SET created_by = ${q(leadBot.id)} WHERE id = ${q(tunnel.id)};`);
 
 // ---------- orchestration at volume, from a session: spendo's Ledger rewrite ----------
 
