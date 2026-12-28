@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { mkdir } from "node:fs/promises";
 import { launchBrowser } from "./browser.ts";
+import type { Locator } from "playwright-core";
 import { sections, settings } from "./connectors.ts";
 import { addRemote, installFakeGrok, installFakeOpencode, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
 
@@ -18,9 +19,11 @@ const list = (name: string) => page().getByRole("list", { name, exact: true });
 const toFix = () => list("To fix").getByRole("listitem");
 /** A provider the person is signed in to. */
 const tray = (name: string) => page().getByRole("region", { name, exact: true });
-/** The account agents use, and the rest. */
-const lead = (provider: string) => tray(provider).getByRole("group");
-const rest = (provider: string) => list(`Other accounts of ${provider}`).getByRole("listitem");
+/** The cards of its accounts, and that of one of them. */
+const cards = (provider: string) => tray(provider).getByRole("group");
+const card = (provider: string, who: string) => tray(provider).getByRole("group", { name: who, exact: true });
+const star = (of: Locator) => of.getByRole("img", { name: "Default", exact: true });
+const names = (provider: string) => cards(provider).evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
 /** What adds a provider, or another account of one. */
 const adder = () => crew.window.getByRole("dialog", { name: "Add provider" });
 const inAdder = (name: string) => adder().getByRole("button", { name, exact: true });
@@ -65,21 +68,26 @@ test("what to fix comes first, and signing in again puts it with those that work
   await shot("whole");
   await button("Sign in to Codex again").click();
   await toFix().getByText("Finish in your browser").waitFor();
-  await lead("Codex").getByText("ana@acme.com").waitFor();
+  await card("Codex", "ana@acme.com").waitFor();
   assert.equal(await toFix().count(), 0);
 });
 
-test("each account says what is left of its limits, and a spent one that it is", async () => {
-  await lead("Claude").getByText("ana@acme.com").waitFor();
-  assert.equal(await lead("Claude").getByRole("meter", { name: "Claude, 5 hours, left" }).getAttribute("aria-valuenow"), "62");
-  await lead("Claude").getByText("(Max, default)").waitFor();
-  await lead("Claude").getByText("62%").waitFor();
-  await lead("Claude").getByText(/^Renews /).first().waitFor();
-  await rest("Claude").getByText("ana@example.com").waitFor();
-  await rest("Claude").getByText("Limit reached").waitFor();
-  await rest("Claude").getByText("(Pro)").waitFor();
+test("each account says what is left of the window that runs now, and the default one has a star", async () => {
+  const first = card("Claude", "ana@acme.com");
+  await first.waitFor();
+  assert.equal(await first.getByRole("meter", { name: "Claude, 5 hours, left" }).getAttribute("aria-valuenow"), "62");
+  assert.equal(await first.getByRole("meter").count(), 1);
+  await first.getByText("(Max)").waitFor();
+  await first.getByText("62% left").waitFor();
+  await star(first).waitFor();
+  const other = card("Claude", "ana@example.com");
+  // Its week is spent, and it is the 5 hours that are said.
+  await other.getByText("91% left").waitFor();
+  await other.getByText("(Pro)").waitFor();
+  assert.equal(await star(other).count(), 0);
   // Of a provider with one account there is no default to say, and what one is not signed in to is not here.
-  await lead("Codex").getByText("(Plus)").waitFor();
+  await card("Codex", "ana@acme.com").getByText("(Plus)").waitFor();
+  assert.equal(await star(tray("Codex")).count(), 0);
   assert.equal(await page().getByText("Grok").count(), 0);
   assert.equal(await button("Add").count(), 1);
 });
@@ -112,8 +120,7 @@ test("signing in by the browser: cancelled, failed, tried again and done", async
   await inAdder("Try Grok again").click();
   await adder().getByText("KXQF-RTWB").waitFor();
   await shot("add-waiting");
-  await lead("Grok").getByText("SuperGrok").waitFor();
-  await lead("Grok").getByText("ana@acme.com").waitFor();
+  await card("Grok", "ana@acme.com").getByText("(SuperGrok)").waitFor();
   await adder().waitFor({ state: "detached" });
 });
 
@@ -128,7 +135,7 @@ test("a code brought by hand, and one that is wrong", async () => {
   await adder().getByText("That code did not work").waitFor();
   await code.fill("a-longer-code");
   await code.press("Enter");
-  await rest("Claude").nth(1).getByText("ana@studio.example.com").waitFor();
+  await card("Claude", "ana@studio.example.com").waitFor();
   await shot("accounts");
 });
 
@@ -150,16 +157,18 @@ test("the default is another, and an account is signed out once it is asked", as
   assert.equal(await crew.window.getByRole("menuitem", { name: "Make default" }).count(), 0);
   await crew.window.keyboard.press("Escape");
   await button("More for ana@example.com").click();
+  const before = await names("Claude");
   await pick("Make default");
-  await lead("Claude").getByText("ana@example.com").waitFor();
-  await lead("Claude").getByText("(Pro, default)").waitFor();
-  assert.equal(await page().getByText("default)").count(), 1);
+  await star(card("Claude", "ana@example.com")).waitFor();
+  assert.equal(await star(page()).count(), 1);
+  // The star moved, and no card did.
+  assert.deepEqual(await names("Claude"), before);
   await button("More for ana@studio.example.com").click();
   await pick("Sign out");
   await crew.window.getByText("Sign out ana@studio.example.com?").waitFor();
-  assert.equal(await rest("Claude").count(), 2);
+  assert.equal(await cards("Claude").count(), 3);
   await pick("Sign out");
-  await waitFor(async () => (await rest("Claude").count()) === 1, { message: "it is gone" });
+  await waitFor(async () => (await cards("Claude").count()) === 2, { message: "it is gone" });
 });
 
 test("a key, and how each machine is", async () => {
@@ -178,8 +187,8 @@ test("a key, and how each machine is", async () => {
   await adder().getByText("That key did not work").waitFor();
   await key.fill("not-a-real-key");
   await key.press("Enter");
-  await lead("OpenCode").getByText("API key").waitFor();
-  await lead("OpenCode").getByText("No known limits").waitFor();
+  await card("OpenCode", "API key").waitFor();
+  assert.equal(await card("OpenCode", "API key").getByRole("meter").count(), 0);
   assert.ok(!(await crew.window.evaluate(() => JSON.stringify(localStorage))).includes("not-a-real-key"), "it is kept nowhere");
   await button("More for API key").click();
   await pick("Machines");
@@ -190,7 +199,7 @@ test("a key, and how each machine is", async () => {
   await machine("attic").getByText(/^Off/).waitFor({ timeout: 30_000 });
   await shot("machine-off");
   await button("Back to Providers").click();
-  await lead("OpenCode").waitFor();
+  await card("OpenCode", "API key").waitFor();
 });
 
 test("with no provider there is one thing to do, and what is not installed is put on this machine first", async () => {

@@ -20,6 +20,7 @@ import { ProviderPage } from "./ProviderPage";
 import { ProvidersLook } from "./ProvidersLook";
 import { ProviderTray } from "./ProviderTray";
 import { Tokens } from "./Tokens";
+import { whoOf } from "./words";
 
 const CARDS = PROVIDERS.map(({ id }) => ({ key: id, picture: <Mark provider={id} size={24} /> }));
 
@@ -49,7 +50,9 @@ function leftOf(accounts: readonly ProviderAccount[], all: readonly Left[]): Map
 function Listed() {
   const now = useMinute();
   const read = useProviders((state) => state.read);
-  const accounts = useProviders((state) => state.accounts);
+  const kept = useProviders((state) => state.accounts);
+  // By who they are, and not the default first: making another one the default moves its star, and no card.
+  const accounts = [...kept].sort((a, b) => whoOf(a).localeCompare(whoOf(b)) || a.id.localeCompare(b.id));
   const [adding, setAdding] = useState(false);
   const snapshots = Object.values(useProviderUse());
   const left = leftOf(accounts, plansLeft(snapshots.flatMap(({ readings }) => readings), now));
