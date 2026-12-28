@@ -375,3 +375,137 @@ test("one that is off says so, comes back when it does, and is removed once it i
   assert.equal(await crew.window.getByRole("dialog", { name: "Restart The studio?" }).count(), 0);
   await waitFor(() => more.isEnabled(), { message: "it is back", timeout: 30_000 });
 });
+
+test("the main computer is changed: which one, how it goes, and a move that was cut short is finished", async () => {
+  const look = async (name: string) => {
+    // Also over a dialog, which hides all else from who hears the page.
+    await crew.window.getByRole("combobox", { name: "Preview", includeHidden: true }).click();
+    await crew.window.getByRole("option", { name, exact: true, includeHidden: true }).click();
+  };
+  const moving = crew.window.getByRole("dialog", { name: "Change main computer" });
+  const radio = (name: RegExp) => moving.getByRole("radio", { name });
+  const make = moving.getByRole("button", { name: "Make main computer" });
+  const change = (name: string) => row(name).getByRole("note", { name: "Main computer" }).getByRole("button", { name: "Change" });
+  await openDevices();
+  const phone = crew.window.getByRole("dialog", { name: "On your phone" });
+  const showCode = page().getByRole("button", { name: "Show code" });
+  await look("Three computers");
+  await showCode.click();
+  await phone.getByRole("img", { name: "Code to scan with your phone" }).waitFor();
+  await press("Escape");
+  await phone.waitFor({ state: "detached" });
+  // From the one it is, with nothing chosen for the person.
+  await page().getByRole("note", { name: "Main computer" }).getByRole("button", { name: "Change" }).click();
+  await radio(/Now/).waitFor();
+  assert.ok(await make.isDisabled(), "it is that one already");
+  await radio(/^studio/).click();
+  await moving.getByText("Your phone gets a new code to scan").waitFor();
+  await shot("central-ask");
+  await press("Escape");
+  await moving.waitFor({ state: "detached" });
+
+  // From another one, which is chosen then.
+  await row("studio").getByRole("button", { name: "studio", exact: true }).click();
+  assert.equal(await page().getByRole("note", { name: "Main computer" }).count(), 0);
+  await page().getByRole("button", { name: "More for studio" }).click();
+  await crew.window.getByRole("menuitem", { name: "Make main computer" }).click();
+  await waitFor(() => radio(/^studio/).isChecked(), { message: "studio is chosen" });
+  await make.click();
+  await moving.getByRole("heading", { name: "Moving to studio" }).waitFor();
+  await moving.getByRole("heading", { name: "studio is your main computer" }).waitFor();
+  await moving.getByRole("img", { name: "Code to scan with your phone" }).waitFor();
+  await moving.getByRole("button", { name: "Done" }).click();
+  await moving.waitFor({ state: "detached" });
+  await page().getByRole("note", { name: "Main computer" }).getByRole("button", { name: "Change" }).waitFor();
+  await page().getByRole("button", { name: "Back to Devices" }).click();
+  await change("studio").waitFor();
+
+  // The one that is off can't be chosen, and it is said what stops meanwhile.
+  await look("Main computer is off");
+  const alert = page().getByRole("alert", { name: "Main computer" });
+  await alert.getByText("While studio is off, your connectors are paused").waitFor();
+  await alert.getByRole("button", { name: "Change" }).click();
+  assert.ok(await radio(/^studio/).isDisabled());
+  await press("Escape");
+  await moving.waitFor({ state: "detached" });
+  // The phone goes through it, and from there it is changed in a dialog in place of that one.
+  await showCode.click();
+  await phone.getByText("Your main computer, studio, is off.").waitFor();
+  await phone.getByRole("button", { name: "Change main computer" }).click();
+  await moving.waitFor();
+  await phone.waitFor({ state: "detached" });
+  await press("Escape");
+  await moving.waitFor({ state: "detached" });
+
+  // Under way there is no way out of it: nothing pressed closes it, or does anything under it.
+  await look("Moving");
+  await moving.getByRole("heading", { name: "Moving to studio" }).waitFor();
+  await moving.getByText("Keep the app open until it’s done").waitFor();
+  await moving.getByRole("group").getByRole("status").getByText("Moving your workspaces").waitFor();
+  // The foot is there still while it goes, and takes no press nor key.
+  assert.equal(await moving.locator("button:not([inert] *)").count(), 0, "nothing in it to press");
+  const tabs = await crew.window.getByRole("tab", { includeHidden: true }).count();
+  for (const key of ["Escape", "ControlOrMeta+k", "ControlOrMeta+t", "ControlOrMeta+w", "ControlOrMeta+,", "ControlOrMeta+1", "Tab", "Shift+Tab"]) await press(key);
+  await crew.window.mouse.click(12, 200);
+  assert.ok(await moving.evaluate((one) => one.contains(document.activeElement)), "the keys stay in it");
+  assert.equal(await crew.window.getByRole("dialog").count(), 1, "nothing else opened");
+  assert.equal(await crew.window.getByRole("tab", { includeHidden: true }).count(), tabs);
+  // Hidden meanwhile from who hears the page, as all that is under a dialog.
+  assert.equal(await crew.window.getByRole("heading", { name: "Devices", includeHidden: true }).count(), 1, "what is under it is as it was");
+  await shot("central-moving");
+
+  // Nor is the app closed without a question, once however many times it is told to.
+  const asked = await crew.app.evaluate(async ({ app, BrowserWindow, dialog }) => {
+    const was = dialog.showMessageBox;
+    const said: { message: string; buttons?: string[]; defaultId?: number }[] = [];
+    dialog.showMessageBox = (async (...all: unknown[]) => {
+      said.push(all.at(-1) as (typeof said)[number]);
+      await new Promise((then) => setTimeout(then, 300));
+      return { response: 0, checkboxChecked: false };
+    }) as typeof was;
+    app.quit();
+    BrowserWindow.getAllWindows()[0]!.close();
+    await new Promise((then) => setTimeout(then, 800));
+    dialog.showMessageBox = was;
+    return { said, windows: BrowserWindow.getAllWindows().length };
+  });
+  assert.equal(asked.windows, 1, "it is open still");
+  assert.deepEqual(asked.said.map(({ message, buttons, defaultId }) => [message, buttons![defaultId!]]), [["Your main computer is still moving.", "Keep open"]]);
+
+  // One that stops is not left closed in: it is tried again, or left for later, and Devices says so from then on.
+  await look("Move stops halfway");
+  await moving.waitFor({ state: "detached" });
+  await page().getByRole("note", { name: "Main computer" }).getByRole("button", { name: "Change" }).click();
+  await radio(/^studio/).click();
+  await make.click();
+  await moving.getByRole("heading", { name: "Move not finished" }).waitFor();
+  const again = moving.getByRole("button", { name: "Try again" });
+  await waitFor(() => again.evaluate((one) => one === document.activeElement), { message: "the keys are on it" });
+  await crew.window.mouse.click(12, 200);
+  assert.equal(await moving.count(), 1, "a press beside it is not the way out");
+  await shot("central-stuck");
+  await moving.getByRole("button", { name: "Finish later" }).click();
+  await moving.waitFor({ state: "detached" });
+  await alert.getByText("The move to studio isn’t finished. Your connectors are paused until it is.").waitFor();
+
+  // Taken up again it goes on by itself, also where the app was closed half way.
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await moving.getByRole("heading", { name: "Moving to studio" }).waitFor();
+  await crew.window.reload();
+  await moving.getByRole("heading", { name: "Moving to studio" }).waitFor();
+  await moving.getByRole("heading", { name: "studio is your main computer" }).waitFor();
+  await press("Escape");
+  await moving.waitFor({ state: "detached" });
+  await crew.window.reload();
+  await crew.window.getByRole("complementary", { name: "Sidebar" }).waitFor();
+  await crew.window.waitForTimeout(1500);
+  assert.equal(await moving.count(), 0, "once over it does not come back");
+
+  // Found stopped, it is what is seen first.
+  await openDevices();
+  await look("Move not finished");
+  await again.click();
+  await moving.getByRole("heading", { name: "studio is your main computer" }).waitFor();
+  await press("Escape");
+  await moving.waitFor({ state: "detached" });
+});
