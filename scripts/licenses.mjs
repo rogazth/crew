@@ -11,6 +11,9 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+/** Development packages that leave code of their own in what they build. */
+const BUILT_IN = new Set(["node_modules/tailwindcss", "node_modules/vite"]);
+
 const ROOT = path.resolve(import.meta.dirname, "..");
 const OUT = path.join(ROOT, "target", "licenses.txt");
 const LICENSE_FILE = /^((un)?licen[cs]e|copying|copyright|notice)([.-]|$)/i;
@@ -65,7 +68,7 @@ async function npmPackages() {
   const lock = JSON.parse(await readFile(path.join(ROOT, "package-lock.json"), "utf8"));
   const found = [];
   for (const [key, meta] of Object.entries(lock.packages ?? {})) {
-    if (!key || meta.dev || meta.link) continue;
+    if (!key || (meta.dev && !BUILT_IN.has(key)) || meta.link) continue;
     const dir = path.join(ROOT, key);
     if (!existsSync(path.join(dir, "package.json"))) continue;
     const manifest = JSON.parse(await readFile(path.join(dir, "package.json"), "utf8"));
