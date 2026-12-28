@@ -5,37 +5,40 @@ import { useLanding } from "../../../kit/useLanding";
 import { goInSettings } from "../../../state/settings";
 
 type DeviceCardProps = {
-  id: string;
+  /** Null: it has no page. */
+  id: string | null;
   name: string;
   tile: ReactNode;
   tag?: string | undefined;
   line: string;
-  bad: boolean;
+  bad?: boolean;
   /** One that is off lies flat. */
   off: boolean;
   title?: string | undefined;
   /** It was just come back from. */
-  from: boolean;
+  from?: boolean;
   /** At its end: what is done from here, or where it leads. */
-  end: ReactNode;
+  end?: ReactNode;
   /** What it does, between its name and its end where there is room. */
   glance?: ReactNode;
   children?: ReactNode;
 };
 
 /** One of the person's devices, in their list. All of it opens its page, but its control. */
-export function DeviceCard({ id, name, tile, tag, line, bad, off, title, from, end, glance, children }: DeviceCardProps) {
+export function DeviceCard({ id, name, tile, tag, line, bad = false, off, title, from = false, end, glance, children }: DeviceCardProps) {
   const open = useLanding<HTMLButtonElement>(from);
   return (
     <div role="listitem" title={title} className={`relative flex min-w-0 flex-col gap-3.5 rounded-r3 p-3.5 ${off ? "bg-frame shadow-[0_0_0_0.5px_var(--edge)]" : "bg-card shadow-lift"}`}>
-      <button
-        ref={open}
-        type="button"
-        aria-label={name}
-        onPointerEnter={({ currentTarget }) => sayCut(currentTarget.parentElement!.querySelector("[data-line]")!, currentTarget)}
-        className="absolute inset-0 rounded-r3 transition-colors duration-120 hover:bg-hover"
-        onClick={() => goInSettings(id)}
-      />
+      {id !== null && (
+        <button
+          ref={open}
+          type="button"
+          aria-label={name}
+          onPointerEnter={({ currentTarget }) => sayCut(currentTarget.parentElement!.querySelector("[data-line]")!, currentTarget)}
+          className="absolute inset-0 rounded-r3 transition-colors duration-120 hover:bg-hover"
+          onClick={() => goInSettings(id)}
+        />
+      )}
       {/* Over what opens it, and letting it through but for the control. In the dark, what stands on a card is lit one step more. */}
       <div className="pointer-events-none relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-3 [--card:var(--raised)] [&_button]:pointer-events-auto">
         {tile}

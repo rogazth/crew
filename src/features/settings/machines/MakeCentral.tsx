@@ -7,7 +7,7 @@ import { Spinner } from "../../../kit/Signal";
 import { StepStage } from "../../../kit/Steps";
 import { useCentral, useCentralMove, type Move } from "../../../state/centralMove";
 import { useMachinesSeen, type MachineNow } from "../../../state/machineList";
-import { usePhones } from "../../../state/phones";
+import { usePhoneStatus } from "../../../state/phone";
 import { Drawing } from "../drawings/Drawing";
 import { Doing } from "./Doing";
 import { Step } from "./Step";
@@ -57,14 +57,14 @@ export function MakeCentral({ machine, open, onDone }: { machine: MachineNow; op
 type Between = { from: MachineNow; to: MachineNow; onGo: () => void };
 
 function Asked({ from, to, onGo }: Between) {
-  const phones = usePhones().phones.length;
+  const phone = usePhoneStatus()?.on;
   const on = from.standing === "on";
   return (
     <Step words={`Use ${to.name} as Central?`} line="Central keeps your connectors and your list of workspaces for all your devices." art={<Drawing of="central" />} onGo={onGo}>
       <ul className="mx-auto flex max-w-84 flex-col gap-2.5">
         <Fact icon="connectors">{on ? "Your connectors move there and stay signed in" : `${from.name} is off, so your connectors pause until it is on again`}</Fact>
         <Fact icon="server">Keep {to.name} on: your other devices need it</Fact>
-        {phones > 0 && <Fact icon="phone">{phones > 1 ? "Your phones get" : "Your phone gets"} a new code to scan</Fact>}
+        {phone && <Fact icon="phone">Your phone gets a new code to scan</Fact>}
       </ul>
     </Step>
   );

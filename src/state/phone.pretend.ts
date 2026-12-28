@@ -2,6 +2,7 @@ import type { Act } from "../lib/client/acting";
 import { knows, linkOf } from "../lib/client/registry";
 import { remotesHost } from "../lib/host";
 import { ON_PHONE } from "../lib/phoneHost";
+import { phonesIn, thisPhone, type Phone } from "../lib/phones";
 import type { PhoneNeed, PhoneStatus } from "../lib/protocol";
 import { usePhone } from "./phone";
 import { NOBODY, useLooks, type Look } from "./looks";
@@ -59,10 +60,19 @@ async function goOn(envId: string) {
   const [next = null] = acting.needs;
   if (next) return void say(envId, { busy: false, needs: next, account: ["https", "taken", "page"].includes(next.kind) ? account : null });
   say(envId, { busy: false, ready: true, needs: null, address, account });
+  if (envId !== NOBODY) return;
+  // Someone reads the code.
+  await later(5000);
+  if (mine === acting.turn) usePhone.setState({ into: [IPHONE] });
 }
 
 /** What was asked of the person was done, wherever it is done. */
 function given(envId: string) {
+  const { seen, acts } = useLooks.getState();
+  if (envId === NOBODY && seen?.tailnet && seen.tailnet.state !== "running") {
+    say(envId, { busy: true });
+    return acts?.join();
+  }
   actingOf(envId).needs.shift();
   say(envId, { busy: true });
   void goOn(envId);
@@ -88,17 +98,22 @@ export const act: Act = async (method, params, envId, ask) => {
   else if (method === "phone_off") {
     actingOf(id).turn++;
     say(id, OFF);
+    if (id === NOBODY) usePhone.setState({ into: [] });
   } else if (method !== "phone_status") given(id);
   return actingOf(id).status;
 };
 
 const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/admin/dns" };
 /** What it runs into once it is turned on, in the looks where something is missing. */
-const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { https: [HTTPS], signedOut: [{ kind: "signIn", url: null }] };
+const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { https: [HTTPS], permission: [{ kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" }], missing: [{ kind: "install" }], signedOut: [{ kind: "signIn", url: null }] };
+
+const IPHONE: Phone = { id: "phone:iphone", name: "anas-iphone", kind: "ios", on: true };
+const PIXEL: Phone = { id: "phone:pixel", name: "pixel-9", kind: "android", on: false };
 
 /** How it is in one of the looks. */
 export function showPhone(look: Look) {
-  if (look === "real") return;
+  if (look === "real") return void readIn();
+  usePhone.setState({ into: look === "phones" ? [IPHONE, PIXEL] : [] });
   const acting = actingOf(NOBODY);
   acting.turn++;
   acting.needs = [...(NEEDS[look] ?? [])];
@@ -115,8 +130,20 @@ export function movePhone(name: string): string | null {
 /** A page of Tailscale was to be opened: here it is as if one had come back from it. */
 function opened(envId: string): boolean {
   if (envId !== NOBODY && knows(envId, "phone_status")) return false;
-  if (envId === NOBODY && useLooks.getState().seen?.tailnet?.state === "stopped") useLooks.getState().acts?.join();
-  else setTimeout(() => given(envId), 900);
+  setTimeout(() => given(envId), 900);
   return true;
 }
-usePhone.setState({ opened });
+
+/** Those that are in the person's Tailscale, as if each had opened it; on a phone, that one. */
+async function readIn() {
+  const net = ON_PHONE ? null : await remotesHost()?.tailnet().catch(() => null);
+  if (useLooks.getState().look === "real") usePhone.setState({ into: ON_PHONE ? [thisPhone(navigator.userAgent)] : phonesIn(net?.devices ?? []) });
+}
+function lookIn(): () => void {
+  const look = () => void (document.visibilityState === "visible" && useLooks.getState().look === "real" && readIn());
+  look();
+  const timer = setInterval(look, 10_000);
+  return () => clearInterval(timer);
+}
+export const isOn = () => actingOf(NOBODY).status.on;
+usePhone.setState({ opened, lookIn });

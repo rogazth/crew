@@ -3,53 +3,53 @@ import { Button } from "../../../kit/Button";
 import { Page, PageHead } from "../../../kit/Page";
 import { remotesHost } from "../../../lib/host";
 import { leftKey } from "../../../lib/left";
-import { isPhoneId, phoneTrouble } from "../../../lib/phones";
 import { NOBODY, useLooks } from "../../../state/looks";
 import { useMachinesSeen, useSaidHere } from "../../../state/machineList";
 import { watchMachineWork } from "../../../state/machineWork";
-import { watchPhone } from "../../../state/phone";
-import { usePhoneDoor, usePhones, watchTailnet } from "../../../state/phones";
+import { usePhone, usePhoneDoor, usePhoneStatus, watchPhone } from "../../../state/phone";
 import { goInSettings, useSettings } from "../../../state/settings";
 import { useBackToWorkspace } from "../back";
-import { Drawing } from "../drawings/Drawing";
 import { Looks } from "../Looks";
+import { OnPhone, PHONE } from "../phone/OnPhone";
 import { PhoneCard } from "../phone/PhoneCard";
-import { PhonePage } from "../phone/PhonePage";
+import { PhoneDialog } from "../phone/PhoneDialog";
 import { AddMachine } from "./AddMachine";
+import { Banner } from "./Banner";
 import { MachineCard } from "./MachineCard";
 import { MachinePage } from "./MachinePage";
 
-/** What is open inside it when that is none of them by its id. */
+/** What is open inside it when a computer is being added. */
 const NEW = "new";
 
-/** All that is in the person's network, computers and phones, this computer first: the list, or the page of one. */
+/** All that is in the person's network, computers and phones, this computer first: the list, or the page of a computer. */
 export default function Devices() {
   const inside = useSettings((state) => state.inside);
   const door = usePhoneDoor();
+  const lookIn = usePhone((state) => state.lookIn);
   useEffect(() => watchMachineWork(), []);
-  useEffect(() => watchTailnet(), []);
   useEffect(() => (door === null || door === NOBODY ? undefined : watchPhone(door)), [door]);
+  useEffect(() => lookIn?.(), [lookIn]);
   return (
     <>
-      {inside === null || inside === NEW ? <Listed adding={inside === NEW} /> : isPhoneId(inside) ? <PhonePage key={inside} id={inside} /> : <MachinePage key={inside} id={inside} />}
+      {inside === null || inside === NEW || inside === PHONE ? <Listed inside={inside} /> : <MachinePage key={inside} id={inside} />}
       <Looks />
     </>
   );
 }
 
-function Listed({ adding }: { adding: boolean }) {
+function Listed({ inside }: { inside: string | null }) {
   const machines = useMachinesSeen();
-  const { phones, known, status } = usePhones();
+  const on = usePhoneStatus()?.on === true;
+  const phones = usePhone((state) => state.into);
   const here = useSaidHere();
   const looked = useLooks((state) => state.look !== "real");
   const from = useSettings((state) => state.from);
   // Another is reached by the app, and not by a page of the browser.
   const able = remotesHost() !== undefined || looked;
-  const lone = able && known && machines.length === 1 && phones.length === 0;
-  const trouble = status ? phoneTrouble(status) : null;
+  const lone = able && machines.length === 1;
   const add = (
     <Button look="main" icon="plus" onClick={() => goInSettings(NEW)}>
-      Add device
+      Add computer
     </Button>
   );
   return (
@@ -57,25 +57,22 @@ function Listed({ adding }: { adding: boolean }) {
       <PageHead title="Devices" {...useBackToWorkspace()}>
         {able && !lone && add}
       </PageHead>
-      <div className="pt-7">
+      <div className="flex flex-col gap-3 pt-7">
         <div role="list" aria-label="Devices" className="flex flex-col gap-3">
           {machines.map((machine) => (
             <MachineCard key={machine.id} machine={machine} here={here} from={from === machine.id} />
           ))}
-          {phones.map((one) => (
-            <PhoneCard key={one.id} phone={one} trouble={trouble} from={from === one.id} />
-          ))}
+          {on && phones.map((phone) => <PhoneCard key={phone.id} phone={phone} />)}
         </div>
+        {lone && (
+          <Banner of="computer" title="Your agents on another computer" still={inside !== null}>
+            {add}
+          </Banner>
+        )}
+        <OnPhone still={inside !== null} />
       </div>
-      {lone && (
-        <div className="flex flex-col items-center px-2 pt-12 text-center">
-          <Drawing of="devices" still={adding} />
-          <h2 className="mt-5 font-medium text-pretty text-t1">Add your phone or another computer</h2>
-          <p className="mt-1 mb-5 max-w-72 text-label text-pretty text-t3">They share your chats over Tailscale, your private network</p>
-          {add}
-        </div>
-      )}
-      <AddMachine open={adding} />
+      <AddMachine open={inside === NEW} />
+      <PhoneDialog open={inside === PHONE} />
     </Page>
   );
 }

@@ -1,21 +1,18 @@
 import type { PhoneStatus } from "./protocol";
 import type { TailscaleDevice } from "./remotes";
 
-export type PhoneKind = "ios" | "android";
-/** A phone of the person's, as their Tailscale has it. With no `kind` it is only known that there is one. */
-export type Phone = { id: string; name: string; kind: PhoneKind | null; ip: string | null; on: boolean };
+type PhoneKind = "ios" | "android";
+/** A phone of the person's. */
+export type Phone = { id: string; name: string; kind: PhoneKind; on: boolean };
 
-const PREFIX = "phone:";
-export const isPhoneId = (id: string): boolean => id.startsWith(PREFIX);
+export const thisPhone = (agent: string): Phone => ({ id: "phone:this", name: "This phone", kind: /android/i.test(agent) ? "android" : "ios", on: true });
 
-/** The one there is when it can't be told which. */
-export const SOME_PHONE: Phone = { id: PREFIX, name: "Phone", kind: null, ip: null, on: true };
-export const thisPhone = (agent: string): Phone => ({ ...SOME_PHONE, id: `${PREFIX}this`, name: "This phone", kind: /android/i.test(agent) ? "android" : "ios" });
+/** How it is, in a line. */
+export const phoneLine = ({ kind, on }: Phone): string => `${on ? "On" : "Off"}, ${kind === "ios" ? "iOS" : "Android"}`;
 
-export const systemOf = (kind: PhoneKind | null): string | null => (kind === "ios" ? "iOS" : kind === "android" ? "Android" : null);
-
+/** Those in the person's Tailscale. */
 export function phonesIn(devices: readonly TailscaleDevice[]): Phone[] {
-  return devices.flatMap(({ os, host, ip, online }) => (/^(ios|android)$/i.test(os) ? [{ id: `${PREFIX}${ip}`, name: host, kind: os.toLowerCase() as PhoneKind, ip, on: online }] : []));
+  return devices.flatMap(({ os, host, ip, online }) => (/^(ios|android)$/i.test(os) ? [{ id: `phone:${ip}`, name: host, kind: os.toLowerCase() as PhoneKind, on: online }] : []));
 }
 
 /** Why no phone gets in, in a line, once they could. */
@@ -34,11 +31,4 @@ export function phoneTrouble({ on, ready, busy, needs, problem }: PhoneStatus): 
     default:
       return needs || problem ? "Can’t connect" : null;
   }
-}
-
-/** What taking one out does. They all come in by one door, which is what shuts. */
-export function removalOf(phones: readonly Phone[], { name }: Pick<Phone, "name">): { question: string; fact: string } {
-  if (phones.length < 2) return { question: `Remove ${name}?`, fact: "It can’t open your chats until you add it again. What your agents are doing goes on." };
-  const names = phones.map((one) => one.name);
-  return { question: "Remove all your phones?", fact: `They can only be removed together: ${names.slice(0, -1).join(", ")} and ${names.at(-1)} can’t open your chats until you add one again.` };
 }

@@ -3,18 +3,35 @@ import { client } from "../lib/client";
 import { subscribeLinks } from "../lib/client/registry";
 import { failureText } from "../lib/failure";
 import { openUrl } from "../lib/host";
+import type { Phone as PhoneIn } from "../lib/phones";
 import type { PhoneStatus } from "../lib/protocol";
+import { NOBODY, useLooks } from "./looks";
 import { machineAnswers } from "./machineAnswers";
+import { useKeeper } from "./machineList";
 
 type Phone = {
   /** How each machine is on letting the person's phones in, once it has said. */
   of: Readonly<Record<string, PhoneStatus>>;
-  /** The first one is on its way in: until it is, there is none. */
-  adding: boolean;
+  /** Those that opened it, once it is on. crewd can't tell yet which they are: in a release there are none. */
+  into: readonly PhoneIn[];
+  /** Keeps them current. The answer ends it. */
+  lookIn: (() => () => void) | null;
   /** Answers whether it took care of a page that was to be opened. Null in a release. */
   opened: ((envId: string) => boolean) | null;
 };
-export const usePhone = create<Phone>()(() => ({ of: {}, adding: false, opened: null }));
+export const usePhone = create<Phone>()(() => ({ of: {}, into: [], lookIn: null, opened: null }));
+
+/** Who lets phones in: the machine that keeps everything, or nobody while they are looked at another way. Null while it is not known. */
+export function usePhoneDoor(): string | null {
+  const looked = useLooks((state) => state.look !== "real");
+  const keeper = useKeeper();
+  return looked ? NOBODY : keeper;
+}
+/** How that one is on it. */
+export function usePhoneStatus(): PhoneStatus | undefined {
+  const door = usePhoneDoor();
+  return usePhone((state) => state.of[door ?? ""]);
+}
 
 /** How many times each has told it by itself: what was asked before that is old by then. */
 const told = new Map<string, number>();

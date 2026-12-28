@@ -4,12 +4,10 @@ import { Dialog, DialogBack, DialogFoot, DialogTitle } from "../../../kit/Dialog
 import { StepStage } from "../../../kit/Steps";
 import { PRETENDS } from "../../../lib/pretend";
 import { chooseAgain, endAdding, portIn, setUp, startAdding, targetIn, useAdding } from "../../../state/machineAdding";
-import { leavePhone, startPhone, usePhoneStep } from "../../../state/phoneAdding";
-import { usePhoneDoor } from "../../../state/phones";
 import { backToWorkspace, useSettings } from "../../../state/settings";
 import { useWorkspaces } from "../../../state/workspaces";
-import { getTailscale, openGuide } from "../network/tailscale";
-import { PhoneReady, PhoneSetup } from "../phone/PhoneSetup";
+import { InTailscale } from "../network/InTailscale";
+import { getTailscale } from "../network/tailscale";
 import { useChoices } from "./choices";
 import { ChooseStep } from "./ChooseStep";
 import { useQuestion } from "./question";
@@ -24,38 +22,29 @@ function shut(from: string | null = useAdding.getState().made?.id ?? null) {
 
 const none = { on: false, question: "", onStay: () => {}, onDiscard: () => {} };
 
-/** A device is added in steps: which one of those in the person's Tailscale, what is done for it, and that it is there. */
+/** A computer is added in steps: which one of those in the person's Tailscale, what is done for it, and that it is there. */
 export function AddMachine({ open }: { open: boolean }) {
   const adding = useAdding();
-  const { stage, trouble, port, ending, problem, shares, net, picked } = adding;
-  const step = usePhoneStep();
-  const door = usePhoneDoor();
-  const { phones, machine, none: nobody } = useChoices();
+  const { stage, trouble, port, ending, problem, shares, net } = adding;
+  const { none: nobody } = useChoices();
   const asks = useQuestion();
   const errand = useSettings((state) => state.errand);
   const place = useWorkspaces((state) => state.list.find(({ id }) => id === errand)?.name);
   useEffect(() => (open ? startAdding() : undefined), [open]);
-  const at = step ? (step.done ? 2 : 1) : stage === "choose" ? 0 : stage === "setup" ? 1 : 2;
-  const phone = phones.find(({ id }) => id === picked);
-  const able = portIn(port) !== null && (stage === "choose" ? phone !== undefined || targetIn(adding) !== null : trouble !== null);
+  const able = portIn(port) !== null && (stage === "choose" ? targetIn(adding) !== null : trouble !== null);
   // It goes on that workspace, unless it was found out that it can’t.
   const goesOn = errand !== null && (PRETENDS || shares !== false);
 
   const end = async () => (await endAdding(errand)) && shut();
   const go = () => {
-    if (step) {
-      if (step.done) shut(step.phone.id);
-    } else if (stage === "done") void end();
-    else if (!able) return;
-    else if (stage === "choose" && phone && door !== null) startPhone(door, phone);
-    else void setUp();
+    if (stage === "done") void end();
+    else if (able) void setUp();
   };
-  const back = step ? (step.done ? null : leavePhone) : stage === "setup" ? () => void chooseAgain() : null;
-  const running = !step && stage === "setup" && !trouble;
+  const back = () => void chooseAgain();
   return (
     <Dialog
       open={open}
-      label={machine ? "Add machine" : "Add device"}
+      label="Add computer"
       width={480}
       tall={600}
       head={asks && <DialogTitle>{asks}</DialogTitle>}
@@ -65,60 +54,47 @@ export function AddMachine({ open }: { open: boolean }) {
           problem={problem}
           notice={null}
           start={
-            back &&
-            (running ? (
+            stage === "setup" && trouble ? (
+              <DialogBack onClick={back} />
+            ) : stage === "setup" ? (
               <Button small look="quiet" className="-ml-2.5" onClick={back}>
                 Cancel
               </Button>
-            ) : (
-              <DialogBack onClick={back} />
-            ))
+            ) : stage === "choose" && net?.state === "running" && !nobody ? (
+              <InTailscale look="quiet" className="-ml-2.5" />
+            ) : null
           }
         >
-          {at === 0 && net?.state === "missing" ? (
+          {stage === "choose" && net?.state === "missing" ? (
             <Button data-first small look="main" onClick={getTailscale}>
               Get Tailscale
             </Button>
-          ) : at === 0 && nobody ? (
-            <Button data-first small look="main" onClick={() => openGuide(machine)}>
-              How to add one
-            </Button>
-          ) : at === 0 ? (
+          ) : stage === "choose" && nobody ? (
+            <InTailscale data-first look="main" />
+          ) : stage === "choose" ? (
             <Button small look="main" disabled={!able} onClick={go}>
               Continue
             </Button>
-          ) : null}
-          {!step && stage === "setup" && trouble && (
-            <Button small look="main" disabled={!able} onClick={go}>
-              Try again
-            </Button>
-          )}
-          {at === 2 && (
-            <Button data-first autoFocus small look="main" busy={!step && (ending || (errand !== null && shares === null))} onClick={go}>
+          ) : stage === "setup" ? (
+            trouble && (
+              <Button small look="main" disabled={!able} onClick={go}>
+                Try again
+              </Button>
+            )
+          ) : (
+            <Button data-first autoFocus small look="main" busy={ending || (errand !== null && shares === null)} onClick={go}>
               {goesOn ? `Add to ${place ?? "workspace"}` : "Done"}
             </Button>
           )}
         </DialogFoot>
       }
       onSubmit={go}
-      onLeave={() => (step?.done || stage === "done" ? go() : shut())}
+      onLeave={() => (stage === "done" ? go() : shut())}
       asks={none}
       goesOn={() => useAdding.getState().made !== null || useSettings.getState().of === "workspace"}
     >
-      <StepStage of={step ? `phone ${at}` : stage} back={at === 0}>
-        {step ? (
-          step.done ? (
-            <PhoneReady step={step} onGo={go} />
-          ) : (
-            <PhoneSetup step={step} onGo={go} />
-          )
-        ) : stage === "choose" ? (
-          <ChooseStep onGo={go} />
-        ) : stage === "setup" ? (
-          <SetupStep onGo={go} />
-        ) : (
-          <ReadyStep onGo={go} />
-        )}
+      <StepStage of={stage} back={stage === "choose"}>
+        {stage === "choose" ? <ChooseStep onGo={go} /> : stage === "setup" ? <SetupStep onGo={go} /> : <ReadyStep onGo={go} />}
       </StepStage>
     </Dialog>
   );

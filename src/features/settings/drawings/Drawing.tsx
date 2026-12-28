@@ -46,22 +46,55 @@ const Laptop = () => (
   </>
 );
 
-/** A computer and a phone, with the same chat on both. */
-const Devices = () => (
+/** Another one, that stands: it has its slots and its light. */
+const Tower = () => (
+  <Solid d={puff(74, 104, 19, 2.5)} paint={GREEN} tilt={7} deep={5}>
+    <path d="M-17-29H17M-17-12H17" stroke={GREEN.edge} strokeWidth="9" strokeLinecap="round" />
+    <path d={disc(8)} transform="translate(13 28)" fill="#fff" />
+    <Shine d="M-32-31Q-32-46-18-47.5" paint={GREEN} />
+  </Solid>
+);
+
+/** A computer and another. */
+const Computers = () => (
   <>
-    <Piece at={[102, 74]} secs={1.7} turn={2}>
+    <Piece at={[98, 74]} secs={1.7} turn={2}>
       <Laptop />
     </Piece>
-    <Piece at={[188, 94]} secs={1.4} turn={4}>
-      <Solid d={puff(58, 100, 18, 2)} paint={VIOLET} tilt={9}>
-        <path d={puff(42, 78, 10, 1)} fill={VIOLET.edge} />
-        <path d={BUBBLE} transform="scale(.66)" fill="#fff" />
-        <path d="M-5-31h10" stroke={VIOLET.face} strokeWidth="5" strokeLinecap="round" />
-        <Shine d="M-24.5-28Q-25-44-11-45.5" paint={VIOLET} wide={3.5} />
+    <Piece at={[186, 90]} secs={1.4} turn={4}>
+      <Tower />
+    </Piece>
+    <Spark at={[196, 18]} secs={1.9} />
+    <Dot at={[16, 34]} paint={VIOLET} secs={1.5} />
+  </>
+);
+
+/** For a banner, whose lower edge cuts it: another computer. */
+const Computer = () => (
+  <>
+    <Piece at={[158, 88]} secs={1.7} turn={3}>
+      <g transform="scale(1.2)">
+        <Tower />
+      </g>
+    </Piece>
+    <Spark at={[92, 44]} secs={1.9} />
+    <Dot at={[214, 34]} paint={VIOLET} secs={1.5} />
+  </>
+);
+
+/** For a banner too: a phone, with a chat on it and what it answers. */
+const Phone = () => (
+  <>
+    <Piece at={[164, 98]} secs={1.7} turn={3}>
+      <Solid d={puff(84, 146, 24, 2)} paint={VIOLET} tilt={9} deep={5}>
+        <path d={puff(64, 120, 14, 1)} fill={VIOLET.edge} />
+        <path d={BUBBLE} transform="translate(0 -14) scale(.9)" fill="#fff" />
+        <path d="M-8-47h16" stroke={VIOLET.face} strokeWidth="6" strokeLinecap="round" />
+        <Shine d="M-36-44Q-37-66-18-67.5" paint={VIOLET} />
       </Solid>
     </Piece>
-    <Spark at={[192, 20]} secs={1.9} />
-    <Dot at={[18, 34]} paint={GREEN} secs={1.5} />
+    <Spark at={[98, 40]} secs={1.9} />
+    <Dot at={[218, 52]} paint={GREEN} secs={1.5} />
   </>
 );
 
@@ -125,7 +158,7 @@ const Central = () => (
   </>
 );
 
-const DRAWINGS = { devices: Devices, unplugged: Unplugged, ready: Ready, central: Central };
+const DRAWINGS = { computers: Computers, computer: Computer, phone: Phone, unplugged: Unplugged, ready: Ready, central: Central };
 export type DrawingName = keyof typeof DRAWINGS;
 
 /** What a moment of Devices is about, as a thing one could hold. It hardly moves, and only while it is seen. `still`: something is over it. */

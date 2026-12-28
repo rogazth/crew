@@ -39,7 +39,7 @@ export function Needed({ needs, envId, on, busy }: { needs: PhoneNeed; envId: st
     case "permission":
       return needs.ask === "terminal" ? (
         <Waits words={`Only an administrator can change Tailscale on ${on}. Run this there, once:`}>
-          <div className="flex w-full items-center gap-1 rounded-r2 bg-box py-1 pr-1 pl-2.5">
+          <div className="flex w-full items-center gap-1 rounded-r2 bg-box py-1 pr-1 pl-2.5 text-left">
             <code className="min-w-0 flex-1 font-mono text-label wrap-anywhere text-t1 select-text">{needs.command}</code>
             <CopyButton text={needs.command} />
           </div>
@@ -87,19 +87,17 @@ function Away({ words, does, busy, onOpen }: { words: string; does: string; busy
   const [opened, setOpened] = useState(false);
   return (
     <Words words={words}>
-      <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button
-          look={opened ? "raised" : "main"}
-          busy={busy && !opened}
-          onClick={() => {
-            setOpened(true);
-            onOpen();
-          }}
-        >
-          {does}
-        </Button>
-        {opened && <Waiting />}
-      </span>
+      <Button
+        look={opened ? "raised" : "main"}
+        busy={busy && !opened}
+        onClick={() => {
+          setOpened(true);
+          onOpen();
+        }}
+      >
+        {does}
+      </Button>
+      {opened && <Waiting />}
     </Words>
   );
 }

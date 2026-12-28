@@ -4,7 +4,7 @@ import { DEFAULT_PORT, INSTALL_JOB, type RemoteEnv, type Tailnet, type Tailscale
 import type { MachineNow } from "./machineList";
 import { useMachineUse } from "./machineUse";
 import { useMachineWork } from "./machineWork";
-import { showPhone } from "./phone.pretend";
+import { isOn, showPhone } from "./phone.pretend";
 import { useLooks, type Look } from "./looks";
 
 /** Acted out: the ways the person's machines and their Tailscale could be. None of them is there, and nothing real hears of it. */
@@ -27,14 +27,14 @@ const attic = other("attic", "Debian 13", "100.64.0.9");
 const device = (host: string, os: string, at: number, reason: string | null, more: Partial<TailscaleDevice> = {}): TailscaleDevice => ({ host, dns: `${host}.tail1a2b.ts.net`, ip: `100.64.0.${at}`, os, online: reason !== "Off", self: false, relay: false, reason, ...more });
 const net = (devices: TailscaleDevice[]): Tailnet => ({ state: "running", account: "ana@example.com", message: null, devices: [device("this-mac", "macOS", 2, "This Mac", { self: true }), ...devices] });
 const FOUND = [device("garage", "linux", 11, null), device("build-box", "linux", 12, null), device("old-tower", "linux", 13, "Off"), device("anas-iphone", "iOS", 20, "iOS isn’t supported")];
-const PIXEL = device("pixel-9", "android", 21, "Android isn’t supported");
 const LOFT = device("loft", "linux", 22, null);
 
 const THREE = [studio(), attic];
 const LOOKS: Record<Exclude<Look, "real">, { others: MachineNow[]; central?: string; tailnet: Tailnet | null }> = {
   three: { others: THREE, tailnet: net(FOUND) },
   ready: { others: THREE, tailnet: net(FOUND) },
-  phones: { others: THREE, tailnet: net([...FOUND, PIXEL]) },
+  phones: { others: THREE, tailnet: net(FOUND) },
+  permission: { others: THREE, tailnet: net(FOUND) },
   https: { others: THREE, tailnet: net(FOUND) },
   alone: { others: [], tailnet: net([]) },
   looking: { others: [], tailnet: null },
@@ -97,16 +97,15 @@ export const begin = () =>
       },
       join: () => void setTimeout(() => {
           const { look } = useLooks.getState();
-          if (look === "missing") show("three");
+          if (look === "missing") show(isOn() ? "ready" : "three");
           else if (look === "signedOut") show("ready");
         }, 2500),
-      more(machine) {
+      more() {
         const { look } = useLooks.getState();
         setTimeout(() => {
           const { seen, look: now } = useLooks.getState();
           const devices = seen?.tailnet?.devices ?? [];
-          const next = (machine ? [LOFT] : [PIXEL, LOFT]).find(({ ip }) => !devices.some((one) => one.ip === ip));
-          if (now === look && seen?.tailnet && next) useLooks.setState({ seen: { ...seen, tailnet: { ...seen.tailnet, devices: [...devices, next] } } });
+          if (now === look && seen?.tailnet && !devices.includes(LOFT)) useLooks.setState({ seen: { ...seen, tailnet: { ...seen.tailnet, devices: [...devices, LOFT] } } });
         }, 2500);
       },
     },

@@ -7,12 +7,8 @@ import { remotesHost } from "../lib/host";
 import { PRETENDS } from "../lib/pretend";
 import type { RemoteEnv } from "../lib/protocol";
 import { DEFAULT_PORT, INSTALL_JOB, type InstallStep, type Tailnet } from "../lib/remotes";
-import { phonesIn } from "../lib/phones";
 import { useLooks } from "./looks";
 import { shareWith } from "./machineShare";
-import { leavePhone } from "./phoneAdding";
-import { noteTailnet } from "./phones";
-import { useSettings } from "./settings";
 import { putOnMachine } from "./workspaceMachines";
 
 type Adding = {
@@ -21,12 +17,10 @@ type Adding = {
   net: Pick<Tailnet, "state" | "account" | "message"> | null;
   /** The machines in it. */
   found: Found[];
-  /** The one that was chosen: a machine by its key, a phone by its id. */
+  /** The one that was chosen, by its key. */
   picked: string | null;
   /** All that could be chosen, as it was last looked at. Null until there is a Tailscale to look in. */
   there: string[] | null;
-  /** Those that were there as this began: one that came since is new, even where any phone gets in by now. */
-  first: string[] | null;
   port: string;
   steps: Steps;
   trouble: Trouble | null;
@@ -42,7 +36,7 @@ type Adding = {
   ending: boolean;
   problem: string | null;
 };
-const FRESH: Adding = { stage: "choose", net: null, found: [], picked: null, there: null, first: null, port: String(DEFAULT_PORT), steps: {}, trouble: null, target: null, made: null, name: "", agents: [], shares: null, ending: false, problem: null };
+const FRESH: Adding = { stage: "choose", net: null, found: [], picked: null, there: null, port: String(DEFAULT_PORT), steps: {}, trouble: null, target: null, made: null, name: "", agents: [], shares: null, ending: false, problem: null };
 
 /** A machine on its way into Crew. */
 export const useAdding = create<Adding>()(() => FRESH);
@@ -66,16 +60,12 @@ export async function lookForMachines() {
   const [net, hosts] = seen ? [seen.tailnet, []] : host ? await Promise.all([host.tailnet().catch(failed), host.sshHosts().catch(() => [])]) : [AWAY, []];
   if (useLooks.getState().seen !== seen || get().stage !== "choose") return;
   if (!net) return set({ net, found: [], picked: null });
-  if (!seen && host) noteTailnet(net);
   const found = foundIn(net.devices, hosts, seen ? [] : inCrew());
-  // A workspace is put on a machine, and never on a phone.
-  const phones = useSettings.getState().errand === null ? phonesIn(net.devices) : [];
-  const now = net.state === "running" ? [...found.flatMap(({ key, off }) => (off === null ? [key] : [])), ...phones.map(({ id }) => id)] : null;
-  set(({ picked, there, first }) => ({
+  const now = net.state === "running" ? found.flatMap(({ key, off }) => (off === null ? [key] : [])) : null;
+  set(({ picked, there }) => ({
     net: { state: net.state, account: net.account, message: net.message },
     found,
     there: now,
-    first: first ?? now,
     // One that was waited for is the one, once it comes.
     picked: now?.find((id) => id === picked) ?? (there && now?.find((id) => !there.includes(id))) ?? null,
   }));
@@ -93,7 +83,6 @@ function keepLooking(): () => void {
   const other = useLooks.subscribe(({ look, seen }, before) => {
     if (look !== before.look) {
       // What was on its way was on its way there.
-      leavePhone();
       void stopSetup();
       set(({ net, found }) => ({ ...FRESH, net, found }), true);
     }
@@ -127,7 +116,6 @@ export function startAdding(): () => void {
   return () => {
     rest();
     stop?.();
-    leavePhone();
     void stopSetup();
   };
 }

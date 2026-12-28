@@ -1,22 +1,6 @@
-import { Icon } from "../../../kit/Icon";
-import { systemOf, type Phone } from "../../../lib/phones";
+import { phoneLine, type Phone } from "../../../lib/phones";
 import { DeviceCard } from "../machines/DeviceCard";
 import { PhoneTile } from "../machines/MachineTile";
 
-/** One of the person's phones, in the list of their devices. `trouble`: why it can't get in. */
-export function PhoneCard({ phone: { id, name, kind, on }, trouble, from }: { phone: Phone; trouble: string | null; from: boolean }) {
-  const how = on ? "On" : "Off";
-  const system = systemOf(kind);
-  return (
-    <DeviceCard
-      id={id}
-      name={name}
-      tile={<PhoneTile off={!on} size={40} />}
-      line={trouble ?? (system ? `${how}, ${system}` : how)}
-      bad={trouble !== null}
-      off={!on}
-      from={from}
-      end={<Icon name="chevron-right" size={14} className="mr-1 text-faint" />}
-    />
-  );
-}
+/** One of the person's phones, in the list of their devices: it came by itself, and there is nothing to do to it. */
+export const PhoneCard = ({ phone }: { phone: Phone }) => <DeviceCard id={null} name={phone.name} tile={<PhoneTile off={!phone.on} size={40} />} line={phoneLine(phone)} off={!phone.on} />;

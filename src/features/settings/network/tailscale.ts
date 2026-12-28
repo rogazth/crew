@@ -3,8 +3,8 @@ import { useLooks } from "../../../state/looks";
 
 /** Where Tailscale is got, for any computer. */
 export const DOWNLOAD = "https://tailscale.com/download";
-/** How a device gets into one's Tailscale, a phone or a computer, as Tailscale tells it. */
-const GUIDE = "https://tailscale.com/docs/features/access-control/device-management/how-to/set-up";
+/** The devices of the person's Tailscale, where one more is added. */
+const MACHINES = "https://login.tailscale.com/admin/machines";
 
 /** Its page, where it is got. What is under way there is seen here once it is. */
 export function getTailscale() {
@@ -13,8 +13,8 @@ export function getTailscale() {
   else void openUrl(DOWNLOAD);
 }
 /** The one that is added there shows up here by itself. */
-export function openGuide(machine: boolean) {
+export function addInTailscale() {
   const { seen, acts } = useLooks.getState();
-  if (seen) acts?.more(machine);
-  void openUrl(GUIDE);
+  if (seen) acts?.more();
+  void openUrl(MACHINES);
 }
