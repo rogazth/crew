@@ -5,7 +5,6 @@ import type { MachineNow } from "./machineList";
 import { useMachineUse } from "./machineUse";
 import { useMachineWork } from "./machineWork";
 import { showPhone } from "./phone.pretend";
-import { showTailscale } from "./tailscaleSetup.pretend";
 import { useLooks, type Look } from "./looks";
 
 /** Acted out: the ways the person's machines and their Tailscale could be. None of them is there, and nothing real hears of it. */
@@ -38,7 +37,6 @@ const LOOKS: Record<Exclude<Look, "real">, { others: MachineNow[]; central?: str
   alone: { others: [], tailnet: net([]) },
   looking: { others: [], tailnet: null },
   missing: { others: [], tailnet: { state: "missing", account: null, message: "Tailscale is not installed", devices: [] } },
-  installFails: { others: [], tailnet: { state: "missing", account: null, message: "Tailscale is not installed", devices: [] } },
   signedOut: { others: [], tailnet: { state: "signedOut", account: null, message: "Tailscale is signed out", devices: [] } },
   centralOff: { others: [studio(true), attic], central: "looked:studio", tailnet: net(FOUND) },
   unfinished: { others: THREE, tailnet: net(FOUND) },
@@ -59,7 +57,6 @@ function show(look: Look) {
   useLooks.setState({ look, seen: next && { others: next.others, central: next.central ?? LOCAL, tailnet: next.tailnet } });
   for (const { id, standing } of next?.others ?? []) if (standing === "on") useMachineUse.setState(({ of }) => ({ of: { ...of, [id]: { samples: samplesOf(id), load: { now: 1.4, cpus: 8 } } } }));
   showPhone(look);
-  showTailscale(look);
 }
 
 const later = (ms: number) => new Promise((next) => setTimeout(next, ms));
@@ -95,6 +92,11 @@ export const begin = () =>
         useMachineUse.setState(({ of }) => ({ of: { ...of, [made.id]: { samples: samplesOf(made.id), load: { now: 0.4, cpus: 8 } } } }));
         return { id: made.id, name, host: ip, port: DEFAULT_PORT, user: "", ssh: ip, token: "" } as RemoteEnv;
       },
+      join: () => void setTimeout(() => {
+          const { look } = useLooks.getState();
+          if (look === "missing") show("signedOut");
+          else if (look === "signedOut") show("three");
+        }, 2500),
       more() {
         const { look } = useLooks.getState();
         setTimeout(() => {

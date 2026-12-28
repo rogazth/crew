@@ -1,6 +1,6 @@
 import type { PhoneNeed } from "../../../lib/protocol";
 import { allowPhone, connectPhone, openForPhone } from "../../../state/phone";
-import { DOWNLOAD } from "../../../state/tailscaleSetup";
+import { DOWNLOAD } from "../network/tailscale";
 
 /** Where an admin turns HTTPS on, when the machine can't say the page of its own. */
 const CONSOLE = "https://login.tailscale.com/admin/dns";

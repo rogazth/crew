@@ -4,7 +4,7 @@ import type { InstallStep, RemoteEnv, Tailnet } from "../lib/remotes";
 import type { MachineNow } from "./machineList";
 
 /** How the person's machines and their Tailscale are looked at: as they are, or as one of the ways they could be, to see its screens. */
-export type Look = "real" | "three" | "alone" | "looking" | "missing" | "installFails" | "signedOut" | "https" | "permission" | "centralOff" | "unfinished";
+export type Look = "real" | "three" | "alone" | "looking" | "missing" | "signedOut" | "https" | "permission" | "centralOff" | "unfinished";
 
 /** What there is instead. The window's own machine is always the real one. */
 type Seen = {
@@ -20,7 +20,7 @@ type Looks = {
   /** Null: all as it is. */
   seen: Seen | null;
   /** Null in a release, which has no other look. */
-  acts: { show(look: Look): void; /** What is done to one of those machines, which is not there. */ machine(id: string, work: "restart" | "update" | "remove" | { name: string }): Promise<boolean>; /** Sets one up that is in that Tailscale. */ install(target: { name: string; ip: string; os: string }, say: (step: InstallStep) => void): Promise<RemoteEnv>; /** One more computer gets into that Tailscale, in a while. */ more(): void } | null;
+  acts: { show(look: Look): void; /** What is done to one of those machines, which is not there. */ machine(id: string, work: "restart" | "update" | "remove" | { name: string }): Promise<boolean>; /** Sets one up that is in that Tailscale. */ install(target: { name: string; ip: string; os: string }, say: (step: InstallStep) => void): Promise<RemoteEnv>; /** Tailscale was got, or signed in to. */ join(): void; /** One more computer gets into that Tailscale, in a while. */ more(): void } | null;
 };
 
 export const useLooks = create<Looks>()(() => ({ look: "real", seen: null, acts: null }));
