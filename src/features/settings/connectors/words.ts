@@ -33,13 +33,6 @@ export function lineOf(entry: Entry): string {
   return accounts.length === 1 ? whoOf(accounts[0]!) : `${accounts.length} accounts`;
 }
 
-/** The workspaces an account is for. Those this window does not know are not counted. */
-export function placesSaid(workspaces: string[] | null, known: readonly { id: string; name: string }[]): string {
-  if (workspaces === null) return "All workspaces";
-  const named = known.filter(({ id }) => workspaces.includes(id));
-  return named.length === 0 ? "No workspace" : named.length === 1 ? named[0]!.name : `${named.length} workspaces`;
-}
-
 /** Whether a workspace uses it. */
 export const isIn = ({ workspaces }: Pick<ConnectorAccount, "workspaces">, workspaceId: string): boolean => workspaces === null || workspaces.includes(workspaceId);
 

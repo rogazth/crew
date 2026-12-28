@@ -5,11 +5,11 @@ import { GroupButton } from "../../../kit/ButtonGroup";
 import { MenuItem, MenuPopup } from "../../../kit/Menu";
 import { More } from "../../../kit/More";
 import { PopCard } from "../../../kit/PopCard";
+import { WorkspacePicker } from "../../../kit/WorkspacePicker";
 import { flowKeyOf, useProviders, type ProviderAccount } from "../../../state/providerAccounts";
 import { goInSettings } from "../../../state/settings";
 import { showToast } from "../../../state/toasts";
-import { useWorkspaces } from "../../../state/workspaces";
-import { Pick } from "../connectors/WorkspacePicks";
+import { useWorkspaceRows } from "../../../state/workspaceRows";
 import { whoOf } from "./words";
 
 /** The ⋯ of an account. */
@@ -61,7 +61,7 @@ export function AccountMore({ account, several }: { account: ProviderAccount; /*
         </Menu.Root>
       )}
       <Popover.Root open={picks} onOpenChange={setPicks}>
-        <PopCard label={`Workspaces of ${who}`} anchor={spot} align="end" className="w-60">
+        <PopCard label={`Workspaces of ${who}`} anchor={spot} align="end" className="w-64">
           <WorkspacesOf account={account} />
         </PopCard>
       </Popover.Root>
@@ -71,18 +71,13 @@ export function AccountMore({ account, several }: { account: ProviderAccount; /*
 
 /** The workspaces whose agents use it in the place of the default one. */
 function WorkspacesOf({ account }: { account: ProviderAccount }) {
-  const list = useWorkspaces((state) => state.list);
+  const workspaces = useWorkspaceRows();
   const ways = useProviders((state) => state.ways)!;
   const [problem, setProblem] = useState<string | null>(null);
+  const flip = async (id: string | null) => id !== null && setProblem(await ways.setWorkspace(account, id, !account.workspaces.includes(id)));
   return (
     <>
-      <span className="px-2.5 pt-1.5 pb-1 text-label font-medium text-t3">Workspaces</span>
-      <div data-fade className="flex max-h-56 flex-col overflow-y-auto [scrollbar-width:none]">
-        {list.map(({ id, name }) => {
-          const on = account.workspaces.includes(id);
-          return <Pick key={id} name={name} on={on} onPick={async () => setProblem(await ways.setWorkspace(account, id, !on))} />;
-        })}
-      </div>
+      <WorkspacePicker several workspaces={workspaces} chosen={account.workspaces} onPick={(id) => void flip(id)} />
       {problem && (
         <span role="alert" className="px-2.5 py-1.5 text-label text-bad">
           {problem}

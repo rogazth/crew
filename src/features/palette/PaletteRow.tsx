@@ -4,14 +4,16 @@ import { Icon, type IconName } from "../../kit/Icon";
 import { LeadBox } from "../../kit/LeadBox";
 import { Signal } from "../../kit/Signal";
 import { Thing, type ThingName } from "../../kit/Thing";
+import { WorkspaceTile } from "../../kit/WorkspaceTile";
 import { useSessions } from "../../state/sessions";
+import { useWorkspaceLook } from "../../state/workspaceRows";
 import { ROW } from "./geometry";
 import type { Item, Window } from "./item";
 import { runsOf, type Run } from "../../lib/runs";
 
 type RowProps = {
   item: Item & { marks?: readonly number[]; excerpt?: Run[] };
-  window: Pick<Window, "Mark" | "Tile">;
+  window: Pick<Window, "Mark">;
   lit: boolean;
 } & Omit<ComponentProps<"div">, "children">;
 
@@ -53,12 +55,17 @@ export function PaletteRow({ item, window, lit, ...rest }: RowProps) {
 /** The places and what is in them have a picture of their own. */
 const THINGS: Partial<Record<IconName, ThingName>> = { library: "library", routines: "routines", services: "services", web: "browser", command: "terminal" };
 
-function Lead({ item: { lead }, window: { Mark, Tile } }: Pick<RowProps, "item" | "window">) {
+function Lead({ item: { lead }, window: { Mark } }: Pick<RowProps, "item" | "window">) {
   if ("chat" in lead) return <Mark id={lead.chat} size={18} />;
-  if ("workspace" in lead) return <Tile workspace={lead.workspace} size={18} />;
+  if ("workspace" in lead) return <Place id={lead.workspace} />;
   if ("file" in lead) return <FileIcon name={lead.file} />;
   const thing = THINGS[lead.icon];
   return thing ? <Thing name={thing} size={18} /> : <Icon name={lead.icon} />;
+}
+
+function Place({ id }: { id: string }) {
+  const workspace = useWorkspaceLook(id);
+  return workspace && <WorkspaceTile workspace={workspace} size={18} />;
 }
 
 function ChatLight({ id }: { id: string }) {

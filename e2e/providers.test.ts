@@ -135,9 +135,9 @@ test("a code brought by hand, and one that is wrong", async () => {
 test("a workspace runs on another account", async () => {
   await button("More for ana@example.com").click();
   await pick("Workspaces");
-  const app = crew.window.getByRole("dialog", { name: "Workspaces of ana@example.com" }).getByRole("checkbox").first();
+  const app = crew.window.getByRole("dialog", { name: "Workspaces of ana@example.com" }).getByRole("option").first();
   await app.click();
-  await waitFor(async () => (await app.getAttribute("aria-checked")) === "true", { message: "it is picked" });
+  await waitFor(async () => (await app.getAttribute("aria-selected")) === "true", { message: "it is picked" });
   await shot("workspaces");
   await crew.window.keyboard.press("Escape");
   await app.waitFor({ state: "detached" });

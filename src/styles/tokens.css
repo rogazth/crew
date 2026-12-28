@@ -26,6 +26,7 @@
   /* States. Blue waits for you, red failed. warn: little is left of something. A mark, not words: 3:1 on every surface. */
   --hover: rgb(0 0 0 / 0.03);
   --on: rgb(0 0 0 / 0.055);
+  --chosen: rgb(1 144 254 / 0.12); /* a row that is chosen (index.css, `data-fill`): the tint of --select */
   --info: #0070d6;
   --bad: #d92d20;
   --warn: #c77700;
@@ -97,6 +98,7 @@
     --onink: #161617;
     --hover: rgb(255 255 255 / 0.05);
     --on: rgb(255 255 255 / 0.09);
+    --chosen: rgb(1 144 254 / 0.17);
     --info: #4ba3f5;
     --bad: #f2685e;
     --warn: #f0a63c;

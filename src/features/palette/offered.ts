@@ -118,7 +118,7 @@ function places({ places }: Window): Item[] {
 
 function workspaces(): Item[] {
   const others = useWorkspaces.getState().list.filter(({ id }) => !isHere(id));
-  return others.map((workspace) => ({ key: `workspace:${workspace.id}`, lead: { workspace }, name: workspace.name, does: { go: () => goToWorkspace(workspace.id) } }));
+  return others.map((workspace) => ({ key: `workspace:${workspace.id}`, lead: { workspace: workspace.id }, name: workspace.name, does: { go: () => goToWorkspace(workspace.id) } }));
 }
 
 function things({ places }: Window): Item[] {

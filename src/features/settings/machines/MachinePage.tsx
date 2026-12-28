@@ -2,19 +2,17 @@ import { Menu } from "@base-ui/react/menu";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "../../../kit/Button";
 import { ButtonGroup, GroupButton } from "../../../kit/ButtonGroup";
-import { Icon } from "../../../kit/Icon";
-import { lettersFor } from "../../../kit/initials";
 import { MenuItem, MenuPopup } from "../../../kit/Menu";
 import { More } from "../../../kit/More";
 import { Page, PageHead, PagePart } from "../../../kit/Page";
 import { Spinner } from "../../../kit/Signal";
-import { Tile } from "../../../kit/Tile";
+import { WorkspaceTile } from "../../../kit/WorkspaceTile";
 import { reconnect, remotesLoaded } from "../../../lib/client/registry";
 import { askCentral, useCentral, useCentralFree, useIsCentral } from "../../../state/centralMove";
 import { useKeeps, useMachinesSeen, useSaidHere, useWorkspacesOn, type MachineNow } from "../../../state/machineList";
 import { removeMachine, useMachineWork } from "../../../state/machineWork";
 import { goInSettings, useSettings } from "../../../state/settings";
-import { useWorkspaces } from "../../../state/workspaces";
+import { useWorkspaceRows } from "../../../state/workspaceRows";
 import { Facts } from "../connectors/Facts";
 import { CentralNote } from "./CentralNote";
 import { EditMachine } from "./EditMachine";
@@ -133,17 +131,16 @@ function Actions({ machine: { id, name }, keeps, disabled, children }: { machine
 /** The workspaces that are on it. Home is on every one. */
 function OnIt({ id }: { id: string }) {
   const on = useWorkspacesOn(id);
-  const icons = useWorkspaces((state) => state.icons);
+  const rows = useWorkspaceRows();
   if (on.length === 0) return null;
   return (
     <PagePart name="Workspaces">
       <div role="list" aria-label="Workspaces" className="flex flex-wrap gap-2">
-        {on.map((workspace) => (
+        {rows.filter(({ id }) => on.some((one) => one.id === id)).map((workspace) => (
           <span key={workspace.id} role="listitem" className="flex h-8 max-w-full min-w-0 items-center gap-2 rounded-r2 bg-box pr-3 pl-1.5 text-label font-medium text-t1">
-            <Tile size={20} image={icons[workspace.id]?.image} fill={icons[workspace.id]?.choice === "upload"}>
-              {workspace.home ? <Icon name="home" size={12} /> : lettersFor(workspace.name, 20)}
-            </Tile>
+            <WorkspaceTile workspace={workspace} size={20} />
             <span className="truncate">{workspace.name}</span>
+            {workspace.place && <span className="max-w-24 flex-none truncate font-normal text-t3">{workspace.place}</span>}
           </span>
         ))}
       </div>

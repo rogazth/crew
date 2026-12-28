@@ -2,22 +2,23 @@ import { Menu } from "@base-ui/react/menu";
 import { openNewWorkspace } from "../features/workspace/new/open";
 import { Glide } from "../kit/Glide";
 import { Icon } from "../kit/Icon";
-import { Lead, MenuItem, MenuLine, MenuPopup } from "../kit/Menu";
+import { MenuItem, MenuLine, MenuPopup } from "../kit/Menu";
 import { ITEM, LIST } from "../kit/popup";
 import { reorder, step } from "../kit/reorder";
 import { RowGrip } from "../kit/RowGrip";
 import { Signal } from "../kit/Signal";
-import type { Workspace } from "../lib/types";
+import { WorkspaceLine } from "../kit/WorkspaceLine";
+import { WorkspaceTile } from "../kit/WorkspaceTile";
+import type { WorkspaceRow } from "../lib/workspaceRows";
 import { useCanMakeWorkspace } from "../state/machineCan";
 import { watchEveryChat } from "../state/paletteReach";
 import { useSessions, workspaceLight } from "../state/sessions";
-import { useWorkspacePlaces } from "../state/workspacePlaces";
-import { activateWorkspace, activeWorkspace, moveWorkspace, useWorkspaces } from "../state/workspaces";
-import { WorkspaceTile } from "./WorkspaceTile";
+import { useWorkspaceLook, useWorkspaceRows } from "../state/workspaceRows";
+import { activateWorkspace, moveWorkspace, useWorkspaces } from "../state/workspaces";
 
 /** The workspace on screen, as wide as its name; it opens the others, with what goes on in each. */
 export function WorkspaceMenu() {
-  const active = useWorkspaces(activeWorkspace);
+  const active = useWorkspaceLook(useWorkspaces((state) => state.activeId) ?? "");
   const makes = useCanMakeWorkspace();
   if (!active) return <span className="h-[30px]" />;
   return (
@@ -44,15 +45,14 @@ export function WorkspaceMenu() {
 }
 
 function Workspaces({ activeId }: { activeId: string }) {
-  const list = useWorkspaces((state) => state.list);
-  const places = useWorkspacePlaces();
+  const list = useWorkspaceRows();
   // Home stays first, and the rest are counted from after it.
   const homes = list.filter((workspace) => workspace.home).length;
   return (
     <Menu.RadioGroup value={activeId} onValueChange={activateWorkspace} data-fade className={LIST}>
       <Glide />
       {list.map((workspace, at) => (
-        <Item key={workspace.id} workspace={workspace} place={places[workspace.id]} active={workspace.id === activeId} at={at} homes={homes} />
+        <Item key={workspace.id} workspace={workspace} active={workspace.id === activeId} at={at} homes={homes} />
       ))}
     </Menu.RadioGroup>
   );
@@ -61,16 +61,14 @@ function Workspaces({ activeId }: { activeId: string }) {
 const STEP: Record<string, 1 | -1> = { ArrowUp: -1, ArrowDown: 1 };
 
 type ItemProps = {
-  workspace: Workspace;
-  /** Where it is, when another has its name. */
-  place: string | undefined;
+  workspace: WorkspaceRow;
   active: boolean;
   at: number;
   homes: number;
 };
 
 /** One of them: dragged to its place, or taken there with Alt and the arrows. */
-function Item({ workspace, place, active, at, homes }: ItemProps) {
+function Item({ workspace, active, at, homes }: ItemProps) {
   const { id, name, home } = workspace;
   const move = (event: Parameters<NonNullable<Menu.RadioItem.Props["onKeyDown"]>>[0]) => {
     const by = STEP[event.key];
@@ -89,17 +87,12 @@ function Item({ workspace, place, active, at, homes }: ItemProps) {
       onKeyDown={move}
       data-sortable={home ? undefined : ""}
       onPointerDown={home ? undefined : (event) => reorder(event, (from, to) => void moveWorkspace(from + homes, to + homes))}
+      data-fill="one"
       className={ITEM}
     >
       {!home && <RowGrip />}
-      <Lead>
-        <WorkspaceTile workspace={workspace} size={20} />
-      </Lead>
-      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-        <span className="truncate">{name}</span>
-        {place && <span className="max-w-24 flex-none truncate text-label text-t3">{place}</span>}
-      </span>
-      <span className="grid w-3.5 flex-none place-items-center">{active ? <Icon name="check" size={14} /> : <GoesOn id={id} />}</span>
+      <WorkspaceLine workspace={workspace} />
+      {!active && <GoesOn id={id} />}
     </Menu.RadioItem>
   );
 }

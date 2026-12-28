@@ -189,9 +189,11 @@ test("+ asks once where it is for, waits for the person's browser, and the line 
   const row = connectorRow(crew, "Notion");
   await button("Connect Notion").click();
   const asked = card("Connect Notion");
-  assert.equal(await asked.getByRole("checkbox", { name: "All workspaces" }).getAttribute("aria-checked"), "true");
-  await asked.getByRole("checkbox", { name: "site" }).click();
-  assert.equal(await asked.getByRole("checkbox", { name: "All workspaces" }).getAttribute("aria-checked"), "false");
+  assert.equal(await asked.getByRole("option", { name: "All workspaces" }).getAttribute("aria-selected"), "true");
+  // Taking it off leaves nowhere, so one workspace alone is two presses.
+  await asked.getByRole("option", { name: "All workspaces" }).click();
+  await asked.getByRole("option", { name: "site" }).click();
+  assert.equal(await asked.getByRole("option", { name: "All workspaces" }).getAttribute("aria-selected"), "false");
   const first = await pageOpenedBy(crew, () => asked.getByRole("button", { name: "Continue" }).click());
   await row.getByText("Finish in your browser").waitFor();
   const at = await row.boundingBox();
@@ -247,14 +249,14 @@ test("an account more: who each is, where it is for, and what it can do", async 
   });
   await decide(allowed, true);
   await account("bo@fieldnotes.example").waitFor();
-  await account("ana@").getByRole("button", { name: /^Where .*: site$/ }).click();
-  const where = card("Where ana@fieldnotes.example is used");
-  await where.getByRole("checkbox", { name: "app" }).click();
+  await account("ana@").getByRole("button", { name: /^Workspaces of .*: site$/ }).click();
+  const where = card("Workspaces of ana@fieldnotes.example");
+  await where.getByRole("option", { name: "app" }).click();
   await waitFor(async () => (await accountsOf("Notion"))[0]!.workspaces?.length === 2, { message: "it is for both" });
-  await where.getByRole("checkbox", { name: "All workspaces" }).click();
+  await where.getByRole("option", { name: "All workspaces" }).click();
   await waitFor(async () => (await accountsOf("Notion"))[0]!.workspaces === null, { message: "it is for all, and those to come" });
   await crew.window.keyboard.press("Escape");
-  await account("ana@").getByRole("button", { name: /^Where .*: All workspaces$/ }).waitFor();
+  await account("ana@").getByRole("button", { name: /^Workspaces of .*: All workspaces$/ }).waitFor();
 
   await button("Actions").click();
   await page().getByRole("switch", { name: "Create page" }).click();

@@ -30,14 +30,12 @@ import { PLACE } from "./places";
 import { SessionMark } from "./SessionMark";
 import { Sidebar } from "./Sidebar";
 import { commandOf, IS_MAC, useShortcuts } from "./shortcuts";
-import { WorkspaceTile } from "./WorkspaceTile";
 import "./shell.css";
 
 /** What the palette takes from the shell. Its own keys and those that close a tab close it. */
 const FOR_PALETTE = {
   places: PLACE,
   Mark: SessionMark,
-  Tile: WorkspaceTile,
   onNewWorkspace: openNewWorkspace,
   closing: (event: KeyboardEvent) => {
     const hit = commandOf(event);

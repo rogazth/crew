@@ -3,13 +3,12 @@ import type { ReactNode } from "react";
 import { Button } from "../../kit/Button";
 import { Glide } from "../../kit/Glide";
 import { Icon } from "../../kit/Icon";
-import { lettersFor } from "../../kit/initials";
 import { Lead, MenuLine, MenuPopup } from "../../kit/Menu";
 import { ITEM, LIST } from "../../kit/popup";
-import { Tile } from "../../kit/Tile";
+import { WorkspaceLine } from "../../kit/WorkspaceLine";
 import { ALL, HERE, lookFor, lookOf, useSearch, useSeveralWorkspaces } from "../../state/search";
 import { useSessions } from "../../state/sessions";
-import { useWorkspaces } from "../../state/workspaces";
+import { useWorkspaceLook } from "../../state/workspaceRows";
 import type { ChatMark } from "./Search";
 
 const NAMES: Record<string, string> = { [HERE]: "This workspace", [ALL]: "All workspaces" };
@@ -19,6 +18,7 @@ export function Scopes({ workspaceId, Mark }: { workspaceId: string; Mark: ChatM
   const scope = useSearch((state) => lookOf(state, workspaceId).scope);
   const chats = useSearch((state) => lookOf(state, workspaceId).chats);
   const several = useSeveralWorkspaces();
+  const here = useWorkspaceLook(workspaceId);
   const name = useSessions((state) => NAMES[scope] ?? state.rows[scope]?.name ?? "Chat");
   const places = several ? [HERE, ALL] : [HERE];
   if (!several && chats.length < 2 && scope === HERE) return null;
@@ -32,14 +32,16 @@ export function Scopes({ workspaceId, Mark }: { workspaceId: string; Mark: ChatM
         <Menu.RadioGroup aria-label="Look in" value={scope} onValueChange={(scope: string) => lookFor(workspaceId, { scope }, true)} className={LIST}>
           <Glide />
           {places.map((id) => (
-            // With the chats' faces under them these have their own: alone, their words say it all.
-            <Item key={id} id={id} picture={chats.length > 0 && (id === ALL ? <Icon name="workspace" size={15} /> : <Here workspaceId={workspaceId} />)}>
-              {NAMES[id]}
+            <Item key={id} id={id}>
+              <WorkspaceLine workspace={id === ALL ? null : here} name={NAMES[id]!} size={16} />
             </Item>
           ))}
           {chats.length > 0 && <MenuLine />}
           {chats.map((id) => (
-            <Item key={id} id={id} picture={<Mark id={id} size={16} />}>
+            <Item key={id} id={id}>
+              <Lead>
+                <Mark id={id} size={16} />
+              </Lead>
               <ChatName id={id} />
             </Item>
           ))}
@@ -49,29 +51,12 @@ export function Scopes({ workspaceId, Mark }: { workspaceId: string; Mark: ChatM
   );
 }
 
-function Item({ id, picture, children }: { id: string; picture?: ReactNode; children: ReactNode }) {
+function Item({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <Menu.RadioItem value={id} closeOnClick className={ITEM}>
-      <Lead>{picture}</Lead>
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-      <span className="w-3.5 flex-none">
-        <Menu.RadioItemIndicator>
-          <Icon name="check" size={14} />
-        </Menu.RadioItemIndicator>
-      </span>
+    <Menu.RadioItem value={id} closeOnClick data-fill="one" className={ITEM}>
+      {children}
     </Menu.RadioItem>
   );
 }
 
-/** The workspace's own picture. */
-function Here({ workspaceId }: { workspaceId: string }) {
-  const workspace = useWorkspaces((state) => state.list.find(({ id }) => id === workspaceId));
-  const icon = useWorkspaces((state) => state.icons[workspaceId]);
-  return (
-    <Tile size={16} image={icon?.image} fill={icon?.choice === "upload"}>
-      {workspace?.home ? <Icon name="home" size={10} /> : lettersFor(workspace?.name ?? "", 16)}
-    </Tile>
-  );
-}
-
-const ChatName = ({ id }: { id: string }) => useSessions((state) => state.rows[id]?.name ?? "");
+const ChatName = ({ id }: { id: string }) => <span className="min-w-0 flex-1 truncate">{useSessions((state) => state.rows[id]?.name ?? "")}</span>;

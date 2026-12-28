@@ -177,6 +177,47 @@ button:focus-visible {
   opacity: 0;
 }
 
+/* The rows of a list where what is chosen is filled, not marked: `data-fill` is "one", or "several" where many can be. Those chosen one after another
+   are one block. It is under the light of the list, which is ink, and it is blue: the two are told apart. */
+:has(> [data-fill]) {
+  isolation: isolate;
+}
+[data-fill]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 8px;
+  background: var(--chosen);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 120ms,
+    bottom 150ms var(--ease),
+    border-radius 150ms var(--ease);
+}
+[data-fill]:is([aria-selected="true"], [aria-checked="true"]) {
+  &::before {
+    opacity: 1;
+  }
+  /* Over the pixel between them. */
+  &:not([data-apart]):has(+ [data-fill]:is([aria-selected="true"], [aria-checked="true"]))::before {
+    bottom: -1px;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  &:not([data-apart]) + [data-fill]:is([aria-selected="true"], [aria-checked="true"])::before {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+}
+[data-fill="several"] {
+  transition: color 120ms;
+  &[aria-selected="false"] {
+    color: var(--t2);
+  }
+}
+
 /* A list being put in order (kit/reorder.ts): the held row lifts above the rest, which make room for it. */
 [data-sorting] > [data-sortable] {
   transition: transform 200ms var(--ease);

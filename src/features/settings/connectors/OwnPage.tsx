@@ -1,21 +1,23 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../../kit/Button";
 import { Field } from "../../../kit/Field";
-import { Form, FormField } from "../../../kit/Form";
+import { Form, FormButtons, FormField } from "../../../kit/Form";
 import { Icon } from "../../../kit/Icon";
 import { Page, PageHead } from "../../../kit/Page";
 import { Popover } from "@base-ui/react/popover";
 import { PopCard } from "../../../kit/PopCard";
+import { FIELD, FIELD_MORE } from "../../../kit/popup";
+import { WorkspaceLine } from "../../../kit/WorkspaceLine";
+import { WorkspacePicker } from "../../../kit/WorkspacePicker";
 import { accountsIn, addressIn, keyOfConnector, keyOfSource, nameOfAddress } from "../../../lib/connectorEntries";
+import { flipWorkspace, placesSaid } from "../../../lib/workspaceRows";
 import { connect, leave, useFlows } from "../../../state/connecting";
 import { useConnectorList } from "../../../state/connectorList";
 import { goInSettings } from "../../../state/settings";
-import { useWorkspaces } from "../../../state/workspaces";
+import { useWorkspaceRows } from "../../../state/workspaceRows";
 import { placesAtFirst } from "./errand";
 import { FlowState } from "./FlowState";
 import { back } from "./inside";
-import { WorkspacePicks } from "./WorkspacePicks";
-import { placesSaid } from "./words";
 
 /** One the person has the address of. What it asks for to connect, a sign in or a key, shows once it says. */
 export function OwnPage() {
@@ -74,20 +76,21 @@ export function OwnPage() {
 }
 
 function Where({ value, locked, onChange }: { value: string[] | null; locked: boolean; onChange: (value: string[] | null) => void }) {
-  const list = useWorkspaces((state) => state.list);
-  if (list.length < 2) return null;
+  const workspaces = useWorkspaceRows();
+  if (workspaces.length < 2) return null;
+  const said = placesSaid(value, workspaces);
+  const known = workspaces.filter(({ id }) => value?.includes(id));
   return (
-    <div className="grid justify-items-start gap-2">
-      <span className="leading-5 font-medium text-t1">Workspaces</span>
+    <FormButtons name="Workspaces">
       <Popover.Root>
-        <Popover.Trigger render={<Button disabled={locked} />}>
-          {placesSaid(value, list)}
-          <Icon name="chevron-down" size={14} className="text-t3" />
+        <Popover.Trigger disabled={locked} aria-label={`Workspaces: ${said}`} className={`${FIELD} w-full [--lead:20px]`}>
+          {value === null || known.length === 1 ? <WorkspaceLine workspace={known[0] ?? null} /> : <span className="min-w-0 flex-1 truncate">{said}</span>}
+          <Icon name="chevron-down" size={14} className={FIELD_MORE} />
         </Popover.Trigger>
         <PopCard label="Workspaces" className="w-64">
-          <WorkspacePicks value={value} onChange={onChange} />
+          <WorkspacePicker several all workspaces={workspaces} chosen={value} onPick={(id) => onChange(flipWorkspace(value, id, workspaces))} />
         </PopCard>
       </Popover.Root>
-    </div>
+    </FormButtons>
   );
 }

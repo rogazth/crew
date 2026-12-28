@@ -7,7 +7,7 @@ import { byMouse } from "../../lib/media";
 type ListProps = {
   id: string;
   groups: readonly Group[];
-  window: Pick<Window, "Mark" | "Tile">;
+  window: Pick<Window, "Mark">;
   /** The row the keys are on, counted among them all. */
   at: number;
   /** What the list is of: over another one the light does not slide, it is there. */
