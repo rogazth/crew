@@ -21,16 +21,15 @@ export async function isHere(envId: string): Promise<boolean> {
   return Boolean(theirs && mine) && theirs === mine;
 }
 
-/** What a machine is called. The window's own crewd has no name, so it is said by its computer. */
 /** Tries those of a workspace that do not answer again, and does not wait for their next turn. */
 export const wakeMachines = (workspaceId: string) => envsOf(workspaceId).forEach((envId) => isOff(linkOf(envId)!) && reconnect(envId));
 
+/** What a machine is called. The window's own crewd has no name, so it is said by its computer. */
 export function machineName(envId: string): string {
   const link = linkOf(envId);
   if (envId !== LOCAL) return link?.name ?? envId;
   const { os, hostname } = link?.info ?? {};
-  if (!hostname || os?.startsWith("macOS")) return "This Mac";
-  return getLinks().some((other) => other.id !== LOCAL && other.name === hostname) ? `${hostname} (this window’s)` : hostname;
+  return !hostname || os?.startsWith("macOS") ? "This Mac" : hostname;
 }
 
 /** This computer, or another one. */
