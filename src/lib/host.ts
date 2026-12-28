@@ -27,6 +27,7 @@ import type { MachineRoute } from "./browser/machines";
 import type { CarryAsk, CarryProgress, Ready } from "./carry";
 import type { MemoryPressure } from "./browser/retention";
 import type { NavSnapshot } from "./browser/snapshot";
+import type { LinksHost } from "./linkHost";
 import type { LoginItemState } from "./loginItem";
 import type { KeyboardLayout, LiveCommand } from "./keymap";
 import type { Banner, BannerResult, BannerState, DockBadge, NotificationTarget } from "./notify";
@@ -36,7 +37,7 @@ import type { AppInfo } from "./appInfo";
 import type { ReleaseList, UpdateState } from "./update";
 import type { TraceHost } from "./trace";
 import { matches, TOUCH } from "./media";
-import { ON_PHONE, phoneDaemonInfo, phoneMachines } from "./phoneHost";
+import { ON_PHONE, phoneDaemonInfo, phoneLinks, phoneMachines } from "./phoneHost";
 
 export type OpenOptions = { multiple?: boolean; directory?: boolean };
 
@@ -62,6 +63,8 @@ type CrewHost = {
   holdOpen?(on: boolean): void;
   colorMode: ColorModeHost;
   loginItem?: LoginItemHost;
+  /** Outside Electron the host of the page asks (`phoneLinks`), if it has one. */
+  links?: LinksHost;
   /** The window's events for the trace main keeps. Absent outside Electron. */
   trace?: TraceHost;
   update: UpdateHost;
@@ -300,6 +303,10 @@ export function machinesHost(): MachinesHost | null {
 
 export function colorModeHost(): ColorModeHost | null {
   return crewHost()?.colorMode ?? null;
+}
+
+export function linksHost(): LinksHost | null {
+  return crewHost()?.links ?? (ON_PHONE ? phoneLinks : null);
 }
 
 export function loginItemHost(): LoginItemHost | null {

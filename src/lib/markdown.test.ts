@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { calloutOf, fenceClosed, fenceOf, languageName, markdownReader, mended, plain, type Token, type Tokens } from "./markdown";
+import { plain } from "./entities";
+import { calloutOf, fenceClosed, fenceOf, languageName, markdownReader, mended, type Token, type Tokens } from "./markdown";
 
 const shapes = (tokens: Token[]) => tokens.filter((token) => token.type !== "space").map((token) => [token.type, token.raw.trim()]);
 

@@ -2,7 +2,7 @@ import { globSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
 /** What is said while something is written stays by it, with the keyboard; the others are not on a phone. */
-const NOT_DRAWERS = ["src/kit/Tip.tsx", "src/kit/TimeField.tsx", "src/features/browser/Suggestions.tsx", "src/features/chat/composer/rich/LinkCard.tsx", "src/shell/AppearancePopover.tsx"];
+const NOT_DRAWERS = ["src/kit/Tip.tsx", "src/kit/TimeField.tsx", "src/kit/PageOver.tsx", "src/features/browser/Suggestions.tsx", "src/features/chat/composer/rich/LinkCard.tsx", "src/shell/AppearancePopover.tsx"];
 
 test("all that floats is a drawer on a phone", () => {
   const floating = globSync("src/**/*.tsx").filter((path) => readFileSync(path, "utf8").includes(".Positioner"));

@@ -1,8 +1,9 @@
-import { EditorState, findClusterBreak, RangeSet, StateField, type Extension, type Range, type Text } from "@codemirror/state";
+import { EditorState, findClusterBreak, RangeSet, StateEffect, StateField, type Extension, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { layoutOf, openingOf, type DrawnItem, type Layout } from "../../../../lib/lists";
 import { cutOf, marksIn, type Marked } from "../../../../lib/marks";
-import { heldIcon } from "../../../../state/browserIcons";
+import { inkStyle, staysOnItsLines } from "../../../../kit/siteInk";
+import { onSiteIcons, siteInk, siteOf, wantIcon, type SiteInk } from "../../../../lib/siteIcons";
 
 /** Where the lists and the code of the text are. Letters that do not change what a line opens with leave it as it was. */
 export const layout = StateField.define<Layout>({
@@ -77,21 +78,12 @@ class CutWidget extends WidgetType {
 }
 const CUT = Decoration.replace({ widget: new CutWidget() });
 
-class IconWidget extends WidgetType {
-  constructor(private readonly icon: string) {
-    super();
-  }
-  override eq({ icon }: IconWidget) {
-    return icon === this.icon;
-  }
-  toDOM() {
-    const image = document.createElement("img");
-    image.className = "link-icon";
-    image.alt = "";
-    image.draggable = false;
-    image.src = this.icon;
-    return image;
-  }
+const inks = new WeakMap<SiteInk, Decoration>();
+/** On the first letters of a link, so its icon is on their line. */
+function inked(ink: SiteInk): Decoration {
+  const made = inks.get(ink) ?? Decoration.mark({ attributes: { "data-site": "", style: Object.entries(inkStyle(ink)).map(([name, value]) => `${name}:${value}`).join(";") } });
+  inks.set(ink, made);
+  return made;
 }
 
 const HIDDEN = Decoration.replace({});
@@ -103,18 +95,21 @@ const LOOKS = {
   link: Decoration.mark({ class: "write-link", attributes: { spellcheck: "false" } }),
 };
 
-type Drawing = { shown: Range<Decoration>[]; whole: Range<Decoration>[] };
+type Drawing = { shown: Range<Decoration>[]; whole: Range<Decoration>[]; urls: string[]; sites: Set<string>; held: ReadonlySet<string> };
 
-function drawMark({ kind, from, to, start, end, url }: Marked, doc: Text, { shown, whole }: Drawing) {
+function drawMark({ kind, from, to, start, end, url }: Marked, doc: Text, { shown, whole, urls, sites, held }: Drawing) {
   if (url === undefined) {
     shown.push(LOOKS[kind as "strong" | "em" | "code"].range(from, to), QUIET.range(from, start), QUIET.range(end, to));
     return;
   }
-  const icon = heldIcon(url);
-  if (icon) shown.push(Decoration.widget({ widget: new IconWidget(icon), side: -1 }).range(from));
+  urls.push(url);
+  const site = siteOf(url);
+  const ink = site && !held.has(site) ? siteInk(url) : null;
+  const cut = kind === "address" ? cutOf(url) : null;
   shown.push(LOOKS.link.range(start, end));
+  if (ink) shown.push(inked(ink).range(start, cut ? from + cut.from : end));
+  if (ink && site) sites.add(site);
   if (kind === "address") {
-    const cut = cutOf(url);
     if (!cut) return;
     const hidden = CUT.range(from + cut.from, from + cut.to);
     shown.push(hidden);
@@ -129,10 +124,11 @@ function drawMark({ kind, from, to, start, end, url }: Marked, doc: Text, { show
   else whole.push(HIDDEN.range(from, first), HIDDEN.range(last, to));
 }
 
-function draw({ state, visibleRanges }: EditorView): { shown: DecorationSet; whole: DecorationSet } {
+/** `urls`: of its links. `sites`: of those, the ones whose icon is drawn. */
+function draw({ state, visibleRanges }: EditorView, held: ReadonlySet<string>): { shown: DecorationSet; whole: DecorationSet; urls: readonly string[]; sites: ReadonlySet<string> } {
   const { doc } = state;
   const { items, fences } = state.field(layout);
-  const drawing: Drawing = { shown: [], whole: [] };
+  const drawing: Drawing = { shown: [], whole: [], urls: [], sites: new Set(), held };
   const { shown, whole } = drawing;
   let done = -1;
   for (const { from, to } of visibleRanges)
@@ -156,16 +152,49 @@ function draw({ state, visibleRanges }: EditorView): { shown: DecorationSet; who
       }
       for (const mark of marksAround(state, line.from)) drawMark(mark, doc, drawing);
     }
-  return { shown: Decoration.set(shown, true), whole: Decoration.set(whole, true) };
+  return { shown: Decoration.set(shown, true), whole: Decoration.set(whole, true), urls: drawing.urls, sites: drawing.sites };
 }
+
+/** An address is asked for once it is written, and not at each letter of it. */
+const WRITTEN_MS = 600;
+const redraw = StateEffect.define<null>();
 
 class Drawn implements PluginValue {
   all: ReturnType<typeof draw>;
-  constructor(view: EditorView) {
-    this.all = draw(view);
+  /** Sites whose icon came as their link was here already and would have sent a word to another line: it stays as it is. */
+  private readonly held = new Set<string>();
+  private asking: ReturnType<typeof setTimeout> | undefined;
+  private readonly unheard: () => void;
+
+  constructor(private readonly view: EditorView) {
+    this.all = draw(view, this.held);
+    this.ask();
+    this.unheard = onSiteIcons(() => this.came());
   }
-  update({ docChanged, viewportChanged, view }: ViewUpdate) {
-    if (docChanged || viewportChanged) this.all = draw(view);
+  update({ docChanged, viewportChanged, view, transactions }: ViewUpdate) {
+    if (docChanged || viewportChanged) this.ask();
+    if (docChanged || viewportChanged || transactions.some(({ effects }) => effects.some((one) => one.is(redraw)))) this.all = draw(view, this.held);
+  }
+  destroy() {
+    clearTimeout(this.asking);
+    this.unheard();
+  }
+  private ask() {
+    clearTimeout(this.asking);
+    this.asking = setTimeout(() => this.all.urls.forEach(wantIcon), WRITTEN_MS);
+  }
+  private came() {
+    const { view, held } = this;
+    const fresh = this.all.urls.flatMap((url) => {
+      const site = siteInk(url) && siteOf(url);
+      return site && !held.has(site) && !this.all.sites.has(site) ? [site] : [];
+    });
+    // Letters that are being put together are not touched: it comes with the next one.
+    if (fresh.length === 0 || view.composing) return;
+    const put = () => view.dispatch({ effects: redraw.of(null) });
+    if (staysOnItsLines(view.contentDOM, put)) return;
+    for (const site of fresh) held.add(site);
+    put();
   }
 }
 const drawn = ViewPlugin.fromClass(Drawn, {

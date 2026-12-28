@@ -17,10 +17,13 @@
 // goes on whatever happens to the checkout's; that one (~/.crew-dev, run by
 // `app:host`) is there as another machine. Both are asked where they listen
 // and for their token on each dial. The tokens stay in this process.
+import { lookup } from "node:dns/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { openAt } from "../electron/links/get.ts";
+import { linkReader } from "../electron/links/reader.ts";
 import { codeNow, codeOf, followCode, publishInTurn, stopPublishing } from "./phone/code.mjs";
 import { readOwner } from "./phone/gate.mjs";
 import { currentOf } from "./phone/releases.mjs";
@@ -44,7 +47,8 @@ const owner = () => (known ??= readOwner().catch((error) => {
 
 const { name } = await owner().catch((error) => ({ name: `(${error.message})` }));
 const log = (line) => console.log(`phone:host: ${line}`);
-const server = phoneServer({ owner, machines, releases, log });
+const links = linkReader({ resolve: async (host) => (await lookup(host, { all: true })).map(({ address }) => address), open: openAt });
+const server = phoneServer({ owner, machines, releases, links, log });
 server.on("error", (error) => {
   console.error(`phone:host: ${error.message}`);
   process.exit(1);

@@ -1,4 +1,5 @@
-import { calloutOf, fenceOf, markdownReader, plain, uncommented, type Token, type Tokens } from "./markdown";
+import { plain } from "./entities";
+import { calloutOf, fenceOf, markdownReader, uncommented, type Token, type Tokens } from "./markdown";
 
 /* Apart from chatFind.ts, which the window has from the start: this brings Markdown's reader with it, and is only for what a chat shows. */
 

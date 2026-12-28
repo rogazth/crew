@@ -36,6 +36,7 @@ import { decideLaunch, translocated, TRANSLOCATED_NOTICE, type Outcome } from ".
 import { LAYOUT_FILE, layoutFor, refusal } from "./layout-plan";
 import { watchOwner } from "./owner";
 import { appName, channelOf } from "./channel";
+import { registerLinkIpc } from "./links/ipc";
 import { registerLoginItemIpc } from "./login-item";
 import { askBeforeQuit, holdsOpen, mayClose } from "./holdOpen";
 import { beginLaunch, SETTLED_MS } from "./launch-guard";
@@ -650,6 +651,7 @@ function registerIpc(): void {
   registerCarryIpc();
   registerRemoteIpc(daemonInfo, { restart: restartLocalDaemon, logs: localDaemonLogs });
   registerLoginItemIpc();
+  registerLinkIpc();
   registerAppInfoIpc();
 }
 

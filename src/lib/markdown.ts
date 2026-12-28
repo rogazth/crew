@@ -141,18 +141,3 @@ const COMMENT = /<!--(?:>|->|[\s\S]*?-->)/g;
 
 /** What is left of a stretch of HTML once its comments are out. */
 export const uncommented = (raw: string): string => raw.replace(COMMENT, "");
-
-const NAMED: Record<string, string> = {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", copy: "©", reg: "®", trade: "™", hellip: "…", mdash: "\u2014", ndash: "\u2013",
-  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", bull: "•", middot: "\u00b7", times: "×", deg: "°", euro: "€", rarr: "→", larr: "←", uarr: "↑", darr: "↓", check: "✓",
-}; // prettier-ignore
-
-/** `&amp;` and its like, as the letters they stand for. */
-export function plain(text: string): string {
-  if (!text.includes("&")) return text;
-  return text.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (whole, decimal?: string, hex?: string, name?: string) => {
-    if (name) return NAMED[name] ?? whole;
-    const code = decimal ? Number(decimal) : parseInt(hex!, 16);
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-  });
-}

@@ -25,6 +25,7 @@ import { CERT_EXCEPTIONS_CHANNEL } from "../src/lib/browser/certificates";
 import { FILE_CHANNELS } from "../src/lib/browser/files";
 import { CARRY, type CarryAsk, type CarryProgress } from "../src/lib/carry";
 import { NOTIFY_CHANNELS, type Banner, type DockBadge, type NotificationTarget } from "../src/lib/notify";
+import { LINK_CHANNELS } from "../src/lib/linkHost";
 import { LOGIN_ITEM_CHANNELS } from "../src/lib/loginItem";
 import type { InstallInput, InstallStep, ManualRemote, RemoteUpdateResult, RemoteUpdateState } from "../src/lib/remotes";
 import { APP_INFO_CHANNEL, LICENSES_CHANNEL } from "../src/lib/appInfo";
@@ -116,6 +117,10 @@ contextBridge.exposeInMainWorld("crewHost", {
   loginItem: {
     get: () => ipcRenderer.invoke(LOGIN_ITEM_CHANNELS.get),
     set: (enabled: boolean) => ipcRenderer.invoke(LOGIN_ITEM_CHANNELS.set, enabled),
+  },
+  links: {
+    icon: (origin: string) => ipcRenderer.invoke(LINK_CHANNELS.icon, origin),
+    page: (url: string) => ipcRenderer.invoke(LINK_CHANNELS.page, url),
   },
   colorMode: {
     get: () => ipcRenderer.invoke("color-mode-get"),

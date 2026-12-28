@@ -1,11 +1,11 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { FileName } from "../../kit/FileName";
 import { Markdown } from "../../kit/Markdown";
+import { WebLink } from "../../kit/WebLink";
 import { filesIn } from "../../lib/composing";
 import { quotesOf } from "../../lib/extras";
 import { plainMentions, splitCrewLinks } from "../../lib/crewRefs";
 import { refOfCode } from "../../lib/fileRefs";
-import { openLink } from "../../lib/links";
 import { layoutOf, type DrawnItem, type Layout } from "../../lib/lists";
 import { cutOf, marksIn, type Marked } from "../../lib/marks";
 import { Someone } from "./Someone";
@@ -116,16 +116,7 @@ function Mark({ line, mark: { kind, from, to, start, end, url, keeps }, marks }:
     );
   const cut = kind === "address" && cutOf(words);
   return (
-    <a
-      href={url}
-      title={url}
-      draggable={false}
-      className="write-link"
-      onClick={(event) => {
-        event.preventDefault();
-        openLink(url!, event);
-      }}
-    >
+    <WebLink href={url!} className="write-link">
       {cut ? (
         <>
           {words.slice(0, cut.from)}
@@ -135,7 +126,7 @@ function Mark({ line, mark: { kind, from, to, start, end, url, keeps }, marks }:
       ) : (
         words
       )}
-    </a>
+    </WebLink>
   );
 }
 

@@ -1,3 +1,4 @@
+import type { LinksHost, PageSays } from "./linkHost";
 import type { RemoteEnv } from "./protocol";
 
 /** Which page this is of those scripts/phone-host.mjs serves over the tailnet, by the word it leaves in each (scripts/phone/dress.mjs). Null in any other window. */
@@ -26,4 +27,15 @@ export const phoneMachines = {
   },
   token: async (): Promise<string> => NO_TOKEN,
   endpoint: async (id: string): Promise<string> => socketTo(id),
+};
+
+async function askLinks<T>(what: "icon" | "page", at: string): Promise<T | null | undefined> {
+  const response = await fetch(`/__crew/links/${what}?at=${encodeURIComponent(at)}`);
+  return response.ok ? ((await response.json()) as T | null) : undefined;
+}
+
+/** What a page of the web cannot ask others, its host does: the same reader as in the app (electron/links). */
+export const phoneLinks: LinksHost = {
+  icon: (origin) => askLinks<string>("icon", origin),
+  page: (url) => askLinks<PageSays>("page", url),
 };

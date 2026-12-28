@@ -1,0 +1,17 @@
+/* A site's icon by its link, in the line of its letters: it takes no height, it is not copied, and it stays with the first word. */
+[data-site] {
+  padding-left: 18px;
+  background: var(--site) 0 50% / 14px no-repeat;
+}
+/* By itself, as in a card. */
+[data-site]:empty {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+}
+@media (prefers-color-scheme: dark) {
+  [data-site] {
+    background-image: var(--site-dark);
+  }
+}

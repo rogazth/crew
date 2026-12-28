@@ -1,8 +1,8 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { plain } from "../lib/entities";
 import { refOfCode, refOfLink } from "../lib/fileRefs";
-import { openLink } from "../lib/links";
 import { linesOfPatch } from "../lib/diff";
-import { calloutOf, fenceClosed, fenceOf, languageName, markdownReader, plain, uncommented, type CalloutKind, type Token, type Tokens } from "../lib/markdown";
+import { calloutOf, fenceClosed, fenceOf, languageName, markdownReader, uncommented, type CalloutKind, type Token, type Tokens } from "../lib/markdown";
 import { footnotesOf, type FootnoteRef } from "../lib/footnotes";
 import type { Formula as Written } from "../lib/formulas";
 import { isFileHref } from "../lib/pictures";
@@ -19,6 +19,7 @@ import { MarkdownNames } from "./markdownNames";
 import { MarkdownPictures } from "./markdownPictures";
 import { NoteNumbers } from "./noteNumbers";
 import { Table } from "./Table";
+import { WebLink } from "./WebLink";
 import "./markdown.css";
 
 /** Whether more is coming right now. */
@@ -287,18 +288,7 @@ function Link({ href, words, children }: { href: string; words?: string; childre
         <span title={href.startsWith("crew:") ? undefined : href}>{children}</span>
       </FileName>
     );
-  return (
-    <a
-      href={href}
-      title={href}
-      onClick={(event) => {
-        event.preventDefault();
-        openLink(href, event);
-      }}
-    >
-      {children}
-    </a>
-  );
+  return <WebLink href={href}>{children}</WebLink>;
 }
 
 /** Words that more words follow. They are added to the ones on screen, which stay as they are, and so does what is selected in them. */

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { browserHost } from "../lib/host";
+import { broughtIcon } from "../lib/siteIcons";
 
 /** How many are held: the oldest goes. */
 const HELD = 200;
@@ -30,6 +31,7 @@ function ask(key: string, urls: readonly string[], page: string, isPrivate: bool
   void find(urls, page, isPrivate).then((icon) => {
     useIcons.setState((held) => Object.fromEntries([...Object.entries(held).slice(1 - HELD), [key, icon]]), true);
     asking.delete(key);
+    if (icon && !isPrivate) broughtIcon(page, icon);
   });
 }
 
@@ -52,10 +54,4 @@ export function useIcon(urls: readonly string[] | undefined, page = "", isPrivat
     if (icon === undefined) ask(key, urls, page, isPrivate);
     return icon ?? null;
   });
-}
-
-/** A site's icon, if one of its pages brought it already: nothing is asked for. */
-export function heldIcon(url: string): string | null {
-  const site = `${hostOf(url)} `;
-  return Object.entries(useIcons.getState()).find(([key, icon]) => icon !== null && key.startsWith(site))?.[1] ?? null;
 }

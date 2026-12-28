@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { sayWordsShown } from "../../kit/ahead";
 import { IconButton } from "../../kit/IconButton";
+import { MarkdownWeb } from "../../kit/markdownWeb";
 import { useTap } from "../../kit/useTap";
 import { matches, PHONE } from "../../lib/media";
 import { useAccess } from "../../state/browserAccess";
@@ -27,7 +28,9 @@ export function Talk({ sessionId }: { sessionId: string }) {
   const visit = useChat(sessionId, (chat) => chat.visit);
   return (
     <Find sessionId={sessionId}>
-      <Stretch key={visit} sessionId={sessionId} visit={visit} />
+      <MarkdownWeb value>
+        <Stretch key={visit} sessionId={sessionId} visit={visit} />
+      </MarkdownWeb>
     </Find>
   );
 }

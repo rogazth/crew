@@ -1,4 +1,5 @@
-import { plain, uncommented, type Token, type Tokens } from "./markdown";
+import { plain } from "./entities";
+import { uncommented, type Token, type Tokens } from "./markdown";
 
 /** What a cell says, with none of how it was written. */
 export function cellWords(tokens: readonly Token[] = []): string {

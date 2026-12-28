@@ -1,5 +1,5 @@
 import { Lexer, walkTokens, type Tokens } from "marked";
-import { plain } from "./markdown";
+import { plain } from "./entities";
 import { isFileHref } from "./pictures";
 
 /** The files a text shows as pictures, in order. */

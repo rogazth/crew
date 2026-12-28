@@ -3,14 +3,14 @@ import { useState, type SubmitEvent } from "react";
 import { Button } from "../../../../kit/Button";
 import { CopyButton } from "../../../../kit/CopyButton";
 import { Field } from "../../../../kit/Field";
+import { Icon } from "../../../../kit/Icon";
 import { IconButton } from "../../../../kit/IconButton";
 import { POPUP } from "../../../../kit/popup";
-import { SiteIcon } from "../../../../kit/SiteIcon";
+import { inkStyle, useSiteInk } from "../../../../kit/siteInk";
 import { openLink } from "../../../../lib/links";
 import { useMedia } from "../../../../kit/useMedia";
 import { byMouse, PHONE } from "../../../../lib/media";
 import { linkTo } from "../../../../lib/pastedHtml";
-import { heldIcon } from "../../../../state/browserIcons";
 import type { Links, Near } from "./links";
 
 /** What can be done with a link of the words that are being written, over it. The keys stay in the field. */
@@ -37,11 +37,12 @@ export function LinkCard({ near, links }: { near: Near | null; links: Links }) {
 function Inside({ near: { link, words }, links }: { near: Near; links: Links }) {
   const [editing, setEditing] = useState(false);
   const url = link.url!;
+  const ink = useSiteInk(url);
   if (editing) return <Edit words={words} url={url} links={links} />;
   return (
     <div className="flex h-7 items-center">
       <span title={url} className="mr-1.5 flex min-w-0 items-center gap-2 pl-2 text-label text-t2">
-        <SiteIcon icon={heldIcon(url)} none="link" />
+        {ink ? <span data-site="" style={inkStyle(ink)} /> : <Icon name="link" size={15} />}
         <span className="truncate">{url.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "")}</span>
       </span>
       <IconButton

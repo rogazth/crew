@@ -1,4 +1,4 @@
-import { isLoopbackHost } from "./url";
+import { isLoopbackHost } from "./url.ts";
 
 /**
  * How near a host is to this computer: `web`, anywhere; `home`, on the network it is in; `own`, the computer itself, or a machine of the

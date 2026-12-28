@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { installWindowTrace } from "./lib/trace";
 import { startScrollbars } from "./kit/scrollbars";
 import { startTabbed } from "./kit/tabbed";
+import { PageOver } from "./kit/PageOver";
 import { Tip } from "./kit/Tip";
 import { MarkdownDiagrams } from "./kit/markdownDiagrams";
 import { startFileDrag } from "./shell/fileDrag";
@@ -60,5 +61,6 @@ createRoot(document.getElementById("root")!).render(
     </MarkdownDiagrams>
     <PicturesOver />
     <Tip />
+    <PageOver />
   </StrictMode>,
 );

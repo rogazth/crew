@@ -101,14 +101,6 @@
   content: "…";
   font-size: 15px;
 }
-.link-icon {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  margin-right: 4px;
-  border-radius: 3px;
-  vertical-align: -2px;
-}
 
 /* What is asked about, over what is asked. */
 .words-quote {

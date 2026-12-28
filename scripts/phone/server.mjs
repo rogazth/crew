@@ -6,6 +6,7 @@ import { currentOf, pagesOf } from "./releases.mjs";
 import { carry, refuse } from "./socket.mjs";
 
 const SOCKETS = "/__crew/ws/";
+const LINKS = /^\/__crew\/links\/(icon|page)$/;
 
 /** As the app's own window has it (electron/main.ts), but for what only Electron serves. */
 const policy = (host) =>
@@ -28,8 +29,9 @@ const policy = (host) =>
 /**
  * `owner`: answers `{ login, name }`, whose this is. `machines`: by the name in the address, `{ name, where }`; the
  * page takes `installed` for its own and the rest as other machines. `releases`: the folder of the compiled pages.
+ * `links`: what asks the web for the links that are drawn (electron/links/reader.ts).
  */
-export function phoneServer({ owner, machines, releases, log = () => {} }) {
+export function phoneServer({ owner, machines, releases, links, log = () => {} }) {
   const pages = pagesOf(releases);
   const others = JSON.stringify(Object.entries(machines).flatMap(([id, { name }]) => (id === "installed" ? [] : [{ id, name }])));
   const said = new Set();
@@ -62,10 +64,17 @@ export function phoneServer({ owner, machines, releases, log = () => {} }) {
     const why = await check(request);
     if (why) return end(why === "owner" ? 503 : 403);
     if (request.method !== "GET" && request.method !== "HEAD") return end(405);
-    const { pathname } = new URL(request.url, "http://x");
+    const { pathname, searchParams } = new URL(request.url, "http://x");
     if (pathname === "/__crew/machines") return end(200, { "content-type": "application/json" }, others);
     // An open page asks whether it is still the one.
     if (pathname === "/__crew/release") return end(200, { "content-type": "application/json" }, JSON.stringify({ name: currentOf(releases) }));
+    const [, what] = LINKS.exec(pathname) ?? [];
+    if (what) {
+      // Only the page itself: one of another machine of the tailnet, or on another port of this one, could use it to ask the web from here.
+      if (request.headers["sec-fetch-site"] !== "same-origin") return end(403);
+      const said = request.method === "GET" ? await links[what](searchParams.get("at") ?? "") : undefined;
+      return said === undefined ? end(502) : end(200, { "content-type": "application/json" }, JSON.stringify(said));
+    }
     const page = await pages(pathname, { gzip: /\bgzip\b/.test(request.headers["accept-encoding"] ?? "") });
     if (!page) return end(404);
     end(200, { ...page.headers, "content-security-policy": policy(request.headers.host) }, page.body);
