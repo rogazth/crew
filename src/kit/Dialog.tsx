@@ -5,6 +5,7 @@ import { DrawerGrip } from "./DrawerHead";
 import { followHeight } from "./followHeight";
 import { IconButton } from "./IconButton";
 import { InDialog } from "./inDialog";
+import { useComes } from "./useComes";
 
 type DialogProps = {
   open: boolean;
@@ -44,6 +45,7 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
   const [asking, setAsking] = useState(asks.on);
   if (open && asks.on !== asking) setAsking(asks.on);
   const { stay, hold } = useTurns(asking);
+  const comes = useComes(open);
 
   const press = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Enter") return;
@@ -59,7 +61,7 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
   };
   return (
     <Base.Root
-      open={open}
+      open={comes}
       onOpenChange={(next, { reason, event }) => {
         // Neither the second press of a double one, nor the key still held down, answers what the first one asked.
         if (next || (event instanceof KeyboardEvent && event.repeat) || (event instanceof MouseEvent && event.detail > 1)) return;

@@ -1,6 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DrawerGrip } from "../../kit/DrawerHead";
+import { useComes } from "../../kit/useComes";
 import { closePalette, usePalette } from "../../state/palette";
 import { readShelf } from "../../state/paletteFiles";
 import { watchEveryChat } from "../../state/paletteReach";
@@ -17,6 +18,7 @@ import { Rename } from "./Rename";
 export default function PaletteDialog({ window }: { window: Window }) {
   const open = usePalette((state) => state.open);
   const time = usePalette((state) => state.time);
+  const comes = useComes(open);
   /** Whether it was left for somewhere else: then the keys are not taken back to where they were. */
   const left = useRef(false);
   useEffect(() => {
@@ -42,7 +44,7 @@ export default function PaletteDialog({ window }: { window: Window }) {
     if (hit.run) closePalette();
   };
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => next || closePalette()}>
+    <Dialog.Root open={comes} onOpenChange={(next) => next || closePalette()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="no-drag fixed inset-0 z-30 bg-veil transition-opacity duration-160 data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <Dialog.Popup
