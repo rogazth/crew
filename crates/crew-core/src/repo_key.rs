@@ -2,9 +2,6 @@
 //! `ssh://git@host/o/r` and `https://host/o/r` are all `host/o/r`. A workspace
 //! keeps the key of every remote of each of its repos, so the same repository
 //! is known on any machine that cloned it, from a fork or from upstream.
-//!
-//! Ported from another app's `packages/shared/src/git.ts` (`canonicalRepositoryPath`,
-//! `parseGitRemoteRepository`, `normalizeGitRemoteUrl`).
 
 use std::path::Path;
 use std::time::Duration;
@@ -23,28 +20,19 @@ pub fn folder(node: &str) -> String {
     format!("folder:{node}:{}", uuid::Uuid::new_v4())
 }
 
-/// `host/path` for a remote that names a host, otherwise the remote itself
-/// lower case, without a password, query or fragment.
+/// The key of the repository a remote names: `host/path` when it is on a host
+/// (see `hosted`), otherwise the remote itself, tidied (see `unhosted`).
 pub fn from_remote(value: &str) -> String {
-    if let Some((host, path)) = parse(value) {
-        return format!("{host}/{path}");
-    }
-    let remote = lower_case_remote(value);
-    let re = regex::Regex::new(r"^([a-z][a-z0-9+.-]*)://(?:([^/?#:@]*)(?::[^/?#]*)?@)?([^?#]*)").expect("pattern");
-    let Some(caps) = re.captures(&remote) else { return remote };
-    let scheme = caps.get(1).map_or("", |m| m.as_str());
-    let user = caps.get(2).map_or("", |m| m.as_str());
-    let rest = caps.get(3).map_or("", |m| m.as_str());
-    let login = if scheme == "ssh" && !user.is_empty() { format!("{user}@") } else { String::new() };
-    lower_case_remote(&format!("{scheme}://{login}{rest}"))
+    let remote = value.trim().to_lowercase();
+    hosted(&remote).unwrap_or_else(|| unhosted(&remote))
 }
 
-/// The name a clone of `url` gets: its last path segment without `.git`.
+/// The name git would give a clone of `url`: its last part, without `.git`.
 pub fn name_from_url(url: &str) -> Option<String> {
-    let trimmed = url.trim().trim_end_matches(['/', '\\']);
-    let last = trimmed.rsplit(['/', '\\', ':']).next()?;
-    let name = last.strip_suffix(".git").unwrap_or(last).trim();
-    (!name.is_empty() && name != "." && name != "..").then(|| name.to_string())
+    let url = url.trim().trim_end_matches(['/', '\\']);
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let name = url.rsplit(['/', ':', '\\']).next()?.trim();
+    (!matches!(name, "" | "." | "..")).then(|| name.to_string())
 }
 
 /// The remotes a checkout has, as keys: `origin`'s first (or the first one's
@@ -64,7 +52,7 @@ pub fn remotes(path: &Path) -> Vec<String> {
 /// Where a checkout can be cloned from again: the remote `remotes` names
 /// first, as git has it, unless it is a folder of this machine's.
 pub fn address(path: &Path) -> Option<String> {
-    addresses(path).into_iter().next().filter(|url| parse(url).is_some())
+    addresses(path).into_iter().next().filter(|url| hosted(&url.trim().to_lowercase()).is_some())
 }
 
 /// The addresses of a checkout's remotes, `origin`'s first.
@@ -92,93 +80,117 @@ pub fn is_repo(path: &Path) -> bool {
         .is_ok_and(|said| said.trim() == "true")
 }
 
-fn strip_git_suffix(path: &str) -> &str {
-    if path.len() >= 4 && path[path.len() - 4..].eq_ignore_ascii_case(".git") {
-        &path[..path.len() - 4]
-    } else {
-        path
-    }
+/// The schemes that reach one repository of a host by the same path.
+const HOSTING: [&str; 4] = ["https", "http", "ssh", "git"];
+
+/// `host/path` for a lower case remote on a host, in either of the spellings
+/// `git help urls` has: with a scheme, or ssh's short `user@host:path`. None
+/// for a folder, another scheme, or a path that is not an owner and a name.
+fn hosted(remote: &str) -> Option<String> {
+    let (host, path) = if remote.trim_end_matches('/').contains("://") { with_scheme(remote)? } else { short_ssh(remote)? };
+    let parts: Vec<String> = path.split('/').map(one_spelling).collect();
+    let complete = parts.len() > 1 && parts.iter().all(|part| !part.is_empty());
+    complete.then(|| format!("{host}/{}", parts.join("/")))
 }
 
-fn lower_case_remote(value: &str) -> String {
-    strip_git_suffix(value.trim().trim_end_matches('/')).to_lowercase()
+/// The host and path of `scheme://[user[:password]@]host[:port]/path`.
+fn with_scheme(remote: &str) -> Option<(String, String)> {
+    let url = url::Url::parse(remote).ok().filter(|url| HOSTING.contains(&url.scheme()))?;
+    let host = url.host_str().filter(|host| !host.is_empty())?;
+    // A server takes doubled slashes as one.
+    let parts: Vec<&str> = without_git(url.path()).split('/').filter(|part| !part.is_empty()).collect();
+    Some((host.to_string(), parts.join("/")))
 }
 
-/// The host and repository path a remote names, lower case and without a
-/// port, or `None` for one that names no host, such as a local path.
-fn parse(value: &str) -> Option<(String, String)> {
-    let normalized = lower_case_remote(value);
-    let scheme = regex::Regex::new(r"(?i)^(?:ssh|https?|git)://").expect("pattern");
-    if scheme.is_match(&normalized) {
-        let url = url::Url::parse(&value.trim().to_lowercase()).ok()?;
-        let path = url.path().trim_end_matches('/');
-        let segments: Vec<&str> = strip_git_suffix(path).split('/').filter(|s| !s.is_empty()).collect();
-        if let Some(host) = url.host_str().filter(|h| !h.is_empty()) {
-            if segments.len() > 1 {
-                return Some((host.to_string(), canonical_path(&segments.join("/"))));
-            }
-        }
-    }
-    // A userless one-letter prefix is a Windows drive, not an SCP host.
-    if regex::Regex::new(r"(?i)^[a-z]:").expect("pattern").is_match(&normalized) {
+/// The host and path of `[user@]host:path`. As git reads it, a slash before
+/// the colon makes it a folder, and so does a single letter: a Windows drive.
+fn short_ssh(remote: &str) -> Option<(String, String)> {
+    if remote.contains(char::is_whitespace) {
         return None;
     }
-    let scp = regex::Regex::new(r"(?i)^(?:[a-zA-Z0-9._-]+@)?(\[[0-9a-f:.]+\]|[^@:/\\\s\[\]]+):/?([^/\s]+(?:/[^/\s]+)+)$")
-        .expect("pattern");
-    let caps = scp.captures(&normalized)?;
-    let host = caps.get(1)?.as_str();
-    let path = canonical_path(caps.get(2)?.as_str());
-    if !host.starts_with('[') {
-        return Some((host.to_string(), path));
+    let (user, rest) = match remote.split_once('@') {
+        // An `@` past the first colon is the path's.
+        Some((user, rest)) if !user.contains(':') => (Some(user), rest),
+        _ => (None, remote),
+    };
+    let named = |user: &str| !user.is_empty() && user.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
+    if user.is_some_and(|user| !named(user)) {
+        return None;
     }
-    // An IPv6 host spelled as the URL branch spells it, so `[::1]:a/b` and
-    // `ssh://[::1]/a/b` share a key.
-    let url = url::Url::parse(&format!("ssh://{host}")).ok()?;
-    Some((url.host_str()?.to_string(), path))
-}
-
-/// A repository path in one lower-case spelling: remotes escape a name
-/// differently (`a%20(b)`, `a%20%28b%29`, `a (b)`).
-fn canonical_path(path: &str) -> String {
-    path.split('/').map(canonical_segment).collect::<Vec<_>>().join("/")
-}
-
-fn canonical_segment(segment: &str) -> String {
-    match decode(segment) {
-        Some(decoded) => encode(&decoded.to_lowercase()).to_lowercase(),
-        None => segment.to_lowercase(),
-    }
-}
-
-/// `decodeURIComponent`: `None` for a malformed escape or bytes that are not UTF-8.
-fn decode(segment: &str) -> Option<String> {
-    let bytes = segment.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = segment.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
+    let (host, path) = match rest.strip_prefix('[') {
+        Some(rest) => {
+            let (address, path) = rest.split_once("]:")?;
+            (format!("[{}]", address.parse::<std::net::Ipv6Addr>().ok()?), path)
         }
-    }
-    String::from_utf8(out).ok()
+        None => {
+            let (host, path) = rest.split_once(':')?;
+            let drive = user.is_none() && host.len() == 1 && host.as_bytes()[0].is_ascii_alphabetic();
+            if host.is_empty() || drive || host.contains(['/', '\\', '@', '[', ']']) {
+                return None;
+            }
+            (host.to_string(), path)
+        }
+    };
+    Some((host, without_git(path.strip_prefix('/').unwrap_or(path)).to_string()))
 }
 
-/// `encodeURIComponent`.
-fn encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(byte as char);
+/// A lower case remote on no host `hosted` knows, without what may differ or
+/// be secret in an address with a scheme: its credentials, query and fragment.
+/// Only ssh's user stays: a path may be read from that user's home.
+fn unhosted(remote: &str) -> String {
+    let remote = without_git(remote);
+    let scheme = remote.split_once("://").filter(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_lowercase())
+            && scheme.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-.".contains(c))
+    });
+    let Some((scheme, rest)) = scheme else { return remote.to_string() };
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (server, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    // A password may have an `@` of its own; a user's name may not.
+    let (user, host) = match server.split_once('@') {
+        Some((user, _)) if user.contains(':') => (user.split(':').next(), server.rsplit('@').next().unwrap_or_default()),
+        Some((user, host)) => (Some(user), host),
+        None => (None, server),
+    };
+    let server = match user.filter(|user| scheme == "ssh" && !user.is_empty()) {
+        Some(user) => format!("{user}@{host}"),
+        None => host.to_string(),
+    };
+    let bare = format!("{scheme}://{server}{path}");
+    without_git(bare.trim()).to_string()
+}
+
+/// `path` without its last slashes, then without `.git`.
+fn without_git(path: &str) -> &str {
+    let path = path.trim_end_matches('/');
+    path.strip_suffix(".git").unwrap_or(path)
+}
+
+/// A part of a path with its escapes spelled one way: whatever a browser would
+/// leave alone is itself, and any other byte is `%xx`, lower case. A part whose
+/// escapes are broken, or are no text, stays as it came.
+fn one_spelling(part: &str) -> String {
+    let Some(text) = unescaped(part) else { return part.to_ascii_lowercase() };
+    let mut out = String::with_capacity(part.len());
+    for byte in text.to_lowercase().bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~!*'()".contains(&byte) {
+            out.push(char::from(byte));
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            out.push_str(&format!("%{byte:02x}"));
         }
     }
     out
+}
+
+fn unescaped(part: &str) -> Option<String> {
+    let mut pieces = part.split('%');
+    let mut bytes = pieces.next()?.as_bytes().to_vec();
+    for piece in pieces {
+        let digits = piece.get(..2).filter(|digits| digits.bytes().all(|digit| digit.is_ascii_hexdigit()))?;
+        bytes.push(u8::from_str_radix(digits, 16).ok()?);
+        bytes.extend_from_slice(&piece.as_bytes()[2..]);
+    }
+    String::from_utf8(bytes).ok()
 }
 
 #[cfg(test)]
@@ -261,6 +273,61 @@ mod tests {
     fn a_key_never_keeps_a_password() {
         let key = from_remote("ftp://me:hunter2@host/x?y#z");
         assert!(!key.contains("hunter2") && !key.contains('?') && !key.contains('#'), "{key}");
+    }
+
+    /// Keys are kept in the database: these are the ones it already has.
+    #[test]
+    fn a_kept_key_never_changes() {
+        for (url, key) in [
+            ("ssh://git@github.com/~acme/shop", "github.com/~acme/shop"),
+            ("git@org-123.github.com:acme/shop", "org-123.github.com/acme/shop"),
+            ("https://dev.azure.com/Org/My%20Project/_git/Repo", "dev.azure.com/org/my%20project/_git/repo"),
+            ("git@host:a@b/c:d+e.git", "host/a%40b/c%3ad%2be"),
+            ("https://host//a//./b.git///", "host/a/b"),
+            ("https://host/a/b.git.git", "host/a/b.git"),
+            ("https://host/a/b.git?x=1#y", "host/a/b"),
+            ("https://host/a/%zz%41", "host/a/%zz%41"),
+            ("https://h\u{f6}st.example/a/b", "xn--hst-sna.example/a/b"),
+            ("https://host/shop.git", "https://host/shop"),
+            ("https://user:secret@host/shop?x", "https://host/shop"),
+            ("ssh://git:secret@host/shop.git", "ssh://git@host/shop"),
+            ("foo://me:pw@Host/X.git/", "foo://host/x"),
+            ("host:repo.git", "host:repo"),
+            ("me@you@host:acme/shop", "me@you@host:acme/shop"),
+            ("../shop.git", "../shop"),
+            ("shop/a:b", "shop/a:b"),
+            ("", ""),
+        ] {
+            assert_eq!(from_remote(url), key, "{url}");
+        }
+    }
+
+    #[test]
+    fn an_accent_beside_the_end_is_no_trouble() {
+        assert_eq!(from_remote("git@host:\u{c9}/\u{e9}"), "host/%c3%a9/%c3%a9");
+        assert_eq!(from_remote("https://host/a/%\u{e9}"), "host/a/%%c3%a9");
+    }
+
+    #[test]
+    fn only_a_remote_on_a_host_is_hosted() {
+        for url in ["https://host/a/b", "http://host/a/b", "ssh://host/a/b", "git://host/a/b", "host:a/b", "me@host:a/b"] {
+            assert_eq!(hosted(url).as_deref(), Some("host/a/b"), "{url}");
+        }
+        for url in [
+            "",
+            "shop",
+            "/srv/a/b",
+            "./a:b/c",
+            "c:/a/b",
+            "file:///a/b",
+            "ftp://host/a/b",
+            "https://host",
+            "https://host/a",
+            "host:a",
+            "a b:c/d",
+        ] {
+            assert_eq!(hosted(url), None, "{url}");
+        }
     }
 
     #[test]
