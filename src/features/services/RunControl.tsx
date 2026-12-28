@@ -23,7 +23,7 @@ type RunControlProps = {
 };
 
 /** What runs a service and stops it, as one group of buttons. Stop is where Start was, as wide. With more than one place to run in, an arrow
- *  has them all. The rest is in its ⋯, the last: always the same lines, so what cannot be done now is off and not gone. */
+ *  has them all. In the list of a phone it is only its icon, and the name has the width. The rest is in its ⋯, the last: always the same lines, so what cannot be done now is off and not gone. */
 export function RunControl({ service, disabled, held = false, page = false }: RunControlProps) {
   const spots = useSpots(service);
   const arrow = useRef<HTMLButtonElement>(null);
@@ -46,6 +46,7 @@ export function RunControl({ service, disabled, held = false, page = false }: Ru
         turns={again}
         label={`${word} ${name}`}
         words={several ? WORDS : WORDS.slice(0, 2)}
+        folds={page ? false : "phone"}
         busy={stopping}
         disabled={disabled || (held && !on)}
         onClick={() => (on ? command("stop") : void commandRun(id, place, "start"))}
