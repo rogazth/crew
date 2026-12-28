@@ -13,6 +13,7 @@ const LOOKS: { value: Look; label: string; head?: string }[] = [
   { value: "unfinished", label: "Move not finished" },
   { value: "looking", label: "Looking for devices", head: "Tailscale" },
   { value: "missing", label: "Tailscale not installed" },
+  { value: "installFails", label: "Tailscale install fails" },
   { value: "signedOut", label: "Signed out of Tailscale" },
   { value: "https", label: "HTTPS is off", head: "Phone" },
   { value: "permission", label: "Needs permission" },

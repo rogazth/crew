@@ -2713,6 +2713,24 @@ export type SignInCancel = { state: string, };
  */
 export type SubagentState = "running" | "done" | "failed" | "stopped";
 
+export type TailscaleState = "missing" | "quiet" | "signedOut" | "unapproved" | "off" | "on";
+
+/**
+ * What every `tailscale_*` method answers, and what the `tailscale` event
+ * says when it changes.
+ */
+export type TailscaleStatus = { state: TailscaleState, 
+/**
+ * What is being done about it, since somebody asked.
+ */
+step: TailscaleStep | null, 
+/**
+ * What went wrong the last time, as it was said.
+ */
+problem: string | null, };
+
+export type TailscaleStep = { "kind": "downloading", percent: number | null, } | { "kind": "installer" } | { "kind": "installing", asks: boolean, } | { "kind": "command", command: string, } | { "kind": "allowing" } | { "kind": "connecting" } | { "kind": "signIn", url: string, } | { "kind": "permission", user: string, ask: PhoneAsk, command: string, };
+
 export type TempFile = { extension: string, base64Contents: string, 
 /**
  * The file's own, when it came with one: what it goes by from here on.

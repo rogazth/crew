@@ -1,4 +1,4 @@
-import { CopyButton } from "../../../kit/CopyButton";
+import { CommandLine } from "../../../kit/CommandLine";
 import { Field } from "../../../kit/Field";
 import { FormField } from "../../../kit/Form";
 import { shownSteps, type Trouble } from "../../../lib/addingMachine";
@@ -27,10 +27,7 @@ function Mending({ trouble: { todo, command, asks } }: { trouble: Trouble }) {
     <div role="alert" className="flex flex-col gap-4">
       <p className="leading-5 text-pretty wrap-anywhere text-t2 select-text">{todo}</p>
       {command && (
-        <div className="flex items-center gap-1 rounded-r2 bg-box py-1 pr-1 pl-2.5">
-          <code className="min-w-0 flex-1 font-mono text-label wrap-anywhere text-t1 select-text">{command}</code>
-          <CopyButton text={command} />
-        </div>
+        <CommandLine>{command}</CommandLine>
       )}
       {asks === "user" && (
         <FormField name="User">

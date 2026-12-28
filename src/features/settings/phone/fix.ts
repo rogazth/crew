@@ -1,23 +1,23 @@
 import type { PhoneNeed } from "../../../lib/protocol";
 import { allowPhone, connectPhone, openForPhone } from "../../../state/phone";
-import { DOWNLOAD } from "../network/tailscale";
+import { DOWNLOAD } from "../../../state/tailscaleSetup";
 
 /** Where an admin turns HTTPS on, when the machine can't say the page of its own. */
 const CONSOLE = "https://login.tailscale.com/admin/dns";
 
-type Fix = { does: string; go: () => unknown; /** It is done in a page that opens. */ outside: boolean };
+type Fix = { does: string; /** It is of Tailscale, and shows its mark. */ marked?: boolean; go: () => unknown; /** It is done in a page that opens. */ outside: boolean };
 
 /** What is in the way of the person's phones, `on` the machine that serves them, and what is pressed for it. `then`: what the button does not say. No
  *  fix: it is done elsewhere, and there is nothing to press here. */
 export function wayOf(needs: PhoneNeed, envId: string, on: string): { words: string; then?: string; fix: Fix | null } {
   switch (needs.kind) {
     case "install":
-      return { words: `Tailscale isn’t installed on ${on}`, fix: { does: "Install Tailscale", go: () => openForPhone(envId, DOWNLOAD), outside: true } };
+      return { words: `Tailscale isn’t installed on ${on}`, fix: { does: "Install Tailscale", marked: true, go: () => openForPhone(envId, DOWNLOAD), outside: true } };
     case "start":
       return { words: "Tailscale isn’t running.", then: `Open it on ${on}.`, fix: null };
     case "signIn": {
       const { url } = needs;
-      return { words: `Tailscale is signed out on ${on}`, fix: { does: "Sign in", go: () => (url ? openForPhone(envId, url) : connectPhone(envId)), outside: true } };
+      return { words: `Tailscale is signed out on ${on}`, fix: { does: "Sign in to Tailscale", marked: true, go: () => (url ? openForPhone(envId, url) : connectPhone(envId)), outside: true } };
     }
     case "connect":
       return { words: `Tailscale is turned off on ${on}`, fix: { does: "Turn it on", go: () => connectPhone(envId), outside: false } };

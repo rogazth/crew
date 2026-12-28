@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CopyButton } from "../../../kit/CopyButton";
-import { Dialog, DialogTitle } from "../../../kit/Dialog";
+import { Dialog } from "../../../kit/Dialog";
 import { QrCode } from "../../../kit/QrCode";
 import { Spinner } from "../../../kit/Signal";
 import type { PhoneStatus } from "../../../lib/protocol";
@@ -26,7 +26,7 @@ export function PhoneDialog({ open }: { open: boolean }) {
       label="On your phone"
       width={440}
       tall={396}
-      head={<DialogTitle>On your phone</DialogTitle>}
+      head={null}
       foot={null}
       onLeave={() => goInSettings(null)}
       asks={none}
@@ -48,7 +48,7 @@ function Moment({ door, status, off }: { door: string; status: PhoneStatus | und
   const busy = status?.busy === true;
   const which = off !== null ? "off" : needs ? `${needs.kind} ${needs.kind === "permission" ? needs.ask : ""}` : problem ? "failed" : "code";
   return (
-    <div ref={useKeys(which)} className="flex min-h-86 in-data-phone:min-h-90 flex-col items-center justify-center px-5 pt-2 pb-5 text-center">
+    <div ref={useKeys(which)} className="flex min-h-96 in-data-phone:min-h-100 flex-col items-center justify-center px-5 py-5 in-data-phone:pb-8 text-center">
       {off !== null ? <MainOff name={off} /> : needs ? <Needed key={needs.kind} needs={needs} envId={door} busy={busy} problem={problem} /> : problem ? <Failed problem={problem} envId={door} busy={busy} /> : <Code status={status} />}
     </div>
   );

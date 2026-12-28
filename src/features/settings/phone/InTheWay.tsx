@@ -6,6 +6,7 @@ import { askCentral, useCentralFree } from "../../../state/centralMove";
 import { turnPhoneOn } from "../../../state/phone";
 import { goInSettings } from "../../../state/settings";
 import { Drawing } from "../drawings/Drawing";
+import { TailscaleMark } from "../network/TailscaleMark";
 import { useElsewhere } from "../network/useElsewhere";
 import { Waiting } from "../network/Waiting";
 import { wayOf } from "./fix";
@@ -82,12 +83,13 @@ const InTheWay = ({ words, then, problem = null, children }: InTheWayProps) => (
   </>
 );
 
-type PressProps = { does: string; go: () => unknown; outside: boolean; busy: boolean };
+type PressProps = { does: string; marked?: boolean; go: () => unknown; outside: boolean; busy: boolean };
 
-function Press({ does, go, outside, busy }: PressProps) {
+function Press({ does, marked = false, go, outside, busy }: PressProps) {
   const [awaited, open] = useElsewhere(does);
   return (
     <Button data-first look="main" busy={awaited || busy} onClick={() => (outside ? open(go) : go())}>
+      {marked && <TailscaleMark />}
       {does}
     </Button>
   );

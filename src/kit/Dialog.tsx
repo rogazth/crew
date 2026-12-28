@@ -15,7 +15,7 @@ type DialogProps = {
   tall: number;
   /** It is always that high, or as the window lets it: what is in it has parts that take each other's place, each with its own scroll (Page). */
   steady?: boolean;
-  /** Its title (DialogTitle), or null where what is in it says it. Going by steps, it is what the one that is open asks, and nothing tells which one it is. */
+  /** Its title (DialogTitle), or null where what is in it says it, a drawing or a code with its words and one button. Going by steps, it is what the one that is open asks, and nothing tells which one it is. */
   head: ReactNode;
   /** What stays under all of it (DialogFoot), if there is anything. */
   foot: ReactNode;
@@ -94,8 +94,9 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
             className={`${CARD} [--surface:var(--sheet)] top-(--top) flex max-h-[calc(100vh-var(--top)-20px)] flex-col overflow-hidden group-data-starting-style/dialog:translate-y-2.5 group-data-starting-style/dialog:scale-98 ${asking ? AWAY : ""}`}
           >
             <DrawerGrip />
-            <header className="relative z-1 flex flex-none items-start gap-3 px-5 pt-3">
-              <div className="min-h-7 min-w-0 flex-1">{head}</div>
+            {/* With no title only the way out is there, over what it holds, which has all of the card to be centred in. */}
+            <header className={`z-1 flex flex-none items-start gap-3 px-5 pt-3 ${head ? "relative" : "absolute top-0 right-0"}`}>
+              {head && <div className="min-h-7 min-w-0 flex-1">{head}</div>}
               {onLeave && <Base.Close data-leaves="" render={<IconButton icon="x" label="Close" className="-mr-[8.8px] in-data-phone:-mr-[12.8px]" />} />}
             </header>
             {steady ? (
