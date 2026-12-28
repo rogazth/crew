@@ -16,7 +16,7 @@ export function FormLine({ children }: { children: ReactNode }) {
 /** A field: its name, and under it what it is filled with, as wide as the form. */
 export function FormField({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <label className="grid min-w-0 gap-2">
+    <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
       <span className={NAME}>{name}</span>
       {children}
     </label>
@@ -27,7 +27,7 @@ export function FormField({ name, children }: { name: string; children: ReactNod
 export function FormButtons({ name, children }: { name: string; children: ReactNode }) {
   const id = useId();
   return (
-    <div role="group" aria-labelledby={id} className="grid min-w-0 gap-2">
+    <div role="group" aria-labelledby={id} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
       <span id={id} className={NAME}>
         {name}
       </span>
