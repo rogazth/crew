@@ -1,10 +1,9 @@
 import { Menu } from "@base-ui/react/menu";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Asking } from "./Asking";
-import { Button } from "./Button";
+import { useRef, useState, type ReactNode } from "react";
 import { GroupButton } from "./ButtonGroup";
 import { MenuItem, MenuLine, MenuPopup } from "./Menu";
 import { besideIt } from "./passFocus";
+import { RemoveQuestion } from "./RemoveQuestion";
 
 type MoreProps = {
   /** What it is of. */
@@ -46,26 +45,9 @@ export function More({ of, problem, disabled = false, verb = "Delete", fact, onR
             </MenuItem>
           </>
         ) : (
-          <Asking question={`${verb} ${of}?`} {...(fact && { fact })} problem={step === "tried" ? problem : undefined}>
-            <CancelLine />
-            <Menu.Item nativeButton closeOnClick={false} render={<Button small busy={step === "busy"} />} onClick={() => void remove()}>
-              <span className="text-bad">{verb}</span>
-            </Menu.Item>
-          </Asking>
+          <RemoveQuestion of={of} verb={verb} fact={fact} problem={step === "tried" ? problem : undefined} busy={step === "busy"} onRemove={() => void remove()} />
         )}
       </MenuPopup>
     </Menu.Root>
-  );
-}
-
-/** The way out of the question. The keys go to it as it shows: the line they were on is where Delete is now. */
-function CancelLine() {
-  const line = useRef<HTMLElement>(null);
-  // Not as it is drawn: the menu has to count it first, or its arrows start from another line.
-  useEffect(() => line.current?.focus(), []);
-  return (
-    <Menu.Item nativeButton ref={line} render={<Button small look="quiet" />}>
-      Cancel
-    </Menu.Item>
   );
 }

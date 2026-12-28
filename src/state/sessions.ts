@@ -332,8 +332,9 @@ export function putSession(row: Session, envId: string | null) {
 /** Changes what is shown of a session that no machine has yet. */
 export const changeSession = (id: string, change: Change) => useSessions.setState(({ rows }) => (rows[id] ? { rows: { ...rows, [id]: change(rows[id]) } } : {}));
 
-/** It is no more, before its machine says so. */
-export const dropSession = (id: string) => drop(new Set([id]));
+/** They are no more, before their machine says so. */
+export const dropSessions = (ids: readonly string[]) => drop(new Set(ids));
+export const dropSession = (id: string) => dropSessions([id]);
 
 /** Which of its sessions are listed may be others now. */
 export function relist(workspaceIds: Iterable<string>) {

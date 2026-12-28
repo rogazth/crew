@@ -11,6 +11,9 @@ function news(row: Session | undefined): string | null {
   return ended || (row.cursor ?? 0) > (row.userSeen ?? 0) ? `${row.cursor ?? 0} ${ended ? row.status : ""}` : null;
 }
 
+/** Whether something in it was not read yet. */
+export const isUnread = (row: Session | undefined): boolean => news(row) !== null;
+
 /** Marks a chat as read while it is in front of the person, and each time something is new in it. Answers what stops it. */
 export function readWhileShown(sessionId: string): () => void {
   let told: string | null = null;

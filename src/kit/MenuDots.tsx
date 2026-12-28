@@ -1,14 +1,20 @@
 import { Icon } from "./Icon";
 
-/** The ⋯ of a card, for the menu that a right click on it opens: it opens the same one, under itself. It shows as the card is pointed at, or has the keys. */
-export function MenuDots({ of, className }: { of: string; className: string }) {
+const LOOK = {
+  over: "size-6 bg-card shadow-lift group-focus-within/card:opacity-100",
+  row: "size-5 hover:bg-on",
+};
+
+/** The ⋯ of a card, for the menu that a right click on it opens: it opens the same one, under itself. It shows as the card is pointed at, or has the keys.
+ *  `row`: in a line of a list, in the place of what its end shows. */
+export function MenuDots({ of, look = "over", className }: { of: string; look?: keyof typeof LOOK; className: string }) {
   return (
     <button
       type="button"
       tabIndex={-1}
       aria-label={`More about ${of}`}
       aria-haspopup="menu"
-      className={`no-drag absolute grid size-6 place-items-center rounded-[6px] bg-card text-t2 opacity-0 shadow-lift transition-opacity duration-120 group-focus-within/card:opacity-100 group-hover/card:opacity-100 hover:text-t1 ${className}`}
+      className={`no-drag absolute grid place-items-center rounded-[6px] text-t2 opacity-0 transition-opacity duration-120 group-hover/card:opacity-100 hover:text-t1 ${LOOK[look]} ${className}`}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {
         event.stopPropagation();

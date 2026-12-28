@@ -81,6 +81,12 @@ function remove(id: string, unsaid: Unsaid) {
   });
 }
 
+/** The person deletes one, with what is written in it. */
+export function forgo(id: string) {
+  const held = unsaidNow(id);
+  if (held) remove(id, held);
+}
+
 /** Says what it runs with, as it is about to be made. */
 async function fit(id: string) {
   await soon(readPicks());

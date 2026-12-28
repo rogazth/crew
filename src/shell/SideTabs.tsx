@@ -1,10 +1,12 @@
-import { useEffect } from "react";
+import type { ContextMenu } from "@base-ui/react/context-menu";
+import { useEffect, useRef, useState } from "react";
 import { Signal } from "../kit/Signal";
 import { useLive } from "../state/browserPages";
 import { useSessions } from "../state/sessions";
 import { useFileEdits } from "../state/fileEdits";
 import { goToNewTab } from "../state/newSessions";
 import { closeTab, keepTab, selectTab, stripOf, useTabs, type Tab, type TabSide } from "../state/tabs";
+import { ChatNaming } from "./ChatNaming";
 import { openOnTabs } from "./dropPlaces";
 import { dragTab } from "./tabDrag";
 import { TabLead } from "./TabLead";
@@ -16,13 +18,15 @@ import { TabStrip } from "./TabStrip";
 export function SideTabs({ workspaceId, side, label }: { workspaceId: string; side: TabSide; label: string }) {
   const strip = useTabs((state) => stripOf(state, workspaceId, side));
   const names = useTabNames(strip.tabs);
+  const menuRoot = useRef<ContextMenu.Root.Actions>(null);
+  const [named, setNamed] = useState<string | null>(null);
   useEffect(() => openOnTabs(workspaceId, side), [workspaceId, side]);
   return (
     <TabStrip
       label={label}
       tabs={strip.tabs.map((tab, at) => {
         const open = tab.key === strip.active;
-        return { key: tab.key, name: names[at]!, lead: <TabLead tab={tab} />, end: endOf(tab, open), onKeep: tab.kind === "file" && tab.passing ? () => keepTab(tab.key) : null };
+        return { key: tab.key, name: names[at]!, lead: <TabLead tab={tab} />, end: endOf(tab, open), naming: tab.kind === "session" && tab.sessionId === named && <ChatNaming id={named} onLeave={() => setNamed(null)} />, onKeep: tab.kind === "file" && tab.passing ? () => keepTab(tab.key) : null };
       })}
       active={strip.active}
       // The right side's only tab closes it, a new tab too.
@@ -32,7 +36,8 @@ export function SideTabs({ workspaceId, side, label }: { workspaceId: string; si
       onHold={(press, key) => {
         if (key !== "new") dragTab(press, workspaceId, key);
       }}
-      menu={(on) => <TabMenu workspaceId={workspaceId} side={side} on={on} />}
+      menuRoot={menuRoot}
+      menu={(on) => <TabMenu workspaceId={workspaceId} side={side} on={on} onRename={setNamed} onDone={() => menuRoot.current?.close()} />}
       newName={NEW_NAME}
       onNew={strip.active === "new" ? null : () => goToNewTab(workspaceId, side)}
     />

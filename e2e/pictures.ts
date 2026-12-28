@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { Page } from "playwright-core";
 import type { Crew } from "./harness.ts";
 
 const SHOTS = process.env.E2E_SHOTS;
@@ -23,4 +24,14 @@ export async function picturesOf(crew: Crew, name: string) {
   await crew.window.emulateMedia({ colorScheme: "light" });
   await crew.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!), [width, height]);
   await crew.window.waitForTimeout(300);
+}
+
+/** With E2E_SHOTS=<dir>, how what is open looks as it stands: a menu closes when its window changes size. */
+export async function shotOf(page: Page, name: string) {
+  if (!SHOTS) return;
+  for (const [ink, colorScheme] of [["oscuro", "dark"], ["claro", "light"]] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: path.join(SHOTS, `${name}-${ink}.png`) });
+  }
 }

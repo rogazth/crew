@@ -1,13 +1,18 @@
+import { ContextMenu } from "@base-ui/react/context-menu";
 import { useEffect, useRef, useState } from "react";
 import { Heading } from "../kit/Heading";
+import { MenuDots } from "../kit/MenuDots";
 import { Row } from "../kit/Row";
 import { Signal } from "../kit/Signal";
+import { hasChatMenu } from "../state/chatDelete";
 import { endPeek } from "../state/frame";
 import { readPinned, usePinned } from "../state/pinned";
 import { useSessions } from "../state/sessions";
 import { isOpen, openSession, useTabs } from "../state/tabs";
 import { Beyond, type News } from "./Beyond";
 import { BotSection } from "./BotSection";
+import { ChatMenu } from "./ChatMenu";
+import { ChatNaming } from "./ChatNaming";
 import { dropOnList } from "./dropPlaces";
 import { readIntent } from "./readIntent";
 import { ShowMore } from "./ShowMore";
@@ -48,35 +53,77 @@ function Sessions({ workspaceId, ids, hold }: { workspaceId: string; ids: string
   const [all, setAll] = useState(false);
   const [order] = useHeldOrder(ids, hold);
   const { long, shown } = useShownRows(workspaceId, order, SIZE, all);
+  // Each time it is asked for it is another menu, which starts from its lines.
+  const [menu, setMenu] = useState({ on: "", times: 0 });
+  const [naming, setNaming] = useState<string | null>(null);
+  const root = useRef<ContextMenu.Root.Actions>(null);
   return (
-    <section aria-label="Sessions" data-bot-tail>
-      <Heading>Sessions</Heading>
-      {shown.map((id) => (
-        <SessionRow key={id} id={id} workspaceId={workspaceId} />
-      ))}
-      {long && (all || shown.length < order.length) && <ShowMore all={all} onClick={() => setAll(!all)} />}
-    </section>
+    <ContextMenu.Root actionsRef={root}>
+      <ContextMenu.Trigger
+        render={<section />}
+        aria-label="Sessions"
+        data-bot-tail
+        onContextMenu={(event) => {
+          const id = chatAt(event.target);
+          if (id) setMenu(({ times }) => ({ on: id, times: times + 1 }));
+          else event.preventBaseUIHandler();
+        }}
+        // A long press has a wait of its own, which opens what was asked for before.
+        onTouchStart={(event) => {
+          if (!chatAt(event.target)) event.preventBaseUIHandler();
+        }}
+      >
+        <Heading>Sessions</Heading>
+        {shown.map((id) => (
+          <SessionRow key={id} id={id} workspaceId={workspaceId} naming={id === naming} onNamed={() => setNaming(null)} />
+        ))}
+        {long && (all || shown.length < order.length) && <ShowMore all={all} onClick={() => setAll(!all)} />}
+      </ContextMenu.Trigger>
+      {menu.on && <ChatMenu key={menu.times} id={menu.on} onRename={() => setNaming(menu.on)} onDone={() => root.current?.close()} />}
+    </ContextMenu.Root>
   );
 }
 
-function SessionRow({ id, workspaceId }: { id: string; workspaceId: string }) {
+/** The chat of the row under it, if that one has a menu. */
+function chatAt(target: EventTarget): string | null {
+  const id = (target as Element).closest<HTMLElement>("[data-chat-row]")?.dataset.chatRow;
+  return id && hasChatMenu(id) ? id : null;
+}
+
+function SessionRow({ id, workspaceId, naming, onNamed }: { id: string; workspaceId: string; naming: boolean; onNamed: () => void }) {
   const name = useSessions((state) => state.rows[id]?.name ?? "");
   const light = useSessions((state) => state.lights[id]);
   const open = useTabs((state) => isOpen(state, workspaceId, id));
   const news: News | undefined = light === "unread" || light === "asks" || light === "stopped" ? light : undefined;
+  if (naming)
+    return (
+      <div className="flex min-h-(--row,30px) items-center rounded-r2 bg-on px-1.5 py-[5px]">
+        <ChatNaming id={id} onLeave={onNamed} />
+      </div>
+    );
   return (
-    <Row
-      data-chat={id}
-      name={name}
-      title={name}
-      current={open}
-      data-news={news}
-      unread={Boolean(news)}
-      end={light && light !== "unread" ? <Signal light={light} /> : null}
-      onClick={() => {
-        openSession(workspaceId, id);
-        endPeek();
-      }}
-    />
+    <div data-chat-row={id} className="group/card relative">
+      <Row
+        data-chat={id}
+        name={name}
+        title={name}
+        current={open}
+        data-news={news}
+        unread={Boolean(news)}
+        end={
+          light && light !== "unread" ? (
+            // Its ⋯ takes this place.
+            <span className="grid transition-opacity duration-120 group-hover/card:opacity-0">
+              <Signal light={light} />
+            </span>
+          ) : null
+        }
+        onClick={() => {
+          openSession(workspaceId, id);
+          endPeek();
+        }}
+      />
+      <MenuDots of={name} look="row" className="top-[5px] right-1 [[data-phone]_&]:hidden" />
+    </div>
   );
 }
