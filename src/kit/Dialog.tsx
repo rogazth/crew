@@ -37,7 +37,8 @@ const CARD =
 /** The one that is not there now: it goes sooner than the other comes. */
 const AWAY = "scale-98 opacity-0 duration-150!";
 
-/** A card over the window, which is dimmed: a head, what scrolls under it, and a foot. It is as high as what is in it. It opens with the keys on what is
+/** A card over the window, which is dimmed: a head, what scrolls under it, and a foot. All that is seen of it is in one column, 20 from each side: its title,
+ *  what starts and ends each row, the stroke of an icon with nothing around it, and its buttons. Only what lights a row goes past it (`data-flat`, Card.tsx). It is as high as what is in it. It opens with the keys on what is
  *  marked `data-first`. There is one at a time: what is asked on the way out takes its place, and it comes back as it was. */
 export function Dialog({ open, label, width, tall, steady = false, head, foot, onSubmit, onLeave, asks, goesOn, children }: DialogProps) {
   const popup = useRef<HTMLDivElement>(null);
@@ -93,16 +94,16 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
             className={`${CARD} [--surface:var(--sheet)] top-(--top) flex max-h-[calc(100vh-var(--top)-20px)] flex-col overflow-hidden group-data-starting-style/dialog:translate-y-2.5 group-data-starting-style/dialog:scale-98 ${asking ? AWAY : ""}`}
           >
             <DrawerGrip />
-            <header className="relative z-1 flex flex-none items-start gap-3 pt-3 pr-3 pl-5">
+            <header className="relative z-1 flex flex-none items-start gap-3 px-5 pt-3">
               <div className="min-h-7 min-w-0 flex-1">{head}</div>
-              {onLeave && <Base.Close data-leaves="" render={<IconButton icon="x" label="Close" />} />}
+              {onLeave && <Base.Close data-leaves="" render={<IconButton icon="x" label="Close" className="-mr-[8.8px] in-data-phone:-mr-[12.8px]" />} />}
             </header>
             {steady ? (
               <div className="flex min-h-0 flex-1 flex-col">
                 <InDialog value={true}>{children}</InDialog>
               </div>
             ) : (
-              <div data-fade className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain transition-[height] duration-320 ease-out [scrollbar-width:none] motion-reduce:transition-none">
+              <div data-flat data-fade className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain transition-[height] duration-320 ease-out [scrollbar-width:none] motion-reduce:transition-none">
                 <div ref={followHeight} className="flow-root">
                   {children}
                 </div>
@@ -120,7 +121,7 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
             className={`floats ${CARD} inset-y-0 my-auto h-fit w-[min(400px,calc(100%-32px))] ${asking ? "" : `translate-y-1.5 ${AWAY}`}`}
           >
             <h2 className="px-5 pt-5 text-name font-strong text-pretty text-t1">{asks.question}</h2>
-            <div className="flex justify-end gap-2 px-4 pt-5 pb-4">
+            <div className="flex justify-end gap-2 px-5 pt-5 pb-4">
               <Button ref={stay} small onClick={asks.onStay}>
                 Keep editing
               </Button>
@@ -158,7 +159,7 @@ export function DialogTitle({ onBack, children }: { onBack?: (() => void) | null
   if (!onBack) return title;
   return (
     <div className="flex min-w-0 items-start gap-1">
-      <IconButton icon="back" label="Back" className="-ml-1.5" onClick={onBack} />
+      <IconButton icon="back" label="Back" className="-ml-[8.8px] in-data-phone:-ml-[12.8px]" onClick={onBack} />
       {title}
     </div>
   );
@@ -178,18 +179,25 @@ type DialogFootProps = {
   children: ReactNode;
 };
 
+/** The way back, at the start of a dialog's foot. */
+export const DialogBack = ({ disabled = false, onClick }: { disabled?: boolean; onClick: () => void }) => (
+  <Button small look="quiet" icon="chevron-left" className="-ml-[10.8px] pl-1.5!" disabled={disabled} onClick={onClick}>
+    Back
+  </Button>
+);
+
 /** A dialog's foot, always as high, whatever it says. */
 export function DialogFoot({ lined = false, problem, notice, start, gone = false, children }: DialogFootProps) {
   const said = problem ?? notice;
   return (
     <footer inert={gone} className={`grid flex-none transition-[grid-template-rows,opacity] duration-320 ease-out ${gone ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr]"}`}>
       <div className="min-h-0 overflow-hidden">
-        <div className={`relative flex items-center gap-2 ${lined ? "h-[49px] px-3 pt-px shadow-[inset_0_1px_var(--line)]" : "h-14 px-4 pb-1"}`}>
+        <div className={`relative flex items-center gap-2 ${lined ? "h-[49px] px-5 pt-px shadow-[inset_0_1px_var(--line)]" : "h-14 px-5 pb-1"}`}>
           {start}
           <p
             role={problem ? "alert" : "status"}
             title={said ?? undefined}
-            className={`line-clamp-2 min-w-0 flex-1 text-label wrap-anywhere select-text ${start || !lined ? "pl-1" : "pl-2"} ${problem ? "text-bad" : "text-t2"}`}
+            className={`line-clamp-2 min-w-0 flex-1 text-label wrap-anywhere select-text ${problem ? "text-bad" : "text-t2"}`}
           >
             {said}
           </p>

@@ -115,13 +115,13 @@ export function PickList({ label, hint, query, onQuery, view, choices, onPick, o
         onKeyDown={press}
       />
       {/* The room at its sides is for the hairlines of what it holds. With nothing in it, it takes none. */}
-      <div key={view} data-fade className="-mx-1 flex [&:not(:has(>:not([role=listbox]:empty)))]:hidden min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-1 pt-3 pb-1 [scrollbar-width:none]">
+      <div key={view} data-fade className="-mx-1 flex [&:not(:has(>:not([role=listbox]:empty)))]:hidden min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-1 pt-3 pb-1 in-data-flat:-mx-2 in-data-flat:px-2 [scrollbar-width:none]">
         {head}
         <div id={listId} role="listbox" aria-label={label} aria-multiselectable className="flex flex-col gap-5 empty:hidden">
           {groupsOf(choices).map(({ heading, mark, first, rows }) => (
             <div key={rows[0]!.id} role="group" aria-label={heading} className="flex flex-col gap-2">
               {heading && (
-                <span aria-hidden className="flex items-center gap-1.5 px-3 text-small font-medium text-t3">
+                <span aria-hidden className="flex items-center gap-1.5 px-3 in-data-flat:px-0 text-small font-medium text-t3">
                   {mark}
                   <span className="truncate">{heading}</span>
                 </span>
@@ -150,7 +150,7 @@ export function PickList({ label, hint, query, onQuery, view, choices, onPick, o
                     {choice.said && <span className="flex-none text-label text-t3">{choice.said}</span>}
                     {!(choice.said && choice.off) && (
                       <span className="grid w-4 flex-none justify-items-end">
-                        {choice.on ? <Icon name="check" size={15} /> : choice.opens && <Icon name="chevron-right" size={14} className="text-faint" />}
+                        {choice.on ? <Icon name="check" size={15} className="in-data-flat:-mr-[2.4px]" /> : choice.opens && <Icon name="chevron-right" size={14} className="text-faint in-data-flat:-mr-[4.8px]" />}
                       </span>
                     )}
                   </CardRow>

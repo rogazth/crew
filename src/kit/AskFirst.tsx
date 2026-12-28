@@ -10,7 +10,7 @@ import { PopCard } from "./PopCard";
 type AskFirstProps = {
   icon: IconName;
   label: string;
-  /** The button says what it does in words, and what it asks starts where it does. */
+  /** The button says what it does in words, at the start of a foot: its icon is at the edge of what is over it, and what it asks starts where it does. */
   named?: boolean;
   question: string;
   /** What goes with it, and what stays. */
@@ -37,7 +37,7 @@ export function AskFirst({ icon, label, named = false, question, fact, yes, prob
   };
   return (
     <Popover.Root onOpenChange={(open) => open && setStep("ask")}>
-      <Popover.Trigger ref={button} disabled={disabled} render={named ? <Button small look="quiet" icon={icon} children={label} /> : <IconButton icon={icon} label={label} />} />
+      <Popover.Trigger ref={button} disabled={disabled} render={named ? <Button small look="quiet" icon={icon} className="-ml-[11.3px]" children={label} /> : <IconButton icon={icon} label={label} />} />
       <PopCard label={question} align={named ? "start" : "end"}>
         <Asking question={question} {...(fact && { fact })} problem={step === "tried" ? problem : undefined}>
           <Popover.Close render={<Button small look="quiet" />}>Cancel</Popover.Close>

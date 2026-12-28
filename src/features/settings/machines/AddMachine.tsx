@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Button } from "../../../kit/Button";
-import { Dialog, DialogFoot, DialogTitle } from "../../../kit/Dialog";
+import { Dialog, DialogBack, DialogFoot, DialogTitle } from "../../../kit/Dialog";
 import { StepStage } from "../../../kit/Steps";
 import { PRETENDS } from "../../../lib/pretend";
 import { chooseAgain, endAdding, portIn, setUp, startAdding, targetIn, useAdding } from "../../../state/machineAdding";
@@ -65,11 +65,14 @@ export function AddMachine({ open }: { open: boolean }) {
           problem={problem}
           notice={null}
           start={
-            back && (
-              <Button small {...(running ? {} : { icon: "chevron-left", className: "pl-1.5!" })} onClick={back}>
-                {running ? "Cancel" : "Back"}
+            back &&
+            (running ? (
+              <Button small look="quiet" className="-ml-2.5" onClick={back}>
+                Cancel
               </Button>
-            )
+            ) : (
+              <DialogBack onClick={back} />
+            ))
           }
         >
           {at === 0 && net?.state === "missing" ? (

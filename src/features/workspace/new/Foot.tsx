@@ -1,5 +1,5 @@
 import { Button } from "../../../kit/Button";
-import { DialogFoot } from "../../../kit/Dialog";
+import { DialogBack, DialogFoot } from "../../../kit/Dialog";
 import { nameOf, useDraft } from "./draft";
 import type { PageAct } from "./pageAct";
 
@@ -27,9 +27,7 @@ export function Foot({ last, act, onBack, onGo }: { /** It is the last question.
         step !== "name" &&
         !page &&
         !read && (
-          <Button small icon="chevron-left" className="pl-1.5!" disabled={making} onClick={onBack}>
-            Back
-          </Button>
+          <DialogBack disabled={making} onClick={onBack} />
         )
       }
     >
@@ -47,6 +45,7 @@ export function Foot({ last, act, onBack, onGo }: { /** It is the last question.
           autoFocus={step !== "name"}
           small
           look={look}
+          className={look === "quiet" ? "-mr-2.5" : ""}
           busy={making || adding > 0}
           disabled={!named}
           // What was pressed twice, or is still held down, was meant for the question or the page before.

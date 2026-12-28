@@ -56,12 +56,12 @@ export function GitCode({ code, waiting, onOpen, onCancel }: GitCodeProps) {
           </Button>
         </Step>
       </Card>
-      <div className="flex items-center justify-between gap-3 pl-3">
+      <div className="flex items-center justify-between gap-3 pl-3 in-data-flat:-ml-[2.4px] in-data-flat:pl-0">
         <span role="status" className="flex min-w-0 items-center gap-2 text-t3">
           <Spinner />
           <span className="truncate">{waiting ?? "Waiting for you on GitHub"}</span>
         </span>
-        <Button small look="quiet" onClick={onCancel}>
+        <Button small look="quiet" className="in-data-flat:-mr-2.5" onClick={onCancel}>
           Cancel
         </Button>
       </div>

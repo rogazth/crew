@@ -39,7 +39,7 @@ export function MakeCentral({ machine, open, onDone }: { machine: MachineNow; op
       head={<DialogTitle>Make Central</DialogTitle>}
       foot={
         <DialogFoot lined problem={null} notice={null}>
-          <Button key={stage} data-first autoFocus small look={stage === "going" ? "quiet" : "main"} onClick={go}>
+          <Button key={stage} data-first autoFocus small look={stage === "going" ? "quiet" : "main"} className={stage === "going" ? "-mr-2.5" : ""} onClick={go}>
             {stage === "asked" ? "Make Central" : stage === "stuck" ? "Try again" : stage === "going" ? "Close" : "Done"}
           </Button>
         </DialogFoot>

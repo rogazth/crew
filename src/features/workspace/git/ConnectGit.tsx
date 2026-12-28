@@ -50,7 +50,7 @@ export function ConnectGit({ envId }: { envId: string }) {
       {ways && (
         <Way of={null} name="Another server" press>
           <button type="button" aria-label="Another server" className="absolute inset-0 rounded-r2" onClick={() => goInto("another")} />
-          <Icon name="chevron-right" size={14} className="mr-1 text-faint" />
+          <Icon name="chevron-right" size={14} className="mr-1 text-faint in-data-flat:-mr-[4.8px]" />
         </Way>
       )}
     </Card>

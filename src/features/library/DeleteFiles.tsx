@@ -29,7 +29,7 @@ export function DeleteFiles({ workspaceId }: { workspaceId: string }) {
       tall={150}
       head={<DialogTitle>{`Delete ${what}?`}</DialogTitle>}
       foot={
-        <footer className="flex flex-none justify-end gap-2 px-4 pt-3 pb-4">
+        <footer className="flex flex-none justify-end gap-2 px-5 pt-3 pb-4">
           <Button look="quiet" data-first onClick={close}>
             Cancel
           </Button>

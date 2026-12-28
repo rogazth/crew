@@ -18,7 +18,7 @@ export function DeleteFolder({ open, name, files, onDelete, onClose }: DeleteFol
       tall={150}
       head={<DialogTitle>{`Delete “${name}”?`}</DialogTitle>}
       foot={
-        <footer className="flex flex-none justify-end gap-2 px-4 pt-3 pb-4">
+        <footer className="flex flex-none justify-end gap-2 px-5 pt-3 pb-4">
           <Button onClick={() => go(true)}>{files === 1 ? "Delete the file too" : "Delete the files too"}</Button>
           <Button look="main" data-first onClick={() => go(false)}>
             {files === 1 ? "Keep the file" : "Keep the files"}

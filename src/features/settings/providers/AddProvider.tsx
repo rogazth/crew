@@ -4,7 +4,6 @@ import { Button } from "../../../kit/Button";
 import { CopyButton } from "../../../kit/CopyButton";
 import { Dialog, DialogTitle } from "../../../kit/Dialog";
 import { Icon } from "../../../kit/Icon";
-import { IconButton } from "../../../kit/IconButton";
 import { StepStage } from "../../../kit/Steps";
 import { LOCAL } from "../../../lib/client/registry";
 import { PROVIDERS, providerName } from "../../../lib/models";
@@ -88,10 +87,7 @@ export function AddProvider({ open, onClose }: { open: boolean; onClose: () => v
       width={440}
       tall={340}
       head={
-        <div className="flex min-w-0 items-center gap-1.5">
-          {picked !== null && step !== "flow" && <IconButton icon="back" label="Back" className="-ml-1.5" onClick={() => goTo(null)} />}
-          <DialogTitle>{picked === null ? "Add provider" : signs ? `Sign in to ${name}` : `Install ${name}`}</DialogTitle>
-        </div>
+        <DialogTitle onBack={picked !== null && step !== "flow" ? () => goTo(null) : null}>{picked === null ? "Add provider" : signs ? `Sign in to ${name}` : `Install ${name}`}</DialogTitle>
       }
       foot={null}
       onLeave={onClose}
@@ -110,7 +106,7 @@ export function AddProvider({ open, onClose }: { open: boolean; onClose: () => v
                   line={has(id) ? "Another account" : isMissing(id) ? (installs[id]?.goes ? "Installing" : "Not installed") : null}
                   onOpen={() => pick(id)}
                 >
-                  <Icon name="chevron-right" className="text-t3" />
+                  <Icon name="chevron-right" className="-mr-[5.4px] text-t3" />
                 </AppRow>
               ))}
             </AppRows>
@@ -186,7 +182,7 @@ const WayRows = ({ each, onWay }: { each: readonly SignInWay[]; onWay: (way: Sig
         line={null}
         onOpen={() => onWay(way)}
       >
-        <Icon name="chevron-right" className="text-t3" />
+        <Icon name="chevron-right" className="-mr-[5.4px] text-t3" />
       </AppRow>
     ))}
   </AppRows>

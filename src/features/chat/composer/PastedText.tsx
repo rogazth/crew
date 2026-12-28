@@ -16,7 +16,7 @@ export default function PastedText({ extra, open, onClose, onSpell }: PastedText
       steady
       head={<DialogTitle>{pasteName(extra)}</DialogTitle>}
       foot={
-        <footer className="flex flex-none justify-end px-4 pt-3 pb-4">
+        <footer className="flex flex-none justify-end px-5 pt-3 pb-4">
           <Button onClick={onSpell}>Turn into text</Button>
         </footer>
       }

@@ -88,7 +88,7 @@ const One = ({ one: { key, name, line, off, tile }, on }: { one: Choice; on: boo
     className="group/row flex h-13 w-full min-w-0 items-center gap-3 rounded-r2 px-2 text-left transition-colors duration-120 enabled:hover:bg-lit disabled:opacity-60"
   >
     {tile}
-    <span className="flex min-w-0 flex-1 items-center gap-3 self-stretch pr-1 shadow-[0_-1px_var(--line)] group-first/row:shadow-none group-hover/row:shadow-none [.group\/row:hover+.group\/row>&]:shadow-none">
+    <span className="flex min-w-0 flex-1 items-center gap-3 self-stretch shadow-[0_-1px_var(--line)] group-first/row:shadow-none group-hover/row:shadow-none [.group\/row:hover+.group\/row>&]:shadow-none">
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-medium text-t1">{name}</span>
         <span className="truncate text-label text-t3">{line}</span>

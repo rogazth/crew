@@ -2,9 +2,9 @@ import type { ComponentProps, ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 
 /** A list on the sheet: one white card with its hairline, and nothing at all while the list is empty. What is in it has no edge of its own, but for a button. A form needs none: it
- *  goes straight on the sheet (Form.tsx). */
+ *  goes straight on the sheet (Form.tsx). So do its rows in a dialog, in line with all else there: only what lights one goes past its sides. */
 export function Card({ className, ...rest }: ComponentProps<"div">) {
-  return <div className={`rounded-r3 bg-card p-1 text-t1 shadow-lift empty:hidden ${className ?? ""}`} {...rest} />;
+  return <div className={`rounded-r3 bg-card p-1 text-t1 shadow-lift empty:hidden in-data-flat:-mx-2 in-data-flat:bg-transparent in-data-flat:p-0 in-data-flat:shadow-none ${className ?? ""}`} {...rest} />;
 }
 
 type CardRowProps = {
@@ -44,7 +44,7 @@ export function CardRow({ lead, name, beside, fact, bad = false, off = false, pr
         </span>
       )}
       {/* In the dark, what stands on a card is lit one step more than the card. */}
-      <span className={`flex min-w-0 flex-1 items-center gap-3 py-1.5 shadow-[0_-1px_var(--line)] [--card:var(--raised)] group-first/row:shadow-none group-lit/row:shadow-none ${wraps ? "in-data-phone:flex-wrap in-data-phone:gap-y-1.5" : ""}`}>
+      <span className={`flex min-w-0 flex-1 items-center gap-3 py-1.5 shadow-[0_-1px_var(--line)] [--card:var(--raised)] in-data-flat:[--card:inherit] group-first/row:shadow-none group-lit/row:shadow-none ${wraps ? "in-data-phone:flex-wrap in-data-phone:gap-y-1.5" : ""}`}>
         <span className={`flex min-w-0 flex-1 flex-col ${wraps ? "in-data-phone:basis-40" : ""}`}>
           <span className={`leading-5 text-pretty wrap-anywhere ${lead ? "font-medium" : ""} ${off ? "text-t3" : ""}`}>
             {name}

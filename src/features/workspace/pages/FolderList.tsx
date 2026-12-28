@@ -28,8 +28,8 @@ export function FolderList({ folders, disabled, onRemove }: { folders: readonly 
   return (
     <Card ref={list} role="list" aria-label="Folders and repositories">
       {folders.map(({ id, git, name, place }) => (
-        <div key={id} role="listitem" title={place} className="group/row flex h-12 min-w-0 scroll-my-4 items-center gap-3 pr-1 pl-2.5 transition-opacity duration-200 ease-out starting:opacity-0">
-          <span className="grid w-6 flex-none place-items-center text-t1">{git ? <GitMark of={git} size={20} /> : <FolderArt size={24} />}</span>
+        <div key={id} role="listitem" title={place} className="group/row flex h-12 min-w-0 scroll-my-4 items-center gap-3 px-2 transition-opacity duration-200 ease-out starting:opacity-0">
+          <span className="grid w-6 flex-none items-center text-t1">{git ? <GitMark of={git} size={20} /> : <FolderArt size={24} />}</span>
           <span className="flex min-w-0 flex-1 items-center gap-3 self-stretch shadow-[0_-1px_var(--line)] group-first/row:shadow-none">
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate font-medium text-t1">{name}</span>
@@ -37,6 +37,7 @@ export function FolderList({ folders, disabled, onRemove }: { folders: readonly 
             </span>
             <IconButton
               icon="x"
+              className="-mr-[8.8px] in-data-phone:-mr-[12.8px]"
               label={`Remove ${name}`}
               tip="Remove"
               disabled={disabled}
