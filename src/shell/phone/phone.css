@@ -440,6 +440,10 @@
     translate: 0;
     pointer-events: none;
 
+    /* With no time before it, the button is all there is. */
+    &:not(:has(> time)) {
+      padding: 0;
+    }
     time {
       display: block;
     }

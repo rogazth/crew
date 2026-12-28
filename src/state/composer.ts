@@ -137,8 +137,9 @@ function post(sessionId: string, said: Pick<Outgoing, "text" | "files" | "named"
   sayProblem(sessionId, null);
   // It goes at the end, wherever the chat was being read.
   showEnd(sessionId);
+  // What the chat shows may be a frame late, so whether it waits is for crewd to say.
   const during = chatOf(sessionId).working;
-  const message: Outgoing = { ...said, nonce: crypto.randomUUID(), at: Date.now(), problem: null, taken: false, after: lastSaid(chatOf(sessionId)), during, ...(waits && during && { waits }) };
+  const message: Outgoing = { ...said, nonce: crypto.randomUUID(), at: Date.now(), problem: null, taken: false, after: lastSaid(chatOf(sessionId)), during, ...(waits && { waits }) };
   changeDraft(sessionId, ({ out }) => ({ ...left, out: [...out, message] }));
   deliver(sessionId, message);
 }
