@@ -24,18 +24,19 @@ type WherePickerProps = {
   onPick: (id: string) => void;
   /** It says that it opens: where nothing around it does. */
   chevron?: boolean;
-  /** One more, at the end, that is not there yet: it is asked for in the same card. `pick` goes to it. */
-  another?: { icon: IconName; name: string; ask: (pick: (id: string) => void) => ReactNode };
+  /** What else is done with them, at the end: each is asked for in the same card. `pick` goes to one, `close` stays where it is. */
+  more?: readonly { icon: IconName; name: string; bad?: boolean; ask: (pick: (id: string) => void, close: () => void) => ReactNode }[];
 };
 
 /** Where something new will be: a chip that opens the other places it could. */
-export function WherePicker({ label, now, all, onPick, chevron = false, another }: WherePickerProps) {
+export function WherePicker({ label, now, all, onPick, chevron = false, more = [] }: WherePickerProps) {
   const [open, setOpen] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<string | null>(null);
+  const asked = more.find(({ name }) => name === asking);
   const here = all.find(({ id }) => id === now);
 
   const turn = (next: boolean) => {
-    if (next) setAsking(false);
+    if (next) setAsking(null);
     setOpen(next);
   };
   const pick = (id: string) => {
@@ -49,9 +50,9 @@ export function WherePicker({ label, now, all, onPick, chevron = false, another 
         <span className="truncate">{here?.name}</span>
         {chevron && <Icon name="chevron-down" size={14} className="flex-none text-t3" />}
       </Menu.Trigger>
-      <MenuPopup page={asking && another ? { name: another.name, onBack: () => setAsking(false) } : undefined}>
-        {asking && another ? (
-          another.ask(pick)
+      <MenuPopup page={asked && { name: asked.name, onBack: () => setAsking(null) }}>
+        {asked ? (
+          asked.ask(pick, () => setOpen(false))
         ) : (
           <>
             <div className={LIST}>
@@ -62,14 +63,12 @@ export function WherePicker({ label, now, all, onPick, chevron = false, another 
                 </MenuPick>
               ))}
             </div>
-            {another && (
-              <>
-                <MenuLine />
-                <MenuItem icon={another.icon} closeOnClick={false} onClick={() => setAsking(true)}>
-                  {another.name}
-                </MenuItem>
-              </>
-            )}
+            {more.length > 0 && <MenuLine />}
+            {more.map(({ icon, name, bad = false }) => (
+              <MenuItem key={name} icon={icon} bad={bad} closeOnClick={false} onClick={() => setAsking(name)}>
+                {name}
+              </MenuItem>
+            ))}
           </>
         )}
       </MenuPopup>

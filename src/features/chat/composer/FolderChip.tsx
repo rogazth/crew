@@ -7,6 +7,7 @@ import { placeNew } from "../../../state/newSessions";
 import { useSessions } from "../../../state/sessions";
 import { useTreesOf } from "../../../state/worktrees";
 import { NewWorktree } from "./NewWorktree";
+import { RemoveWorktree } from "./RemoveWorktree";
 
 /** The workspace's own folder has no path of a worktree. */
 const MAIN: Where = { id: "", icon: "folder", art: <FolderArt size={17} />, name: "Main folder" };
@@ -37,7 +38,10 @@ export function FolderChip({ sessionId, fresh }: { sessionId: string; fresh: boo
       now={worktree ?? MAIN.id}
       all={places}
       onPick={(path) => void placeNew(sessionId, { envId: env, worktree: path || null })}
-      another={{ icon: "plus", name: "New worktree", ask: (pick) => <NewWorktree workspaceId={workspaceId} env={env} onMade={pick} /> }}
+      more={[
+        { icon: "plus", name: "New worktree", ask: (pick) => <NewWorktree workspaceId={workspaceId} env={env} onMade={pick} /> },
+        ...(trees.length > 0 ? [{ icon: "delete" as const, name: "Remove worktree", bad: true, ask: (_: unknown, close: () => void) => <RemoveWorktree workspaceId={workspaceId} env={env} trees={trees} onDone={close} /> }] : []),
+      ]}
     />
   );
 }

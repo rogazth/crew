@@ -303,6 +303,15 @@ export async function placeNew(id: string, where: { envId: string; worktree: str
   await (unsaid.waits ? ready(next) : make(next));
 }
 
+/** Nothing was said in it: it can work in another folder. */
+export const canMove = (row: Session): boolean => unsaidNow(row.id) !== undefined || (saysNothing(row) && row.name === UNNAMED);
+
+/** Moves the ones that can out of a worktree that is about to go, with what is written in them. */
+export async function leaveTree(envId: string, path: string) {
+  const rows = Object.values(useSessions.getState().rows).filter((row) => row.worktree === path && envOfSession(row.id) === envId && canMove(row));
+  for (const { id } of rows) await placeNew(id, { envId, worktree: null });
+}
+
 /** Sends what is written, as soon as there is a session to send it to. `waits`: as `send` takes it. */
 export function sendWritten(id: string, waits = false) {
   if (unsaidNow(id)?.made !== false) return send(id, waits);

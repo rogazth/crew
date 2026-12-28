@@ -8,6 +8,7 @@ import { after, before, describe, test } from "node:test";
 import type { CentralStatus, VaultMinted } from "../src/lib/protocol.ts";
 import type { Session, Workspace, Worktree } from "../src/lib/types.ts";
 import { addRemote, installFakeOpencode, launchCrew, messageField, MOD, nodeOf, remoteRequest, waitFor, wordsOf, type Crew, type RemoteDaemon } from "./harness.ts";
+import { shotOf } from "./pictures.ts";
 import { goToMachine } from "./terminals.ts";
 
 let crew: Crew;
@@ -174,6 +175,39 @@ function works(there: () => There) {
     await page().getByText("New-look", { exact: true }).waitFor();
     assert.equal(await tray(/^Folder:/).count(), 0);
     await name("Look");
+  });
+
+  test("a worktree is removed where they are made, saying what is unsaved in it, and what was being written stays", async () => {
+    const remove = () => crew.window.getByRole("menuitem", { name: "Remove worktree" });
+    const trees = async () => (await there().request<Worktree[]>("worktree_list", { path: there().repo })).map((tree) => tree.branch);
+    await press(`${MOD}+n`);
+    await tray(/^Folder: /).click();
+    await crew.window.getByRole("menuitem", { name: "New worktree" }).click();
+    await crew.window.getByRole("textbox", { name: "Branch name" }).pressSequentially("spare");
+    await press("Enter");
+    await tray(/^Folder: spare/).waitFor();
+    await field().fill("keep this");
+    const { path: folder } = (await there().request<Worktree[]>("worktree_list", { path: there().repo })).find((tree) => tree.branch === "spare")!;
+
+    await tray(/^Folder: spare/).click();
+    await remove().click();
+    // There are two: it asks which.
+    await crew.window.getByRole("menuitem", { name: "spare" }).click();
+    await crew.window.getByText("Remove spare?").waitFor();
+    // Written once it was asked: nothing goes that was not told.
+    await writeFile(path.join(folder, "late.txt"), "written since\n");
+    await crew.window.getByRole("menuitem", { name: "Remove", exact: true }).click();
+    await crew.window.getByText("It changed a moment ago").waitFor();
+    await crew.window.getByText("1 unsaved change in it will be deleted. Its branch stays.").waitFor();
+    await shotOf(crew.window, "worktree-remove");
+    assert.ok((await trees()).includes("spare"));
+    await crew.window.getByRole("menuitem", { name: "Remove", exact: true }).click();
+    await tray(/^Folder: Main folder/).waitFor();
+    await waitFor(async () => !(await trees()).includes("spare"), { message: "it is gone" });
+    assert.ok((await trees()).includes("New-look"), "and only that one");
+    await reads("keep this");
+    await field().fill("");
+    await press(`${MOD}+w`);
   });
 
   test("it starts with the model picked last, and never with another's full access", async () => {

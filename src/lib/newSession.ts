@@ -92,14 +92,28 @@ export function firstPick({ picks, last, preferred, installed }: Known): Pick | 
 }
 
 /** A folder a session can work in besides the workspace's own, by its branch. */
-export type Tree = { path: string; name: string };
+export type Tree = {
+  path: string;
+  name: string;
+  /** The files with changes that nobody committed. */
+  dirty: number;
+  /** A tool keeps it from being removed. */
+  locked: boolean;
+};
 
 export const folderName = (path: string): string => path.split("/").filter(Boolean).at(-1) ?? path;
 
 /** The worktrees in what git lists of a folder. Null when it is no repository: then it lists that folder alone, on no branch. */
 export function treesIn(listed: readonly Worktree[]): Tree[] | null {
   if (listed.length < 2 && !listed[0]?.branch) return null;
-  return listed.filter(({ main }) => !main).map(({ path, branch }) => ({ path, name: branch ?? folderName(path) }));
+  return listed.filter(({ main }) => !main).map(({ path, branch, dirty, locked }) => ({ path, name: branch ?? folderName(path), dirty, locked: locked !== null }));
+}
+
+/** What goes with a worktree when it is removed, in a line. Git keeps its branch. */
+export function lostWith({ dirty, locked }: Tree, chats: number): string {
+  const count = (many: number, one: string) => `${many} ${one}${many === 1 ? "" : "s"}`;
+  const lost = [...(dirty > 0 ? [count(dirty, "unsaved change")] : []), ...(chats > 0 ? [count(chats, "chat")] : [])];
+  return [...(locked ? ["Another tool locked it."] : []), lost.length > 0 ? `${lost.join(" and ")} in it will be deleted. Its branch stays.` : "Its branch stays."].join(" ");
 }
 
 /** What is typed for a branch, as one: git takes no spaces in it. */

@@ -66,6 +66,9 @@ export function useTreesOf(workspaceId: string, envId: string): Tree[] | null {
   return useTrees((state) => state[treesKey(workspaceId, envId)] ?? null);
 }
 
+/** A worktree as it was last read. */
+export const treeNow = (workspaceId: string, envId: string, path: string): Tree | undefined => useTrees.getState()[treesKey(workspaceId, envId)]?.find((tree) => tree.path === path);
+
 /** Makes a worktree on a branch, new or not, and answers its folder. */
 export async function addTree(workspaceId: string, envId: string, branch: string): Promise<string> {
   const base = baseOf(workspaceId, envId);
@@ -73,4 +76,12 @@ export async function addTree(workspaceId: string, envId: string, branch: string
   asked.delete(`${envId}\0${base}`);
   await readTrees(workspaceId, envId);
   return path;
+}
+
+/** Removes a worktree and the chats in it. `force`: also with changes that nobody committed. */
+export async function removeTree(workspaceId: string, envId: string, path: string, force: boolean) {
+  const base = baseOf(workspaceId, envId);
+  await client.request("worktree_remove", { path, repo: base, force }, envId);
+  asked.delete(`${envId}\0${base}`);
+  await readTrees(workspaceId, envId);
 }
