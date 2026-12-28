@@ -8,7 +8,6 @@ import { leavePhone, startPhone, usePhoneStep } from "../../../state/phoneAdding
 import { usePhoneDoor } from "../../../state/phones";
 import { backToWorkspace, useSettings } from "../../../state/settings";
 import { useWorkspaces } from "../../../state/workspaces";
-import { Looks } from "../Looks";
 import { getTailscale, openGuide } from "../network/tailscale";
 import { PhoneReady, PhoneSetup } from "../phone/PhoneSetup";
 import { useChoices } from "./choices";
@@ -118,8 +117,6 @@ export function AddMachine({ open }: { open: boolean }) {
           <ReadyStep onGo={go} />
         )}
       </StepStage>
-      {/* Not once one is on its way: what is acted out would end as if it were there. */}
-      {at === 0 && <Looks inside />}
     </Dialog>
   );
 }

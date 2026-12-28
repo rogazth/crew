@@ -91,7 +91,12 @@ function keepLooking(): () => void {
   };
   void look();
   const other = useLooks.subscribe(({ look, seen }, before) => {
-    if (look !== before.look) set({ there: null, first: null });
+    if (look !== before.look) {
+      // What was on its way was on its way there.
+      leavePhone();
+      void stopSetup();
+      set(({ net, found }) => ({ ...FRESH, net, found }), true);
+    }
     if (seen !== before.seen) void lookForMachines();
   });
   return () => {

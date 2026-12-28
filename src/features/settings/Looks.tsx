@@ -1,8 +1,5 @@
-import { Select } from "../../kit/Select";
 import { useLooks, type Look } from "../../state/looks";
-
-// eslint-disable-next-line no-restricted-syntax -- asked for by the person: the one control that says it, and only while the window is developed.
-const NAME = "Preview";
+import { LookCorner } from "./LookCorner";
 
 const LOOKS: { value: Look; label: string; head?: string }[] = [
   { value: "real", label: "Real" },
@@ -18,16 +15,10 @@ const LOOKS: { value: Look; label: string; head?: string }[] = [
   { value: "https", label: "HTTPS is off" },
 ];
 
-/** To see Devices in the ways that can't be brought about at will. Only while the window is developed: to take it out, this file and
- *  where it is used go, and state/looks.ts with them. `inside`: in a dialog, at its end, and not in the window's corner. */
-export function Looks({ inside = false }: { inside?: boolean }) {
+/** To see Devices in the ways that can't be brought about at will. Only while the window is developed: to take it out, this file and where it is used
+ *  go, and state/looks.ts with them. */
+export function Looks() {
   const look = useLooks((state) => state.look);
   const acts = useLooks((state) => state.acts);
-  if (!acts) return null;
-  return (
-    <div className={`flex items-center gap-2 text-label text-t3 ${inside ? "border-t border-line px-5 py-2" : "fixed right-6 bottom-5 z-20 rounded-r3 bg-card py-1.5 pr-1.5 pl-3 shadow-float in-data-phone:right-4 in-data-phone:bottom-[calc(16px+env(safe-area-inset-bottom))]"}`}>
-      {NAME}
-      <Select label={NAME} options={LOOKS} value={look} className="w-60" onChange={acts.show} />
-    </div>
-  );
+  return acts && <LookCorner options={LOOKS} value={look} className="w-60" onChange={acts.show} />;
 }

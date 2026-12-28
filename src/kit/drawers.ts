@@ -64,6 +64,15 @@ function settle() {
 const settleSoon = () => (looking ||= requestAnimationFrame(settle));
 let closing: MutationObserver | undefined;
 
+/** One that stays drawn once it is closed, as the list of a field, is the newest again as it opens. */
+function turned(changes: MutationRecord[]) {
+  for (const { target, oldValue } of changes) {
+    const at = drawers.findIndex(({ root }) => root === target);
+    if (at >= 0 && oldValue === null && drawers[at]!.root.hasAttribute("data-open")) drawers.push(...drawers.splice(at, 1));
+  }
+  settleSoon();
+}
+
 function dim() {
   if (!veil?.isConnected) {
     veil = document.createElement("div");
@@ -279,7 +288,7 @@ export function hold(drawer: Drawer): () => void {
   root.setAttribute("data-drawer", popup ? "popup" : "dialog");
   if (popup && live().length > 1) root.setAttribute("data-within", "");
   dim();
-  (closing ??= new MutationObserver(settleSoon)).observe(root, { attributeFilter: ["data-open"] });
+  (closing ??= new MutationObserver(turned)).observe(root, { attributeFilter: ["data-open"], attributeOldValue: true });
   settle();
   enter(drawer);
   const stop = followFinger(card);
