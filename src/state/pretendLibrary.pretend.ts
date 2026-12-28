@@ -42,7 +42,9 @@ const made = (workspaceId: string, envId: string): Base => ({
   files: SAMPLES.map(({ id, name, size, sentAt, from, folder }) => ({ id, name, size, sentAt, from, given: false, sessionId: null, missing: false, path: `${folderOn(workspaceId, envId)}/${name}`, ...(folder && { folder }) })),
   sources: Object.entries(SAMPLE_FROM).map(([id, [name, bot]]) => ({ id, name, bot })),
 });
-alsoHas((_, path) => Promise.resolve(path.includes("/.crew/library/") ? SAMPLES.find(({ name }) => path.endsWith(`/${name}`))?.holds : undefined));
+/** The machines whose files are made up: of another, what it says it keeps is its own. */
+const invented = new Set<string>();
+alsoHas((envId, path) => Promise.resolve(invented.has(envId) && path.includes("/.crew/library/") ? SAMPLES.find(({ name }) => path.endsWith(`/${name}`))?.holds() : undefined));
 
 /** All its machine has, for one that knows no folders. */
 async function everything(workspaceId: string, first: WorkspaceLibrary, askFor: (params: object) => Promise<WorkspaceLibrary>): Promise<Base> {
@@ -192,6 +194,7 @@ export const act: Act = async (method, params, env = "local", ask) => {
     } catch (failure) {
       if (!isUnknown(failure)) throw failure;
       bases.set(key, made(workspaceId, env));
+      invented.add(env);
     }
     acted.add(key);
     return answer(await keptOf(key), bases.get(key)!, params);

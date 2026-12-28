@@ -23,18 +23,20 @@ type FileBodyProps = {
   cut?: boolean;
   /** Opens it with another app, offered when it can't be shown here (state/fileRead.ts). */
   open?: (() => Promise<string>) | null;
+  /** Gets a copy of it, offered with that. */
+  save?: (() => void) | undefined;
 };
 
 /** What a file says, to read in place. */
-export function FileBody({ name, words, picture, source, cut = false, open }: FileBodyProps) {
+export function FileBody({ name, words, picture, source, cut = false, open, save }: FileBodyProps) {
   const kind = kindOf(name);
   const shows = kind !== "other";
   if (picture) return <img src={picture} alt="" draggable={false} className="mt-6 w-full max-w-[800px] rounded-r3" />;
-  if (source) return <Viewed key={name} name={name} source={source} open={open} />;
+  if (source) return <Viewed key={name} name={name} source={source} open={open} save={save} />;
   if (!shows || words === null)
     return (
       <Empty of="page" lead={<FileSheet name={name} words={null} />} title={shows ? "This file could not be read" : "This file can’t be shown here"}>
-        {!shows && open && <Another open={open} />}
+        {!shows && <Ways open={open} save={save} />}
       </Empty>
     );
   if (words === undefined) return <Waiting />;
@@ -60,12 +62,12 @@ const Cut = () => <p className="pt-5 text-label text-t3">Only its beginning is s
 /** What takes the place it is given has one here too. */
 const PLACE = { sound: "", film: "max-h-[70vh]", pdf: "", word: "", slides: "", book: "h-[70vh] overflow-hidden rounded-r3 border border-line" };
 
-function Viewed({ name, source, open }: { name: string; source: FileSource; open: FileBodyProps["open"] }) {
+function Viewed({ name, source, open, save }: { name: string; source: FileSource; open: FileBodyProps["open"]; save: FileBodyProps["save"] }) {
   const [failed, setFailed] = useState<{ source: FileSource; failure: unknown } | null>(null);
   if (failed?.source === source)
     return (
       <Empty of="page" lead={<FileSheet name={name} words={null} />} title={problemText(problemOf(failed.failure))}>
-        {open && <Another open={open} />}
+        <Ways open={open} save={save} />
       </Empty>
     );
   return (
@@ -75,13 +77,20 @@ function Viewed({ name, source, open }: { name: string; source: FileSource; open
   );
 }
 
-function Another({ open }: { open: () => Promise<string> }) {
+/** What there is to do with one that is not shown here. */
+function Ways({ open, save }: { open: FileBodyProps["open"]; save: FileBodyProps["save"] }) {
   const [problem, setProblem] = useState<string | null>(null);
+  if (!open && !save) return null;
   return (
     <>
-      <Button onClick={() => void open().then((said) => setProblem(said || null))}>
-        Open with another app
-      </Button>
+      <span className="flex flex-wrap justify-center gap-2">
+        {save && (
+          <Button icon="download" onClick={save}>
+            Download
+          </Button>
+        )}
+        {open && <Button onClick={() => void open().then((said) => setProblem(said || null))}>Open with another app</Button>}
+      </span>
       {problem && (
         <p role="alert" className="pt-2 text-label text-bad">
           {problem}

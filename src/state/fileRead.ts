@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { filesHost } from "../lib/host";
 import { kindOf } from "../lib/library";
 import { viewOf } from "../lib/fileViews";
+import { PRETENDS } from "../lib/pretend";
 import type { LibraryFile } from "../lib/libraryContract";
 import { sourceOf } from "./fileSource";
 import { useWords, WHOLE } from "./fileWords";
 import { isHere } from "./machines";
+import * as acted from "./pretendFiles.pretend";
 
 /** What is read of a file of a library on a machine to show it whole. */
 export function useWhole(env: string, file: Pick<LibraryFile, "name" | "path" | "size" | "sentAt"> | undefined) {
@@ -21,8 +23,12 @@ export function useOpenOut(env: string, path: string): (() => Promise<string>) |
   const [here, setHere] = useState(false);
   useEffect(() => {
     let left = false;
-    if (filesHost()) void isHere(env).then((is) => left || setHere(is));
-    return () => void (left = true);
-  }, [env]);
+    // What the window only has is not there to open.
+    if (filesHost()) void isHere(env).then(async (is) => is && !(PRETENDS && (await acted.holds(env, path))) && !left && setHere(true));
+    return () => {
+      left = true;
+      setHere(false);
+    };
+  }, [env, path]);
   return here ? () => filesHost()!.openExternal(path) : null;
 }

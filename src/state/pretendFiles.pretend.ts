@@ -27,6 +27,12 @@ let find: Finder = () => Promise.resolve(undefined);
 export const alsoHas = (finder: Finder) => void (find = finder);
 const blobAt = async (envId: string, path: string) => (await bytes.get(fileKey({ envId, path })).catch(() => undefined)) ?? find(envId, path);
 
+/** Whether what is at a path is in the window alone: its machine has nothing there to serve or to open. */
+export async function holds(envId: string, path: string): Promise<boolean> {
+  const real = realOf(await movedOn(envId), path);
+  return real !== null && (await blobAt(envId, real)) !== undefined;
+}
+
 const isOn = (path: string, at: string) => path === at || isWithin(at, path);
 const swapped = (path: string, from: string, to: string) => to + path.slice(from.length);
 

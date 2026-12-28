@@ -1,8 +1,10 @@
 import { client } from "../lib/client";
 import { typeOf, type FileSource } from "../lib/fileViews";
 import { fileOf } from "../lib/paths";
+import { PRETENDS } from "../lib/pretend";
 import { readFile } from "../lib/readFile";
 import { addressIn } from "./browserFiles";
+import * as acted from "./pretendFiles.pretend";
 
 /** What is compared of a file to tell whether it is another: each of these types says at an end where everything in it is. */
 const END = 16 * 1024;
@@ -12,6 +14,7 @@ export function sourceOf(envId: string, path: string, turn = 0): FileSource {
   const piece = (offset: number) => client.request<{ size: number; data: string }>("read_file_range", { path, offset, length: END }, envId);
   return {
     address: async () => {
+      if (PRETENDS && (await acted.holds(envId, path))) return null;
       const address = await addressIn(path, envId);
       return address && `${address}?${turn}`;
     },

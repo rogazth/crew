@@ -1,4 +1,5 @@
-// Files for a library whose machine can't say what it has: made up.
+// Files for a library whose machine can't say what it has: made up. Those that are not words are real files (./samples), made for this
+// and read only when one is opened.
 
 
 const picture = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720" viewBox="0 0 960 720">${body}</svg>`;
@@ -129,36 +130,59 @@ while True:
 
 const HOUR = 3_600_000;
 const NOW = Date.now();
-/** Name, how many hours ago, who it is from, and what it holds, or how large it is when that is not drawn. */
+const REAL = import.meta.glob<string>("./samples/*", { query: "?url&inline", import: "default" });
+const read = new Map<string, Promise<Blob>>();
+/** One of ./samples, decoded here: the window's policy lets nothing fetch a `data:` address. */
+const realOne = (name: string): Promise<Blob> =>
+  read.get(name) ??
+  read
+    .set(
+      name,
+      REAL[`./samples/${name}`]!().then((url) => new Blob([Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (letter) => letter.charCodeAt(0))])),
+    )
+    .get(name)!;
+
+/** Name, how many hours ago, who it is from, and what it holds, or how large the one in ./samples is. A new one goes last: what was done to one is kept by its place here. */
 const FILES: [string, number, string, string | number][] = [
   ["Harbour at dusk.svg", 2, "trip", HARBOUR],
   ["Weekend in Lisbon.md", 3, "trip", TRIP],
   ["Kitchen budget.csv", 5, "kitchen", BUDGET],
-  ["Contract.pdf", 7, "kitchen", 284_000],
+  ["Contract.pdf", 7, "kitchen", 43_989],
   ["Walking route.svg", 26, "trip", ROUTE],
   ["Dinner for eight.md", 28, "nora", MENU],
-  ["Fair stalls.pptx", 30, "fair", 5_120_000],
+  ["Fair stalls.pptx", 30, "fair", 10_268],
   ["Set table.svg", 72, "nora", PLATES],
   ["Letter to the landlord.md", 75, "kitchen", LETTER],
   ["Guests.csv", 98, "nora", GUESTS],
   ["Evening lamp.py", 120, "kitchen", LAMP],
   ["Street fair poster.svg", 250, "fair", POSTER],
   ["Packing list.md", 270, "trip", PACKING],
-  ["Opening hours.mp3", 660, "fair", 1_840_000],
+  ["Opening hours.mp3", 660, "fair", 192_261],
   ["Olive oils.md", 330, "nora", NOTES],
-  ["Receipts.zip", 400, "kitchen", 12_600_000],
+  ["Receipts.zip", 400, "kitchen", 25_971],
+  ["Lisbon itinerary.docx", 4, "trip", 3_334],
+  ["Fair takings.xlsx", 6, "fair", 3_294],
+  ["Kitchen plan.webm", 8, "kitchen", 266_177],
+  ["Tram 28.jpg", 27, "trip", 148_720],
 ];
 
 /** What the person would have put away, by the file's name. */
 export const SAMPLE_FOLDERS = ["House", "House/Receipts", "Travel"];
 const PUT: Record<string, string> = { "Contract.pdf": "House", "Letter to the landlord.md": "House", "Receipts.zip": "House/Receipts", "Packing list.md": "Travel" };
 
-export type Sample = { id: string; name: string; size: number; sentAt: number; from: string; folder: string | null; /** What it holds, as it would be on a disk. */ holds: Blob };
+export type Sample = { id: string; name: string; size: number; sentAt: number; from: string; folder: string | null; /** What it holds, as it would be on a disk. */ holds: () => Promise<Blob> };
 
-/** One that can't be shown holds nothing: it only says how large it is. */
 export const SAMPLES: Sample[] = FILES.map(([name, hours, from, held], at) => {
-  const holds = new Blob(typeof held === "number" ? [] : [held]);
-  return { id: `sample-${at}`, name, size: typeof held === "number" ? held : holds.size, sentAt: NOW - hours * HOUR, from, folder: PUT[name] ?? null, holds };
+  const words = typeof held === "string" ? new Blob([held]) : null;
+  return {
+    id: `sample-${at}`,
+    name,
+    size: words ? words.size : (held as number),
+    sentAt: NOW - hours * HOUR,
+    from,
+    folder: PUT[name] ?? null,
+    holds: words ? () => Promise.resolve(words) : () => realOne(name),
+  };
 });
 
 /** Who they would be from: a name, and whether it is a bot. */

@@ -4,8 +4,12 @@ import { cantLeave, LARGE, namesOf, type CarryAsk, type Carried, type Ready } fr
 import { isOff } from "../lib/envText";
 import { fileKey } from "../lib/filePlace";
 import { carryHost, filesHost, pathForFile } from "../lib/host";
+import { PRETENDS } from "../lib/pretend";
+import { readFile } from "../lib/readFile";
+import { saveBytes } from "../lib/saveBytes";
 import { awayText } from "./away";
 import { isHere, machineName } from "./machines";
+import * as acted from "./pretendFiles.pretend";
 import type { TabSide } from "./tabs";
 import { showToast } from "./toasts";
 
@@ -173,6 +177,11 @@ function tell({ id, things, paths, now }: Errand) {
 
 /** Copies them to Downloads, however large. */
 export async function download(things: readonly Carried[]) {
+  // What the window only has, its main can't copy: it is saved from here.
+  if (PRETENDS && (await Promise.all(things.map((one) => acted.holds(one.envId, one.path)))).every(Boolean)) {
+    for (const one of things) saveBytes(await readFile(one.path, one.envId), one.name);
+    return;
+  }
   const id = crypto.randomUUID();
   const about = `carry:${id}`;
   const name = namesOf(things);

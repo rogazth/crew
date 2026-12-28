@@ -11,9 +11,13 @@ import { MenuPopup } from "../../kit/Menu";
 import { OpenOut } from "../../kit/OpenOut";
 import { Page, PageHead, type BackTo } from "../../kit/Page";
 import { viewOf } from "../../lib/fileViews";
+import { carryHost } from "../../lib/host";
 import { kindOf } from "../../lib/library";
 import { goesSoon } from "../../lib/libraryFolders";
+import { readFile } from "../../lib/readFile";
+import { saveBytes } from "../../lib/saveBytes";
 import { momentOf } from "../../lib/time";
+import { download } from "../../state/carry";
 import { useOpenOut, useWhole } from "../../state/fileRead";
 import { keepFiles, moveFiles } from "../../state/libraryFiling";
 import { goOut, openAll, openFolder, useSource } from "../../state/libraryPlace";
@@ -21,6 +25,7 @@ import { placeLeft, useWayBack } from "../../state/subviews";
 import type { TabSide } from "../../state/tabs";
 import { partsOf, scopeOf, useWorkspaceLibrary, watchWorkspaceLibrary, type Entry, type Scope } from "../../state/workspaceLibrary";
 import { FileItems } from "./FileMenu";
+import { thingOf } from "./choosing";
 import { createdBy, useMaker } from "./maker";
 import { MoveFiles } from "./MoveTo";
 import { hasMenu } from "./offers";
@@ -125,7 +130,7 @@ export function FilePage({ scope, side, fileKey }: { scope: Scope; side: TabSide
           <Button onClick={back}>See all files</Button>
         </Empty>
       ) : (
-        <FileBody name={file.name} {...read} open={open} />
+        <FileBody name={file.name} {...read} open={open} save={() => void (carryHost() ? download([thingOf(file)]) : readFile(file.path, env).then((bytes) => saveBytes(bytes, file.name)))} />
       )}
     </Page>
   );
