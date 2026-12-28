@@ -17,6 +17,8 @@ const PAGE = 100;
 /** Where it starts in the middle of a long run of calls it goes further back at once, to where a line starts. crewd gives 500 at most. */
 const LEAP = 400;
 const LEAPS = 10;
+/** What a page weighs at most, where any number of blocks will do. */
+const PAGE_BYTES = 256 * 1024;
 /** How many closed chats are kept, to go back to as they were, and how many blocks they may hold between them. */
 const KEPT = 8;
 const KEPT_BLOCKS = 8_000;
@@ -182,6 +184,12 @@ export async function openAhead(sessionId: string, soon: number): Promise<() => 
   return close;
 }
 
+/** Settles once the chats that are open are read, or can't be `soon`: for what can wait for them to be on screen. */
+export async function chatsRead(soon: number): Promise<void> {
+  const waited = [...entries.values()].filter(({ opened, store }) => opened > 0 && store.getState().status === "loading");
+  for (const close of await Promise.all(waited.map(({ id }) => openAhead(id, soon)))) close();
+}
+
 /** Reads a chat that may be about to be opened. Answers what lets go of it: nothing of it is kept, unless it was opened meanwhile. */
 export function readAhead(sessionId: string): () => void {
   const entry = entryOf(sessionId);
@@ -252,6 +260,20 @@ export function drawnAt(sessionId: string, pos: number): { block: string; row: s
   return at?.whole ? { block: block.id, row: at.row } : null;
 }
 
+/** The position of the last block of a chat. Null while something of it may be missing. */
+export function lastPosOf(sessionId: string): number | null {
+  const entry = entries.get(sessionId);
+  return !entry || entry.stale || entry.early || entry.store.getState().status !== "ready" ? null : endOf(entry.tail);
+}
+
+/** The first row of the agent's that starts between two positions. Null when there is none, or what is read does not go back so far. */
+export function agentRowIn(sessionId: string, from: number, to: number): string | null {
+  const held = readOf(entryOf(sessionId));
+  const { row } = chatOf(sessionId);
+  for (let pos = from, block = blockAt(held, pos); block && pos <= to; block = blockAt(held, ++pos)) if (row.get(block.id)?.by === "agent") return block.id;
+  return null;
+}
+
 /** All that is held of a chat, each block with its position. */
 export function heldOf(sessionId: string): { pos: number; block: Block }[] {
   const { apart, tail } = entryOf(sessionId);
@@ -305,8 +327,9 @@ function forgetPlace(id: string) {
   keepPlace(id, null);
 }
 
-const pageOf = (sessionId: string, limit: number, beforePos?: number) =>
-  client.request<MessagePage>("transcript_tail", { sessionId, limit, ...(beforePos !== undefined && { beforePos }) });
+/** Exactly so many blocks, or as many of them as weigh `maxBytes`. The steps of a subagent are not drawn, so they are not asked for. */
+const pageOf = (sessionId: string, limit: number, beforePos?: number, maxBytes?: number) =>
+  client.request<MessagePage>("transcript_tail", { sessionId, limit, steps: false, ...(beforePos !== undefined && { beforePos }), ...(maxBytes !== undefined && { maxBytes }) });
 
 function readerOf(entry: Entry): Reloader {
   return reloader(
@@ -315,7 +338,7 @@ function readerOf(entry: Entry): Reloader {
       entry.heard = null;
       entry.env = envOfSession(entry.id);
       // What was held stays only if this touches it.
-      return pageOf(entry.id, entry.wanted || entry.tail.blocks.length ? PAGE : FIRST);
+      return pageOf(entry.id, entry.wanted || entry.tail.blocks.length ? PAGE : FIRST, undefined, PAGE_BYTES);
     },
     {
       loaded: (page) => void take(entry, page),
@@ -440,7 +463,7 @@ export async function loadOlder(sessionId: string): Promise<void> {
 function readOlder(entry: Entry, limit: number): Promise<void> {
   const { fromPos: before } = readOf(entry);
   const apart = entry.apart !== null;
-  entry.older ??= pageOf(entry.id, limit, before)
+  entry.older ??= pageOf(entry.id, limit, before, PAGE_BYTES)
     .then((page) => {
       const held = readOf(entry);
       if (held.fromPos !== before || (entry.apart !== null) !== apart) return;

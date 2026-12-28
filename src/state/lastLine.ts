@@ -32,7 +32,7 @@ async function read(row: Session) {
     let line: string | null = null;
     let beforePos: number | undefined;
     for (let page = 0; page < PAGES && line === null; page++) {
-      const { blocks, fromPos, more } = await client.request<MessagePage>("transcript_tail", { sessionId: row.id, limit: PAGE, ...(beforePos !== undefined && { beforePos }) });
+      const { blocks, fromPos, more } = await client.request<MessagePage>("transcript_tail", { sessionId: row.id, limit: PAGE, steps: false, ...(beforePos !== undefined && { beforePos }) });
       line = saidLast(blocks, works(row) && page === 0);
       if (!more) break;
       beforePos = fromPos;

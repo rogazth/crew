@@ -32,7 +32,7 @@ const isTheirs = ({ id, kind, launchedBy }: Session) => kind !== "child" || Bool
 /** A turn is read from its end: what it said, or asks. */
 const TAIL = 20;
 const tailOf = (sessionId: string, env: string) =>
-  client.request<{ blocks: Block[] }>("transcript_tail", { sessionId, limit: TAIL }, env).then(
+  client.request<{ blocks: Block[] }>("transcript_tail", { sessionId, limit: TAIL, steps: false }, env).then(
     ({ blocks }) => blocks,
     () => [],
   );

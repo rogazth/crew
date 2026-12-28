@@ -32,6 +32,8 @@ export const DEFAULT_DEADLINE: Deadline = { ms: MINUTE };
 const DEADLINES: Record<string, Deadline | null> = {
   // macOS asks the person to unlock the keychain; they take as long as they take.
   browser_cookies_read: null,
+  // The system asks for their password on that machine, for five minutes at most.
+  phone_allow: null,
 
   // Git, bounded on the machine at ten minutes (worktree.rs), plus the quick steps around it.
   worktree_add: { ms: 15 * MINUTE },

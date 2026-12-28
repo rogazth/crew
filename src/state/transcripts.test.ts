@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Block, HarnessEvent, MessagePage } from "../lib/protocol";
 
-type Asked = { params: { sessionId: string; limit: number; beforePos?: number }; answer: (page: MessagePage) => void; fail: () => void };
+type Asked = { params: { sessionId: string; limit: number; beforePos?: number; steps?: boolean; maxBytes?: number }; answer: (page: MessagePage) => void; fail: () => void };
 const fake = vi.hoisted(() => ({
   on: new Map<string, (payload: unknown, env: string) => void>(),
   asked: [] as unknown[],
@@ -98,6 +98,23 @@ describe("opening", () => {
     await answer(page([said("hi", { role: "user" }), said("hello"), said("a letter", { role: "user", fromBot: { id: "b", name: "B" } }), ran("8")], 1, { fromPos: 5 }));
     expect(chat().status).toBe("ready");
     expect(texts()).toEqual(["hi", "hello", "a letter"]);
+  });
+
+  it("tells who can wait when the ones that are open are read, or that they take too long", async () => {
+    const read = vi.fn();
+    void chats.chatsRead(1000).then(read);
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+    chats.openChat("s");
+    void chats.chatsRead(1000).then(read);
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+    await answer(page([said("hello")], 4));
+    expect(read).toHaveBeenCalledTimes(2);
+    chats.openChat("other");
+    void chats.chatsRead(1000).then(read);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(read).toHaveBeenCalledTimes(3);
   });
 
   it("asks for little, and for more once there is something to keep", async () => {
@@ -243,6 +260,18 @@ describe("older messages", () => {
     expect(texts()).toEqual(["older", "recent"]);
     void chats.loadOlder("s");
     expect(asked()).toHaveLength(0);
+  });
+
+  it("come by weight, and those around a message by number: a page cut there would leave a hole", async () => {
+    chats.openChat("s");
+    expect(asked()[0]!.params).toMatchObject({ steps: false, maxBytes: 256 * 1024 });
+    await answer(page([said("recent")], 3, { fromPos: 900 }));
+    void chats.loadOlder("s");
+    expect(asked()[0]!.params).toMatchObject({ steps: false, maxBytes: 256 * 1024 });
+    await answer(page([said("older")], 3, { fromPos: 899 }));
+    chats.showMessage("s", 100);
+    expect(asked()[0]!.params).toMatchObject({ steps: false });
+    expect(asked()[0]!.params.maxBytes).toBeUndefined();
   });
 
   it("are read until there is another row: a run of calls is all in one", async () => {

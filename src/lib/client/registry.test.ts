@@ -49,7 +49,7 @@ const HERE: Record<string, unknown> = { remote_list: [{ id: "far", name: "far", 
 
 vi.mock("../host", () => ({
   daemonInfo: () => Promise.resolve({ url: "ws://here", token: "t" }),
-  remotesHost: () => ({ token: () => Promise.resolve("t"), endpoint: () => Promise.resolve("ws://far") }),
+  machinesHost: () => ({ token: () => Promise.resolve("t"), endpoint: () => Promise.resolve("ws://far") }),
 }));
 
 beforeEach(() => {

@@ -1,6 +1,7 @@
-import type { Event, Hello, Response } from "../protocol";
+import type { Event, Hello, Response, WindowSnapshot } from "../protocol";
 import { errorText, loud, trace } from "../trace";
 import { CallTimeout, deadlineFor, type Deadline } from "./deadlines";
+import { Snapshot } from "./snapshot";
 
 type Listener = (event: string, payload: unknown) => void;
 type Endpoint = { url: string; token: string };
@@ -63,6 +64,8 @@ export class Connection {
   private nextId = 1;
   private ping: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What this socket's daemon says at once of all a window reads as it connects. Null from one that has no such answer. */
+  private snapshot: Snapshot | null = null;
   private readonly pending = new Map<
     number,
     {
@@ -147,7 +150,11 @@ export class Connection {
   }
 
   request<T>(method: string, params: object = {}): Promise<T> {
-    return this.call<T>(method, (ws, id) => ws.send(JSON.stringify({ id, method, params })));
+    const ask = () => this.send<T>(method, (ws, id) => ws.send(JSON.stringify({ id, method, params })));
+    return this.reach(method, () => {
+      const held = this.snapshot?.answer(method, params as Record<string, unknown>);
+      return held ? held.then((found) => (found ? (found.value as T) : ask())) : ask();
+    });
   }
 
   /**
@@ -156,10 +163,11 @@ export class Connection {
    * answers it like a request, so it settles like one.
    */
   uploadPiece(upload: string, offset: number, bytes: Uint8Array): Promise<unknown> {
-    return this.call("upload_piece", (ws, id) => ws.send(uploadFrame(id, upload, offset, bytes)));
+    return this.reach("upload_piece", () => this.send("upload_piece", (ws, id) => ws.send(uploadFrame(id, upload, offset, bytes))));
   }
 
-  private call<T>(method: string, send: (ws: WebSocket, id: number) => void): Promise<T> {
+  /** Runs `then`, which sends `method`, once the link is up. */
+  private reach<T>(method: string, then: () => Promise<T>): Promise<T> {
     if (this.mismatch) return Promise.reject(new Error("This machine can’t be reached."));
     if (this.failFast && this.status === "offline" && !this.opened) {
       // The method and the machine, never the params.
@@ -171,22 +179,24 @@ export class Connection {
     const failed = (error: unknown): never => {
       throw error instanceof EnvDown ? error : new EnvDown(this.envId, error);
     };
-    return this.connect().then(() => {
-      const ws = this.socket;
-      if (!ws || ws.readyState !== WebSocket.OPEN) throw new EnvDown(this.envId);
-      const id = this.nextId++;
-      return new Promise<T>((resolve, reject) => {
-        const deadline = deadlineFor(method);
-        const timer = deadline ? this.armDeadline(id, method, deadline, performance.now()) : null;
-        this.pending.set(id, { method, resolve: (value) => resolve(value as T), reject, timer });
-        try {
-          send(ws, id);
-        } catch (error) {
-          this.settle(id);
-          reject(error instanceof Error ? error : new Error(String(error)));
-        }
-      });
-    }, failed);
+    return this.connect().then(then, failed);
+  }
+
+  private send<T>(method: string, send: (ws: WebSocket, id: number) => void): Promise<T> {
+    const ws = this.socket;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new EnvDown(this.envId));
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      const deadline = deadlineFor(method);
+      const timer = deadline ? this.armDeadline(id, method, deadline, performance.now()) : null;
+      this.pending.set(id, { method, resolve: (value) => resolve(value as T), reject, timer });
+      try {
+        send(ws, id);
+      } catch (error) {
+        this.settle(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
   }
 
   /**
@@ -502,9 +512,13 @@ export class Connection {
         this.node = hello.node ?? null;
         this.caps = hello.caps ?? [];
         this.methods = hello.methods ? new Set(hello.methods) : null;
+        this.snapshot = this.methods?.has("window_snapshot")
+          ? new Snapshot(() => this.send<WindowSnapshot>("window_snapshot", (ws, id) => ws.send(JSON.stringify({ id, method: "window_snapshot", params: {} }))))
+          : null;
         this.onHello?.(hello);
         this.onChange?.();
       }
+      this.snapshot?.heard(message.event);
       this.onEvent?.(message.event, message.payload);
       return;
     }

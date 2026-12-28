@@ -1716,6 +1716,47 @@ export type PathContents = { path: string, contents: string,
 expect?: string, };
 
 /**
+ * How this machine lets its owner change Tailscale.
+ */
+export type PhoneAsk = "now" | "dialog" | "terminal";
+
+export type PhoneNeed = { "kind": "install" } | { "kind": "start" } | { "kind": "signIn", url: string | null, } | { "kind": "connect" } | { "kind": "https", url: string | null, } | { "kind": "permission", user: string, ask: PhoneAsk, command: string, } | { "kind": "taken", by: string, } | { "kind": "page" };
+
+/**
+ * What `phone_status`, `phone_on`, `phone_off`, `phone_connect` and
+ * `phone_allow` answer, and what the `phone` event says when it changes.
+ */
+export type PhoneStatus = { 
+/**
+ * It was turned on, whether it can be opened yet or not.
+ */
+on: boolean, 
+/**
+ * A phone can open it now.
+ */
+ready: boolean, 
+/**
+ * Something is being done about it.
+ */
+busy: boolean, 
+/**
+ * `https://machine.tailnet.ts.net`, where this machine has a name.
+ */
+address: string | null, 
+/**
+ * Who this machine is signed in to Tailscale as: the only one let in.
+ */
+account: string | null, 
+/**
+ * What it waits for. It goes on by itself once it has it.
+ */
+needs: PhoneNeed | null, 
+/**
+ * What went wrong, as it was said.
+ */
+problem: string | null, };
+
+/**
  * What one provider account has spent of its plan, as last read.
  */
 export type PlanUsage = { provider: string, 
@@ -2897,7 +2938,16 @@ export type TranscriptTail = { sessionId: string, limit?: number,
 /**
  * Page backwards: the position the last page started at.
  */
-beforePos?: number, };
+beforePos?: number, 
+/**
+ * False leaves out the steps of each subagent's call, which can weigh more than the rest of the chat. A window
+ * that says nothing gets them.
+ */
+steps?: boolean, 
+/**
+ * The page starts later than `limit` says once it weighs this much. It always has a block.
+ */
+maxBytes?: number, };
 
 export type TurnAnswer = { sessionId: string, requestId: number, answers: { [key in string]: string } | null, };
 
@@ -3183,6 +3233,17 @@ moving?: VaultMoving,
  */
 waitingOn?: string, };
 
+/**
+ * `window_snapshot`: what a window reads as it connects, in one answer. Each
+ * part is what the call that reads it alone answers (`session_list` of each
+ * workspace, `process_list`, `workspace_list`, `settings_list`).
+ */
+export type WindowSnapshot = { workspaces: Array<Workspace>, 
+/**
+ * By workspace, as the next one.
+ */
+sessions: { [key in string]: Array<Session> }, processes: { [key in string]: Array<Process> }, settings: Array<SettingRow>, };
+
 export type Workspace = { id: string, name: string, path: string, createdAt: number, 
 /**
  * Home: the window's own workspace, not a project the user opened.
@@ -3337,6 +3398,16 @@ have?: string, };
  * `upload` takes `upload` for a new image, or none to go back to the last one.
  */
 export type WorkspaceIconSet = { id: string, choice: IconChoice, path?: string, upload?: IconUpload, };
+
+/**
+ * By workspace. One whose icon could not be read is not there.
+ */
+export type WorkspaceIcons = { icons: { [key in string]: WorkspaceIcon }, };
+
+/**
+ * `workspace_icons_get`: the icons of several workspaces, in one answer.
+ */
+export type WorkspaceIconsGet = { icons: Array<WorkspaceIconGet>, };
 
 export type WorkspaceId = { workspaceId: string, };
 

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { client } from "../lib/client";
-import { envsOf, LOCAL, newIdOf, onConnected, onWorkspacesChanged, RAIL_ORDER } from "../lib/client/registry";
-import type { IconFile, IconUpload, WorkspaceChanged, WorkspaceIcon, WorkspaceIconSet } from "../lib/protocol";
+import { envsOf, knows, LOCAL, newIdOf, onConnected, onWorkspacesChanged, RAIL_ORDER, sharedEnvOf } from "../lib/client/registry";
+import type { IconFile, IconUpload, WorkspaceChanged, WorkspaceIcon, WorkspaceIconGet, WorkspaceIcons, WorkspaceIconSet } from "../lib/protocol";
 import { reloader } from "../lib/reloader";
 import type { Workspace } from "../lib/types";
 
@@ -66,7 +66,7 @@ const reads = reloader(read, {
     const held = activeId && !list.some((row) => row.id === activeId) ? newIdOf(activeId) : activeId;
     useWorkspaces.setState({ list, activeId: resolveActive(list, held ?? saved), status: "ready" });
     const { icons } = useWorkspaces.getState();
-    for (const row of list) if (imagesOld || !icons[row.id]) void readIcon(row.id);
+    readIcons(list.flatMap(({ id }) => (imagesOld || !icons[id] ? [id] : [])));
     imagesOld = false;
   },
   failed: (everLoaded) => {
@@ -90,12 +90,34 @@ async function read(): Promise<{ list: Workspace[]; saved: string | null }> {
   return { list, saved };
 }
 
+/** The one held is named, so the daemon does not send the same image again. */
+function iconAsk(id: string): WorkspaceIconGet {
+  const stamp = useWorkspaces.getState().icons[id]?.stamp;
+  return { id, ...(stamp && { have: stamp }) };
+}
+
+function takeIcons(read: [string, WorkspaceIcon | undefined][]) {
+  const { icons } = useWorkspaces.getState();
+  const fresh = read.flatMap(([id, icon]) => (icon && !(icons[id] && icons[id].stamp === icon.stamp) ? [[id, icon] as const] : []));
+  if (fresh.length > 0) useWorkspaces.setState({ icons: { ...icons, ...Object.fromEntries(fresh) } });
+}
+
 async function readIcon(id: string) {
-  const held = useWorkspaces.getState().icons[id];
-  // The one held is named, so the daemon does not send the same image again.
-  const icon = await client.request<WorkspaceIcon>("workspace_icon_get", { id, ...(held?.stamp && { have: held.stamp }) }).catch(() => null);
-  if (!icon || (held && icon.stamp === held.stamp)) return;
-  useWorkspaces.setState(({ icons }) => ({ icons: { ...icons, [id]: icon } }));
+  takeIcons([[id, await client.request<WorkspaceIcon>("workspace_icon_get", iconAsk(id)).catch(() => undefined)]]);
+}
+
+/** Each machine's in one call; one by one from a machine that has no such call. */
+function readIcons(ids: string[]) {
+  const oneByOne = (some: string[]) => some.forEach((id) => void readIcon(id));
+  for (const envId of new Set(ids.map(sharedEnvOf))) {
+    const its = ids.filter((id) => sharedEnvOf(id) === envId);
+    if (!knows(envId, "workspace_icons_get")) oneByOne(its);
+    else
+      void client.request<WorkspaceIcons>("workspace_icons_get", { icons: its.map(iconAsk) }, envId).then(
+        ({ icons }) => takeIcons(Object.entries(icons)),
+        () => oneByOne(its),
+      );
+  }
 }
 
 /** Puts the workspace at `from` in the place of the one at `to`, as the list shows them. Home stays first. */

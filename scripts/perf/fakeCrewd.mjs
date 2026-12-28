@@ -143,10 +143,17 @@ export function machines() {
     workspace_home: () => spaces[0],
     workspace_list: (_, far) => spaces.filter(({ id }) => !far || FAR.has(id)),
     session_list: ({ workspaceId }, far) => all.filter((row) => row.workspaceId === workspaceId && isFar(row) === far),
+    session_get: ({ id }) => known.get(id) ?? null,
+    window_snapshot(_, far) {
+      const workspaces = METHODS.workspace_list(_, far);
+      const by = (list) => Object.fromEntries(workspaces.map(({ id }) => [id, METHODS[list]({ workspaceId: id }, far)]));
+      return { workspaces, sessions: by("session_list"), processes: by("process_list"), settings: [] };
+    },
     settings_list: () => [],
     active_workspace_get: () => MAIN,
     active_workspace_set: () => null,
     workspace_icon_get: () => ({ image: null, choice: "auto", stamp: "1" }),
+    workspace_icons_get: ({ icons }) => ({ icons: Object.fromEntries(icons.map(({ id }) => [id, METHODS.workspace_icon_get()])) }),
     state_get: ({ key }) => kept.get(key) ?? null,
     state_set: ({ key, value }) => void kept.set(key, value),
     state_delete: ({ key }) => void kept.delete(key),
@@ -269,7 +276,7 @@ export function machines() {
     const socket = sockets.get(data.socket);
     if (!socket) return;
     const { id, auth, method, params } = JSON.parse(data.text);
-    if (auth) return say(data.socket, JSON.stringify({ event: "hello", payload: { protocol: 1, version: "0", boot: "b", node: socket.far ? "far" : "here", caps: [] } }));
+    if (auth) return say(data.socket, JSON.stringify({ event: "hello", payload: { protocol: 1, version: "0", boot: "b", node: socket.far ? "far" : "here", caps: [], methods: Object.keys(METHODS) } }));
     const does = METHODS[method];
     say(data.socket, JSON.stringify(does ? { id, ok: true, result: does(params, socket.far, data.socket) ?? null } : { id, ok: false, error: "Unknown method" }));
   };

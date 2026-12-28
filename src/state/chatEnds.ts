@@ -24,7 +24,7 @@ async function read(row: Session) {
   const of = stateOf(row);
   if (reading.get(row.id) === of || useEnds.getState()[row.id]?.of === of) return;
   reading.set(row.id, of);
-  const tail = () => client.request<MessagePage>("transcript_tail", { sessionId: row.id, limit: TAIL }).then(({ blocks, waiting = [] }) => [...blocks, ...waiting.filter(({ id }) => !blocks.some((block) => block.id === id))]);
+  const tail = () => client.request<MessagePage>("transcript_tail", { sessionId: row.id, limit: TAIL, steps: false }).then(({ blocks, waiting = [] }) => [...blocks, ...waiting.filter(({ id }) => !blocks.some((block) => block.id === id))]);
   try {
     let blocks = await tail();
     if (row.status === "needs-input" && !blocks.some(waits)) {

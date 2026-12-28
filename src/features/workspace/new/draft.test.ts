@@ -42,6 +42,7 @@ beforeEach(() => {
   answers.workspace_repo_inspect = ({ url, path }: { url?: string; path?: string }) => ({ name: (url ?? path)!.split("/").at(-1), key: url?.replace("https://", "") ?? null, origin: "" });
   answers.workspace_create_new = () => made;
   answers.workspace_list = () => [made];
+  answers.workspace_icons_get = () => ({ icons: {} });
   openNewWorkspace();
 });
 

@@ -257,9 +257,16 @@ async function falls(page, far) {
   await page.waitForTimeout(far ? 1200 : 300);
 }
 async function comesBack(page, far) {
-  const before = await page.evaluate(() => window.crewd.traffic(false).session_list ?? 0);
+  const before = await page.evaluate(() => window.crewd.traffic(false));
   await go(page, "up", far);
-  await page.waitForFunction(([before, lists]) => (window.crewd.traffic(false).session_list ?? 0) >= before + lists, [before, far ? 5 : 20]);
+  // All in one, or a list for each workspace, in a build from before.
+  await page.waitForFunction(
+    ([before, lists]) => {
+      const more = (what) => (window.crewd.traffic(false)[what] ?? 0) - (before[what] ?? 0);
+      return more("window_snapshot") > 0 || more("session_list") >= lists;
+    },
+    [before, far ? 5 : 20],
+  );
   await rested(page);
 }
 const go = (page, what, ...given) => page.evaluate(([what, given]) => window.crewd.do(what, ...given), [what, given]);

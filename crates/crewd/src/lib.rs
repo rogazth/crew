@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc as std_mpsc, Arc, Mutex};
 use std::thread;
@@ -12,10 +12,12 @@ use crew_core::browser_tools::BrowserTools;
 use crew_core::caller::Caller;
 use crew_core::central_repos;
 use crew_core::connectors::{self, flow::Connectors};
+use crew_core::fault;
 use crew_core::file_search;
 use crew_core::files;
 use crew_core::mailbox;
 use crew_core::messages;
+use crew_core::phone::Phone;
 use crew_core::placement;
 use crew_core::process::{ProcessEvents, ProcessHost, ProcessPatch, RunRequest};
 use crew_core::process_tools::ProcessTools;
@@ -97,6 +99,8 @@ struct Hosts {
     /// Installs, updates and sign-outs of this machine's agent CLIs, and the Codex device-code sign-in.
     provider_jobs: crew_core::provider_job::ProviderJobs,
     provider_logins: crew_core::provider_login::ProviderLogins,
+    /// This machine's page on the person's tailnet.
+    phone: Phone,
     /// What each workspace's repo offered as its icon when last looked at.
     icons: Arc<workspace_icon::Looks>,
     /// The `turn_start`s being answered now, so a repeat of one gets the same answer.
@@ -785,6 +789,51 @@ fn workspace_icon_of(
     Ok(proto::WorkspaceIcon { choice, path: (kept.choice == Choice::Repo).then_some(kept.path), image, stamp, found, uploaded })
 }
 
+/// `window_snapshot`: each part is read as the call that reads it alone does.
+/// What changes while it is read is told by an event that reaches the window
+/// before the answer, which then asks for that part again.
+fn window_snapshot(store: &Store, processes: &ProcessHost) -> Result<Value, String> {
+    let workspaces = workspace::list(store)?;
+    let (mut sessions, mut services) = (BTreeMap::new(), BTreeMap::new());
+    for row in &workspaces {
+        sessions.insert(row.id.clone(), session::list(store, row.id.clone())?);
+        services.insert(row.id.clone(), processes.list(&row.id)?);
+    }
+    Ok(serde_json::json!({
+        "workspaces": workspaces,
+        "sessions": sessions,
+        "processes": services,
+        "settings": settings::list(store)?,
+    }))
+}
+
+/// Side by side: one whose repo has to be looked at does not hold the others up.
+async fn workspace_icons(hosts: &Hosts, asked: Vec<proto::WorkspaceIconGet>) -> proto::WorkspaceIcons {
+    let mut reads = tokio::task::JoinSet::new();
+    for get in asked {
+        let (store, looks) = (hosts.store.clone(), hosts.icons.clone());
+        let read = move || {
+            let icon = workspace_icon_of(
+                &store,
+                &looks,
+                &get.id,
+                get.look.unwrap_or(false),
+                get.choices.unwrap_or(false),
+                get.have.as_deref(),
+            )?;
+            Ok((get.id, icon))
+        };
+        reads.spawn(block(read).in_current_span());
+    }
+    let mut icons = BTreeMap::new();
+    while let Some(read) = reads.join_next().await {
+        if let Ok(Ok((id, icon))) = read {
+            icons.insert(id, icon);
+        }
+    }
+    proto::WorkspaceIcons { icons }
+}
+
 /// The user's choice of icon: a new upload is kept and chosen; any other choice is kept as it is.
 fn workspace_icon_set(
     store: &Store,
@@ -1093,6 +1142,9 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     let provider_jobs = crew_core::provider_job::ProviderJobs::new();
     let job_events = hub.clone();
     provider_jobs.set_listener(Arc::new(move |job| job_events.emit("provider-job", job)));
+    let phone = Phone::new();
+    let phone_events = hub.clone();
+    phone.set_listener(move |status| phone_events.emit("phone", status));
     let provider_logins = crew_core::provider_login::ProviderLogins::new();
     let login_events = hub.clone();
     let login_store = config.store.clone();
@@ -1135,6 +1187,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
         vault: vault_host,
         provider_jobs,
         provider_logins,
+        phone,
         icons: Arc::new(workspace_icon::Looks::default()),
         sends: Sends::default(),
         worktrees: {
@@ -1519,7 +1572,8 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
                             }
                             None => None,
                         };
-                        if let Some(reply) = handle_text(&hosts, &hub, client_id, text.as_ref()).await {
+                        let reply = fault::contained(handle_text(&hosts, &hub, client_id, text.as_ref())).await;
+                        if let Some(reply) = reply.unwrap_or_else(|| Some(encode(&proto::err(id_of(&text), fault::FAILED)))) {
                             hub.send(client_id, Outgoing::Text(reply));
                         }
                     }
@@ -1535,7 +1589,9 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
                     let hub = hub.clone();
                     tokio::spawn(
                         async move {
-                            if let Some(reply) = handle_piece(client_id, bytes).await {
+                            let req_id = bytes.get(4..8).map_or(0, |id| u32::from_le_bytes(id.try_into().unwrap()));
+                            let reply = fault::contained(handle_piece(client_id, bytes)).await;
+                            if let Some(reply) = reply.unwrap_or_else(|| Some(encode(&proto::err(req_id, fault::FAILED)))) {
                                 hub.send(client_id, Outgoing::Text(reply));
                             }
                         }
@@ -1653,6 +1709,11 @@ fn emit_pty_error(hub: &Hub, host: &PtyHost, stream_id: u32, error: impl Into<St
     let error = error.into();
     tracing::warn!(%id, stream_id, error = %crew_core::trace::error_text(&error), "pty.input_failed");
     hub.emit("pty-error", proto::PtyError { id, error: error.into() });
+}
+
+/// The request `text` is, for the answer to one that failed half way.
+fn id_of(text: &str) -> u32 {
+    serde_json::from_str::<Request>(text).map_or(0, |request| request.id)
 }
 
 /// The terminal a `pty_*` call is about.
@@ -1820,6 +1881,7 @@ const HOT_METHODS: &[&str] = &[
     "list_project_files",
     "search_files",
     "workspace_icon_get",
+    "workspace_icons_get",
     "workspace_repo_inspect",
     "workspace_root_preview",
     "github_status",
@@ -1923,10 +1985,13 @@ async fn attach_pty(hosts: &Hosts, hub: &Arc<Hub>, client_id: u64, req_id: u32, 
 }
 
 /// Runs `work` on the blocking pool. A `tracing` span is per thread, so the
-/// caller's (connection, request) is carried over by hand.
+/// caller's (connection, request) is carried over by hand. A panic in it is an
+/// error for whoever asked, and nobody else's.
 async fn block<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let span = tracing::Span::current();
-    tokio::task::spawn_blocking(move || span.in_scope(work)).await.map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || span.in_scope(|| fault::contain(work)).unwrap_or_else(|_| Err(fault::FAILED.into())))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 async fn delete_session(hosts: &Hosts, id: String) -> Result<(), String> {
@@ -2039,7 +2104,7 @@ async fn start_once(
 ) -> Result<TurnStarted, String> {
     let key = (session_id, nonce);
     let first = {
-        let mut running = sends.0.lock().unwrap();
+        let mut running = fault::lock(&sends.0);
         match running.get(&key) {
             Some(answer) => Err(answer.clone()),
             None => {
@@ -2064,7 +2129,7 @@ async fn start_once(
                     session::get(&store, session_id)?.is_some_and(|row| row.status == "working" || row.status == "needs-input");
                 return Ok(TurnStarted { working, delivery: None, letter_id: None });
             }
-            let started = start();
+            let started = fault::contain(start).unwrap_or_else(|_| Err(fault::FAILED.into()));
             if started.is_err() {
                 // The send was refused, so the id must not count as spent: the
                 // retry has to run, not be answered with the turn that never was.
@@ -2077,7 +2142,7 @@ async fn start_once(
         .await
     };
     // Off the list first: whoever asks from here on finds the id spent, or free again.
-    sends.0.lock().unwrap().remove(&key);
+    fault::lock(&sends.0).remove(&key);
     tell.send_replace(Some(result.clone()));
     result
 }
@@ -2096,6 +2161,8 @@ const BRING_IN_GONE: &str = "Crew works with your folder where it is now, so the
      This window is from an older version: update Crew, or quit it and open it again.";
 
 async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, String> {
+    #[cfg(test)]
+    tests::provoke(hosts, method).await;
     match method {
         "pty_spawn" => {
             let PtySpawn { id, cwd, command, cols, rows, reuse, dark, anywhere, workspace_id } = parse(params)?;
@@ -2336,6 +2403,10 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             block(move || workspace::active_set(&store, id)).await?;
             Ok(Value::Null)
         }
+        "window_snapshot" => {
+            let (store, processes) = (hosts.store.clone(), hosts.processes.clone());
+            block(move || window_snapshot(&store, &processes)).await
+        }
         "session_list" => {
             let WorkspaceId { workspace_id } = parse(params)?;
             let store = hosts.store.clone();
@@ -2513,6 +2584,10 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let Id { id } = parse(params)?;
             let store = hosts.store.clone();
             json(block(move || Ok(proto::LibraryPlace { pos: crew_core::library::place_of(&store, &id)? })).await?)
+        }
+        "workspace_icons_get" => {
+            let proto::WorkspaceIconsGet { icons } = parse(params)?;
+            json(workspace_icons(hosts, icons).await)
         }
         "workspace_icon_get" => {
             let get: proto::WorkspaceIconGet = parse(params)?;
@@ -3084,6 +3159,17 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let proto::ProviderLoginCancel { login_id } = parse(params)?;
             json(hosts.provider_logins.cancel(&login_id))
         }
+        "phone_status" | "phone_on" | "phone_off" | "phone_connect" | "phone_allow" => {
+            let phone = hosts.phone.clone();
+            let ask = match method {
+                "phone_on" => Phone::on,
+                "phone_off" => Phone::off,
+                "phone_connect" => Phone::connect,
+                "phone_allow" => Phone::allow,
+                _ => Phone::status,
+            };
+            json(block(move || Ok::<_, String>(ask(&phone))).await?)
+        }
         "agent_models" => {
             let proto::AgentModels { provider } = parse(params)?;
             let models = match provider.as_str() {
@@ -3266,17 +3352,17 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             Ok(Value::Null)
         }
         "transcript_tail" => {
-            let TranscriptTail { session_id, limit, before_pos } = parse(params)?;
+            let ask: TranscriptTail = parse(params)?;
             let turns = hosts.turns.clone();
             let store = hosts.store.clone();
             json(
                 block(move || {
-                    let mut page = turns.transcripts().page(&session_id, limit, before_pos)?;
+                    let mut page = turns.transcripts().light_page(&ask)?;
                     // The newest page also names the cards waiting on the user that it does not reach back to.
-                    if before_pos.is_none() {
+                    if ask.before_pos.is_none() {
                         let held: Vec<&str> =
                             page.blocks.iter().filter_map(|block| block.confirm.as_ref().map(|card| card.id.as_str())).collect();
-                        let outside: Vec<_> = crew_core::confirmations::pending_cards(&store, &session_id)?
+                        let outside: Vec<_> = crew_core::confirmations::pending_cards(&store, &ask.session_id)?
                             .into_iter()
                             .filter(|card| card.confirm.as_ref().is_some_and(|card| !held.contains(&card.id.as_str())))
                             .collect();
@@ -7156,19 +7242,38 @@ for line in sys.stdin:
             .await;
             let stream = wait_response(&mut ws, req).await.result.and_then(|v| v.as_u64()).expect("stream") as u32;
             streams.insert(stream, pty);
-            attach_pty(&mut ws, req + 10, pty, 0).await;
+        }
+        // Not waited for: what came meanwhile would be thrown away unacked, and a flood that is not acked stops.
+        let attaches = HashMap::from([(11, "a"), (12, "b")]);
+        for (id, pty) in &attaches {
+            let params = serde_json::json!({ "id": pty, "from": 0 });
+            send_json(&mut ws, &Request { id: *id, method: "pty_attach".into(), params }).await;
         }
         let mut got: HashMap<&str, Vec<u8>> = HashMap::new();
         let mut processed: HashMap<&str, u64> = HashMap::new();
         let mut req = 100u32;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+        // One can flood long before the other has started: until both heard what was typed.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
         let mut sent = 0;
-        while got.values().map(Vec::len).sum::<usize>() < 8 * 1024 * 1024 {
+        let mut heard: HashSet<&str> = HashSet::new();
+        while heard.len() < 2 || got.values().map(Vec::len).sum::<usize>() < 8 * 1024 * 1024 {
             let Ok(Some(Ok(msg))) = tokio::time::timeout_at(deadline, ws.next()).await else { break };
+            if let Message::Text(text) = &msg {
+                let answer = serde_json::from_str::<proto::Response>(text.as_ref()).ok();
+                if let Some((pty, answer)) = answer.and_then(|answer| Some((*attaches.get(&answer.id)?, answer))) {
+                    let attached: proto::PtyAttached = serde_json::from_value(answer.result.expect("attached")).unwrap();
+                    processed.insert(pty, attached.start);
+                }
+            }
             let Message::Binary(frame) = msg else { continue };
             let stream = u32::from_le_bytes(frame[..4].try_into().unwrap());
             let pty = streams[&stream];
-            got.entry(pty).or_default().extend_from_slice(&frame[4..]);
+            let all = got.entry(pty).or_default();
+            let new = all.len().saturating_sub(3);
+            all.extend_from_slice(&frame[4..]);
+            if all[new..].windows(4).any(|w| w == if pty == "a" { b"INxa" } else { b"INyb" }) {
+                heard.insert(pty);
+            }
             let done = processed.entry(pty).or_default();
             *done += (frame.len() - 4) as u64;
             req += 1;
@@ -7209,6 +7314,46 @@ for line in sys.stdin:
             .output()
             .expect("git");
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// Calls that panic, for the tests: in the call itself, and on a thread that has the database.
+    pub(super) async fn provoke(hosts: &Hosts, method: &str) {
+        match method {
+            "test_panic" => {
+                tokio::task::yield_now().await;
+                panic!("provoked");
+            }
+            "test_panic_store" => {
+                let store = hosts.store.clone();
+                let answer: Result<(), String> = block(move || store.with(|_| panic!("provoked"))).await;
+                assert_eq!(answer, Err(fault::FAILED.to_string()));
+            }
+            _ => {}
+        }
+    }
+
+    /// Step 9 of the performance plan: whoever made the call hears it failed, and everything else goes on.
+    #[tokio::test]
+    async fn a_call_that_panics_ends_only_itself() {
+        let dir = test_dir("fault");
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let mut other = connect_authed(&handle).await;
+        send_json(&mut other, &spawn_req(1, "goes-on")).await;
+        assert!(wait_response(&mut other, 1).await.ok);
+
+        for (id, method) in [(2, "test_panic"), (3, "test_panic_store")] {
+            let failed = rpc(&mut ws, id, method, Value::Null).await;
+            assert!(!failed.ok, "{method}");
+        }
+        assert_eq!(rpc(&mut ws, 4, "test_panic", Value::Null).await.error.as_deref(), Some(fault::FAILED));
+        // The same connection, the database, and another window's terminal.
+        let set = rpc(&mut ws, 5, "state_set", serde_json::json!({ "key": "k", "value": "v" })).await;
+        assert!(set.ok, "{:?}", set.error);
+        let listed = rpc(&mut other, 6, "pty_list", serde_json::json!({})).await.result.expect("list");
+        assert!(listed.to_string().contains("goes-on"), "{listed}");
+        rpc(&mut other, 7, "pty_kill", serde_json::json!({ "id": "goes-on" })).await;
+        handle.shutdown();
     }
 
     /// A terminal's folder that is gone: the workspace's own is made again, any other is refused in words,
@@ -7488,6 +7633,52 @@ for line in sys.stdin:
         let listed = rpc(&mut ws, 4, "process_list", serde_json::json!({ "workspaceId": home.id })).await;
         let listed = listed.result.expect("list");
         assert_eq!(listed.as_array().map(Vec::len), Some(1), "the refused removal took its processes: {listed}");
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn the_snapshot_says_what_each_list_says() {
+        let dir = test_dir("snapshot");
+        let handle = test_serve(&dir);
+        let mut ws = connect_authed(&handle).await;
+        let mut ids = Vec::new();
+        for (n, name) in ["one", "two"].into_iter().enumerate() {
+            let folder = dir.join(name);
+            std::fs::create_dir_all(&folder).expect("folder");
+            let made = rpc(&mut ws, n as u32 + 1, "workspace_create", serde_json::json!({ "name": name, "path": folder })).await;
+            let id = made.result.expect("workspace")["id"].as_str().expect("id").to_string();
+            let chat = serde_json::json!({ "workspaceId": id, "kind": "terminal", "name": "chat", "provider": "claude", "model": "", "description": "", "autonomy": "auto" });
+            let made = rpc(&mut ws, n as u32 + 10, "session_create", chat).await;
+            assert!(made.ok, "{:?}", made.error);
+            let service = serde_json::json!({ "workspaceId": id, "name": "web", "command": "true", "cwd": "", "env": {}, "autoRestart": false });
+            let made = rpc(&mut ws, n as u32 + 20, "process_create", service).await;
+            assert!(made.ok, "{:?}", made.error);
+            ids.push(id);
+        }
+
+        let all = rpc(&mut ws, 30, "window_snapshot", serde_json::json!({})).await.result.expect("snapshot");
+        serde_json::from_value::<proto::WindowSnapshot>(all.clone()).expect("as the window is told");
+        for (n, id) in ids.iter().enumerate() {
+            let of = serde_json::json!({ "workspaceId": id });
+            let sessions = rpc(&mut ws, n as u32 + 40, "session_list", of.clone()).await.result.expect("sessions");
+            assert_eq!(sessions.as_array().map(Vec::len), Some(1));
+            assert_eq!(all["sessions"][id], sessions);
+            let processes = rpc(&mut ws, n as u32 + 50, "process_list", of).await.result.expect("processes");
+            assert_eq!(processes.as_array().map(Vec::len), Some(1));
+            assert_eq!(all["processes"][id], processes);
+        }
+        for (part, method) in [("workspaces", "workspace_list"), ("settings", "settings_list")] {
+            assert_eq!(all[part], rpc(&mut ws, 60, method, serde_json::json!({})).await.result.expect(method));
+        }
+
+        let asked = serde_json::json!({ "icons": [{ "id": ids[0] }, { "id": ids[1] }, { "id": "none" }] });
+        let icons = rpc(&mut ws, 70, "workspace_icons_get", asked).await.result.expect("icons");
+        let icons = serde_json::from_value::<proto::WorkspaceIcons>(icons).expect("icons").icons;
+        assert_eq!(
+            icons.keys().collect::<std::collections::BTreeSet<_>>(),
+            ids.iter().collect(),
+            "one that is not there is left out"
+        );
         handle.shutdown();
     }
 

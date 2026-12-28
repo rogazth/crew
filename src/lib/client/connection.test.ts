@@ -42,8 +42,8 @@ class FakeSocket {
     this.onopen?.();
   }
 
-  hello(boot?: string) {
-    this.onmessage?.({ data: JSON.stringify({ event: "hello", payload: { protocol: 1, version: "0.1.0", boot } }) });
+  hello(boot?: string, methods?: string[]) {
+    this.onmessage?.({ data: JSON.stringify({ event: "hello", payload: { protocol: 1, version: "0.1.0", boot, methods } }) });
   }
 }
 
@@ -658,5 +658,35 @@ describe("Connection", () => {
       conn.stop();
       await expect(typed).rejects.toBeInstanceOf(EnvDown);
     });
+  });
+
+  const sentBy = (socket: FakeSocket) => socket.sent.flatMap((text) => (JSON.parse(text) as { method?: string }).method ?? []);
+  const lists = (conn: Connection) => [conn.request("session_list", { workspaceId: "a" }), conn.request("session_list", { workspaceId: "b" })];
+
+  it("reads all it needs as it connects in one call, again on each socket", async () => {
+    const conn = new Connection("local", endpoint);
+    for (const socket of [1, 2]) {
+      const reads = lists(conn);
+      await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(socket));
+      latest().open();
+      latest().hello("b", ["window_snapshot"]);
+      await vi.waitFor(() => expect(sentBy(latest())).toEqual(["window_snapshot"]));
+      const { id } = JSON.parse(latest().sent.at(-1) ?? "") as { id: number };
+      latest().onmessage?.({ data: JSON.stringify({ id, ok: true, result: { workspaces: [], sessions: { a: [], b: [{ id: "s" }] }, processes: {}, settings: [] } }) });
+      expect(await Promise.all(reads)).toEqual([[], [{ id: "s" }]]);
+      if (socket === 1) latest().close();
+    }
+    conn.stop();
+  });
+
+  it("reads one by one from a daemon that has no such call", async () => {
+    const conn = new Connection("local", endpoint);
+    const reads = lists(conn);
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    latest().open();
+    latest().hello("b");
+    await vi.waitFor(() => expect(sentBy(latest())).toEqual(["session_list", "session_list"]));
+    conn.stop();
+    await Promise.allSettled(reads);
   });
 });
