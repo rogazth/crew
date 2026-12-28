@@ -10,7 +10,7 @@ import { Page, PageHead, PagePart } from "../../../kit/Page";
 import { Spinner } from "../../../kit/Signal";
 import { Tile } from "../../../kit/Tile";
 import { reconnect, remotesLoaded } from "../../../lib/client/registry";
-import { askCentral, useCentralFree, useIsCentral } from "../../../state/centralMove";
+import { askCentral, useCentral, useCentralFree, useIsCentral } from "../../../state/centralMove";
 import { useKeeps, useMachinesSeen, useSaidHere, useWorkspacesOn, type MachineNow } from "../../../state/machineList";
 import { removeMachine, useMachineWork } from "../../../state/machineWork";
 import { goInSettings, useSettings } from "../../../state/settings";
@@ -58,8 +58,9 @@ function Shown({ machine }: { machine: MachineNow }) {
   const restart = useRestart(machine, actions);
   const free = useCentralFree();
   const several = useMachinesSeen().length > 1;
+  const known = useCentral() !== null;
   // One that is off could not take it, and there is one move at a time.
-  const makes = several && free && !central && standing === "on";
+  const makes = known && several && free && !central && standing === "on";
   const facts = [
     ["Status", busy || waits ? line : local && here ? "This computer" : how],
     ...(where ? ([["Address", where]] as const) : []),

@@ -70,15 +70,22 @@ export function useSaidHere(): boolean {
   return here;
 }
 
+/** Who it was, last time: what is opened again has it at once. */
+let last: string | null = null;
+
 /** The machine that keeps the list of workspaces and the connectors this one uses; null until it is known. */
 export function useKeeper(): string | null {
-  const [keeper, setKeeper] = useState<string | null>(null);
+  const [keeper, setKeeper] = useState(() => last);
   useEffect(() => {
     let left = false;
+    const found = (keeper: string) => {
+      last = keeper;
+      if (!left) setKeeper(keeper);
+    };
     void findKeeper(LOCAL).then(
-      (found) => !left && setKeeper(found.keeper),
+      ({ keeper }) => found(keeper),
       // It is off, and still the one.
-      () => !left && setKeeper(keeperOf(LOCAL)),
+      () => found(keeperOf(LOCAL)),
     );
     return () => void (left = true);
   }, []);

@@ -3,7 +3,7 @@ import { UseChart } from "../../../kit/UseChart";
 import { UseChartBar } from "../../../kit/UseChartBar";
 import { cpuPoints, memoryPoints, percent, usedSaid } from "../../../lib/machineUse";
 import { useMachineUse, watchMachineUse } from "../../../state/machineUse";
-import { COLOURS, type FigureName as Name } from "./figures";
+import type { FigureName as Name } from "./figures";
 
 /** What a machine uses of itself, now and in the last hours. Nothing, where it can't say. */
 export function MachineUse({ envId }: { envId: string }) {
@@ -24,16 +24,16 @@ export function MachineUse({ envId }: { envId: string }) {
   return (
     <div className="mt-7 grid flex-none grid-cols-[minmax(0,1fr)] gap-3 @min-[620px]:grid-cols-2">
       <Amount name="CPU" share={cpu.at(-1)!.share} fact={load && `Load ${load.now.toFixed(1)} on ${load.cpus} ${load.cpus === 1 ? "core" : "cores"}`}>
-        <UseChart label="CPU" points={cpu} className={COLOURS.CPU} />
+        <UseChart label="CPU" points={cpu} />
       </Amount>
       {memory.length > 0 && (
         <Amount name="Memory" share={memory.at(-1)!.share} fact={usedSaid(last.memUsed, last.memTotal)}>
-          <UseChart label="Memory" points={memory} className={COLOURS.Memory} />
+          <UseChart label="Memory" points={memory} />
         </Amount>
       )}
       {disk && (
         <Amount name="Disk" share={disk.used / disk.total} fact={usedSaid(disk.used, disk.total)} wide>
-          <UseChartBar label="Disk" share={disk.used / disk.total} className={`h-3 ${COLOURS.Disk}`} />
+          <UseChartBar label="Disk" share={disk.used / disk.total} className="h-3 text-t2" />
         </Amount>
       )}
     </div>

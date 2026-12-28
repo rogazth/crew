@@ -11,6 +11,7 @@
   --pop: #fff;
   --box: rgb(0 0 0 / 0.04);
   --raised: #fff; /* a card on another, or on the ground, where in the dark one tone gives less */
+  --tray: color-mix(in srgb, var(--sheet), var(--t1) 4.5%); /* what shows under a card, with what is so of it: the composer's, and a computer's */
   --veil: rgb(0 0 0 / 0.35);
 
   /* Ink. t3 clears AA (4.5:1) on every surface. quiet: icons and a list's label. faint: a glyph beside a word that already says it. */
@@ -34,11 +35,6 @@
   --plan-codex: #6b84ff;
   --plan-grok: #0d8f8f;
   --plan-opencode: #a83bb8;
-
-  /* What a machine uses: each its own, wherever it is drawn, and the same however much it is. A mark, never words: told apart by those who see few colours too. */
-  --use-cpu: #2f8cf0;
-  --use-memory: #7a3fd6;
-  --use-disk: #00a884;
 
   /* Code, in four colours, the rest ink (kit/code.css): each at 4.5:1 or more on the sheet, on a card and on a soft square of either. */
   --code-word: #8035b8;
@@ -104,9 +100,6 @@
     --info: #4ba3f5;
     --bad: #f2685e;
     --warn: #f0a63c;
-    --use-cpu: #4aa0f7;
-    --use-memory: #a055e6;
-    --use-disk: #12b08f;
     --code-word: #cf9ff5;
     --code-string: #7fcfae;
     --code-value: #e8ac6b;

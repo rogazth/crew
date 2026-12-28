@@ -13,12 +13,10 @@ type UseChartProps = {
   /** What it is of. */
   label: string;
   points: readonly Point[];
-  /** Its colour, as a text’s: what it is of has always the same. */
-  className: string;
 };
 
 /** How much was used of something that has an end, up to now. Each reading is said under the pointer, and by the arrows. */
-export function UseChart({ label, points, className }: UseChartProps) {
+export function UseChart({ label, points }: UseChartProps) {
   const [at, setAt] = useState<number | null>(null);
   const { from, to } = spanOf(points);
   const top = topOf(points);
@@ -51,7 +49,7 @@ export function UseChart({ label, points, className }: UseChartProps) {
         aria-valuemax={100}
         aria-valuenow={Math.round(((read ?? last)?.share ?? 0) * 100)}
         aria-valuetext={read || last ? said((read ?? last)!) : undefined}
-        className={`relative h-32 touch-pan-y rounded-r1 outline-none focus-visible:shadow-[0_0_0_1px_var(--t3)] ${className}`}
+        className="relative h-32 touch-pan-y rounded-r1 text-t2 outline-none focus-visible:shadow-[0_0_0_1px_var(--t3)]"
         onPointerMove={point}
         onPointerDown={point}
         onPointerLeave={() => setAt(null)}

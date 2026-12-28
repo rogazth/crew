@@ -4,9 +4,6 @@ import { useMachineUse, watchMachineUse } from "../../../state/machineUse";
 
 export type FigureName = "CPU" | "Memory" | "Disk";
 
-/** Each has its own colour everywhere: it says which it is, and nothing of how much. */
-export const COLOURS: Record<FigureName, string> = { CPU: "text-use-cpu", Memory: "text-use-memory", Disk: "text-use-disk" };
-
 /** `share`: null until it is read. `points`: its last half hour, for what is read again and again; `top`, how high they are drawn. */
 export type Figure = { name: FigureName; share: number | null; points?: readonly Point[]; top?: number };
 

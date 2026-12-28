@@ -18,6 +18,7 @@
   --color-card: var(--card);
   --color-pop: var(--pop);
   --color-box: var(--box);
+  --color-tray: var(--tray);
   --color-veil: var(--veil);
   --color-ink: var(--ink);
   --color-onink: var(--onink);
@@ -32,9 +33,6 @@
   --color-lit: color-mix(in srgb, var(--card), var(--t1) 5%);
   --color-info: var(--info);
   --color-bad: var(--bad);
-  --color-use-cpu: var(--use-cpu);
-  --color-use-memory: var(--use-memory);
-  --color-use-disk: var(--use-disk);
   --color-line: var(--line);
   --color-frame: var(--frame);
 

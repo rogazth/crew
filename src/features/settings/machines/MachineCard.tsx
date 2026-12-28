@@ -4,7 +4,7 @@ import { Spinner } from "../../../kit/Signal";
 import { reconnect } from "../../../lib/client/registry";
 import { useIsCentral } from "../../../state/centralMove";
 import type { MachineNow } from "../../../state/machineList";
-import { CentralStrip, MAIN } from "./CentralNote";
+import { CentralStrip } from "./CentralNote";
 import { DeviceCard } from "./DeviceCard";
 import { MachineTile } from "./MachineTile";
 import { useFigures } from "./figures";
@@ -27,7 +27,7 @@ export function MachineCard({ machine, here, from }: { machine: MachineNow; here
       id={id}
       name={name}
       tile={<MachineTile local={local} off={off} size={40} />}
-      tag={central ? MAIN : undefined}
+      main={central}
       line={said.line}
       bad={said.bad}
       off={off}
@@ -49,7 +49,7 @@ export function MachineCard({ machine, here, from }: { machine: MachineNow; here
           <Icon name="chevron-right" size={14} className="mr-1 text-faint" />
         )
       }
-      foot={central && <CentralStrip machine={machine} />}
+      tray={central && <CentralStrip machine={machine} />}
     >
       {figures.length > 0 && <UseFigures figures={figures} />}
     </DeviceCard>
