@@ -23,12 +23,14 @@ type CardRowProps = {
   press?: boolean;
   /** Lit by the list it is in, which has the keys. */
   lit?: boolean;
+  /** On a phone what it is changed with goes under the name when both do not fit in a line. */
+  wraps?: boolean;
   /** What it is changed with, at its end. */
   children?: ReactNode;
 };
 
 /** A row of a card. The line over it starts where the names do, and goes while it or the row before is lit (`lit:` is in styles/index.css). */
-export function CardRow({ lead, name, beside, fact, bad = false, off = false, press = false, lit = false, className, children, ...rest }: CardRowProps & Omit<ComponentProps<"div">, keyof CardRowProps>) {
+export function CardRow({ lead, name, beside, fact, bad = false, off = false, press = false, lit = false, wraps = false, className, children, ...rest }: CardRowProps & Omit<ComponentProps<"div">, keyof CardRowProps>) {
   return (
     <div
       data-press={press || undefined}
@@ -42,8 +44,8 @@ export function CardRow({ lead, name, beside, fact, bad = false, off = false, pr
         </span>
       )}
       {/* In the dark, what stands on a card is lit one step more than the card. */}
-      <span className="flex min-w-0 flex-1 items-center gap-3 py-1.5 shadow-[0_-1px_var(--line)] [--card:var(--raised)] group-first/row:shadow-none group-lit/row:shadow-none">
-        <span className="flex min-w-0 flex-1 flex-col">
+      <span className={`flex min-w-0 flex-1 items-center gap-3 py-1.5 shadow-[0_-1px_var(--line)] [--card:var(--raised)] group-first/row:shadow-none group-lit/row:shadow-none ${wraps ? "in-data-phone:flex-wrap in-data-phone:gap-y-1.5" : ""}`}>
+        <span className={`flex min-w-0 flex-1 flex-col ${wraps ? "in-data-phone:basis-40" : ""}`}>
           <span className={`leading-5 text-pretty wrap-anywhere ${lead ? "font-medium" : ""} ${off ? "text-t3" : ""}`}>
             {name}
             {beside && <span className="ml-0.5 font-normal text-t3"> {beside}</span>}

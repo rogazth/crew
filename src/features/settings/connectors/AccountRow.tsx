@@ -32,7 +32,7 @@ export function AccountRow({ account, name }: { account: ConnectorAccount; name:
   if (renaming) return <Renaming account={account} onDone={() => setRenaming(false)} />;
   return (
     <div role="listitem" className="group/account relative">
-      <CardRow name={who}>
+      <CardRow name={who} wraps>
         {/* A Crew with one workspace has nowhere else to use it. */}
         <span className="flex flex-none items-center gap-2">
           {!flow && standing === "out" && (
