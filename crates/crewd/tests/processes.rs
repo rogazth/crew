@@ -18,7 +18,7 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 type Ws = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 fn daemon(name: &str) -> (Handle, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("crewd-proc-{name}-{}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("crewd-proc-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
     let pty = PtyHost::new();

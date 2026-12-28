@@ -1,0 +1,300 @@
+// Settings' Machines: the list with this one first, the page of one, and adding one, from its address to its place in the workspace it was wanted
+// for. What is done on it over ssh is acted out in the app's main, so each trouble can be had: no ssh leaves the sandbox. The machine itself is
+// another crewd. With E2E_REMOTE_CREWD that one is older; with E2E_SHOTS=<dir> it leaves pictures there.
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import type { InstallInput } from "../src/lib/remotes.ts";
+import type { Workspace } from "../src/lib/types.ts";
+import { sections, settings } from "./connectors.ts";
+import { addRemote, enableSsh, launchCrew, remoteRequest, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
+import { makeChat, makeService, startService, write } from "./notices.ts";
+
+const SHOTS = process.env.E2E_SHOTS;
+let crew: Crew;
+let attic: RemoteDaemon;
+let studio: RemoteDaemon;
+
+const page = () => settings(crew);
+const ofIt = () => crew.window.getByRole("dialog", { name: "Workspace settings" });
+const row = (name: string) => page().getByRole("list", { name: "Machines" }).getByRole("listitem").filter({ hasText: name });
+const press = (key: string) => crew.window.keyboard.press(key);
+const adding = () => crew.window.getByRole("dialog", { name: "Add machine" });
+const next = (name: string) => adding().getByRole("button", { name, exact: true });
+const address = () => adding().getByRole("textbox", { name: "Address" });
+
+async function shot(name: string) {
+  if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
+  for (const colorScheme of ["light", "dark"] as const) {
+    await crew.window.emulateMedia({ colorScheme });
+    await crew.window.waitForTimeout(350);
+// Taken by main: over Settings, Playwright's own waits for a frame that never comes under Xvfb.
+    const png = await crew.app.evaluate(async ({ BrowserWindow }) => {
+      const { webContents } = BrowserWindow.getAllWindows()[0]!;
+      // The first ones may be of a moment before.
+      for (let times = 0; times < 3; times++) {
+        webContents.invalidate();
+        await webContents.capturePage();
+        await new Promise((next) => setTimeout(next, 150));
+      }
+      return (await webContents.capturePage()).toPNG().toString("base64");
+    });
+    await writeFile(path.join(SHOTS, `settings2-${name}-${colorScheme}.png`), png, "base64");
+  }
+  await crew.window.emulateMedia({ colorScheme: null });
+}
+
+async function openMachines() {
+  if (!(await page().count())) await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Settings", exact: true }).click();
+  await sections(crew).getByRole("button", { name: "Machines" }).click();
+  await page().getByRole("heading", { name: "Machines", level: 1 }).waitFor();
+}
+
+type Outcome = { fails: string; code: string; at: string; fix?: string } | { waits: true } | { host: string; port: number; token: string };
+/** What setting one up comes to from now on. What it was asked with is kept. */
+const willBe = (outcome: Outcome) =>
+  crew.app.evaluate(({ ipcMain }, now) => {
+    const held = globalThis as unknown as { asked: unknown[]; cancelled: number; giveUp?: () => void };
+    held.asked ??= [];
+    held.cancelled ??= 0;
+    for (const channel of ["remotes:install", "remotes:cancel-install"]) ipcMain.removeHandler(channel);
+    ipcMain.handle("remotes:cancel-install", () => {
+      held.cancelled++;
+      held.giveUp?.();
+    });
+    ipcMain.handle("remotes:install", async (event, input: { name: string; ssh: string; user: string }) => {
+      held.asked.push(input);
+      const say = (step: object) => event.sender.send("remotes:progress", { ...step, job: "install" });
+      const steps = ["reach", "ssh", "existing", "upload", "service", "pair", "clis"];
+      for (const id of steps) {
+        say({ id, state: "running" });
+        await new Promise((done) => setTimeout(done, 30));
+        if ("fails" in now && now.at === id) {
+          say({ id, state: "error", detail: now.fails, failure: { code: now.code, message: now.fails, hint: "", ...(now.fix && { fix: now.fix }) } });
+          throw new Error(now.fails);
+        }
+        if ("waits" in now && id === "upload") {
+          say({ id, state: "running", received: 7_000_000, total: 19_000_000 });
+          await new Promise<void>((_, no) => (held.giveUp = () => no(new Error("Cancelled"))));
+        }
+        say({ id, state: "done", ...(id === "clis" && { detail: "claude, codex" }) });
+      }
+      const add = (ipcMain as unknown as { _invokeHandlers: Map<string, (event: unknown, input: object) => Promise<unknown>> })._invokeHandlers.get("remotes:add")!;
+      const { host, port, token } = now as { host: string; port: number; token: string };
+      return add(event, { id: "", name: input.name, host, port, user: input.user, ssh: input.ssh, token });
+    });
+  }, outcome);
+const asked = () => crew.app.evaluate(() => (globalThis as unknown as { asked: InstallInput[] }).asked);
+
+before(async () => {
+  crew = await launchCrew({ repos: ["app", "site"] });
+  crew.window.setDefaultTimeout(15_000);
+  await enableSsh(crew);
+  attic = await addRemote(crew, "attic", { latencyMs: 5 });
+  // Another that Crew does not know yet.
+  studio = await addRemote(crew, "studio", { direct: true });
+  await crew.request("remote_delete", { id: studio.id });
+  await crew.app.evaluate(({ ipcMain }) => {
+    for (const channel of ["remotes:tailnet", "remotes:ssh-hosts"]) ipcMain.removeHandler(channel);
+    const device = (host: string, ip: string, more: object = {}) => ({ host, dns: `${host}.example.ts.net`, ip, os: "Linux", online: true, self: false, relay: false, reason: null, ...more });
+    ipcMain.handle("remotes:tailnet", () => ({ state: "running", account: "ana@example.com", message: null, devices: [device("this", "127.0.0.2", { self: true }), device("studio", "100.64.0.7"), device("anas-phone", "100.64.0.9", { os: "iOS", reason: "Only Linux can be added" })] }));
+    ipcMain.handle("remotes:ssh-hosts", () => [{ alias: "garage", hostname: "garage.example.com", user: "ana", port: 22 }]);
+  });
+  await crew.reload();
+});
+after(async () => {
+  await attic?.stop();
+  await studio?.stop();
+  await crew?.close();
+});
+
+test("the list has this one first, and each says how it is and what it runs", async () => {
+  await openMachines();
+  await row("attic").getByText(/^On, version \d/).waitFor();
+  const lines = await page().getByRole("list", { name: "Machines" }).getByRole("listitem").allInnerTexts();
+  assert.equal(lines.length, 2);
+  assert.match(lines[0]!, /ersion \d/);
+  assert.match(lines[1]!, /attic/);
+  await shot("machines");
+  for (const name of ["this", "attic"]) {
+    const one = name === "attic" ? row("attic") : page().getByRole("list", { name: "Machines" }).getByRole("listitem").first();
+    for (const figure of ["CPU", "Memory", "Disk"]) await one.getByRole("meter", { name: figure }).waitFor();
+  }
+  // There is nothing to change of this one but what it is.
+  await page().getByRole("list", { name: "Machines" }).getByRole("listitem").first().getByRole("button").first().click();
+  await page().getByRole("heading", { name: "About" }).waitFor();
+  assert.equal(await page().getByRole("button", { name: /^More for/ }).count(), 0);
+  await press("Escape");
+  await row("attic").waitFor();
+});
+
+test("the page of one: what is on it, and what it is called and how it is reached, changed", async () => {
+  const folder = await crew.makeRepo("orchard");
+  await remoteRequest<Workspace>(attic, "workspace_create", { name: "Orchard", path: folder });
+  // A window that is loaded again stays in Settings.
+  await crew.window.reload();
+  await row("attic").getByRole("button", { name: "attic", exact: true }).click();
+  await page().getByRole("list", { name: "Workspaces" }).getByText("Orchard").waitFor();
+  // Loaded again, it is still the page of that one.
+  await crew.window.reload();
+  await page().getByRole("heading", { name: "attic", level: 1 }).waitFor();
+  await page().getByRole("list", { name: "Workspaces" }).getByText("Orchard").waitFor();
+  await shot("machine");
+  await page().getByRole("button", { name: "More for attic" }).click();
+  await crew.window.getByRole("menuitem", { name: "Restart", exact: true }).waitFor();
+  await shot("machine-menu");
+  await crew.window.getByRole("menuitem", { name: "Edit" }).click();
+  const edit = crew.window.getByRole("dialog", { name: "Edit machine" });
+  await edit.getByRole("textbox", { name: "Name" }).fill("The attic");
+  await shot("machine-edit");
+  await press("Escape");
+  await crew.window.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Keep editing" }).click();
+  await edit.getByRole("textbox", { name: "Address" }).fill("-oProxyCommand=x");
+  assert.ok(await edit.getByRole("button", { name: "Save" }).isDisabled(), "ssh would take it for something else");
+  await edit.getByRole("textbox", { name: "Address" }).fill("127.0.0.1");
+  await edit.getByRole("textbox", { name: "Name" }).press("Enter");
+  await page().getByRole("heading", { name: "The attic", level: 1 }).waitFor();
+  const kept = await crew.request<{ id: string; name: string }[]>("remote_list");
+  assert.equal(kept.find(({ id }) => id === attic.id)!.name, "The attic");
+  await page().getByRole("button", { name: "Back to Machines" }).click();
+  await waitFor(() => row("The attic").getByRole("button", { name: "The attic", exact: true }).evaluate((one) => one === document.activeElement), { message: "the keys are on it" });
+});
+
+test("the page of one: what it uses, with what was before, and the services that run on it, stopped from there", async () => {
+  await row("The attic").getByRole("button", { name: "The attic", exact: true }).click();
+  for (const name of ["CPU", "Memory", "Disk"]) await page().getByRole("group", { name }).getByText(/^\d+%$/).first().waitFor();
+  const history = page().getByRole("slider", { name: "CPU, history" });
+  await history.focus();
+  await press("ArrowLeft");
+  assert.match((await history.getAttribute("aria-valuetext"))!, /^\d+% at /);
+
+  const ask = <T>(method: string, params?: object) => remoteRequest<T>(attic, method, params);
+  const there = (await ask<Workspace[]>("workspace_list")).find(({ name }) => name === "Orchard")!;
+  const chat = await makeChat(ask, there, "Prune");
+  await startService(ask, await makeService(ask, there, "Pump", "sleep 300"));
+  await write(ask, chat, there.path, "work 60");
+  const services = page().getByRole("list", { name: "Services running" });
+  await services.getByRole("listitem").filter({ hasText: "Pump" }).getByText("Orchard").waitFor();
+  // What is installed there, each with its version.
+  const providers = page().getByRole("list", { name: "Providers" });
+  await providers.getByRole("listitem", { name: "Claude" }).getByText(/\d+\.\d+/).waitFor();
+  // An agent at work there is not listed.
+  assert.equal(await page().getByText("Prune").count(), 0);
+  await shot("machine-running");
+  await services.getByRole("button", { name: "Stop Pump" }).click();
+  await services.waitFor({ state: "detached" });
+  // With a chat at work there, a restart asks first.
+  const restart = async () => {
+    await page().getByRole("button", { name: "More for The attic" }).click();
+    await crew.window.getByRole("menuitem", { name: "Restart", exact: true }).click();
+  };
+  const asking = crew.window.getByRole("dialog", { name: "Restart The attic?" });
+  await restart();
+  await asking.getByText("A chat is at work on The attic").waitFor();
+  await shot("machine-restart");
+  await press("Escape");
+  await asking.waitFor({ state: "detached" });
+  await ask("turn_stop", { sessionId: chat.id });
+  await press("Escape");
+});
+
+test("what goes wrong says what to do, asks for what only the person knows, and is tried again", async () => {
+  await page().getByRole("button", { name: "Add machine" }).click();
+  await waitFor(() => address().evaluate((field) => field === document.activeElement), { message: "the keys are in the field" });
+  const found = adding().getByRole("radiogroup", { name: "Found" }).getByRole("radio");
+  await found.first().waitFor();
+  assert.deepEqual((await found.allInnerTexts()).map((text) => text.split("\n")[0]), ["studio", "garage", "anas-phone"]);
+  assert.ok(await found.last().isDisabled());
+  await shot("add-choose");
+  assert.ok(await next("Continue").isDisabled());
+  await address().fill("two words");
+  assert.ok(await next("Continue").isDisabled());
+
+  await willBe({ fails: "ana@falcon: Permission denied (publickey).", code: "auth", at: "ssh", fix: "ssh-copy-id ana@falcon" });
+  await address().fill("ana@falcon.example.com:2222");
+  await press("Enter");
+  await adding().getByRole("heading", { name: "It refused the sign-in" }).waitFor();
+  await adding().getByText("ssh-copy-id ana@falcon").waitFor();
+  await shot("add-trouble");
+  await adding().getByRole("textbox", { name: "User" }).fill("root");
+  await willBe({ fails: "Port 17877 is already in use on that machine", code: "port", at: "service" });
+  await next("Try again").click();
+  await adding().getByRole("heading", { name: "Its port is taken" }).waitFor();
+  await willBe({ fails: "riscv64 is not a Linux architecture this runs on", code: "other", at: "existing" });
+  await adding().getByRole("textbox", { name: "Port" }).fill("18000");
+  await next("Try again").click();
+  await adding().getByRole("heading", { name: "It can’t be set up" }).waitFor();
+  const all = await asked();
+  assert.deepEqual(all.map(({ ssh, user, port, sshPort, name }) => [ssh, user, port, sshPort, name]), [
+    ["falcon.example.com", "ana", 17877, 2222, "falcon"],
+    ["falcon.example.com", "root", 17877, 2222, "falcon"],
+    ["falcon.example.com", "root", 18000, 2222, "falcon"],
+  ]);
+
+  await next("Back").click();
+  assert.equal(await address().inputValue(), "ana@falcon.example.com:2222");
+  await willBe({ waits: true });
+  await next("Continue").click();
+  await adding().getByText("37%").waitFor();
+  await shot("add-setup");
+  await press("Escape");
+  await adding().waitFor({ state: "detached" });
+  await waitFor(() => crew.app.evaluate(() => (globalThis as unknown as { cancelled: number }).cancelled > 0), { message: "it is stopped" });
+  assert.equal((await crew.request<unknown[]>("remote_list")).length, 1);
+});
+
+test("one that is new is wanted for a workspace: it is there once it is in Crew, without asking twice", async () => {
+  await press("Escape");
+  await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Workspace settings" }).click();
+  await crew.window.getByRole("navigation", { name: "Workspace settings" }).getByRole("button", { name: "Machines" }).click();
+  await ofIt().getByRole("button", { name: "Add", exact: true }).click();
+  await shot("ws-machines-add");
+  await crew.window.getByRole("dialog", { name: "Add", exact: true }).getByRole("option", { name: "New machine" }).click();
+  // Out of it is back where it was wanted.
+  await adding().getByRole("button", { name: "Close" }).click();
+  await ofIt().waitFor();
+  await ofIt().getByRole("button", { name: "Add", exact: true }).click();
+  await crew.window.getByRole("dialog", { name: "Add", exact: true }).getByRole("option", { name: "New machine" }).click();
+  await willBe({ host: "127.1", port: studio.port, token: studio.token });
+  await adding().getByRole("radio", { name: /^studio/ }).click();
+  await next("Continue").click();
+  await adding().getByRole("heading", { name: "studio is ready" }).waitFor();
+  await adding().getByRole("list", { name: "Agents" }).getByText("Codex").waitFor();
+  await adding().getByRole("textbox", { name: "Name" }).fill("The studio");
+  await next("Add to app").waitFor();
+  await waitFor(async () => !(await next("Add to app").getAttribute("aria-busy")), { message: "it knows the workspaces", timeout: 60_000 });
+  await shot("add-ready");
+  await next("Add to app").click();
+  await ofIt().getByRole("listitem").filter({ hasText: "The studio" }).waitFor({ timeout: 30_000 });
+  await waitFor(async () => !(await ofIt().getByText("Setting up").count()), { message: "it is set up", timeout: 30_000 });
+  await shot("ws-machines");
+  if (!process.env.E2E_REMOTE_CREWD) await waitFor(async () => (await remoteRequest<Workspace[]>(studio, "workspace_list")).find(({ name }) => name === "app")?.path, { message: "and it has the workspace", timeout: 30_000 });
+});
+
+test("one that is off says so, comes back when it does, and is removed once it is asked", async () => {
+  await press("Escape");
+  await openMachines();
+  await attic.stop();
+  await row("The attic").getByText(/^Off/).waitFor({ timeout: 30_000 });
+  await shot("machines-off");
+  await row("The attic").getByRole("button", { name: "The attic", exact: true }).click();
+  await page().getByRole("button", { name: "Try again" }).waitFor();
+  await page().getByRole("button", { name: "More for The attic" }).click();
+  await crew.window.getByRole("menuitem", { name: "Remove" }).click();
+  await crew.window.getByText("Its chats and files stay.", { exact: false }).waitFor();
+  await shot("machine-remove");
+  await crew.window.getByRole("menuitem", { name: "Remove" }).click();
+  await row("The studio").waitFor();
+  await row("The attic").waitFor({ state: "detached" });
+  assert.deepEqual((await crew.request<{ name: string }[]>("remote_list")).map(({ name }) => name), ["The studio"]);
+  // With no chat at work there, a restart asks nothing.
+  await row("The studio").getByRole("button", { name: "The studio", exact: true }).click();
+  const more = page().getByRole("button", { name: "More for The studio" });
+  await more.click();
+  await crew.window.getByRole("menuitem", { name: "Restart", exact: true }).click();
+  await waitFor(async () => (await more.isDisabled()), { message: "it restarts" });
+  assert.equal(await crew.window.getByRole("dialog", { name: "Restart The studio?" }).count(), 0);
+  await waitFor(() => more.isEnabled(), { message: "it is back", timeout: 30_000 });
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Heading } from "../kit/Heading";
 import { Row } from "../kit/Row";
 import { Signal } from "../kit/Signal";
@@ -7,7 +7,8 @@ import { readPinned, usePinned } from "../state/pinned";
 import { useSessions } from "../state/sessions";
 import { isOpen, openSession, useTabs } from "../state/tabs";
 import { BotSection } from "./BotSection";
-import { SessionMark } from "./SessionMark";
+import { dropOnList } from "./dropPlaces";
+import { readIntent } from "./readIntent";
 import { ShowMore } from "./ShowMore";
 import { useHeldOrder, useShownRows } from "./shownRows";
 
@@ -18,13 +19,17 @@ export function SessionList({ workspaceId }: { workspaceId: string }) {
   const list = useSessions((state) => state.lists[workspaceId]);
   const pins = usePinned((state) => state[workspaceId]);
   const [under, setUnder] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => void readPinned(workspaceId), [workspaceId]);
+  const shows = Boolean(list && pins);
+  useEffect(() => (shows ? dropOnList(box.current!, workspaceId) : undefined), [shows, workspaceId]);
+  useEffect(() => (shows ? readIntent(box.current!) : undefined), [shows, workspaceId]);
   // Both at once: a bot does not show in the list to go up to the grid.
   if (!list || !pins) return <div className="win-list" />;
   const pinned = pins.filter((id) => list.bots.includes(id));
   const rest = list.bots.filter((id) => !pinned.includes(id));
   return (
-    <div className="win-list" onPointerEnter={() => setUnder(true)} onPointerLeave={() => setUnder(false)}>
+    <div ref={box} className="win-list" onPointerEnter={() => setUnder(true)} onPointerLeave={() => setUnder(false)}>
       {list.bots.length > 0 && <BotSection workspaceId={workspaceId} pinned={pinned} rest={rest} hold={under} />}
       {list.sessions.length > 0 && <Sessions workspaceId={workspaceId} ids={list.sessions} hold={under} />}
     </div>
@@ -56,7 +61,7 @@ function SessionRow({ id, workspaceId }: { id: string; workspaceId: string }) {
   const open = useTabs((state) => isOpen(state, workspaceId, id));
   return (
     <Row
-      lead={<SessionMark id={id} size={20} vivid={open} />}
+      data-chat={id}
       name={name}
       title={name}
       current={open}

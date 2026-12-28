@@ -32,8 +32,8 @@ use serde_json::{json, Map, Value};
 use tokio::sync::oneshot;
 
 use super::{
-    carries_conversation, conversation_to_resume, offers_fast, path_list, typed_by_user, Harness, Launch, QuestionReply, Steer,
-    TurnHost, TurnOutcome, INIT_TIMEOUT, NEXT_EPOCH,
+    carries_conversation, conversation_to_resume, path_list, typed_by_user, Harness, Launch, QuestionReply, Steer, TurnHost,
+    TurnOutcome, INIT_TIMEOUT, NEXT_EPOCH,
 };
 use crate::command_sources::{codex_commands, codex_skills};
 use crate::mailbox;
@@ -46,7 +46,6 @@ use crate::providers::codex::{
     CodexThread, TurnEnd,
 };
 use crate::providers::{clip, string_field};
-use crate::session;
 
 use super::Live;
 
@@ -257,20 +256,11 @@ impl CodexLive {
 
 impl TurnHost {
     /// Keeps a folder's skills, with Codex's own commands, in the catalog, as
-    /// the Claude path keeps its menu. A bot's process keeps nothing: its
-    /// persona must not see the user's skills.
+    /// the Claude path keeps its menu.
     fn codex_catalog(&self, session_id: &str, cwd: &str, entries: Vec<CommandEntry>) {
-        let bot = session::get(&self.store, session_id.to_string())
-            .ok()
-            .flatten()
-            .is_some_and(|session| crate::session::runs_as_bot(&session));
-        if bot {
-            return;
-        }
         let skills = entries.iter().map(|entry| entry.name.clone()).collect();
         let menu = entries.into_iter().chain(codex_commands()).collect();
-        let actions = crate::commands::crew_actions(offers_fast("codex"));
-        self.commands().learn_for_session(session_id, "codex", cwd, Some(menu), Some(skills), actions);
+        self.learn_commands(session_id, "codex", cwd, Some(menu), Some(skills));
     }
 
     pub(super) fn run_codex(
@@ -2185,7 +2175,7 @@ mod catalog_tests {
     /// A Codex session of `kind` in a new folder, not started. Returns its id
     /// and the folder.
     pub(super) fn codex_session(host: &TurnHost, kind: &str) -> (String, String) {
-        let dir = std::env::temp_dir().join(format!("crew-codex-catalog-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-codex-catalog-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let workspace =
             crate::workspace::create(host.test_store(), "w".into(), dir.to_string_lossy().into()).expect("workspace").id;
@@ -2477,18 +2467,18 @@ mod catalog_tests {
         wait_for(|| !host.is_running(&session));
     }
 
-    /// A bot's Codex process keeps nothing: its menu is Crew's actions alone,
-    /// whatever skills its folder has.
+    /// A bot's Codex process keeps its folder's skills as a session's does:
+    /// the bot's menu has them, and none of Codex's commands.
     #[test]
-    fn a_bots_codex_process_keeps_nothing_in_the_catalog() {
+    fn a_bots_codex_menu_has_the_skills_and_none_of_the_commands() {
         let (host, session, log, cwd) = started_as("bot", "hello");
-        wait_for(|| sent(&log, "skills/list").len() == 1);
+        wait_for(|| host.commands().holds("codex", &cwd));
         wait_for(|| !host.is_running(&session));
-        // The answer is read on the thread that asked, after the turn may have ended.
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(!host.commands().holds("codex", &cwd));
+        assert_eq!(sent(&log, "skills/list").len(), 1);
         let entries = host.commands_list(&session).expect("menu").entries;
-        assert!(entries.iter().all(|entry| entry.kind == "crew"), "{entries:?}");
+        assert!(entries.iter().any(|entry| entry.name == "review-pr" && entry.kind == "skill"), "{entries:?}");
+        assert!(entries.iter().all(|entry| entry.kind == "crew" || entry.kind == "skill"), "{entries:?}");
+        assert!(!entries.iter().any(|entry| entry.name == "reload"), "a bot has no reload");
     }
 
     /// With no catalog for its folder, a Codex session's menu is Crew's

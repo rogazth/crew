@@ -29,11 +29,39 @@
   --bad: #d92d20;
   --warn: #c77700;
 
+  /* Each provider's plan: its own, dark or not, and the same however little is left. A mark, never words: told apart by those who see few colours too. */
+  --plan-claude: #d97757;
+  --plan-codex: #6b84ff;
+  --plan-grok: #0d8f8f;
+  --plan-opencode: #a83bb8;
+
+  /* What a machine uses: each its own, wherever it is drawn, and the same however much it is. A mark, never words: told apart by those who see few colours too. */
+  --use-cpu: #2f8cf0;
+  --use-memory: #7a3fd6;
+  --use-disk: #00a884;
+
   /* Code, in four colours, the rest ink (kit/code.css): each at 4.5:1 or more on the sheet, on a card and on a soft square of either. */
   --code-word: #8035b8;
   --code-string: #15724f;
   --code-value: #9c4f04;
   --code-name: #1d5fb8;
+
+  /* The ground of a line that goes, and of one that comes (kit/Diff.tsx). The words on both stay ink. */
+  --gone: rgb(217 45 32 / 0.09);
+  --came: rgb(21 140 84 / 0.11);
+
+  /* What a file is, in its badge (kit/FileSheet.tsx): few, and always the same. The word on each, which the name says too, is at 3.5:1 or more. */
+  --file-pdf: #e5402f;
+  --file-sheet: #0f9075;
+  --file-doc: #2b80e8;
+  --file-slides: #d9650f;
+  --file-code: #8059dc;
+  --file-pack: #997223;
+  --file-sound: #d13f8c;
+  --file-film: #5663dd;
+  --file-picture: #128aa4;
+  --file-other: #74747b;
+  --onfile: #fff;
 
   /* What is selected: in the window's text, and in the editor without and with the keys. */
   --select: rgb(1 144 254 / 0.2);
@@ -43,6 +71,7 @@
   --line: rgb(0 0 0 / 0.06);
   --edge: rgb(0 0 0 / 0.14); /* a side's edge, lit by its handle */
   --imgline: rgb(0 0 0 / 0.1);
+  --frame: rgb(0 0 0 / 0.02); /* what stands around a card, or for one that is not there */
   --lift: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 1px 1px -1px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.05);
   --float: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 10px 28px -8px rgb(0 0 0 / 0.16), 0 2px 6px -2px rgb(0 0 0 / 0.06);
   --dialog: 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 16px 40px -12px rgb(0 0 0 / 0.24);
@@ -75,13 +104,19 @@
     --info: #4ba3f5;
     --bad: #f2685e;
     --warn: #f0a63c;
+    --use-cpu: #4aa0f7;
+    --use-memory: #a055e6;
+    --use-disk: #12b08f;
     --code-word: #cf9ff5;
     --code-string: #7fcfae;
     --code-value: #e8ac6b;
     --code-name: #8dbcf6;
+    --gone: rgb(242 104 94 / 0.15);
+    --came: rgb(96 205 144 / 0.13);
     --line: rgb(255 255 255 / 0.08);
     --edge: rgb(255 255 255 / 0.18);
     --imgline: rgb(255 255 255 / 0.12);
+    --frame: rgb(255 255 255 / 0.025);
     --lift: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.4); /* stronger than --line: a card's edge is seen before the lines in it */
     --float: 0 0 0 0.5px rgb(255 255 255 / 0.13), 0 16px 40px -8px rgb(0 0 0 / 0.7);
     --dialog: 0 0 0 0.5px rgb(255 255 255 / 0.16), 0 16px 40px -12px rgb(0 0 0 / 0.7);

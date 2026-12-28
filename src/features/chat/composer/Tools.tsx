@@ -33,7 +33,7 @@ function SendButton({ sessionId, off }: { sessionId: string; off: boolean }) {
   if (stopping && !working) setStopping(false);
   if (!working || !blank)
     return (
-      <button key="send" type="submit" aria-label="Send" title="Send" disabled={blank || off} className="write-send">
+      <button key="send" type="submit" aria-label="Send" data-tip="Send" disabled={blank || off} className="write-send">
         <Icon name="send" size={17} />
       </button>
     );
@@ -42,7 +42,7 @@ function SendButton({ sessionId, off }: { sessionId: string; off: boolean }) {
     void stopTurn(sessionId).then((done) => done || setStopping(false));
   };
   return (
-    <button key="stop" type="button" aria-label="Stop" title="Stop" disabled={stopping || off} className="write-send" onClick={stop}>
+    <button key="stop" type="button" aria-label="Stop" data-tip="Stop" disabled={stopping || off} className="write-send" onClick={stop}>
       <i />
     </button>
   );

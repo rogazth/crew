@@ -1,5 +1,5 @@
 import { isOff } from "../envText";
-import { daemonInfo, remotesHost } from "../host";
+import { daemonInfo, machinesHost, type MachinesHost } from "../host";
 import type { CentralJoinPair, CentralStatus, MachineInfo, RemoteEnv, SessionsDeleted, Workspace } from "../protocol";
 import type { Session } from "../types";
 import { isLoopback, movedTo } from "../remotes";
@@ -7,6 +7,7 @@ import { Connection, EnvDown, type ConnStatus } from "./connection";
 import { DropWatch, dropText, type DropCause } from "./drops";
 import { Holders } from "./holders";
 import { KeptSessions } from "./kept";
+import { OF_0_13_1 } from "./old";
 import { LOCAL, envForPane, routeEnv, type RouteMaps } from "./route";
 
 export { LOCAL, EnvDown };
@@ -150,6 +151,13 @@ export function pickStart(workspaceId: string, envId: string) {
 /** Whether a machine can get a workspace of the shared list ready for itself. One with an older Crew can't. */
 export function canSetUp(envId: string): boolean {
   return envId === LOCAL || (connections.get(envId)?.caps.includes(REGISTRY) ?? false);
+}
+
+/** Whether a machine's Crew has that method. One not heard from yet has it, until it says. */
+export function knows(envId: string, method: string): boolean {
+  const conn = connections.get(envId);
+  if (!conn || conn.protocol === null) return true;
+  return (conn.methods ?? OF_0_13_1).has(method);
 }
 
 /** Whether the workspace is on that machine, or about to be. */
@@ -305,7 +313,7 @@ const listed = new Set<string>();
 
 /** Whether every machine there is answers now and has said what it has: what none of them names does not exist. */
 export function everyoneListed(): boolean {
-  if (remotesHost() && !remotesKnown) return false;
+  if (machinesHost() && !remotesKnown) return false;
   return [...connections].every(([env, conn]) => env === LOCAL || (conn.ready && !conn.mismatch && listed.has(env)));
 }
 
@@ -423,11 +431,11 @@ function bootRemotes(): Promise<void> {
 }
 
 async function loadRemotes() {
-  const host = remotesHost();
+  const host = machinesHost();
   if (!host) return;
   let list: RemoteEnv[];
   try {
-    list = await local.request<RemoteEnv[]>("remote_list", {});
+    list = await (host.list?.() ?? local.request<RemoteEnv[]>("remote_list", {}));
   } catch {
     booted = null;
     remotesKnown = false;
@@ -467,7 +475,7 @@ async function loadPicks() {
   );
 }
 
-async function adoptRemote(row: RemoteEnv, host: NonNullable<ReturnType<typeof remotesHost>>) {
+async function adoptRemote(row: RemoteEnv, host: MachinesHost) {
   const before = rows.get(row.id);
   rows.set(row.id, row);
   if (!cached.has(row.id)) await loadCache(row.id);
@@ -599,7 +607,7 @@ function wire(conn: Connection) {
  * this to once a minute per machine, so every failed retry can ask.
  */
 function revive(conn: Connection) {
-  const host = remotesHost();
+  const host = machinesHost();
   if (!host?.revive) return;
   void host
     .revive(conn.envId)
@@ -709,7 +717,7 @@ async function listAllWorkspaces(): Promise<Workspace[]> {
   noteRenumbered(holders.list(LOCAL), localRows);
   if (storeCache(LOCAL, localRows)) for (const watcher of linkWatchers) watcher();
   // Without the order that is kept, or the address book, what is missing is not known.
-  const fresh = saved !== null && (remotesKnown || !remotesHost()) && [...connections].every(([env, conn]) => env === LOCAL || conn.ready);
+  const fresh = saved !== null && (remotesKnown || !machinesHost()) && [...connections].every(([env, conn]) => env === LOCAL || conn.ready);
   const byId = new Map(holders.merged().map((row) => [row.id, row]));
   const sorted: Workspace[] = [];
   for (const was of order) {

@@ -24,8 +24,16 @@ export function isFrom({ source, found }: Draft, { url, path }: RepoSource): boo
 /** Whether it is on one machine's disk, and not at an address any of them can reach. */
 export const isOnDisk = ({ source }: Draft): boolean => source.url === undefined || /^(file:|[/~])/i.test(source.url);
 
-/** Whether an address is GitHub's: only what comes from there wears its mark. */
-export const isGithub = (url: string): boolean => /^github\.com\//i.test(addressOf(url));
+/** The gits whose mark is known: only what comes from one wears it. */
+export type Git = "GitHub" | "GitLab" | "Bitbucket";
+const GITS: Record<string, Git> = { "github.com": "GitHub", "gitlab.com": "GitLab", "bitbucket.org": "Bitbucket" };
+
+/** Whose an address is; null for any other host. */
+export const gitOf = (url: string): Git | null => GITS[keyOf(url).split("/")[0]!] ?? null;
+
+/** What it is drawn by: its git's own mark, or a link for any other host. Null is a folder of a disk, which a `file:` address is too. */
+export type Mark = Git | "other";
+export const markOf = (address: string): Mark | null => gitOf(address) ?? (!address || /^(file:|[/~])/i.test(address) ? null : "other");
 
 /** What it is called: by its name alone, a folder or a repository. */
 export function titleOf(draft: Draft): string {

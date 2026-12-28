@@ -1,6 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { create } from "zustand";
 import { MatchField } from "../../kit/MatchField";
+import { ListedPage } from "../../kit/Page";
 import { onScreen } from "../../kit/onScreen";
 import { fileKey, isWithin } from "../../lib/filePlace";
 import { LOOSE, type Matching } from "../../lib/matching";
@@ -29,11 +30,15 @@ export default function Files({ workspaceId, side }: { workspaceId: string; side
   const { envId, path } = root;
   const looking = query.trim() !== "";
 
-  useEffect(() => onScreen(page.current!, () => {
-    const read = () => void readShown({ envId, path });
-    read();
-    return onDiskNews(envId, read);
-  }), [envId, path]);
+  useEffect(
+    () =>
+      onScreen(page.current!, () => {
+        const read = () => void readShown({ envId, path });
+        read();
+        return onDiskNews(envId, read);
+      }),
+    [envId, path],
+  );
 
   // Asked for from somewhere else: the keys go to the field, or a folder comes in sight.
   const ask = useFileTabs((state) => state.asks[workspaceId]);
@@ -56,27 +61,37 @@ export default function Files({ workspaceId, side }: { workspaceId: string; side
   };
 
   return (
-    <div ref={page} className="@container mx-auto flex min-h-0 w-full max-w-[720px] flex-1 flex-col">
-      <div className="flex flex-none flex-col gap-1.5 px-2 pt-2 pb-1.5">
-        <MatchField
-          ref={field}
-          matching={matching}
-          onMatching={(to) => useMatchings.setState({ [workspaceId]: to })}
-          aria-label="Find a file, or what one says"
-          placeholder="Find in files"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={press}
-          {...(looking && { role: "combobox", "aria-expanded": true, "aria-controls": `finds-${side}`, "aria-autocomplete": "list" as const })}
-        />
-        <Where workspaceId={workspaceId} root={root} />
-      </div>
+    // It has no title, and its field starts where they do.
+    <ListedPage
+      ref={page}
+      top={
+        <div className="flex flex-col gap-1.5">
+          <MatchField
+            ref={field}
+            matching={matching}
+            onMatching={(to) => useMatchings.setState({ [workspaceId]: to })}
+            aria-label="Find a file, or what one says"
+            placeholder="Find in files"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={press}
+            {...(looking && {
+              role: "combobox",
+              "aria-expanded": true,
+              "aria-controls": `finds-${side}`,
+              "aria-autocomplete": "list" as const,
+            })}
+          />
+          <Where workspaceId={workspaceId} root={root} />
+        </div>
+      }
+    >
       {looking ? (
         <Finds key={fileKey(root)} id={`finds-${side}`} workspaceId={workspaceId} side={side} root={root} query={query.trim()} matching={matching} field={() => field.current} />
       ) : (
         <Tree key={fileKey(root)} workspaceId={workspaceId} side={side} root={root} />
       )}
-    </div>
+    </ListedPage>
   );
 }
 
@@ -84,7 +99,10 @@ export default function Files({ workspaceId, side }: { workspaceId: string; side
 function rootFor(workspaceId: string, folder: FileRoot): FileRoot {
   const now = fileRootOf(workspaceId);
   if (now.envId === folder.envId && (now.path === folder.path || isWithin(now.path, folder.path)) && rootWith(workspaceId, folder.envId, `${folder.path}/x`) === now.path) return now;
-  const root = { envId: folder.envId, path: rootWith(workspaceId, folder.envId, `${folder.path}/x`) ?? mainFolder(workspaceId, folder.envId) };
+  const root = {
+    envId: folder.envId,
+    path: rootWith(workspaceId, folder.envId, `${folder.path}/x`) ?? mainFolder(workspaceId, folder.envId),
+  };
   pickRoot(workspaceId, root);
   return root;
 }

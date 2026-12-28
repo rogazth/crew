@@ -716,7 +716,7 @@ mod tests {
         assert_eq!(commands(&home(Install, None)), [r#"npm --prefix "$HOME/.local" install -g @openai/codex"#]);
         assert_eq!(commands(&home(Update, at)), [r#"npm --prefix "$HOME/.local" install -g @openai/codex@latest"#]);
         assert_eq!(commands(&home(Uninstall, at)), [r#"npm --prefix "$HOME/.local" rm -g @openai/codex"#]);
-        let dir = std::env::temp_dir().join(format!("crew-npm-prefix-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-npm-prefix-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("folder");
         assert!(writable_on_the_way(&dir.join("lib/node_modules")));
         assert!(!writable_on_the_way(Path::new("/nonexistent-root-crew/lib/node_modules")) || unsafe { libc::geteuid() } == 0);

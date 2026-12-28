@@ -23,7 +23,7 @@ export function Untold({ workspaceId }: { workspaceId: string }) {
   ].filter((one) => one !== false);
   if (said.length === 0) return null;
   return (
-    <p role="status" className="flex min-h-9 flex-none items-center gap-2 px-4 py-1 text-label text-t3">
+    <p role="status" className="mx-auto flex min-h-9 w-full max-w-(--column-width) flex-none items-center gap-2 px-[calc(var(--inset)+8px)] py-1 text-label text-t3">
       {said.join(". ")}
       {failed.length > 0 && (
         <Button small look="quiet" onClick={() => searchAgain(workspaceId)}>

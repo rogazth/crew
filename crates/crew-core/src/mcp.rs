@@ -449,7 +449,7 @@ mod tests {
 
     /// The same for whatever `act` does with the link.
     fn sent_by(link_for: impl FnOnce(String) -> Link, act: impl FnOnce(&Link)) -> Value {
-        let path = std::env::temp_dir().join(format!("cm-{}.sock", &uuid::Uuid::new_v4().to_string()[..8]));
+        let path = crate::test_dir::root().join(format!("cm-{}.sock", &uuid::Uuid::new_v4().to_string()[..8]));
         let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
         let link = link_for(path.to_string_lossy().into_owned());
         let seen = std::thread::spawn(move || {
@@ -466,7 +466,7 @@ mod tests {
 
     /// What the hook prints when a daemon at `socket` answers `body`.
     fn hook_said(body: &'static str, input: &str) -> (Result<Option<String>, String>, Value) {
-        let path = std::env::temp_dir().join(format!("ch-{}.sock", &uuid::Uuid::new_v4().to_string()[..8]));
+        let path = crate::test_dir::root().join(format!("ch-{}.sock", &uuid::Uuid::new_v4().to_string()[..8]));
         let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
         let link = Link::new(path.to_string_lossy().into_owned(), "t", None);
         let seen = std::thread::spawn(move || {
@@ -547,7 +547,7 @@ mod tests {
     /// A daemon that answers each request in turn with the next of `replies`, and hands back
     /// what it was asked.
     fn answering(replies: Vec<Value>) -> (Link, std::thread::JoinHandle<Vec<Value>>) {
-        let path = std::env::temp_dir().join(format!("cd-{}.sock", &uuid::Uuid::new_v4().to_string()[..8]));
+        let path = crate::test_dir::root().join(format!("cd-{}.sock", &uuid::Uuid::new_v4().to_string()[..8]));
         let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
         let link = Link::new(path.to_string_lossy().into_owned(), "host", None);
         let asked = std::thread::spawn(move || {

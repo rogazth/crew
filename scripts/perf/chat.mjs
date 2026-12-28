@@ -371,7 +371,14 @@ function fakeCrewd() {
     hear: (event, payload) => live.say({ event, payload }),
     apply: (sessionId, event) => live.say({ event: "transcript-apply", payload: { sessionId, seq: (seqs[sessionId] = (seqs[sessionId] ?? 0) + 1), event } }),
   };
-  window.crewHost = { daemonInfo: async () => ({ url: "ws://localhost/ws", token: "t" }), homeDir: async () => "/home" };
+  const nothing = async () => {};
+  window.crewHost = {
+    daemonInfo: async () => ({ url: "ws://localhost/ws", token: "t" }),
+    homeDir: async () => "/home",
+    onNotificationClick: () => () => {},
+    notify: nothing,
+    notifications: { beep() {}, status: async () => "granted", openSettings: nothing, setBadge() {}, dismiss() {} },
+  };
 }
 
 /** In the page: what is measured where it happens. */

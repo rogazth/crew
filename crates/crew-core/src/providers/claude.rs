@@ -122,15 +122,20 @@ pub fn permission_mode(autonomy: &Autonomy) -> &'static str {
     }
 }
 
+/// The settings a Claude reads: whether the user's own are among them (see
+/// [`ClaudeSpawn::user_settings`]). It decides which skills it has.
+pub fn setting_sources(user_settings: bool) -> String {
+    format!("--setting-sources={}project,local", if user_settings { "user," } else { "" })
+}
+
 pub fn build_claude_spawn_args(input: &ClaudeSpawn) -> Vec<String> {
     // A bot gets only the workspace's own settings: its persona and Crew's rules
     // are its whole configuration, and ~/.claude would inject a competing one.
     // A session or subagent is the user's conversation, so it gets theirs too.
-    let (sources, mut settings) = if input.user_settings {
-        ("user,project,local", json!({ "permissions": { "allow": [CREW_TOOLS_RULE] } }))
-    } else {
-        ("project,local", json!({ "autoMemoryEnabled": false, "permissions": { "allow": [CREW_TOOLS_RULE] } }))
-    };
+    let mut settings = json!({ "permissions": { "allow": [CREW_TOOLS_RULE] } });
+    if !input.user_settings {
+        settings["autoMemoryEnabled"] = json!(false);
+    }
     if input.fast {
         settings["fastMode"] = json!(true);
     }
@@ -150,7 +155,7 @@ pub fn build_claude_spawn_args(input: &ClaudeSpawn) -> Vec<String> {
         "--input-format".into(),
         "stream-json".into(),
         "--include-partial-messages".into(),
-        format!("--setting-sources={sources}"),
+        setting_sources(input.user_settings),
         "--settings".into(),
         settings.to_string(),
     ];
@@ -1002,7 +1007,12 @@ pub fn tool_detail(name: &str, input: &Map<String, Value>) -> Option<ToolDetail>
         return Some(ToolDetail::Mcp { server, tool, input: pretty_input(input), output: None });
     }
     match name.to_ascii_lowercase().as_str() {
-        "bash" => Some(ToolDetail::Command { command: string_field(Some(input), "command")?, exit_code: None, output: None }),
+        "bash" => Some(ToolDetail::Command {
+            command: string_field(Some(input), "command")?,
+            description: string_field(Some(input), "description"),
+            exit_code: None,
+            output: None,
+        }),
         "read" => {
             let limit = input.get("limit").and_then(Value::as_u64);
             let start = input.get("offset").and_then(Value::as_u64).or_else(|| limit.map(|_| 1));
@@ -1088,7 +1098,9 @@ pub fn tool_result_detail(name: &str, input: &Map<String, Value>, content: &str,
     }
     let text = || Some(content.to_string()).filter(|body| !body.trim().is_empty());
     match tool_detail(name, input) {
-        Some(ToolDetail::Command { command, .. }) => Some(ToolDetail::Command { command, exit_code: None, output: text() }),
+        Some(ToolDetail::Command { command, description, .. }) => {
+            Some(ToolDetail::Command { command, description, exit_code: None, output: text() })
+        }
         Some(ToolDetail::File { path, line_start, line_end, .. }) => {
             Some(ToolDetail::File { path, line_start, line_end, preview: text().map(|body| without_line_numbers(&body)) })
         }
@@ -2353,16 +2365,26 @@ mod tests {
     fn a_bash_call_carries_its_command() {
         assert_eq!(
             tool_details(&[tool_use("Bash", json!({ "command": CURL, "description": "Get HTTP status code" }))]),
-            vec![Some(ToolDetail::Command { command: CURL.into(), exit_code: None, output: None })]
+            vec![Some(ToolDetail::Command {
+                command: CURL.into(),
+                description: Some("Get HTTP status code".into()),
+                exit_code: None,
+                output: None
+            })]
         );
     }
 
     #[test]
     fn a_bash_result_puts_the_output_on_the_command() {
-        let got = tool_details(&[tool_use("Bash", json!({ "command": CURL })), tool_result("200")]);
+        let got = tool_details(&[tool_use("Bash", json!({ "command": CURL, "description": "Ask" })), tool_result("200")]);
         assert_eq!(
             got.last().cloned().flatten(),
-            Some(ToolDetail::Command { command: CURL.into(), exit_code: None, output: Some("200".into()) })
+            Some(ToolDetail::Command {
+                command: CURL.into(),
+                description: Some("Ask".into()),
+                exit_code: None,
+                output: Some("200".into())
+            })
         );
     }
 
@@ -2441,7 +2463,12 @@ mod tests {
         let got = tool_details(&[start, delta, tool_result("2 passing\n")]);
         assert_eq!(
             got.last().cloned().flatten(),
-            Some(ToolDetail::Command { command: "npm test".into(), exit_code: None, output: Some("2 passing\n".into()) }),
+            Some(ToolDetail::Command {
+                command: "npm test".into(),
+                description: None,
+                exit_code: None,
+                output: Some("2 passing\n".into())
+            }),
             "the streamed command was lost; the row fell back to raw output"
         );
     }
@@ -2472,7 +2499,12 @@ mod tests {
         let got = tool_details(&[start, delta, tool_use("Bash", json!({ "command": "npm test" })), tool_result("2 passing\n")]);
         assert_eq!(
             got.last().cloned().flatten(),
-            Some(ToolDetail::Command { command: "npm test".into(), exit_code: None, output: Some("2 passing\n".into()) }),
+            Some(ToolDetail::Command {
+                command: "npm test".into(),
+                description: None,
+                exit_code: None,
+                output: Some("2 passing\n".into())
+            }),
             "the assistant frame did not restore the command"
         );
     }

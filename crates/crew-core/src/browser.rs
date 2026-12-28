@@ -444,7 +444,7 @@ mod tests {
     }
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-browser-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-browser-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
@@ -874,7 +874,7 @@ mod tests {
 
     /// A database file the way a v14 build left it: a fresh one, wound back.
     fn database_at_v14() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-browser-v14-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-browser-v14-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let store = Store::open(path.clone()).expect("store");

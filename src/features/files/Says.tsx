@@ -11,7 +11,7 @@ export function Says({ workspaceId, side, doc }: { workspaceId: string; side: Ta
   const asking = useFileEdits((state) => isAsking(state, workspaceId, key));
   const { clash, failed, busy } = useShown((state) => shownOf(state, key));
   const tab = `file:${key}`;
-  const back = () => doc.view?.focus();
+  const back = () => (doc.cells ?? doc.view)?.focus();
   const stay = () => (stopAskingFiles(), back());
   if (asking)
     return (

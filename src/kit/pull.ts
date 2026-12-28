@@ -1,7 +1,8 @@
-import type { PointerEvent as Press } from "react";
-
 /** How far the pointer goes before a press is a drag, not a click. */
 const PULL = 5;
+
+/** What there is to know of a press, React's or the page's own. */
+type Press = Pick<PointerEvent, "button" | "ctrlKey" | "clientX" | "clientY">;
 
 /** What a drag carries. */
 export type Held = {
@@ -13,8 +14,9 @@ export type Held = {
 /**
  * A press on `element` that may become a drag, on its `onPointerDown`: once the pointer goes far enough `lift` picks it up, and what it
  * answers follows the pointer until it is let go. Escape gives it up, and so does `lost`. The click a release makes is not one.
+ * `handed`: the system carries it from here. The page hears of no release then: the next one is of another press, whose click is its own.
  */
-export function pull(press: Press<HTMLElement>, element: HTMLElement, lift: (lost: () => void) => Held) {
+export function pull(press: Press, element: HTMLElement, lift: (lost: () => void, handed: () => void) => Held) {
   // With Control, a Mac makes it a right click.
   if (press.button !== 0 || press.ctrlKey) return;
   const from = { x: press.clientX, y: press.clientY };
@@ -31,13 +33,20 @@ export function pull(press: Press<HTMLElement>, element: HTMLElement, lift: (los
     eatClick(new Promise((up) => ["pointerup", "pointercancel"].forEach((event) => window.addEventListener(event, up, { capture: true, once: true }))));
   };
 
+  const handed = () => {
+    heard.abort();
+    held?.land(false);
+    // As when the browser starts a drag of its own: whoever waits for the release hears that there will be none.
+    window.dispatchEvent(new PointerEvent("pointercancel"));
+  };
+
   window.addEventListener(
     "pointermove",
     (move) => {
       if (!held) {
         if (Math.hypot(move.clientX - from.x, move.clientY - from.y) < PULL || !element.isConnected) return;
         element.setPointerCapture(move.pointerId);
-        held = lift(() => end(false, false));
+        held = lift(() => end(false, false), handed);
       }
       held.to(move.clientX, move.clientY);
     },

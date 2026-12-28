@@ -18,18 +18,19 @@
   transition: box-shadow 120ms;
 }
 /* One is nearly always in it: its hairline firms up a little, less than a field's. */
-.write:has(textarea:focus) {
+.write:has(.write-grow :focus) {
   box-shadow:
     0 0 0 0.5px color-mix(in srgb, var(--t1) 17%, transparent),
     0 1px 2px rgb(0 0 0 / 0.035);
-}
-.composer[data-over] > .write {
-  box-shadow: var(--fieldring);
 }
 /* The words are laid out at once, and the box opens after them (field.ts). */
 .write-grow {
   overflow: clip;
   transition: height 160ms var(--ease);
+
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--t1);
 
   textarea {
     display: block;
@@ -40,7 +41,7 @@
     resize: none;
     overflow-y: auto;
     outline: none;
-    font-size: 14.5px;
+    font-size: 15px;
     line-height: 22px;
     color: var(--t1);
     scrollbar-width: none;
@@ -95,40 +96,39 @@
   opacity: 0.45;
 }
 
-/* What goes with the words. */
+/* What goes with the words, over them: the pictures in lines of their own, and then the files. */
 .write-files {
-  display: flex;
-  max-height: 122px;
-  flex-wrap: wrap;
-  gap: 6px;
+  display: grid;
+  max-height: 166px;
+  gap: 8px;
   overflow-y: auto;
-  margin: -2px 0 0 -4px;
-  padding-bottom: 10px;
+  margin: -4px -4px 0;
+  padding: 3px 3px 12px;
   scrollbar-width: none;
+}
+.write-files > div {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .write-file {
   position: relative;
   display: flex;
-  max-width: 280px;
-  height: 28px;
-  align-items: center;
-  gap: 6px;
+  max-width: 100%;
   overflow: hidden;
-  padding: 0 4px 0 8px;
-  border-radius: 8px;
-  background: var(--box);
-  font-size: 13px;
-  color: var(--t1);
+  border-radius: 10px;
   cursor: default;
 }
-.write-file[data-failed] {
-  color: var(--bad);
+.write-file:not([data-picture]) {
+  overflow: visible;
 }
 .write-file[data-picture] {
   width: 56px;
   height: 56px;
+  align-items: center;
   justify-content: center;
-  padding: 0;
+  border-radius: 8px;
   outline: 1px solid var(--imgline);
   outline-offset: -1px;
 
@@ -140,8 +140,8 @@
 }
 :is(.write-remove, .write-retry) {
   display: grid;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   flex: none;
   place-items: center;
   border-radius: 5px;
@@ -151,6 +151,7 @@
     opacity 120ms;
 }
 :is(.write-remove, .write-retry):hover {
+  background: var(--on);
   color: var(--t1);
 }
 .write-file[data-picture] {
@@ -166,9 +167,13 @@
     opacity: 0;
   }
   .write-retry {
-    inset: 18px auto auto 18px;
+    inset: 17px auto auto 17px;
     color: var(--bad);
   }
+}
+.write-file:not([data-picture]) > .write-progress {
+  inset-inline: 10px;
+  border-radius: 1px;
 }
 .write-file:is(:hover, :focus-within) .write-remove {
   opacity: 1;
@@ -188,20 +193,36 @@
   }
 }
 
-/* What is said over the field, and what waits there. */
+/* What is said over the composer. It takes no room: it may come late, and the field one types in stays where it is. */
 .write-notice {
+  position: absolute;
+  inset: auto 0 calc(100% + 8px);
+  z-index: 3;
   display: flex;
-  min-height: 32px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
   align-items: center;
-  justify-content: center;
   gap: 8px;
+  margin-inline: auto;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--pop);
+  box-shadow: var(--lift);
   color: var(--t2);
+
+  > button:last-child {
+    margin-right: -10px;
+  }
 }
-.queue {
-  max-height: 104px;
-  overflow-y: auto;
-  padding-block: 4px;
-  scrollbar-width: none;
+/* Going back to the end is over it, and so is the last thing said. */
+.chat:has(.write-notice) {
+  .talk-end {
+    bottom: 48px;
+  }
+  .talk-rows {
+    padding-bottom: 48px;
+  }
 }
 
 /* What is so of the chat, under it. Its last thing is under the Send button. */
@@ -210,11 +231,33 @@
   min-width: 0;
   align-items: center;
   gap: 2px;
-  padding: 4px 10px 4px 6px;
+  padding: 5px 10px 5px 6px;
   font-size: 13px;
 }
+/* With no room the logos say it. */
+@container chat (max-width: 400px) {
+  .write-apps-words {
+    display: none;
+  }
+}
 
-/* What + adds, and what @ and / find: as wide as the composer, and about six rows of it. */
+/* How full its context is. Its room opens with the first count. */
+.write-context {
+  width: 28px;
+  flex: none;
+}
+.write-context[data-late] {
+  animation: write-context 160ms var(--ease);
+}
+@keyframes write-context {
+  from {
+    width: 0;
+    margin-left: -2px;
+    opacity: 0;
+  }
+}
+
+/* What + adds, and what @ and / find: as wide as the composer, and six rows of it and half of the next. */
 .sheet {
   position: absolute;
   inset: auto 0 calc(100% + 8px);
@@ -228,7 +271,7 @@
 }
 .sheet-rows {
   position: relative;
-  max-height: 204px;
+  max-height: 212px;
   overflow-y: auto;
   scroll-padding-block: 12px;
   scrollbar-width: none;
@@ -256,10 +299,9 @@
 /* A new session: under the composer there is room, and what is said there moves nothing. Over it, a menu keeps to the page. */
 .chat[data-fresh] {
   .write-notice {
-    position: absolute;
     inset: calc(100% + 8px) 0 auto;
   }
   .sheet-rows {
-    max-height: min(204px, calc(50vh - 170px));
+    max-height: min(212px, calc(50vh - 170px));
   }
 }

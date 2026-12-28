@@ -1,7 +1,9 @@
 import { useDeferredValue, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { FileIcon } from "../../../kit/FileIcon";
 import { Glide } from "../../../kit/Glide";
-import { Icon, type IconName } from "../../../kit/Icon";
+import { Icon } from "../../../kit/Icon";
 import { Mark } from "../../../kit/Mark";
+import { Lead } from "../../../kit/Menu";
 import { ITEM } from "../../../kit/popup";
 import { closest, commandsFor, named, type Asked } from "../../../lib/composing";
 import { apart } from "../../../lib/apart";
@@ -13,10 +15,11 @@ import { machineName } from "../../../state/machines";
 import { BotFace } from "../../../state/BotFace";
 import { filesKey, readCommands, readProjectFiles, useCommands, useProjectFiles } from "../../../state/composerCommands";
 import { namedIn } from "../../../state/composer";
+import { canRepeat, isBot } from "../../../state/newRoutines";
 import { useSessions } from "../../../state/sessions";
 import { lead, light } from "./sheetKeys";
 
-export type Pick = { kind: "word"; word: string } | { kind: "who"; who: { id: string; name: string } } | { kind: "file"; file: ProjectFile } | { kind: "crew"; name: string } | { kind: "add"; what: "files" | "@" | "/" };
+export type Pick = { kind: "word"; word: string } | { kind: "who"; who: { id: string; name: string } } | { kind: "file"; file: ProjectFile } | { kind: "add"; what: "files" | "@" | "/" | "routine" };
 
 type Row = {
   key: string;
@@ -39,7 +42,7 @@ type SheetProps = {
 
 /** What `@` and `/` find, or what + adds, above the composer and as wide as it. The keys stay in the field (sheetKeys.ts). */
 export default function Sheet({ sessionId, asked, onPick, onReady }: SheetProps) {
-  if (asked === "add") return <Adds onPick={onPick} onReady={onReady} />;
+  if (asked === "add") return <Adds sessionId={sessionId} onPick={onPick} onReady={onReady} />;
   const rest = { sessionId, asked, query: asked.query, onPick, onReady };
   return asked.sign === "@" ? <Mentions {...rest} /> : <Commands {...rest} />;
 }
@@ -48,10 +51,12 @@ const ADDS = [
   { what: "files", name: "Attach files", icon: "attach" },
   { what: "@", name: "Mention", icon: "mention" },
   { what: "/", name: "Use a skill", icon: "skill" },
+  { what: "routine", name: "New routine", icon: "routines" },
 ] as const;
 
-function Adds({ onPick, onReady }: Omit<SheetProps, "sessionId" | "asked">) {
-  return <Rows label="Add" of="add" ready onReady={onReady} rows={ADDS.map(({ what, name, icon }) => ({ key: what, name, picture: <Icon name={icon} size={15} />, pick: () => onPick({ kind: "add", what }) }))} />;
+function Adds({ sessionId, onPick, onReady }: Omit<SheetProps, "asked">) {
+  const adds = ADDS.filter(({ what }) => (what === "routine" ? canRepeat(sessionId) : what !== "/" || !isBot(sessionId)));
+  return <Rows label="Add" of="add" ready onReady={onReady} rows={adds.map(({ what, name, icon }) => ({ key: what, name, picture: <Icon name={icon} size={15} />, pick: () => onPick({ kind: "add", what }) }))} />;
 }
 
 const PEOPLE = 6;
@@ -99,7 +104,7 @@ function Mentions({ sessionId, asked, query, onPick, onReady }: ListProps) {
           name: file.name,
           aside: file.relative.slice(0, -file.name.length - 1),
           title: file.path,
-          picture: <Icon name="file" size={15} />,
+          picture: <FileIcon name={file.name} />,
           pick: () => onPick({ kind: "file", file }),
         })),
       ]}
@@ -107,24 +112,18 @@ function Mentions({ sessionId, asked, query, onPick, onReady }: ListProps) {
   );
 }
 
-/** Where the words of a command open what there is to choose. */
-const CREW: Record<string, { name: string; icon: IconName }> = { model: { name: "Change the model", icon: "bot" }, access: { name: "Change permissions", icon: "auto" } };
-
 function Commands({ sessionId, asked, query, onPick, onReady }: ListProps) {
   const entries = useCommands((state) => state[sessionId]);
   useEffect(() => void readCommands(sessionId), [sessionId]);
-  const rows = commandsFor(entries ?? [], query, asked.start === 0).map((entry): Row => {
-    const crew = entry.kind === "crew" ? CREW[entry.name] : undefined;
-    return {
-      key: `${entry.kind} ${entry.name}`,
-      name: crew?.name ?? `/${entry.name}`,
-      ...(!crew && { word: `/${entry.name}` }),
-      ...(entry.argumentHint && { aside: entry.argumentHint }),
-      title: entry.description,
-      picture: <Icon name={crew?.icon ?? (entry.kind === "skill" ? "skill" : "command")} size={15} />,
-      pick: () => onPick(crew ? { kind: "crew", name: entry.name } : { kind: "word", word: `/${entry.name} ` }),
-    };
-  });
+  const rows = commandsFor(entries ?? [], query, asked.start === 0).map((entry): Row => ({
+    key: `${entry.kind} ${entry.name}`,
+    name: `/${entry.name}`,
+    word: `/${entry.name}`,
+    ...(entry.argumentHint && { aside: entry.argumentHint }),
+    title: entry.description,
+    picture: <Icon name={entry.kind === "skill" ? "skill" : "command"} size={15} />,
+    pick: () => onPick({ kind: "word", word: `/${entry.name} ` }),
+  }));
   return <Rows label="Commands and skills" of={asked} ready={entries !== undefined} onReady={onReady} rows={rows} />;
 }
 
@@ -163,7 +162,7 @@ function Rows({ label, of, ready, onReady, rows }: { label: string; of: Asked | 
             onPointerMove={(event) => (event.movementX || event.movementY) && light(list.current!, event.currentTarget)}
             onClick={row.pick}
           >
-            <span className="grid w-5 flex-none place-items-center text-t3">{row.picture}</span>
+            <Lead>{row.picture}</Lead>
             <span className="min-w-0 truncate">{row.name}</span>
             {row.aside && <span className="min-w-0 flex-1 truncate text-label text-t3">{row.aside}</span>}
           </div>

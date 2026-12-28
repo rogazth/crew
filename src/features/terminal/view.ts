@@ -5,6 +5,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type IUnicodeVersionProvider } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import type { Carried } from "../../lib/carry";
 import { linkOf } from "../../lib/client/registry";
 import { crewHost } from "../../lib/host";
 import { keyboardLayout, watchKeyboardLayout } from "../../lib/keyboardLayout";
@@ -16,7 +17,7 @@ import { canType, cleanTitle, clipboardWrite, linesIn, pasteable, pathsToType, w
 import { isAnswer, typed, type Unsent } from "../../lib/terminalTyped";
 import { JoinedEmoji } from "../../lib/terminalUnicode";
 import { openPage } from "../../state/links";
-import { homeOn } from "../../state/machines";
+import { homeOn, machineName } from "../../state/machines";
 import { TerminalRun } from "../../state/terminalRuns";
 import { atWorkIn, keepTerminal, keptOf, onTerminalClosed, placeOf, setAloud, setAtWork, setLeaving, stageOf, terminalFor, useStages, useTerminals } from "../../state/terminals";
 import { lookForLeft } from "../../state/terminalsLeft";
@@ -401,11 +402,17 @@ export class TerminalView {
     this.term.focus();
   }
 
-  /** Files that were let go over it, or pasted: their paths on its machine are typed. */
-  async bring(files: File[]) {
+  /** Why what is carried can't be let go here: a folder stays on its machine. */
+  cantTake(things: readonly Carried[]): string | null {
+    const far = things.find(({ folder, envId }) => folder && envId !== keptOf(this.id)?.envId);
+    return far ? `Folders can’t leave ${machineName(far.envId)}` : null;
+  }
+
+  /** Files that were let go over it, or pasted: their paths on its machine are typed. `folders`: those among them that are one. */
+  async bring(files: readonly (File | Carried)[], folders: readonly File[] = []) {
     const kept = keptOf(this.id);
     if (files.length === 0 || !kept) return;
-    const paths = await bringFiles(this.id, files, kept.envId);
+    const paths = await bringFiles(this.id, files, folders, kept.envId);
     const [bad] = paths?.filter((path) => !canType(path)) ?? [];
     if (bad) say(this.id, { problem: `${cleanTitle(bad.split("/").at(-1)!)} has characters in its name that a terminal acts on. Rename it first` });
     else if (paths) this.term.paste(pathsToType(paths));

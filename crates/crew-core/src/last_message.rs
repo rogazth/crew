@@ -91,12 +91,30 @@ fn is_output(text: &str) -> bool {
         })
 }
 
-/// What the cache was read with: the same transcript reads another way for a bot, and while it works.
-type Key = (bool, bool);
+const NAME: usize = 60;
 
-/// Each session's last message, so that a list reads a transcript again only after it was written.
+/// What a session nobody named is listed as: the first line of what the user first wrote in it. Its
+/// stored name stays the placeholder, so its provider is still asked for one, which then takes over.
+fn opening(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<String>> {
+    crate::messages::find_oldest_said(conn, session_id, |block| {
+        if block.role != BlockRole::User || block.hidden == Some(true) || block.from_bot.is_some() {
+            return None;
+        }
+        let text = crate::titles::plain_mentions(&block.text);
+        let line = text.lines().map(plain).find(|line| !line.is_empty());
+        let line = line.or_else(|| Some(block.files.as_ref()?.first()?.name.clone()))?;
+        Some(crate::routine::clip(&line, NAME))
+    })
+}
+
+/// What the cache was read with: the same transcript reads another way for a bot, while it works, and
+/// for a session with no name of its own.
+type Key = (bool, bool, bool);
+
+/// Each session's last message and, unnamed, its [`opening`], so that a list reads a transcript again
+/// only after it was written.
 #[derive(Default)]
-pub(crate) struct Cache(HashMap<String, (Key, Option<LastMessage>)>);
+pub(crate) struct Cache(HashMap<String, (Key, Option<LastMessage>, Option<String>)>);
 
 /// Notes every write to a transcript, whoever makes it, on this connection and for as long as it lasts.
 pub(crate) const WATCH: &str = "
@@ -111,8 +129,8 @@ pub(crate) const WATCH: &str = "
       INSERT INTO said_stale SELECT old.session_id WHERE NOT EXISTS (SELECT 1 FROM said_stale WHERE session_id = old.session_id);
     END;";
 
-/// Puts on each session its last message. A transcript that cannot be read leaves it empty, and the
-/// session is still listed.
+/// Puts on each session its last message, and on an unnamed one the name it is listed by. A transcript
+/// that cannot be read leaves them as they are, and the session is still listed.
 pub(crate) fn fill(store: &Store, conn: &Connection, sessions: &mut [Session]) -> rusqlite::Result<()> {
     let mut cache = store.said();
     let stale: Vec<String> = conn
@@ -123,15 +141,22 @@ pub(crate) fn fill(store: &Store, conn: &Connection, sessions: &mut [Session]) -
         cache.0.remove(&id);
     }
     for session in sessions {
-        let key = (session.kind == "bot", session.status == "working" || session.status == "needs-input");
-        if let Some((_, said)) = cache.0.get(&session.id).filter(|(read, _)| *read == key) {
-            session.last_message = said.clone();
-            continue;
+        let unnamed = session.kind == "terminal" && crate::session::is_placeholder_name(&session.name, &session.provider);
+        let key = (session.kind == "bot", session.status == "working" || session.status == "needs-input", unnamed);
+        let (said, name) = match cache.0.get(&session.id).filter(|(read, ..)| *read == key) {
+            Some((_, said, name)) => (said.clone(), name.clone()),
+            None => {
+                let mut reader = Reader::new(key.0, key.1);
+                let Ok(said) = crate::messages::find_newest_said(conn, &session.id, |block| reader.read(block)) else { continue };
+                let name = if unnamed { opening(conn, &session.id).unwrap_or_default() } else { None };
+                cache.0.insert(session.id.clone(), (key, said.clone(), name.clone()));
+                (said, name)
+            }
+        };
+        session.last_message = said;
+        if let Some(name) = name {
+            session.name = name;
         }
-        let mut reader = Reader::new(key.0, key.1);
-        let Ok(said) = crate::messages::find_newest_said(conn, &session.id, |block| reader.read(block)) else { continue };
-        session.last_message = said.clone();
-        cache.0.insert(session.id.clone(), (key, said));
     }
     Ok(())
 }

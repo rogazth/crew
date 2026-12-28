@@ -2,10 +2,12 @@ import { create } from "zustand";
 import { hasNoSignIn, keyOfConnector, keyOfSource, type Source } from "../lib/connectorEntries";
 import { failureText } from "../lib/failure";
 import { openUrl } from "../lib/host";
+import { PRETENDS } from "../lib/pretend";
 import type { Connector, ConnectorAccount, SignIn } from "../lib/protocol";
 import { catchRedirect, giveUpSignIn } from "../lib/signInPage";
+import * as acted from "./connectors.pretend";
+import { can } from "./machineCan";
 import { ask, dropConnector, listNow, putAccount, putConnector } from "./connectorList";
-import { machineName } from "./machines";
 
 /** `waiting`: for the person, in their browser. `landing`: they came back. `key`: it has no sign in of its own, and asks for a key. */
 export type Flow = { stage: "opening" | "waiting" | "landing" } | { stage: "key" | "failed"; problem: string | null };
@@ -90,6 +92,13 @@ async function run(key: string, attempt: Attempt, value: string | null) {
       putConnector(added);
     }
     if (value !== null) {
+      const taken = !PRETENDS || can("connector_key_set", listNow().keeper);
+      if (!taken) {
+        const like = listNow().connectors.find((held) => held.id === id)!;
+        if (made) await undo(made);
+        putConnector(acted.connectActed(listNow().keeper, like, attempt.how.workspaces));
+        return end(key);
+      }
       await withKey(attempt, id, value).catch(async (failure: unknown) => fail("key", whyOf(failure)));
       if (useFlows.getState()[key]?.stage === "opening") end(key);
       return;
@@ -100,15 +109,18 @@ async function run(key: string, attempt: Attempt, value: string | null) {
       return end(key);
     } catch (failure) {
       if (!hasNoSignIn(String(failure))) throw failure;
+      if (!can("connector_key_set", listNow().keeper)) {
+        if (!PRETENDS) throw failure;
+        // What happens with a key is acted out, once it is given.
+        return await fail("key", null);
+      }
     }
     // It may ask for nothing at all.
     try {
       await withKey(attempt, id, "");
       end(key);
     } catch (failure) {
-      const said = String(failure);
-      if (/Unknown method/.test(said)) await fail("failed", `It asks for a key, and Crew on ${machineName(listNow().keeper)} is too old to take one`);
-      else if (/asks for a key/.test(said)) await fail("key", null);
+      if (/asks for a key/.test(String(failure))) await fail("key", null);
       else throw failure;
     }
   } catch (failure) {

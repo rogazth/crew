@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { canSetUp, centralOf, choosesMachines, envOfNode, envsOf, getLinks, isOnMachine, linkOf, remotesLoaded, LOCAL, machineToTell, sharedList, subscribeLinks, wakeAll, type EnvLink } from "../lib/client/registry";
+import { canSetUp, centralOf, choosesMachines, envOfNode, envsOf, getLinks, isOnMachine, linkOf, reconnect, remotesLoaded, LOCAL, machineToTell, sharedList, subscribeLinks, wakeAll, type EnvLink } from "../lib/client/registry";
 import { isOff, offText } from "../lib/envText";
 import { crewHost, remotesHost } from "../lib/host";
 
@@ -22,6 +22,9 @@ export async function isHere(envId: string): Promise<boolean> {
 }
 
 /** What a machine is called. The window's own crewd has no name, so it is said by its computer. */
+/** Tries those of a workspace that do not answer again, and does not wait for their next turn. */
+export const wakeMachines = (workspaceId: string) => envsOf(workspaceId).forEach((envId) => isOff(linkOf(envId)!) && reconnect(envId));
+
 export function machineName(envId: string): string {
   const link = linkOf(envId);
   if (envId !== LOCAL) return link?.name ?? envId;
@@ -47,7 +50,7 @@ export type MachineChoice = {
 /** `several`: a list is shared, so a workspace can go on any of them. Without one it is made on one, and is that one's. */
 export type MachineChoices = { several: boolean; list: MachineChoice[] };
 
-const UPDATE = "Needs update";
+const UPDATE = "Can’t be used";
 
 export function machineChoices(): MachineChoices {
   const order = (a: MachineChoice, b: MachineChoice) => Number(b.local) - Number(a.local) || a.name.localeCompare(b.name);

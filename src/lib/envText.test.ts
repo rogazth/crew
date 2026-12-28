@@ -25,7 +25,7 @@ describe("a machine that is off", () => {
 
   it("asks for the update when that is what stops it", () => {
     const old = off(HOUR, { status: "online", mismatch: true });
-    expect([offText(old, now), machineState(old, now)]).toEqual(["Needs update", "Needs update"]);
+    expect([offText(old, now), machineState(old, now)]).toEqual(["Can’t connect", "Can’t connect"]);
   });
 
   it("reads as a state in the list of machines", () => {

@@ -1,0 +1,41 @@
+.diff {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  font: inherit;
+  color: var(--t1);
+}
+.diff[data-wrap] {
+  width: auto;
+}
+.diff-line {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  padding-inline: var(--diff-side, 14px);
+  text-decoration: none;
+
+  > i {
+    font-style: normal;
+    color: var(--t2);
+    user-select: none;
+  }
+}
+.diff-line[data-side="old"] {
+  background: var(--gone);
+}
+.diff-line[data-side="new"] {
+  background: var(--came);
+}
+.diff-line[data-side="part"] {
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--t3);
+
+  > i {
+    display: none;
+  }
+}
+/* It is said by the card, and not in the hand of the words around. */
+.diff-gap {
+  font-family: var(--font);
+  color: var(--t3);
+}

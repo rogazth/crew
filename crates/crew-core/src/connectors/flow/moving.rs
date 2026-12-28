@@ -825,7 +825,7 @@ mod tests {
 
     impl Side {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("cm-{}", uuid::Uuid::new_v4()));
+            let dir = crate::test_dir::root().join(format!("cm-{}", uuid::Uuid::new_v4()));
             let store = Store::open(dir.join("crew.db")).expect("store");
             let vault = Arc::new(MemoryVault::default());
             let connectors = Connectors::new(store.clone(), vault.clone(), Arc::new(|| {})).expect("connectors");

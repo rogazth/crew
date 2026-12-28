@@ -14,6 +14,8 @@
     "app:host": "node scripts/app-host.mjs",
     "app:design": "node scripts/app-design.mjs",
     "web:design": "node scripts/web-design.mjs",
+    "phone:host": "node scripts/phone-host.mjs",
+    "phone:publish": "node scripts/phone-publish.mjs",
     "seed": "node scripts/seed.mjs",
     "perf": "node scripts/perf/run.mjs",
     "perf:seed": "node scripts/seed-heavy.mjs",
@@ -35,6 +37,7 @@
     "stress": "cargo test -p crew-core --release -- --ignored browser process::tests::stress"
   },
   "dependencies": {
+    "@aiden0z/pptx-renderer": "^1.4.0",
     "@base-ui/react": "^1.10.0",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
@@ -60,17 +63,27 @@
     "@dicebear/core": "^10.7.0",
     "@dicebear/styles": "^10.6.0",
     "@fontsource-variable/hanken-grotesk": "^6.0.0",
+    "@glideapps/glide-data-grid": "6.0.3",
     "@hugeicons/core-free-icons": "^4.5.1",
     "@lezer/highlight": "^1.2.5",
+    "@office-open/formula": "^0.15.3",
     "@xterm/addon-fit": "0.12.0-beta.336",
     "@xterm/addon-search": "0.17.0-beta.334",
     "@xterm/addon-unicode11": "0.10.0-beta.334",
     "@xterm/addon-web-links": "0.13.0-beta.334",
     "@xterm/addon-webgl": "0.20.0-beta.333",
     "@xterm/xterm": "6.1.0-beta.340",
+    "docx-preview": "^0.4.1",
+    "hucre": "^1.4.0",
+    "katex": "^0.19.4",
+    "lodash": "^4.17.21",
     "marked": "^18.4.4",
+    "mermaid": "^13.0.0",
+    "pdfjs-dist": "^6.5.438",
+    "pele": "^1.13.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-responsive-carousel": "^3.2.23",
     "zustand": "^5.1.1"
   },
   "devDependencies": {
@@ -179,5 +192,15 @@
       "notarize": false
     },
     "afterSign": "scripts/sign-mac.cjs"
+  },
+  "overrides": {
+    "@glideapps/glide-data-grid": {
+      "react": "$react",
+      "react-dom": "$react-dom",
+      "marked": "$marked"
+    },
+    "react-responsive-carousel": {
+      "react": "$react"
+    }
   }
 }

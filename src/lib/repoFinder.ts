@@ -8,17 +8,27 @@ export const SHOWN = 50;
 export function isAddress(text: string): boolean {
   const value = text.trim();
   if (!value || /\s/.test(value)) return false;
-  return /^([a-z][a-z0-9+.-]*:\/\/|[^@/\s]+@[^:/\s]+:)/i.test(value) || /\.git\/?$/i.test(value) || GITHUB_PAGE.test(value);
+  return /^([a-z][a-z0-9+.-]*:\/\/|[^@/\s]+@[^:/\s]+:)/i.test(value) || /\.git\/?$/i.test(value) || PAGE.test(value) || GITLAB_PAGE.test(value);
 }
 
-/** A page of a repository on GitHub, as the browser's address has it: with or without `https://`, on any of its tabs. */
-const GITHUB_PAGE = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)(?:[/?#]\S*)?$/i;
+/** A page of a repository, as the browser's address has it: with or without `https://`, on any of its tabs. */
+const PAGE = /^(?:https?:\/\/)?(?:www\.)?(github\.com|bitbucket\.org|codeberg\.org)\/([\w.-]+)\/([\w.-]+)(?:[/?#]\S*)?$/i;
+/** GitLab's may be in groups inside groups: what is not the repository comes after a `-`. */
+const GITLAB_PAGE = /^(?:https?:\/\/)?(?:www\.)?(gitlab\.com)\/([\w.-]+(?:\/[\w.-]+)*?\/[\w.-]+?)\/?(?:\/-(?:\/\S*)?|[?#]\S*)?$/i;
 
-/** The address to copy from: a page of GitHub's is its repository's. */
+/** The address to copy from: a page of a repository's is its own. */
 export function addressIn(text: string): string {
   const value = text.trim();
-  const [, owner, name] = GITHUB_PAGE.exec(value) ?? [];
-  return owner && name ? `https://github.com/${owner}/${name}` : value;
+  const [, host, ...path] = PAGE.exec(value) ?? GITLAB_PAGE.exec(value) ?? [];
+  return host ? `https://${host.toLowerCase()}/${path.join("/")}` : value;
+}
+
+/** The host in what is typed for one's own git: its name, or any address on it. Null when it is none. */
+export function hostIn(text: string): string | null {
+  const value = text.trim().replace(/^[^@/\s]+@([^:/\s]+):.*$/, "$1");
+  if (!value || /\s/.test(value)) return null;
+  const { host = "" } = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`) ?? {};
+  return /^[^.]+(\.[^.]+)+$/.test(host) ? host : null;
 }
 
 /**

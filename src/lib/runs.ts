@@ -19,20 +19,20 @@ export function runsOf(text: string, marks: readonly number[], from = 0): Run[] 
 /** What crewd puts around each match (MARK_OPEN and MARK_CLOSE in crew-core's messages.rs): characters no text can hold. */
 const OPEN = "\u{e000}";
 const CLOSE = "\u{e001}";
-/** Letters kept before the first match, so it is seen however short the line is. */
+/** Letters kept before the first match, so it is seen in a short line. */
 const BEFORE = 24;
 
-/** A line crewd found, without its formatting, from a little before what was looked for. */
-export function excerptOf(snippet: string): Run[] {
+/** A line crewd found, without its formatting, from a little before what was looked for. `before`: how many letters, where there is room for more. */
+export function excerptOf(snippet: string, before = BEFORE): Run[] {
   const line = plainText(snippet)
     // A snippet starts and ends anywhere, so half of a pair may be in it.
     .replace(/\*\*|`+|\]\([^)\s]*\)?/g, "")
     .replace(/\s+/g, " ")
     .trim();
   const first = Math.max(0, line.indexOf(OPEN));
-  const space = first > BEFORE ? line.indexOf(" ", first - BEFORE) : -1;
+  const space = first > before ? line.indexOf(" ", first - before) : -1;
   // One long word up to the match: there is nothing of it worth keeping.
-  const from = first <= BEFORE ? 0 : space >= 0 && space < first ? space + 1 : first;
+  const from = first <= before ? 0 : space >= 0 && space < first ? space + 1 : first;
   const runs: Run[] = from > 0 ? [{ text: "…", hit: false }] : [];
   for (const piece of line.slice(from).split(OPEN)) {
     const [hit, rest] = piece.includes(CLOSE) ? piece.split(CLOSE) : ["", piece];

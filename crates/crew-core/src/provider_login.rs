@@ -915,7 +915,7 @@ for line in sys.stdin:
         print(json.dumps({{"id": rec["id"], "result": {{"loginId": "D1", "userCode": "ABCD-1234", "verificationUrl": "https://auth.openai.com/codex/device"}}}}), flush=True)
 "#
         );
-        let dir = std::env::temp_dir().join(format!("crew-codex-login-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-codex-login-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let bin = crate::fakes::install(&dir, "codex", &script).to_string_lossy().into_owned();
         (dir, bin)

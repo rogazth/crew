@@ -1,5 +1,5 @@
 [toolchain]
-channel = "1.89"
+channel = "1.100"
 # minimal skips rust-docs, which nothing here needs and which can stall a fresh install.
 profile = "minimal"
 components = ["clippy", "rustfmt"]

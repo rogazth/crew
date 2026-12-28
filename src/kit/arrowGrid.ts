@@ -1,8 +1,8 @@
 import type { KeyboardEvent } from "react";
 
-/** The arrows go through what is laid out in rows, `[data-cover]`s: across in order, and up and down to the nearest of the next row. */
+/** The arrows go through what is laid out in rows, `[data-cover]`s: across in order, and up and down to the nearest of the next row. With ⇧ too: what they pass may be chosen. */
 export function arrowGrid(event: KeyboardEvent<HTMLElement>) {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
   const all = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-cover]")];
   const at = all.indexOf(event.target as HTMLElement);
   if (at < 0) return;

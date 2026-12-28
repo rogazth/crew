@@ -4,6 +4,7 @@ import { fuzzyMatch } from "../../lib/fuzzy";
 import { holdOrder, sameList } from "../../state/arrange";
 import { recentKey, recentOf, useRecents, type Recent } from "../../state/recents";
 import { useSessions } from "../../state/sessions";
+import { placesIn } from "../../state/machineCan";
 import { PLACES, stripOf, useTabs, type Place } from "../../state/tabs";
 
 /** How many are offered before the person types, and after. */
@@ -70,7 +71,7 @@ const isPlace = (id: string): id is Place => (PLACES as readonly string[]).inclu
 /** The workspace's places, bots and sessions with that name, open or not. */
 export function useFound(workspaceId: string, query: string, places: Record<Place, { name: string }>): Recent[] {
   const ids = useSessions(
-    useShallow((state) => (query ? find(query, [...PLACES.map((id) => ({ id, name: places[id].name })), ...chatsOf(state, workspaceId)]) : [])),
+    useShallow((state) => (query ? find(query, [...placesIn(workspaceId).map((id) => ({ id, name: places[id].name })), ...chatsOf(state, workspaceId)]) : [])),
   );
   return ids.map((id) => (isPlace(id) ? { kind: "place", id } : { kind: "session", id }));
 }

@@ -23,6 +23,7 @@ import {
 } from "../src/lib/browser/bridge";
 import { CERT_EXCEPTIONS_CHANNEL } from "../src/lib/browser/certificates";
 import { FILE_CHANNELS } from "../src/lib/browser/files";
+import { CARRY, type CarryAsk, type CarryProgress } from "../src/lib/carry";
 import { NOTIFY_CHANNELS, type Banner, type DockBadge, type NotificationTarget } from "../src/lib/notify";
 import { LOGIN_ITEM_CHANNELS } from "../src/lib/loginItem";
 import type { InstallInput, InstallStep, ManualRemote, RemoteUpdateResult, RemoteUpdateState } from "../src/lib/remotes";
@@ -74,8 +75,14 @@ contextBridge.exposeInMainWorld("crewHost", {
     url: (root: string, path: string, envId?: string) => ipcRenderer.invoke(FILE_CHANNELS.url, root, path, envId),
     reveal: (path: string) => ipcRenderer.invoke(FILE_CHANNELS.reveal, path),
     openExternal: (path: string) => ipcRenderer.invoke(FILE_CHANNELS.openExternal, path),
-    drag: (path: string) => ipcRenderer.send(FILE_CHANNELS.drag, path),
     imageMenu: (request: unknown) => ipcRenderer.invoke(FILE_CHANNELS.imageMenu, request),
+  },
+  carry: {
+    ready: (ask: CarryAsk) => ipcRenderer.invoke(CARRY.ready, ask),
+    start: (id: string) => ipcRenderer.invoke(CARRY.start, id),
+    stop: (id: string) => ipcRenderer.send(CARRY.stop, id),
+    save: (ask: CarryAsk) => ipcRenderer.invoke(CARRY.save, ask),
+    onProgress: (cb: (progress: CarryProgress) => void) => listen(CARRY.progress, cb),
   },
   remotes: {
     tailnet: () => ipcRenderer.invoke("remotes:tailnet"),

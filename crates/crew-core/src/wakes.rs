@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn a_wake_waits_for_the_limit() {
-        let dir = std::env::temp_dir().join(format!("crew-wakes-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-wakes-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("t.sqlite3")).expect("open");
         assert_eq!(next(&store), None);

@@ -154,7 +154,7 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-settings-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-settings-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn the_settings_in_app_state_move_at_revision_zero() {
-        let dir = std::env::temp_dir().join(format!("crew-settings-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-settings-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         {

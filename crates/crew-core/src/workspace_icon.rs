@@ -935,7 +935,7 @@ mod tests {
     use crate::workspace;
 
     fn temp(prefix: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         dir
     }

@@ -4,6 +4,10 @@
   position: absolute;
   inset: 0;
 }
+/* On a layer of its own its letters are painted in greys, as all the others of the window, and not by subpixels. */
+.terminal-box {
+  will-change: transform;
+}
 .terminal-box .xterm {
   padding: 14px 4px 10px 18px;
 }
@@ -13,9 +17,10 @@
   color: var(--t1);
   text-decoration: underline;
 }
-/* The page's own surface shows through. */
-.terminal-box .xterm .xterm-viewport {
-  background: none;
+/* The page's own surface shows through, with its round corners. xterm writes its ground on the elements themselves. */
+.terminal-box .xterm,
+.terminal-box .xterm :is(.xterm-viewport, .xterm-scrollable-element) {
+  background: transparent !important;
 }
 /* As thin as the window's other bars, in the room it is given. */
 .terminal-box .xterm .xterm-scrollbar > .xterm-slider {

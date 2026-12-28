@@ -541,7 +541,7 @@ mod tests {
     use crate::blocks::new_block;
 
     fn store() -> (Store, String, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("crew-rules-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-rules-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         let workspace = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace").id;

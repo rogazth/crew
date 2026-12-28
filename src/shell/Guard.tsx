@@ -24,20 +24,20 @@ export function PicturesOver() {
   );
 }
 
-/** One of the pages over the middle and the right side, with what it takes their place with when it cannot be shown. */
-export function Sheet({ of: over, label, children }: { of: "app" | "workspace" | "new"; label: string; children: ReactNode }) {
-  const open = useSettings((state) => state.open && state.of === over);
+/** Settings, over the middle and the right side, with what it takes their place with when it cannot be shown. */
+export function Sheet({ children }: { children: ReactNode }) {
+  const open = useSettings((state) => state.open && state.of === "app");
   return (
-    <Boundary what={`sheet:${over}`} of={open} fallback={(retry) => open && <FailedSheet label={label} onRetry={retry} />}>
+    <Boundary what="sheet:app" of={open} fallback={(retry) => open && <FailedSheet onRetry={retry} />}>
       {children}
     </Boundary>
   );
 }
 
-function FailedSheet({ label, onRetry }: { label: string; onRetry: () => void }) {
+function FailedSheet({ onRetry }: { onRetry: () => void }) {
   useEscape(() => true, closeSettings);
   return (
-    <main aria-label={label} className="win-settings">
+    <main aria-label="Settings" className="win-settings">
       <div className="win-strip" />
       <FailedPlace title="Could not show this page" onRetry={onRetry} />
     </main>

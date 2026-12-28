@@ -1,15 +1,17 @@
 // A chat opened at one of its messages, from the search, against the real daemon: far from its end it shows that message and what is around it,
 // reads on from there in both directions with nothing missing, and stays there while the chat goes on.
+// And one opened at its end: its page is right from the first frame, also with a crewd that says little of it, and it is read before it is pressed.
 import assert from "node:assert/strict";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import type { Session } from "../src/lib/types.ts";
-import { launchCrew, MOD, waitFor, type Crew } from "./harness.ts";
+import { launchCrew, messageField, MOD, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
 const TURNS = 200;
 const ids: Record<string, string> = {};
+let workspaceId: string;
 
 /** What was said in a chat, straight in the database: so many turns would take minutes to have. */
 function keep(session: string, blocks: { role: string; text: string; extra?: object }[]) {
@@ -24,8 +26,8 @@ const ran = (name: string) => ({ role: "tool", text: name, extra: { tool: { call
 
 before(async () => {
   crew = await launchCrew();
-  const workspaceId = crew.workspaces[0]!.id;
-  for (const [name, kind] of [["Long talk", "terminal"], ["Keeper", "bot"], ["Other", "terminal"]] as const)
+  workspaceId = crew.workspaces[0]!.id;
+  for (const [name, kind] of [["Long talk", "terminal"], ["Keeper", "bot"], ["Other", "terminal"], ["Runner", "terminal"]] as const)
     ids[name] = (await crew.request<Session>("session_create", { workspaceId, kind, name, provider: "claude", model: "", description: "", autonomy: "auto", worktree: null })).id;
   crew = await crew.restart(async () => {
     const turns = Array.from({ length: TURNS }, (_, at) => at + 1);
@@ -37,6 +39,7 @@ before(async () => {
       ran(`two-${n}`),
       { role: "assistant", text: `Done ${n}` },
     ])); // prettier-ignore
+    keep(ids.Runner!, [{ role: "user", text: "Run them all" }, ...Array.from({ length: 260 }, (_, at) => ran(`step-${at}`))]);
   });
   // A window that is not shown draws once a second, whatever is in it, and reading all of the talk takes a minute. On a Mac it stays out of the way.
   if (process.platform === "linux") await crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((window) => window.showInactive()));
@@ -166,10 +169,155 @@ test("without motion the mark is there and does not fade", async () => {
 test("what is said from there goes to the end, with the person", async () => {
   await find("pelican");
   await message("Question 60 about the pelican").waitFor();
-  const field = page().getByRole("form", { name: "Message" }).locator("textarea");
+  const field = messageField(page());
   await field.fill("back to today");
   await field.press("Enter");
   await message("back to today").waitFor();
   await message("Reply 2: back to today").or(message("Reply 1: back to today")).waitFor();
   await waitFor(async () => (await toEnd().getAttribute("inert")) !== null, { message: "it is at the end" });
+});
+
+/** What the window asks for of a transcript, by the session and the position before which it asks, and the answers that are held back. */
+const asked: { sessionId: string; beforePos?: number }[] = [];
+let holds: ((ask: { beforePos?: number }) => boolean) | null = null;
+const held: (() => void)[] = [];
+function letGo() {
+  holds = null;
+  for (const answer of held.splice(0)) answer();
+}
+/** The window with nothing in memory, on a chat that is none of those to be opened. */
+async function afresh() {
+  await crew.window.locator('.win-list button[title="Keeper"]').click();
+  await message("Done 200").waitFor();
+  await crew.reload();
+  await message("Done 200").waitFor();
+}
+/** The window hears of its sessions what crewd 0.13.1 says of them: no last message, and no count of how far the old ones got. */
+const asOld = (message: string) => JSON.stringify(JSON.parse(message, (key, value: unknown) => (key === "lastMessage" ? undefined : key === "cursor" && typeof value === "number" ? 0 : value)));
+
+test("with an older crewd a chat has its composer at the foot from the first frame, and it does not move", async () => {
+  await crew.window.routeWebSocket(/127\.0\.0\.1/, (socket) => {
+    const up = socket.connectToServer();
+    const late = new Set<number>();
+    socket.onMessage((message) => {
+      if (typeof message === "string" && message.includes('"transcript_tail"')) {
+        const { id, params } = JSON.parse(message) as { id: number; params: { sessionId: string; beforePos?: number } };
+        asked.push(params);
+        if (holds?.(params)) late.add(id);
+      }
+      up.send(message);
+    });
+    up.onMessage((message) => {
+      if (typeof message !== "string") return socket.send(message);
+      const { id } = JSON.parse(message) as { id?: number };
+      const send = () => socket.send(asOld(message));
+      if (id !== undefined && late.has(id)) held.push(send);
+      else send();
+    });
+  });
+  await afresh();
+  const row = crew.window.locator('.win-list button[title="Long talk"]');
+  await crew.window.evaluate(() => {
+    const frames: string[] = [];
+    Object.assign(window, { frames });
+    addEventListener("click", () => {
+      const look = () => {
+        const chat = document.querySelector<HTMLElement>(".win-main .chat")!;
+        const foot = chat.querySelector<HTMLElement>(".chat-foot")!;
+        const now = `${chat.hasAttribute("data-fresh") ? "middle" : "foot"} ${Math.round(foot.getBoundingClientRect().bottom)}`;
+        if (frames.at(-1) !== now) frames.push(now);
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }, { capture: true, once: true }); // prettier-ignore
+  });
+  holds = () => true;
+  await row.click();
+  await waitFor(async () => held.length > 0, { message: "its page is on the way" });
+  await page().getByRole("status", { name: "Loading" }).waitFor();
+  letGo();
+  await message("back to today").waitFor();
+  const frames = await crew.window.evaluate(() => (window as unknown as { frames: string[] }).frames);
+  assert.equal(frames.length, 1, `it moved: ${frames.join(", ")}`);
+  assert.match(frames[0]!, /^foot/);
+});
+
+test("the end of a long run of calls is there before its beginning, which comes in the same line", async () => {
+  holds = ({ beforePos }) => beforePos !== undefined;
+  await crew.window.locator('.win-list button[title="Runner"]').click();
+  const line = talk().locator("[data-row]").last().getByRole("button").first();
+  await line.waitFor();
+  assert.equal((await line.textContent())!.trim(), "Worked");
+  const bottom = async () => line.evaluate((one) => Math.round(one.getBoundingClientRect().bottom));
+  const was = await bottom();
+  await line.evaluate((one) => Object.assign(one, { same: true }));
+  letGo();
+  await message("Run them all").waitFor();
+  assert.match((await line.textContent())!, /^Ran 260 commands/);
+  assert.ok(await line.evaluate((one) => (one as unknown as { same?: boolean }).same), "it is the same line");
+  assert.equal(await bottom(), was);
+});
+
+test("the chat the pointer rests on is read before it is pressed, and no other", async () => {
+  await afresh();
+  asked.length = 0;
+  const row = crew.window.locator('.win-list button[title="Long talk"]');
+  await row.hover();
+  await waitFor(async () => asked.length > 0, { message: "it is read" });
+  await row.click();
+  await message("back to today").waitFor();
+  assert.deepEqual([...new Set(asked.map(({ sessionId }) => sessionId))], [ids["Long talk"]]);
+  assert.equal(asked.filter(({ beforePos }) => beforePos === undefined).length, 1);
+});
+
+test("one left in the middle of its history is there again, whatever came meanwhile and however many were opened since", async () => {
+  await find("pelican");
+  const line = "Question 60 about the pelican";
+  await message(line).waitFor();
+  // The person's own move: from here on it is where they left it, and not the message that was found.
+  await talk().hover();
+  await crew.window.mouse.wheel(0, 120);
+  await waitFor(async () => (await talk().locator("[data-found]").count()) === 0, { message: "the mark goes" });
+  const at = await heightOf(line);
+  const open = (name: string) => crew.window.locator(`.win-list button[title="${name}"]`).click();
+  const back = async (what: string) => {
+    await open("Long talk");
+    await message(line).waitFor();
+    assert.ok(Math.abs((await heightOf(line)) - at) < 0.005, `${what}: it was at ${at}, and is at ${await heightOf(line)}`);
+    assert.equal(await talk().locator("[data-found]").count(), 0);
+  };
+  const say = (text: string) => crew.request("turn_start", { sessionId: ids["Long talk"], cwd: "", text });
+  const answered = (text: string) => waitFor(async () => (await crew.request<{ blocks: { text: string }[] }>("transcript_tail", { sessionId: ids["Long talk"], limit: 1 })).blocks[0]?.text.includes(text), { message: "it answered" });
+
+  await open("Keeper");
+  await message("Done 200").waitFor();
+  await say("while you were away");
+  await answered("while you were away");
+  await back("still in memory");
+  assert.equal(await message("while you were away").count(), 0);
+
+  // Enough others for it to be let go of. The list takes no new ones while the pointer is on it.
+  await talk().hover();
+  const others = Array.from({ length: 9 }, (_, n) => `Passer ${n + 1}`);
+  for (const name of others) await crew.request("session_create", { workspaceId, kind: "bot", name, provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
+  await crew.window.locator('.win-list button[title="Passer 1"]').waitFor();
+  const more = crew.window.locator(".win-list").getByRole("button", { name: "Show more" });
+  if (await more.count()) await more.first().click();
+  for (const name of others) {
+    const before = asked.length;
+    await open(name);
+    await waitFor(async () => asked.length > before, { message: "it is read" });
+  }
+  await say("and again");
+  await answered("and again");
+  asked.length = 0;
+  await back("let go of");
+  assert.ok(asked.some(({ sessionId }) => sessionId === ids["Long talk"]), "it was read again");
+  await toEnd().click();
+  await message("and again").waitFor();
+  await message("while you were away").waitFor();
+
+  await crew.window.keyboard.press(`${MOD}+w`);
+  await open("Long talk");
+  await message("and again").waitFor();
 });

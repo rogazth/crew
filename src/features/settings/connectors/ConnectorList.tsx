@@ -1,16 +1,21 @@
 import { useDeferredValue, useEffect } from "react";
 import { AppGroup, AppRows } from "../../../kit/AppRow";
 import { Button } from "../../../kit/Button";
+import { Empty } from "../../../kit/Empty";
 import { SearchField } from "../../../kit/Field";
+import { Filters } from "../../../kit/Filters";
+import { Icon } from "../../../kit/Icon";
 import { Page, PageHead } from "../../../kit/Page";
-import { Segmented } from "../../../kit/Segmented";
 import { Select } from "../../../kit/Select";
 import { groupsOf, type Show } from "../../../lib/connectorEntries";
+import { leftKey } from "../../../lib/left";
 import { catalogAgain, moreOfCatalog, useCatalog } from "../../../state/connectorCatalog";
 import { showPlace, useConnectorList } from "../../../state/connectorList";
 import { machineName } from "../../../state/machines";
 import { goInSettings, useSettings } from "../../../state/settings";
+import { useBackToWorkspace } from "../back";
 import { AgentConnectors } from "./AgentConnectors";
+import { useAgentRows } from "./agentRows";
 import { ConnectorRow } from "./ConnectorRow";
 import { letGo, useHeld } from "./held";
 import { OWN } from "./inside";
@@ -26,18 +31,24 @@ const SHOWS: { id: Show; label: string }[] = [
 export function ConnectorList() {
   const { show, text } = useLook();
   return (
-    <Page label="Connectors">
-      <PageHead title="Connectors">
+    // Another kind, or other words, start from their top.
+    <Page label="Connectors" of={leftKey("settings", "connectors", show, text.trim())}>
+      <PageHead title="Connectors" {...useBackToWorkspace()}>
         <Places />
+        <Button look="main" icon="plus" onClick={() => goInSettings(OWN)}>
+          Add your own
+        </Button>
       </PageHead>
       {/* It stays over the list, and a little past its sides, for the light of what is under it. */}
-      <div className="sticky top-0 z-2 -mx-3 mt-1 flex flex-none flex-wrap items-center gap-x-3 gap-y-2.5 bg-(--surface) px-3 pt-3 pb-3">
-        <Segmented label="Show" options={SHOWS} value={show} onChange={showOnly} />
+      <div className="sticky top-0 z-2 -mx-3 mt-4 flex flex-none flex-wrap items-center gap-x-3 gap-y-2.5 bg-(--surface) px-3 pt-3 pb-3">
+        <Filters label="Show" options={SHOWS} value={show} onChange={showOnly} />
         <SearchField
+          small
           aria-label="Search connectors"
           placeholder="Search connectors"
-          className="order-last basis-full @min-[620px]:order-none @min-[620px]:ml-auto @min-[620px]:basis-60"
+          className="basis-full @min-[560px]:ml-auto @min-[560px]:basis-60"
           value={text}
+          onClear={() => lookFor("")}
           onChange={(event) => lookFor(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || !text) return;
@@ -45,9 +56,6 @@ export function ConnectorList() {
             lookFor("");
           }}
         />
-        <Button look="main" icon="plus" className="ml-auto @min-[620px]:ml-0" onClick={() => goInSettings(OWN)}>
-          Add your own
-        </Button>
       </div>
       <Groups />
     </Page>
@@ -86,8 +94,11 @@ function Groups() {
   const settled = state !== "looking" && (query ?? "") === text.trim();
   // What comes after the catalog waits for it, so it does not move once it is there.
   const rest = !catalog || query !== null;
+  const none = groups.length === 0;
+  const agents = useAgentRows(looked);
+  const theirs = rest && show !== "available" ? agents : [];
   return (
-    <div className="flex flex-1 flex-col pt-2">
+    <div className="flex flex-1 flex-col pt-5">
       {groups.map(({ name, entries }) => (
         <AppGroup key={name} name={name}>
           <AppRows label={name}>
@@ -97,7 +108,12 @@ function Groups() {
           </AppRows>
         </AppGroup>
       ))}
-      {catalog && state === "failed" && (
+      {catalog && state === "failed" && none && (
+        <Empty lead={<Icon name="connectors" />} title="Could not load the connectors">
+          <Button onClick={catalogAgain}>Try again</Button>
+        </Empty>
+      )}
+      {catalog && state === "failed" && !none && (
         <div role="status" className="flex items-center gap-3 not-first:mt-8 text-t2">
           Could not load more connectors
           <Button small onClick={catalogAgain}>
@@ -105,19 +121,30 @@ function Groups() {
           </Button>
         </div>
       )}
-      {catalog && query === null && <Coming />}
+      {catalog && query === null && state !== "failed" && <Coming />}
       {catalog && more && (
         <Button small className="mt-4 self-center" busy={state === "looking"} onClick={moreOfCatalog}>
           Show more
         </Button>
       )}
-      {rest && show !== "available" && <AgentConnectors query={looked} />}
-      {groups.length === 0 && settled && state !== "failed" && <p role="status" className="text-t2">{none(show, text)}</p>}
+      {/* What was looked for may be one of the agents', and then it was found. */}
+      {none && settled && !(text.trim() && theirs.length > 0) && state !== "failed" && (
+        <div role="status" className={theirs.length > 0 ? "" : "flex flex-1 flex-col"}>
+          <Empty of={theirs.length > 0 ? "part" : "room"} lead={<Icon name={text.trim() ? "search" : "connectors"} />} title={saidOfNone(show, text)}>
+            {text.trim() ? (
+              <Button onClick={() => (show === "all" ? lookFor("") : showOnly("all"))}>{show === "all" ? "Show all" : "Search in all"}</Button>
+            ) : (
+              <Button onClick={() => showOnly(show === "connected" ? "available" : "all")}>{show === "connected" ? "See what you can connect" : "Show all"}</Button>
+            )}
+          </Empty>
+        </div>
+      )}
+      <AgentConnectors list={theirs} />
     </div>
   );
 }
 
-const none = (show: Show, text: string) => (text.trim() ? "Nothing found" : show === "connected" ? "Nothing connected yet" : "Nothing to connect");
+const saidOfNone = (show: Show, text: string) => (text.trim() ? "Nothing found" : show === "connected" ? "Nothing connected yet" : "Nothing to connect");
 
 /** Where the popular ones will be, as many lines as they fill at first. */
 function Coming() {

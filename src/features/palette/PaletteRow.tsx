@@ -1,6 +1,9 @@
 import type { ComponentProps } from "react";
-import { Icon } from "../../kit/Icon";
+import { FileIcon } from "../../kit/FileIcon";
+import { Icon, type IconName } from "../../kit/Icon";
+import { LeadBox } from "../../kit/LeadBox";
 import { Signal } from "../../kit/Signal";
+import { Thing, type ThingName } from "../../kit/Thing";
 import { useSessions } from "../../state/sessions";
 import type { Item, Window } from "./item";
 import { runsOf, type Run } from "../../lib/runs";
@@ -16,28 +19,44 @@ export function PaletteRow({ item, window, lit, ...rest }: RowProps) {
   const { name, fact, marks, excerpt } = item;
   const said = [name, fact, excerpt?.map(({ text }) => text).join("")].filter(Boolean).join(", ");
   return (
-    <div role="option" aria-selected={lit} aria-label={said} title={name} className="relative flex h-9 scroll-mt-10 scroll-mb-4 items-center gap-2.5 rounded-r2 px-2.5" {...rest}>
-      <span className="grid w-5 flex-none grid-cols-[100%] place-items-center text-quiet">
+    <div
+      role="option"
+      aria-selected={lit}
+      aria-label={said}
+      title={name}
+      // The line over a row goes while it or the one before is lit.
+      className="group/row relative flex h-10 scroll-mt-10 scroll-mb-4 gap-2.5 rounded-r2 px-2 [[aria-selected=true]+&>span:last-child]:shadow-none"
+      {...rest}
+    >
+      <LeadBox>
         <Lead item={item} window={window} />
-      </span>
-      <span className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className={`truncate ${excerpt ? "max-w-2/5 flex-none text-t1" : marks ? "text-t2" : "text-t1"}`}>{marks ? <Inked runs={runsOf(name, marks)} /> : name}</span>
-        {excerpt && (
-          <span className="min-w-0 flex-1 truncate text-t3">
-            <Inked runs={excerpt} />
-          </span>
-        )}
+      </LeadBox>
+      {/* The line starts where the names do. */}
+      <span className="flex min-w-0 flex-1 items-center gap-4 shadow-[0_-1px_var(--line)] group-first-of-type/row:shadow-none group-aria-selected/row:shadow-none">
+        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span className={`truncate font-medium ${excerpt ? "max-w-2/5 flex-none text-t1" : marks ? "text-t2" : "text-t1"}`}>{marks ? <Inked runs={runsOf(name, marks)} /> : name}</span>
+          {excerpt && (
+            <span className="min-w-0 flex-1 truncate text-t3">
+              <Inked runs={excerpt} />
+            </span>
+          )}
+        </span>
         {fact && <span className="max-w-2/5 flex-none truncate text-label text-t3">{marks ? <Inked runs={runsOf(fact, marks, name.length + 1)} /> : fact}</span>}
+        {"chat" in item.lead && !excerpt && <ChatLight id={item.lead.chat} />}
       </span>
-      {"chat" in item.lead && !excerpt && <ChatLight id={item.lead.chat} />}
     </div>
   );
 }
 
+/** The places and what is in them have a picture of their own. */
+const THINGS: Partial<Record<IconName, ThingName>> = { library: "library", routines: "routines", services: "services", web: "browser", command: "terminal" };
+
 function Lead({ item: { lead }, window: { Mark, Tile } }: Pick<RowProps, "item" | "window">) {
-  if ("chat" in lead) return <Mark id={lead.chat} size={20} />;
-  if ("workspace" in lead) return <Tile workspace={lead.workspace} size={20} />;
-  return <Icon name={lead.icon} />;
+  if ("chat" in lead) return <Mark id={lead.chat} size={18} />;
+  if ("workspace" in lead) return <Tile workspace={lead.workspace} size={18} />;
+  if ("file" in lead) return <FileIcon name={lead.file} />;
+  const thing = THINGS[lead.icon];
+  return thing ? <Thing name={thing} size={18} /> : <Icon name={lead.icon} />;
 }
 
 function ChatLight({ id }: { id: string }) {

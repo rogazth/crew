@@ -872,7 +872,7 @@ mod tests {
 
     #[test]
     fn load_inline_images_reads_bytes() {
-        let dir = std::env::temp_dir().join(format!("crew-inline-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-inline-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("pic.png");
         std::fs::write(&path, [0x89, 0x50, 0x4e, 0x47]).unwrap();
@@ -889,7 +889,7 @@ mod tests {
     }
 
     fn scratch(files: &[&str]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-list-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-list-{}", uuid::Uuid::new_v4()));
         for file in files {
             let path = dir.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -960,7 +960,7 @@ mod tests {
     /// folder is listed only from inside it.
     #[test]
     fn the_folders_a_workspace_links_are_listed_through_their_links() {
-        let dir = std::env::temp_dir().join(format!("crew-linked-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-linked-{}", uuid::Uuid::new_v4()));
         let root = crate::paths::workspaces().join(format!("linked-{}", uuid::Uuid::new_v4()));
         let (repo, notes, tree) = (dir.join("shop"), dir.join("notes"), root.join(".crew/worktrees/idea/shop"));
         for made in [root.join("deep"), tree.clone(), repo.join("logs/deep"), notes.join("a")] {

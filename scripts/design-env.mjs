@@ -7,10 +7,10 @@
 // A linked worktree keeps a profile of its own inside itself and takes free
 // ports, so each checkout runs its own crewd on its own data beside the others.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 export const root = new URL("..", import.meta.url).pathname;
 const git = (...args) => resolve(root, execFileSync("git", ["rev-parse", ...args], { cwd: root, encoding: "utf8" }).trim());
@@ -23,9 +23,43 @@ export const data = process.env.CREW_USER_DATA || (linked ? join(toplevel, ".cre
 // Providers by id, as Settings names them; the daemon checks binaries.
 const BINARIES = { claude: "claude", codex: "codex", opencode: "opencode", grok: "grok" };
 
+/**
+ * A home with the fake CLIs of e2e/bin and nothing of the person's: the seed leaves turns to run, and with the real CLIs they are run
+ * on their accounts. With CREW_REAL_PROVIDERS=1 it is their own home and CLIs.
+ */
+const FAKES = process.env.CREW_REAL_PROVIDERS !== "1";
+const home = join(data, "home");
+const [bin, tools] = [join(home, ".local/bin"), join(home, "bin")];
+
+function writeFakes() {
+  for (const folder of [bin, tools, join(home, ".config")]) mkdirSync(folder, { recursive: true });
+  for (const name of Object.values(BINARIES)) {
+    writeFileSync(join(bin, name), readFileSync(join(root, "e2e/bin", name), "utf8").replace(/^#!.*\bnode\n/, `#!${process.execPath}\n`));
+    chmodSync(join(bin, name), 0o755);
+  }
+  if (!existsSync(join(tools, "node"))) symlinkSync(process.execPath, join(tools, "node"));
+  // ssh reads the account's ~/.ssh whatever HOME says, so a seeded machine's name would reach a real one.
+  writeFileSync(join(tools, "ssh"), "#!/bin/sh\necho 'ssh: off in the design profile' >&2\nexit 255\n", { mode: 0o755 });
+}
+
+// Where the CLIs would look past HOME.
+const OWN_DIRS = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"];
+
+function fakeEnv() {
+  const system = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+  // crewd looks for a CLI on this PATH alone, as in e2e (e2e/harness.ts, sandboxEnv).
+  return { HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), XDG_STATE_HOME: join(home, ".local/state"), XDG_CACHE_HOME: join(home, ".cache"), PATH: [bin, tools, ...system].join(delimiter), SHELL: "/bin/bash", CREW_SANDBOX: "1" };
+}
+
 /** The environment the profile's crewd and the seed run with, from the command line's flags. */
 export async function designEnv(argv) {
-  const env = { ...process.env, CREW_USER_DATA: data, CREW_KEEP_STATUS: "1" };
+  const { CREW_SOCKET: _socket, CREW_TOKEN: _token, ...machine } = process.env;
+  if (FAKES) for (const name of OWN_DIRS) delete machine[name];
+  const env = { ...machine, CREW_USER_DATA: data, CREW_KEEP_STATUS: "1", ...(FAKES && fakeEnv()) };
+  // What builds and serves the window keeps the person's own (scripts/app.mjs): cargo, rustup and npm are not on the fakes' PATH.
+  if (FAKES) env.CREW_TOOLS_ENV = JSON.stringify(Object.fromEntries(Object.keys(fakeEnv()).filter((name) => name !== "CREW_SANDBOX").map((name) => [name, process.env[name] ?? ""])));
+  // Without it X looks for it in HOME.
+  if (FAKES && process.platform === "linux") env.XAUTHORITY ||= join(homedir(), ".Xauthority");
   // The seed's devbox takes 1431 in the main checkout, a free port in a worktree;
   // seed-live.json keeps whichever it took for the runs after.
   if (linked) env.CREW_DEVBOX_PORT ||= String(await freePort());
@@ -40,6 +74,8 @@ export function prepare(argv, env) {
   if (argv.includes("--reseed") || !existsSync(join(data, "crew.sqlite3"))) {
     execFileSync(process.execPath, [join(root, "scripts/seed.mjs")], { cwd: root, env, stdio: "inherit" });
   }
+  // After the seed, which starts the profile over.
+  if (FAKES) writeFakes();
 }
 
 function live() {

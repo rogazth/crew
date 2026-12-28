@@ -1062,9 +1062,14 @@ path: string, };
  */
 export type DirListing = { 
 /**
- * The folder listed, with `~` expanded.
+ * The folder listed, where it really is: absolute, with no `..` nor link
+ * left in it, and through the home as the machine calls it.
  */
-path: string, repo: boolean, entries: Array<DirEntry>, };
+path: string, repo: boolean, entries: Array<DirEntry>, 
+/**
+ * There are more than what is listed.
+ */
+more?: boolean, };
 
 /**
  * One replacement in a file: `before` became `after`.
@@ -1213,7 +1218,12 @@ node?: string,
 /**
  * What this daemon can do that another build might not (`CAP_CENTRAL`).
  */
-caps?: Array<string>, };
+caps?: Array<string>, 
+/**
+ * All a window can ask of it (`crewd/src/methods.rs`). One up to 0.13.1
+ * does not say, and neither does a daemon to another machine's.
+ */
+methods?: Array<string>, };
 
 export type HistoryClear = { 
 /**
@@ -1344,6 +1354,11 @@ except?: Array<string>,
 from?: string, };
 
 /**
+ * `library-changed`: something was done to a workspace's files.
+ */
+export type LibraryChanged = { workspaceId: string, };
+
+/**
  * One file of a conversation's library.
  */
 export type LibraryFile = { 
@@ -1360,6 +1375,22 @@ sentAt: number,
  */
 given: boolean, };
 
+export type LibraryFileWas = { id: string, 
+/**
+ * Null: there are no folders yet.
+ */
+folder: string | null, 
+/**
+ * With none, it is left as it is.
+ */
+kept?: boolean, expiresAt?: number, };
+
+/**
+ * `library_keep`: for the days of some files not to end them, or to. One let
+ * go of has all its days again from now, so none goes at once.
+ */
+export type LibraryKeep = { workspaceId: string, files: Array<string>, keep: boolean, };
+
 /**
  * `library_place`: where in its conversation a file came, for going there.
  */
@@ -1373,6 +1404,21 @@ pos: number | null, };
  * A bot, across its sessions, or a chat with what it started. `you` is the user's own.
  */
 export type LibrarySource = { id: string, name: string, bot: boolean, };
+
+/**
+ * What `library_keep` answers, and `library_undo` takes: the files that
+ * changed, as they were.
+ */
+export type LibraryUndo = { workspaceId: string, 
+/**
+ * Empty: there are no folders yet.
+ */
+folders: Array<string>, files: Array<LibraryFileWas>, };
+
+/**
+ * What `library_undo` answers: the files it put back.
+ */
+export type LibraryUndone = { files: Array<string>, };
 
 /**
  * Offsets count UTF-16 code units, as JavaScript strings do.
@@ -2442,7 +2488,12 @@ folder?: string,
 /**
  * The last thing said in its chat; absent before the first, and from a daemon that predates it.
  */
-lastMessage?: LastMessage, };
+lastMessage?: LastMessage, 
+/**
+ * For a subagent, the turn it is on: when it began and its step. Null while it is on none, so a window
+ * drops the one it had; absent from a daemon that predates it. Its changes come as `session-turn`.
+ */
+turn?: SessionTurn | null, };
 
 export type SessionCreate = { workspaceId: string, kind: string, name: string, provider: string, model: string, 
 /**
@@ -2545,6 +2596,25 @@ export type SessionSwitchProvider = { id: string, provider: string, model: strin
  * Codex's service tier; empty is the CLI's own.
  */
 serviceTier: string, autonomy: string, };
+
+/**
+ * A subagent's turn, as a list shows it.
+ */
+export type SessionTurn = { 
+/**
+ * When it began. What arrives while it goes, and what it stops to ask, are part of it.
+ */
+startedAt: number, 
+/**
+ * The step it is at, or the last one while the next has not begun; absent before the first. A block of
+ * its chat with only what names it: a call without its output, and no text for one that thinks or writes.
+ */
+step?: Block, };
+
+/**
+ * `session-turn`: a subagent began a turn, got to another step of it, or ended it (`turn` is null).
+ */
+export type SessionTurnEvent = { sessionId: string, turn: SessionTurn | null, };
 
 export type SessionUpdate = { id: string, name: string, provider: string, model: string, description: string, notifications: boolean, autonomy: string, };
 
@@ -2704,7 +2774,11 @@ export type ToolCall = { id: number, sessionId: string, method: string, params: 
  * or opencode's `bash`: the adapters translate into this, and the UI renders
  * one shape instead of four.
  */
-export type ToolDetail = { "kind": "command", command: string, exitCode?: number, output?: string, } | { "kind": "file", path: string, lineStart?: number, lineEnd?: number, preview?: string, } | { "kind": "edit", path: string, added?: number, removed?: number, 
+export type ToolDetail = { "kind": "command", command: string, 
+/**
+ * What it is for, in the agent's words. Only a provider that asks for it (Claude, opencode) has one.
+ */
+description?: string, exitCode?: number, output?: string, } | { "kind": "file", path: string, lineStart?: number, lineEnd?: number, preview?: string, } | { "kind": "edit", path: string, added?: number, removed?: number, 
 /**
  * The replacements as the call named them, when it named them and they
  * fit: a write is one hunk with nothing before it. Absent when too big
@@ -3202,7 +3276,15 @@ sessionId: string | null,
 /**
  * It is no longer on the disk.
  */
-missing: boolean, };
+missing: boolean, 
+/**
+ * Its days do not end it. An older crewd leaves this and `expires_at` out.
+ */
+kept?: boolean, 
+/**
+ * When its days end, in epoch milliseconds; none for one that is kept.
+ */
+expiresAt?: number, };
 
 /**
  * A workspace's icon as the user chose it, and what it shows.

@@ -79,6 +79,21 @@ describe("one machine", () => {
     expect(status("a")).toBe("working");
   });
 
+  it("keeps the step a subagent is at, and leaves the other rows and the lists as they were", async () => {
+    sessions.watchSessions("w");
+    await answer("local", row("a"), row("b"));
+    const [other, list] = [sessions.useSessions.getState().rows.b, bots()];
+    const turn = { startedAt: 3 };
+    say("session-turn", { sessionId: "a", turn });
+    await settle();
+    expect(sessions.useSessions.getState().rows.a!.turn).toEqual(turn);
+    expect(sessions.useSessions.getState().rows.b).toBe(other);
+    expect(bots()).toEqual(list);
+    say("session-turn", { sessionId: "a", turn: null });
+    await settle();
+    expect(sessions.useSessions.getState().rows.a!.turn).toBeNull();
+  });
+
   it("takes the daemon's new order", async () => {
     sessions.watchSessions("w");
     await answer("local", row("a"), row("b"));

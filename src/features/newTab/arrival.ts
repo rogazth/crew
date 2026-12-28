@@ -1,4 +1,4 @@
-import { onNewTab } from "../../state/tabs";
+import { onNewTab, onTabClosed } from "../../state/tabs";
 
 /** The workspace whose new tab, on the right side, the person has just come to, until its page shows. */
 let asked: string | null = null;
@@ -25,3 +25,9 @@ export function whileShown(workspaceId: string, focus: () => void): () => void {
     if (shown === page) shown = null;
   };
 }
+
+/** What is written in the field of each workspace's, which is there as long as the tab is. */
+const written = new Map<string, string>();
+export const writtenIn = (workspaceId: string) => written.get(workspaceId) ?? "";
+export const keepWritten = (workspaceId: string, text: string) => void written.set(workspaceId, text);
+onTabClosed((workspaceId, key, side) => void (key === "new" && side === "right" && written.delete(workspaceId)));

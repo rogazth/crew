@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import type { Session, Workspace } from "../src/lib/types.ts";
-import { addRemote, launchCrew, MOD, remoteRequest, servePages, waitFor, withSystemClipboard, type Crew, type PageServer, type RemoteDaemon } from "./harness.ts";
+import { addRemote, launchCrew, messageField, MOD, remoteRequest, servePages, waitFor, withSystemClipboard, type Crew, type PageServer, type RemoteDaemon } from "./harness.ts";
 
 let crew: Crew;
 let web: PageServer;
@@ -128,7 +128,7 @@ const talk = () => page().getByRole("log", { name: "Conversation" });
 const picture = (name: string) => talk().getByRole("button", { name: `Open ${name}`, exact: true });
 const viewer = () => crew.window.locator(".viewer");
 const hold = () => crew.window.locator(".viewer-hold");
-const field = () => page().getByRole("form", { name: "Message" }).locator("textarea");
+const field = () => messageField(page());
 const comes = (name: string) => picture(name).first().locator("img").waitFor();
 
 async function open(name: string) {
@@ -244,12 +244,13 @@ test("what was sent, and what a tool made without opening its line, opens in the
   await comes("wide.png");
   await talk().getByText("gone.png").waitFor();
   assert.equal(await picture("gone.png").count(), 0);
-  const line = talk().getByRole("button", { name: /^Ran 5 tools/ });
+  const line = talk().getByRole("button", { name: "Ran a command and used 4 tools" });
   assert.equal(await line.getAttribute("aria-expanded"), "false");
   // The last four its steps made.
   for (const name of ["small.png", "tall.png", "one two.png"]) await comes(name);
   await line.click();
-  await talk().getByRole("button", { name: /Take a screenshot/ }).first().click();
+  await talk().getByRole("button", { name: "Used 4 tools", exact: true }).click();
+  await talk().getByRole("button", { name: "Take a screenshot" }).first().click();
   await comes("small.png");
   await line.click();
 
@@ -295,7 +296,7 @@ test("the viewer shows it whole and sharp, over everything, and gives back the k
     assert.equal(await scroll(), was);
     assert.deepEqual(await picture("The wide one").boundingBox(), at);
     await waitFor(focused, { message: "what was being written has the keys" });
-    assert.equal(await crew.window.evaluate(() => document.querySelectorAll('.pic img[style*="opacity: 0"]').length), 0);
+    assert.equal(await crew.window.evaluate(() => document.querySelectorAll('[data-picture] img[style*="visibility"]').length), 0);
   }
   assert.equal(await crew.window.getByRole("tab", { name: "Pictures" }).count(), 1, "the keys that close a tab closed the viewer alone");
   await field().fill("");
@@ -307,6 +308,41 @@ test("the viewer shows it whole and sharp, over everything, and gives back the k
   await crew.window.keyboard.press("Escape");
   await closed();
   await waitFor(() => picture("The wide one").evaluate((button) => button === document.activeElement), { message: "the picture has the keys" });
+});
+
+test("on the way out it is seen once in every frame, also when it is closed on its way in", async () => {
+  await open("Pictures");
+  await picture("The wide one").scrollIntoViewIfNeeded();
+  await comes("The wide one");
+  // By hand: behind the viewer it has no role to be found by.
+  const image = (await picture("The wide one").locator("img").elementHandle())!;
+  // As a file's tile in the Library eases its own (kit/FileCover.tsx).
+  await image.evaluate((one) => (one.style.transition = "opacity 160ms"));
+  for (const settled of [true, false]) {
+    await picture("The wide one").click();
+    await (settled ? still() : hold().waitFor());
+    // Looking before the key is pressed: it is gone in a fifth of a second.
+    await image.evaluate((one) => {
+      (window as unknown as { seen: Promise<string[]> }).seen = new Promise((done) => {
+        const seen: string[] = [];
+        let after = 0;
+        const look = () => {
+          const over = document.querySelector(".viewer");
+          const { visibility, opacity } = getComputedStyle(one);
+          if (!over) seen.push(`page ${visibility} ${opacity}`);
+          else if (over.hasAttribute("data-leaving")) seen.push(`flying ${visibility}`);
+          if (!over && (after += 1) > 12) done([...new Set(seen)]);
+          else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      });
+    });
+    await crew.window.keyboard.press("Escape");
+    const frames = await crew.window.evaluate(() => (window as unknown as { seen: Promise<string[]> }).seen);
+    // The first frame on its way out may come before it is put away.
+    assert.deepEqual(frames.filter((frame) => frame !== "flying visible"), ["flying hidden", "page visible 1"], settled ? "once there" : "on its way in");
+  }
+  await image.evaluate((one) => (one.style.transition = ""));
 });
 
 test("a click zooms where it lands and another goes back; the wheel, the keys and a drag do the rest", async () => {
@@ -421,7 +457,7 @@ test("one that goes with a message is looked at before it is sent", async () => 
   await open("Composer");
   await crew.window.evaluate(
     async ({ one, two }) => {
-      const area = document.querySelector<HTMLTextAreaElement>('form[aria-label="Message"] textarea')!;
+      const area = document.querySelector<HTMLElement>("form[aria-label=Message] [data-write]")!;
       const files = new DataTransfer();
       for (const [name, data] of [["first.png", one], ["second.png", two]] as const) files.items.add(new File([Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0))], name, { type: "image/png" }));
       area.focus();

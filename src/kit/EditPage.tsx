@@ -6,6 +6,8 @@ import { Page, PageHead } from "./Page";
 
 type EditPageProps = {
   title: string;
+  /** What it is of (lib/left.ts). */
+  of: string;
   back: { name: string; go: () => void };
   fact?: ReactNode;
   /** What went wrong with what was last done to it, said under its head. */
@@ -32,8 +34,8 @@ type EditPageProps = {
   children?: ReactNode;
 };
 
-/** The page of one thing, made or still a draft. */
-export function EditPage({ title, back, fact, problem, saveProblem, saveNotice = null, editing, ready, onSave, question, asking, onCancel, onStay, onDiscard, form, under, children }: EditPageProps) {
+/** The page of one thing, made or still a draft. Its column is its list's, so its title is where the list's was; what is read and filled in goes from there as wide as is good to read. */
+export function EditPage({ title, of, back, fact, problem, saveProblem, saveNotice = null, editing, ready, onSave, question, asking, onCancel, onStay, onDiscard, form, under, children }: EditPageProps) {
   const [saving, setSaving] = useState(false);
   const can = editing && ready;
   const submit = async () => {
@@ -49,16 +51,16 @@ export function EditPage({ title, back, fact, problem, saveProblem, saveNotice =
     void submit();
   };
   return (
-    <Page label={title} lands={!editing}>
+    <Page label={title} of={of} lands={!editing}>
       <PageHead title={title} back={back} fact={fact}>
         {children}
       </PageHead>
       {problem && (
-        <p role="alert" className="mt-3 text-label wrap-anywhere text-bad">
+        <p role="alert" className="mt-3 max-w-200 text-label wrap-anywhere text-bad">
           {problem}
         </p>
       )}
-      <div className="mt-6">
+      <div className="mt-6 max-w-200">
         <div onKeyDown={press}>{form}</div>
         <EditFoot stays={editing || saveNotice !== null} problem={editing ? saveProblem : undefined} notice={saveNotice} asking={asking}>
           {editing && <CancelEdit question={question} asking={asking} onLeave={onCancel} onStay={onStay} onDiscard={onDiscard} />}
@@ -67,7 +69,7 @@ export function EditPage({ title, back, fact, problem, saveProblem, saveNotice =
           </Button>
         </EditFoot>
       </div>
-      {under}
+      {under && <div className="flex max-w-200 flex-none flex-col">{under}</div>}
     </Page>
   );
 }

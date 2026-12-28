@@ -53,3 +53,9 @@ export function useIcon(urls: readonly string[] | undefined, page = "", isPrivat
     return icon ?? null;
   });
 }
+
+/** A site's icon, if one of its pages brought it already: nothing is asked for. */
+export function heldIcon(url: string): string | null {
+  const site = `${hostOf(url)} `;
+  return Object.entries(useIcons.getState()).find(([key, icon]) => icon !== null && key.startsWith(site))?.[1] ?? null;
+}

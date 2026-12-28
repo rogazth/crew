@@ -45,7 +45,7 @@ mod tests {
 
     #[test]
     fn a_second_lock_on_the_same_folder_is_refused_until_the_first_goes() {
-        let dir = std::env::temp_dir().join(format!("crewd-lock-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crewd-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
         let first = DataLock::acquire(&dir).unwrap();

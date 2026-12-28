@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { Signal } from "../kit/Signal";
-import { lineOf } from "../state/arrange";
 import { endPeek } from "../state/frame";
+import { useLastLine } from "../state/lastLine";
 import { useSessions } from "../state/sessions";
 import { isOpen, openSession, useTabs } from "../state/tabs";
 import { SessionMark } from "./SessionMark";
@@ -32,7 +32,7 @@ function useBot({ id, workspaceId }: Props) {
 export function BotRow(props: Props) {
   const { id, held = false } = props;
   const { name, open, news, signal, go } = useBot(props);
-  const line = useSessions((state) => (state.rows[id] ? lineOf(state.rows[id]) : ""));
+  const line = useLastLine(id);
   const said = useId();
   return (
     <button
@@ -43,14 +43,14 @@ export function BotRow(props: Props) {
       aria-current={open ? "page" : undefined}
       title={name}
       onClick={go}
-      className={`flex h-12 w-full items-center gap-2 rounded-r2 px-1.5 text-left transition-colors duration-120 ${open ? "bg-on" : held ? "" : "hover:bg-hover"}`}
+      className={`flex h-12 w-full scroll-mt-10 items-center gap-2 rounded-r2 px-1.5 text-left transition-colors duration-120 ${open ? "bg-on" : held ? "" : "hover:bg-hover"}`}
     >
       <span data-bot-face>
         <SessionMark id={id} size={30} />
       </span>
       <span id={said} className="flex min-w-0 flex-1 items-center gap-2">
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className={`truncate ${line || open || news ? "text-t1" : "text-t2"}`}>{name}</span>
+          <span className={`truncate ${open || news ? "text-t1" : "text-t2"}`}>{name}</span>
           {line && <span className={`truncate text-small transition-colors duration-120 ${news ? "text-t1" : "text-t3"}`}>{line}</span>}
         </span>
         <span className="grid h-[18px] min-w-4 flex-none items-center justify-items-end">{signal}</span>
@@ -71,7 +71,7 @@ export function BotCell(props: Props) {
       aria-current={open ? "page" : undefined}
       title={name}
       onClick={go}
-      className={`flex h-21 min-w-0 flex-col items-center gap-1.5 rounded-r3 px-1 pt-2.5 transition-colors duration-120 ${open ? "bg-on" : held ? "w-full" : "hover:bg-hover"}`}
+      className={`flex h-21 min-w-0 scroll-mt-10 flex-col items-center gap-1.5 rounded-r3 px-1 pt-2.5 transition-colors duration-120 ${open ? "bg-on" : held ? "w-full" : "hover:bg-hover"}`}
     >
       <span className="relative">
         <span data-bot-face data-corner={signal ? light : undefined}>

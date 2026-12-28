@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { create } from "zustand";
-import { persist } from "./persist";
+import { createJSONStorage, persist } from "zustand/middleware";
 import { client } from "../lib/client";
 import { envsOf, isOnMachine, linkOf, newIdOf, placeSession, reconnect, startOf, subscribeLinks } from "../lib/client/registry";
 import { isOff } from "../lib/envText";
@@ -8,7 +8,7 @@ import { failureText } from "../lib/failure";
 import type { Choice } from "../lib/models";
 import { dealAgain, dealHand, isTaken } from "../lib/newBot";
 import type { Session } from "../lib/types";
-import { sayArriving, type Left } from "./arriving";
+import { sayArriving } from "./arriving";
 import { giveFace } from "./faces";
 import { toField } from "./fieldFocus";
 import { machineName } from "./machines";
@@ -16,22 +16,20 @@ import { agentProblem, agentProblemNow, agentsOn, useAgents } from "./models";
 import { firstAccess, pickWhere, readPicks } from "./picks";
 import { dropSession, putSession, relist, useSessions } from "./sessions";
 import { pickOn, soon } from "./startPick";
-import { closeTab, holdClosing, newBotTab, openTab, selectTab, sessionTab, sideOf, sidesOf, useTabs, type CloseAct, type Tab, type TabSide } from "./tabs";
-import { swapTabs } from "./tabSwap";
+import { openSession } from "./tabs";
 import { openAhead } from "./transcripts";
 import { awaitOne } from "./unsaid";
 
-/** A bot that is not made yet, as its page has it. */
+/** A bot that is not made yet, as its dialog has it. */
 export type BotDraft = {
-  /** Which one: a workspace has one at a time, and another after it. */
+  /** Which one: another is started after it. */
   id: string;
+  workspaceId: string;
   /** What its face is drawn from, and the others there are to choose. */
   face: string;
   hand: string[];
   name: string;
-  /** Its name was said: what it does is asked too. */
-  further?: boolean;
-  /** What it does. */
+  /** What it does: its instructions. */
   does: string;
   choice: Choice;
   /** Nobody picked that: it is what a new one starts with. */
@@ -40,32 +38,27 @@ export type BotDraft = {
   envId: string | null;
 };
 
-/** By workspace. One is here for as long as its tab is. Kept in this window, as its tabs are. */
-export const useNewBots = create<Record<string, BotDraft>>()(persist(() => ({}), { name: "crew:new-bots", version: 1 }));
-
-type Standing = {
+type NewBot = {
+  /** There while its dialog is open. */
+  draft: BotDraft | null;
   making: boolean;
   /** Why it could not be made. */
   problem: string | null;
-  /** Whether to let go of what is typed is being asked. */
-  asking: boolean;
 };
 
-const STILL: Standing = { making: false, problem: null, asking: false };
-const useStandings = create<Record<string, Standing>>()(() => ({}));
-const standingOf = (state: Record<string, Standing>, workspaceId: string) => state[workspaceId] ?? STILL;
-export const useStanding = (workspaceId: string): Standing => useStandings((state) => standingOf(state, workspaceId));
-const stand = (workspaceId: string, to: Partial<Standing>) => useStandings.setState((state) => ({ [workspaceId]: { ...standingOf(state, workspaceId), ...to } }));
+const SHUT: NewBot = { draft: null, making: false, problem: null };
 
-const { key: KEY } = newBotTab();
-const draftNow = (workspaceId: string): BotDraft | undefined => useNewBots.getState()[workspaceId];
-const sideNow = (workspaceId: string) => sideOf(sidesOf(useTabs.getState(), workspaceId), KEY);
+/** Its dialog is open still after a reload, with what was typed, and not once Crew is opened again. */
+export const useNewBot = create<NewBot>()(
+  persist((): NewBot => SHUT, { name: "crew:new-bot", storage: createJSONStorage(() => sessionStorage), partialize: ({ draft }) => ({ draft }) }),
+);
+const { getState: get, setState: set } = useNewBot;
 
 /** The machine it is made on. The one it was put on may not have the workspace any more. */
-const machineOf = (workspaceId: string, { envId }: Pick<BotDraft, "envId">): string =>
+const machineOf = ({ workspaceId, envId }: Pick<BotDraft, "workspaceId" | "envId">): string =>
   envId !== null && envsOf(workspaceId).includes(envId) && isOnMachine(workspaceId, envId) ? envId : startOf(workspaceId).env;
 
-export const useMachineOf = (workspaceId: string, draft: BotDraft): string => useSyncExternalStore(subscribeLinks, () => machineOf(workspaceId, draft));
+export const useMachineOf = (draft: BotDraft): string => useSyncExternalStore(subscribeLinks, () => machineOf(draft));
 
 /** Why it could not be made there now, before one tries. */
 export function useUnable(envId: string, provider: string): string | null {
@@ -82,110 +75,95 @@ function offNow(envId: string): string | null {
 function begin(workspaceId: string): BotDraft {
   const { installed } = agentsOn(useAgents.getState(), startOf(workspaceId).env);
   const choice = { ...(pickWhere(installed) ?? pickWhere(null)!), autonomy: firstAccess() };
-  return { id: crypto.randomUUID(), ...dealHand(), name: "", does: "", choice, guess: true, envId: null };
+  return { id: crypto.randomUUID(), workspaceId, ...dealHand(), name: "", does: "", choice, guess: true, envId: null };
 }
 
-/** Opens the page a bot is made in, or goes to it, with the keys in its first field. */
-export function newBot(workspaceId: string, side?: TabSide) {
-  openTab(workspaceId, newBotTab(), side);
-  toField(draftNow(workspaceId)!.id);
+/** Opens the dialog a bot is made in. */
+export function newBot(workspaceId: string) {
+  went = false;
+  set({ ...SHUT, draft: begin(workspaceId) });
 }
 
-export function changeDraft(workspaceId: string, change: Partial<Omit<BotDraft, "id">>) {
-  const draft = draftNow(workspaceId);
-  if (!draft || standingOf(useStandings.getState(), workspaceId).making) return;
-  useNewBots.setState({ [workspaceId]: { ...draft, ...change } });
-  stand(workspaceId, { problem: null, asking: false });
+export function changeDraft(change: Partial<Omit<BotDraft, "id" | "workspaceId">>) {
+  const { draft, making } = get();
+  if (draft && !making) set({ draft: { ...draft, ...change }, problem: null });
 }
 
-export const goFurther = (workspaceId: string) => changeDraft(workspaceId, { further: true });
-
-export function dealFaces(workspaceId: string) {
-  const draft = draftNow(workspaceId);
-  if (draft) changeDraft(workspaceId, { hand: dealAgain(draft.hand, draft.face) });
+export function dealFaces() {
+  const { draft } = get();
+  if (draft) changeDraft({ hand: dealAgain(draft.hand, draft.face) });
 }
 
-export const chooseFor = (workspaceId: string, change: (choice: Choice) => Choice) => {
-  const draft = draftNow(workspaceId);
-  if (draft) changeDraft(workspaceId, { choice: change(draft.choice), guess: false });
-};
+export function chooseFor(change: (choice: Choice) => Choice) {
+  const { draft } = get();
+  if (draft) changeDraft({ choice: change(draft.choice), guess: false });
+}
 
 /** What it runs with is what a new one starts with there, or what was picked if that machine has it. */
-export async function fitDraft(workspaceId: string) {
+export async function fitDraft() {
   await soon(readPicks());
-  const draft = draftNow(workspaceId);
+  const { draft } = get();
   if (!draft) return;
   const { id, choice, guess } = draft;
-  const pick = await pickOn(machineOf(workspaceId, draft), guess ? undefined : choice);
-  const now = draftNow(workspaceId);
+  const pick = await pickOn(machineOf(draft), guess ? undefined : choice);
+  const now = get().draft;
   // None is there: it is said if one tries. Picked meanwhile, it is that.
   if (!pick || now?.id !== id || now.choice !== choice) return;
   const fits = { ...choice, ...pick, ...(guess && { autonomy: firstAccess() }) };
-  if (JSON.stringify(fits) !== JSON.stringify(choice)) useNewBots.setState({ [workspaceId]: { ...now, choice: fits } });
+  if (JSON.stringify(fits) !== JSON.stringify(choice)) set({ draft: { ...now, choice: fits } });
 }
 
-const isTyped = ({ name, does }: BotDraft) => name.trim() !== "" || does.trim() !== "";
-
-/** Goes, as any tab that is closed: with something typed, it asks first. */
-export function leaveNewBot(workspaceId: string) {
-  const side = sideNow(workspaceId);
-  if (side) closeTab(workspaceId, side, KEY);
-}
-export const stayInNewBot = (workspaceId: string) => stand(workspaceId, { asking: false });
+/** The person's way out, which asks nothing: what is typed goes, and one that is being made is let go of. */
+export const leaveNewBot = () => set(SHUT);
 
 /** The names that are taken. The bots of a machine that is off are the ones it had. */
 export const useBotNames = (workspaceId: string): string => useSessions((state) => namesOf(state, workspaceId).join("\n"));
 const namesOf = ({ lists, rows }: ReturnType<typeof useSessions.getState>, workspaceId: string) => (lists[workspaceId]?.bots ?? []).flatMap((id) => rows[id]?.name ?? []);
 
-/** Settles once whether to let go of it is not being asked: nothing takes the place of a question. */
-const answered = (asking: () => boolean) =>
-  new Promise<void>((done) => {
-    if (!asking()) return done();
-    const stop = useStandings.subscribe(() => {
-      if (asking()) return;
-      stop();
-      done();
-    });
-  });
-
 /** How long its chat is waited for before it shows. */
 const CHAT_MS = 800;
 
-/** Makes it, and its chat takes the place of its page. `leave`: what its page leaves to it by then, if it is on screen. */
-export async function createBot(workspaceId: string, leave: () => Left | null) {
-  const asked = draftNow(workspaceId);
-  if (!asked || !asked.name.trim() || standingOf(useStandings.getState(), workspaceId).making) return;
+let went = false;
+/** Whether its dialog closed for the chat of the one that was made. */
+export const wentToBot = () => went;
+
+/** Makes it, and goes to its chat. `face`: where its face is by then. */
+export async function createBot(face: () => DOMRect | null) {
+  const { draft: asked, making } = get();
+  if (!asked || !asked.name.trim() || making) return;
+  // Two workspaces may be one by now.
+  const workspaceId = newIdOf(asked.workspaceId) ?? asked.workspaceId;
   if (isTaken(asked.name, namesOf(useSessions.getState(), workspaceId))) return;
-  stand(workspaceId, { making: true, problem: null, asking: false });
-  const envId = machineOf(workspaceId, asked);
+  set({ making: true, problem: null });
+  const envId = machineOf(asked);
   const name = asked.name.trim();
-  /** Where its page is now: the workspace may go by another id by then. Undefined once it was let go of. */
-  const page = () => Object.keys(useNewBots.getState()).find((id) => draftNow(id)!.id === asked.id);
+  /** What is typed, if it was not let go of. */
+  const held = () => {
+    const { draft } = get();
+    return draft?.id === asked.id ? draft : null;
+  };
   const link = linkOf(envId);
   if (link && link.status !== "online") reconnect(link.id);
   const listed = awaitOne(workspaceId, envId, name);
   try {
-    await fitDraft(workspaceId);
-    const { provider, model, effort, serviceTier, autonomy } = (draftNow(workspaceId) ?? asked).choice;
+    await fitDraft();
+    const { provider, model, effort, serviceTier, autonomy } = (held() ?? asked).choice;
     if (agentsOn(useAgents.getState(), envId).installed?.length === 0) throw new Error(`No agent is installed on ${machineName(envId)}`);
     const unable = await soon(agentProblemNow(envId, provider));
     if (typeof unable === "string") throw new Error(unable);
-    if (!page()) return;
+    if (!held()) return;
     const spec = { workspaceId, kind: "bot", name, provider, model, description: asked.does.trim(), autonomy, ...(effort && { effort }), ...(serviceTier && { serviceTier }), greet: { locale: navigator.language } };
     const row = await client.request<Session>("session_create", spec, envId);
     placeSession(row.id, envId);
     giveFace(row.id, { seed: asked.face });
     putSession(row, envId);
     const close = await openAhead(row.id, CHAT_MS);
-    await answered(() => {
-      const at = page();
-      return at !== undefined && standingOf(useStandings.getState(), at).asking;
-    });
-    const at = page();
-    if (at) {
-      sayArriving(row.id, leave());
+    if (held()) {
+      sayArriving(row.id, face());
+      went = true;
+      set(SHUT);
+      openSession(workspaceId, row.id);
       toField(row.id);
-      swapTabs(KEY, sessionTab(row.id), at);
     } else {
       // Let go of as it was being made.
       dropSession(row.id);
@@ -194,45 +172,10 @@ export async function createBot(workspaceId: string, leave: () => Left | null) {
     // Its page holds it by then.
     setTimeout(close);
   } catch (failure) {
-    const at = page();
-    if (at) {
-      stand(at, { problem: offNow(envId) ?? failureText(failure) });
-      // What it runs with, which may be why, is there to be changed.
-      useNewBots.setState({ [at]: { ...draftNow(at)!, further: true } });
-    }
+    if (held()) set({ problem: offNow(envId) ?? failureText(failure) });
   } finally {
     listed();
     relist([workspaceId]);
-    const at = page();
-    if (at) stand(at, { making: false });
+    if (held()) set({ making: false });
   }
-}
-
-/** With something typed, its page asks before it goes. Closed again while it asks, it goes. */
-function hold(workspaceId: string, side: TabSide, tab: Tab, { answers }: CloseAct): boolean {
-  const draft = tab.kind === "new-bot" && draftNow(workspaceId);
-  if (!draft || !isTyped(draft) || (answers && standingOf(useStandings.getState(), workspaceId).asking)) return false;
-  stand(workspaceId, { asking: true });
-  selectTab(workspaceId, side, tab.key);
-  return true;
-}
-
-/** There is a draft for each tab, and none without it, whichever way a tab comes or goes. */
-function follow() {
-  const drafts = useNewBots.getState();
-  const open = Object.keys(useTabs.getState().strips).filter(sideNow);
-  if (open.length === Object.keys(drafts).length && open.every((id) => id in drafts)) return;
-  // Two workspaces that are one now: what was typed goes with its tab.
-  const from = (id: string) => Object.keys(drafts).find((old) => newIdOf(old) === id);
-  const next = Object.fromEntries(open.map((id) => [id, drafts[id] ?? drafts[from(id) ?? ""] ?? begin(id)]));
-  useNewBots.setState(next, true);
-  useStandings.setState((held) => Object.fromEntries(open.flatMap((id) => (id in drafts && held[id] ? [[id, held[id]]] : []))), true);
-}
-
-export function startNewBots() {
-  holdClosing(hold);
-  follow();
-  useTabs.subscribe(({ strips }, before) => {
-    if (strips !== before.strips) follow();
-  });
 }

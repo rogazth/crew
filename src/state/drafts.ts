@@ -38,6 +38,8 @@ export type Outgoing = {
   letterId?: string;
   /** What the person had said last when it was sent: this one shows in the chat after it. */
   after: string | null;
+  /** It was sent while the agent worked. */
+  during?: boolean;
 };
 
 /** `named`: who was picked by name in the words. */

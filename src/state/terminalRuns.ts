@@ -138,7 +138,7 @@ export class TerminalRun {
     if (there) return there;
     setStage(this.id, { is: "making" });
     const { path } = await client.request<Workspace>("workspace_prepare", { id }, envId);
-    if (!path) throw new Error(`Crew couldn’t get this workspace ready on ${machineName(envId)}.`);
+    if (!path) throw new Error(`Could not get this workspace ready on ${machineName(envId)}.`);
     return path;
   }
 

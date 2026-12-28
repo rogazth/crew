@@ -2,6 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { installWindowTrace } from "./lib/trace";
 import { startScrollbars } from "./kit/scrollbars";
+import { startTabbed } from "./kit/tabbed";
+import { Tip } from "./kit/Tip";
+import { MarkdownDiagrams } from "./kit/markdownDiagrams";
+import { startFileDrag } from "./shell/fileDrag";
 import { PicturesOver } from "./shell/Guard";
 import { Shell } from "./shell/Shell";
 import { startBrowserForAgents } from "./state/browserForAgents";
@@ -12,26 +16,27 @@ import { startFileRoots } from "./state/fileRoots";
 import { startFront } from "./state/front";
 import { startLinks } from "./state/linkRoute";
 import { startMachines } from "./state/machines";
-import { startNewBots } from "./state/newBots";
 import { startNewSessions } from "./state/newSessions";
-import { startProfiles } from "./state/profiles";
+import { startPretending } from "./state/pretending";
 import { startRecents } from "./state/recents";
 import { startSessions } from "./state/sessions";
 import { startSubviews } from "./state/subviews";
 import { startTabs } from "./state/tabs";
 import { startTerminalClosing } from "./state/terminalClosing";
 import { startTerminals } from "./state/terminals";
+import { viewDiagram } from "./state/viewer";
 import { startWorkspaces } from "./state/workspaces";
 import "./styles/index.css";
 
 installWindowTrace();
+startPretending();
 startColorMode();
 startFront();
 startScrollbars();
+startTabbed();
 startMachines();
 startTabs();
 startSubviews();
-startProfiles();
 startLinks();
 startFileEdits();
 startFileRoots();
@@ -40,14 +45,17 @@ startTerminalClosing();
 startRecents();
 startSessions();
 startNewSessions();
-startNewBots();
 startFaces();
 startWorkspaces();
+startFileDrag();
 startBrowserForAgents();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <Shell />
+    <MarkdownDiagrams value={viewDiagram}>
+      <Shell />
+    </MarkdownDiagrams>
     <PicturesOver />
+    <Tip />
   </StrictMode>,
 );

@@ -5,7 +5,7 @@ use crate::workspace;
 use std::path::PathBuf;
 
 pub(crate) fn temp(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("crew-{tag}-{}", uuid::Uuid::new_v4()));
+    let dir = crate::test_dir::root().join(format!("crew-{tag}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::canonicalize(dir).unwrap()
 }

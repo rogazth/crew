@@ -115,9 +115,11 @@ fn supervisor(args: &[String]) -> Result<Supervisor, String> {
 #[derive(Debug)]
 enum Failure {
     /// Fails the same way however often it is tried: a data dir it cannot
-    /// use, a database it cannot open or migrate, another daemon already
-    /// serving the data dir.
+    /// use, another daemon already serving the data dir.
     Permanent(String),
+    /// As permanent: a database it cannot open or migrate. The message is
+    /// written for whoever opened Crew.
+    Database(String),
     /// May pass: the WebSocket listener or the bridge not binding, a thread
     /// that did not spawn.
     Transient(String),
@@ -126,7 +128,7 @@ enum Failure {
 impl Failure {
     fn message(&self) -> &str {
         match self {
-            Failure::Permanent(message) | Failure::Transient(message) => message,
+            Failure::Permanent(message) | Failure::Database(message) | Failure::Transient(message) => message,
         }
     }
 }
@@ -145,10 +147,22 @@ const FAILED_STARTS: &str = "crewd.failed-starts";
 /// instead, and that child fails the same way where the app shows it. A
 /// transient one exits 1 for launchd to retry, a few times at most.
 fn daemon(args: &[String], served: Option<Supervisor>) -> ExitCode {
+    few_memory_arenas();
     let code = start_daemon(args, served);
     // main returns without dropping statics: what the trace still holds is written out here.
     crewd::trace::flush();
     code
+}
+
+/// glibc gives threads memory zones of their own, up to 8 per core, and each keeps what it freed: after
+/// 4,400 turns crewd held 266 MB, and 113 MB with four. Set before the first thread, and not through the
+/// environment, which every CLI would inherit.
+fn few_memory_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it takes two integers, and no other thread is running yet.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 4);
+    }
 }
 
 // Before the trace is up (arguments, the data dir) and after `run` gave up, stderr is all
@@ -216,10 +230,14 @@ fn start_daemon(args: &[String], served: Option<Supervisor>) -> ExitCode {
     };
     if supervisor != Supervisor::Launchd {
         eprintln!("{}", failure.message());
+        // Where the app waits for the handshake: it shows this instead of an exit code.
+        if let (Supervisor::Parent, Failure::Database(message)) = (supervisor, &failure) {
+            let _ = writeln!(io::stdout(), "{}", serde_json::json!({ "error": message }));
+        }
         return ExitCode::FAILURE;
     }
     let tries = match failure {
-        Failure::Permanent(_) => TRANSIENT_TRIES,
+        Failure::Permanent(_) | Failure::Database(_) => TRANSIENT_TRIES,
         Failure::Transient(_) => {
             let before: u32 = std::fs::read_to_string(&failed_starts).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
             let _ = std::fs::write(&failed_starts, (before + 1).to_string());
@@ -440,7 +458,7 @@ fn start(dir: &Path, bridge: &Bridge, listen: Listen) -> Result<(PtyHost, AgentH
     let agents = AgentHost::with_shared_registry(registry);
     // Each step up to the WebSocket says how long it took: the window waits on all of them.
     let step = Instant::now();
-    let store = Store::open(dir.join("crew.sqlite3")).map_err(|e| Failure::Permanent(format!("database: {e}")))?;
+    let store = Store::open(dir.join("crew.sqlite3")).map_err(Failure::Database)?;
     tracing::info!(target: "daemon", took_ms = crew_core::trace::ms(step.elapsed()), "daemon.store_opened");
     // Before anything reads a transcript: a session from before migration 38
     // has its history only in its CLI's files.
@@ -486,7 +504,7 @@ fn start(dir: &Path, bridge: &Bridge, listen: Listen) -> Result<(PtyHost, AgentH
 /// Records why a start failed. The line is not printed: `daemon` prints the
 /// failure itself, in the plain form the app and `journalctl` show.
 fn failed(name: &'static str, failure: Failure) -> Failure {
-    let permanent = matches!(failure, Failure::Permanent(_));
+    let permanent = !matches!(failure, Failure::Transient(_));
     tracing::error!(target: "daemon.exit", permanent, error = %crew_core::trace::error_text(failure.message()), "{}", name);
     failure
 }
@@ -702,7 +720,7 @@ mod tests {
 
     #[test]
     fn a_hand_started_server_keeps_its_workspaces_in_crew_unless_its_layout_says_otherwise() {
-        let dir = std::env::temp_dir().join(format!("crewd-layout-{}-{}", std::process::id(), line!()));
+        let dir = crew_core::test_dir::root().join(format!("crewd-layout-{}-{}", std::process::id(), line!()));
         std::fs::create_dir_all(&dir).unwrap();
         let wanted = PathBuf::from("/home/me/Crew/workspaces");
         assert_eq!(layout(&dir, Some(wanted.clone())).unwrap().workspaces, wanted);
@@ -717,7 +735,7 @@ mod tests {
     /// short, file.
     #[test]
     fn a_log_past_the_cap_is_emptied_in_place_and_its_tail_kept_privately() {
-        let dir = std::env::temp_dir().join(format!("crewd-log-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crewd-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crewd.log");
         let old = dir.join("crewd.log.1");

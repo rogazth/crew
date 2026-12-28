@@ -1,11 +1,11 @@
 import { Toast } from "@base-ui/react/toast";
 import { useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
-import service from "../../assets/things/service.svg";
 import { Button } from "../../kit/Button";
 import { Icon } from "../../kit/Icon";
 import { Mark } from "../../kit/Mark";
 import { PictureLight } from "../../kit/PictureLight";
 import { sayCut } from "../../kit/sayCut";
+import { Thing } from "../../kit/Thing";
 import { BotFace } from "../../state/BotFace";
 import { closeToast, type ToastLead } from "../../state/toasts";
 import type { Held } from "./feed";
@@ -41,12 +41,9 @@ export function Notice({ toast }: { toast: Toast.Root.ToastObject<Held> }) {
     >
       <Toast.Content className="notice-in flex items-center gap-2.5 p-3 [--card:var(--raised)]">
         {lead && (
-          // As wide for a face as for a mark, so the words of those over one another line up.
-          <span className="grid w-7 flex-none place-items-center">
-            <PictureLight light={failed ? "stopped" : null}>
-              <Lead lead={lead} />
-            </PictureLight>
-          </span>
+          <PictureLight light={failed ? "stopped" : null}>
+            <Lead lead={lead} />
+          </PictureLight>
         )}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <Toast.Title render={<span />} className="truncate text-body font-medium text-t1" onPointerEnter={(event) => sayCut(event.currentTarget)}>
@@ -77,12 +74,12 @@ export function Notice({ toast }: { toast: Toast.Root.ToastObject<Held> }) {
   );
 }
 
+/** A face, or a mark on the soft square of a card's row (kit/Card.tsx): as wide, so the words of those over one another line up. */
 function Lead({ lead }: { lead: ToastLead }) {
-  if (lead === "service") return <img src={service} width={20} height={20} alt="" draggable={false} />;
-  if ("bot" in lead) return <BotFace sessionId={lead.bot} size={28} />;
+  if (lead !== "service" && "bot" in lead) return <BotFace sessionId={lead.bot} size={28} />;
   return (
-    <span className="grid size-5 place-items-center">
-      <Mark provider={lead.provider} vivid />
+    <span className="grid size-7 place-items-center rounded-r2 bg-box">
+      {lead === "service" ? <Thing name="services" size={18} /> : <Mark provider={lead.provider} />}
     </span>
   );
 }

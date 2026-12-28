@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn an_agent_serves_its_own_data_dir_however_it_is_spelled() {
-        let dir = std::env::temp_dir().join(format!("crew-la-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crew-la-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("real")).expect("dir");
         let link = dir.join("link");
         let _ = std::fs::remove_file(&link);

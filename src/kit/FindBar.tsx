@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, type KeyboardEvent } from "react";
 import { holdBar } from "./findBars";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
+import { useAsked } from "./useAsked";
 
 type FindBarProps = {
   /** What it looks in: "Find in terminal". */
@@ -19,7 +20,7 @@ type FindBarProps = {
 /** What ⌘F opens over a page that is `relative`: the words, and the way from one match to the next. */
 export function FindBar({ label, query, found, asked, onQuery, onStep, onClose }: FindBarProps) {
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => field.current?.select(), [asked]);
+  useAsked(field, asked);
   const step = useEffectEvent(onStep);
   useEffect(() => holdBar(field.current!.closest("search")!, (by) => step(by)), []);
   const none = !found || found.count === 0;

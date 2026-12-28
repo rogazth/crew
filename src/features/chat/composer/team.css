@@ -1,0 +1,75 @@
+/* Whoever works for a chat: a deck of cards in the tray. */
+.deck-chip {
+  padding-left: 4px;
+  transition: opacity 180ms;
+}
+.deck-chip[data-gone] {
+  opacity: 0;
+}
+.deck {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  width: calc(20px + (var(--cards) - 1) * 16px);
+  height: 20px;
+}
+.deck-card {
+  --place: translateX(calc(var(--at) * 16px));
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--edge),
+    0 1px 2px rgb(0 0 0 / 0.08);
+  transform: var(--place);
+  transition:
+    transform 320ms var(--ease),
+    opacity 180ms;
+}
+@media (prefers-color-scheme: dark) {
+  .deck-card {
+    background: color-mix(in srgb, var(--card), #fff 9%);
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.55),
+      inset 0 0 0 1px var(--edge);
+  }
+}
+/* One that comes slides out from under the one before it. */
+@starting-style {
+  .deck-card {
+    opacity: 0;
+    transform: var(--place) translateX(-8px);
+  }
+}
+.deck-card[data-gone] {
+  opacity: 0;
+  transform: var(--place) translateY(-6px);
+}
+.deck-words {
+  display: flex;
+  gap: 0.28em;
+
+  > span {
+    flex: none;
+  }
+}
+
+/* What the deck opens: the sheet of the composer's other menus, which leaves the way it came. */
+.sheet.team {
+  position: relative;
+  inset: auto;
+  outline: none;
+  transition:
+    opacity 160ms var(--ease),
+    translate 160ms var(--ease);
+}
+.sheet.team[data-ending-style] {
+  opacity: 0;
+  translate: 0 6px;
+}

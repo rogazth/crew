@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import type { Session } from "../src/lib/types.ts";
 import { connectorRow, openConnectors, sections, settings } from "./connectors.ts";
 import { inPage, launchBrowser, loaded, openPage, serveWeb, type Web } from "./browser.ts";
-import { MOD, waitFor, type Crew } from "./harness.ts";
+import { messageField, MOD, waitFor, wordsOf, type Crew } from "./harness.ts";
 import { openTerminal, terminalOn } from "./terminals.ts";
 
 let crew: Crew;
@@ -24,7 +24,7 @@ after(async () => {
 
 const sidebar = () => crew.window.getByRole("complementary", { name: "Sidebar" });
 const chatPage = () => crew.window.getByRole("tabpanel", { name: "Open tab", exact: true });
-const field = () => chatPage().getByRole("form", { name: "Message" }).locator("textarea");
+const field = () => messageField(chatPage());
 const gone = () => settings(crew).waitFor({ state: "detached" });
 const press = (key: string) => crew.window.keyboard.press(key);
 const spot = (name: string) => crew.window.getByRole("button", { name, exact: true }).evaluate((button) => JSON.stringify(button.getBoundingClientRect()));
@@ -71,7 +71,8 @@ test("the chat is as it was left: its tab, how far it was read, what was typed, 
   await crew.window.waitForTimeout(300);
   const was = await scrolled();
   await field().fill("half a thought");
-  await field().evaluate((area) => (area as HTMLTextAreaElement).setSelectionRange(4, 4));
+  await field().press("Home");
+  for (let at = 0; at < 4; at += 1) await field().press("ArrowRight");
   await under((main) => ((main as HTMLElement & { same?: boolean }).querySelector(".chat")!.setAttribute("data-same", "")));
 
   await press(`${MOD}+,`);
@@ -81,8 +82,8 @@ test("the chat is as it was left: its tab, how far it was read, what was typed, 
   await press(`${MOD}+,`);
   await gone();
   assert.equal(await scrolled(), was);
-  assert.equal(await field().inputValue(), "half a thought");
-  await waitFor(() => field().evaluate((area) => area === document.activeElement && (area as HTMLTextAreaElement).selectionStart === 4), { message: "the keys are back in the field" });
+  assert.equal(await wordsOf(field()), "half a thought");
+  await waitFor(() => field().evaluate((area) => area === document.activeElement && getSelection()!.focusOffset === 4), { message: "the keys are back in the field" });
   assert.equal(await under((main) => main.querySelectorAll("[data-same]").length), 1, "it was never drawn again");
 });
 

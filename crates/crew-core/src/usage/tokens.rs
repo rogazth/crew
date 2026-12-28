@@ -111,7 +111,7 @@ pub(crate) mod test_support {
 
     /// A folder of its own for one test.
     pub fn folder() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-usage-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-usage-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("folder");
         dir
     }

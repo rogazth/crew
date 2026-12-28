@@ -73,7 +73,7 @@ function Prompt({ prompt, early, onAnswer }: Asked<PagePrompt["kind"]>) {
     case "system": {
       const what = prompt.permissions.map((kind) => PERMISSION_LABELS[kind].name.toLowerCase()).join(" and ");
       return (
-        <Card aloud icon="alert" title={`This Mac keeps the ${what} from Crew`} onNo={() => onAnswer({ settings: false })}>
+        <Card aloud icon="alert" title={`This Mac is blocking the ${what}`} onNo={() => onAnswer({ settings: false })}>
           <Answers no="Not now" yes="Open System Settings" early={early} onNo={() => onAnswer({ settings: false })} onYes={() => onAnswer({ settings: true })} />
         </Card>
       );
@@ -91,7 +91,7 @@ function Prompt({ prompt, early, onAnswer }: Asked<PagePrompt["kind"]>) {
   }
 }
 
-type CardProps = { icon: IconName; title: string; /** It does not take the keys, so it is said as it comes: one meant for the page could give an answer here. */ aloud?: boolean; said?: string | false; /** Closing it is saying no, this once. */ onNo: () => void; children?: ReactNode };
+type CardProps = { icon: IconName; title: string; /** It does not take the keys, so it is said as it comes: one meant for the page could give an answer here. */ aloud?: boolean; said?: string | false; /** What Escape says, and the way out of one with nothing to answer. */ onNo: () => void; children?: ReactNode };
 
 function Card({ icon, title, aloud = false, said, onNo, children }: CardProps) {
   const press = (event: KeyboardEvent) => {
@@ -104,17 +104,18 @@ function Card({ icon, title, aloud = false, said, onNo, children }: CardProps) {
       role="dialog"
       aria-label={title}
       onKeyDown={press}
-      className="absolute top-2.5 left-2.5 z-2 flex max-h-[calc(100%-20px)] w-80 max-w-[calc(100%-20px)] flex-col gap-3 overflow-y-auto rounded-r3 bg-pop p-3 text-t2 shadow-float [--card:var(--raised)] transition-[opacity,translate] duration-200 ease-out starting:-translate-y-1 starting:opacity-0"
+      className="absolute top-2.5 left-2.5 z-2 flex max-h-[calc(100%-20px)] w-90 max-w-[calc(100%-20px)] flex-col gap-3.5 overflow-y-auto rounded-r3 bg-pop p-4 text-t2 shadow-float [--card:var(--raised)] transition-[opacity,translate] duration-200 ease-out starting:-translate-y-1 starting:opacity-0"
     >
-      <header className="flex items-start gap-2.5">
-        <span className="grid size-7 flex-none place-items-center rounded-r2 bg-box">
-          <Icon name={icon} size={15} />
+      {/* As what an agent asks in a chat (chat/ask/AskCard.tsx): who asks is another, the question is the same. */}
+      <header className="flex items-start gap-3">
+        <span className="grid size-8 flex-none place-items-center rounded-r2 bg-card text-t1 shadow-lift">
+          <Icon name={icon} size={16} />
         </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-1">
-          <strong role={aloud ? "alert" : undefined} className="leading-5 font-medium text-pretty wrap-anywhere text-t1">{title}</strong>
-          {said && <span className="text-label wrap-anywhere">{said}</span>}
+        <span className="flex min-h-8 min-w-0 flex-1 flex-col justify-center">
+          <strong role={aloud ? "alert" : undefined} className="text-head font-medium text-pretty wrap-anywhere text-t1">{title}</strong>
+          {said && <span className="wrap-anywhere text-t3">{said}</span>}
         </span>
-        <IconButton icon="x" label="Close" className="-mt-0.5 -mr-1" onClick={onNo} />
+        {!children && <IconButton icon="x" label="Close" className="mt-0.5 -mr-1" onClick={onNo} />}
       </header>
       {children}
     </div>
@@ -126,11 +127,11 @@ function Answers({ no, yes, first = false, early, onNo, onYes }: { no: string | 
   return (
     <footer role="group" aria-disabled={early} className="flex justify-end gap-2">
       {no && (
-        <Button small autoFocus={first} onClick={onNo}>
+        <Button look="quiet" autoFocus={first} onClick={onNo}>
           {no}
         </Button>
       )}
-      <Button small look="main" type={onYes ? "button" : "submit"} onClick={onYes}>
+      <Button look="main" type={onYes ? "button" : "submit"} onClick={onYes}>
         {yes}
       </Button>
     </footer>
@@ -157,7 +158,7 @@ function SignIn({ prompt: { origin, realm, secure }, onAnswer }: Asked<"auth">) 
   };
   return (
     <Card icon="lock" title={`Sign in to ${siteName(origin)}`} said={secure ? realm : "What you write here can be read on the way"} onNo={() => onAnswer(null)}>
-      <form onSubmit={send} className="flex flex-col gap-4">
+      <form onSubmit={send} className="flex flex-col gap-3.5">
         <Form>
           <FormField name="Username">
             <Field autoFocus value={username} autoComplete="username" onChange={({ target }) => setUsername(target.value)} />
@@ -183,7 +184,7 @@ function Dialog({ prompt: { type, origin, text, value: given, again }, onAnswer 
   };
   return (
     <Card icon="message" title={origin ? `${siteName(origin)} says` : "This page says"} onNo={no}>
-      <form onSubmit={send} className="flex min-h-0 flex-col gap-3">
+      <form onSubmit={send} className="flex min-h-0 flex-col gap-3.5">
         {text && <p className="max-h-60 overflow-y-auto leading-5 whitespace-pre-wrap wrap-anywhere text-t1 select-text">{text}</p>}
         {type === "prompt" && <Field autoFocus value={value} aria-label={text || "Answer"} onFocus={({ target }) => target.select()} onChange={({ target }) => setValue(target.value)} />}
         {again && (
@@ -193,11 +194,11 @@ function Dialog({ prompt: { type, origin, text, value: given, again }, onAnswer 
         )}
         <footer className="flex justify-end gap-2">
           {type !== "alert" && (
-            <Button small onClick={no}>
+            <Button look="quiet" onClick={no}>
               Cancel
             </Button>
           )}
-          <Button small look="main" type="submit" autoFocus={type !== "prompt"}>
+          <Button look="main" type="submit" autoFocus={type !== "prompt"}>
             OK
           </Button>
         </footer>

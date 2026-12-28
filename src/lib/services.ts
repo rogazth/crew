@@ -43,6 +43,9 @@ export const runAt = (service: Service, place: Place): ProcessRun | undefined =>
 /** It fell and is started again on its own. */
 export const isRetry = (run: ProcessRun | undefined): boolean => run?.state === "starting" && run.restarts > 0;
 
+/** It ended, and not well. */
+export const errorSaid = (code: number): string => `Ended with an error (code ${code})`;
+
 /** Why a run ended, in plain words. */
 export function endSaid({ state, exitCode }: Pick<ProcessRun, "state" | "exitCode">): string {
   const why =
@@ -50,7 +53,7 @@ export function endSaid({ state, exitCode }: Pick<ProcessRun, "state" | "exitCod
     : exitCode === 0 ? "Ended"
     : exitCode === 127 ? "Command not found (code 127)"
     : exitCode === 126 ? "Command not allowed to run (code 126)"
-    : `Ended with an error (code ${exitCode})`;
+    : errorSaid(exitCode);
   return state === "crashed" ? `${why}, again and again` : why;
 }
 

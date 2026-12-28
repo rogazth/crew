@@ -3,7 +3,6 @@ import ArrowLeftRight from "@hugeicons/core-free-icons/ArrowLeftRightIcon";
 import ArrowRight02 from "@hugeicons/core-free-icons/ArrowRight02Icon";
 import Code from "@hugeicons/core-free-icons/CodeIcon";
 import Cookie from "@hugeicons/core-free-icons/CookieIcon";
-import Download04 from "@hugeicons/core-free-icons/Download04Icon";
 import LinkSquare02 from "@hugeicons/core-free-icons/LinkSquare02Icon";
 import Location01 from "@hugeicons/core-free-icons/Location01Icon";
 import Mic01 from "@hugeicons/core-free-icons/Mic01Icon";
@@ -23,7 +22,6 @@ Object.assign(webIcons, {
   camera: Video01,
   code: Code,
   cookies: Cookie,
-  download: Download04,
   external: LinkSquare02,
   forward: ArrowRight02,
   location: Location01,

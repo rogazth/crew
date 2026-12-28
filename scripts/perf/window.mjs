@@ -209,7 +209,7 @@ function longestTasks(trace) {
 /** Everything a person does while three answers are written, one thing after the other. `each(name, act)` measures one. */
 async function useIt(page, each) {
   await each("typing", async () => {
-    await page.locator(".win-main textarea").focus();
+    await page.locator(".win-main [data-write]").focus();
     for (let at = 0; at < 40; at += 1) await page.keyboard.type("abcdefghi "[at % 10], { delay: 40 });
   });
   await each("a tab for the first time", async (take) => {

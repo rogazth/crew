@@ -267,9 +267,9 @@ async function installDaemonSteps(opts: {
     }
     const uname = (await ssh(target, "uname -m", control)).trim();
     const arch = linuxArch(uname);
-    if (!arch) throw new Error(`${uname || "unknown"} is not a Linux architecture Crew ships`);
+    if (!arch) throw new Error(`${uname || "unknown"} is not a Linux architecture this runs on`);
     const binary = opts.binaryFor(arch);
-    if (!binary) throw new Error(`Crew has no Linux build for ${arch}`);
+    if (!binary) throw new Error(`There is no Linux build for ${arch}`);
     await step(report, "upload", async () => {
       await ssh(target, `mkdir -p "$HOME/${home}/bin" "$HOME/${home}/data" "$HOME/.config/systemd/user"`, control);
       await ssh(target, writeLayoutCommand(layout), control);

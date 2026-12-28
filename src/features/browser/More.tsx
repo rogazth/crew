@@ -3,7 +3,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "../../kit/Icon";
 import { IconButton } from "../../kit/IconButton";
-import { MenuItem, MenuLine, MenuPopup } from "../../kit/Menu";
+import { Lead, MenuItem, MenuLine, MenuPopup } from "../../kit/Menu";
 import { ITEM } from "../../kit/popup";
 import { ZOOM_STEPS, zoomLabel } from "../../lib/browser/zoom";
 import { openUrl } from "../../lib/host";
@@ -62,7 +62,7 @@ export function More({ id, workspaceId }: { id: string; workspaceId: string }) {
               Import from another browser
             </MenuItem>
           )}
-          <MenuItem icon="delete" onClick={() => setCard("clear")}>
+          <MenuItem icon="delete" bad onClick={() => setCard("clear")}>
             Clear browsing data
           </MenuItem>
         </MenuPopup>
@@ -79,9 +79,9 @@ export function More({ id, workspaceId }: { id: string; workspaceId: string }) {
 function Line({ icon, name, children }: { icon: IconName; name: string; children: ReactNode }) {
   return (
     <div role="group" aria-label={name} className={`${ITEM} pr-1`}>
-      <span className="grid w-(--lead,20px) flex-none place-items-center text-t3">
+      <Lead>
         <Icon name={icon} size={15} />
-      </span>
+      </Lead>
       <span className="flex-1">{name}</span>
       <span className="ml-4 flex items-center">{children}</span>
     </div>

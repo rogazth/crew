@@ -28,6 +28,8 @@ export type WorkRow = Common & {
   live: boolean;
   /** How long it took, once it ended. */
   ms: number | null;
+  /** What it began with is not here yet: how many steps it has, and how long it took, nobody knows. */
+  cut: boolean;
 };
 /** Something that waits for the person, or did: a permission, a question, a change to confirm. */
 export type AskRow = Common & {
@@ -51,6 +53,8 @@ export type RowsOf = {
   working: boolean;
   /** There are older blocks than these, so what comes first may be the end of something. */
   more: boolean;
+  /** What a line that was cut was called by. It is still that one once it is longer. */
+  called?: string | null;
 };
 
 /** Claude Code's tool for putting files in front of the person. */
@@ -157,7 +161,9 @@ export function rowsOf(all: readonly Block[], options: RowsOf): Row[] {
     if (!first || !(turn?.work ?? true)) return;
     const end = next?.at ?? did.at(-1)!.at;
     const ms = first.at !== undefined && end !== undefined && end > first.at ? end - first.at : null;
-    rows.push({ ...common(first, "agent"), kind: "work", steps: did.map((step) => step.id), live: false, ms });
+    const steps = did.map((step) => step.id);
+    const id = options.called && steps.includes(options.called) ? options.called : first.id;
+    rows.push({ ...common(first, "agent"), id, kind: "work", steps, live: false, ms, cut: edge < 0 && rows.length === 0 });
   };
   const flush = (next?: Block) => {
     // Of the permissions given between two texts, the last one says it for all. The rest are part of the work.

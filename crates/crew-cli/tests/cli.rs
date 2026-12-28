@@ -31,7 +31,7 @@ struct Daemon {
 impl Daemon {
     fn start(name: &str) -> Self {
         // Short: the bridge socket lives here and must fit in SUN_LEN.
-        let dir = std::env::temp_dir().join(format!("ccli-{name}-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("ccli-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let mut child = Command::new(crewd_path())
@@ -185,7 +185,7 @@ fn crew_says_when_crew_is_not_running() {
 /// CREW_TOKEN set, pointing nowhere) all the same.
 #[test]
 fn trace_reads_files_with_no_daemon_and_inside_a_session() {
-    let dir = std::env::temp_dir().join(format!("ccli-trace-{}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("ccli-trace-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let trace = dir.join("trace");
     std::fs::create_dir_all(&trace).expect("dir");

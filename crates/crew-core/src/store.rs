@@ -6,6 +6,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::central_changes::{Asking, Told};
 use crate::memory::Applied;
 use crate::reading::{Lane, Readers};
+use crate::store_guard;
+
+/// The last step of `migrate_all`: the newest database this build can open.
+pub(crate) const SCHEMA: i64 = 75;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -71,14 +75,15 @@ pub struct Store {
     /// The folder the database is in: Crew's data dir, where what is kept beside it goes.
     dir: Option<PathBuf>,
     said: Arc<Mutex<crate::last_message::Cache>>,
+    turns: Arc<Mutex<crate::live_turn::LiveTurns>>,
 }
 
 /// A failed step of opening the database, written down before it is handed back as text.
-fn failed(stage: &'static str) -> impl Fn(rusqlite::Error) -> String {
+fn failed<E: std::fmt::Display>(stage: &'static str) -> impl Fn(E) -> String {
     move |error| {
         let error = error.to_string();
         tracing::error!(stage, error = %crate::trace::error_text(&error), "store.failed");
-        error
+        format!("database: {error}")
     }
 }
 
@@ -88,7 +93,28 @@ impl Store {
         if let Some(parent) = &dir {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let conn = Connection::open(&path).map_err(failed("open"))?;
+        let mut conn = Connection::open(&path).map_err(failed("open"))?;
+        // Before the first write to it.
+        let damaged = |what: &str| {
+            tracing::error!(stage = "check", error = %crate::trace::error_text(what), "store.failed");
+            store_guard::damaged(&path, what)
+        };
+        let began = std::time::Instant::now();
+        let from = schema(&conn).map_err(|error| {
+            if store_guard::is_damage(&error) {
+                damaged(&error.to_string())
+            } else {
+                failed("check")(error)
+            }
+        })?;
+        if from > SCHEMA {
+            tracing::error!(from, to = SCHEMA, "store.newer");
+            return Err(store_guard::newer(from, SCHEMA));
+        }
+        if let Some(what) = store_guard::damage(&conn).map_err(failed("check"))? {
+            return Err(damaged(&what));
+        }
+        tracing::info!(took_ms = crate::trace::ms(began.elapsed()), "store.checked");
         // WAL keeps reads from blocking the write that persists a turn.
         conn.pragma_update(None, "journal_mode", "WAL").map_err(failed("pragma"))?;
         // With WAL a NORMAL sync only loses the last transactions on power loss, never
@@ -99,9 +125,20 @@ impl Store {
         // and every suggestion scan re-read it from the OS.
         conn.pragma_update(None, "cache_size", -8192).map_err(failed("pragma"))?;
         let began = std::time::Instant::now();
-        let (from, to) = migrate(&conn).map_err(failed("migrate"))?;
-        if from != to {
-            tracing::info!(from, to, took_ms = crate::trace::ms(began.elapsed()), "store.migrated");
+        let copy =
+            (from > 0 && from < SCHEMA).then(|| store_guard::copy(&conn, &path, from)).transpose().inspect_err(|error| {
+                tracing::error!(stage = "copy", error = %crate::trace::error_text(error), "store.failed");
+            })?;
+        let copied_ms = crate::trace::ms(began.elapsed());
+        if let Err(error) = migrate_all(&conn) {
+            let said = failed("migrate")(&error);
+            return Err(copy.map_or(said, |copy| store_guard::undo(&mut conn, &copy, &error.to_string())));
+        }
+        if from != SCHEMA {
+            tracing::info!(from, to = SCHEMA, copied_ms, took_ms = crate::trace::ms(began.elapsed()), "store.migrated");
+        }
+        if copy.is_some() {
+            store_guard::tidy(&path);
         }
         // The seeded design profile keeps its working and waiting rows as seeded,
         // so every status can be looked at without a live turn behind it.
@@ -123,6 +160,7 @@ impl Store {
         Ok(Self {
             readers,
             said: Arc::default(),
+            turns: Arc::default(),
             conn: Arc::new(Mutex::new(conn)),
             listener: Arc::new(Mutex::new(None)),
             central: Arc::new(Mutex::new(None)),
@@ -133,6 +171,11 @@ impl Store {
     /// The last message of each session, as far as it has been read.
     pub(crate) fn said(&self) -> std::sync::MutexGuard<'_, crate::last_message::Cache> {
         self.said.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The turn each subagent is on. Taken last, under whatever else is held.
+    pub(crate) fn live_turns(&self) -> std::sync::MutexGuard<'_, crate::live_turn::LiveTurns> {
+        self.turns.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Crew's data dir, the database's folder.
@@ -236,22 +279,17 @@ fn migrate_remotes_ssh(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Brings the schema up to date and says which version it found and which it left.
-fn migrate(conn: &Connection) -> rusqlite::Result<(i64, i64)> {
-    let version = |conn: &Connection| -> rusqlite::Result<i64> {
-        // The table is not there yet in a database that is new.
-        let known: bool =
-            conn.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'schema_migrations')", [], |row| row.get(0))?;
-        if !known {
-            return Ok(0);
-        }
-        conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| row.get(0))
-    };
-    let from = version(conn)?;
-    migrate_all(conn)?;
-    Ok((from, version(conn)?))
+/// The schema a database is at: 0 when it is new, and has no table yet.
+fn schema(conn: &Connection) -> rusqlite::Result<i64> {
+    let known: bool =
+        conn.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'schema_migrations')", [], |row| row.get(0))?;
+    if !known {
+        return Ok(0);
+    }
+    conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| row.get(0))
 }
 
+/// Brings the schema up to date.
 fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -839,6 +877,13 @@ fn migrate_all(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (74, ?1)", params![now_millis()])?;
         tx.commit()?;
     }
+    if current < 75 {
+        let tx = conn.unchecked_transaction()?;
+        // The person says which files stay, and what they gave stays by itself.
+        crate::library::migrate_v75(&tx)?;
+        tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (75, ?1)", params![now_millis()])?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -1114,7 +1159,7 @@ mod migration_tests {
     /// the workspace folder it always ran in.
     #[test]
     fn sessions_from_before_worktrees_stay_in_the_workspace_folder() {
-        let dir = std::env::temp_dir().join(format!("crew-v17-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-v17-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let id = {
@@ -1156,7 +1201,7 @@ mod split_tests {
     use super::*;
 
     fn fresh() -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("crew-v23-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-v23-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         (dir.join("crew.sqlite3"), dir)
     }
@@ -1342,7 +1387,7 @@ mod rename_tests {
     /// everywhere, with the foreign keys following the table.
     #[test]
     fn a_v24_database_comes_out_of_25_with_bots() {
-        let dir = std::env::temp_dir().join(format!("crew-v25-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-v25-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let (bot, child, terminal) = {
@@ -1502,7 +1547,7 @@ mod lifecycle_tests {
     /// the waiting ones pending.
     #[test]
     fn a_v25_database_comes_out_of_26_with_kinds_and_states() {
-        let dir = std::env::temp_dir().join(format!("crew-v26-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-v26-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let (bot, child, shell) = {
@@ -1653,7 +1698,7 @@ mod acp_tests {
     /// migration 57, which follows it on an old database, retires Cursor.
     #[test]
     fn a_v26_database_comes_out_of_27_with_its_cursor_children_unbound() {
-        let dir = std::env::temp_dir().join(format!("crew-v27-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-v27-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let ids = {
@@ -1732,7 +1777,7 @@ mod retire_cursor_tests {
     /// the note that names the chat their history is read from.
     #[test]
     fn a_v56_database_comes_out_of_57_with_cursor_retired() {
-        let dir = std::env::temp_dir().join(format!("crew-v57-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-v57-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let (bot, claude_bot, terminal, child) = {
@@ -1861,7 +1906,7 @@ mod thread_index_tests {
     /// uses them rather than scanning the box.
     #[test]
     fn a_v27_database_comes_out_of_28_with_the_thread_indexes() {
-        let dir = std::env::temp_dir().join(format!("crew-v28-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-v28-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         {
@@ -1904,7 +1949,7 @@ mod view_tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-{tag}-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-{tag}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         dir
     }
@@ -2004,7 +2049,7 @@ mod background_entries_tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-{tag}-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-{tag}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         dir
     }
@@ -2126,7 +2171,7 @@ mod archived_column_tests {
     /// out and the session rows survive it.
     #[test]
     fn a_v36_database_loses_the_archived_column_and_keeps_its_sessions() {
-        let dir = std::env::temp_dir().join(format!("crew-v37-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-v37-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let id = {
@@ -2168,7 +2213,7 @@ mod trace_tests {
     #[test]
     fn opening_a_database_traces_each_turn_it_had_to_settle() {
         capture::install();
-        let dir = std::env::temp_dir().join(format!("crew-store-settle-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-store-settle-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let (working, child, resting, carrying) = {
@@ -2227,7 +2272,7 @@ mod trace_tests {
     #[test]
     fn opening_a_database_traces_the_versions_it_migrated_and_why_it_could_not() {
         capture::install();
-        let dir = std::env::temp_dir().join(format!("crew-store-trace-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-store-trace-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let latest = {
@@ -2259,7 +2304,7 @@ mod trace_tests {
         assert!(failed.len() > before);
         let last = failed.last().expect("a failure");
         assert_eq!(last.level, tracing::Level::ERROR);
-        assert!(matches!(last.get("stage"), Some("pragma" | "migrate" | "open")), "{last:?}");
+        assert_eq!(last.get("stage"), Some("check"), "{last:?}");
         assert!(failed.iter().all(|e| e.fields.values().all(|v| !v.contains("SECRET-CONTENT"))));
     }
 }
@@ -2271,7 +2316,7 @@ mod order_tests {
     /// Without WAL a reader makes the commit wait, and then it is refused with its transaction still open.
     #[test]
     fn a_refused_order_leaves_no_transaction_open() {
-        let dir = std::env::temp_dir().join(format!("crew-order-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-order-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let conn = Connection::open(dir.join("x.sqlite3")).unwrap();
         conn.execute_batch("CREATE TABLE t (id TEXT, sort_order INTEGER); INSERT INTO t VALUES ('a', 0), ('b', 0)").unwrap();

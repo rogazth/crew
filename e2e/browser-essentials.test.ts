@@ -82,8 +82,8 @@ test("what a site asks to use is one card over its page, and the answer is kept 
   await crew.window.keyboard.press("Escape");
   start("/other", ask);
   await card(/know your location/).waitFor();
-  // Closed, it is no this once.
-  await card(/know your location/).getByRole("button", { name: "Close" }).click();
+  // Escape is no this once.
+  await card(/know your location/).getByRole("button", { name: "Block" }).press("Escape");
   await stripIs(crew, "[no 1]");
 });
 

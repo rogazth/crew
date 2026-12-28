@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./sessions", () => ({ onSessionsGone: () => {}, onSessionsWhole: () => {} }));
-vi.mock("./frame", () => ({ useFrame: { getState: () => ({ panel: true, panelOver: true }) } }));
+vi.mock("./frame", () => ({ useFrame: { getState: () => ({ panel: true, panelOver: true }) }, togglePanel: () => {} }));
 vi.mock("./media", () => ({ matches: () => false, TIGHT: "" }));
-vi.mock("./workspaces", () => ({}));
+vi.mock("./workspaces", () => ({ useWorkspaces: { getState: () => ({ activeId: null }) } }));
 vi.mock("../lib/client", () => ({}));
 vi.mock("../lib/client/registry", () => ({ newIdOf: () => null }));
 vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => {} } });
@@ -31,7 +31,7 @@ describe("what is typed", () => {
     expect(view()).toMatchObject({ id: "a", asking: null, edit: { was: base, now: { ...base, name: "Evening" } } });
     goBack("w", "routines");
     discardEdit("w", "routines");
-    expect(view()).toEqual({ id: null, visit: 0, edit: null, asking: null, from: "a", start: null });
+    expect(view()).toEqual({ id: null, visit: 0, edit: null, asking: null, from: "a", start: null, within: null });
   });
 
   it("is nothing once it is back as it was", () => {

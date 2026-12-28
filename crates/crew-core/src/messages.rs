@@ -223,11 +223,16 @@ fn words(row: &rusqlite::Row, at: usize) -> rusqlite::Result<String> {
 fn row_to_block(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Block> {
     let role = words(row, at + 1)?;
     let extra = words(row, at + 4)?;
-    let extra: Extra = serde_json::from_str(&extra).unwrap_or_default();
+    let mut extra: Extra = serde_json::from_str(&extra).unwrap_or_default();
+    let role = role_from(&role);
+    let text = words(row, at + 2)?;
+    if role == BlockRole::System && text.starts_with(crate::bot_episode::OLD_NOTE) {
+        extra.kind = Some(crew_protocol::NoteKind::Quiet);
+    }
     Ok(Block {
         id: words(row, at)?,
-        role: role_from(&role),
-        text: words(row, at + 2)?,
+        role,
+        text,
         at: Some(row.get_ref(at + 3)?.as_i64().unwrap_or_default()),
         hidden: extra.hidden,
         streaming: extra.streaming,
@@ -253,11 +258,29 @@ const BLOCK_COLUMNS: &str = "id, role, text, at, extra_json";
 pub fn find_newest_said<T>(
     conn: &Connection,
     session_id: &str,
+    read: impl FnMut(&Block) -> Option<T>,
+) -> rusqlite::Result<Option<T>> {
+    find_said(conn, session_id, "DESC", read)
+}
+
+/// [`find_newest_said`], from the start of the chat.
+pub fn find_oldest_said<T>(
+    conn: &Connection,
+    session_id: &str,
+    read: impl FnMut(&Block) -> Option<T>,
+) -> rusqlite::Result<Option<T>> {
+    find_said(conn, session_id, "ASC", read)
+}
+
+fn find_said<T>(
+    conn: &Connection,
+    session_id: &str,
+    order: &str,
     mut read: impl FnMut(&Block) -> Option<T>,
 ) -> rusqlite::Result<Option<T>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {BLOCK_COLUMNS} FROM messages
-         WHERE session_id = ?1 AND role IN ('user', 'assistant') ORDER BY pos DESC"
+         WHERE session_id = ?1 AND role IN ('user', 'assistant') ORDER BY pos {order}"
     ))?;
     let mut rows = stmt.query(params![session_id])?;
     while let Some(row) = rows.next()? {
@@ -346,7 +369,7 @@ pub fn fts_query(raw: &str) -> Option<String> {
 }
 
 pub fn search(store: &Store, query: SearchQuery) -> Result<Vec<SearchHit>, String> {
-    Ok(find(store, query, &Find { tokens: 12, roles: &[], whole: 0 })?.into_iter().map(|found| found.hit).collect())
+    Ok(find(store, query, &Find { tokens: 28, roles: &[], whole: 0 })?.into_iter().map(|found| found.hit).collect())
 }
 
 /// How a model's search differs from the window's: a longer snippet, only
@@ -389,10 +412,12 @@ pub fn find(store: &Store, query: SearchQuery, find: &Find) -> Result<Vec<Found>
            -- routine's wake-up prompt is sent that way.
            AND json_extract(m.extra_json, '$.hidden') IS NOT 1
            -- A quiet line is stored for its place, and is not said anywhere.
-           AND json_extract(m.extra_json, '$.kind') IS NOT 'quiet'",
+           AND json_extract(m.extra_json, '$.kind') IS NOT 'quiet'
+           AND NOT (m.role = 'system' AND m.text GLOB '{}*')",
         MARK_OPEN,
         MARK_CLOSE,
-        find.tokens.clamp(1, 64)
+        find.tokens.clamp(1, 64),
+        crate::bot_episode::OLD_NOTE
     );
     let mut binds: Vec<rusqlite::types::Value> = vec![expression.into(), (find.whole as i64).into()];
     if let Some(from) = query.from {
@@ -581,13 +606,13 @@ mod tests {
     use crate::blocks::new_block;
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-messages-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-messages-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
 
     fn session(store: &Store, name: &str) -> String {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).expect("root");
         let workspace = crate::workspace::create(store, format!("w-{name}"), root.to_string_lossy().into()).expect("workspace");
         crate::session::create(
@@ -624,6 +649,7 @@ mod tests {
             status: crew_protocol::ToolStatus::Completed,
             detail: Some(crew_protocol::ToolDetail::Command {
                 command: "ls -la".into(),
+                description: None,
                 exit_code: Some(0),
                 output: Some("total 0".into()),
             }),
@@ -686,6 +712,21 @@ mod tests {
         assert_eq!(left, 1);
         let stored = store.with(|conn| all(conn, &id)).expect("read back");
         assert_eq!(stored.len(), 1, "the row the shorter transcript dropped is still there");
+    }
+
+    /// A bot's chat said each cut until 0.13.1: one stored then is as quiet as one written now.
+    #[test]
+    fn a_stored_line_about_a_cut_is_read_as_quiet_and_not_found() {
+        let store = store();
+        let id = session(&store, "bot");
+        let mut cut = say(BlockRole::System, "Started fresh because the conversation got too long.");
+        cut.kind = Some(crew_protocol::NoteKind::Note);
+        let user = say(BlockRole::User, "Started fresh because the conversation got too long, it said");
+        write(&store, &id, &[cut, user]);
+        let read = store.with(|conn| all(conn, &id)).expect("all");
+        assert_eq!(read.iter().map(|block| block.kind).collect::<Vec<_>>(), [Some(crew_protocol::NoteKind::Quiet), None]);
+        let hits = search(&store, SearchQuery { query: "conversation".into(), ..Default::default() }).expect("search");
+        assert_eq!(hits.iter().map(|hit| hit.pos).collect::<Vec<_>>(), [2], "{hits:?}");
     }
 
     #[test]
@@ -880,13 +921,13 @@ mod review_tests {
     }
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-review-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-review-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
 
     fn session(store: &Store, name: &str) -> String {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).expect("root");
         let workspace = crate::workspace::create(store, format!("w-{name}"), root.to_string_lossy().into()).expect("workspace");
         crate::session::create(
@@ -1079,6 +1120,7 @@ mod review_tests {
                     status: crew_protocol::ToolStatus::Completed,
                     detail: Some(crew_protocol::ToolDetail::Command {
                         command: format!("echo {n}"),
+                        description: None,
                         exit_code: Some(0),
                         output: Some("x".repeat(2048)),
                     }),
@@ -1101,7 +1143,7 @@ mod plan_tests {
     use crate::blocks::new_block;
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-plan-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-plan-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
@@ -1121,7 +1163,7 @@ mod plan_tests {
     #[ignore]
     fn print_the_plans() {
         let store = store();
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).expect("root");
         let ws = crate::workspace::create(&store, "w".into(), root.to_string_lossy().into()).expect("workspace");
         let mut ids = Vec::new();
@@ -1248,13 +1290,13 @@ mod drop_column_review {
     use crate::blocks::new_block;
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-drop-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-drop-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
 
     fn session(store: &Store, name: &str) -> String {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).expect("root");
         let workspace = crate::workspace::create(store, format!("w-{name}"), root.to_string_lossy().into()).expect("workspace");
         crate::session::create(
@@ -1321,7 +1363,7 @@ mod drop_column_review {
     /// selecting that column.
     #[test]
     fn migration_13_can_be_run_again_after_it_is_interrupted() {
-        let dir = std::env::temp_dir().join(format!("crew-half-13-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-half-13-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         {

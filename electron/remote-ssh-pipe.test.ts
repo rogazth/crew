@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -22,8 +22,12 @@ describe("a remote command that stops reading", () => {
   it("fails the upload instead of throwing in main", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "crew-pipe-"));
     const file = path.join(dir, "crewd");
-    writeFileSync(file, Buffer.alloc(8 * 1024 * 1024, 1));
-    await expect(sshStream(target, "cat > crewd", "/tmp/none", file)).rejects.toThrow(/EPIPE/);
+    try {
+      writeFileSync(file, Buffer.alloc(8 * 1024 * 1024, 1));
+      await expect(sshStream(target, "cat > crewd", "/tmp/none", file)).rejects.toThrow(/EPIPE/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("fails the write instead of throwing in main", async () => {

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Session } from "../src/lib/types.ts";
-import { installFakeOpencode, launchCrew, waitFor, type Crew } from "./harness.ts";
+import { installFakeOpencode, launchCrew, messageField, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
 
@@ -16,7 +16,7 @@ after(async () => {
 });
 
 const page = () => crew.window.getByRole("tabpanel", { name: "Open tab", exact: true });
-const field = () => page().getByRole("form", { name: "Message" }).locator("textarea");
+const field = () => messageField(page());
 const card = (title: string | RegExp) => page().getByRole("group", { name: title });
 const ends = () => page().locator(".ask-end").allInnerTexts();
 /** The rows say what, how it ended and when: without the hour. */

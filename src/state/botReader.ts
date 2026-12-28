@@ -3,6 +3,11 @@ import { envOfSession, onConnected } from "../lib/client/registry";
 import type { SessionStatusEvent, SessionUpdated } from "../lib/protocol";
 import type { Reloader } from "../lib/reloader";
 
+/** How each bot on screen is read, by what of it. */
+const reads = new Map<string, Set<() => void>>();
+/** Reads again what could not be. */
+export const readBotAgain = (sessionId: string) => reads.get(sessionId)?.forEach((load) => load());
+
 /** A turn says several things at once: what it left is read after them. */
 const SETTLE_MS = 250;
 
@@ -17,6 +22,8 @@ export function whileShown(sessionId: string, { load, stop }: Reloader): () => v
     timer = setTimeout(load, SETTLE_MS);
   };
   load();
+  const mine = reads.get(sessionId) ?? new Set();
+  reads.set(sessionId, mine.add(load));
   const stops = [
     client.on("session-updated", (payload) => (payload as SessionUpdated).session.id === sessionId && soon()),
     client.on("session-status", (payload) => (payload as SessionStatusEvent).sessionId === sessionId && soon()),
@@ -24,6 +31,8 @@ export function whileShown(sessionId: string, { load, stop }: Reloader): () => v
   ];
   return () => {
     clearTimeout(timer);
+    mine.delete(load);
+    if (mine.size === 0) reads.delete(sessionId);
     stop();
     for (const end of stops) end();
   };

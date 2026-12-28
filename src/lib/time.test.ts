@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { clockOf, momentOf, readClock, timeInWords, timeOfDay, until, zoneSaid } from "./time";
+import { clockOf, momentOf, readClock, shortTime, timeInWords, timeOfDay, until, zoneSaid } from "./time";
 
 const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime();
 /** A Wednesday. */
@@ -73,3 +73,5 @@ describe("times", () => {
 it("says a length of time in full", () => {
   expect([120_000, 60_000, 90_500, 3_600_000, 3_661_000, 500].map(timeInWords)).toEqual(["2 minutes", "1 minute", "1 minute 30.5 seconds", "1 hour", "1 hour 1 minute 1 second", "0.5 seconds"]);
 });
+
+it("says a length of time short, for a column", () => expect([400, 12_300, 60_000, 192_900, 3_840_000, 7_200_000].map(shortTime)).toEqual(["1 s", "12 s", "1 min", "3 min 12 s", "1 h 4 min", "2 h"]));

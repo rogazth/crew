@@ -10,7 +10,17 @@ type Section = {
 };
 
 /** What Settings has, in the order of its list. One is added here and nowhere else. */
-const SECTIONS: readonly [Section, ...Section[]] = [{ id: "connectors", name: "Connectors", icon: "connectors", page: ahead(() => import("./connectors/Connectors")) }];
+const SECTIONS: readonly [Section, ...Section[]] = [
+  { id: "connectors", name: "Connectors", icon: "connectors", page: ahead(() => import("./connectors/Connectors")) },
+  { id: "machines", name: "Machines", icon: "server", page: ahead(() => import("./machines/Machines")) },
+  { id: "providers", name: "Providers", icon: "providers", page: ahead(() => import("./providers/Providers")) },
+];
+
+/** The same, seen from one workspace: a section of its own settings (features/workspace/settings), which the shell hands them. */
+export const FOR_WORKSPACE = {
+  connectors: ahead<{ workspaceId: string }>(() => import("./connectors/InWorkspace")),
+  machines: ahead<{ workspaceId: string }>(() => import("./machines/InWorkspace")),
+};
 
 export const sections = (): readonly Section[] => SECTIONS;
 /** The one with that id, or the first. */

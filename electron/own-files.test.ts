@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 const PATTERN = /\b(homedir|tmpdir)\(\)|getPath\("(home|temp)"\)/;
 
 const ALLOWED: Record<string, string> = {
+  "carry.ts": "copies of another machine's files, for the other app they are let go in, in a folder of this build's name",
   "external.ts": "an e2e run's link log, in the sandbox's HOME",
   "main.ts": "the layout's folders beside the home, and the home the window shows",
   "ssh-config.ts": "the user's ~/.ssh/config",

@@ -11,7 +11,7 @@ struct Desk {
 }
 
 fn desk() -> Desk {
-    let theirs = std::env::temp_dir().join(format!("crew-library-{}", uuid::Uuid::new_v4()));
+    let theirs = crate::test_dir::root().join(format!("crew-library-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&theirs).unwrap();
     let store = Store::open(theirs.join("crew.sqlite3")).expect("store");
     let project = theirs.join("project");
@@ -71,7 +71,11 @@ impl Desk {
     /// Moves every row's date back.
     fn age(&self, days: u64) {
         let ms = Duration::from_secs(days * 24 * 3600).as_millis() as i64;
-        self.store.with(|conn| conn.execute("UPDATE library_files SET sent_at = sent_at - ?1", [ms])).unwrap();
+        self.store
+            .with(|conn| {
+                conn.execute("UPDATE library_files SET sent_at = sent_at - ?1, days_from = MAX(days_from - ?1, 0)", [ms])
+            })
+            .unwrap();
     }
 }
 
@@ -117,7 +121,7 @@ fn a_paste_goes_into_the_library_under_a_name_a_person_reads() {
     assert_eq!(second.name, "image-2.png");
     let rows = desk.rows();
     assert_eq!(rows.len(), 2);
-    assert!(rows.iter().all(|row| row.copy && !row.keep && row.direction == FROM_USER));
+    assert!(rows.iter().all(|row| row.copy && row.keep && row.direction == FROM_USER));
     std::fs::remove_file(&first.path).unwrap();
     assert_eq!(std::fs::read(&kept.path).unwrap(), b"first", "it outlives the paste");
 }
@@ -176,6 +180,7 @@ fn a_file_of_the_persons_own_is_noted_and_never_touched() {
     assert!(desk.rows().is_empty() && Path::new(&path).exists());
 
     received(&desk.store, &me, vec![file]);
+    keeping(&desk, &["f2"], false);
     desk.age(31);
     assert_eq!(sweep(&desk.store).unwrap().records, 1);
     assert!(desk.rows().is_empty() && Path::new(&path).exists(), "only its record expires");
@@ -313,6 +318,97 @@ fn thirty_days_clear_a_file_unless_it_is_kept() {
     assert_eq!(sweep(&desk.store).unwrap().files, 1);
     assert_eq!([&plain, &kept, &fresh].map(|path| Path::new(path).exists()), [false, true, true]);
     assert_eq!(desk.rows().len(), 2);
+}
+
+fn keeping(desk: &Desk, files: &[&str], keep: bool) -> LibraryUndo {
+    let files = files.iter().map(|id| id.to_string()).collect();
+    super::keep(&desk.store, &LibraryKeep { workspace_id: desk.workspace.clone(), files, keep }).unwrap()
+}
+
+#[test]
+fn a_file_let_go_of_has_all_its_days_again_and_undoing_gives_back_the_ones_it_had() {
+    let _alone = alone();
+    let desk = desk();
+    let me = desk.session("terminal", "Design");
+    let made = one(sent(&desk.store, &me, &[desk.write("plan.txt", b"plan")], false).unwrap()).path;
+    let told = || all(&desk.store, of(&me)).files.remove(0);
+    let first = told();
+    assert_eq!((first.kept, first.expires_at), (Some(false), Some(first.sent_at + KEEP.as_millis() as i64)));
+
+    desk.age(29);
+    let due = told().expires_at;
+    let was = keeping(&desk, &["f1", "f99"], true);
+    assert_eq!(was.files, [LibraryFileWas { id: "f1".into(), folder: None, kept: Some(false), expires_at: due }]);
+    assert!(keeping(&desk, &["f1"], true).files.is_empty(), "it was kept already");
+    assert_eq!((told().kept, told().expires_at), (Some(true), None));
+    desk.age(20);
+    sweep(&desk.store).unwrap();
+    assert!(Path::new(&made).exists());
+
+    // Let go of when its first days were long over.
+    let before = now_millis();
+    let kept = keeping(&desk, &["f1"], false);
+    assert_eq!((kept.files[0].kept, kept.files[0].expires_at), (Some(true), None));
+    assert!(told().expires_at.unwrap() >= before + KEEP.as_millis() as i64);
+    sweep(&desk.store).unwrap();
+    assert!(Path::new(&made).exists());
+
+    assert_eq!(undo(&desk.store, &kept).unwrap(), ["f1"]);
+    assert_eq!(told().kept, Some(true));
+    assert_eq!(undo(&desk.store, &was).unwrap(), ["f1"]);
+    assert_eq!((told().kept, told().expires_at), (Some(false), due));
+    desk.age(2);
+    sweep(&desk.store).unwrap();
+    assert!(!Path::new(&made).exists());
+    assert!(undo(&desk.store, &was).unwrap().is_empty(), "it is gone");
+}
+
+#[test]
+fn what_the_person_gives_stays_until_they_let_go_of_it() {
+    let _alone = alone();
+    let desk = desk();
+    let me = desk.session("terminal", "Design");
+    let paste = one(received(&desk.store, &me, vec![pasted("mine")]));
+    let own = desk.write("letter.txt", b"mine too");
+    received(&desk.store, &me, vec![crate::mailbox::file_at(&own)]);
+    desk.age(400);
+    assert_eq!(sweep(&desk.store).unwrap(), Swept::default());
+
+    keeping(&desk, &["f1", "f2"], false);
+    // Sent again it is not kept for that.
+    received(&desk.store, &me, vec![paste.clone()]);
+    assert_eq!(desk.rows().iter().map(|row| row.keep).collect::<Vec<_>>(), [false, false]);
+    desk.age(31);
+    sweep(&desk.store).unwrap();
+    assert!(desk.rows().is_empty() && !Path::new(&paste.path).exists() && Path::new(&own).exists());
+}
+
+#[test]
+fn a_library_is_changed_only_from_its_own_workspace() {
+    let desk = desk();
+    let me = desk.session("terminal", "Design");
+    sent(&desk.store, &me, &[desk.write("plan.txt", b"plan")], false).unwrap();
+    let ask = LibraryKeep { workspace_id: "another".into(), files: vec!["f1".into()], keep: true };
+    assert!(super::keep(&desk.store, &ask).unwrap().files.is_empty());
+    assert!(super::keep(&desk.store, &LibraryKeep { files: vec!["plan".into()], ..ask }).is_err());
+    let was = LibraryUndo { workspace_id: desk.workspace.clone(), folders: vec!["Quotes".into()], files: vec![] };
+    assert!(undo(&desk.store, &was).is_err(), "it has no folders to put back");
+}
+
+/// What the person gave when nothing told them it would go does not.
+#[test]
+fn a_library_from_before_keeps_what_the_person_gave() {
+    let desk = desk();
+    let me = desk.session("terminal", "Design");
+    received(&desk.store, &me, vec![pasted("mine")]);
+    sent(&desk.store, &me, &[desk.write("plan.txt", b"plan")], false).unwrap();
+    desk.store
+        .with(|conn| {
+            conn.execute_batch("ALTER TABLE library_files DROP COLUMN days_from; UPDATE library_files SET keep = 0;")?;
+            migrate_v75(conn)
+        })
+        .unwrap();
+    assert_eq!(desk.rows().iter().map(|row| (row.keep, row.days_from)).collect::<Vec<_>>(), [(true, 0), (false, 0)]);
 }
 
 #[test]
@@ -473,6 +569,7 @@ fn a_path_once_given_is_never_given_again() {
     let names = |paths: &[&String]| paths.iter().map(|path| leaf(path)).collect::<Vec<_>>();
     // Expired.
     let first = paste(&me, "one");
+    keeping(&desk, &["f1"], false);
     desk.age(31);
     assert_eq!(sweep(&desk.store).unwrap().files, 1);
     let second = paste(&other, "two");
@@ -486,6 +583,7 @@ fn a_path_once_given_is_never_given_again() {
     assert_eq!([&first, &second, &third, &fourth].map(|path| crate::files::exists(path)), [false, false, false, true]);
     // The record of the one removed by hand takes nothing with it, and what went is no longer the conversation's.
     desk.call(&me, json!({ "action": "keep", "file": fourth })).unwrap();
+    keeping(&desk, &["f3"], false);
     desk.age(31);
     sweep(&desk.store).unwrap();
     assert!(crate::files::exists(&fourth));

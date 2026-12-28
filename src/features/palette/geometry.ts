@@ -1,5 +1,5 @@
 /** The palette's list in numbers, so its light and its height are known without measuring anything. PaletteRow.tsx and PaletteList.tsx draw them. */
-export const ROW = 36;
+export const ROW = 40;
 export const LABEL = 28;
 const GAP = 4;
 /** Around the whole list. */

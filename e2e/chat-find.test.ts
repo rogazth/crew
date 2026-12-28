@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import type { Locator } from "playwright-core";
 import type { Session, Workspace } from "../src/lib/types.ts";
-import { addRemote, launchCrew, MOD, remoteRequest, waitFor, type Crew } from "./harness.ts";
+import { addRemote, launchCrew, messageField, MOD, remoteRequest, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
 const TURNS = 1000;
@@ -96,7 +96,7 @@ const marked = (on: Locator, name: "chat-find" | "chat-find-at") =>
       range.setStart(one.startContainer, one.startOffset);
       range.setEnd(one.endContainer, one.endOffset);
       const box = range.getBoundingClientRect();
-      return [{ text: range.toString(), line: one.startContainer.parentElement!.closest("p, td, code, li")?.textContent ?? "", seen: box.top >= view.top && box.bottom <= view.bottom && box.left >= view.left && box.right <= view.right }];
+      return [{ text: range.toString(), line: one.startContainer.parentElement!.closest("p, td, code, li, .words > div")?.textContent ?? "", seen: box.top >= view.top && box.bottom <= view.bottom && box.left >= view.left && box.right <= view.right }];
     });
   }, name);
 const marks = (...words: string[]) => {
@@ -144,7 +144,7 @@ test("Escape takes it all away and gives the keys back", async () => {
   await bar().waitFor({ state: "detached" });
   assert.deepEqual(await marked(page(), "chat-find"), []);
   assert.deepEqual(await marked(page(), "chat-find-at"), []);
-  const writer = page().getByRole("form", { name: "Message" }).locator("textarea");
+  const writer = messageField(page());
   await writer.focus();
   await crew.window.keyboard.press(`${MOD}+f`);
   await field().and(crew.window.locator(":focus")).waitFor();

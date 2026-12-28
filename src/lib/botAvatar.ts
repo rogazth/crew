@@ -11,7 +11,7 @@ type Definition = { default: unknown };
 export const BOT_AVATARS = [
   { id: "gaze", label: "Gaze", load: (): Promise<Definition> => import("@dicebear/styles/gaze.json") },
   { id: "pixelbot", label: "Pixelbot", load: (): Promise<Definition> => import("@dicebear/styles/pixelbot.json") },
-  { id: "voxel-bot", label: "Voxel Bot", load: (): Promise<Definition> => import("@dicebear/styles/voxel-bot.json") },
+  { id: "voxel-bot", label: "Voxel bot", load: (): Promise<Definition> => import("@dicebear/styles/voxel-bot.json") },
   { id: "moods", label: "Moods", load: (): Promise<Definition> => import("@dicebear/styles/moods.json") },
 ] as const;
 
@@ -91,7 +91,7 @@ export function avatarRender(id: BotAvatarId): Render {
   return RENDER[id];
 }
 
-/** How much larger than its place a face is drawn so that none of it is cut, where one large enough to see it shows. One whose square is the face is all there. */
+/** How much larger than its place a face is drawn, so that it fills it and none of it is cut. One whose square is the face is all there. */
 export const uncut = (id: BotAvatarId): number => (RENDER[id].borderRadius ? 1 : (RENDER[id].scale ?? 1));
 
 const uris = new Map<string, string>();
@@ -99,13 +99,13 @@ const uris = new Map<string, string>();
 /**
  * The same seed always draws the same face, so a rendered one is kept. An
  * animated face carries the style's own motion (a glance, a blink, a sway),
- * which holds still for anyone who asked for reduced motion. `whole`: nothing of it is cut (`uncut`).
+ * which holds still for anyone who asked for reduced motion. It is whole, to be drawn `uncut` times its place.
  */
-export function avatarUri(id: BotAvatarId, style: Style<StyleDefinition>, seed: string, animated = false, whole = false): string {
-  const key = `${id}\n${seed}\n${animated}\n${whole}`;
+export function avatarUri(id: BotAvatarId, style: Style<StyleDefinition>, seed: string, animated = false): string {
+  const key = `${id}\n${seed}\n${animated}`;
   let uri = uris.get(key);
   if (!uri) {
-    uri = new dicebear!.Avatar(style, { seed, ...RENDER[id], ...(whole && { scale: (RENDER[id].scale ?? 1) / uncut(id) }), animationVariant: [animated ? "fast" : "none"] }).toDataUri();
+    uri = new dicebear!.Avatar(style, { seed, ...RENDER[id], scale: (RENDER[id].scale ?? 1) / uncut(id), animationVariant: [animated ? "fast" : "none"] }).toDataUri();
     uris.set(key, uri);
   }
   return uri;

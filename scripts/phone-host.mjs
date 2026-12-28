@@ -1,0 +1,52 @@
+// Crew on the phone, for development: this machine's crewds in a browser, over
+// the tailnet's HTTPS. It touches none of what runs already.
+//
+//   npm run phone:publish           → compiles the page and gives it to the phone, only if it comes out whole
+//   npm run phone:publish -- --back → gives it the one before
+//   npm run phone:host              → serves the last one published, on loopback (CREW_PHONE_PORT, 1460)
+//
+// `tailscale serve` puts it on the tailnet, once and for good:
+//
+//   sudo tailscale serve --bg --https=443 http://127.0.0.1:1460
+//
+// Never Funnel: that is the whole internet, and has nobody's name.
+//
+// The page's own crewd is the one of the Crew installed here (~/.crew), which
+// goes on whatever happens to the checkout's; that one (~/.crew-dev, run by
+// `app:host`) is there as another machine. Both are asked where they listen
+// and for their token on each dial. The tokens stay in this process.
+import { existsSync, readFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
+import { join } from "node:path";
+import { readOwner } from "./phone/gate.mjs";
+import { currentOf } from "./phone/releases.mjs";
+import { phoneServer } from "./phone/server.mjs";
+
+const port = Number(process.env.CREW_PHONE_PORT) || 1460;
+const releases = process.env.CREW_PHONE_RELEASES || join(homedir(), ".crew-dev/phone");
+const installed = process.env.CREW_PHONE_DATA || join(homedir(), ".crew/data");
+const dev = join(homedir(), ".crew-dev/data");
+
+const machines = { installed: { name: hostname(), where: () => JSON.parse(readFileSync(join(installed, "daemon.json"), "utf8")) } };
+// As scripts/app-host.mjs runs it.
+if (existsSync(join(dev, "token")) && !process.env.CREW_PHONE_DATA) machines.dev = { name: `${hostname()} dev`, where: () => ({ url: "ws://127.0.0.1:17881", token: readFileSync(join(dev, "token"), "utf8").trim() }) };
+
+let known = null;
+/** Asked until it is known: this can be up before tailscale is. */
+const owner = () => (known ??= readOwner().catch((error) => {
+  known = null;
+  throw error;
+}));
+
+const { name } = await owner().catch((error) => ({ name: `(${error.message})` }));
+if (!currentOf(releases)) {
+  console.error("phone:host: there is no page yet. Run npm run phone:publish");
+  process.exit(1);
+}
+const server = phoneServer({ owner, machines, releases, log: (line) => console.log(`phone:host: ${line}`) });
+server.on("error", (error) => {
+  console.error(`phone:host: ${error.message}`);
+  process.exit(1);
+});
+server.listen(port, "127.0.0.1", () => console.log(`phone:host: on 127.0.0.1:${port}, for https://${name} through tailscale serve`));
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(0));

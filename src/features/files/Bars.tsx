@@ -1,6 +1,7 @@
-import { useEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "../../kit/Button";
 import { FindBar } from "../../kit/FindBar";
+import { useAsked } from "../../kit/useAsked";
 import type { Doc } from "./doc";
 import { closeBar, findWords, putWords, replace, step, useBars } from "./finding";
 
@@ -31,15 +32,16 @@ const FIELD = "h-7 min-w-0 flex-1 pl-2 text-t1 outline-none placeholder:text-t3"
 
 function LineBar({ doc, asked }: { doc: Doc; asked: number }) {
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => field.current?.select(), [asked]);
+  useAsked(field, asked);
   const go = () => {
     const [line, column] = field.current!.value.split(/[:,]/).map(Number);
     closeBar(doc);
     if (line) doc.goTo(line, column || 1);
   };
+  const what = doc.cells ? "row" : "line";
   return (
-    <Over className="top-2" label="Go to line" onLeave={() => closeBar(doc)} onDone={go}>
-      <input ref={field} type="text" inputMode="numeric" aria-label="Line" placeholder="Go to line" spellCheck={false} autoComplete="off" className={FIELD} />
+    <Over className="top-2" label={`Go to ${what}`} onLeave={() => closeBar(doc)} onDone={go}>
+      <input ref={field} type="text" inputMode="numeric" aria-label={what === "row" ? "Row" : "Line"} placeholder={`Go to ${what}`} spellCheck={false} autoComplete="off" className={FIELD} />
     </Over>
   );
 }

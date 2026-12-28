@@ -458,7 +458,7 @@ mod tests {
 
     fn short_dir() -> PathBuf {
         // Short: the socket path has to fit in SUN_LEN.
-        std::env::temp_dir().join(format!("cb-{}", &uuid::Uuid::new_v4().to_string()[..8]))
+        crate::test_dir::root().join(format!("cb-{}", &uuid::Uuid::new_v4().to_string()[..8]))
     }
 
     fn bridge() -> Bridge {
@@ -753,7 +753,7 @@ mod tests {
     }
 
     fn rig() -> Rig {
-        let dir = std::env::temp_dir().join(format!("crew-bridge-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-bridge-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = crate::store::Store::open(dir.join("crew.sqlite3")).expect("store");
         let workspace = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("ws").id;

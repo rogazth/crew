@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Button } from "../../kit/Button";
 import { onScreen } from "../../kit/onScreen";
 import { Segmented } from "../../kit/Segmented";
 import { Waiting } from "../../kit/Waiting";
 import { fileKey, type FilePlace } from "../../lib/filePlace";
+import { viewOf } from "../../lib/fileViews";
 import { fileOf } from "../../lib/paths";
 import { onDiskNews } from "../../state/diskNews";
 import { controlFile, type FileControls } from "../../state/fileControls";
@@ -20,7 +21,10 @@ import { Problem } from "./Problem";
 import { Reading } from "./Reading";
 import { Says } from "./Says";
 import { Steps } from "./Steps";
+import { Viewed } from "./Viewed";
 import "./files.css";
+
+const SheetPage = lazy(() => import("./SheetPage"));
 
 type FilePageProps = { workspaceId: string; side: TabSide; file: FilePlace };
 
@@ -30,6 +34,12 @@ export default function FilePage(props: FilePageProps) {
   // The text of an SVG is written in by whoever knows it: it is a picture first.
   const as = readsAs(name);
   const [drawn, setDrawn] = useState(() => as === "picture" && !isUnsaved(fileKey(props.file)));
+  if (viewOf(name))
+    return (
+      <Frame {...props} controls={null} end={null}>
+        <Viewed {...props} />
+      </Frame>
+    );
   if (!drawn) return <Written {...props} as={as === "picture" ? null : as} {...(as === "picture" && { onRead: () => setDrawn(true) })} />;
   return (
     <Frame {...props} controls={null} end={/\.svg$/i.test(name) && <Modes mode="read" onChange={() => setDrawn(false)} />}>
@@ -74,7 +84,8 @@ function Written({ workspaceId, side, file, as, onRead }: FilePageProps & { as: 
   // A line that is asked for is one of its text.
   const aimed = useFileTabs((state) => key in state.aims);
   const [starts] = useState<Mode>(() => (isUnsaved(key) ? "edit" : "read"));
-  const mode = as === null || aimed ? "edit" : (chosen ?? starts);
+  // A sheet is written in as it is read.
+  const mode = as !== "page" || aimed ? "edit" : (chosen ?? starts);
 
   const { envId } = file;
   useEffect(
@@ -104,7 +115,7 @@ function Written({ workspaceId, side, file, as, onRead }: FilePageProps & { as: 
   };
   useEffect(() => controlFile(`file:${key}`, controls));
 
-  const read = as !== null || onRead !== undefined;
+  const read = as === "page" || onRead !== undefined;
   return (
     <Frame
       workspaceId={workspaceId}
@@ -127,10 +138,14 @@ function Written({ workspaceId, side, file, as, onRead }: FilePageProps & { as: 
           <Waiting />
         ) : stage ? (
           <Problem workspaceId={workspaceId} side={side} file={file} problem={stage} onAgain={() => doc.look()} onPutBack={doc.has ? () => doc.putBack() : undefined} />
+        ) : as === "table" ? (
+          <Suspense fallback={<Waiting />}>
+            <SheetPage doc={doc} name={fileOf(file.path)} comes={arrives} />
+          </Suspense>
         ) : mode === "edit" ? (
           <Editor doc={doc} comes={arrives} />
         ) : (
-          <Reading workspaceId={workspaceId} side={side} doc={doc} name={fileOf(file.path)} file={file} table={as === "table"} />
+          <Reading workspaceId={workspaceId} side={side} doc={doc} name={fileOf(file.path)} file={file} />
         )}
         <Says workspaceId={workspaceId} side={side} doc={doc} />
       </div>

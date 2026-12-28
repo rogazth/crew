@@ -43,7 +43,7 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("crew-agent-browser-{name}-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-agent-browser-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }

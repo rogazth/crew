@@ -1,0 +1,63 @@
+@import "../../words.css";
+
+/* The field once it draws what is written (richField.ts): the same measures as the plain one before it (composer.css). */
+.write-grow .cm-editor {
+  display: flex;
+  min-height: 44px;
+  max-height: 220px;
+  outline: none;
+
+  .cm-scroller {
+    flex: 1;
+    overflow: hidden auto;
+    font: inherit;
+    line-height: 22px;
+    scrollbar-width: none;
+    overscroll-behavior: contain;
+  }
+  .cm-content {
+    min-height: 44px;
+    padding: 0;
+    caret-color: var(--t1);
+  }
+  .cm-line {
+    padding: 0;
+  }
+  .cm-placeholder {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--t3);
+    text-overflow: ellipsis;
+    vertical-align: top;
+    white-space: nowrap;
+  }
+  .cm-dropCursor {
+    border-left: 1.5px solid var(--t1);
+  }
+
+  /* A block of code. Its fences are quiet, and its ground goes from one to the other. */
+  .write-fence {
+    padding-inline: 10px;
+    background: var(--box);
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+  .write-fence[data-edge="first"] {
+    border-radius: 8px 8px 0 0;
+    color: var(--faint);
+  }
+  .write-fence[data-edge="last"] {
+    border-radius: 0 0 8px 8px;
+    color: var(--faint);
+  }
+  .write-fence[data-edge="end"] {
+    border-radius: 0 0 8px 8px;
+  }
+  .write-fence .write-quiet {
+    color: inherit;
+  }
+}
+.write-tag[data-on] > .mention {
+  background: var(--select);
+}

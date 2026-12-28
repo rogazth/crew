@@ -1039,6 +1039,7 @@ pub fn tool_detail(item: &Map<String, Value>) -> Option<ToolDetail> {
     match string_field(Some(item), "type").as_deref() {
         Some("command_execution") => Some(ToolDetail::Command {
             command: unwrap_shell(&string_field(Some(item), "command")?),
+            description: None,
             exit_code: item.get("exit_code").and_then(Value::as_i64).map(|code| code as i32),
             output: output_text(item.get("aggregated_output")),
         }),
@@ -1579,7 +1580,12 @@ mod protocol_tests {
         let row = exec_item(item.as_object().unwrap()).unwrap();
         assert_eq!(
             tool_detail(&row),
-            Some(ToolDetail::Command { command: "cargo test".into(), exit_code: Some(101), output: Some("1 failed\n".into()) })
+            Some(ToolDetail::Command {
+                command: "cargo test".into(),
+                description: None,
+                exit_code: Some(101),
+                output: Some("1 failed\n".into())
+            })
         );
         assert_eq!(completed_tool_status(&row), crew_protocol::ToolStatus::Failed);
         assert!(exec_item(json!({ "type": "reasoning", "id": "r" }).as_object().unwrap()).is_none());
@@ -1781,13 +1787,23 @@ mod tests {
                     call_id: "c1".into(),
                     name: "bash".into(),
                     title: "ls -la".into(),
-                    detail: Some(ToolDetail::Command { command: "ls -la".into(), exit_code: None, output: None }),
+                    detail: Some(ToolDetail::Command {
+                        command: "ls -la".into(),
+                        description: None,
+                        exit_code: None,
+                        output: None
+                    }),
                 },
                 HarnessEvent::ToolUpdated {
                     call_id: "c1".into(),
                     title: Some("ls -la".into()),
                     status: None,
-                    detail: Some(ToolDetail::Command { command: "ls -la".into(), exit_code: Some(0), output: None }),
+                    detail: Some(ToolDetail::Command {
+                        command: "ls -la".into(),
+                        description: None,
+                        exit_code: Some(0),
+                        output: None
+                    }),
                 },
                 HarnessEvent::ToolUpdated {
                     call_id: "c1".into(),

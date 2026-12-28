@@ -1,76 +1,69 @@
-import { useEffect, useState } from "react";
-import { AccessChip } from "../../kit/AccessChip";
+import { useEffect } from "react";
 import { ahead, useAhead } from "../../kit/ahead";
-import { Chip } from "../../kit/Chip";
 import { Icon } from "../../kit/Icon";
 import { Logo } from "../../kit/Logo";
-import { ModelChip } from "../../kit/ModelChip";
+import { FIELD } from "../../kit/popup";
 import { envOfSession } from "../../lib/client/registry";
 import { crewHost } from "../../lib/host";
 import { iconSrc } from "../../lib/icons";
-import type { Choice } from "../../lib/models";
-import { useChatMachine } from "../../state/chatMachine";
-import { useComposing } from "../../state/composer";
 import { keepConnectors, keeperOf, useConnectors } from "../../state/connectors";
 import { machineIcon, machineName } from "../../state/machines";
-import { agentsOn, choose, readAgent, useAgents, useChoice } from "../../state/models";
+import { readAgent, useChoice } from "../../state/models";
 import { useSessions } from "../../state/sessions";
-import { openSettings } from "../../state/settings";
-import { Part } from "./Part";
+import { Labelled } from "../newBot/Labelled";
+import { ModelField } from "../newBot/ModelField";
+import { PermissionsField } from "../newBot/PermissionsField";
+import { goToConnectors } from "./go";
+import type { Running } from "./useRunning";
 
 const MENU = ahead(() => import("./Models"));
 /** How many logos are shown. */
 const LOGOS = 5;
 
-/** What it runs with, in one line: its model, what it may do without asking, where it is and what it can use. A change is made at once. */
-export function RunsWith({ sessionId }: { sessionId: string }) {
+/** What it runs with: its model, what it may do without asking, where it is, which stays, and what it can use. */
+export function RunsWith({ sessionId, running: { change }, disabled }: { sessionId: string; running: Running; disabled: boolean }) {
   const env = envOfSession(sessionId);
   const choice = useChoice(sessionId);
-  const listed = useAgents((state) => agentsOn(state, env).listed);
-  const off = useChatMachine(sessionId) !== null;
-  const [open, setOpen] = useState<"model" | "access" | null>(null);
-  // What goes wrong is said by the chat too: here, once something was changed from here.
-  const [tried, setTried] = useState(false);
-  const problem = useComposing((state) => (tried ? state.problems[sessionId] : null));
   useAhead(MENU);
   useEffect(() => readAgent(env, choice.provider), [env, choice.provider]);
-  const change = (to: (choice: Choice) => Choice) => {
-    setTried(true);
-    void choose(sessionId, to);
-  };
   return (
-    <Part name="Runs with">
-      {/* What the first one says starts where the rest of the page does. */}
-      <div className="-mx-2 flex flex-wrap items-center gap-x-0.5 gap-y-1">
-        <ModelChip choice={choice} listed={listed} disabled={off} open={open === "model"} onOpen={(on) => setOpen(on ? "model" : null)} align="start">
-          <MENU.Part sessionId={sessionId} onChange={change} onDone={() => setOpen(null)} />
-        </ModelChip>
-        <AccessChip value={choice.autonomy} disabled={off} open={open === "access"} onOpen={(on) => setOpen(on ? "access" : null)} onChange={(autonomy) => change((held) => ({ ...held, autonomy }))} />
-        <span title={`It works on ${machineName(env)}`} className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-t2">
-          <Icon name={machineIcon(env)} size={14} />
+    <div role="group" aria-label="Runs with" className="grid grid-cols-2 gap-x-3 gap-y-5">
+      <Labelled name="Model">
+        <ModelField envId={env} choice={choice} disabled={disabled} menu={(onDone) => <MENU.Part sessionId={sessionId} onChange={change} onDone={onDone} />} />
+      </Labelled>
+      <Labelled name="Permissions">
+        <PermissionsField value={choice.autonomy} disabled={disabled} onChange={(autonomy) => change((held) => ({ ...held, autonomy }))} />
+      </Labelled>
+      <Labelled name="Machine">
+        <span title={machineName(env)} className="flex h-8 min-w-0 items-center gap-2 text-t2">
+          <Icon name={machineIcon(env)} size={15} className="flex-none text-quiet" />
           <span className="truncate">{machineName(env)}</span>
         </span>
+      </Labelled>
+      <Labelled name="Connectors">
         <Connectors sessionId={sessionId} env={env} />
-      </div>
-      {problem && (
-        <p role="alert" className="text-label text-bad">
-          {problem}
-        </p>
-      )}
-    </Part>
+      </Labelled>
+    </div>
   );
 }
 
-/** They are its workspace's, so they are changed in Settings. */
+/** They are its workspace's, so they are changed there. */
 function Connectors({ sessionId, env }: { sessionId: string; env: string }) {
   const workspaceId = useSessions((state) => state.rows[sessionId]?.workspaceId ?? "");
   const accounts = useConnectors((state) => state[keeperOf(env)]?.list);
   useEffect(() => keepConnectors(env), [env]);
-  if (!accounts) return null;
-  const on = accounts.filter(({ workspaces }) => workspaces === null || workspaces.includes(workspaceId));
+  const on = accounts?.filter(({ workspaces }) => workspaces === null || workspaces.includes(workspaceId)) ?? [];
+  const names = on.map(({ connector }) => connector).join(", ");
   return (
-    <Chip title="Connectors" aria-label="Connectors" onClick={() => openSettings("connectors", env)} picture={on.length === 0 && <Icon name="connectors" size={14} />}>
-      {on.length === 0 ? "Connectors" : on.slice(0, LOGOS).map(({ id, connector, logo }) => <Logo key={id} name={connector} image={logo && iconSrc(logo, crewHost() !== undefined)} size={15} />)}
-    </Chip>
+    <button type="button" aria-label={`Connectors: ${names || "None"}`} title={names || undefined} className={`${FIELD} w-full`} onClick={() => goToConnectors(workspaceId, env)}>
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        {on.slice(0, LOGOS).map(({ id, connector, logo }) => (
+          <Logo key={id} name={connector} image={logo && iconSrc(logo, crewHost() !== undefined)} size={15} />
+        ))}
+        {on.length > LOGOS && <span className="text-small text-t3">+{on.length - LOGOS}</span>}
+        {accounts && on.length === 0 && <span className="text-t3">None</span>}
+      </span>
+      <Icon name="chevron-right" size={14} className="flex-none text-t3" />
+    </button>
   );
 }

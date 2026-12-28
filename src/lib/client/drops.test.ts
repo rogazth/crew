@@ -151,9 +151,9 @@ describe("DropWatch", () => {
 
 describe("dropText", () => {
   it("says after what the machine did not come back", () => {
-    expect(dropText({ envId: "x", kind: "lost", cause: null })).toBe("Lost the connection. Crew keeps trying.");
-    expect(dropText({ envId: "x", kind: "lost", cause: "restart" })).toBe("Didn't come back after the restart. Crew keeps trying.");
-    expect(dropText({ envId: "x", kind: "lost", cause: "update" })).toBe("Didn't come back after the update. Crew keeps trying.");
+    expect(dropText({ envId: "x", kind: "lost", cause: null })).toBe("Lost the connection. Still trying.");
+    expect(dropText({ envId: "x", kind: "lost", cause: "restart" })).toBe("Didn’t come back after the restart. Still trying.");
+    expect(dropText({ envId: "x", kind: "lost", cause: "update" })).toBe("Didn’t come back after the update. Still trying.");
     expect(dropText({ envId: "x", kind: "back", cause: "restart" })).toBe("Back online");
   });
 });

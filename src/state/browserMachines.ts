@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { machineAliases, type MachineRoute } from "../lib/browser/machines";
 import { getLinks, homeEnvOf, linkOf, LOCAL, subscribeLinks } from "../lib/client/registry";
 import { browserHost, crewHost } from "../lib/host";
@@ -13,11 +14,11 @@ let said = "";
 /** Asked each time more is known. */
 const waiting = new Set<() => void>();
 
-/** What each machine's `localhost` is called here: `<alias>.localhost` (lib/browser/machines.ts). This computer's needs no other name. */
-function aliases(): Map<string, string> {
-  const named = getLinks().flatMap(({ id, name, info }) => (id !== LOCAL ? { id, name } : isAway ? { id, name: info?.hostname ?? "crew" } : []));
-  return machineAliases(named);
-}
+/** The machines whose `localhost` needs another name here: this computer's does not. */
+const others = () => getLinks().flatMap(({ id, name, info }) => (id !== LOCAL ? { id, name } : isAway ? { id, name: info?.hostname ?? "crew" } : []));
+
+/** What each one's is called: `<alias>.localhost` (lib/browser/machines.ts). */
+const aliases = (): Map<string, string> => machineAliases(others());
 
 /** Main hears where each one is reached, when that changes. */
 function sayRoutes() {
@@ -54,6 +55,18 @@ export function machineOfAlias(alias: string): string {
   const found = [...aliases()].find(([, name]) => name === alias);
   return found ? machineName(found[0]) : alias;
 }
+
+const hearNames = (hear: () => void) => {
+  waiting.add(hear);
+  return () => void waiting.delete(hear);
+};
+
+/** The name of the machine `alias` stands for, or null while it is no machine's: `app.localhost` is this computer's. */
+export const useMachineNamed = (alias: string | null): string | null =>
+  useSyncExternalStore(hearNames, () => {
+    const found = [...aliases()].find(([, one]) => one === alias)?.[0];
+    return found === undefined ? null : (others().find(({ id }) => id === found)?.name ?? null);
+  });
 
 /** The machine a page is on: the one it was opened for, or its workspace's usual one. */
 export const envOfPage = (workspaceId: string, envId?: string) => envId ?? homeEnvOf(workspaceId);

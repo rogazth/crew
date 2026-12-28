@@ -36,6 +36,8 @@ export class Connection {
   /** The id this machine gives itself, and what its daemon can do; none from one too old to say. */
   node: string | null = null;
   caps: string[] = [];
+  /** All that can be asked of it. Null from one too old to say, and before the first hello. */
+  methods: ReadonlySet<string> | null = null;
   /** Why the last attempt failed, in words for Settings. Cleared once online. */
   error: string | null = null;
   /** Set when this daemon speaks a protocol the local one does not. */
@@ -158,7 +160,7 @@ export class Connection {
   }
 
   private call<T>(method: string, send: (ws: WebSocket, id: number) => void): Promise<T> {
-    if (this.mismatch) return Promise.reject(new Error("This machine needs an update. Update it in Settings › Machines."));
+    if (this.mismatch) return Promise.reject(new Error("This machine can’t be reached."));
     if (this.failFast && this.status === "offline" && !this.opened) {
       // The method and the machine, never the params.
       if (this.refused++ === 0) trace.warn("request.machine_down", { machine: this.envId, method });
@@ -499,6 +501,7 @@ export class Connection {
         this.version = hello.version;
         this.node = hello.node ?? null;
         this.caps = hello.caps ?? [];
+        this.methods = hello.methods ? new Set(hello.methods) : null;
         this.onHello?.(hello);
         this.onChange?.();
       }

@@ -541,9 +541,34 @@ pub fn inspect_folder(path: &str) -> Result<Inspected, String> {
     if !folder.is_dir() {
         return Err(format!("{name} is a file, not a folder"));
     }
+    if let Some(why) = too_much(&real(folder)) {
+        return Err(why);
+    }
     let (key, _, origin, _) = describe_chosen(folder, "");
     let key = Some(key).filter(|_| origin == "linked");
     Ok(Inspected { name, key, origin: origin.into() })
+}
+
+/// Why a folder can't be a workspace's, wherever it was picked: agents work in all of it. The disk, the home or what
+/// holds it have Crew's own files inside; the system's top folders and what the kernel makes up are nobody's work.
+/// What is deeper, as `/etc/nginx` or `/var/www/site`, is for whoever has it to say.
+fn too_much(folder: &Path) -> Option<String> {
+    const SYSTEM: &str =
+        "Applications Library bin etc lib lib64 opt private private/etc private/var run sbin usr usr/bin usr/lib usr/sbin var";
+    const KERNEL: &[&str] = &["/System", "/boot", "/dev", "/proc", "/sys"];
+    let holds = |inner: &Path| real(inner).starts_with(folder);
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
+    let crew = crate::paths::layout();
+    if folder.parent().is_none() || home.is_some_and(|home| holds(&home)) || holds(&crew.data) || holds(&crew.workspaces) {
+        return Some("Crew keeps its own files inside that folder. Pick a smaller folder in it".into());
+    }
+    let theirs = [&crew.work, &crew.workspaces, &crew.home_folder];
+    if folder.starts_with(real(&crew.data)) && !theirs.iter().any(|dir| folder.starts_with(real(dir))) {
+        return Some("That folder is where Crew keeps its own files. Pick another one".into());
+    }
+    let system =
+        SYSTEM.split(' ').any(|dir| folder == Path::new("/").join(dir)) || KERNEL.iter().any(|dir| folder.starts_with(dir));
+    system.then(|| "That folder is the system's. Pick another one".into())
 }
 
 /// Checks an address to clone: it must name a repository.
@@ -2245,7 +2270,7 @@ mod tests {
     }
 
     fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-{tag}-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-{tag}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::canonicalize(dir).expect("real")
     }
@@ -3731,6 +3756,24 @@ mod tests {
         assert!(root.join("mine/theirs.md").exists());
     }
 
+    #[test]
+    fn a_folder_with_too_much_in_it_is_refused() {
+        let home = std::env::var("HOME").unwrap();
+        for folder in ["/", "/etc", "/usr", "/proc/self", "/dev", &home, &format!("{home}/.."), &format!("{home}/../..")] {
+            if Path::new(folder).is_dir() {
+                assert!(inspect_folder(folder).is_err_and(|why| why.contains("Pick")), "{folder}");
+            }
+        }
+        let crew = crate::paths::layout();
+        std::fs::create_dir_all(crew.data.join("media")).unwrap();
+        std::fs::create_dir_all(crew.workspaces.join("one/site")).unwrap();
+        for ours in [&crew.data, &crew.data.join("media"), &crew.workspaces] {
+            assert!(inspect_folder(&text(ours)).is_err(), "{ours:?}");
+        }
+        assert!(inspect_folder(&text(&crew.workspaces.join("one/site"))).is_ok());
+        assert!(inspect_folder(&text(&temp("small"))).is_ok());
+    }
+
     /// A folder inside a repository is linked alone; one copied by an earlier
     /// Crew is not linked as well.
     #[test]
@@ -3847,7 +3890,7 @@ mod migration_tests {
 
     #[test]
     fn a_database_from_before_roots_keeps_every_folder_where_it_was() {
-        let root = std::env::temp_dir().join(format!("crew-v64-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::root().join(format!("crew-v64-{}", uuid::Uuid::new_v4()));
         let at = |rel: &str| root.join(rel);
         for dir in [
             "home",

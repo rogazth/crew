@@ -16,30 +16,23 @@ type Faces = {
 
 const useFaces = create<Faces>()(() => ({ style: botAvatarSetting.fallback, chosen: {}, loaded: {} }));
 
-function draw({ style, loaded }: Faces, face: BotFace | undefined, seed: string, awake: boolean): string | null {
-  const id = face?.style ?? style;
-  const drawn = loaded[id];
-  return drawn ? avatarUri(id, drawn, face?.seed ?? seed, awake) : null;
-}
+/** A face as an image, and how much larger than its place it is drawn. Null until its style has loaded. */
+export type Face = { drawn: string | null; by: number };
 
-/** A bot's face as an image, awake while it works; null until its style has loaded. */
-export const useFace = (sessionId: string, awake: boolean): string | null => useFaces((state) => draw(state, state.chosen[sessionId], sessionId, awake));
-
-/** The face a seed draws, for no bot yet. */
-export const useSeedFace = (seed: string): string | null => useFaces((state) => draw(state, undefined, seed, false));
-
-/** The same one awake and whole, and how much larger than its place it is drawn. */
-export function useBigFace(seed: string): { drawn: string | null; by: number } {
-  const style = useFaces((state) => state.style);
-  const drawn = useFaces(({ loaded }) => (loaded[style] ? avatarUri(style, loaded[style], seed, true, true) : null));
-  return { drawn, by: uncut(style) };
-}
-
-/** A bot's own, whole, awake or at rest. */
-export function useOwnFace(sessionId: string, awake: boolean): { drawn: string | null; by: number } {
+/** A bot's face, awake while it works. */
+export function useFace(sessionId: string, awake: boolean): Face {
   const style = useFaces((state) => state.chosen[sessionId]?.style ?? state.style);
   const seed = useFaces((state) => state.chosen[sessionId]?.seed ?? sessionId);
-  const drawn = useFaces(({ loaded }) => (loaded[style] ? avatarUri(style, loaded[style], seed, awake, true) : null));
+  return useDrawn(style, seed, awake);
+}
+
+/** The face a seed draws, for no bot yet. */
+export function useSeedFace(seed: string, awake: boolean): Face {
+  return useDrawn(useFaces((state) => state.style), seed, awake);
+}
+
+function useDrawn(style: BotAvatarId, seed: string, awake: boolean): Face {
+  const drawn = useFaces(({ loaded }) => (loaded[style] ? avatarUri(style, loaded[style], seed, awake) : null));
   return { drawn, by: uncut(style) };
 }
 

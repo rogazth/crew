@@ -13,3 +13,8 @@ it("puts another session's tab in the same place, open if it was, with the way b
   expect(swapTab(sides, "session:a", tab("x")).middle).toEqual(strip("b", ["x", "b", "c"], ["x"]));
   expect([...openIn({ w: swapTab(sides, "session:d", tab("x")) })]).toEqual(["a", "b", "c", "x"]);
 });
+
+it("puts it in the way back to a closed one too", () => {
+  const sides: Sides = { middle: strip("a", ["a"]), right: strip("d", ["d"]), reopen: [{ tab: tab("b"), side: "middle", at: 1 }] };
+  expect(swapTab(sides, "session:b", tab("x"))).toEqual({ ...sides, reopen: [{ tab: tab("x"), side: "middle", at: 1 }] });
+});

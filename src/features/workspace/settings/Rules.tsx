@@ -1,16 +1,17 @@
 import { useState, type KeyboardEvent } from "react";
 import { Button } from "../../../kit/Button";
-import { CancelEdit } from "../../../kit/CancelEdit";
 import { Card, CardRow } from "../../../kit/Card";
+import { Empty } from "../../../kit/Empty";
 import { TextField } from "../../../kit/Field";
+import { FormField } from "../../../kit/Form";
+import { Icon } from "../../../kit/Icon";
 import { IconButton } from "../../../kit/IconButton";
-import { Note } from "../../../kit/Note";
 import { Page, PageHead } from "../../../kit/Page";
 import { passFocus } from "../../../kit/passFocus";
 import { Waiting } from "../../../kit/Waiting";
 import { failureText } from "../../../lib/failure";
 import { readProfile, saveProfile, tidyRule, useWatchedProfile } from "../../../state/workspaceProfile";
-import { discard, leaving, stay, type, useEdit } from "./edit";
+import { leaving, type, useEdit } from "./edit";
 
 /** What everyone who works in a workspace is told. One is written in its own place, and is a rule once it is saved. */
 export function Rules({ workspaceId }: { workspaceId: string }) {
@@ -39,34 +40,36 @@ export function Rules({ workspaceId }: { workspaceId: string }) {
     if (await save(typed.id === null ? { add: [body] } : { edit: [{ id: typed.id, body }] })) type(null);
   };
   const form = typed && <RuleForm problem={problem} saving={saving} onSave={() => void keep()} />;
+  const none = typeof profile === "object" && profile.rules.length === 0;
+  const add = (
+    // The one being written has the main button.
+    <Button look={typed ? "raised" : "main"} icon="plus" disabled={typeof profile !== "object" || typed?.id === null} onClick={() => write(null)}>
+      Add rule
+    </Button>
+  );
 
   return (
     <Page label="Rules" lands={typed === null}>
-      <PageHead title="Rules">
-        <Button icon="plus" disabled={typeof profile !== "object" || typed?.id === null} onClick={() => write(null)}>
-          Add rule
-        </Button>
-      </PageHead>
+      <PageHead title="Rules">{typeof profile === "object" && (!none || typed) && add}</PageHead>
       {profile === undefined && <Waiting />}
       {profile === "failed" && (
-        <div className="mt-5">
-          <Note>
-            Could not load the rules
-            <Button small onClick={() => void readProfile(workspaceId)}>
-              Try again
-            </Button>
-          </Note>
-        </div>
+        <Empty of="page" lead={<Icon name="rules" />} title="Could not load the rules">
+          <Button onClick={() => void readProfile(workspaceId)}>Try again</Button>
+        </Empty>
       )}
       {typeof profile === "object" && (
-        <div className="mt-5 flex flex-col gap-4">
+        <div className="mt-5 flex flex-1 flex-col gap-4">
           {problem && !typed && (
             <p role="alert" className="text-label text-bad wrap-anywhere">
               {problem}
             </p>
           )}
           {typed?.id === null && form}
-          {profile.rules.length === 0 && !typed && <Note>No rules yet</Note>}
+          {none && !typed && (
+            <Empty of="page" lead={<Icon name="rules" />} title="No rules yet">
+              {add}
+            </Empty>
+          )}
           <Card role="list" aria-label="Rules">
             {profile.rules.map(({ id, body }) =>
               typed?.id === id ? (
@@ -99,7 +102,6 @@ export function Rules({ workspaceId }: { workspaceId: string }) {
 
 function RuleForm({ problem, saving, onSave }: { problem: string | null; saving: boolean; onSave: () => void }) {
   const typed = useEdit((state) => (state.typed?.of === "rule" ? state.typed : null));
-  const asking = useEdit((state) => state.asking !== null);
   if (!typed) return null;
   const able = tidyRule(typed.now) !== "" && tidyRule(typed.now) !== tidyRule(typed.was);
   const leave = () => void leaving(() => type(null));
@@ -117,14 +119,15 @@ function RuleForm({ problem, saving, onSave }: { problem: string | null; saving:
   };
   return (
     <div onKeyDown={press} className="flex flex-col gap-2">
-      <TextField
-        autoFocus
-        aria-label={typed.id === null ? "New rule" : "Rule"}
-        placeholder="Reply to me in Spanish."
-        value={typed.now}
-        onFocus={({ currentTarget: field }) => field.setSelectionRange(field.value.length, field.value.length)}
-        onChange={(event) => type({ ...typed, now: event.target.value })}
-      />
+      <FormField name={typed.id === null ? "New rule" : "Rule"}>
+        <TextField
+          autoFocus
+          placeholder="What every agent here must follow"
+          value={typed.now}
+          onFocus={({ currentTarget: field }) => field.setSelectionRange(field.value.length, field.value.length)}
+          onChange={(event) => type({ ...typed, now: event.target.value })}
+        />
+      </FormField>
       <div className="flex items-center justify-end gap-2">
         {problem && (
           <p role="alert" className="mr-auto text-label text-bad wrap-anywhere">
@@ -132,7 +135,9 @@ function RuleForm({ problem, saving, onSave }: { problem: string | null; saving:
           </p>
         )}
         <span className="flex gap-2">
-          <CancelEdit question="Discard this rule?" asking={asking} onLeave={leave} onStay={stay} onDiscard={discard} />
+          <Button look="quiet" onClick={leave}>
+            Cancel
+          </Button>
           <Button look="main" busy={saving} disabled={!able} onClick={onSave}>
             Save
           </Button>

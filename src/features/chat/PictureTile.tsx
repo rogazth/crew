@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useNear } from "../../kit/useNear";
+import { carries } from "../../state/carry";
 import { useSmall, type Source } from "../../state/thumbnails";
 import type { Shown } from "../../state/viewer";
 import { PressPicture } from "./PressPicture";
@@ -10,7 +11,7 @@ export function PictureTile({ sessionId, picture, strip = false, children }: { s
   const small = useSmall(picture.source, near);
   if (small === null) return children ? <span ref={ref}>{children}</span> : null;
   return (
-    <span ref={ref} className={strip ? "pic-tile pic-strip" : "pic-tile"}>
+    <span ref={ref} className={strip ? "pic-tile pic-strip" : "pic-tile"} {...carries({ envId: picture.source.env, path: picture.source.path, name: picture.file, size: null, at: picture.source.at ?? null, folder: false })}>
       <PressPicture sessionId={sessionId} picture={picture} ground={small?.ground ?? null}>
         {small && <img src={small.url} alt="" draggable={false} />}
       </PressPicture>

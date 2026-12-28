@@ -1,10 +1,10 @@
 import type { PointerEvent as Press } from "react";
+import { flushSync } from "react-dom";
+import { scrollAtEdge } from "./edge";
 import { pull, type Held } from "./pull";
 
 /** How far up or down the row goes before it moves: a pull to a side is still a click on it. */
 const PULL = 5;
-/** Held this near an end of a list that scrolls, it scrolls. */
-const EDGE = 24;
 const LAND_MS = 200;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -23,7 +23,8 @@ function lift(row: HTMLElement, y: number, onDrop: (from: number, to: number) =>
   const list = row.parentElement!;
   const rows = [...list.querySelectorAll<HTMLElement>(":scope > [data-sortable]")];
   const from = rows.indexOf(row);
-  const height = row.offsetHeight;
+  // From one row to the next, with the gap between them.
+  const height = rows.length > 1 ? rows[1]!.offsetTop - rows[0]!.offsetTop : row.offsetHeight;
   const start = y + list.scrollTop;
   let to = from;
   let held = false;
@@ -48,13 +49,21 @@ function lift(row: HTMLElement, y: number, onDrop: (from: number, to: number) =>
       list.dataset.sorting = "";
       row.dataset.held = "";
     }
-    const { top, bottom } = list.getBoundingClientRect();
-    if (y > bottom - EDGE) list.scrollTop += 8;
-    if (y < top + EDGE) list.scrollTop -= 8;
     place(Math.max(-from * height, Math.min((rows.length - 1 - from) * height, by)));
   };
 
+  // On each frame, not on each move: the list may be scrolling under a pointer that is still.
+  let then = performance.now();
+  let next = 0;
+  const step = (now: number) => {
+    next = requestAnimationFrame(step);
+    if (held && scrollAtEdge(list, "y", at.y, now - then)) move(at.x, at.y);
+    then = now;
+  };
+  next = requestAnimationFrame(step);
+
   const land = (drop: boolean) => {
+    cancelAnimationFrame(next);
     if (!held) {
       // `pull` keeps the release's own click from the row.
       if (drop && row.contains(document.elementFromPoint(at.x, at.y))) row.click();
@@ -66,11 +75,41 @@ function lift(row: HTMLElement, y: number, onDrop: (from: number, to: number) =>
       () => {
         delete list.dataset.sorting;
         for (const other of rows) other.style.transform = "";
-        if (to !== from) onDrop(from, to);
+        if (to !== from) put(row, () => onDrop(from, to));
       },
       calm() ? 0 : LAND_MS,
     );
   };
 
   return { to: move, land };
+}
+
+/** Draws what `change` does with a row that has its menu's light. The menu knows the lit one by its place, and a moment later finds another
+ *  there: focused anew, before that is seen, it hears which one it is. */
+function put(row: HTMLElement, change: () => void) {
+  const lost = new MutationObserver(() => {
+    if (row.hasAttribute("data-highlighted")) return;
+    lost.disconnect();
+    row.blur();
+    row.focus({ preventScroll: true });
+  });
+  lost.observe(row, { attributeFilter: ["data-highlighted"] });
+  setTimeout(() => lost.disconnect(), LAND_MS);
+  flushSync(change);
+  row.focus({ preventScroll: true });
+}
+
+/** Puts one of its rows elsewhere without a drag, with the keys: `change` says it to the state, and each row glides from where it was. The one moved keeps the focus. */
+export function step(row: HTMLElement, change: () => void) {
+  const list = row.parentElement!;
+  const rows = [...list.querySelectorAll<HTMLElement>(":scope > [data-sortable]")];
+  const was = rows.map((one) => one.offsetTop);
+  put(row, change);
+  row.scrollIntoView({ block: "nearest" });
+  if (calm()) return;
+  const easing = getComputedStyle(row).getPropertyValue("--ease");
+  rows.forEach((one, at) => {
+    const by = was[at]! - one.offsetTop;
+    if (by) one.animate({ transform: [`translateY(${by}px)`, "none"] }, { duration: LAND_MS, easing });
+  });
 }

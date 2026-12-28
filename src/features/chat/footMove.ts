@@ -10,18 +10,31 @@ export type FootMove = {
 /** Knows where the foot of a chat is, however the page changes size, so that it can be moved from there. */
 export function footMove(chat: HTMLElement): FootMove {
   const foot = chat.querySelector<HTMLElement>(".chat-foot")!;
-  let top = foot.offsetTop;
-  const watch = new ResizeObserver(() => (top = foot.offsetTop));
+  const under = () => chat.querySelector<HTMLElement>(".chat-under");
+  let [top, lower] = [0, 0];
+  // A new session's page may have more than its height has room for, and scrolls.
+  const look = () => {
+    top = foot.offsetTop - chat.scrollTop;
+    lower = (under()?.offsetTop ?? 0) - chat.scrollTop;
+  };
+  look();
+  const watch = new ResizeObserver(look);
   watch.observe(chat);
   watch.observe(foot);
+  chat.addEventListener("scroll", look, { passive: true });
   return {
     go: () => {
       const by = top - foot.offsetTop;
+      // What was under it goes where it was, out of the way of what is said.
+      under()?.style.setProperty("top", `${lower}px`);
       if (by === 0 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       foot.animate({ transform: [`translateY(${by}px)`, "none"] }, MOVE);
       // What is said shows as the foot leaves its place.
       chat.querySelector(".talk")?.animate({ opacity: [0, 1] }, MOVE);
     },
-    stop: () => watch.disconnect(),
+    stop: () => {
+      watch.disconnect();
+      chat.removeEventListener("scroll", look);
+    },
   };
 }

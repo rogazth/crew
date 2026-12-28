@@ -1491,7 +1491,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_config_change_heard_while_one_is_copied_is_asked_for_after_it() {
-        let dir = std::env::temp_dir().join(format!("crewd-vault-sync-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crewd-vault-sync-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(dir.join("crew.sqlite3")).unwrap();
         let grants = Arc::new(crew_core::connectors::vault::MemoryVault::default());

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 const PATTERNS: [&str; 3] = ["temp_dir()", "var(\"HOME\")", "var_os(\"HOME\")"];
 
-const ALLOWED: [(&str, &str); 22] = [
+const ALLOWED: [(&str, &str); 21] = [
     ("crew-core/src/paths.rs", "the layout itself, and the folder a process without one gets"),
     ("crew-core/src/history_import.rs", "the provider CLIs' own transcripts"),
     ("crew-core/src/claude_title.rs", "Claude's own session files"),
@@ -28,9 +28,8 @@ const ALLOWED: [(&str, &str); 22] = [
     ("crew-core/src/agent_accounts.rs", "the default account's Claude folder, which is Claude's own"),
     ("crew-core/src/agent_browser/resolve.rs", "where the user installed Chrome"),
     ("crew-core/src/usage/claude.rs", "the folder a usage probe starts in, where it writes nothing"),
-    ("crew-core/src/usage/tokens.rs", "a folder of its own for one test, in a test-only module"),
     ("crew-core/src/turns/mcp.rs", "the provider CLIs' own configs, to tell when one changed"),
-    ("crew-core/src/prompt_budget.rs", "a folder of its own for each test, in a test-only module"),
+    ("crew-core/src/placement.rs", "the home, which is too much to be a workspace's folder"),
 ];
 
 fn crates_dir() -> PathBuf {
@@ -45,7 +44,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
             if name != "tests" && name != "target" {
                 sources(&path, out);
             }
-        } else if name.ends_with(".rs") && name != "tests.rs" && name != "fakes.rs" {
+        } else if name.ends_with(".rs") && name != "tests.rs" && name != "fakes.rs" && name != "test_dir.rs" {
             out.push(path);
         }
     }

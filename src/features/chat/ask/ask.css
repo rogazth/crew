@@ -1,5 +1,6 @@
 /* What an agent asks, a card, and the row it becomes in the same place and as wide. */
 .ask {
+  container: ask / inline-size;
   width: min(420px, 100%);
   overflow: hidden;
   border-radius: 12px;
@@ -18,7 +19,7 @@
   border-radius: 12px;
   outline: none;
 }
-.ask-card:focus-visible {
+.ask-card[data-tabbed] {
   box-shadow: inset 0 0 0 1px var(--t3);
 }
 /* Between two lines, as wide as what is in the card, and no taller than leaves its title and its answers on the page. */
@@ -29,8 +30,12 @@
     max-height: 45vh;
   }
 }
-.ask-body:has(> :focus-visible) {
-  border-color: var(--t3);
+/* Around it with some room: its words go from edge to edge. */
+.ask-body:has(> [data-tabbed]) {
+  border-color: transparent;
+  outline: 1px solid var(--t3);
+  outline-offset: 4px;
+  border-radius: 1px;
 }
 .ask-choices {
   margin: -4px -8px;
@@ -42,9 +47,11 @@
 .ask-words {
   padding-block: 12px;
   font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 12.5px;
+  line-height: 20px;
   color: var(--t1);
+  /* A line that goes or comes is on its ground from edge to edge, and its sign a little in. */
+  --diff-side: 8px;
 
   pre {
     font: inherit;
@@ -58,7 +65,6 @@
 .ask-words[data-prose] {
   font-family: inherit;
   font-size: 13.5px;
-  line-height: 20px;
 }
 .ask-facts {
   display: grid;
@@ -85,6 +91,28 @@
   min-height: 44px;
   align-items: center;
   gap: 10px;
-  padding: 0 12px;
+  padding: 0 16px;
   border-radius: 12px;
+}
+.ask-what {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t1);
+}
+/* In a narrow place the hour goes, and what was asked has two lines. */
+@container ask (max-width: 380px) {
+  .ask-end time {
+    display: none;
+  }
+  .ask-what {
+    display: -webkit-box;
+    padding-block: 6px;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    text-wrap: pretty;
+    white-space: normal;
+  }
 }

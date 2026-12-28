@@ -24,3 +24,9 @@ type Placed = Shown & { source: Source };
 export const attachedPicture = (blockId: string, { name, path }: Pick<AttachedFile, "name" | "path">, env: string): Placed => ({ id: pictureId(blockId, path), name, file: fileOf(name), source: { env, path } });
 /** One that an agent wrote. */
 export const writtenPicture = (blockId: string, words: string, source: Source): Placed => ({ id: pictureId(blockId, source.path), name: pictureName(words, source.path), file: fileOf(source.path), source });
+
+/** A diagram, drawn as a picture of its own: alone. */
+export function viewDiagram(bytes: Blob, from: HTMLElement) {
+  const picture: Shown = { id: "diagram", name: "Diagram", file: "diagram.svg", bytes };
+  viewPicture({ picture, from, beside: [picture] });
+}

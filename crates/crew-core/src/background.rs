@@ -1590,7 +1590,7 @@ mod tests {
     }
 
     fn temp_store() -> (Store, String) {
-        let dir = std::env::temp_dir().join(format!("crew-bg-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-bg-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("open");
         let ws = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace");

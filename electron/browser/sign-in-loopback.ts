@@ -32,7 +32,7 @@ const BACK_TO_CREW = `<!doctype html>
   p { margin: 0; opacity: .7; }
 </style>
 <h1>Back to Crew</h1>
-<p>Crew is finishing your sign-in. You can close this page.</p>
+<p>Your sign-in is finishing. You can close this page.</p>
 </html>
 `;
 
@@ -153,7 +153,7 @@ export class LoopbackSignIns {
     this.listening = null;
     const message =
       error.code === "EADDRINUSE"
-        ? `Port ${this.port} on this Mac is in use, and the sign-in needs it to come back to Crew. Quit whatever holds it (another copy of Crew, maybe) and try again.`
+        ? `Port ${this.port} on this Mac is in use, and the sign-in needs it. Quit whatever holds it (another copy of this app, maybe) and try again.`
         : `Couldn’t wait for the sign-in on port ${this.port} (${error.code ?? "unknown error"}). Try again.`;
     for (const state of [...this.pending.keys()]) this.settle(state, { kind: "failed", message });
   }

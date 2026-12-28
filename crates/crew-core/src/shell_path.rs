@@ -220,7 +220,7 @@ mod tests {
 
     /// A folder holding an `opencode` that prints `line` and nothing else.
     fn opencode_folder(line: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-shell-path-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-shell-path-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("folder");
         crate::fakes::install(&dir, "opencode", &format!("#!/bin/sh\necho '{line}'\n"));
         dir
@@ -245,14 +245,14 @@ mod tests {
 
     #[test]
     fn with_no_opencode_the_error_gives_the_install_command() {
-        let empty = std::env::temp_dir().join(format!("crew-shell-path-{}", uuid::Uuid::new_v4()));
+        let empty = crate::test_dir::root().join(format!("crew-shell-path-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&empty).expect("folder");
         assert_eq!(opencode_in(&[empty]).unwrap_err(), OPENCODE_INSTALL);
     }
 
     #[test]
     fn a_version_probe_gives_up_on_a_binary_that_hangs() {
-        let dir = std::env::temp_dir().join(format!("crew-shell-path-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-shell-path-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("folder");
         let hung = crate::fakes::install(&dir, "opencode", "#!/bin/sh\nsleep 10\n");
         let started = Instant::now();

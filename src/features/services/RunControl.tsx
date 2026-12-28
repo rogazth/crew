@@ -2,7 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useRef } from "react";
 import { ButtonGroup, GroupButton } from "../../kit/ButtonGroup";
 import { Icon } from "../../kit/Icon";
-import { MenuItem } from "../../kit/Menu";
+import { MenuHead, MenuItem } from "../../kit/Menu";
 import { More } from "../../kit/More";
 import { POPUP } from "../../kit/popup";
 import type { Service } from "../../lib/services";
@@ -53,12 +53,12 @@ export function RunControl({ service, disabled, held = false, page = false }: Ru
       </GroupButton>
       {several && (
         <Popover.Root>
-          <Popover.Trigger ref={arrow} disabled={disabled} render={<GroupButton icon="chevron-down" label={`Where ${name} runs`} title="Where it runs" />} />
+          <Popover.Trigger ref={arrow} disabled={disabled} render={<GroupButton icon="chevron-down" label={`Where ${name} runs`} data-tip="Where it runs" />} />
           <Popover.Portal>
             {/* Under the whole group, as its menu: in a narrow side it stays inside. */}
             <Popover.Positioner anchor={() => arrow.current?.parentElement ?? null} align="end" sideOffset={6} collisionPadding={8} className="no-drag z-40">
               <Popover.Popup aria-label={`Where ${name} runs`} className={`${POPUP} max-w-80 min-w-56`}>
-                <span className="px-2.5 pt-1.5 pb-1 text-label text-t3">Runs in</span>
+                <MenuHead>Runs in</MenuHead>
                 <div className="flex max-h-72 flex-col overflow-y-auto [scrollbar-width:none]">
                   {spots.map((spot) => (
                     <SpotLine key={spot.place ?? ""} id={id} spot={spot} held={held} />

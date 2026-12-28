@@ -7,6 +7,9 @@
 //   npm run web:design -- --reseed                  → wipes the profile and seeds it again
 //   npm run web:design -- --missing=grok,opencode   → those CLIs read as not installed
 //
+// Its agents are the fakes of e2e/bin, in a home of their own: nothing is run
+// on anyone's account. CREW_REAL_PROVIDERS=1 uses the real CLIs.
+//
 // The main checkout serves on 1421; a linked worktree on a port of its own,
 // worked out from its path so the URL survives a restart, and a profile of its
 // own, so several run at once. Where it serves is printed and kept in

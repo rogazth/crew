@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_worktree_made_and_deleted_outside_is_heard() {
-        let root = std::env::temp_dir().join(format!("crew-wt-watch-{}", std::process::id()));
+        let root = crew_core::test_dir::root().join(format!("crew-wt-watch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();

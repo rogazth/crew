@@ -75,6 +75,40 @@ for (const language of ["ts", "text"])
     if (language === "ts") await waitFor(async () => (await code.locator("[class]").count()) > 0, { message: "it is coloured once nothing is selected" });
   });
 
+test("a diagram and a formula are drawn, with nothing in them that reaches out, and ⌘F finds what they say", async () => {
+  const asked: string[] = [];
+  crew.window.on("request", (request) => asked.push(request.url()));
+  const hostile = 'flowchart LR\n  A[Heron] --> B["<img src=https://away.invalid/a.png onerror=alert(1)>Crane"]\n  C@{ img: "https://away.invalid/b.png", label: "Stork" }\n  click A "https://heron.invalid/c"\n  click B "javascript:alert(1)"\n  style A fill:#080,position:fixed';
+  await answer("Drawn", `Look:\n\n\`\`\`mermaid\n%%{init: {"securityLevel": "loose", "themeCSS": "* { background: url(https://away.invalid/e) }"}}%%\n${hostile}\n\`\`\`\n\nIt costs $5 and $10, and $$\\frac{1}{2}$$ is \\(x^2\\).\n\n\`\`\`mermaid\nflowchart LR\n  A -->\n\`\`\`\n`);
+  const large = talk().getByRole("button", { name: "Open large" });
+  const diagram = talk().locator(".md-diagram");
+  await diagram.waitFor({ timeout: 60_000 });
+  await talk().getByText("This diagram can’t be drawn").waitFor();
+  const inside = await diagram.evaluate((place) => ({
+    says: place.textContent ?? "",
+    odd: [...place.querySelectorAll("*")].filter((one) => /^(?:image|script|style|foreignObject)$/i.test(one.localName) || [...one.attributes].some(({ name, value }) => /^on/i.test(name) || /away\.invalid/.test(value))).length,
+  }));
+  assert.match(inside.says, /Heron/);
+  assert.equal(inside.odd, 0, "only shapes and words");
+  await waitFor(async () => (await talk().locator(".md-formula[data-drawn]").count()) === 2, { message: "both formulas are drawn, and the prices are prices" });
+  assert.deepEqual(asked.filter((url) => url.includes("away.invalid")), []);
+
+  // A link goes where any does: beside, in the window's browser.
+  assert.deepEqual(await diagram.locator("a").evaluateAll((links) => links.map((link) => link.getAttribute("href"))), ["https://heron.invalid/c"]);
+  await large.click();
+  const viewer = crew.window.getByRole("dialog", { name: "Diagram" });
+  await viewer.getByRole("img", { name: "Diagram" }).waitFor();
+  await crew.window.keyboard.press("Escape");
+  await viewer.waitFor({ state: "detached" });
+
+  await page().getByRole("form", { name: "Message" }).click();
+  await crew.window.keyboard.press(`${MOD}+f`);
+  await crew.window.keyboard.type("heron");
+  const count = page().getByRole("search", { name: "Find in chat" }).getByRole("status");
+  await waitFor(async () => (await count.textContent()) === "1 of 1", { message: "it is found" });
+  await crew.window.keyboard.press("Escape");
+});
+
 test("⌘F finds what is in the block that is still being written", async () => {
   const chat = await answer("Long", `\`\`\`ts\nconst walrus = 3;\n\`\`\`\n\n${words(120)}`);
   await talk().getByText("walrus", { exact: false }).waitFor();

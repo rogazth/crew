@@ -1,38 +1,17 @@
+import { useEffect, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "../../kit/Button";
 import { Card } from "../../kit/Card";
-import { Note } from "../../kit/Note";
+import { Empty } from "../../kit/Empty";
+import { SearchField } from "../../kit/Field";
+import { Icon } from "../../kit/Icon";
+import { Page, PageHead } from "../../kit/Page";
+import { Starts } from "../../kit/Starts";
 import { memoriesOf } from "../../lib/memory";
 import { useChatMachine } from "../../state/chatMachine";
-import { useMemory } from "../../state/memory";
-import { changeProfile, goIn, profileOf, useProfiles } from "../../state/profiles";
+import { useMemory, watchMemory } from "../../state/memory";
+import { changeProfile, leaveMemory, write, type Profile } from "../../state/profiles";
 import { MemoryLine, NewMemory } from "./MemoryLine";
-import { Part } from "./Part";
-import { Starts } from "../../kit/Starts";
-
-/** How many of each the profile shows, and where there is little room. */
-const SHOWN = 3;
-const FEW = 2;
-
-/** The last of what it was told and of what it learned. */
-export function Memory({ sessionId }: { sessionId: string }) {
-  const rules = useMemory((state) => state.rules[sessionId]);
-  const { told, learned } = memoriesOf(rules ?? []);
-  const more = told.length > FEW || learned.length > FEW;
-  return (
-    <Part name="Memory" add={rules && <AddMemory sessionId={sessionId} />} onAll={more ? () => goIn(sessionId, { at: "memory" }) : null}>
-      <Memories sessionId={sessionId} most={SHOWN} />
-    </Part>
-  );
-}
-
-export function AddMemory({ sessionId }: { sessionId: string }) {
-  const off = useChatMachine(sessionId) !== null;
-  return (
-    <Button small icon="plus" disabled={off} aria-label="Add to its memory" onClick={() => changeProfile(sessionId, { query: "", writing: { id: null, text: "" } })}>
-      Add
-    </Button>
-  );
-}
+import { Unread } from "./Unread";
 
 /** Beginnings, for who does not know what to tell it. */
 const STARTS = [
@@ -41,50 +20,80 @@ const STARTS = [
   { name: "People it should know", begin: "The people I talk about most are " },
 ];
 
-/** What it remembers: what the person told it, and what it learned by itself, which is to check. `most`: only the last ones of each. */
-export function Memories({ sessionId, most = Infinity }: { sessionId: string; most?: number }) {
+/** What a bot remembers: what the person told it, and what it learned by itself, which is to check. */
+export function Memory({ profile: { sessionId, query, writing }, name }: { profile: Profile; name: string }) {
+  useEffect(() => watchMemory(sessionId), [sessionId]);
   const rules = useMemory((state) => state.rules[sessionId]);
   const failed = useMemory((state) => state.failed[sessionId] ?? false);
-  const query = useProfiles((state) => profileOf(state, sessionId).query);
-  const adding = useProfiles((state) => profileOf(state, sessionId).writing?.id === null);
   const off = useChatMachine(sessionId);
-  const whole = most === Infinity;
-  if (!rules) return failed && !off ? <Note>Its memory could not be read</Note> : null;
-  if (rules.length === 0 && !adding)
-    return <Starts label="Things to tell it" lines={STARTS.map(({ name, begin }) => ({ name, icon: "plus", go: () => changeProfile(sessionId, { writing: { id: null, text: begin } }) }))} />;
-
-  const { told, learned } = memoriesOf(rules, whole ? query : "");
-  if (whole && query && told.length + learned.length === 0 && !adding) return <NothingFound />;
-  const both = (told.length > 0 || adding) && learned.length > 0;
+  const adding = writing?.id === null;
+  const { told, learned } = memoriesOf(rules ?? [], query);
+  const some = (rules?.length ?? 0) > 0;
+  const undo = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !query) return;
+    event.preventDefault();
+    event.stopPropagation();
+    changeProfile({ query: "" });
+  };
   return (
-    <div className={`grid grid-cols-[minmax(0,1fr)] items-start gap-x-4 gap-y-5 ${both ? "@min-[680px]:grid-cols-[repeat(2,minmax(0,1fr))]" : ""} ${whole ? "mt-5" : ""}`}>
-      {(told.length > 0 || adding) && (
-        <Group name="From you">
-          {adding && <NewMemory sessionId={sessionId} />}
-          {told.slice(0, most).map((rule, at) => (
-            <MemoryLine key={rule.id} sessionId={sessionId} rule={rule} last={!whole && at >= FEW} />
-          ))}
-        </Group>
+    <Page label="Memory">
+      <PageHead title="Memory" back={{ name, go: leaveMemory }}>
+        {rules && (
+          <Button small icon="plus" disabled={off !== null} aria-label="Add to its memory" onClick={() => write({ id: null, was: "", text: "" })}>
+            Add
+          </Button>
+        )}
+      </PageHead>
+      {some && (
+        <div className="mt-4">
+          <SearchField aria-label="Search its memory" placeholder="Search" value={query} onChange={(event) => changeProfile({ query: event.target.value })} onClear={() => changeProfile({ query: "" })} onKeyDown={undo} />
+        </div>
       )}
-      {learned.length > 0 && (
-        <Group name="Learned">
-          {learned.slice(0, most).map((rule, at) => (
-            <MemoryLine key={rule.id} sessionId={sessionId} rule={rule} last={!whole && at >= FEW} />
-          ))}
-        </Group>
+      {!rules ? (
+        failed && !off && <Unread sessionId={sessionId} said="Its memory could not be read" />
+      ) : !some && !adding ? (
+        <Empty of="page" lead={<Icon name="thought" />} title="No memories yet">
+          <div className="*:justify-center">
+            <Starts label="Things to tell it" disabled={off !== null} lines={STARTS.map(({ name, begin }) => ({ name, icon: "plus", go: () => write({ id: null, was: begin, text: begin }) }))} />
+          </div>
+        </Empty>
+      ) : query && told.length + learned.length === 0 && !adding ? (
+        <NothingFound />
+      ) : (
+        <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-5">
+          {(told.length > 0 || adding) && (
+            <Group name="From you">
+              {adding && <NewMemory sessionId={sessionId} />}
+              {told.map((rule) => (
+                <MemoryLine key={rule.id} sessionId={sessionId} rule={rule} />
+              ))}
+            </Group>
+          )}
+          {learned.length > 0 && (
+            <Group name="Learned">
+              {learned.map((rule) => (
+                <MemoryLine key={rule.id} sessionId={sessionId} rule={rule} />
+              ))}
+            </Group>
+          )}
+        </div>
       )}
-    </div>
+    </Page>
   );
 }
 
-function Group({ name, children }: { name: string; children: React.ReactNode }) {
+function Group({ name, children }: { name: string; children: ReactNode }) {
   return (
     <section aria-label={name} className="flex min-w-0 flex-col gap-2">
-      <h3 className="text-label text-t3">{name}</h3>
+      <h3 className="px-3 text-small font-medium text-quiet">{name}</h3>
       <Card role="list">{children}</Card>
     </section>
   );
 }
 
 /** What a search says when nothing has its words. */
-export const NothingFound = () => <p className="mt-5 text-t3">Nothing found</p>;
+const NothingFound = () => (
+  <Empty lead={<Icon name="search" />} title="Nothing found">
+    <Button onClick={() => changeProfile({ query: "" })}>Show all</Button>
+  </Empty>
+);

@@ -1,11 +1,19 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { refOfCode, refOfLink } from "../lib/fileRefs";
 import { openLink } from "../lib/links";
-import { fenceClosed, markdownReader, plain, uncommented, type Token, type Tokens } from "../lib/markdown";
+import { linesOfPatch } from "../lib/diff";
+import { calloutOf, fenceClosed, fenceOf, languageName, markdownReader, plain, uncommented, type CalloutKind, type Token, type Tokens } from "../lib/markdown";
+import type { Formula as Written } from "../lib/formulas";
 import { isFileHref } from "../lib/pictures";
+import { PickMark } from "./Checkbox";
+import { CodeBox } from "./CodeBox";
 import { useCodeInk, type Reading } from "./codeInk";
-import { CopyButton } from "./CopyButton";
+import { Diagram } from "./Diagram";
+import { Diff } from "./Diff";
 import { FileName } from "./FileName";
+import { Formula } from "./Formula";
+import { Icon, type IconName } from "./Icon";
+import { MarkdownNames } from "./markdownNames";
 import { MarkdownPictures } from "./markdownPictures";
 import "./markdown.css";
 
@@ -63,7 +71,9 @@ function draw(token: Token, key: number, grew: boolean): ReactNode {
     case "paragraph":
       return <p key={key}>{inside()}</p>;
     case "blockquote":
-      return <blockquote key={key}>{inside()}</blockquote>;
+      return <Quote key={key} quote={token as Tokens.Blockquote} grew={grew} />;
+    case "formula":
+      return <Formula key={key} formula={token as Written} />;
     case "list":
       return <List key={key} list={token as Tokens.List} grew={grew} />;
     case "code":
@@ -88,7 +98,7 @@ function draw(token: Token, key: number, grew: boolean): ReactNode {
       return <br key={key} />;
     case "link":
       return (
-        <Link key={key} href={(token as Tokens.Link).href}>
+        <Link key={key} href={(token as Tokens.Link).href} words={plain(token.text as string)}>
           {inside()}
         </Link>
       );
@@ -146,13 +156,38 @@ function Pictures({ tokens, grew }: { tokens: Token[]; grew: boolean }) {
   return show(tokens.filter(isPicture).map((token) => ({ href: plain((token as Tokens.Image).href), words: plain((token as Tokens.Image).text) })));
 }
 
+const CALLOUTS: Record<CalloutKind, { icon: IconName; says: string; warns?: boolean }> = {
+  note: { icon: "info", says: "Note" },
+  tip: { icon: "thought", says: "Tip" },
+  important: { icon: "info", says: "Important" },
+  warning: { icon: "alert", says: "Warning", warns: true },
+  caution: { icon: "alert", says: "Caution", warns: true },
+};
+
+/** Someone's words; or, when it opens saying what it is, that, with its picture for the word. */
+function Quote({ quote, grew }: { quote: Tokens.Blockquote; grew: boolean }) {
+  const callout = calloutOf(quote);
+  if (!callout) return <blockquote>{drawn(quote.tokens, grew)}</blockquote>;
+  const { icon, says, warns } = CALLOUTS[callout.kind];
+  return (
+    <div role="note" aria-label={says} className="md-callout" data-warns={warns}>
+      <Icon name={icon} />
+      <div>{drawn(callout.tokens, grew)}</div>
+    </div>
+  );
+}
+
 function List({ list, grew }: { list: Tokens.List; grew: boolean }) {
   const Tag = list.ordered ? "ol" : "ul";
   return (
     <Tag {...(list.ordered && list.start !== 1 ? { start: Number(list.start) } : {})}>
       {list.items.map((item, at) => (
         <li key={at} data-task={item.task ? (item.checked ? "done" : "open") : undefined}>
-          {item.task && <input type="checkbox" checked={Boolean(item.checked)} disabled aria-label={item.checked ? "Done" : "Not done"} />}
+          {item.task && (
+            <span role="img" aria-label={item.checked ? "Done" : "Not done"} className="md-task">
+              <PickMark on={Boolean(item.checked)} />
+            </span>
+          )}
           {drawn(item.tokens, grew)}
         </li>
       ))}
@@ -167,7 +202,7 @@ function Table({ table, grew }: { table: Tokens.Table; grew: boolean }) {
     </Tag>
   );
   return (
-    <div className="md-table" tabIndex={0} role="group" aria-label="Table">
+    <div className="md-table sides" data-by-scroll tabIndex={0} role="group" aria-label="Table">
       <table>
         <thead>
           <tr>{table.header.map((one, at) => cell("th", one, at))}</tr>
@@ -182,12 +217,36 @@ function Table({ table, grew }: { table: Tokens.Table; grew: boolean }) {
   );
 }
 
-/** Its colours come after its words. A fence says its language first: "ts title=a.ts". */
-function Code({ code: { text, lang, raw }, grew }: { code: Tokens.Code; grew: boolean }) {
-  const [block, read] = useCodeInk(text, /^[^\s{:,]*/.exec(lang ?? "")![0], grew && !fenceClosed(raw));
+/** By what its fence says it is: a drawing, a change, or code. */
+function Code({ code, grew }: { code: Tokens.Code; grew: boolean }) {
+  const { language, file } = fenceOf(code.lang);
+  const open = grew && !fenceClosed(code.raw);
+  if (/^mermaid$/i.test(language)) return <Diagram text={code.text} open={open} />;
+  const head = file ? (
+    <FileName of={refOfCode(file)}>
+      <span className="select-text">{file}</span>
+    </FileName>
+  ) : (
+    // It is on no message: the search of the chat does not look at it.
+    languageName(language) && <span data-unsaid>{languageName(language)}</span>
+  );
+  if (/^(?:diff|patch)$/i.test(language))
+    return (
+      <CodeBox head={head} text={code.text}>
+        <pre className="sides" data-by-scroll tabIndex={0}>
+          <Diff lines={linesOfPatch(code.text)} />
+        </pre>
+      </CodeBox>
+    );
+  return <Lines text={code.text} language={language} head={head} open={open} grew={grew} />;
+}
+
+/** Its colours come after its words. */
+function Lines({ text, language, head, open, grew }: { text: string; language: string; head: ReactNode; open: boolean; grew: boolean }) {
+  const [block, read] = useCodeInk(text, language, open);
   return (
-    <div ref={block} className="md-code">
-      <pre tabIndex={0}>
+    <CodeBox ref={block} head={head} text={text}>
+      <pre className="sides" data-by-scroll tabIndex={0}>
         <code>
           {read ? (
             <>
@@ -199,8 +258,7 @@ function Code({ code: { text, lang, raw }, grew }: { code: Tokens.Code; grew: bo
           )}
         </code>
       </pre>
-      <CopyButton text={text} label="Copy code" className="md-copy" />
-    </div>
+    </CodeBox>
   );
 }
 
@@ -216,8 +274,10 @@ function Colours({ parts }: { parts: Reading["parts"] }) {
   );
 }
 
-/** Opens beside, or out with ⌘ (lib/links.ts). A file is drawn by who knows whose it is (FileName); someone in Crew is its words. */
-function Link({ href, children }: { href: string; children: ReactNode }) {
+/** Opens beside, or out with ⌘ (lib/links.ts). A file is drawn by who knows whose it is (FileName), and so is someone in Crew. */
+function Link({ href, words, children }: { href: string; words?: string; children: ReactNode }) {
+  const name = useContext(MarkdownNames);
+  if (href.startsWith("crew:") && words?.startsWith("@")) return name ? name(plain(href).slice("crew:".length), words.slice(1)) : children;
   if (!/^(https?|mailto):/i.test(href))
     return (
       <FileName of={refOfLink(plain(href))}>

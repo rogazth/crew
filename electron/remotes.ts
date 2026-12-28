@@ -168,7 +168,7 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
           );
           if (same) {
             throw new Error(
-              `That machine is already in Crew as ${same.name} (${ip}). To reach it through ${target.destination}, use Edit in ${same.name}'s menu.`,
+              `That machine is already added as ${same.name} (${ip}). To reach it through ${target.destination}, use Edit in ${same.name}'s menu.`,
             );
           }
         },
@@ -409,6 +409,11 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
   });
 
   setRemoteResolver(async (envId) => {
+    // Reached as the window reaches it, which may be the near end of a tunnel to another computer.
+    if (envId === LOCAL) {
+      const own = getDaemon();
+      return own && { origin: `http://${new URL(own.url).host}`, token: own.token };
+    }
     const token = await getToken(envId);
     const row = (await localRpc<RemoteEnv[]>(getDaemon, "remote_list", {}).catch(() => [])).find((item) => item.id === envId);
     return token && row ? { origin: originAt(await endpointOf(row)), token } : null;
@@ -465,13 +470,13 @@ function targetOf(row: RemoteEnv): SshTarget {
 async function requireRow(getDaemon: () => Daemon | null, id: unknown): Promise<RemoteEnv> {
   if (typeof id !== "string" || !id) throw new Error("Missing machine");
   const row = (await localRpc<RemoteEnv[]>(getDaemon, "remote_list", {})).find((item) => item.id === id);
-  if (!row) throw new Error("That machine is not in Crew");
+  if (!row) throw new Error("That machine was not added");
   return row;
 }
 
 function localRpc<T>(getDaemon: () => Daemon | null, method: string, params: object): Promise<T> {
   const info = getDaemon();
-  if (!info) return Promise.reject(new Error("Crew daemon is not running"));
+  if (!info) return Promise.reject(new Error("The background service is not running"));
   const url = new URL(info.url);
   const host = url.hostname;
   const port = Number(url.port);

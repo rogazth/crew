@@ -1,4 +1,5 @@
 import { inkOf } from "../../kit/ink";
+import { downOf, keepDown } from "../../lib/left";
 import { OutputReader, stretches, type Span } from "../../lib/outputText";
 import type { Paper } from "../../lib/serviceOutput";
 
@@ -10,9 +11,13 @@ const BLOCK = 100;
 /** A run that starts over leaves the lines of the one before for this long, unless it writes: one that falls at once does not blink. */
 const STAYS_MS = 600;
 
+type Blocks = { at: HTMLElement; lines: number }[];
+/** The lines of the last one to go: come back to, it shows them until its machine has sent them again. */
+let last: { of: string; blocks: Blocks; lines: number } | null = null;
+
 /**
  * Lines drawn without React, for a service may print thousands a second: whatever comes is drawn once a frame, as few nodes, and
- * the end stays in sight unless the person scrolled up. `data-none`: there is nothing to read.
+ * the end stays in sight unless the person scrolled up. `of`: what it is of (lib/left.ts), to be where they left it when they come back. `data-none`: there is nothing to read.
  */
 export class OutputView implements Paper {
   private reader = new OutputReader();
@@ -20,28 +25,39 @@ export class OutputView implements Paper {
   private pending: Uint8Array[] = [];
   private frame = 0;
   private fresh = false;
-  private blocks: { at: HTMLElement; lines: number }[] = [];
+  private blocks: Blocks = [];
   private lines = 0;
   /** The line that has not ended. */
   private open = document.createElement("div");
   private atEnd = true;
+  /** How far down it was left, until what comes gets there. Nothing: at its end. */
+  private back: number;
   private drawn = () => {};
   private clearing = 0;
   /** Narrower, there are more lines: the end is still the end. */
   private sized = new ResizeObserver(() => this.follow());
 
-  constructor(private box: HTMLElement) {
+  constructor(
+    private box: HTMLElement,
+    private of: string,
+  ) {
+    this.back = downOf(of);
     this.open.className = "whitespace-pre-wrap wrap-anywhere";
-    box.replaceChildren(this.open);
+    if (last?.of === of) ({ blocks: this.blocks, lines: this.lines } = last);
+    box.replaceChildren(...this.blocks.map(({ at }) => at), this.open);
+    this.follow();
     box.addEventListener("scroll", this.scrolled, { passive: true });
+    box.addEventListener("wheel", this.moved, { passive: true });
     this.sized.observe(box);
   }
 
   close() {
+    last = { of: this.of, blocks: this.blocks, lines: this.lines };
     cancelAnimationFrame(this.frame);
     clearTimeout(this.clearing);
     this.sized.disconnect();
     this.box.removeEventListener("scroll", this.scrolled);
+    this.box.removeEventListener("wheel", this.moved);
   }
 
   clear() {
@@ -60,9 +76,14 @@ export class OutputView implements Paper {
     this.drawn = drawn;
   }
 
+  private moved = () => void (this.back = 0);
+
   private scrolled = () => {
+    if (this.back) return;
     const { scrollHeight, scrollTop, clientHeight } = this.box;
     this.atEnd = scrollHeight - scrollTop - clientHeight < 4;
+    // Its very top is a place too.
+    keepDown(this.of, this.atEnd ? 0 : Math.max(1, scrollTop));
   };
 
   private plan() {
@@ -87,6 +108,12 @@ export class OutputView implements Paper {
   }
 
   private follow() {
+    if (this.back) {
+      this.box.scrollTop = this.back;
+      if (this.box.scrollTop < this.back - 1) return;
+      this.back = 0;
+      this.atEnd = false;
+    }
     if (this.atEnd) this.box.scrollTop = this.box.scrollHeight;
   }
 

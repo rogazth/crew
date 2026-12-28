@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn only_files_of_the_workspace_are_found_and_links_are_followed() {
-        let dir = std::env::temp_dir().join(format!("crew-attach-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-attach-{}", uuid::Uuid::new_v4()));
         let (inside, outside) = (dir.join("repo"), dir.join("outside"));
         for folder in [&inside, &outside] {
             std::fs::create_dir_all(folder).expect("folder");

@@ -3,7 +3,8 @@ import { Button } from "../../../kit/Button";
 import { Icon, type IconName } from "../../../kit/Icon";
 
 type AskCardProps = {
-  icon: IconName;
+  /** None on a question, which is all words: they and what is answered start at one edge. */
+  icon?: IconName;
   title: string;
   /** Something of its own under the title: a fact, never an explanation. */
   line?: string | undefined;
@@ -30,10 +31,12 @@ export function AskCard({ icon, title, line, problem, aside, no, yes, early, chi
   return (
     <section role="group" aria-label={title} tabIndex={0} onKeyDown={press} className="ask-card">
       <header className="flex items-start gap-3">
-        <span className="grid size-8 flex-none place-items-center rounded-r2 text-t1 shadow-lift">
-          <Icon name={icon} size={16} />
-        </span>
-        <span className="flex min-h-8 min-w-0 flex-1 flex-col justify-center">
+        {icon && (
+          <span className="grid size-8 flex-none place-items-center rounded-r2 text-t1 shadow-lift">
+            <Icon name={icon} size={16} />
+          </span>
+        )}
+        <span className={`flex ${icon ? "min-h-8" : ""} min-w-0 flex-1 flex-col justify-center`}>
           <strong className="text-head font-medium whitespace-pre-wrap text-t1 wrap-anywhere">{title}</strong>
           {line && <span className="text-body text-t3 wrap-anywhere">{line}</span>}
         </span>

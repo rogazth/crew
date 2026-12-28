@@ -3,12 +3,14 @@ import { envOfSession } from "../../lib/client/registry";
 import type { SearchHit } from "../../lib/protocol";
 import { ago } from "../../lib/time";
 import type { Session } from "../../lib/types";
+import { lineOf } from "../../state/arrange";
 import { machineName } from "../../state/machines";
 import { thingsNow } from "../../state/paletteThings";
 import { recentKey, useRecents } from "../../state/recents";
 import { useSessions } from "../../state/sessions";
 import { showMessage } from "../../state/transcripts";
-import { activeTab, PLACES, stripOf, useTabs, type TabSide } from "../../state/tabs";
+import { placesIn } from "../../state/machineCan";
+import { activeTab, stripOf, useTabs, type TabSide } from "../../state/tabs";
 import { useWorkspaces } from "../../state/workspaces";
 import { actionsNow, windowNow } from "./actions";
 import { goToChat, goToPlace, goToThing, goToWorkspace } from "./go";
@@ -111,7 +113,7 @@ function recent(workspaceId: string): Item[] {
 function places({ places }: Window): Item[] {
   const { activeId } = useWorkspaces.getState();
   if (!activeId) return [];
-  return PLACES.map((place) => ({ key: `place:${place}`, lead: { icon: places[place].icon }, name: places[place].name, does: { go: (side) => goToPlace(activeId, place, side) }, here: true }));
+  return placesIn(activeId).map((place) => ({ key: `place:${place}`, lead: { icon: places[place].icon }, name: places[place].name, does: { go: (side) => goToPlace(activeId, place, side) }, here: true }));
 }
 
 function workspaces(): Item[] {
@@ -133,7 +135,10 @@ function things({ places }: Window): Item[] {
 const chatOf = ({ lead }: Item) => ("chat" in lead ? lead.chat : null);
 const rowOf = (item: Item) => useSessions.getState().rows[chatOf(item)!];
 /** Where a chat is, when it moved, or what was said last in it. */
-const FACTS = [(item: Item) => machineName(envOfSession(chatOf(item)!)), ({ at = 0 }: Item) => ago(at), (item: Item) => rowOf(item)?.lastMessage?.text];
+const FACTS = [(item: Item) => machineName(envOfSession(chatOf(item)!)), ({ at = 0 }: Item) => ago(at), (item: Item) => {
+  const row = rowOf(item);
+  return row && lineOf(row);
+}];
 
 /** Chats that would read the same say what tells them apart. */
 function tellApart<Row extends Item>(items: Row[]): Row[] {

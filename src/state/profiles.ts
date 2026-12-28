@@ -1,93 +1,106 @@
 import { create } from "zustand";
-import type { Sort } from "../lib/library";
+import { failureText } from "../lib/failure";
+import { tidy } from "../lib/memory";
+import { changeBot } from "./botEdit";
 import { toField } from "./fieldFocus";
-import { useFrame } from "./frame";
-import { TIGHT, useMedia } from "./media";
-import { openTab, placeTab, profileTab, sessionTab, sideOf, sidesOf, useTabs, type Place, type TabSide } from "./tabs";
+import { keepThroughReload } from "./keepThroughReload";
+import { useSessions } from "./sessions";
+import { openTab, sessionTab } from "./tabs";
+import { showToast } from "./toasts";
 
-/** What of a bot's profile is open: all of it, one of its parts whole, or a file. */
-export type View = { at: "all" } | { at: "memory" } | { at: "library" } | { at: "file"; id: string };
-
-/** What is being written over something it remembers, or as something new (null). */
-export type Writing = { id: string | null; text: string };
+/** What is being written over something a bot remembers, or as something new (null). `was`: what it began as. */
+export type Writing = { id: string | null; was: string; text: string };
 
 export type Profile = {
-  view: View;
-  /** The views it came from, the last at the end. */
-  way: readonly View[];
+  workspaceId: string;
+  sessionId: string;
+  /** All of it, or what it remembers. */
+  at: "all" | "memory";
+  /** Its memory was just come back from: the keys go to what opens it. */
+  back: boolean;
   query: string;
-  sort: Sort;
   writing: Writing | null;
+  /** What is typed over its name, and why it could not be that. Null: nothing is. */
+  name: string | null;
+  problem: string | null;
+  /** Where the person was going, asked whether to let go of what is typed. */
+  asking: (() => void) | null;
 };
 
-const ALL: Profile = { view: { at: "all" }, way: [], query: "", sort: "all", writing: null };
+const START = { at: "all", back: false, query: "", writing: null, name: null, problem: null, asking: null } as const;
 
-/** By bot. Coming back to its tab finds it as it was left; closing the tab ends it. */
-export const useProfiles = create<Record<string, Profile>>()(() => ({}));
+/** The bot whose settings are open, over the window. A reload stays in them. */
+export const useBotOpen = create<{ open: Profile | null }>()(() => ({ open: null }));
+const get = () => useBotOpen.getState().open;
 
-export const profileOf = (state: Record<string, Profile>, sessionId: string): Profile => state[sessionId] ?? ALL;
-export const changeProfile = (sessionId: string, change: Partial<Profile>) => useProfiles.setState((state) => ({ [sessionId]: { ...profileOf(state, sessionId), ...change } }));
+export const changeProfile = (change: Partial<Omit<Profile, "workspaceId" | "sessionId">>) => useBotOpen.setState(({ open }) => ({ open: open && { ...open, ...change } }));
 
-/** How far down each view was, to come back to it there. */
-const downs = new Map<string, number>();
-const downKey = (sessionId: string, view: View) => `${sessionId} ${JSON.stringify(view)}`;
-export const keepDown = (sessionId: string, view: View, down: number) => void downs.set(downKey(sessionId, view), down);
-export const downOf = (sessionId: string, view: View): number => downs.get(downKey(sessionId, view)) ?? 0;
+keepThroughReload("profile", get, (kept: Profile) => useBotOpen.setState({ open: { ...kept, asking: null } }));
 
-export function goIn(sessionId: string, view: View) {
-  const { view: from, way } = profileOf(useProfiles.getState(), sessionId);
-  downs.delete(downKey(sessionId, view));
-  changeProfile(sessionId, { view, way: [...way, from], query: view.at === "file" ? profileOf(useProfiles.getState(), sessionId).query : "", ...(view.at !== "file" && { sort: "all" }) });
+let went = false;
+/** Whether they closed for somewhere else, which has the keys then. */
+export const wentFromProfile = () => went;
+
+export function openProfile(workspaceId: string, sessionId: string) {
+  went = false;
+  useBotOpen.setState({ open: { workspaceId, sessionId, ...START } });
 }
 
-export function goOut(sessionId: string) {
-  const { view, way } = profileOf(useProfiles.getState(), sessionId);
-  if (view.at === "all") return;
-  changeProfile(sessionId, { view: way.at(-1) ?? ALL.view, way: way.slice(0, -1), ...(view.at !== "file" && { query: "", sort: "all" }) });
+const isTyped = ({ writing, name }: Profile) => name !== null || (writing !== null && tidy(writing.text) !== tidy(writing.was));
+
+/** Goes on, once there is nothing typed to lose. */
+function leaving(go: () => void) {
+  const open = get();
+  if (open && isTyped(open)) return changeProfile({ asking: go });
+  changeProfile({ writing: null });
+  go();
+}
+export const stayInProfile = () => changeProfile({ asking: null });
+export function discardInProfile() {
+  const go = get()?.asking;
+  changeProfile({ writing: null, name: null, problem: null, asking: null });
+  go?.();
 }
 
-const other = (side: TabSide): TabSide => (side === "middle" ? "right" : "middle");
-const sideWith = (workspaceId: string, key: string) => sideOf(sidesOf(useTabs.getState(), workspaceId), key);
-
-/** Opens a bot's profile, or goes to it: beside its chat when that is on screen. */
-export function openProfile(workspaceId: string, sessionId: string, side?: TabSide) {
-  const chat = sessionTab(sessionId).key;
-  const at = sideWith(workspaceId, chat);
-  const seen = at && sidesOf(useTabs.getState(), workspaceId)[at].active === chat;
-  openTab(workspaceId, profileTab(sessionId), side ?? (seen ? other(at) : "middle"));
-}
-
-/** Whether a bot's profile is on screen, on either side. */
-export function useProfileShows(workspaceId: string, sessionId: string): boolean {
-  const { key } = profileTab(sessionId);
-  const at = useTabs((state) => {
-    const sides = sidesOf(state, workspaceId);
-    const side = sideOf(sides, key);
-    return side && sides[side].active === key ? side : null;
+export const shutProfile = () => useBotOpen.setState({ open: null });
+export const closeProfile = () => leaving(shutProfile);
+/** To somewhere else of the window. */
+export const goFromProfile = (go: () => void) =>
+  leaving(() => {
+    went = true;
+    shutProfile();
+    go();
   });
-  const tight = useMedia(TIGHT);
-  const right = useFrame(({ panel, panelOver }) => (tight ? panelOver : panel));
-  return at === "middle" || (at === "right" && right);
+
+export const goToMemory = () => leaving(() => changeProfile({ at: "memory" }));
+export const leaveMemory = () => leaving(() => changeProfile({ at: "all", back: true, query: "" }));
+export const write = (writing: Writing | null) => leaving(() => changeProfile({ writing }));
+
+export function typeOver(text: string) {
+  const writing = get()?.writing;
+  if (writing) changeProfile({ writing: { ...writing, text } });
 }
 
-/** Goes to the bot's chat, with the keys in its field. It opens beside its profile. */
+/** Its name as it is typed, once it is left. One it can't have stays in the field. */
+export async function saveName(taken: boolean) {
+  const open = get();
+  if (!open || open.name === null || taken) return;
+  const { sessionId, name } = open;
+  const next = name.trim();
+  changeProfile({ name: null, problem: null });
+  if (!next || next === useSessions.getState().rows[sessionId]?.name) return;
+  try {
+    await changeBot(sessionId, { name: next });
+  } catch (failure) {
+    const problem = failureText(failure);
+    const now = get();
+    if (now?.sessionId === sessionId && now.name === null) changeProfile({ name: next, problem });
+    else showToast({ title: "Could not change the name", text: problem, lead: { bot: sessionId }, failed: true });
+  }
+}
+
+/** Goes to the bot's chat, with the keys in its field. */
 export function talkTo(workspaceId: string, sessionId: string) {
-  const at = sideWith(workspaceId, profileTab(sessionId).key);
-  openTab(workspaceId, sessionTab(sessionId), at && other(at));
+  openTab(workspaceId, sessionTab(sessionId));
   toField(sessionId);
-}
-
-/** Opens a place over the profile, on its side: the chat stays where it is. */
-export const openOver = (workspaceId: string, sessionId: string, place: Place) => openTab(workspaceId, placeTab(place), sideWith(workspaceId, profileTab(sessionId).key));
-
-/** A profile whose tab closed starts over the next time. */
-export function startProfiles() {
-  useTabs.subscribe((now, before) => {
-    if (now.strips === before.strips) return;
-    const open = new Set(Object.values(now.strips).flatMap(({ middle, right }) => [...middle.tabs, ...right.tabs].flatMap((tab) => (tab.kind === "profile" ? tab.sessionId : []))));
-    const held = useProfiles.getState();
-    if (Object.keys(held).every((id) => open.has(id))) return;
-    useProfiles.setState(Object.fromEntries(Object.entries(held).filter(([id]) => open.has(id))), true);
-    for (const key of downs.keys()) if (!open.has(key.split(" ", 1)[0]!)) downs.delete(key);
-  });
 }

@@ -28,17 +28,6 @@ export function readingSaid(reading: ContextReading): string {
   return `Context: ${tokenCount(used)} of ${tokenCount(window)} tokens, ${Math.round((usedShare(reading) ?? 0) * 100)}% used`;
 }
 
-/** The setting for the most a bot's conversation holds, and what crewd takes it for (crew-core/src/bot_episode.rs). */
-export const CAP_KEY = "bots:context-cap";
-export function capOf(raw: string | null): number {
-  const said = raw?.trim() ?? "";
-  return /^\d+$/.test(said) ? Math.min(1_000_000, Math.max(100_000, Number(said))) : 200_000;
-}
-
-/** Where a bot's conversation starts anew: at the setting, or before if the model holds less, so that its provider never compacts it. */
-export const newStartAt = (cap: number, { window, autoCompactAt }: ContextReading): number =>
-  Math.min(cap, ...[window, autoCompactAt].flatMap((limit) => (limit ? Math.floor(limit * 0.9) : [])));
-
 export const COMPACT = "/compact";
 export const isCompact = (text: string): boolean => /^\/compact(?=\s|$)/.test(text.trim());
 /** Whether a chat's provider can compact when it is asked. A bot's list never has it. */

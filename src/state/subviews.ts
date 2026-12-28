@@ -1,8 +1,9 @@
 import { useEffect, useEffectEvent } from "react";
 import { create } from "zustand";
+import { forgetDown, leftKey } from "../lib/left";
 import { keepThroughReload } from "./keepThroughReload";
 import { settingsOpen } from "./settings";
-import { closeTab, holdClosing, placeTab, PLACES, selectTab, sideOf, sidesOf, useTabs, type CloseAct, type Place, type Tab, type TabSide } from "./tabs";
+import { closeTab, holdClosing, onTabClosed, placeTab, PLACES, selectTab, sideOf, sidesOf, useTabs, type CloseAct, type Place, type Tab, type TabSide } from "./tabs";
 
 /** The one that is not made yet. */
 export const NEW = "new";
@@ -22,15 +23,20 @@ export type Subview = {
   from: string | null;
   /** What a new one already has, from where it was asked for. */
   start: object | null;
+  /** The one it was opened in, which is what it goes back to. */
+  within: string | null;
 };
 
-const LIST: Subview = { id: null, visit: 0, edit: null, asking: null, from: null, start: null };
+const LIST: Subview = { id: null, visit: 0, edit: null, asking: null, from: null, start: null, within: null };
 
 /** What is open inside each place, by workspace: coming back to its tab finds it as it was left, with what was typed. Closing the tab ends it. */
 export const useSubviews = create<Record<string, Subview>>()(() => ({}));
 
 const keyOf = (workspaceId: string, place: Place) => `${workspaceId}/${place}`;
 export const subviewOf = (state: Record<string, Subview>, workspaceId: string, place: Place): Subview => state[keyOf(workspaceId, place)] ?? LIST;
+
+/** What a place's page is of, for how far down it was left (lib/left.ts): its list, or the one that is open. */
+export const placeLeft = (workspaceId: string, place: Place, id?: string): string => leftKey("place", workspaceId, place, ...(id === undefined ? [] : [id]));
 
 function change(workspaceId: string, place: Place, to: (view: Subview) => Partial<Subview>) {
   useSubviews.setState((state) => {
@@ -40,12 +46,18 @@ function change(workspaceId: string, place: Place, to: (view: Subview) => Partia
 }
 
 let visits = 0;
-/** Opens one of the list, or a new one (`NEW`), which may `start` with something. */
-export const goInside = (workspaceId: string, place: Place, id: string, start: object | null = null) => change(workspaceId, place, () => ({ ...LIST, id, visit: ++visits, start }));
+/** Opens one of the list, or a new one (`NEW`), which may `start` with something. `within`: from the page of another one. */
+export const goInside = (workspaceId: string, place: Place, id: string, start: object | null = null, within: string | null = null) => {
+  forgetDown("place", workspaceId, place, id);
+  change(workspaceId, place, () => ({ ...LIST, id, visit: ++visits, start, within }));
+};
 
-/** Back to the list. What is typed and not saved is asked about first. */
-export const goBack = (workspaceId: string, place: Place) =>
-  change(workspaceId, place, (view) => (view.id === null ? {} : view.edit ? { asking: "back" } : { ...LIST, from: view.id }));
+/** Back to the list, or to the one it was opened in. What is typed and not saved is asked about first. */
+export const goBack = (workspaceId: string, place: Place, /** What that one is in, in turn. */ within: string | null = null) =>
+  change(workspaceId, place, (view) => (view.id === null ? {} : view.edit ? { asking: "back" } : { ...LIST, id: view.within, within, from: view.id }));
+
+/** What is open, or what it was opened in, goes by another id, or is no more (null). */
+export const renameInside = (workspaceId: string, place: Place, to: (view: Subview) => Pick<Subview, "id" | "within">) => change(workspaceId, place, to);
 
 /** Asks whether to put it back as it was, and stay. */
 export const askToUndo = (workspaceId: string, place: Place) => change(workspaceId, place, (view) => (view.edit ? { asking: "stay" } : {}));
@@ -91,16 +103,11 @@ export function startSubviews() {
     },
   );
   holdClosing(hold);
-  useTabs.subscribe((now, before) => {
-    if (now.strips === before.strips) return;
-    for (const id of Object.keys(before.strips)) {
-      if (now.strips[id] === before.strips[id]) continue;
-      for (const place of PLACES) {
-        const { key } = placeTab(place);
-        const closed = sideOf(sidesOf(before, id), key) && !sideOf(sidesOf(now, id), key);
-        if (closed && keyOf(id, place) in useSubviews.getState()) change(id, place, () => LIST);
-      }
-    }
+  onTabClosed((id, key) => {
+    const place = PLACES.find((one) => placeTab(one).key === key);
+    if (!place) return;
+    forgetDown("place", id, place);
+    if (keyOf(id, place) in useSubviews.getState()) change(id, place, () => LIST);
   });
 }
 

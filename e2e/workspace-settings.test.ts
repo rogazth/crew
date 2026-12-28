@@ -1,12 +1,14 @@
-// The settings of a workspace, over the window as the app's are: what it is called and looks like, its folders, the accounts it uses, its
+// The settings of a workspace, in a dialog over the window: what it is called and looks like, what agents know of it, the accounts it uses, its
 // rules and its machines, each written in crewd as it is changed. What is typed and not saved is asked about on every way out. With
 // E2E_REMOTE_CREWD the other machine runs an older crewd; with E2E_SHOTS=<dir> it leaves pictures there.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { after, before, describe, test } from "node:test";
+import { after, afterEach, before, describe, test } from "node:test";
+import { promisify } from "node:util";
 import type { CentralStatus, Connector, VaultMinted, WorkspaceIcon, WorkspaceProfile } from "../src/lib/protocol.ts";
 import type { Workspace } from "../src/lib/types.ts";
 import { addRemote, launchCrew, MOD, nodeOf, remoteRequest, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
@@ -14,17 +16,24 @@ import { addRemote, launchCrew, MOD, nodeOf, remoteRequest, waitFor, type Crew, 
 const SHOTS = process.env.E2E_SHOTS;
 let crew: Crew;
 
-const page = () => crew.window.getByRole("main", { name: "Workspace settings" });
+const page = () => crew.window.getByRole("dialog", { name: "Workspace settings", exact: true });
 const sidebar = () => crew.window.getByRole("complementary", { name: "Sidebar" });
 const button = (name: string) => page().getByRole("button", { name, exact: true });
 const rows = (list: string) => page().getByRole("list", { name: list }).getByRole("listitem");
 const press = (key: string) => crew.window.keyboard.press(key);
-const question = (name: string) => crew.window.getByRole("dialog", { name });
+const question = (name: string) => crew.window.getByRole("dialog", { name }).or(crew.window.getByRole("alertdialog", { name }));
 const gone = () => page().waitFor({ state: "detached" });
-/** A folder or GitHub, from the one button that adds. */
-async function add(what: string | RegExp) {
+const card = () => crew.window.getByRole("dialog", { name: "Add", exact: true });
+/** A folder or a repository: one of the two cards while there are none, or else from the button that adds. */
+async function add(what: string) {
+  if (await button(what).count()) return button(what).click();
   await button("Add").click();
-  await crew.window.getByRole("menuitem", { name: what }).click();
+  await card().getByRole("option", { name: what }).click();
+}
+/** Taken out of a list of this workspace's, once it is asked. */
+async function takeOut(what: string, from: string) {
+  await button(`Remove ${what}`).click();
+  await question(from).getByRole("button", { name: "Remove" }).click();
 }
 
 async function open(section?: string) {
@@ -63,53 +72,91 @@ describe("on one machine", () => {
   after(async () => {
     await crew?.close();
   });
-
-  test("come in by their button, leave by the arrow, Escape and the keys that close, and give the window back", async () => {
-    const tabs = crew.window.getByRole("tablist", { name: "Tabs", exact: true });
-    await open();
-    assert.equal(await tabs.count(), 0, "no tabs");
-    await sidebar().getByRole("button", { name: "Back to Trip" }).click();
+  // One that failed leaves nothing open over the next.
+  afterEach(async () => {
+    for (let at = 0; at < 4 && (await crew.window.locator("[aria-modal][data-open]").count()); at++) {
+      const discard = crew.window.getByRole("button", { name: "Discard" });
+      await ((await discard.count()) ? discard.click() : press("Escape"));
+      await crew.window.waitForTimeout(200);
+    }
     await gone();
-    await tabs.waitFor();
+  });
+
+  test("come in by their button, leave by Close, Escape and the keys that close, and give the window back", async () => {
+    const tab = crew.window.getByRole("tablist", { name: "Tabs", exact: true }).getByRole("tab");
+    const tabs = await tab.count();
+    await open();
+    await page().getByRole("heading", { name: "Trip" }).waitFor();
+    await button("Close").click();
+    await gone();
     for (const key of ["Escape", `${MOD}+w`]) {
       await open();
       await press(key);
       await gone();
     }
-    await open();
-    // The app's own take their place.
-    await press(`${MOD}+,`);
-    await crew.window.getByRole("main", { name: "Settings", exact: true }).waitFor();
-    await press("Escape");
-    await tabs.waitFor();
+    assert.equal(await tab.count(), tabs, "what was under it is as it was");
+    await waitFor(() => sidebar().getByRole("button", { name: "Workspace settings" }).evaluate((el) => el === document.activeElement), { message: "the keys are back where they were" });
   });
 
-  test("a name and a description, saved together, and asked about on the way out", async () => {
+  test("it is as high in every section, and fits the smallest window", async () => {
+    const box = async () => (await page().boundingBox())!;
+    const size = (width: number, height: number) => crew.app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]!.setContentSize(...to), [width, height] as [number, number]);
+    const [width, height] = await crew.window.evaluate(() => [innerWidth, innerHeight] as const);
+    await open();
+    // Once it is all there.
+    await waitFor(async () => (await box()).width === 860, { message: "it has come" });
+    const first = await box();
+    for (const section of ["Context", "Connectors", "Rules", "Machines", "General"]) {
+      await goTo(section);
+      assert.deepEqual(await box(), first, section);
+    }
+    await size(800, 520);
+    await waitFor(async () => (await box()).width < 800 && (await box()).height < 520, { message: "it fits" });
+    for (const section of ["Machines", "General"]) await goTo(section);
+    await size(width, height);
+    await press("Escape");
+    await gone();
+  });
+
+  test("a name, and what agents should know, each saved in its place and asked about on the way out", async () => {
+    const goes = (section: string) => crew.window.getByRole("navigation", { name: "Workspace settings" }).getByRole("button", { name: section }).click();
     await open();
     const name = page().getByRole("textbox", { name: "Name" });
     const words = page().getByRole("textbox", { name: "Description" });
+    assert.equal(await words.count(), 0, "it is said in Context alone");
     assert.ok(await button("Save").isDisabled(), "nothing to save yet");
-    await words.fill("Everything for May");
-    for (const leave of [() => press("Escape"), () => press(`${MOD}+w`), () => crew.window.getByRole("navigation", { name: "Workspace settings" }).getByRole("button", { name: "Rules" }).click()]) {
-      await leave();
-      await question("Discard changes?").getByRole("button", { name: "Keep editing" }).click();
-      assert.equal(await words.inputValue(), "Everything for May");
-    }
     await name.fill("");
     assert.ok(await button("Save").isDisabled(), "it needs a name");
     await name.fill("Lisbon");
     await name.press("Enter");
-    await sidebar().getByRole("button", { name: "Back to Lisbon" }).waitFor();
+    await page().getByRole("heading", { name: "Lisbon" }).waitFor();
     await waitFor(() => button("Save").isDisabled(), { message: "it is saved" });
     assert.equal((await kept())!.name, "Lisbon");
-    assert.equal((await profile()).description, "Everything for May");
-
     // Going on to where one was going, once it is let go of.
     await name.fill("Porto");
-    await crew.window.getByRole("navigation", { name: "Workspace settings" }).getByRole("button", { name: "Rules" }).click();
+    await goes("Context");
     await question("Discard changes?").getByRole("button", { name: "Discard" }).click();
-    await page().getByRole("region", { name: "Rules", exact: true }).waitFor();
+    await page().getByRole("region", { name: "Context", exact: true }).waitFor();
     assert.equal((await kept())!.name, "Lisbon");
+
+    await words.fill("Everything for May");
+    for (const leave of [() => press("Escape"), () => press(`${MOD}+w`), () => goes("Rules")]) {
+      await leave();
+      await question("Discard changes?").getByRole("button", { name: "Keep editing" }).click();
+      assert.equal(await words.inputValue(), "Everything for May");
+    }
+    // It is still there after looking for a repository, and is asked about from in there.
+    await button("Add a repository").click();
+    await page().getByRole("region", { name: "Add repository" }).waitFor();
+    await press("Escape");
+    assert.equal(await words.inputValue(), "Everything for May");
+    await button("Add a repository").click();
+    await page().getByRole("region", { name: "Add repository" }).waitFor();
+    await goes("Rules");
+    await question("Discard changes?").getByRole("button", { name: "Keep editing" }).click();
+    await words.press(`${MOD}+Enter`);
+    await waitFor(() => button("Save").isDisabled(), { message: "it is saved" });
+    assert.equal((await profile()).description, "Everything for May");
   });
 
   test("a picture: one its name draws, and its initials again", async () => {
@@ -134,15 +181,16 @@ describe("on one machine", () => {
     await writeFile(gh, `#!/bin/sh\ncase "$*" in\n"auth status "*) echo "Logged in to github.com account ana" ;;\n"repo list ana "*) echo '${JSON.stringify([{ nameWithOwner: "ana/shop", description: "", isPrivate: false, pushedAt: "2026-12-01T10:00:00Z", url: `file://${shop}` }])}' ;;\n"api "*) ;;\n*) echo '[]' ;;\nesac\n`);
     await chmod(gh, 0o755);
 
-    await open("Folders");
-    await page().getByText("No folders yet").waitFor();
-    await add("A folder on this computer");
+    await open("Context");
+    await button("Add a repository").waitFor();
+    assert.equal(await button("Add").count(), 0, "the two cards are the way to add");
+    await add("Link a folder");
     await rows("Folders and repositories").filter({ hasText: "notes" }).waitFor();
-    await add("A folder on this computer");
+    await add("Link a folder");
     await page().getByRole("alert").waitFor();
     assert.equal(await rows("Folders and repositories").count(), 1, "once is enough");
 
-    await add("GitHub");
+    await add("Add a repository");
     const option = page().getByRole("option", { name: /^shop/ });
     await option.click();
     await waitFor(async () => (await option.getAttribute("aria-selected")) === "true", { message: "it is in" });
@@ -164,14 +212,25 @@ describe("on one machine", () => {
     db.exec("INSERT INTO connector_bindings (account_id, scope_kind, scope_id, is_on) VALUES ('ana', 'everywhere', '', 1)");
     db.close();
     await open("Connectors");
-    const turn = page().getByRole("switch", { name: "Linear, Account 1" });
-    await turn.click();
+    await rows("Connected").filter({ hasText: "Account 1" }).waitFor();
+    await button("Remove Linear, Account 1").click();
+    await question("Remove Linear from Lisbon?").getByText("Your other workspaces keep it. Workspaces you make later won’t have it by themselves.").waitFor();
+    await question("Remove Linear from Lisbon?").getByRole("button", { name: "Remove" }).click();
     await waitFor(async () => (await linear()).accounts[0]!.workspaces !== null, { message: "it is told" });
     assert.ok(!(await linear()).accounts[0]!.workspaces!.includes(id));
     const others = (await crew.request<Workspace[]>("workspace_list")).map((one) => one.id).filter((one) => one !== id);
     assert.deepEqual((await linear()).accounts[0]!.workspaces!.toSorted(), others.toSorted());
-    await turn.click();
+    await page().getByText("No connectors here yet").waitFor();
+    await button("Add").click();
+    await card().getByRole("option", { name: /^Linear/ }).click();
+    await rows("Connected").filter({ hasText: "Account 1" }).waitFor();
     await waitFor(async () => (await linear()).accounts[0]!.workspaces?.includes(id), { message: "and back on" });
+
+    // Its page is the one the app's settings have.
+    await button("Linear").click();
+    await page().getByRole("heading", { name: "Accounts" }).waitFor();
+    await press("Escape");
+    await rows("Connected").first().waitFor();
   });
 
   test("rules: written, changed, let go of and taken out, and one an agent writes shows", async () => {
@@ -180,7 +239,7 @@ describe("on one machine", () => {
     await button("Add rule").click();
     await crew.window.keyboard.type("Not this one");
     await press("Escape");
-    await question("Discard this rule?").getByRole("button", { name: "Discard" }).click();
+    await question("Discard changes?").getByRole("button", { name: "Discard" }).click();
     await button("Add rule").click();
     await crew.window.keyboard.type("Commits in English");
     await press("Enter");
@@ -206,11 +265,11 @@ describe("on one machine", () => {
     await gone();
     await crew.window.keyboard.press(`${MOD}+1`);
     await open();
-    await sidebar().getByRole("button", { name: `Back to ${home.name}` }).waitFor();
+    await page().getByRole("heading", { name: home.name }).waitFor();
     await page().getByRole("textbox", { name: "Description" }).waitFor();
     assert.equal(await page().getByRole("textbox", { name: "Name" }).count(), 0);
     assert.equal(await button("Delete workspace").count(), 0);
-    assert.equal(await crew.window.getByRole("navigation", { name: "Workspace settings" }).getByRole("button", { name: "Machines" }).count(), 0);
+    for (const section of ["General", "Machines"]) assert.equal(await crew.window.getByRole("navigation", { name: "Workspace settings" }).getByRole("button", { name: section }).count(), 0);
     await press("Escape");
     await gone();
   });
@@ -241,7 +300,7 @@ describe("of a workspace on another machine", () => {
   let id: string;
   let notes: string;
   const kept = async (name: string) => (await remoteRequest<Workspace[]>(box, "workspace_list")).find((one) => one.name === name);
-  const making = () => crew.window.getByRole("main", { name: "New workspace" });
+  const making = () => crew.window.getByRole("dialog", { name: "New workspace" });
 
   before(async () => {
     crew = await launchCrew();
@@ -249,6 +308,7 @@ describe("of a workspace on another machine", () => {
     const repo = await crew.makeRepo("server");
     notes = path.join(crew.home, "Notes");
     await mkdir(notes, { recursive: true });
+    await promisify(execFile)("git", ["init", "-q", path.join(crew.home, "attic-site")]);
     box = await addRemote(crew, "devbox", { latencyMs: 20 });
     ({ id } = await remoteRequest<Workspace>(box, "workspace_create", { name: "Server", path: repo }));
     await crew.reload();
@@ -263,13 +323,16 @@ describe("of a workspace on another machine", () => {
 
   test("each page is of that machine, and what is changed is kept there", async () => {
     await open();
-    await page().getByRole("textbox", { name: "Description" }).fill("The box in the attic");
     await page().getByRole("textbox", { name: "Name" }).fill("Attic");
     await button("Save").click();
-    await sidebar().getByRole("button", { name: "Back to Attic" }).waitFor();
+    await page().getByRole("heading", { name: "Attic" }).waitFor();
     assert.equal((await kept("Attic"))!.id, id);
     await page().getByRole("radiogroup", { name: "Picture" }).getByRole("radio", { name: "Picture 1" }).click();
     await waitFor(async () => (await remoteRequest<WorkspaceIcon>(box, "workspace_icon_get", { id })).image?.startsWith("data:image/png"), { message: "its picture is there" });
+    await goTo("Context");
+    await page().getByRole("textbox", { name: "Description" }).fill("The box in the attic");
+    await button("Save").click();
+    await waitFor(() => button("Save").isDisabled(), { message: "it is saved" });
     await goTo("Rules");
     await button("Add rule").click();
     await crew.window.keyboard.type("Never restart at night");
@@ -279,24 +342,32 @@ describe("of a workspace on another machine", () => {
     assert.equal(description, "The box in the attic");
     assert.deepEqual(rules.map(({ body }) => body), ["Never restart at night"]);
     await goTo("Connectors");
-    await page().getByRole("status").waitFor();
+    await page().getByText("Nothing connected yet").or(page().getByRole("region", { name: "Popular" })).first().waitFor();
     await goTo("Machines");
     await rows("Machines").filter({ hasText: "devbox" }).waitFor();
-    assert.equal(await page().getByRole("switch").count(), 0, "it is only there");
+    assert.equal(await button("Remove devbox").count(), 0, "it is only there");
   });
 
-  test("its folders are chosen among those of that machine, unless its Crew is too old for it", async () => {
-    await goTo("Folders");
+  test("its folders are chosen among those of that machine, also when its Crew is too old to have them", async () => {
+    await goTo("Context");
     if (OLD) {
       await rows("Folders and repositories").filter({ hasText: "server" }).waitFor();
-      await page().getByText("Update Crew on devbox to add more").waitFor();
-      assert.equal(await button("Add").count(), 0);
+      // It can't have more than that one there, so the window acts it out, and that machine hears nothing.
+      await add("Link a folder on devbox");
+      await page().getByRole("option", { name: "Notes" }).click();
+      await button("Link").click();
+      await button("Linked").waitFor();
+      await press("Escape");
+      await rows("Folders and repositories").filter({ hasText: "Notes" }).waitFor();
+      await crew.window.reload();
+      await button("Remove Notes").click();
+      await rows("Folders and repositories").filter({ hasText: "Notes" }).waitFor({ state: "detached" });
       return;
     }
-    await add("A folder on devbox");
+    await add("Link a folder on devbox");
     await page().getByRole("option", { name: "Notes" }).click();
-    await button("Add").click();
-    await button("Added").waitFor();
+    await button("Link").click();
+    await button("Linked").waitFor();
     await press("Escape");
     await rows("Folders and repositories").filter({ hasText: "Notes" }).waitFor();
     await waitFor(async () => (await kept("Attic"))?.repos?.some(({ name }) => name === "Notes"), { message: "it is kept there" });
@@ -308,11 +379,12 @@ describe("of a workspace on another machine", () => {
     await press(`${MOD}+o`);
     await making().getByRole("textbox", { name: "Name" }).fill("Attic notes");
     await press("Enter");
-    await making().getByRole("button", { name: /^Machine: / }).click();
-    const there = crew.window.getByRole("menuitemradio", { name: /devbox/ });
+    await making().getByRole("combobox", { name: "Machine" }).click();
+    const there = crew.window.getByRole("option", { name: /devbox/ });
+    await shot("new-machine");
     if (OLD) {
       assert.equal(await there.getAttribute("aria-disabled"), "true");
-      await there.getByText("Needs update").waitFor();
+      await there.getByText("Can’t be used").waitFor();
       await press("Escape");
       await making().getByRole("button", { name: "Create", exact: true }).click();
       await making().waitFor({ state: "detached" });
@@ -320,17 +392,80 @@ describe("of a workspace on another machine", () => {
       return;
     }
     await there.click();
-    await making().getByRole("button", { name: "A folder on devbox" }).click();
+    await making().getByRole("button", { name: "Link a folder on devbox" }).click();
     await making().getByRole("region", { name: "Which folder on devbox?" }).waitFor();
     // It opens where it was left, which was in there.
+    const way = () => making().getByRole("navigation", { name: "Path" }).getByRole("button").allTextContents();
+    const wayIs = (steps: string, message: string) => waitFor(async () => (await way()).join(" > ") === steps, { message: `${message}: ${steps}` });
     await making().getByRole("navigation", { name: "Path" }).getByRole("button", { name: "Home" }).click();
+    await wayIs("Home", "back at the home");
+    const search = making().getByRole("combobox", { name: "Search, or paste a path" });
+    const options = making().getByRole("option");
+    // What is typed is worked out: ../ and the home again is the home.
+    await search.fill("../");
+    await options.filter({ hasText: path.basename(crew.home) }).first().click();
+    await wayIs("Home", "the home, by any way to it");
+    assert.ok(await making().getByRole("button", { name: "Link", exact: true }).isDisabled(), "all of the home is too much");
+    assert.equal(await making().getByRole("button", { name: "Create", exact: true }).count(), 0, "on the page to link from there is no Create");
+    await search.fill("../".repeat(30));
+    await wayIs("/", "and no further than the root");
+    await search.fill("~/nothing/here/");
+    await making().getByText(/^There is no folder at .*\/nothing\/here$/).waitFor();
+    await search.fill("");
+    await wayIs("Home", "where it was");
+    // By the keys alone.
+    await search.fill("Not");
+    await options.filter({ hasText: "Notes" }).waitFor();
+    await press("Tab");
+    await waitFor(async () => (await search.inputValue()) === "Notes/", { message: "Tab writes the rest" });
+    await wayIs("Home > Notes", "and it is gone into");
+    await search.fill("");
+    await wayIs("Home", "back");
+    await search.fill("Notes");
+    await options.filter({ hasText: "Notes" }).waitFor();
+    await press("Enter");
+    await wayIs("Home > Notes", "Enter goes in");
+    await press("Backspace");
+    await wayIs("Home", "Backspace goes up");
+    await search.fill("Notes");
+    await options.filter({ hasText: "Notes" }).waitFor();
+    await press(`${MOD}+Enter`);
+    await wayIs("Home", "the home can't be linked, and nothing is made");
+    await search.fill("");
+    // A repository is picked in its row, and let go of by going somewhere else.
+    await options.filter({ hasText: "attic-site" }).click();
+    await making().getByRole("button", { name: "Link attic-site", exact: true }).waitFor();
     await making().getByRole("option", { name: "Notes" }).click();
-    await making().getByRole("button", { name: "Add", exact: true }).click();
-    await making().getByRole("button", { name: "Added" }).waitFor();
+    const link = making().getByRole("button", { name: "Link Notes", exact: true });
+    await link.waitFor();
+    assert.equal(await making().getByRole("button", { name: /^Link/ }).count(), 1, "there is one way to link it");
+    // Pressed twice in a row, near its end, where Create comes after.
+    const { width, height } = (await link.boundingBox())!;
+    await link.dblclick({ position: { x: width - 12, y: height / 2 } });
+    const question = making().getByRole("region", { name: "What should agents know about?" });
+    await question.waitFor();
+    const listed = making().getByRole("list", { name: "Folders and repositories" }).getByRole("listitem");
+    await listed.filter({ hasText: "Notes" }).waitFor();
+    await making().getByRole("button", { name: "Link a folder on devbox" }).click();
+    await wayIs("Home > Notes", "where it was left");
+    await waitFor(() => making().getByRole("button", { name: "Linked", exact: true }).isDisabled(), { message: "it is there already" });
+    await making().getByRole("navigation", { name: "Path" }).getByRole("button", { name: "Home" }).click();
+    await options.filter({ hasText: "attic-site" }).click();
+    // Enter, held down well past where Create has the keys.
+    await making().getByRole("button", { name: "Link attic-site", exact: true }).focus();
+    for (let at = 0; at < 30; at++) {
+      await crew.window.keyboard.down("Enter");
+      await crew.window.waitForTimeout(40);
+    }
+    await crew.window.keyboard.up("Enter");
+    await listed.filter({ hasText: "attic-site" }).waitFor();
+    assert.ok(await question.isVisible());
+    assert.equal(await kept("Attic notes"), undefined, "neither made it");
+    await waitFor(() => making().getByRole("button", { name: "Create", exact: true }).evaluate((el) => el === document.activeElement), { message: "the keys are on the way on" });
     await making().getByRole("button", { name: "Create", exact: true }).click();
     await making().waitFor({ state: "detached" });
     const made = await waitFor(() => kept("Attic notes"), { message: "it is there" });
-    assert.equal(made!.repos?.[0]?.name, "Notes");
+    assert.deepEqual(made!.repos?.map(({ name }) => name), ["Notes", "attic-site"]);
   });
 });
 
@@ -361,7 +496,7 @@ describe("on two machines that share their workspaces", { skip: OLD && "an older
     await crew.app.evaluate(({ dialog: system }, dir) => {
       system.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as typeof system.showOpenDialog;
     }, repo);
-    const making = crew.window.getByRole("main", { name: "New workspace" });
+    const making = crew.window.getByRole("dialog", { name: "New workspace" });
     await press(`${MOD}+o`);
     await making.getByRole("textbox", { name: "Name" }).fill(NAME);
     await press("Enter");
@@ -375,7 +510,7 @@ describe("on two machines that share their workspaces", { skip: OLD && "an older
     await shot("new-machines");
     await press("Escape");
     await waitFor(async () => /studio/.test((await machines.getAttribute("aria-label"))!), { message: "both are picked" });
-    await making.getByRole("button", { name: "A folder on this computer" }).click();
+    await making.getByRole("button", { name: "Link a folder" }).click();
     await making.getByRole("list", { name: "Folders and repositories" }).getByRole("listitem").waitFor();
     await making.getByRole("button", { name: "Create", exact: true }).click();
     await making.waitFor({ state: "detached" });
@@ -386,28 +521,37 @@ describe("on two machines that share their workspaces", { skip: OLD && "an older
 
   test("taken off one, once it is asked, and put on it again; and it is always on one", async () => {
     await open("Machines");
-    const other = page().getByRole("switch", { name: "studio" });
-    await waitFor(async () => (await other.getAttribute("aria-checked")) === "true", { message: "it is on studio" });
+    const other = rows("Machines").filter({ hasText: "studio" });
+    await other.waitFor();
     await shot("machines");
-    await other.click();
-    await question("Remove from studio?").waitFor();
+    await button("Remove studio").click();
+    await question("Remove Launch from studio?").waitFor();
     await shot("machines-ask");
     await press("Escape");
-    assert.equal(await other.getAttribute("aria-checked"), "true");
-    await other.click();
-    await question("Remove from studio?").getByRole("button", { name: "Remove" }).click();
-    await waitFor(async () => (await other.getAttribute("aria-checked")) === "false", { message: "it is off studio" });
-    const mine = page().getByRole("switch").first();
-    await waitFor(() => mine.isDisabled(), { message: "this one has to keep it" });
-    await other.click();
-    await waitFor(async () => (await other.getAttribute("aria-checked")) === "true" && !(await other.isDisabled()), { message: "and on it again", timeout: 30_000 });
+    await other.waitFor();
+    await takeOut("studio", "Remove Launch from studio?");
+    await other.waitFor({ state: "detached" });
+    assert.equal(await page().getByRole("button", { name: /^Remove / }).count(), 0, "this one has to keep it");
+    await button("Add").click();
+    await shot("machines-add");
+    await card().getByRole("option", { name: /^studio/ }).click();
+    await other.waitFor();
     await waitFor(async () => (await there())?.path, { message: "studio has it", timeout: 30_000 });
+    await waitFor(() => button("Remove studio").count(), { message: "and it can be taken off it" });
   });
 
   test("a folder says which machine it is on, and one that is off says so", async () => {
-    await goTo("Folders");
+    await goTo("Context");
     await rows("Folders and repositories").filter({ hasText: "shop" }).waitFor();
     await shot("folders-two");
+    // The list they share has to know it is there again: studio alone knew, for a moment.
+    const node = await nodeOf(crew, studio);
+    const id = (await here())!.id;
+    await waitFor(async () => {
+      const { words, placements } = await crew.request<CentralStatus>("central_status");
+      const mine = (one: { workspaceId: string; node: string }) => one.workspaceId === id && one.node === node;
+      return words?.find(mine)?.on !== false && placements.some(mine);
+    }, { message: "the list has it on studio" });
     await studio.stop();
     await goTo("Machines");
     await rows("Machines").filter({ hasText: /studio\s*Off/ }).waitFor({ timeout: 20_000 });

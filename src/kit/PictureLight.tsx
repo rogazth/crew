@@ -8,7 +8,7 @@ export function PictureLight({ light, children }: { light: "stopped" | null; chi
     <span className="relative block flex-none">
       <span className={`block ${light ? "[mask:radial-gradient(circle_at_calc(100%-1.5px)_calc(100%-1.5px),transparent_5.25px,#000_5.75px)]" : ""}`}>{children}</span>
       {light && (
-        <span className="absolute -right-0.5 -bottom-0.5">
+        <span className="absolute -right-[5px] -bottom-[5px]">
           <Signal light={light} />
         </span>
       )}

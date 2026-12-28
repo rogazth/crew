@@ -102,7 +102,7 @@ async function readIcon(id: string) {
 export async function moveWorkspace(from: number, to: number) {
   const { list } = useWorkspaces.getState();
   const moved = list[from];
-  if (!moved || moved.home || list[to]?.home || from === to) return;
+  if (!moved || !list[to] || moved.home || list[to].home || from === to) return;
   const next = list.toSpliced(from, 1).toSpliced(to, 0, moved);
   useWorkspaces.setState({ list: next });
   const ids = next.filter((row) => !row.home).map((row) => row.id);

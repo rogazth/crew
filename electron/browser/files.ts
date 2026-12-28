@@ -36,6 +36,9 @@ const hosts = new Map<string, string>();
 /** How main reaches a machine's daemon, by its id; remotes.ts knows the tokens. */
 let resolveRemote: (envId: string) => Promise<RemoteRoot | null> = async () => null;
 
+/** Where a machine's files are asked for, and with what. The window's own crewd is one too, when it is on another computer. */
+export const machineSource = (envId: string) => resolveRemote(envId);
+
 export function setRemoteResolver(resolve: (envId: string) => Promise<RemoteRoot | null>): void {
   resolveRemote = resolve;
 }
@@ -237,16 +240,13 @@ export function followFile(guest: WebContents): void {
   guest.once("destroyed", stop);
 }
 
-/** The renderer's name for this Mac (src/lib/client/route.ts). */
-const LOCAL_ENV = "local";
-
 const absolute = (value: unknown): value is string => typeof value === "string" && path.isAbsolute(value);
 
 export function registerFileIpc(): void {
-  // `envId` names the machine the file is on; this Mac when it is absent or "local".
+  // `envId` names the machine the file is on, and is absent for this computer. The window knows which one that is: its own crewd may be on another.
   ipcMain.handle(FILE_CHANNELS.url, async (_event, root: unknown, file: unknown, envId: unknown) => {
     if (!absolute(root) || !absolute(file)) return null;
-    if (typeof envId !== "string" || !envId || envId === LOCAL_ENV) return fileUrl(root, file);
+    if (typeof envId !== "string" || !envId) return fileUrl(root, file);
     const remote = await resolveRemote(envId);
     return remote ? fileUrl(root, file, remote) : null;
   });
@@ -259,16 +259,11 @@ export function registerFileIpc(): void {
     if (!absolute(file)) return "Not a file";
     if (!opensAsProgram(file)) return shell.openPath(file);
     shell.showItemInFolder(file);
-    return "Crew doesn't open apps or scripts. It's selected in its folder instead.";
+    return "Apps and scripts aren’t opened from here. It’s selected in its folder instead.";
   });
   ipcMain.handle(FILE_CHANNELS.imageMenu, (event, request: unknown) => {
     const image = imageRequest(request);
     return image ? popImageMenu(event.sender, image) : null;
-  });
-  // A send, not a handle: the drag has to start while the mouse is still down.
-  ipcMain.on(FILE_CHANNELS.drag, (event, file: unknown) => {
-    if (!absolute(file)) return;
-    void app.getFileIcon(file).then((icon) => event.sender.startDrag({ file, icon }));
   });
 }
 
@@ -320,15 +315,15 @@ function popImageMenu(contents: WebContents, image: ImageMenuRequest): Promise<I
         await writeFile(filePath, bytes());
       } catch (error) {
         // Without a word it would look like a cancel, and the image would seem saved.
-        const failed = { type: "error" as const, message: "Couldn't save the image", detail: saveFailure(error) };
+        const failed = { type: "error" as const, message: "Couldn’t save the image", detail: saveFailure(error) };
         await (window ? dialog.showMessageBox(window, failed) : dialog.showMessageBox(failed));
         return resolve(null);
       }
       resolve("saved");
     };
     Menu.buildFromTemplate([
-      { label: "Copy Image", click: () => void copy().catch(copyFailed) },
-      { label: "Save Image As", click: () => void save() },
+      { label: "Copy image", click: () => void copy().catch(copyFailed) },
+      { label: "Save image as", click: () => void save() },
     ]).popup({
       ...(window ? { window } : {}),
       x: Math.round(image.x),

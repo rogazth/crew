@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Session } from "../src/lib/types.ts";
-import { crewdPid, launchCrew, waitFor, type Crew } from "./harness.ts";
+import { crewdPid, launchCrew, messageField, waitFor, wordsOf, type Crew } from "./harness.ts";
 
 let crew: Crew;
 
@@ -15,7 +15,7 @@ after(async () => {
 });
 
 const page = () => crew.window.getByRole("tabpanel", { name: "Open tab", exact: true });
-const field = () => page().getByRole("form", { name: "Message" }).locator("textarea");
+const field = () => messageField(page());
 const mine = () => page().locator('[data-by="me"] .talk-fill').allInnerTexts();
 
 test("a message sent as crewd dies is there once", async () => {
@@ -28,7 +28,7 @@ test("a message sent as crewd dies is there once", async () => {
   await field().pressSequentially("and next");
   process.kill(pid, "SIGKILL");
   await waitFor(() => crew.window.evaluate(() => !("old" in window)).catch(() => false), { timeout: 30_000, message: "the window comes back" });
-  await waitFor(async () => (await field().inputValue()) === "and next", { message: "what was being written is back" });
+  await waitFor(async () => (await wordsOf(field())) === "and next", { message: "what was being written is back" });
   await page().getByText(/Reply \d/).first().waitFor();
   assert.deepEqual(await mine(), ["only once"]);
   const { blocks } = await crew.request<{ blocks: { role: string; text: string }[] }>("transcript_tail", { sessionId: session.id, limit: 50 });

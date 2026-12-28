@@ -5,17 +5,21 @@ import { usePages, type SavedPage } from "../state/browserPages";
 import { useSessions } from "../state/sessions";
 import type { Tab } from "../state/tabs";
 import { useTerminalTabs } from "../state/terminalTabs";
+import { useUnsaid } from "../state/unsaid";
 import { PLACE } from "./places";
 
-const NAMES: Partial<Record<Tab["kind"], string>> = { files: "Files", history: "History", "new-bot": "New bot", profile: "Profile", search: "Search" };
+/** On either side. A session nothing was said in is called the same: the first letter changes nothing of its tab. */
+export const NEW_NAME = "New tab";
+const NAMES: Partial<Record<Tab["kind"], string>> = { files: "Files", history: "History", search: "Search" };
 
 /** What each tab says, each kind from the store that knows it: a strip is drawn again only when one of its own changes. */
 export function useTabNames(tabs: readonly Tab[]): string[] {
   const chats = useSessions(useShallow((state) => tabs.map((tab) => (tab.kind === "session" ? (state.rows[tab.sessionId]?.name ?? "Session") : ""))));
+  const unsaid = useUnsaid(useShallow((state) => tabs.map((tab) => tab.kind === "session" && tab.sessionId in state)));
   const pages = usePages(useShallow((state) => tabs.map((tab) => (tab.kind === "browser" ? pageName(state[tab.pageId]) : ""))));
   const terminals = useTerminalTabs(useShallow((state) => tabs.map((tab) => (tab.kind === "terminal" ? state.titles[tab.terminalId] || "Terminal" : ""))));
   const files = fileNames(tabs.map((tab) => (tab.kind === "file" ? tab.path : "")));
-  return tabs.map((tab, at) => files[at] || chats[at] || pages[at] || terminals[at] || (tab.kind === "place" ? PLACE[tab.place].name : (NAMES[tab.kind] ?? "New tab")));
+  return tabs.map((tab, at) => files[at] || (unsaid[at] && NEW_NAME) || chats[at] || pages[at] || terminals[at] || (tab.kind === "place" ? PLACE[tab.place].name : (NAMES[tab.kind] ?? NEW_NAME)));
 }
 
 /** A page's title, or its site's until it says one. */

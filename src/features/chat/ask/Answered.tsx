@@ -12,7 +12,7 @@ export function Answered({ sessionId, line: id, end: { what, said, ok, at }, chi
       <span className="grid size-6 flex-none place-items-center rounded-full bg-box text-t2">
         <Icon name={ok ? "check" : "x"} size={13} />
       </span>
-      <span title={what} className="min-w-0 flex-1 truncate text-t1">
+      <span title={what} className="ask-what">
         {what}
       </span>
       <span title={said} className="max-w-[55%] min-w-0 flex-none truncate text-label text-t3">
@@ -28,7 +28,7 @@ export function Answered({ sessionId, line: id, end: { what, said, ok, at }, chi
       <button type="button" aria-expanded={open} onClick={turn} className="ask-end w-full text-left">
         {line}
       </button>
-      {open && <div className="px-3 pb-3">{children}</div>}
+      {open && <div className="px-4 pb-4">{children}</div>}
     </div>
   );
 }

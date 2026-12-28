@@ -104,7 +104,7 @@ export function translocated(bundlePath: string): boolean {
 }
 
 export const TRANSLOCATED_NOTICE =
-  "Crew is running from a temporary copy macOS made of it, so this time processes and agents stop when Crew quits. Move Crew to Applications and open it again.";
+  "This is running from a temporary copy macOS made, so this time processes and agents stop when you quit. Move the app to Applications and open it again.";
 
 // What is behind daemon.json right now.
 export type Found =
@@ -197,7 +197,7 @@ export function watchStep(found: Found, current: DaemonFile | null, strikes: num
 }
 
 export function mismatchNotice(running: string, app: string): string {
-  return `Crew's background service is now version ${running} and this window is ${app}. Quit Crew and open it again to bring them together.`;
+  return `The background service is now version ${running} and this window is ${app}. Quit and open again to bring them together.`;
 }
 
 // How a packaged launch ends. The LaunchAgent is tried first; if it cannot be
@@ -213,11 +213,11 @@ export type Launch =
   | { run: "none"; dialog: string };
 
 export const CHILD_NOTICE =
-  "Crew couldn't start its background service, so this time processes and agents stop when Crew quits.";
+  "The background service couldn’t start, so this time processes and agents stop when you quit.";
 
 export function decideLaunch(agent: Outcome, child?: Outcome): Launch {
   if (agent.ok) return { run: "agent" };
   if (!child) return { run: "try-child" };
   if (child.ok) return { run: "child", notice: agent.notice ?? CHILD_NOTICE, why: agent.error };
-  return { run: "none", dialog: `Could not start crewd.\n\nAs a LaunchAgent: ${agent.error}\n\nAs Crew's child: ${child.error}` };
+  return { run: "none", dialog: `Could not start the background service.\n\nAs a LaunchAgent: ${agent.error}\n\nAs a child of the app: ${child.error}` };
 }

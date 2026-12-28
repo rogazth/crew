@@ -320,7 +320,7 @@ mod tests {
     }
 
     fn database(version: i64, partitioned: bool) -> (PathBuf, Connection) {
-        let path = std::env::temp_dir().join(format!("crew-cookie-test-{}.db", uuid::Uuid::new_v4()));
+        let path = crate::test_dir::root().join(format!("crew-cookie-test-{}.db", uuid::Uuid::new_v4()));
         let conn = Connection::open(&path).unwrap();
         let partition_column = if partitioned { "top_frame_site_key TEXT NOT NULL DEFAULT ''," } else { "" };
         conn.execute_batch(&format!(

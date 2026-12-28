@@ -63,7 +63,7 @@ pub(crate) fn install(dir: &Path, name: &str, script: &str) -> PathBuf {
 fn write_master(script: &str) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     script.hash(&mut hasher);
-    let dir = std::env::temp_dir().join(format!("crew-fakes-{}", std::process::id()));
+    let dir = crate::test_dir::shared("crew-fakes");
     std::fs::create_dir_all(&dir).expect("fakes dir");
     let path = dir.join(format!("fake-{:016x}", hasher.finish()));
     std::fs::write(&path, guarded(script)).expect("write fake");
@@ -78,7 +78,7 @@ mod tests {
     /// Two folders get the one file, and each reaches it by its own path.
     #[test]
     fn a_script_is_written_once_and_each_folder_links_to_it() {
-        let root = std::env::temp_dir().join(format!("crew-fakes-test-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_dir::root().join(format!("crew-fakes-test-{}", uuid::Uuid::new_v4()));
         let (one, two) = (root.join("one"), root.join("two"));
         std::fs::create_dir_all(&one).unwrap();
         std::fs::create_dir_all(&two).unwrap();
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn a_python_fake_ends_once_its_parent_is_gone() {
         use std::process::{Command, Stdio};
-        let dir = std::env::temp_dir().join(format!("crew-fakes-orphan-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-fakes-orphan-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let pid_file = dir.join("fake.pid");
         let script = format!(

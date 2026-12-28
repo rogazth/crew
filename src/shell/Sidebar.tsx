@@ -1,13 +1,15 @@
 import { sectionOf } from "../features/settings/sections";
 import { openPalette } from "../features/palette/open";
+import { UsageButton } from "../features/usage/UsageButton";
 import { openWorkspaceSettings } from "../features/workspace/settings/edit";
 import { Icon } from "../kit/Icon";
 import { IconButton } from "../kit/IconButton";
 import { Row } from "../kit/Row";
 import { endPeek } from "../state/frame";
+import { usePlacesIn } from "../state/machineCan";
 import { openSettings } from "../state/settings";
 import { goBack } from "../state/subviews";
-import { activeTab, openPlace, PLACES, stripOf, useTabs, type Place } from "../state/tabs";
+import { activeTab, openPlace, stripOf, useTabs, type Place } from "../state/tabs";
 import { AddMenu } from "./AddMenu";
 import { AppearancePopover } from "./AppearancePopover";
 import { BrowserMark } from "./BrowserMark";
@@ -24,7 +26,7 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
     <>
       <div className="win-head" />
       <div className="flex flex-none flex-col gap-3 pb-3">
-        <div className="flex h-7 items-center justify-between gap-1.5">
+        <div className="win-first flex h-7 items-center justify-between gap-1.5">
           <WorkspaceMenu />
           <IconButton icon="workspace-settings" label="Workspace settings" disabled={!workspaceId} onClick={openWorkspaceSettings} />
         </div>
@@ -52,8 +54,8 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
       )}
       <div className="mt-auto flex flex-none flex-col pt-1.5 pb-(--side-r)">
         <BrowserMark />
-        <div className="flex items-center justify-end">
-          <span className="h-8.5" />
+        <div className="flex h-8.5 items-center justify-end">
+          {workspaceId && <UsageButton workspaceId={workspaceId} />}
           <AppearancePopover />
           <IconButton icon="settings" label="Settings" onPointerEnter={getSettings} onClick={() => openSettings()} />
         </div>
@@ -63,6 +65,7 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
 }
 
 function Places({ workspaceId }: { workspaceId: string }) {
+  const places = usePlacesIn(workspaceId);
   const open = useTabs((state) => {
     const tab = activeTab(stripOf(state, workspaceId));
     return tab.kind === "place" ? tab.place : null;
@@ -75,7 +78,7 @@ function Places({ workspaceId }: { workspaceId: string }) {
   };
   return (
     <nav aria-label="Places" className="flex-none">
-      {PLACES.map((place) => (
+      {places.map((place) => (
         <Row key={place} lead={<Icon name={PLACE[place].icon} />} name={PLACE[place].name} current={place === open} onClick={() => go(place)} />
       ))}
     </nav>

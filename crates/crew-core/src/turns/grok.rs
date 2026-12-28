@@ -27,8 +27,8 @@ use serde_json::{json, Map, Value};
 use tokio::sync::oneshot;
 
 use super::{
-    carries_conversation, conversation_to_resume, offers_fast, path_list, Harness, Launch, Live, QuestionReply, TurnHost,
-    TurnOutcome, INIT_TIMEOUT, NEXT_EPOCH,
+    carries_conversation, conversation_to_resume, path_list, Harness, Launch, Live, QuestionReply, TurnHost, TurnOutcome,
+    INIT_TIMEOUT, NEXT_EPOCH,
 };
 use crate::command_sources::acp_commands;
 use crate::providers::grok::{
@@ -226,18 +226,9 @@ impl Fresh {
 }
 
 impl TurnHost {
-    /// Grok's own commands, from `available_commands_update`. A bot's process
-    /// keeps nothing: its persona must not see the user's commands.
+    /// Grok's own commands, from `available_commands_update`.
     fn grok_catalog(&self, session_id: &str, cwd: &str, entries: Vec<CommandEntry>) {
-        let bot = crate::session::get(&self.store, session_id.to_string())
-            .ok()
-            .flatten()
-            .is_some_and(|session| crate::session::runs_as_bot(&session));
-        if bot {
-            return;
-        }
-        let actions = crate::commands::crew_actions(offers_fast("grok"));
-        self.commands().learn_for_session(session_id, "grok", cwd, Some(entries), None, actions);
+        self.learn_commands(session_id, "grok", cwd, Some(entries), None);
     }
 
     pub(super) fn run_grok(
@@ -396,7 +387,7 @@ impl TurnHost {
                     crate::trace::connect_failed("grok", session_id, "load", &error);
                     // The prompt saved for that conversation is not the new one's: written again.
                     crate::prompt_state::clear(&self.store, session_id);
-                    let message = "Grok could not load the earlier conversation, so it started a new one.".to_string();
+                    let message = crate::bot_episode::GROK_LOST.to_string();
                     self.transcripts.apply(session_id, HarnessEvent::SessionNote { message, kind: Some(NoteKind::Note) });
                 }
                 Err(error) => {
@@ -1289,7 +1280,7 @@ mod tests {
         fn new(kind: &str) -> Self {
             let host = TurnHost::test_new();
             host.test_agents().set_events(std::sync::Arc::new(Lines(host.clone())));
-            let dir = std::env::temp_dir().join(format!("crew-grok-{}", uuid::Uuid::new_v4()));
+            let dir = crate::test_dir::root().join(format!("crew-grok-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&dir).expect("dir");
             let workspace =
                 crate::workspace::create(host.test_store(), "w".into(), dir.to_string_lossy().into()).expect("workspace").id;

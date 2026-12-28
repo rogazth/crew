@@ -1,20 +1,24 @@
 import { useEffect, useId, useState, type ComponentProps, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
+import { Button } from "../../kit/Button";
 import { Card } from "../../kit/Card";
+import { Empty } from "../../kit/Empty";
 import { SearchField } from "../../kit/Field";
-import { Icon, type IconName } from "../../kit/Icon";
+import { FileIcon } from "../../kit/FileIcon";
+import { Icon } from "../../kit/Icon";
 import { Signal } from "../../kit/Signal";
+import { Thing } from "../../kit/Thing";
 import { fileOf } from "../../lib/paths";
-import { pictureType } from "../../lib/pictures";
 import { openFile } from "../../state/fileTabs";
 import { recentKey, type Recent } from "../../state/recents";
+import { openSearch } from "../../state/search";
 import { useSessions } from "../../state/sessions";
 import { openPlace, openSession, type Place } from "../../state/tabs";
-import { askedFor, whileShown } from "./arrival";
+import { askedFor, keepWritten, whileShown, writtenIn } from "./arrival";
 import { useFound, useRecent } from "./offered";
 import { Option } from "./Option";
 import { TOOLS } from "./tools";
 
-type Places = Record<Place, { name: string; icon: IconName }>;
+type Places = Record<Place, { name: string }>;
 /** Who a chat is with, drawn as in the sidebar. */
 type ChatMark = ComponentType<{ id: string; size: number }>;
 
@@ -30,7 +34,7 @@ export function NewTab({ workspaceId, places, Mark }: { workspaceId: string; pla
   const listId = useId();
   const fieldId = useId();
   const [asked] = useState(() => askedFor(workspaceId));
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => writtenIn(workspaceId));
   const [lit, setLit] = useState<string | null>(null);
   const query = text.trim();
   const recent = useRecent(workspaceId, lit !== null);
@@ -40,7 +44,7 @@ export function NewTab({ workspaceId, places, Mark }: { workspaceId: string; pla
 
   const ones = query ? found : recent;
   const picks = [
-    ...(query ? [] : TOOLS.flatMap(({ name, open }) => (open ? [{ key: name, go: () => open(workspaceId) }] : []))),
+    ...(query ? [] : TOOLS.map(({ name, open }) => ({ key: name, go: () => open(workspaceId, "right") }))),
     ...ones.map((one) => ({ key: recentKey(one), go: () => pick(workspaceId, one) })),
   ];
   // What was found is there to be picked with Enter. Before that nothing is lit until the arrows or the pointer say.
@@ -56,6 +60,7 @@ export function NewTab({ workspaceId, places, Mark }: { workspaceId: string; pla
   const write = (next: string) => {
     setLit(null);
     setText(next);
+    keepWritten(workspaceId, next);
   };
   const press = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -80,8 +85,9 @@ export function NewTab({ workspaceId, places, Mark }: { workspaceId: string; pla
   });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col pt-4">
-      <div className="mx-auto w-full max-w-[592px] flex-none px-4">
+    // It has no title, and its field starts as far down as they do.
+    <div className="@container flex min-h-0 flex-1 flex-col">
+      <div className="mx-auto w-full max-w-[592px] flex-none px-4 pt-6 @min-[592px]:pt-10">
         <SearchField
           id={fieldId}
           autoFocus={asked}
@@ -102,8 +108,8 @@ export function NewTab({ workspaceId, places, Mark }: { workspaceId: string; pla
         <div id={listId} role="listbox" aria-label="Open a tab" onPointerLeave={() => setLit(null)} className="mx-auto flex max-w-[592px] flex-col gap-5.5 px-4 pt-5.5 pb-8 empty:hidden">
           {!query && (
             <Group name="Tools">
-              {TOOLS.map(({ name, icon, open }) => (
-                <Option key={name} lead={<Icon name={icon} size={15} />} name={name} {...(open ? row(name) : { off: true })} />
+              {TOOLS.map(({ name, picture }) => (
+                <Option key={name} lead={<Thing name={picture} size={18} />} name={name} {...row(name)} />
               ))}
             </Group>
           )}
@@ -113,18 +119,20 @@ export function NewTab({ workspaceId, places, Mark }: { workspaceId: string; pla
                 one.kind === "session" ? (
                   <ChatOption key={recentKey(one)} chat={one.id} Mark={Mark} {...row(recentKey(one))} />
                 ) : one.kind === "file" ? (
-                  <Option key={recentKey(one)} lead={<Icon name={pictureType(one.path) ? "image" : "file"} size={15} />} name={fileOf(one.path)} {...row(recentKey(one))} title={one.path} />
+                  <Option key={recentKey(one)} lead={<FileIcon name={one.path} />} name={fileOf(one.path)} {...row(recentKey(one))} title={one.path} />
                 ) : (
-                  <Option key={recentKey(one)} lead={<Icon name={places[one.id].icon} size={15} />} name={places[one.id].name} {...row(recentKey(one))} />
+                  <Option key={recentKey(one)} lead={<Thing name={one.id} size={18} />} name={places[one.id].name} {...row(recentKey(one))} />
                 ),
               )}
             </Group>
           )}
         </div>
         {query && ones.length === 0 && (
-          <p role="status" className="mx-auto max-w-[592px] px-5 pt-5.5 text-t3">
-            Nothing found
-          </p>
+          <div role="status" className="flex h-full flex-col">
+            <Empty lead={<Icon name="search" />} title="No chat or place is called that">
+              <Button onClick={() => openSearch(workspaceId, { side: "right", words: text.trim() })}>Search everything</Button>
+            </Empty>
+          </div>
         )}
       </div>
     </div>
@@ -135,7 +143,7 @@ function Group({ name, children }: { name: string; children: ReactNode }) {
   const id = useId();
   return (
     <div role="group" aria-labelledby={id} className="flex flex-col gap-2">
-      <span id={id} className="px-1 text-small font-medium text-quiet">
+      <span id={id} className="px-3 text-small font-medium text-quiet">
         {name}
       </span>
       <Card>{children}</Card>

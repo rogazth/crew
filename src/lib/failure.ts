@@ -1,16 +1,16 @@
-const INSIDE = "Something went wrong inside Crew. Try again, and restart Crew if it keeps happening.";
+const INSIDE = "Something went wrong inside the app. Try again, and restart the app if it keeps happening.";
 
 /** What the system, the store or the protocol says of a failure, and what it means to whoever reads it. */
 const PLAIN: [RegExp, string][] = [
   [/\bENOSPC\b|os error 28\b|no space left on device|database or disk is full/i, "There isn’t enough space on the disk."],
   [/\bEROFS\b|os error 30\b/i, "That disk is read-only."],
-  [/\b(EACCES|EPERM)\b|os error (1|13)\)/i, "Crew doesn’t have permission to do that."],
+  [/\b(EACCES|EPERM)\b|os error (1|13)\)/i, "No permission to do that."],
   [/\bENOENT\b|os error 2\)/i, "The file or folder isn’t there anymore."],
   [/\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH)\b|error sending request|os error (51|54|60|61|65|101|104|110|111|113)\)/i, "Couldn’t connect. Check the connection and try again."],
   // What crewd calls a process is a service here.
   [/^A process named .* already exists$/s, "There is already a service with that name."],
   // An older Crew on the other side of the call.
-  [/^Unknown method /, "This machine needs an update. Update it in Settings › Machines."],
+  [/^Unknown method\b/, "This machine can’t do that."],
   [/database is locked|database disk image|disk I\/O error|constraint failed|query returned no rows/i, INSIDE],
   [/^(invalid (type|value|length)|unknown (variant|field)|missing field|expected value|trailing )| at line \d+ column \d+$/i, INSIDE],
   [/^task \d+ (panicked|was cancelled)|^(TypeError|RangeError|ReferenceError)\b|^Cannot read propert|is not a function$/i, INSIDE],

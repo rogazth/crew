@@ -12,6 +12,8 @@ class FakeSocket {
   static holds: boolean | (() => void) = false;
   /** What it answers with an error. */
   static fails = "";
+  /** What this computer's crewd says can be asked of it. The other machine is from before that. */
+  static methods: string[] | undefined;
   readyState = 1;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
@@ -28,7 +30,7 @@ class FakeSocket {
 
   send(data: string) {
     const { id, method } = JSON.parse(data) as { id?: number; method: string };
-    if (id === undefined) return queueMicrotask(() => this.say({ event: "hello", payload: { protocol: 1, version: "1", caps: [] } }));
+    if (id === undefined) return queueMicrotask(() => this.say({ event: "hello", payload: { protocol: 1, version: "1", caps: [], ...(this !== FakeSocket.far && { methods: FakeSocket.methods }) } }));
     const answer = (result: unknown) => this.say({ id, ok: true, result });
     if (this === FakeSocket.far) return void this.calls.push({ method, answer });
     const { key } = (JSON.parse(data) as { params?: { key?: string } }).params ?? {};
@@ -56,6 +58,21 @@ beforeEach(() => {
   FakeSocket.here = [];
   FakeSocket.holds = false;
   FakeSocket.fails = "";
+  FakeSocket.methods = undefined;
+});
+
+it("knows what each machine can be asked: by its word, or by what 0.13.1 had", async () => {
+  FakeSocket.methods = ["workspace_list", "path_move"];
+  const { knows, request, onConnected } = await import("./registry");
+  const heard: string[] = [];
+  onConnected((env) => void heard.push(env));
+  // Nothing is hidden before a machine says.
+  expect(knows("local", "routine_runs")).toBe(true);
+  expect(knows("far", "routine_runs")).toBe(true);
+  await request("workspace_list");
+  await vi.waitFor(() => expect(heard).toEqual(expect.arrayContaining(["local", "far"])));
+  expect(["path_move", "workspace_list", "routine_runs"].map((method) => knows("local", method))).toEqual([true, true, false]);
+  expect(["path_move", "workspace_list", "routine_runs"].map((method) => knows("far", method))).toEqual([false, true, false]);
 });
 afterEach(() => vi.unstubAllGlobals());
 

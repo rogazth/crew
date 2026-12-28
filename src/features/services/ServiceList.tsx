@@ -1,12 +1,12 @@
-import picture from "../../assets/things/service.svg";
 import { BigCard, BigCards } from "../../kit/BigCard";
 import { Button } from "../../kit/Button";
 import { ListPage } from "../../kit/ListPage";
+import { Thing } from "../../kit/Thing";
 import type { Service } from "../../lib/services";
-import { machineName } from "../../state/machines";
+import { machineName, wakeMachines } from "../../state/machines";
 import { standingOfList } from "../../state/machineLists";
 import { reloadServices, useServices } from "../../state/services";
-import { goInside, NEW, subviewOf, useSubviews, wasInside } from "../../state/subviews";
+import { goInside, NEW, placeLeft, subviewOf, useSubviews, wasInside } from "../../state/subviews";
 import { RunControl } from "./RunControl";
 import { shownSpots, useRunProblem, useSpots } from "./runs";
 
@@ -16,17 +16,19 @@ export function ServiceList({ workspaceId }: { workspaceId: string }) {
   return (
     <ListPage
       title="Services"
+      of={placeLeft(workspaceId, "services")}
       add={
-        <Button look="main" small icon="plus" onClick={() => goInside(workspaceId, "services", NEW)}>
+        <Button look="main" icon="plus" onClick={() => goInside(workspaceId, "services", NEW)}>
           New service
         </Button>
       }
       standing={standingOfList(machines)}
-      lead={<img src={picture} width={24} height={24} alt="" draggable={false} />}
+      lead={<Thing name="services" size={30} />}
       none="No services yet"
       off={(machines ?? []).filter(({ state }) => state === "off").map(({ envId }) => machineName(envId))}
       back={back}
       onRetry={reloadServices}
+      onWake={() => wakeMachines(workspaceId)}
     >
       <BigCards label="Services">
         {machines?.flatMap(({ envId, state, ids }) => ids.map((id) => <ServiceCard key={id} id={id} machine={machines.length > 1 ? machineName(envId) : null} off={state === "off"} />))}
@@ -51,7 +53,7 @@ function Card({ service, machine, off }: { service: Service; machine: string | n
   return (
     <BigCard
       name={name}
-      picture={<img src={picture} width={18} height={18} alt="" draggable={false} />}
+      picture={<Thing name="services" size={20} />}
       word={word}
       facts={machine ? [machine] : []}
       failed={shown.some(({ standing }) => standing === "failed")}

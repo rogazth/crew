@@ -309,6 +309,27 @@ export async function upload(
   signal?: AbortSignal,
   name?: string,
 ): Promise<string> {
+  return send(source, envId, {
+    finish: (id) => client.request<string>("upload_finish", { id, extension, size: source.size, ...(name ? { name } : {}) }, envId),
+    older: (id, stop) => uploadInOrder(source, id, envId, extension, onProgress, stop),
+    onProgress,
+    signal,
+  });
+}
+
+/** Sends the file and lets `finish` say what its machine makes of it, by the upload's id: it may ask twice, as it is asked again after a link that dropped. */
+export const uploadTo = <T>(source: UploadSource, envId: string, finish: (id: string) => Promise<T>, onProgress?: (sent: number) => void, signal?: AbortSignal): Promise<T> =>
+  send(source, envId, { finish, older: null, onProgress, signal });
+
+type Sending<T> = {
+  finish: (id: string) => Promise<T>;
+  /** How it is done on a machine that does not know `upload_begin`; null when it can't be. */
+  older: ((id: string, signal: AbortSignal) => Promise<T>) | null;
+  onProgress: ((sent: number) => void) | undefined;
+  signal: AbortSignal | undefined;
+};
+
+async function send<T>(source: UploadSource, envId: string, { finish, older, onProgress, signal }: Sending<T>): Promise<T> {
   signal?.throwIfAborted();
   const id = crypto.randomUUID();
   // The caller's abort, or the first error that is not a dropped link, stops every piece at once.
@@ -320,17 +341,14 @@ export async function upload(
     try {
       await retried(() => client.request("upload_begin", { id }, envId), stop.signal);
     } catch (error) {
-      if (!stop.signal.aborted && error instanceof Error && error.message.includes("Unknown method: upload_begin")) {
+      if (older && !stop.signal.aborted && error instanceof Error && error.message.includes("Unknown method: upload_begin")) {
         begun = false;
-        return await uploadInOrder(source, id, envId, extension, onProgress, stop.signal);
+        return await older(id, stop.signal);
       }
       throw error;
     }
     await sendPieces(source, id, envId, onProgress, stop);
-    return await retried(
-      () => client.request<string>("upload_finish", { id, extension, size: source.size, ...(name ? { name } : {}) }, envId),
-      stop.signal,
-    );
+    return await retried(() => finish(id), stop.signal);
   } catch (error) {
     // What arrived is no use to anyone. A machine that does not hear this drops it by itself in a few hours.
     if (begun) void client.request("upload_abort", { id }, envId).catch(() => {});

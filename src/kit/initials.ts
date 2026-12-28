@@ -7,3 +7,6 @@ export function initials(name: string): string {
   if (words.length === 0) return "?";
   return words.length === 1 ? first(words[0]!) : first(words[0]!) + first(words.at(-1)!);
 }
+
+/** As many of them as can be read on a tile this large: one on a small one. */
+export const lettersFor = (name: string, size: number): string => (size < 24 ? (LETTERS.segment(initials(name)).containing(0)?.segment ?? "") : initials(name));

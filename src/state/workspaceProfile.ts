@@ -40,8 +40,8 @@ export function useWatchedProfile(id: string) {
 /** A rule as crewd keeps it: one line. */
 export const tidyRule = (rule: string): string => rule.split(/\s+/).filter(Boolean).join(" ");
 
-export async function saveProfile(id: string, change: Partial<Omit<WorkspaceProfileSave, "id">>) {
-  const saved = await client.request<WorkspaceProfile>("workspace_profile_save", { id, add: [], edit: [], remove: [], ...change });
+export async function saveProfile(id: string, change: Partial<Omit<WorkspaceProfileSave, "id">>, envId?: string) {
+  const saved = await client.request<WorkspaceProfile>("workspace_profile_save", { id, add: [], edit: [], remove: [], ...change }, envId);
   turnOf(id);
   useProfiles.setState({ [id]: saved });
 }

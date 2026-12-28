@@ -1,10 +1,12 @@
 // Runs the Electron e2e specs against the built renderer and the debug crewd.
-// On macOS the window is not shown. Up to 3 spec files run at once.
+// On macOS the window is not shown. Up to 3 spec files run at once. Each run
+// builds into a folder of its own, so several can go side by side.
 //
 //   npm run e2e                        → e2e/*.test.ts
 //   npm run e2e -- smoke               → specs whose file name contains "smoke"
 //   npm run e2e -- --stress            → e2e/stress/*.test.ts
 //   E2E_SKIP_BUILD=1 npm run e2e       → reuse dist/ as it is
+//     (a run does not fill it: VITE_PRETEND=1 npx vite build does, and one built without that is run with VITE_PRETEND=0)
 //   E2E_KEEP=1 npm run e2e             → leave each run's data directory behind
 //   npm run e2e -- --test-concurrency=1  → one spec file at a time
 //   npm run e2e -- --test-timeout=0    → no per-test timeout (default 5 min)
@@ -16,7 +18,7 @@
 // worktree in a real build's folder (scripts/e2e-leaks.mjs). A process is
 // killed and a sandbox deleted as they are reported.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,13 +28,34 @@ import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 const { compileElectron } = await import("./compile-electron.mjs");
 
-function run(command, args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: "inherit" });
+let child = null;
+let stopped = false;
+/** In a process group of its own, so that all it started can be ended with it. */
+async function run(command, args) {
+  if (stopped) return 1;
+  child = spawn(command, args, { stdio: "inherit", detached: true });
+  const code = await new Promise((resolve, reject) => {
     child.on("error", reject);
     child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
   });
+  if (!stopped) return code;
+  for (let tries = 0; tries < 50 && signalChild(0); tries++) await new Promise((done) => setTimeout(done, 100));
+  signalChild("SIGKILL");
+  return 1;
 }
+function signalChild(signal) {
+  try {
+    return process.kill(-child.pid, signal);
+  } catch {
+    return false;
+  }
+}
+// Told to stop, it ends what it runs and still picks up after itself.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+  process.on(signal, () => {
+    stopped = true;
+    if (child) signalChild(signal);
+  });
 
 const args = process.argv.slice(2);
 const stress = args.includes("--stress");
@@ -59,11 +82,25 @@ if (!existsSync("target/debug/crewd")) {
   process.exit(1);
 }
 
-await compileElectron();
+// The app this run launches (e2e/harness.ts): what it builds, beside the repo's own target/.
+const RUN_PREFIX = "crew-e2e-run-";
+sweepDeadRuns();
+const runDir = realpathSync(mkdtempSync(path.join(tmpdir(), RUN_PREFIX)));
+process.on("exit", () => rmSync(runDir, { recursive: true, force: true }));
+writeFileSync(path.join(runDir, "owner.pid"), String(process.pid));
+const appDir = path.join(runDir, "app");
+mkdirSync(appDir);
+cpSync("package.json", path.join(appDir, "package.json"));
+symlinkSync(path.resolve("target"), path.join(appDir, "target"));
+process.env.CREW_E2E_APP = appDir;
+await compileElectron({ outdir: path.join(appDir, "electron-dist") });
 if (process.env.E2E_SKIP_BUILD !== "1") {
-  const code = await run("npx", ["vite", "build", "--logLevel", "warn"]);
+  // With what the window acts out (src/lib/pretend.ts), as while it is developed.
+  process.env.VITE_PRETEND ??= "1";
+  // Vite allows one build per checkout because they would share dist/. These share nothing.
+  const code = await run("npx", ["vite", "build", "--outDir", path.join(appDir, "dist"), "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"]);
   if (code !== 0) process.exit(code);
-}
+} else symlinkSync(path.resolve("dist"), path.join(appDir, "dist"));
 
 // One flag: a --test-concurrency already passed wins. Otherwise three files
 // at once. Tests inside a file stay serial.
@@ -85,14 +122,24 @@ const test = [
 const headless = process.platform === "linux" && !process.env.DISPLAY;
 // Every sandbox the harness makes is written here, so what the run left
 // behind can be told from other runs and from the user's own apps.
-const runDir = mkdtempSync(path.join(tmpdir(), "crew-e2e-run-"));
 process.env.CREW_E2E_RUN_LOG = path.join(runDir, "sandboxes");
 const code = headless
   ? await run("xvfb-run", ["-a", "-s", "-screen 0 1920x1080x24", process.execPath, ...test])
   : await run(process.execPath, test);
 const leaks = await checkLeaks();
-rmSync(runDir, { recursive: true, force: true });
 process.exit(code !== 0 ? code : leaks ? 1 : 0);
+
+/** Deletes the folders of runs that were killed before they could: each names its pid. */
+function sweepDeadRuns() {
+  for (const name of readdirSync(tmpdir()).filter((entry) => entry.startsWith(RUN_PREFIX))) {
+    const root = path.join(tmpdir(), name);
+    try {
+      process.kill(Number(readFileSync(path.join(root, "owner.pid"), "utf8")), 0);
+    } catch (error) {
+      if (error.code === "ESRCH") rmSync(root, { recursive: true, force: true });
+    }
+  }
+}
 
 /** Reports and ends what the run left outside its sandboxes. True when there was any. */
 async function checkLeaks() {

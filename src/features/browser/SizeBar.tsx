@@ -53,7 +53,7 @@ function Side({ id, side, label, disabled }: { id: string; side: keyof Size; lab
   return (
     <Field
       aria-label={label}
-      title={label}
+      data-tip={label}
       inputMode="numeric"
       maxLength={5}
       disabled={disabled}

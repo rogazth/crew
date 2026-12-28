@@ -1,4 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { Tag } from "../../kit/Tag";
+import { aliasOfHost } from "../../lib/browser/machines";
 import {
   barText,
   buildSuggestions,
@@ -13,8 +15,10 @@ import {
 import { displayUrl, filePathOf, isWebUrl, resolveAddress, siteName } from "../../lib/browser/url";
 import { controlsOf, goTo, holdField, useAddress } from "../../state/browserControls";
 import { suggest } from "../../state/browserHistory";
+import { useMachineNamed } from "../../state/browserMachines";
 import { useDriven } from "../../state/browserHolds";
 import { useSearchTemplate } from "../../state/browserPrefs";
+import { browserTab, onTabClosed } from "../../state/tabs";
 
 import { Suggestions } from "./Suggestions";
 import { SiteInfo } from "./SiteInfo";
@@ -35,6 +39,10 @@ function selectAll(field: HTMLInputElement) {
 /** Keys that move the caret, and so take what was completed as if it had been typed. */
 const CARET = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
 
+/** What was left written over each page's address: its tab is come back to with it. */
+const lefts = new Map<string, { address: string; draft: string }>();
+onTabClosed((_, key) => void (key.startsWith(browserTab("").key) && lefts.delete(key.slice(browserTab("").key.length))));
+
 /** Where the page is, and where to go: at rest its site, and all of its address once it has the keys. */
 export function AddressField({ id, workspaceId }: { id: string; workspaceId: string }) {
   const listId = useId();
@@ -44,7 +52,7 @@ export function AddressField({ id, workspaceId }: { id: string; workspaceId: str
   const driven = useDriven(id);
   const template = useSearchTemplate();
   /** What is typed, or null while it says the page's address. */
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState(() => (lefts.get(id)?.address === address ? lefts.get(id)!.draft : null));
   /** The rest of an address that starts as what is typed: it is selected, so the next key replaces it. */
   const [completion, setCompletion] = useState<InlineCompletion | null>(null);
   const [focused, setFocused] = useState(false);
@@ -58,6 +66,8 @@ export function AddressField({ id, workspaceId }: { id: string; workspaceId: str
   const composing = useRef(false);
 
   const value = draft === null ? address : draft + (completion?.suffix ?? "");
+  const there = URL.canParse(address) ? new URL(address) : null;
+  const machine = useMachineNamed(there && aliasOfHost(there.hostname));
   const rows = open ? choicesOf(tabs, buildSuggestions(value, resolveAddress(draft ?? value, template), visits, SUGGESTIONS_SHOWN, completion?.url ?? null), SUGGESTIONS_SHOWN) : [];
   const atRest = !focused && draft === null && address !== "";
 
@@ -78,11 +88,19 @@ export function AddressField({ id, workspaceId }: { id: string; workspaceId: str
   );
 
   // A page that is gone to while nobody types here takes the place of what was left written.
+  const seen = useRef(address);
   useEffect(() => {
+    if (seen.current === address) return;
+    seen.current = address;
     if (document.activeElement === field.current) return;
     setDraft(null);
     setCompletion(null);
   }, [address]);
+
+  useEffect(() => {
+    if (draft === null) lefts.delete(id);
+    else lefts.set(id, { address, draft });
+  }, [id, address, draft]);
 
   useLayoutEffect(() => {
     const input = field.current!;
@@ -207,10 +225,24 @@ export function AddressField({ id, workspaceId }: { id: string; workspaceId: str
           onChange={change}
           onKeyDown={press}
         />
-        {atRest && <Site name={siteName(address)} />}
+        {atRest && (machine && there ? <OnMachine name={machine} url={there} /> : <Site name={siteName(address)} />)}
       </div>
       <Suggestions id={listId} anchor={box} rows={rows} lit={highlight?.at ?? null} onLight={(at) => setHighlight(at === null ? null : { at, by: "pointer" })} onPick={pick} />
     </div>
+  );
+}
+
+/** A page of another machine: whose it is, and then its `localhost`, as it is read there. */
+function OnMachine({ name, url }: { name: string; url: URL }) {
+  const path = `${url.pathname}${url.search}${url.hash}`;
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 flex max-w-full items-center gap-1.5 pr-2.5">
+      <Tag>{name}</Tag>
+      <span className="min-w-0 truncate text-t2">
+        localhost{url.port && `:${url.port}`}
+        {path !== "/" && path}
+      </span>
+    </span>
   );
 }
 

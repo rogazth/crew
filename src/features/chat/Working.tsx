@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { onScreen } from "../../kit/onScreen";
+import { shortTime } from "../../lib/time";
 import { Spinner } from "../../kit/Signal";
 import { isArriving } from "../../state/arriving";
 import { BotFace } from "../../state/BotFace";
 import { useSessions } from "../../state/sessions";
 import { useChat } from "../../state/transcripts";
+import { startedAt } from "./turn";
 
 /** Between something said and what comes next there is often no time at all: a line there would come and go. */
 const SOON_MS = 300;
@@ -15,9 +18,10 @@ export function Working({ sessionId }: { sessionId: string }) {
 }
 
 function Line({ sessionId }: { sessionId: string }) {
-  // Its face comes from the page it was made in: there has to be a place for it.
+  // Its face comes from the dialog it was made in: there has to be a place for it.
   const [late, setLate] = useState(() => isArriving(sessionId));
   const first = useChat(sessionId, (chat) => chat.row.get(chat.rows.at(-1) ?? "")?.by !== "agent");
+  const since = useChat(sessionId, startedAt);
   const bot = useSessions((state) => state.rows[sessionId]?.kind === "bot");
   useEffect(() => {
     const timer = setTimeout(() => setLate(true), SOON_MS);
@@ -28,7 +32,8 @@ function Line({ sessionId }: { sessionId: string }) {
     <div className="talk-row" data-by="agent" data-gap={first ? "far" : "near"}>
       <div className="talk-work">
         <Spinner />
-        Working
+        <span className="talk-light">Working</span>
+        <Since at={since} />
       </div>
       {bot && first && (
         <span className="talk-face">
@@ -37,4 +42,26 @@ function Line({ sessionId }: { sessionId: string }) {
       )}
     </div>
   );
+}
+
+/** Before this it goes without saying. */
+const SAID_FROM_MS = 5000;
+
+/** How long it has been at it. Each second changes a text and draws nothing else, and only while it is on screen. */
+export function Since({ at }: { at: number | undefined }) {
+  const place = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    // A machine's clock may be ahead of this one's.
+    const from = Math.min(at ?? Infinity, Date.now());
+    const say = () => {
+      const ms = Date.now() - from;
+      place.current!.textContent = ms < SAID_FROM_MS ? "" : shortTime(ms);
+    };
+    return onScreen(place.current!, () => {
+      say();
+      const timer = setInterval(say, 1000);
+      return () => clearInterval(timer);
+    });
+  }, [at]);
+  return <span ref={place} className="flex-none text-t3 tabular-nums" />;
 }

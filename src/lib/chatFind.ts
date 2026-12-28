@@ -93,14 +93,14 @@ export const unmarked = (snippet: string): string => snippet.replace(/[\ue000\ue
 
 /**
  * Whether what the index found may be nowhere on screen: it reads the message as it was written, and Markdown does not draw a link's address,
- * a comment, or the language of a block of code. Only the message itself can tell, and most need not be asked.
+ * a comment, the language of a block of code, or the word that opens a callout. Only the message itself can tell, and most need not be asked.
  */
 export function mayHide(snippet: string): boolean {
   const marks = [...snippet.matchAll(MARKED)];
   return marks.every(({ index }) => {
     const before = unmarked(snippet.slice(0, index));
     const word = /\S*$/.exec(before)![0];
-    return word.includes("](") || word.startsWith("```") || (word.startsWith("…") && word.length > 1) || before.lastIndexOf("<!--") > before.lastIndexOf("-->");
+    return word.includes("](") || word.startsWith("```") || word.startsWith("[!") || (word.startsWith("…") && word.length > 1) || before.lastIndexOf("<!--") > before.lastIndexOf("-->");
   });
 }
 

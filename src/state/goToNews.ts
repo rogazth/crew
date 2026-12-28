@@ -1,14 +1,19 @@
 import type { NotificationTarget } from "../lib/notify";
 import { closeOver, endPeek } from "./frame";
-import { closeSettings } from "./settings";
+import { goFromProfile } from "./profiles";
+import { leaveSettings, settingsOpen } from "./settings";
 import { goBack, goInside, subviewOf, useSubviews } from "./subviews";
 import { openPlace, openSession, useTabs } from "./tabs";
 import { activateWorkspace } from "./workspaces";
 
 /** Opens what a notice is about: where it is open already, or beside the tab that is open. */
 export function goToNews(target: NotificationTarget) {
+  // Over the window, what is typed and not saved is asked about first.
+  if (!settingsOpen() || leaveSettings()) goFromProfile(() => goTo(target));
+}
+
+function goTo(target: NotificationTarget) {
   const { workspaceId } = target;
-  closeSettings();
   activateWorkspace(workspaceId);
   if ("sessionId" in target) openSession(workspaceId, target.sessionId);
   else {

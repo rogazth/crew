@@ -16,7 +16,7 @@ export function RunGroup({ onRun, ...run }: RunProps) {
   return (
     <ButtonGroup>
       {runParts(run).map(({ command, word, ...part }, at, all) => (
-        <GroupButton key={fromEnd(at, all)} {...part} folds title={part.label} words={at === all.length - 1 ? LAST : []} onClick={() => onRun(command)}>
+        <GroupButton key={fromEnd(at, all)} {...part} folds words={at === all.length - 1 ? LAST : []} onClick={() => onRun(command)}>
           {word}
         </GroupButton>
       ))}
@@ -28,7 +28,7 @@ export function RunGroup({ onRun, ...run }: RunProps) {
 export function RunLine({ name, picture, title, problem, onRun, ...run }: RunProps & { name: string; picture: ReactNode; /** Said by the pointer over its name. */ title?: string | undefined; problem?: string | undefined }) {
   return (
     <div className="flex flex-none flex-col">
-      <div className="flex h-8 items-center gap-2 pr-0.5 pl-2.5">
+      <div className="flex h-8 items-center gap-[9px] pr-0.5 pl-2.5">
         <PictureLight light={run.standing === "failed" ? "stopped" : null}>{picture}</PictureLight>
         <span
           {...(title ? { title } : { onPointerEnter: (event) => sayCut(event.currentTarget) })}

@@ -1,6 +1,7 @@
 import { createElement, type PointerEvent as Press } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { scrollAtEdge } from "../kit/edge";
 import { pull, type Held } from "../kit/pull";
 import type { Place } from "../state/pinned";
 import { BotHeld } from "./BotHeld";
@@ -8,9 +9,6 @@ import { cellAt, cellUnder, gridHeight, gridIn, ROW, rowUnder } from "./botLayou
 import { calm, ease, glide } from "./glide";
 
 const LAND_MS = 180;
-/** Held this near an end of the list, it scrolls, faster the nearer: up to this much each millisecond. */
-const EDGE = 40;
-const FASTEST = 0.8;
 /** This far from the sidebar a drop puts it back. */
 const AWAY = 64;
 
@@ -132,20 +130,13 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
     box.dataset.as = spot.pinned ? "cell" : "row";
   };
 
-  const scrollAtEdge = (ms: number) => {
-    if (scroller.scrollHeight <= scroller.clientHeight) return;
-    const { top, bottom } = scroller.getBoundingClientRect();
-    const past = Math.max(0, pointer.y - (bottom - EDGE)) - Math.max(0, top + EDGE - pointer.y);
-    if (past) scroller.scrollTop += Math.max(-1, Math.min(1, past / EDGE)) * FASTEST * ms;
-  };
-
   // On each frame, not on each move: the list may be scrolling under a pointer that is still.
   let then = performance.now();
   let next = 0;
   const step = (now: number) => {
     if (!bot.isConnected) return lost();
     next = requestAnimationFrame(step);
-    scrollAtEdge(Math.max(0, now - then));
+    scrollAtEdge(scroller, "y", pointer.y, now - then);
     then = now;
     arrange(aim());
     put(pointer.x, pointer.y);

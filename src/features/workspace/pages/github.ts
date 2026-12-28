@@ -29,12 +29,12 @@ const { getState: get, setState: set } = useGithub;
 /** By machine: what each last answered. */
 const known = new Map<string, GithubRepos>();
 
-/** What there is to pick from. */
-export function githubView({ query, answer, reading, found }: Github) {
+/** What there is to pick from. `others`: there are repositories of other accounts to look among. */
+export function githubView({ query, answer, reading, found }: Github, others = false) {
   const needle = query.trim();
   const ready = answer?.status.state === "ready";
   // With no list to search, what is typed is an address to try; not while the list may still come.
-  if (needle && (isAddress(needle) || (!ready && !(reading && !answer)))) return { ready, link: addressIn(needle), own: [], more: [], asks: false, searching: false };
+  if (needle && (isAddress(needle) || (!ready && !others && !(reading && !answer)))) return { ready, link: addressIn(needle), own: [], more: [], asks: false, searching: false };
   const own = ready ? matching(answer.repos, needle) : [];
   const asks = ready && asksGithub(needle, own.length, answer.truncated.length > 0);
   const heard = asks && found?.query === needle ? found.repos : null;

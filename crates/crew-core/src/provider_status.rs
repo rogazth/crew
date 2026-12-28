@@ -503,7 +503,7 @@ mod tests {
 
     #[test]
     fn a_lookup_reads_stdout_and_falls_back_to_stderr() {
-        let dir = std::env::temp_dir().join(format!("crew-provider-status-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-provider-status-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("folder");
         let quick = crate::fakes::install(&dir, "quick", "#!/bin/sh\necho \"codex-cli 9.9.9\"\n");
         assert_eq!(run(&quick, &["--version"], LOOKUP_TIMEOUT).and_then(|out| parse_version(&out)).as_deref(), Some("9.9.9"));

@@ -44,6 +44,8 @@ const FAKE_CODEX = path.join(ROOT, "e2e/bin/codex");
 const FAKE_OPENCODE = path.join(ROOT, "e2e/bin/opencode");
 const FAKE_GROK = path.join(ROOT, "e2e/bin/grok");
 const SSH_WRAPPER = path.join(ROOT, "e2e/bin/ssh");
+/** The app a run built for itself (scripts/e2e.mjs). */
+const APP = process.env.CREW_E2E_APP ?? ROOT;
 const run = promisify(execFile);
 
 export type Modifier = "Shift" | "Control" | "Alt" | "Meta";
@@ -230,7 +232,7 @@ async function launch(opts: LaunchOptions, owns: boolean): Promise<Crew> {
     // window; a restart comes back through this same launch.
     app = await _electron.launch({
       executablePath: ELECTRON,
-      args: [ROOT, ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+      args: [APP, ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
       // E2E_DEV_PORT: the renderer from a running Vite dev server, as `npm run app` loads it.
       env: {
         ...env,
@@ -969,6 +971,16 @@ export async function openShell(crew: Crew): Promise<void> {
       ),
     { message: "the shell's terminal is on screen" },
   );
+}
+
+/** The field one writes a message in, in a page: a plain one as a chat opens, and one that draws lists and tags right after. */
+export function messageField(scope: Page | Locator): Locator {
+  return scope.getByRole("form", { name: "Message" }).locator("[data-write]");
+}
+
+/** The words of that field, as they are kept: what it draws of them is something else. */
+export function wordsOf(field: Locator): Promise<string> {
+  return field.evaluate((element) => (element as HTMLTextAreaElement).value);
 }
 
 /**

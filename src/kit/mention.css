@@ -1,0 +1,59 @@
+/* Someone or something named in a line of 22 (Mention.tsx): no taller than it, with its words on the same baseline. */
+.mention {
+  display: inline-block;
+  max-width: 100%;
+  height: 20px;
+  margin-top: 1px;
+  padding: 0 6px 0 3px;
+  border-radius: 5px;
+  outline: none;
+  background: var(--on);
+  font-size: 0.93em;
+  font-weight: 500;
+  line-height: 20px;
+  vertical-align: top;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  color: var(--t1);
+  transition: background-color 120ms;
+}
+/* Nothing in it is a block, which would part the words where they are copied. */
+.mention-picture,
+.mention-picture > * {
+  display: inline-block;
+}
+.mention-picture {
+  width: 16px;
+  height: 16px;
+  margin: 2px 4px 0 0;
+  vertical-align: top;
+  font-size: 0;
+  line-height: 16px;
+  text-align: center;
+  color: var(--t2);
+}
+.mention-picture > :is(img, svg, i) {
+  vertical-align: middle;
+}
+/* A face is drawn larger than its place, and put back over it. */
+.mention-picture > span > img {
+  position: relative;
+  display: inline;
+  vertical-align: top;
+}
+.mention-sign {
+  font-size: 0;
+}
+.mention-name {
+  display: inline-block;
+  max-width: min(100%, 260px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+.mention[role="link"]:hover {
+  background: color-mix(in srgb, var(--t1) 10%, transparent);
+}
+.mention[role="link"]:focus-visible {
+  box-shadow: var(--focusring);
+}

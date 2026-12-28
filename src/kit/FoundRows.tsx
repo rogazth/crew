@@ -3,8 +3,7 @@ import { fileOf } from "../lib/paths";
 import { lineRuns } from "../lib/fileFind";
 import type { LineMatch } from "../lib/protocol";
 import type { Run } from "../lib/runs";
-import { fileIcon } from "./fileIcon";
-import { Icon } from "./Icon";
+import { FileIcon } from "./FileIcon";
 import "./lines.css";
 import { sayCut } from "./sayCut";
 
@@ -14,16 +13,19 @@ export const FOUND_ROW = 28;
 type PlaceProps = { id: string; top: number };
 
 /** A row that can be opened. The keys stay in the field that finds it (`aria-activedescendant`). */
-export function FoundRow({ id, top, lit, onPress, children }: PlaceProps & { lit: boolean; onPress: (twice: boolean) => void; children: ReactNode }) {
+export function FoundRow({ id, top, height, lit, onLight, onPress, carry, children }: PlaceProps & { /** When they are not all as high as FOUND_ROW. */ height?: number; lit: boolean; onLight: () => void; onPress: (twice: boolean) => void; /** What it wears to be carried (state/carry.ts). */ carry?: object | undefined; children: ReactNode }) {
   return (
     <div
       id={id}
       role="option"
+      {...carry}
       aria-selected={lit}
       data-lit={lit || undefined}
-      style={{ transform: `translateY(${top}px)` }}
+      style={{ transform: `translateY(${top}px)`, height }}
       className="line-row pl-2"
       onMouseDown={(event) => event.preventDefault()}
+      // Rows that come under a pointer that is still are not pointed at.
+      onPointerMove={({ movementX, movementY }) => (movementX || movementY) && !lit && onLight()}
       onClick={({ detail }) => onPress(detail > 1)}
     >
       {children}
@@ -34,7 +36,7 @@ export function FoundRow({ id, top, lit, onPress, children }: PlaceProps & { lit
 /** What the rows under it are, or something said of them. */
 export function FoundHead({ top, note = false, children }: { top: number; note?: boolean; children: string }) {
   return (
-    <span role="presentation" style={{ transform: `translateY(${top}px)` }} className={`absolute inset-x-2 flex h-7 px-2 ${note ? "items-center" : "items-end pb-1"}`}>
+    <span role="presentation" style={{ transform: `translateY(${top}px)` }} className={`absolute inset-x-(--inset,8px) flex h-7 px-2 ${note ? "items-center" : "items-end pb-1"}`}>
       <span onPointerEnter={(event) => sayCut(event.currentTarget)} className={`truncate ${note ? "text-label text-t3" : "text-small font-medium text-quiet"}`}>
         {children}
       </span>
@@ -47,9 +49,7 @@ export function FoundFile({ path, folder }: { path: string; folder: string }) {
   const name = fileOf(path);
   return (
     <>
-      <span className="grid w-[18px] flex-none place-items-center text-quiet">
-        <Icon name={fileIcon(name)} size={15} />
-      </span>
+      <FileIcon name={name} className="mx-px" />
       <span className="max-w-[75%] flex-none truncate font-medium text-t1">{name}</span>
       <span title={path} className="min-w-0 truncate text-small text-t3">
         {folder}
@@ -61,7 +61,7 @@ export function FoundFile({ path, folder }: { path: string; folder: string }) {
 /** A line of a file, under it. */
 export function FoundLine({ line }: { line: LineMatch }) {
   return (
-    <span className="min-w-0 overflow-hidden pl-6 font-mono text-small">
+    <span className="min-w-0 truncate pl-6 font-mono text-small">
       <Marked runs={lineRuns(line)} />
     </span>
   );

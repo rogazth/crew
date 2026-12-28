@@ -33,6 +33,9 @@ const hasKeys = (crew: Crew, side: Side) => terminalOn(crew, side).evaluate((pag
 /** Opens a terminal, as a person does: from the new tab of the right side, or the palette. Its shell reads what is typed. */
 export async function openTerminal(crew: Crew, side: Side = "right") {
   if (side === "right") {
+    // It closes with its last tab.
+    const show = crew.window.getByRole("button", { name: "Show the right side" });
+    if (await show.isVisible()) await show.click();
     const plus = stripOf(crew, side).locator("xpath=../..").getByRole("button", { name: "New tab", exact: true });
     if (await plus.isEnabled()) await plus.click();
     await pageOf(crew, side).getByRole("option", { name: "Terminal", exact: true }).click();

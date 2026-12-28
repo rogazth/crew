@@ -24,7 +24,7 @@ const LAST_WORDS = 150;
 
 type Owed = { id: string; envId: string };
 /** The programs started and not known to be over: the ones of a window that closed or a machine that was off are ended when they can be. */
-const useOwed = create<{ owed: Owed[] }>()(persist(() => ({ owed: [] as Owed[] }), { name: "crew:git-connect", version: 1 }));
+const useOwed = create<{ owed: Owed[]; joined: string[] }>()(persist(() => ({ owed: [] as Owed[], joined: [] as string[] }), { name: "crew:git-connect", version: 1 }));
 const settle = (id: string) => useOwed.setState(({ owed }) => ({ owed: owed.filter((one) => one.id !== id) }));
 /** Those of this window that go on. */
 const live = new Set<string>();
@@ -136,13 +136,18 @@ export async function connectGit(envId: string, { tool = false, land }: { tool?:
     if (exit === "slow") return fail("expired");
     if (exit !== 0) return fail(whyEnded(exit, printed));
     say(envId, { stage: "landing" });
-    if (await land()) forget(envId);
-    else fail("other");
+    if (await land()) {
+      useOwed.setState(({ joined }) => ({ joined: [...new Set([...joined, envId])] }));
+      forget(envId);
+    } else fail("other");
   } catch (failure) {
     console.warn("git connect:", failure);
     fail("stopped");
   }
 }
+
+/** Whether its account was connected from here, and not found on it. */
+export const useJoined = (envId: string): boolean => useOwed((state) => state.joined.includes(envId));
 
 const copied = new Set<string>();
 /** Whether a code is shown for the first time: only then is it put on the clipboard unasked. */

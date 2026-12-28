@@ -47,7 +47,7 @@ impl Drop for Daemon {
 fn daemon(name: &str) -> Daemon {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|at| at.subsec_nanos()).unwrap_or(0);
     // Short: the bridge's socket path has to fit in SUN_LEN.
-    let dir = std::env::temp_dir().join(format!("cua-{name}-{}-{nanos}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("cua-{name}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let pty = PtyHost::new();
     let store = Store::open(dir.join("crew.sqlite3")).expect("store");

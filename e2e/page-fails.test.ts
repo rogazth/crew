@@ -110,10 +110,10 @@ test("what is typed and not saved is still there after Try again loads the windo
   await waitFor(async () => (await field("Command").inputValue().catch(() => "")) === "npm run something --with many flags", { message: "the command is there" });
   assert.equal(await field("Name").inputValue(), "My long service");
 
-  // A routine needs a bot to be of.
-  await crew.request("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "bot", name: "Planner", provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
+  const bot = await crew.request<{ id: string }>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "bot", name: "Planner", provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
+  await crew.request("routine_upsert", { id: null, sessionId: bot.id, name: "Digest", enabled: true, prompt: "x", schedule: JSON.stringify({ kind: "daily", hour: 9, minute: 0, days: [] }), nextRunAt: Date.now() + 86_400_000, createdBy: null });
   await row("Routines").click();
-  await open().getByRole("button", { name: "New routine", exact: true }).click();
+  await open().getByRole("button", { name: "Digest", exact: true }).click();
   await field("Name").fill("Every morning");
   await tried();
   await row("Routines").click();
@@ -135,12 +135,12 @@ test("a rule and a new workspace being typed are there after the window loads ag
 
   await crew.window.getByRole("button", { name: "New", exact: true }).click();
   await crew.window.getByRole("menuitem", { name: "New workspace" }).click();
-  const name = crew.window.getByRole("main", { name: "New workspace" }).getByRole("textbox").first();
+  const name = crew.window.getByRole("dialog", { name: "New workspace" }).getByRole("textbox").first();
   await name.fill("Thesis");
   await crew.window.reload();
   await waitFor(async () => (await name.inputValue().catch(() => "")) === "Thesis", { message: "the workspace's name is there" });
   await crew.window.keyboard.press("Escape");
-  await crew.window.getByRole("button", { name: "Discard", exact: true }).click();
+  await crew.window.getByRole("dialog", { name: "New workspace" }).waitFor({ state: "detached" });
 });
 
 test("search that cannot be shown says so in a corner, and Escape puts it away", async () => {

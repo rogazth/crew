@@ -3,7 +3,7 @@ use crate::placement::{ensure_all, link, repos, start_in_own_folders};
 use crate::workspace::{self, Workspace};
 
 fn temp(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("crew-links-{tag}-{}", uuid::Uuid::new_v4()));
+    let dir = crate::test_dir::root().join(format!("crew-links-{tag}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::canonicalize(dir).unwrap()
 }

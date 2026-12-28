@@ -1,0 +1,41 @@
+/* What is wider than its place and scrolls to its side: it fades where it is cut, and only there, and only while there is more. With nothing to
+   scroll there is no timeline, so no mask either. It carries `data-by-scroll`: this is no motion of its own (styles/index.css). */
+@property --side-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --side-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes sides {
+  from,
+  to {
+    mask-image: linear-gradient(to right, transparent, #000 var(--side-start), #000 calc(100% - var(--side-end)), transparent);
+  }
+}
+@keyframes side-start {
+  to {
+    --side-start: 24px;
+  }
+}
+@keyframes side-end {
+  from {
+    --side-end: 24px;
+  }
+}
+.sides {
+  overflow-x: auto;
+  scrollbar-width: none;
+  animation:
+    sides 1ms linear both,
+    side-start 1ms linear both,
+    side-end 1ms linear both;
+  animation-timeline: scroll(self inline);
+  animation-range:
+    0% 100%,
+    0% 24px,
+    calc(100% - 24px) 100%;
+}

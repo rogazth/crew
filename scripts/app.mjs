@@ -35,9 +35,12 @@ if (linked && !env.CREW_USER_DATA) env.CREW_USER_DATA = path.join(git("--show-to
 if (linked && !env.CREW_WORK_DIR)
   env.CREW_WORK_DIR = path.join(os.homedir(), ".crew-dev", "checkouts", path.basename(git("--show-toplevel")));
 
+// Under app:design, `env` is the app's: a home with fake CLIs. The builds and the dev server run with the person's own.
+const tools = { ...env, ...JSON.parse(env.CREW_TOOLS_ENV ?? "{}") };
+
 function run(command, args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: "inherit", env });
+    const child = spawn(command, args, { stdio: "inherit", env: tools });
     child.on("error", reject);
     child.on("exit", (code) => {
       if (code === 0) resolve();
@@ -70,7 +73,7 @@ async function waitForPort(port, timeoutMs = 30_000) {
 
 await compileElectron();
 
-const vite = spawn("npm", ["run", "dev"], { stdio: "inherit", env });
+const vite = spawn("npm", ["run", "dev"], { stdio: "inherit", env: tools });
 vite.on("error", (error) => {
   console.error(error);
   process.exit(1);
@@ -91,7 +94,7 @@ process.on("SIGTERM", () => shutdown(0));
 
 try {
   await waitForPort(PORT);
-  await buildRust(env);
+  await buildRust(tools);
   // The menu bar extra; without Xcode's tools the app runs without it.
   if (process.platform === "darwin")
     await run("swift", ["build", "--package-path", "macos/menubar"]).catch((error) => console.warn(`crew: menu bar helper: ${error.message}`));
@@ -102,7 +105,7 @@ try {
 
 // A crate edit rebuilds crewd and the CLI; Electron sees the new crewd and
 // restarts it. CREW_RUST_WATCH=0 opts out.
-if (env.CREW_RUST_WATCH !== "0") watchRust({ env });
+if (env.CREW_RUST_WATCH !== "0") watchRust({ env: tools });
 
 if (env.CREW_USER_DATA) console.log(`crew: data in ${env.CREW_USER_DATA}, dev server on ${PORT}`);
 console.log(`crew: DevTools on http://127.0.0.1:${env.CREW_CDP_PORT}`);

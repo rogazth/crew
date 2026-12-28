@@ -7,8 +7,11 @@ export const UNNAMED = "New session";
 
 const RESTS = new Set<string>(["starting", "idle", "exited"]);
 
-/** Whether nothing was said in a session, by what its machine lists of it. */
+/** Whether nothing was said in a session, by what its machine lists of it. An older crewd does not list the last message, nor how far an old session got: of its own that is no proof. */
 export const saysNothing = ({ kind, status, cursor, lastMessage }: Session): boolean => kind === "terminal" && RESTS.has(status) && !cursor && !lastMessage;
+
+/** Whether a session is as it was made: nothing can have been said in it, whatever its crewd lists. */
+export const isUntouched = ({ createdAt, updatedAt }: Session): boolean => createdAt === updatedAt;
 
 /** What was picked to answer: all of a choice but the permissions, which are never carried from one session to the next. */
 export type Pick = Omit<Choice, "autonomy">;

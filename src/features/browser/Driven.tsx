@@ -181,5 +181,5 @@ function Who({ id, size }: { id: string; size: number }) {
   const kind = useSessions((state) => state.rows[id]?.kind);
   const provider = useSessions((state) => state.rows[id]?.provider);
   if (kind === "bot") return <BotFace sessionId={id} size={size} />;
-  return provider ? <Mark provider={provider} vivid /> : <Icon name="bot" size={16} />;
+  return provider ? <Mark provider={provider} /> : <Icon name="bot" size={16} />;
 }

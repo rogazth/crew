@@ -30,6 +30,6 @@ describe("answering a question", () => {
 });
 
 it("says what a change would do, and what each answer does", () => {
-  expect(changeView({ id: "1", kind: "workspaceRules", action: "add", body: "Never push", state: "pending" })).toMatchObject({ title: "Save a workspace rule", body: [{ text: "Never push" }], keep: "Don't save", make: "Save" });
+  expect(changeView({ id: "1", kind: "workspaceRules", action: "add", body: "Never push", state: "pending" })).toMatchObject({ title: "Save a workspace rule", body: [{ text: "Never push" }], keep: "Don’t save", make: "Save" });
   expect(changeView({ id: "1", kind: "description", action: "set", body: "new", before: "old", state: "pending" })).toMatchObject({ title: "Change its description", body: [{ text: "old", old: true }, { text: "new" }], keep: "Keep as is" });
 });

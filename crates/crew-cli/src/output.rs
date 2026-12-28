@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn images_are_saved_and_their_path_printed_where_they_were() {
-        let dir = std::env::temp_dir().join(format!("crew-cli-img-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crew-cli-img-{}", std::process::id()));
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG fake");
         let blocks = vec![
             json!({ "type": "text", "text": "before" }),
@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn an_image_takes_the_extension_of_its_type() {
-        let dir = std::env::temp_dir().join(format!("crew-cli-ext-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crew-cli-ext-{}", std::process::id()));
         let data = base64::engine::general_purpose::STANDARD.encode(b"x");
         let jpeg = save_image(&dir, &json!({ "data": data, "mimeType": "image/jpeg" }), "a").expect("jpeg");
         assert_eq!(jpeg.extension().and_then(|e| e.to_str()), Some("jpg"));

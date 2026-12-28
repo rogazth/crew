@@ -607,7 +607,7 @@ mod tests {
     }
 
     fn host() -> UsageHost {
-        let dir = std::env::temp_dir().join(format!("crew-usage-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-usage-{}", uuid::Uuid::new_v4()));
         UsageHost::new(Store::open(dir.join("crew.sqlite3")).expect("store"))
     }
 

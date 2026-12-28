@@ -5,9 +5,10 @@ const MORE = 12;
 
 /**
  * Which rows of a long list are drawn: those in sight and a few more. Every row is `height` high, and `watch` is the ref of what scrolls. `start`: how
- * far down it is when it first shows. It is drawn again only when it has moved by a few rows.
+ * far down it is when it first shows. `tops`: where each one is, when there is room between some of them. It is drawn again only when it has moved by
+ * a few rows.
  */
-export function useRows(count: number, height: number, start = 0) {
+export function useRows(count: number, height: number, start = 0, tops?: readonly number[]) {
   const [seen, setSeen] = useState({ first: Math.floor(start / height), fit: 40 });
   const [down] = useState(start);
   const watch: RefCallback<HTMLElement> = (box) => {
@@ -27,15 +28,39 @@ export function useRows(count: number, height: number, start = 0) {
       box.removeEventListener("scroll", read);
     };
   };
-  const to = Math.min(count, seen.first + seen.fit + MORE);
-  return { watch, from: Math.max(0, Math.min(seen.first - MORE, to - seen.fit - MORE)), to };
+  // With room between them, as many rows down are fewer of them.
+  const first = tops ? rowAt(tops, seen.first * height) : seen.first;
+  const to = Math.min(count, first + seen.fit + MORE);
+  return { watch, from: Math.max(0, Math.min(first - MORE, to - seen.fit - MORE)), to };
+}
+
+/** Where each row starts when some have room over them, and at the end how high it all is. */
+export function topsOf<Row>(rows: readonly Row[], height: number, over: (row: Row, before: Row) => number): number[] {
+  const tops = [0];
+  rows.forEach((_, at) => tops.push(tops[at]! + height + (rows[at + 1] === undefined ? 0 : over(rows[at + 1]!, rows[at]!))));
+  return tops;
+}
+
+/** The last one that starts there or before. */
+function rowAt(tops: readonly number[], down: number): number {
+  let [low, high] = [0, tops.length - 1];
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (tops[middle]! <= down) low = middle;
+    else high = middle - 1;
+  }
+  return low;
 }
 
 /** Scrolls as little as it takes for a row to be in sight, or puts it in the middle when it was far. */
-export function showRow(box: HTMLElement, row: number, height: number) {
-  const top = row * height;
+export const showRow = (box: HTMLElement, row: number, height: number) => showAt(box, row * height, height);
+
+export function showAt(box: HTMLElement, top: number, height: number) {
   const [start, end] = [box.scrollTop, box.scrollTop + box.clientHeight];
   if (top >= start && top + height <= end) return;
   const far = top < start - box.clientHeight || top > end + box.clientHeight;
   box.scrollTop = far ? top - (box.clientHeight - height) / 2 : top < start ? top : top + height - box.clientHeight;
 }
+
+/** The room over a row: what is under one chat, or one file, ends there. `head`: it is the title of a part; `under`: it is of the one over it. */
+export const roomOver = (row: { head: boolean; under: boolean }, before: { head: boolean; under: boolean }) => (row.head ? 16 : before.under && !row.under ? 8 : 0);

@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react";
 import type { Size } from "./tabLayout";
 
-/** As TabStrip.tsx draws a tab: its icon and the room around it, then the name, then its end. */
+/** As TabStrip.tsx draws a tab: its icon and the room around it, then the name, then its end (`pr-*`). */
 const LEAD = 10 + 16 + 6;
 const END = 10;
-const END_WITH_X = 26;
+/** The X, and no more: every tab has the room, so none changes width as it is opened, looked at or has a light. */
+const END_WITH_X = 20;
 /** No name takes more than this, and none is cut under its first letters. */
 const WIDEST = 320;
 const LETTERS = 8;
@@ -38,9 +39,10 @@ type Measure = (name: string, closable: boolean) => Size;
 
 const measure = (name: string, closable: boolean): Size => {
   const around = LEAD + (closable ? END_WITH_X : END);
-  const whole = Math.min(WIDEST, around + widthOf(name));
+  const needs = around + widthOf(name);
+  const whole = Math.min(WIDEST, needs);
   const short = name.length > LETTERS + 1 ? `${name.slice(0, LETTERS).trimEnd()}…` : name;
-  return { whole, least: Math.min(whole, around + widthOf(short)) };
+  return { needs, whole, least: Math.min(whole, around + widthOf(short)) };
 };
 
 let held: { fonts: number; measure: Measure } = { fonts, measure };

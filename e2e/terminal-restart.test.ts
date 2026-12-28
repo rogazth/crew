@@ -17,7 +17,7 @@ test("a terminal says that Crew restarted, and starts again on a key", async (t)
   await crew.window.evaluate(() => Object.assign(window, { old: true }));
   process.kill(pid, "SIGKILL");
   await waitFor(() => crew.window.evaluate(() => !("old" in window)).catch(() => false), { timeout: 30_000, message: "the window comes back" });
-  await wordsOn(crew).filter({ hasText: "Ended when Crew restarted" }).waitFor({ timeout: 20_000 });
+  await wordsOn(crew).filter({ hasText: "Ended by a restart" }).waitFor({ timeout: 20_000 });
   await goTo(crew);
   await crew.window.keyboard.press("Enter");
   await wordsOn(crew).waitFor({ state: "detached" });
@@ -53,7 +53,7 @@ test("on another machine: one that restarted, and one that was out of reach", as
   await writeFile(go, "");
   await waitFor(() => existsSync(over), { message: "it finished" });
   remote.link(true);
-  await wordsOn(crew).filter({ hasText: "Ended with code 4" }).waitFor({ timeout: 30_000 });
+  await wordsOn(crew).filter({ hasText: "Ended with an error (code 4)" }).waitFor({ timeout: 30_000 });
   await crew.window.keyboard.press("Enter");
   assert.equal(await answerTo(crew, "echo again"), "again");
 

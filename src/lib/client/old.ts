@@ -1,0 +1,29 @@
+/** All that could be asked of crewd 0.13.1, the last whose hello does not say it. It is over: nothing is added here. */
+export const OF_0_13_1: ReadonlySet<string> = new Set(
+  `
+  account_refresh account_remove account_rename account_workspaces_set active_workspace_get active_workspace_set agent_browser_close
+  agent_browser_close_session agent_browser_preview agent_browser_show agent_browser_tabs agent_fast_mode agent_installed agent_models agent_resolve
+  agent_resolve_claude background_clear background_list background_output background_stop bot_dream_run bot_rules_get bot_rules_save
+  browser_access_answer browser_access_list browser_ack browser_cookie_sources browser_cookies_read browser_grant_revoke browser_history_clear
+  browser_history_delete browser_history_list browser_history_suggest browser_history_title browser_history_visit browser_host_focus browser_host_pages
+  browser_host_register browser_lease_release browser_leases_list browser_page_delete browser_page_get browser_page_save browser_pages_list
+  browser_result browser_tab_closed browser_tab_hand_back browser_tab_stop browser_tab_take_control browser_tool builtin_list commands_list
+  commands_reload confirm_answer connector_add connector_connect connector_remove connectors_list daemon_info daemon_shutdown dir_create dir_list
+  link_preview list_folder list_project_files machine_metrics mailbox_dispose mailbox_edit mailbox_pending mailbox_reorder mcp_list mcp_login
+  mcp_reconnect mcp_toggle messages_search path_exists path_is_file process_create process_delete process_list process_log_tail process_pause
+  process_reorder process_restart process_resume process_start process_stop process_update provider_account_create provider_account_default
+  provider_account_logout provider_account_remove provider_account_rename provider_accounts provider_job_cancel provider_job_list provider_job_start
+  provider_login provider_login_cancel provider_login_code provider_login_start provider_server_callback provider_server_off provider_server_remove
+  provider_server_sign_in provider_server_sign_in_cancel provider_servers_list provider_status pty_ack pty_attach pty_kill pty_resize pty_spawn
+  pty_write read_file_range read_text_file registry_match registry_search registry_status remote_delete remote_list remote_upsert routine_delete
+  routine_list routine_list_for_session routine_run_now routine_upsert search_files session_context session_create session_delete session_get
+  session_is_disposable session_list session_mark_read session_mark_seen session_rename session_reorder session_restart session_resume
+  session_set_options session_set_status session_switch_provider session_sync_title session_update sessions_expire sessions_stale settings_get
+  settings_list settings_merge settings_set sign_in_cancel state_delete state_get state_keys state_set thread_messages thread_pairs tool_set
+  transcript_tail turn_answer turn_respond turn_send_now turn_start turn_stop upload_begin upload_chunk upload_finish usage_read vault_callback
+  workspace_account_set workspace_create workspace_delete workspace_home workspace_icon_get workspace_icon_set workspace_list workspace_profile_get
+  workspace_profile_save workspace_rename workspace_reorder worktree_add worktree_list worktree_remove write_temp_file write_text_file
+  `
+    .trim()
+    .split(/\s+/),
+);

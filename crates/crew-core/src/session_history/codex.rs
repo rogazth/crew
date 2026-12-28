@@ -1072,7 +1072,7 @@ mod tests {
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-codex-{name}-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-codex-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
     }
@@ -1169,6 +1169,7 @@ mod tests {
             detail,
             Some(&ToolDetail::Command {
                 command: "cat notes.txt".into(),
+                description: None,
                 exit_code: Some(0),
                 output: Some("hello world\n".into()),
             })

@@ -5,7 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import type { Session } from "../src/lib/types.ts";
-import { launchCrew, waitFor, type Crew } from "./harness.ts";
+import { launchCrew, messageField, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
 
@@ -28,7 +28,7 @@ async function asks(name: string, tool: string, input: object, suggestions?: obj
   await writeFile(path.join(crew.home, "fake-claude-asks.json"), JSON.stringify([{ tool, input, suggestions }]));
   await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "terminal", name, provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
   await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name, exact: true }).click();
-  const field = page().getByRole("form", { name: "Message" }).locator("textarea");
+  const field = messageField(page());
   await field.fill("asks");
   await field.press("Enter");
 }

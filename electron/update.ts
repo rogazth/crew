@@ -130,7 +130,7 @@ async function fetchManifest(): Promise<Manifest> {
   });
   if (!response.ok) throw new Error(`${MANIFEST} answered ${response.status}`);
   const parsed = parseManifest(JSON.parse(openSigned(await response.json(), updateFeed?.key)));
-  if (!parsed) throw new Error("latest.json is not a manifest Crew can use");
+  if (!parsed) throw new Error("latest.json is not a manifest that can be used");
   return parsed;
 }
 

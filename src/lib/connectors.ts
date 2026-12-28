@@ -6,6 +6,9 @@ export type Account = Pick<ConnectorAccount, "id" | "workspaces"> & { connector:
 /** Its name without what kind of thing it is, which some makers put after it. */
 export const plainName = (name: string): string => name.replace(/\s+MCP(\s*Server)?$/i, "").trim() || name;
 
+/** A publisher's own picture, for one the registry has none of. Never for an address the person typed: that is theirs. */
+export const iconOf = (site: string) => (/^[a-z\d-]+(\.[a-z\d-]+)+$/i.test(site) ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(site)}&sz=128` : null);
+
 /** An older crewd leaves out what is null, and what it does not know. */
 export const wholeConnector = (connector: Connector): Connector => ({
   ...connector,
@@ -27,12 +30,12 @@ export const wholeAccount = (account: ConnectorAccount): ConnectorAccount => ({
   toolsOff: account.toolsOff ?? [],
 });
 
-/** The accounts signed in, by their connector's name. */
-export function accountsOf(connectors: readonly Connector[]): Account[] {
+/** The accounts signed in, or those that `keep` says, by their connector's name. */
+export function accountsOf(connectors: readonly Connector[], keep = ({ state }: ConnectorAccount) => state === "connected"): Account[] {
   return connectors
     .map(wholeConnector)
-    .flatMap(({ name, registryName, iconUrl, accounts }) =>
-      accounts.filter((account) => account.state === "connected").map(({ id, workspaces, identity, label }) => ({ id, workspaces, connector: registryName ? plainName(name) : name, who: identity ?? label, logo: iconUrl })),
+    .flatMap(({ name, registryName, iconUrl, publisher, accounts }) =>
+      accounts.filter(keep).map(({ id, workspaces, identity, label }) => ({ id, workspaces, connector: registryName ? plainName(name) : name, who: identity ?? label, logo: iconUrl ?? (registryName ? iconOf(publisher) : null) })),
     )
     .sort((a, b) => a.connector.localeCompare(b.connector) || a.who.localeCompare(b.who));
 }

@@ -3,10 +3,13 @@
 /* A light on a face's corner has a bit of room around it, cut out of the face: whatever is under both shows, in any layout. */
 [data-corner] {
   display: block;
-  mask: radial-gradient(circle 6.5px at calc(100% - 5px) 5px, transparent 94%, #000);
+  /* A face may go a little past its place, and is not cut there. */
+  margin: -8px;
+  padding: 8px;
+  mask: radial-gradient(circle 6.5px at calc(100% - 13px) 13px, transparent 94%, #000);
 }
 [data-corner="working"] {
-  mask: radial-gradient(circle 9px at calc(100% - 5px) 5px, transparent 96%, #000);
+  mask: radial-gradient(circle 9px at calc(100% - 13px) 13px, transparent 96%, #000);
 }
 
 .bot-grid {
@@ -103,7 +106,7 @@
   translate: -50%;
   opacity: calc(var(--cell) * 2 - 1);
 }
-.bot-held [data-bot-face] {
+.bot-held :is(.bot-held-row, .bot-held-cell) [data-bot-face] {
   visibility: hidden;
 }
 /* From the middle of the row's face to the middle of the cell's. */

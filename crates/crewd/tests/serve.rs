@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 type Ws = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("crewd-serve-{name}-{}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("crewd-serve-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
     dir
@@ -262,6 +262,8 @@ async fn daemon_info_and_dir_list() {
     assert_eq!(app["repo"], true);
     let home = call(&mut ws, 4, "dir_list", json!({ "path": "~" })).await.expect("home");
     assert_eq!(home["path"], info["home"]);
+    let linked = call(&mut ws, 5, "dir_list", json!({ "path": tree.join("app/..//wt/") })).await.expect("dir_list");
+    assert_eq!(linked["path"], json!(std::fs::canonicalize(tree.join("linked-target")).unwrap()));
     assert!(call(&mut ws, 5, "dir_list", json!({ "path": tree.join("missing") })).await.is_err());
     let made = call(&mut ws, 5, "dir_create", json!({ "path": tree.join("missing/deep") })).await.expect("dir_create");
     assert_eq!(made, json!(tree.join("missing/deep")));

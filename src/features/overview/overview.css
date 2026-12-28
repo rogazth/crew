@@ -1,0 +1,73 @@
+/* Under a new session's composer. A card is as wide as its columns of twelve; with less room they are two, and then one. */
+.over {
+  container: over / inline-size;
+  position: relative;
+  display: grid;
+  width: 100%;
+  max-width: 880px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 8px;
+  margin-inline: auto;
+}
+/* Alone, it is one with the composer over it. */
+.over[data-alone] {
+  max-width: 696px;
+}
+.over-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  grid-column: span var(--span);
+  padding-block: 12px 6px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--lift);
+}
+.over-card[data-comes] {
+  animation: over-in 200ms var(--ease);
+}
+@keyframes over-in {
+  from {
+    opacity: 0;
+  }
+}
+.over-rows {
+  display: flex;
+  min-height: 0;
+  max-height: 194px;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  scroll-padding-block: 14px;
+  padding-inline: 6px;
+  scrollbar-width: none;
+}
+.over-files {
+  display: grid;
+  grid-auto-columns: minmax(0, 128px);
+  grid-auto-flow: column;
+  justify-content: start;
+  gap: 8px;
+  padding: 0 14px 8px;
+}
+@container over (max-width: 700px) {
+  .over-card {
+    grid-column: span 6;
+  }
+  .over-card[data-whole] {
+    grid-column: span 12;
+  }
+  .over-files > :nth-child(n + 6) {
+    display: none;
+  }
+}
+@container over (max-width: 420px) {
+  .over-card {
+    grid-column: span 12;
+  }
+  .over-files > :nth-child(n + 4) {
+    display: none;
+  }
+}

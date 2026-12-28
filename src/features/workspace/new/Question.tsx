@@ -1,13 +1,15 @@
 import type { ReactNode } from "react";
-import { useDraft } from "./draft";
+import { IconButton } from "../../../kit/IconButton";
 
 /** One question, and what answers it. */
-export function Question({ words, children }: { words: string; children: ReactNode }) {
-  const back = useDraft((state) => state.back);
+export function Question({ words, onBack, children }: { words: string; /** It is inside another: the way back to it. */ onBack?: () => void; children: ReactNode }) {
   return (
-    <section aria-label={words} data-back={back || undefined} className="making-question flex min-h-0 flex-1 flex-col">
-      <h1 className="making-words">{words}</h1>
-      <div className="mt-5 flex min-h-0 flex-1 flex-col">{children}</div>
+    <section aria-label={words} className="px-5 pt-4 pb-5">
+      <header className="mb-4 flex h-7 items-center gap-1">
+        {onBack && <IconButton icon="back" label="Back" className="-ml-1.5" onClick={onBack} />}
+        <h2 className="min-w-0 truncate text-name font-strong text-t1">{words}</h2>
+      </header>
+      {children}
     </section>
   );
 }

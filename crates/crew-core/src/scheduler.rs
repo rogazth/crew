@@ -578,7 +578,7 @@ mod tests {
         crate::trace::capture::install();
         let host = TurnHost::test_new();
         host.test_agents().set_events(Arc::new(Fanout(host.clone())));
-        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let dir = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).expect("dir");
         host.override_binary("opencode", fake_opencode(&dir));
         let workspace =

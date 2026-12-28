@@ -181,7 +181,7 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-cli-id-{name}-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crew-cli-id-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         dir
     }

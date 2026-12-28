@@ -1,54 +1,58 @@
 import { Icon } from "../../kit/Icon";
-import { Spinner } from "../../kit/Signal";
-import { stepFailed, stepOpens, workText } from "../../lib/steps";
+import { stepOpens } from "../../lib/steps";
+import { madeOf, nowDoing, summedUp, type Phrase } from "../../lib/work";
 import type { WorkRow as Work } from "../../state/transcriptRows";
-import { useChat, wasFoundIn, type Chat } from "../../state/transcripts";
-import { Step } from "./Step";
-import { StepBody } from "./StepBody";
+import { useChat, wasFoundIn } from "../../state/transcripts";
+import { Chapters } from "./Chapters";
+import { StepTile } from "./StepTile";
+import { endsTurn } from "./turn";
 import { useUnfolding } from "./unfolding";
+import { WorkNow } from "./WorkNow";
 import { WorkPictures } from "./WorkPictures";
 
-/** What the agent did between two things it said, in one line: what it is on while it works, then what it was. It opens onto its steps. */
+const CUT: Phrase = { text: "Worked", bad: "", marks: [] };
+
+/** What the agent did between two things it said, in one line: what it is on while it works, then what it was. It opens onto what it did, by kinds. */
 export function WorkRow({ sessionId, row }: { sessionId: string; row: Work }) {
-  const [open, turn] = useUnfolding(sessionId, `row ${row.id}`, wasFoundIn(sessionId, row.id));
-  const words = useChat(sessionId, (chat) => workText(row.steps.flatMap((id) => chat.blocks.get(id) ?? []), row.live, row.ms));
-  const failed = useChat(sessionId, (chat) => !row.live && allFailed(chat, row.steps));
-  // One step is that step: there is nothing to unfold but what it holds.
-  const single = row.steps.length === 1 && !row.live ? row.steps[0]! : null;
-  const opens = useChat(sessionId, (chat) => single === null || stepOpens(chat.blocks.get(single)!));
-  const line = (
+  const { id, steps, live, ms, cut } = row;
+  const [open, turn] = useUnfolding(sessionId, `row ${id}`, wasFoundIn(sessionId, id));
+  const ended = useChat(sessionId, (chat) => !live && endsTurn(chat, id));
+  const says = madeOf(steps, (blocks) => (live ? nowDoing(blocks) : cut ? CUT : summedUp(blocks, ms, ended)));
+  const phrase = useChat(sessionId, says);
+  const opens = useChat(sessionId, (chat) => live || cut || steps.length > 1 || stepOpens(chat.blocks.get(steps[0]!)!));
+  const line = live ? (
+    <WorkNow sessionId={sessionId} now={phrase} />
+  ) : (
     <>
-      {row.live && <Spinner />}
-      <span className="min-w-0 truncate">{words}</span>
+      {phrase.marks.length > 0 && (
+        <span className="flex flex-none gap-[3px]">
+          {phrase.marks.map((mark, at) => (
+            <StepTile key={at} sessionId={sessionId} mark={mark} />
+          ))}
+        </span>
+      )}
+      {phrase.text && (
+        <span className="min-w-0 truncate">
+          {phrase.text}
+          {phrase.bad && "."}
+        </span>
+      )}
+      {phrase.bad && <span className="-ml-1 max-w-full flex-none truncate text-bad"> {phrase.bad}</span>}
     </>
   );
-  if (!opens) return <div className={`talk-work ${failed ? "text-bad" : ""}`}>{line}</div>;
+  if (!opens) return <div className="talk-work">{line}</div>;
   return (
     <>
-      <button type="button" aria-expanded={open} onClick={turn} className={`talk-work chat-opens ${failed ? "text-bad" : ""}`}>
+      <button type="button" aria-expanded={open} onClick={turn} className="talk-work chat-opens">
         {line}
         <Icon name="chevron-right" size={13} className="chat-chevron" />
       </button>
       {open && (
         <div className="chat-opened">
-          {single ? (
-            <StepBody sessionId={sessionId} blockId={single} />
-          ) : (
-            <ul className="talk-steps">
-              {row.steps.map((id) => (
-                <Step key={id} sessionId={sessionId} blockId={id} />
-              ))}
-            </ul>
-          )}
+          <Chapters sessionId={sessionId} steps={steps} />
         </div>
       )}
-      {!open && <WorkPictures sessionId={sessionId} steps={row.steps} />}
+      {!open && <WorkPictures sessionId={sessionId} steps={steps} />}
     </>
   );
-}
-
-/** Red says that nothing of it worked. One that failed on the way says so on its own line. */
-function allFailed({ blocks }: Chat, steps: readonly string[]): boolean {
-  const tools = steps.flatMap((id) => (blocks.get(id)?.tool ? [blocks.get(id)!] : []));
-  return tools.length > 0 && tools.every(stepFailed);
 }

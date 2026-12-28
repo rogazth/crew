@@ -64,7 +64,7 @@ test("one that cannot be made says why beside its buttons, and is still a new se
   await window.getByRole("button", { name: "Save", exact: true }).click();
   const why = page("New service").getByRole("alert").getByText("There is already a service with that name.");
   await why.waitFor();
-  assert.ok((await why.boundingBox())!.y > (await window.getByRole("switch", { name: "Restart on crash" }).boundingBox())!.y);
+  assert.ok((await why.boundingBox())!.y > (await window.getByRole("switch", { name: "Automatic restart" }).boundingBox())!.y);
   assert.equal((await kept()).length, 1);
   await back().click();
   await window.getByRole("button", { name: "Discard" }).click();
@@ -155,7 +155,7 @@ test("it runs in a worktree too, and Stop all stops both", async () => {
 test("a failure is said in words, with its last lines, and a change fixes it", async () => {
   const { window } = crew;
   await card("Site").getByRole("button", { name: "Site", exact: true }).click();
-  await window.getByRole("switch", { name: "Restart on crash" }).click();
+  await window.getByRole("switch", { name: "Automatic restart" }).click();
   await window.getByRole("textbox", { name: "Command" }).fill("echo no such port; exit 3");
   assert.ok(await window.getByRole("button", { name: "Start Site" }).isDisabled());
   await window.getByRole("button", { name: "Save", exact: true }).click();
@@ -181,8 +181,8 @@ test("a failure is said in words, with its last lines, and a change fixes it", a
 test("one that falls again and again can be stopped at any time, from its page and from its card", async () => {
   const { window } = crew;
   // Its name turns it too.
-  await window.getByText("Restart on crash", { exact: true }).click();
-  assert.ok(await window.getByRole("switch", { name: "Restart on crash" }).isChecked());
+  await window.getByText("Automatic restart", { exact: true }).click();
+  assert.ok(await window.getByRole("switch", { name: "Automatic restart" }).isChecked());
   await window.getByRole("textbox", { name: "Command" }).fill("echo no luck; exit 1");
   await window.getByRole("button", { name: "Save", exact: true }).click();
   await more("Site", "Restart");

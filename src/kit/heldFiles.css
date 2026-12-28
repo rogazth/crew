@@ -1,0 +1,83 @@
+/* What the pointer carries (HeldFiles.tsx): small, at a corner of the pointer, so what is under it is seen. */
+.held-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+.held-files {
+  display: flex;
+  width: max-content;
+  max-width: 280px;
+  min-height: 52px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 6px;
+  border-radius: 12px;
+  background: var(--pop);
+  box-shadow: var(--float);
+  transform-origin: 0 0;
+  transition:
+    opacity 140ms,
+    scale 180ms var(--ease);
+
+  @starting-style {
+    opacity: 0;
+    scale: 0.92;
+  }
+}
+.held-files[data-bare] {
+  padding-right: 6px;
+
+  .held-words {
+    display: none;
+  }
+}
+.held-files[data-no] .held-covers {
+  opacity: 0.45;
+}
+.held-covers {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  transition: opacity 120ms;
+}
+/* The first is on top, and the others show past its corner. */
+.held-cover {
+  position: absolute;
+  inset: 0;
+  z-index: calc(3 - var(--at));
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px var(--edge);
+  rotate: calc(var(--at) * 11deg);
+  transform-origin: 0 100%;
+}
+.held-part {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  z-index: 4;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--pop);
+  box-shadow: var(--lift);
+  color: var(--info);
+}
+
+/* What is carried stays where it was, and says that it is. */
+[data-lifted-file] {
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .held-files,
+  .held-covers {
+    transition: none;
+  }
+}

@@ -1427,7 +1427,7 @@ mod tests {
     /// Sessions here use the user's browser without being asked; asking is
     /// `crates/crewd/tests/user_browser_access.rs`'s.
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-browser-tools-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-browser-tools-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         crate::settings::set(&store, crate::browser_access::ACCESS_KEY, Some("always"), crate::settings::GLOBAL).expect("always");
@@ -1513,6 +1513,7 @@ mod tests {
             user_seen: 0,
             last_event: None,
             last_message: None,
+            turn: None,
         })
     }
 

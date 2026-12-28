@@ -314,7 +314,7 @@ describe("Connection", () => {
 
       const old = new Connection("vps", endpoint, true);
       old.mismatch = true;
-      await expect(old.uploadPiece("up", 0, new Uint8Array([1]))).rejects.toThrow("needs an update");
+      await expect(old.uploadPiece("up", 0, new Uint8Array([1]))).rejects.toThrow("can’t be reached");
       old.stop();
     });
   });

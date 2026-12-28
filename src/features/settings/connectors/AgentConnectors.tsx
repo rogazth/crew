@@ -1,20 +1,15 @@
 import { AppGroup, AppRow, AppRows } from "../../../kit/AppRow";
+import { ConnectorLogo } from "../../../kit/ConnectorLogo";
 import { Icon } from "../../../kit/Icon";
 import { isOff, isOnInCrew, type AgentConnector } from "../../../lib/agentConnectors";
 import { providerName } from "../../../lib/models";
-import { agentChoices, connectorsNow, useAgentConnectors } from "../../../state/agentConnectors";
+import { agentChoices } from "../../../state/agentConnectors";
 import { goInSettings, useSettings } from "../../../state/settings";
-import { ConnectorLogo } from "./ConnectorLogo";
 import { AGENTS } from "./inside";
 import { useLook } from "./look";
 
 /** What the agents have from their own setup, after all there is of Crew's. */
-export function AgentConnectors({ query }: { query: string }) {
-  const copies = useAgentConnectors((state) => state.copies);
-  const known = useAgentConnectors((state) => state.known);
-  const ready = useAgentConnectors((state) => state.ready);
-  const wanted = query.trim().toLowerCase();
-  const list = ready ? connectorsNow({ copies, known }).filter(({ name }) => name.toLowerCase().includes(wanted)) : [];
+export function AgentConnectors({ list }: { list: readonly AgentConnector[] }) {
   if (list.length === 0) return null;
   return (
     <AppGroup name="From your agents">

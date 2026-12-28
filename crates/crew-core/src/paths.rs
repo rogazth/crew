@@ -86,6 +86,9 @@ pub fn init(layout: Layout) {
 /// write into a real environment's.
 pub fn layout() -> &'static Layout {
     LAYOUT.get_or_init(|| {
+        #[cfg(any(test, feature = "fakes"))]
+        let data = crate::test_dir::shared("crew-unset");
+        #[cfg(not(any(test, feature = "fakes")))]
         let data = std::env::temp_dir().join(format!("crew-unset-{}", std::process::id()));
         Layout::from_file(&data, LayoutFile::default())
     })
@@ -140,7 +143,7 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-paths-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-paths-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

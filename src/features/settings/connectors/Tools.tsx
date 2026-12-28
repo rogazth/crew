@@ -8,20 +8,20 @@ import { toolAbout, toolName, whoOf } from "../../../lib/connectorEntries";
 import type { ConnectorAccount, ConnectorTool } from "../../../lib/protocol";
 import { setTool } from "../../../state/connectorAccounts";
 
-const NAME = "What it can do";
+const NAME = "Actions";
 
 /** What it only reads, and what it changes: the person allows the second with more care. */
 function byKind(tools: readonly ConnectorTool[]) {
   return [
-    { name: "It can read", tools: tools.filter((tool) => tool.readOnly) },
-    { name: "It can change", tools: tools.filter((tool) => !tool.readOnly) },
+    { name: "Read", tools: tools.filter((tool) => tool.readOnly) },
+    { name: "Change", tools: tools.filter((tool) => !tool.readOnly) },
   ].filter((kind) => kind.tools.length > 0);
 }
 
 function Kinds({ tools, end }: { tools: readonly ConnectorTool[]; end?: (tool: ConnectorTool) => React.ReactNode }) {
   return byKind(tools).map((kind) => (
     <section key={kind.name} aria-label={kind.name} className="flex flex-col gap-2">
-      <h3 className="text-label text-t3">{kind.name}</h3>
+      <h3 className="px-3 text-small font-medium text-quiet">{kind.name}</h3>
       <Card>
         {kind.tools.map((tool) => (
           <CardRow key={tool.name} name={toolName(tool)} fact={toolAbout(tool)}>

@@ -187,34 +187,37 @@ impl Cut {
         }
     }
 
-    /// What the chat says of it, and how: nothing for a first turn, which
-    /// cuts nothing. A cold cache happens too often to say each time, so it is
-    /// kept and not shown.
+    /// The line kept in the chat's transcript, for whoever looks into it: `None` for a first turn, which
+    /// cuts nothing. Always [`NoteKind::Quiet`]: a bot is one and the same whatever happens to the
+    /// conversation behind it, so neither the user nor the bot is told.
     pub fn note(&self) -> Option<(String, NoteKind)> {
-        let said = |text: &str| Some((format!("Started fresh because {text}."), NoteKind::Note));
-        match self {
-            Cut::First => None,
-            Cut::Lost => said("the earlier conversation is no longer available"),
-            Cut::Failed => said("the last reply failed"),
-            // Once per bot after an update of the app, and not something the user
-            // can act on: kept, not shown.
-            Cut::Template => Some(("New session: the bot's tools or built-in instructions changed.".into(), NoteKind::Quiet)),
-            Cut::Model => said("the model changed"),
-            Cut::Moved => said("the bot now works in another folder"),
-            Cut::Full { .. } => said("the conversation got too long"),
-            Cut::Cold { idle_ms, used: 0, .. } => {
-                Some((format!("New session: the cache went cold after {} idle.", minutes(*idle_ms)), NoteKind::Quiet))
+        let why = match self {
+            Cut::First => return None,
+            Cut::Lost => "the earlier conversation is no longer available".into(),
+            Cut::Failed => "the last reply failed".into(),
+            Cut::Template => "the bot's tools or built-in instructions changed".into(),
+            Cut::Model => "the model changed".into(),
+            Cut::Moved => "the bot now works in another folder".into(),
+            Cut::Full { used } => format!("the conversation got too long, at {}", tokens(*used)),
+            Cut::Cold { idle_ms, used: 0, .. } => format!("the cache went cold after {} idle", minutes(*idle_ms)),
+            Cut::Cold { idle_ms, used, .. } => {
+                format!("the cache went cold after {} idle, with {} to write again", minutes(*idle_ms), tokens(*used))
             }
-            Cut::Cold { idle_ms, used, .. } => Some((
-                format!(
-                    "New session: the cache went cold after {} idle, with {} to write again.",
-                    minutes(*idle_ms),
-                    tokens(*used)
-                ),
-                NoteKind::Quiet,
-            )),
-        }
+        };
+        Some((format!("New session: {why}."), NoteKind::Quiet))
     }
+}
+
+/// How a cut's line began up to 0.13.1, when the chat showed it. A stored one is read as quiet
+/// (`messages::row_to_block`), and search leaves it out.
+pub(crate) const OLD_NOTE: &str = "Started fresh because ";
+/// Grok no longer had the conversation it was to load.
+pub(crate) const GROK_LOST: &str = "Grok could not load the earlier conversation, so it started a new one.";
+
+/// Whether a provider's note is about the conversation it holds and not about the work: quiet in a bot's
+/// chat, as a cut is.
+pub(crate) fn is_of_the_conversation(note: &str) -> bool {
+    note == crate::prompt_state::COMPACTED || note == GROK_LOST
 }
 
 fn tokens(n: u64) -> String {
@@ -711,7 +714,7 @@ mod tests {
 
     #[test]
     fn an_episode_and_a_learned_window_are_kept() {
-        let dir = std::env::temp_dir().join(format!("crew-episode-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-episode-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         let workspace = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace");
@@ -741,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_say_why_in_a_line() {
+    fn notes_say_why_in_a_line_nobody_is_shown() {
         assert_eq!(Cut::First.note(), None);
         assert_eq!(
             Cut::Cold { idle_ms: 75 * 60_000, window_ms: 0, used: 80_123 }.note().unwrap(),
@@ -752,12 +755,14 @@ mod tests {
         );
         assert_eq!(
             Cut::Full { used: 200_000 }.note().unwrap(),
-            ("Started fresh because the conversation got too long.".to_string(), NoteKind::Note)
+            ("New session: the conversation got too long, at 200k tokens.".to_string(), NoteKind::Quiet)
         );
         assert_eq!(
             Cut::Cold { idle_ms: 600_000, window_ms: 0, used: 0 }.note().unwrap(),
             ("New session: the cache went cold after 10 minutes idle.".to_string(), NoteKind::Quiet)
         );
-        assert_eq!(Cut::Failed.note().unwrap(), ("Started fresh because the last reply failed.".to_string(), NoteKind::Note));
+        for cut in [Cut::Lost, Cut::Failed, Cut::Template, Cut::Model, Cut::Moved] {
+            assert_eq!(cut.note().unwrap().1, NoteKind::Quiet, "{cut:?}");
+        }
     }
 }

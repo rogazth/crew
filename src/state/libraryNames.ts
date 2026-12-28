@@ -1,6 +1,7 @@
 import { client } from "../lib/client";
 import { hasWords } from "../lib/memory";
-import type { ProjectFile, WorkspaceLibrary } from "../lib/protocol";
+import type { WorkspaceLibrary } from "../lib/libraryContract";
+import type { ProjectFile } from "../lib/protocol";
 
 /** The files of a workspace's library with that name, on a machine. None when its Crew is older and does not say. */
 export async function libraryNamed(workspaceId: string, envId: string, words: string, most: number): Promise<ProjectFile[]> {

@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { followRun, readRun } from "../../lib/serviceOutput";
 import { runAt, type Place, type Service } from "../../lib/services";
+import { placeLeft } from "../../state/subviews";
 import { OutputView } from "./OutputView";
 
 /** What a service prints in one place: as it comes while it is up, and what it left once it is not. It is fourteen lines high and its lines are
@@ -12,10 +13,10 @@ export function Output({ service, place }: { service: Service; place: Place }) {
   const run = runAt(service, place);
   const { streamId = null, ptyId = "", runCursor: from = 0, logCursor: upTo = 0 } = run ?? {};
 
-  useEffect(() => {
-    view.current = new OutputView(box.current!);
+  useLayoutEffect(() => {
+    view.current = new OutputView(box.current!, `${placeLeft(workspaceId, "services", id)}\n${place ?? ""}`);
     return () => view.current?.close();
-  }, []);
+  }, [workspaceId, id, place]);
   // A new run is another stream.
   useEffect(() => (streamId === null ? undefined : followRun({ envId, ptyId, streamId }, view.current!)), [envId, ptyId, streamId]);
   // Once it is over, what it left grows with its last words: `upTo`.

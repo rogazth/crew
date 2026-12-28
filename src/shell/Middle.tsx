@@ -14,7 +14,7 @@ export function Middle({ workspaceId }: { workspaceId: string | null }) {
         <div className="win-strip" />
         {failed && (
           <Empty lead={<Icon name="home" size={20} />} title="Could not load your workspaces">
-            <Button className="mt-3" onClick={reloadWorkspaces}>
+            <Button onClick={reloadWorkspaces}>
               Try again
             </Button>
           </Empty>
@@ -25,7 +25,7 @@ export function Middle({ workspaceId }: { workspaceId: string | null }) {
   return (
     <>
       <SideTabs key={workspaceId} workspaceId={workspaceId} side="middle" label="Tabs" />
-      <section role="tabpanel" aria-label="Open tab" className="flex min-h-0 flex-1 flex-col">
+      <section role="tabpanel" aria-label="Open tab" tabIndex={-1} className="outline-none flex min-h-0 flex-1 flex-col">
         <TabPage workspaceId={workspaceId} side="middle" />
       </section>
     </>

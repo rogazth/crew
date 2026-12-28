@@ -18,10 +18,11 @@ export function ServiceFields({ isNew, form, locked, machine, onType }: ServiceF
     <Form>
       <FormLine>
         <FormField name="Name">
-          <Field autoFocus={isNew} placeholder="Preview site" maxLength={80} value={form.name} readOnly={locked} onChange={(event) => onType({ name: event.target.value })} />
+          <Field autoFocus={isNew} placeholder="Service name" maxLength={80} value={form.name} readOnly={locked} onChange={(event) => onType({ name: event.target.value })} />
         </FormField>
         <FormField name="Folder">
-          <Field placeholder="Main folder" value={form.folder} readOnly={locked} onChange={(event) => onType({ folder: event.target.value })} />
+          {/* Left empty it is where it runs, so it reads as a value until something is typed. */}
+          <Field className="not-focus:placeholder:text-t1" placeholder="Main folder" value={form.folder} readOnly={locked} onChange={(event) => onType({ folder: event.target.value })} />
         </FormField>
       </FormLine>
       <FormField name="Command">
@@ -29,7 +30,7 @@ export function ServiceFields({ isNew, form, locked, machine, onType }: ServiceF
         <TextField
           rows={1}
           className="font-mono text-label"
-          placeholder="npm run dev"
+          placeholder="Command to run"
           value={form.command}
           readOnly={locked}
           onKeyDown={(event) => event.key === "Enter" && !event.metaKey && !event.ctrlKey && event.preventDefault()}
@@ -38,7 +39,7 @@ export function ServiceFields({ isNew, form, locked, machine, onType }: ServiceF
       </FormField>
       <FormField name="Environment">
         {/* Many scroll in their place, cut in the middle of a line, so it shows there are more. */}
-        <TextField rows={1} className="max-h-29 font-mono text-label" placeholder="PORT=3000" value={form.env} readOnly={locked} onChange={(event) => onType({ env: event.target.value })} />
+        <TextField rows={1} className="max-h-29 font-mono text-label" placeholder="NAME=value, one on each line" value={form.env} readOnly={locked} onChange={(event) => onType({ env: event.target.value })} />
         {/* The line being typed is not wrong yet. */}
         {line !== null && line < form.env.split("\n").length && (
           <span role="alert" className="text-small text-bad">
@@ -53,7 +54,7 @@ export function ServiceFields({ isNew, form, locked, machine, onType }: ServiceF
           </FormButtons>
         </FormLine>
       )}
-      <FormSwitch name="Restart on crash" on={form.restarts} disabled={locked} onChange={(restarts) => onType({ restarts })} />
+      <FormSwitch name="Automatic restart" on={form.restarts} disabled={locked} onChange={(restarts) => onType({ restarts })} />
     </Form>
   );
 }

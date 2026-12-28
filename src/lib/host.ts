@@ -24,6 +24,7 @@ import type {
 } from "./browser/bridge";
 import type { ImageMenuOutcome, ImageMenuRequest } from "./browser/files";
 import type { MachineRoute } from "./browser/machines";
+import type { CarryAsk, CarryProgress, Ready } from "./carry";
 import type { MemoryPressure } from "./browser/retention";
 import type { NavSnapshot } from "./browser/snapshot";
 import type { LoginItemState } from "./loginItem";
@@ -34,6 +35,7 @@ import type { InstallInput, InstallStep, ManualRemote, RemoteUpdateResult, Remot
 import type { AppInfo } from "./appInfo";
 import type { ReleaseList, UpdateState } from "./update";
 import type { TraceHost } from "./trace";
+import { ON_PHONE, phoneDaemonInfo, phoneMachines } from "./phoneHost";
 
 export type OpenOptions = { multiple?: boolean; directory?: boolean };
 
@@ -62,6 +64,7 @@ type CrewHost = {
   update: UpdateHost;
   browser: BrowserHost;
   files: FilesHost;
+  carry?: CarryHost;
   remotes?: RemotesHost;
 };
 
@@ -83,15 +86,26 @@ export type NotificationsHost = {
 
 /** Files shown as pages, and handed to Finder. Absent outside Electron. */
 export type FilesHost = {
-  /** Null for a path main will not serve. `envId` is the machine the file is on, this Mac when absent. */
+  /** Null for a path main will not serve. `envId` is the machine the file is on, this computer when absent. */
   url(root: string, path: string, envId?: string): Promise<string | null>;
   reveal(path: string): Promise<void>;
   /** Resolves to why it could not open, or "" once it did. */
   openExternal(path: string): Promise<string>;
-  /** From a dragstart: the drag becomes the file itself, for any app to take. */
-  drag(path: string): void;
   /** macOS's menu for an image in the viewer: Copy Image, Save Image As…. */
   imageMenu?(request: ImageMenuRequest): Promise<ImageMenuOutcome>;
+};
+
+/** Files carried out of the window, to any other app. A main started before this has none. */
+export type CarryHost = {
+  /** Has them ready to be handed to the system, copied to this computer where they are not on it. */
+  ready(ask: CarryAsk): Promise<Ready>;
+  /** Hands over those of that ask: the system carries them from there. False when it does not, as with the button of the mouse up already. */
+  start(id: string): Promise<boolean>;
+  /** They are not wanted any more. */
+  stop(id: string): void;
+  /** Copies them to Downloads, however large. */
+  save(ask: CarryAsk): Promise<Ready>;
+  onProgress(cb: (progress: CarryProgress) => void): () => void;
 };
 
 /** Machines other than this Mac. Absent outside Electron. */
@@ -247,11 +261,6 @@ export type BrowserHost = {
   abortSignIn?(state: string): Promise<void>;
 };
 
-export type HostDragDrop =
-  | { type: "enter" | "over"; position: { x: number; y: number } }
-  | { type: "drop"; position: { x: number; y: number }; paths: string[]; files: File[] }
-  | { type: "leave" };
-
 declare global {
   interface Window {
     crewHost?: CrewHost;
@@ -271,8 +280,19 @@ export function filesHost(): FilesHost | null {
   return crewHost()?.files ?? null;
 }
 
+export function carryHost(): CarryHost | null {
+  return crewHost()?.carry ?? null;
+}
+
 export function remotesHost(): RemotesHost | null {
   return crewHost()?.remotes ?? null;
+}
+
+/** What the registry dials other machines with. `list`: which there are, for a page whose crewd does not keep them. */
+export type MachinesHost = Pick<RemotesHost, "token" | "endpoint"> & Partial<Pick<RemotesHost, "revive">> & { list?(): Promise<RemoteEnv[]> };
+
+export function machinesHost(): MachinesHost | null {
+  return remotesHost() ?? (ON_PHONE ? phoneMachines : null);
 }
 
 export function colorModeHost(): ColorModeHost | null {
@@ -302,7 +322,8 @@ export async function daemonInfo(): Promise<DaemonInfo> {
   const host = crewHost();
   if (host) return host.daemonInfo();
   if (import.meta.env.DEV) return devDaemonInfo();
-  throw new Error("Crew daemon is not available");
+  if (ON_PHONE) return phoneDaemonInfo();
+  throw new Error("The background service is not available");
 }
 
 /**
@@ -312,7 +333,7 @@ export async function daemonInfo(): Promise<DaemonInfo> {
  */
 async function devDaemonInfo(): Promise<DaemonInfo> {
   const response = await fetch("/__crew/daemon");
-  if (!response.ok) throw new Error("Crew daemon is not available: run npm run web:design");
+  if (!response.ok) throw new Error("The background service is not available: run npm run web:design");
   const { token } = (await response.json()) as { token: string };
   const url = new URL("/__crew/ws", window.location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -359,7 +380,7 @@ const shown = new Map<string, Notification>();
 export async function notify(banner: Banner): Promise<BannerResult> {
   const host = crewHost();
   if (host) return host.notify(banner);
-  if (typeof Notification === "undefined") return "unsupported";
+  if (typeof Notification === "undefined" || ON_PHONE) return "unsupported";
   if (Notification.permission === "denied") return "blocked";
   if (Notification.permission !== "granted") {
     if (!allowed) {
@@ -400,7 +421,7 @@ export function beep(): void {
 export async function notificationStatus(): Promise<BannerState> {
   const host = crewHost();
   if (host) return host.notifications.status();
-  if (typeof Notification === "undefined") return "unsupported";
+  if (typeof Notification === "undefined" || ON_PHONE) return "unsupported";
   return Notification.permission === "denied" ? "blocked" : Notification.permission === "granted" ? "shown" : "unknown";
 }
 
@@ -423,58 +444,6 @@ export function pathForFile(file: File): string {
   if (host) return host.pathForFile(file);
   const path = "path" in file && typeof file.path === "string" ? file.path : "";
   return path;
-}
-
-export function onDragDrop(handler: (event: HostDragDrop) => void): void {
-  listenDomDrops(handler);
-}
-
-function listenDomDrops(handler: (event: HostDragDrop) => void): void {
-  const ratio = () => window.devicePixelRatio || 1;
-  const position = (event: DragEvent) => {
-    const scale = ratio();
-    return { x: event.clientX * scale, y: event.clientY * scale };
-  };
-  const onDragOver = (event: DragEvent) => {
-    if (!hasFiles(event)) return;
-    event.preventDefault();
-    handler({ type: "over", position: position(event) });
-  };
-  const onDragLeave = (event: DragEvent) => {
-    if (event.relatedTarget) return;
-    handler({ type: "leave" });
-  };
-  const onDrop = (event: DragEvent) => {
-    if (!hasFiles(event)) return;
-    event.preventDefault();
-    const files = event.dataTransfer ? Array.from(event.dataTransfer.files) : [];
-    const paths: string[] = [];
-    for (const file of files) {
-      try {
-        const path = pathForFile(file);
-        if (!path) {
-          console.error(`Drop rejected: no filesystem path for ${file.name || "file"}`);
-          continue;
-        }
-        paths.push(path);
-      } catch (error) {
-        console.error("Drop rejected:", error instanceof Error ? error.message : error);
-      }
-    }
-    handler({
-      type: "drop",
-      position: position(event),
-      paths,
-      files,
-    });
-  };
-  window.addEventListener("dragover", onDragOver);
-  window.addEventListener("dragleave", onDragLeave);
-  window.addEventListener("drop", onDrop);
-}
-
-function hasFiles(event: DragEvent): boolean {
-  return !!event.dataTransfer && Array.from(event.dataTransfer.types).includes("Files");
 }
 
 function browserOpen(opts: OpenOptions): Promise<string | string[] | null> {

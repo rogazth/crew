@@ -1,64 +1,113 @@
-import { BigCard, BigCards } from "../../kit/BigCard";
+import { useState } from "react";
+import { BigCards } from "../../kit/BigCard";
 import { Button } from "../../kit/Button";
+import { Empty } from "../../kit/Empty";
+import { SearchField } from "../../kit/Field";
 import { Icon } from "../../kit/Icon";
 import { ListPage } from "../../kit/ListPage";
-import { Switch } from "../../kit/Switch";
-import { followsClock, planOf, planSaid } from "../../lib/schedule";
-import { zoneSaid } from "../../lib/time";
-import { machineName } from "../../state/machines";
+import { Thing } from "../../kit/Thing";
+import { byNext } from "../../lib/routines";
+import { machineName, wakeMachines } from "../../state/machines";
 import { standingOfList } from "../../state/machineLists";
-import { reloadRoutines, turnRoutine, useRoutines, useRoutinesAsked } from "../../state/routines";
+import { newBot } from "../../state/newBots";
+import { newRoutine } from "../../state/newRoutines";
+import { reloadRoutines, useRoutines } from "../../state/routines";
+import { RUN_IN_SESSIONS, sessionRoutineOf, useSessionRoutineIds } from "../../state/sessionRoutines";
 import { useSessions } from "../../state/sessions";
-import { goInside, NEW, subviewOf, useSubviews, wasInside } from "../../state/subviews";
+import { placeLeft, useSubviews, wasInside } from "../../state/subviews";
+import { BotCard, SessionCard } from "./RoutineCards";
 
+/** From here on they are looked for by their words. */
+const MANY = 9;
+
+/** What was looked for in each workspace, for coming back from one of them. */
+const looked = new Map<string, string>();
+
+const oneOf = (id: string) => useRoutines.getState().rows[id] ?? sessionRoutineOf(id);
+
+/** When it runs next. One that is off does not. */
+function whenOf(id: string): number {
+  const one = oneOf(id);
+  return one?.enabled && one.nextRunAt ? one.nextRunAt : Infinity;
+}
+
+/** By its name, by what it does, or by whoever does it. */
+function isFound(id: string, query: string): boolean {
+  const one = oneOf(id);
+  if (!one) return false;
+  const chat = "chat" in one ? (one.chat.kind === "new" ? "New session" : one.chat.name) : useSessions.getState().rows[one.sessionId]?.name;
+  const words = [one.name, one.prompt, chat].join("\n").toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((word) => words.includes(word));
+}
+
+/** Every routine there is, whoever runs it, by when it runs next. */
 export function RoutineList({ workspaceId }: { workspaceId: string }) {
   const machines = useRoutines((state) => state.lists[workspaceId]);
-  const noBots = useSessions((state) => state.lists[workspaceId]?.bots.length === 0);
+  const inSessions = useSessionRoutineIds(workspaceId);
+  // With no bot, where only bots run them, the way on is to make one.
+  const stuck = useSessions((state) => !RUN_IN_SESSIONS && state.lists[workspaceId]?.bots.length === 0);
   const back = useSubviews((state) => wasInside(state, workspaceId, "routines"));
+  const [query, setQuery] = useState(() => (back && looked.get(workspaceId)) || "");
+  const [order, setOrder] = useState<string[]>([]);
+
+  const ids = [...(machines ?? []).flatMap((machine) => machine.ids), ...inSessions];
+  const now = byNext(order, ids, whenOf);
+  if (now.join() !== order.join()) setOrder(now);
+
+  const read = standingOfList(machines);
+  const standing = inSessions.length > 0 && (read === "empty" || read === "off") ? "list" : read;
+  const several = (machines?.length ?? 0) > 1;
+  const listOf = (id: string) => machines?.find((machine) => machine.ids.includes(id));
+  const search = ids.length >= MANY;
+  const words = search ? query.trim() : "";
+  const shown = words ? now.filter((id) => isFound(id, words)) : now;
+  const look = (text: string) => {
+    looked.set(workspaceId, text);
+    setQuery(text);
+  };
   return (
     <ListPage
       title="Routines"
+      of={placeLeft(workspaceId, "routines")}
       add={
-        <Button look="main" small icon="plus" onClick={() => goInside(workspaceId, "routines", NEW)}>
-          New routine
+        <Button look="main" icon="plus" onClick={() => (stuck ? newBot(workspaceId) : newRoutine(workspaceId))}>
+          {stuck ? "New bot" : "New routine"}
         </Button>
       }
-      standing={standingOfList(machines)}
-      lead={<Icon name="routines" size={20} />}
-      none="No routines yet"
-      why={noBots ? "A bot runs them, and this workspace has none" : null}
+      standing={standing}
+      lead={<Thing name="routines" size={30} />}
+      none={stuck ? "Routines need a bot to run them" : "No routines yet"}
       off={(machines ?? []).filter(({ state }) => state === "off").map(({ envId }) => machineName(envId))}
       back={back}
       onRetry={reloadRoutines}
+      onWake={() => wakeMachines(workspaceId)}
     >
+      {search && (
+        <SearchField
+          aria-label="Search routines"
+          placeholder="Search"
+          className="w-full max-w-72"
+          value={query}
+          onChange={(event) => look(event.target.value)}
+          onClear={() => look("")}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || !query) return;
+            event.preventDefault();
+            look("");
+          }}
+        />
+      )}
+      {shown.length === 0 && words && <Empty lead={<Icon name="search" />} title="Nothing found" />}
       <BigCards label="Routines">
-        {machines?.flatMap(({ envId, state, ids }) =>
-          ids.map((id) => <RoutineCard key={id} id={id} workspaceId={workspaceId} machine={machines.length > 1 ? machineName(envId) : null} off={state === "off"} />),
-        )}
+        {shown.map((id) => {
+          const list = listOf(id);
+          return list ? (
+            <BotCard key={id} id={id} workspaceId={workspaceId} several={several} off={list.state === "off"} />
+          ) : (
+            RUN_IN_SESSIONS && <SessionCard key={id} id={id} workspaceId={workspaceId} several={several} />
+          );
+        })}
       </BigCards>
     </ListPage>
-  );
-}
-
-/** `machine`: where it is, when there is more than one to be on. */
-function RoutineCard({ id, workspaceId, machine, off }: { id: string; workspaceId: string; machine: string | null; off: boolean }) {
-  const routine = useRoutines((state) => state.rows[id]);
-  const problem = useRoutinesAsked((state) => state.problems[id]);
-  const from = useSubviews((state) => subviewOf(state, workspaceId, "routines").from === id);
-  if (!routine) return null;
-  const { name, enabled, schedule, timeZone } = routine;
-  const plan = planOf(schedule);
-  const zone = followsClock(plan) ? zoneSaid(timeZone) : null;
-  return (
-    <BigCard
-      name={name}
-      facts={[planSaid(plan), ...(zone ? [zone] : []), ...(machine ? [machine] : [])]}
-      problem={problem}
-      off={!enabled || off}
-      from={from}
-      onOpen={() => goInside(workspaceId, "routines", id)}
-    >
-      <Switch label={name} on={enabled} disabled={off} onChange={(on) => void turnRoutine(workspaceId, id, on)} />
-    </BigCard>
   );
 }

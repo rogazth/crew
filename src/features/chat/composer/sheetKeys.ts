@@ -3,7 +3,7 @@ const LIT = "data-highlighted";
 const rowsOf = (list: Element) => [...list.querySelectorAll<HTMLElement>("[role=option]")];
 
 /** The field the list is of. */
-const fieldOf = (list: Element) => list.closest(".writer")?.querySelector("textarea");
+const fieldOf = (list: Element) => list.closest(".writer")?.querySelector("[data-write]");
 
 /** The lit row is the one whoever listens hears of, though the keys never leave the field. */
 export function light(list: Element, row: HTMLElement | undefined) {
@@ -22,8 +22,15 @@ export function light(list: Element, row: HTMLElement | undefined) {
 export function lead(list: Element): () => void {
   const field = fieldOf(list);
   const says = { role: "combobox", "aria-autocomplete": "list", "aria-haspopup": "listbox", "aria-expanded": "true", "aria-controls": list.id };
+  const before = Object.keys(says).map((name) => [name, field?.getAttribute(name) ?? null] as const);
   for (const [name, value] of Object.entries(says)) field?.setAttribute(name, value);
-  return () => [...Object.keys(says), "aria-activedescendant"].forEach((name) => field?.removeAttribute(name));
+  return () => {
+    field?.removeAttribute("aria-activedescendant");
+    for (const [name, was] of before) {
+      if (was === null) field?.removeAttribute(name);
+      else field?.setAttribute(name, was);
+    }
+  };
 }
 
 /** Whether the key was the menu's. */

@@ -587,7 +587,7 @@ mod tests {
     use crew_protocol::{BlockRole, BotRef, HarnessEvent};
 
     fn store_with(provider: &str) -> (Store, String) {
-        let dir = std::env::temp_dir().join(format!("crew-dreaming-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-dreaming-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         let workspace = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("workspace").id;

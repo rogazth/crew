@@ -28,7 +28,8 @@ function count(view: EditorView, query: SearchQuery) {
 }
 
 function look(doc: Doc, bar: Bar & { is: "find" }, go: boolean) {
-  const { view } = doc;
+  const { view, cells } = doc;
+  if (cells) return set(doc.key, { ...bar, found: cells.find(bar.query, go) });
   if (!view) return set(doc.key, bar);
   const query = queryOf(bar);
   openSearchPanel(view);
@@ -48,7 +49,7 @@ const barOf = (doc: Doc) => useBars.getState()[doc.key];
 export function openFind(doc: Doc, replace = false) {
   const held = barOf(doc);
   const now = held?.is === "find" ? held : null;
-  const picked = doc.view?.state.sliceDoc(doc.view.state.selection.main.from, doc.view.state.selection.main.to) ?? "";
+  const picked = doc.cells?.picked() ?? doc.view?.state.sliceDoc(doc.view.state.selection.main.from, doc.view.state.selection.main.to) ?? "";
   const query = picked && !/[\r\n]/.test(picked) ? picked : (now?.query ?? "");
   look(doc, { is: "find", asked: (held?.asked ?? 0) + 1, query, with: replace ? (now?.with ?? "") : (now?.with ?? null), found: null }, false);
 }
@@ -64,11 +65,14 @@ export function putWords(doc: Doc, words: string) {
 }
 
 export function step(doc: Doc, by: 1 | -1) {
+  doc.cells?.step(by);
   if (doc.view) (by > 0 ? findNext : findPrevious)(doc.view);
   recount(doc);
 }
 
 export function replace(doc: Doc, all: boolean) {
+  const bar = barOf(doc);
+  if (bar?.is === "find") doc.cells?.replace(bar.with ?? "", all);
   if (doc.view) (all ? replaceAll : replaceNext)(doc.view);
   recount(doc);
 }
@@ -76,13 +80,16 @@ export function replace(doc: Doc, all: boolean) {
 /** Its words are others, or another match is selected. */
 export function recount(doc: Doc) {
   const bar = barOf(doc);
-  if (bar?.is === "find" && doc.view) set(doc.key, { ...bar, found: count(doc.view, queryOf(bar)) });
+  if (bar?.is === "find" && doc.cells) look(doc, bar, false);
+  else if (bar?.is === "find" && doc.view) set(doc.key, { ...bar, found: count(doc.view, queryOf(bar)) });
 }
 
 export const openLine = (doc: Doc) => set(doc.key, { is: "line", asked: (barOf(doc)?.asked ?? 0) + 1 });
 
 export function closeBar(doc: Doc) {
   useBars.setState(({ [doc.key]: _, ...rest }) => rest, true);
+  doc.cells?.leave();
+  doc.cells?.focus();
   if (!doc.view) return;
   closeSearchPanel(doc.view);
   doc.view.focus();

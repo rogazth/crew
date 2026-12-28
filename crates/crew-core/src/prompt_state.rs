@@ -285,7 +285,7 @@ mod tests {
     use super::*;
 
     fn store() -> (Store, String) {
-        let dir = std::env::temp_dir().join(format!("crew-prompt-state-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-prompt-state-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         let root = dir.join("w");

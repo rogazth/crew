@@ -1,0 +1,114 @@
+/* Where something held can be let go (drop.ts), the same in every place. One thing among others: a line around it, and a wash of it. */
+[data-drop="into"] {
+  background-color: color-mix(in srgb, var(--info) 8%, var(--card));
+  outline: 1px dashed var(--info);
+  outline-offset: -1px;
+}
+
+/* A whole place: a veil its own is still guessed through, a line within its corners, and in the middle what letting go does (DropHere.tsx). */
+.drop-over {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.drop-here {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--surface, var(--sheet)) 91%, transparent);
+  transition: opacity 140ms ease-out;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+.drop-here[data-leaves] {
+  opacity: 0;
+  transition-duration: 120ms;
+}
+.drop-frame {
+  position: absolute;
+  inset: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  border: 1px dashed var(--info);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--info) 4%, transparent);
+}
+.drop-here[data-no] .drop-frame {
+  border-color: var(--t3);
+  background: none;
+}
+.drop-art {
+  transition:
+    translate 240ms var(--ease),
+    scale 240ms var(--ease);
+
+  @starting-style {
+    translate: 0 6px;
+    scale: 0.94;
+  }
+}
+.drop-here[data-no] .drop-art {
+  opacity: 0.45;
+}
+/* The sheets come out from under one another, each over the one before: its badge is at its left. */
+.drop-fan {
+  display: grid;
+  height: 75px;
+  place-items: end center;
+
+  > span {
+    grid-area: 1 / 1;
+    rotate: calc(var(--turn) * 11deg);
+    transform-origin: 50% 110%;
+    translate: calc(var(--turn) * 42px) 0;
+    transition:
+      rotate 280ms var(--ease),
+      translate 280ms var(--ease);
+
+    @starting-style {
+      rotate: 0deg;
+      translate: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drop-here,
+  .drop-art,
+  .drop-fan > span {
+    transition: none;
+  }
+}
+
+/* It opens by itself in a moment. */
+[data-springs] {
+  animation: drop-springs 80ms 2 alternate;
+}
+@keyframes drop-springs {
+  to {
+    background-color: color-mix(in srgb, var(--info) 14%, transparent);
+  }
+}
+
+/* The same by the pointer, where only a small thing takes it. */
+.drop-says {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  max-width: 280px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--pop);
+  box-shadow: var(--float);
+  color: var(--t1);
+  font-size: 13px;
+  line-height: 18px;
+  pointer-events: none;
+}

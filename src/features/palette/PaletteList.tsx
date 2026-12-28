@@ -32,7 +32,7 @@ export function PaletteList({ id, groups, window, at, view, onLight, onPick }: L
     <div
       data-fade
       style={{ height: tops.length > 0 ? height : ROW + 8 }}
-      className="max-h-[min(500px,calc(86vh-88px))] overflow-y-auto overscroll-contain transition-[height] duration-160 ease-out [scrollbar-width:none]"
+      className="max-h-[min(540px,calc(86vh-88px))] overflow-y-auto overscroll-contain transition-[height] duration-160 ease-out [scrollbar-width:none]"
     >
       <div id={id} role="listbox" aria-label="Results" className="relative flex flex-col gap-1 p-1 empty:hidden">
         {tops[at] !== undefined && <i key={view} aria-hidden data-glide data-on style={{ transform: `translateY(${tops[at]}px)`, height: ROW, left: 4, right: 4 }} />}

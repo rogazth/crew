@@ -4,7 +4,9 @@ import { useEffect, useRef } from "react";
 export function useLanding<Element extends HTMLElement>(on: boolean) {
   const at = useRef<Element>(null);
   useEffect(() => {
-    if (on && document.activeElement?.matches("body, :disabled")) at.current?.focus({ preventScroll: true });
+    const held = document.activeElement;
+    // A page has them only for want of something in it.
+    if (on && (held?.matches("body, :disabled") || held === at.current?.closest("[role=region]"))) at.current?.focus({ preventScroll: true });
   }, [on]);
   return at;
 }

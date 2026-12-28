@@ -1,36 +1,25 @@
-type Heard = { over: (over: boolean) => void; files: (files: File[]) => void };
+import { dropZone, type Load } from "../../../kit/drop";
+import { attachBrought, attachThings, cantAttach } from "../../../state/attach";
+import { useCarry } from "../../../state/carry";
 
-const brings = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+const wordsFor = (count: number) => (count > 1 ? `Drop to attach ${count} files` : "Drop to attach");
 
-/** Takes the files that are let go anywhere on a chat, and says while some are held over it. */
-export function takeDrops(chat: HTMLElement, { over, files }: Heard): () => void {
-  let on = false;
-  const say = (next: boolean) => {
-    if (next !== on) over((on = next));
-  };
-  const held = (event: DragEvent) => {
-    if (!brings(event)) return;
-    // Without this the window would open the file.
-    event.preventDefault();
-    say(true);
-  };
-  const left = (event: DragEvent) => {
-    if (!chat.contains(event.relatedTarget as Node | null)) say(false);
-  };
-  const dropped = (event: DragEvent) => {
-    if (!brings(event)) return;
-    event.preventDefault();
-    say(false);
-    files([...event.dataTransfer!.files]);
-  };
-  chat.addEventListener("dragenter", held);
-  chat.addEventListener("dragover", held);
-  chat.addEventListener("dragleave", left);
-  chat.addEventListener("drop", dropped);
-  return () => {
-    chat.removeEventListener("dragenter", held);
-    chat.removeEventListener("dragover", held);
-    chat.removeEventListener("dragleave", left);
-    chat.removeEventListener("drop", dropped);
-  };
+/** All of a chat takes what is let go on it: it goes with the next message, and its composer has it. */
+export function dropOnChat(chat: HTMLElement, sessionId: string): () => void {
+  const things = (load: Load) => (load.is === "own" ? useCarry.getState().things : []);
+  const last = () => [...chat.querySelectorAll(".write-file")].at(-1) ?? null;
+  return dropZone(chat, {
+    takes: (load) => {
+      if (load.is === "outside") return { as: "all", says: wordsFor(load.count) };
+      const held = things(load);
+      const no = cantAttach(sessionId, held);
+      if (no) return { as: "all", refuses: no, art: "folder" };
+      return { as: "all", says: wordsFor(held.length), art: held.every(({ folder }) => folder) ? "folder" : { files: held.map(({ name }) => name) } };
+    },
+    drop: (load, _, brought, refuse) => {
+      if (load.is === "own") attachThings(sessionId, things(load));
+      else void attachBrought(sessionId, brought!, refuse);
+      return last;
+    },
+  });
 }

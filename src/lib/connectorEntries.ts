@@ -1,4 +1,4 @@
-import { plainName } from "./connectors";
+import { iconOf, plainName } from "./connectors";
 import { KNOWN, plainAbout } from "./knownConnectors";
 import type { BuiltinConnector, Connector, ConnectorAccount, ConnectorTool, RegistryServer } from "./protocol";
 
@@ -73,9 +73,6 @@ export function addressIn(typed: string): string | null {
     return null;
   }
 }
-
-/** A publisher's own picture, for one the registry has none of. Never for an address the person typed: that is theirs. */
-const iconOf = (site: string) => (/^[a-z\d-]+(\.[a-z\d-]+)+$/i.test(site) ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(site)}&sz=128` : null);
 
 export const entryOfServer = (server: RegistryServer): Entry => ({
   key: keyOfSource({ kind: "registry", server }),

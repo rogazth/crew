@@ -1,4 +1,4 @@
-/* The rhythm of what an agent wrote (Markdown.tsx), from the prototype's talk: 14.5 on 22, 10 between blocks. */
+/* The rhythm of what an agent wrote (Markdown.tsx), from the prototype's talk: 15 on 23, 10 between blocks. */
 .md {
   overflow-wrap: anywhere;
   color: var(--t1);
@@ -21,7 +21,7 @@
   }
   h2,
   h3 {
-    font-size: 16px;
+    font-size: 16.5px;
   }
   > * + :is(h2, h3, h4, h5, h6) {
     margin-top: 20px;
@@ -54,19 +54,17 @@
   li::marker {
     color: var(--t3);
   }
-  li > :is(p, ul, ol, div, blockquote):not(:first-child) {
+  /* The words before a list may be no element: it is not first for all that. */
+  li > :is(ul, ol),
+  li > :is(p, div, blockquote):not(:first-child) {
     margin-top: 4px;
   }
   li[data-task] {
     list-style: none;
-
-    input {
-      float: left;
-      width: 14px;
-      height: 14px;
-      margin: 4px 0 0 -22px;
-      accent-color: var(--ink);
-    }
+  }
+  .md-task {
+    float: left;
+    margin: 3px 0 0 -22px;
   }
 
   blockquote {
@@ -77,6 +75,27 @@
     > * + * {
       margin-top: 8px;
     }
+  }
+
+  /* A quote that says what it is: with its picture, and on a ground of its own. */
+  .md-callout {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--box);
+
+    > svg {
+      margin-top: 3px;
+      color: var(--t2);
+    }
+    > div > * + * {
+      margin-top: 8px;
+    }
+  }
+  .md-callout[data-warns] > svg {
+    color: var(--warn);
   }
 
   hr {
@@ -130,49 +149,66 @@
   box-shadow: var(--focusring);
 }
 
-/* Code, on a soft square of its own that scrolls sideways. */
+/* Code, on a soft square of its own that scrolls sideways, and the name of what it is over it. */
 .md-code {
   position: relative;
   border-radius: 8px;
   background: var(--box);
 
   pre {
-    overflow-x: auto;
     padding: 10px 14px;
     border-radius: 8px;
     outline: none;
     overflow-wrap: normal;
-    scrollbar-width: none;
+  }
+  pre:has(> .diff) {
+    padding-inline: 0;
   }
   pre code {
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 20px;
   }
 }
-.md-copy {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  background: var(--card);
-  opacity: 0;
-  transition: opacity 120ms;
+.md-head {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 16px;
+  color: var(--t3);
+
+  > button {
+    height: 24px;
+  }
+  > button + button {
+    margin-left: -6px;
+  }
 }
-.md-code:hover > .md-copy,
-.md-code:has(:focus-visible) > .md-copy {
-  opacity: 1;
+/* Copy is at the end of the first line, in a room that is kept for it. */
+.md-code[data-bare] {
+  display: flex;
+
+  > pre {
+    min-width: 0;
+    flex: 1;
+  }
+  > .md-copy {
+    margin: 6px 6px 6px 0;
+  }
 }
 
 /* A table as wide as it needs, in a place that scrolls sideways. */
 .md-table {
-  overflow-x: auto;
   border-radius: 8px;
   outline: none;
-  scrollbar-width: none;
 
   table {
     min-width: 100%;
     border-collapse: collapse;
-    font-size: 13.5px;
+    font-size: 14px;
     line-height: 20px;
     font-variant-numeric: tabular-nums;
   }
@@ -197,8 +233,102 @@
     border-bottom: 0;
   }
 }
-:is(.md-code pre, .md-table):focus-visible {
+.md-code:has(> [data-tabbed]),
+.md-table[data-tabbed] {
   box-shadow: inset 0 0 0 1px var(--t3);
+}
+
+/* A diagram, as large as it is or as its place lets it be, and never taller than what fits on a screen with some words around it. Its colours
+   are the window's, so it changes with them and is not drawn again. A line goes under what it joins and under
+   its own arrow, so none of them is a see-through tone. */
+.md-diagram {
+  --pele-bg: color-mix(in srgb, var(--surface), var(--t1) 4.5%);
+  --pele-fg: var(--t1);
+  --pele-fg-on-light: rgb(0 0 0 / 0.88);
+  --pele-fg-on-dark: rgb(255 255 255 / 0.95);
+  --pele-muted: var(--t3);
+  --pele-line: color-mix(in srgb, var(--surface), var(--t1) 60%);
+  --pele-surface: var(--card);
+  --pele-surface-alt: color-mix(in srgb, var(--surface), var(--t1) 9%);
+  --pele-border: color-mix(in srgb, var(--surface), var(--t1) 28%);
+  --pele-accent: var(--info);
+  --pele-critical: var(--bad);
+  --pele-font: var(--font);
+  --pele-font-mono: var(--font-mono);
+  --pele-heading-weight: 560;
+  --pele-title-weight: 560;
+  --pele-bold-weight: 560;
+  --pele-radius: 5px;
+  --pele-series-1: var(--file-doc);
+  --pele-series-2: var(--file-sheet);
+  --pele-series-3: var(--file-slides);
+  --pele-series-4: var(--file-code);
+  --pele-series-5: var(--file-sound);
+  --pele-series-6: var(--file-pack);
+  --pele-series-7: var(--file-picture);
+  --pele-series-8: var(--file-film);
+  overflow: hidden;
+  contain: paint;
+  padding: 14px;
+
+  > svg {
+    display: block;
+    width: min(var(--w), 100%, var(--ratio) * 480px);
+    height: auto;
+    margin-inline: auto;
+  }
+  /* A link in it is told by its line, as one in the words is. */
+  a {
+    cursor: pointer;
+  }
+}
+.md-diagram[data-opens] {
+  cursor: zoom-in;
+}
+@media (prefers-color-scheme: dark) {
+  .md-diagram {
+    --pele-surface: color-mix(in srgb, var(--surface), var(--t1) 14%);
+  }
+}
+
+.md-formula {
+  position: relative;
+}
+.md-formula[data-block] {
+  display: block;
+  white-space: pre-wrap;
+}
+.md-formula-lines {
+  display: block;
+  padding-block: 4px;
+
+  .katex-display {
+    margin: 0;
+  }
+}
+.md .katex {
+  font-size: 1.12em;
+}
+
+/* What a drawing or a formula was made from: under it, for what reads the words of a page and not its look (⌘F, a screen reader, copying). */
+.md-source {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+/* Its words show only if what they turn into takes its time. */
+.md-wait {
+  animation: md-wait 400ms step-end;
+}
+@keyframes md-wait {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* A comment that never ended, as it was written. */

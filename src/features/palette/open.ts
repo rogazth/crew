@@ -1,9 +1,14 @@
 import { usePalette } from "../../state/palette";
+import { goToSide, useTabs } from "../../state/tabs";
 
 /** Where the keys were when it opened: the field takes them as soon as it is there, and then nobody knows. */
 let from: Element | null = null;
-/** That, or false when they were nowhere, or it is gone. */
-export const keysCameFrom = () => from instanceof HTMLElement && from !== document.body && from.isConnected && from;
+/** Gives them back, if that is still there. The side in use is what it is now: the right one may have been shown from here. */
+export function giveKeysBack() {
+  const { side } = useTabs.getState();
+  if (from instanceof HTMLElement && from !== document.body && from.isConnected) from.focus({ preventScroll: true });
+  goToSide(side);
+}
 
 /** Opens the palette. A menu that is open would stay over it, and it closes with its own key. */
 export function openPalette() {

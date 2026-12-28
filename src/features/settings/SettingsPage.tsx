@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useRef } from "react";
-import { closeSettings, goInSettings, keysBeforeSettings, settingsOpen, useSettings } from "../../state/settings";
+import { goInSettings, keysBeforeSettings, settingsOpen, stepOutOfSettings, useSettings } from "../../state/settings";
 import { useEscape } from "../../state/subviews";
 import { sectionOf } from "./sections";
 import { SettingsBack } from "./SettingsSide";
@@ -13,7 +13,7 @@ export function SettingsPage({ alone }: { alone: boolean }) {
   const sheet = useRef<HTMLElement>(null);
   useEscape(
     () => true,
-    () => (useSettings.getState().inside === null ? closeSettings() : goInSettings(null)),
+    () => (useSettings.getState().inside === null ? stepOutOfSettings() : goInSettings(null)),
   );
   useEffect(() => {
     // Under it nothing takes the keys. A field of its own that took them already keeps them.
@@ -22,7 +22,7 @@ export function SettingsPage({ alone }: { alone: boolean }) {
     return () => void requestAnimationFrame(() => settingsOpen() || (document.activeElement === document.body && keysBeforeSettings()?.focus({ preventScroll: true })));
   }, []);
   return (
-    <main ref={sheet} aria-label="Settings" tabIndex={-1} className="win-settings">
+    <main ref={sheet} aria-label="Settings" tabIndex={-1} className="win-settings [--page-column:864px]">
       <div className="win-strip">{alone && <SettingsBack className="-ml-1.5" />}</div>
       <Suspense>
         <page.Part />

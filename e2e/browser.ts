@@ -63,6 +63,14 @@ const PANELS = { middle: "Open tab", right: "Open tab on the right side" };
 
 export const stripOf = (crew: Crew, side: Side = "right") => crew.window.getByRole("tablist", { name: STRIPS[side], exact: true });
 export const tabNamed = (crew: Crew, name: string | RegExp, side: Side = "right") => stripOf(crew, side).getByRole("tab", { name });
+/** Leaves the right side shown, with one new tab. It closes with its last one, so it is opened again. */
+export async function closePages(crew: Crew): Promise<void> {
+  const shut = crew.window.getByRole("button", { name: "Show the right side" });
+  if ((await shut.count()) > 0) await shut.click();
+  const pages = stripOf(crew).getByRole("tab").and(crew.window.locator(":not([title='New tab'])"));
+  while ((await pages.count()) > 0) await pages.first().click({ button: "middle" });
+  if ((await shut.count()) > 0) await shut.click();
+}
 /** The strip as it reads, the open tab in brackets. */
 export const strip = (crew: Crew, side: Side = "right") =>
   stripOf(crew, side)

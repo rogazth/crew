@@ -511,7 +511,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-gh-{tag}-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-gh-{tag}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::canonicalize(dir).expect("real")
     }

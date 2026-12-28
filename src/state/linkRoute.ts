@@ -11,7 +11,7 @@ export function startLinks() {
     if (!activeId || !browserHost()) return false;
     // It was pressed on the side the person is on: in a chat, its machine is the one that said it.
     const tab = activeTab(stripOf(useTabs.getState(), activeId));
-    const envId = tab.kind === "session" || tab.kind === "profile" ? envOfSession(tab.sessionId) : undefined;
+    const envId = tab.kind === "session" ? envOfSession(tab.sessionId) : undefined;
     void import("./links").then(({ openPage }) => openPage(activeId, url, "right", envId));
     return true;
   });

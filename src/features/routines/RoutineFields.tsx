@@ -1,62 +1,42 @@
-import { useShallow } from "zustand/shallow";
+import type { ReactNode } from "react";
 import { Field, TextField } from "../../kit/Field";
 import { Form, FormButtons, FormField, FormLine } from "../../kit/Form";
-import { Select } from "../../kit/Select";
-import { envOfSession } from "../../lib/client/registry";
-import { zoneSaid } from "../../lib/time";
-import { BotFace } from "../../state/BotFace";
-import { useRoutines, useRoutinesAsked, useZoneOf, type RoutineForm } from "../../state/routines";
-import { useSessions } from "../../state/sessions";
+import type { Plan } from "../../lib/schedule";
 import { When } from "./When";
 
+type Said = { name: string; prompt: string; plan: Plan };
+
 type RoutineFieldsProps = {
-  workspaceId: string;
-  /** None while it is being made. */
-  routineId: string | null;
-  form: RoutineForm;
+  said: Said;
+  /** Said beside its times, when they are by another clock than this one. */
+  zone: string | null;
+  /** It is being made: the keys go to its name. */
+  fresh?: boolean;
   locked: boolean;
-  onType: (typed: Partial<RoutineForm>) => void;
+  /** Where it does its work, beside its name. */
+  chat: ReactNode;
+  /** What only some have. */
+  children?: ReactNode;
+  onType: (typed: Partial<Said>) => void;
 };
 
-export function RoutineFields({ workspaceId, routineId, form, locked, onType }: RoutineFieldsProps) {
-  // It runs by the clock of its bot's machine.
-  const zone = zoneSaid(useZoneOf(envOfSession(form.bot)));
+/** What to do and when, whoever does it. */
+export function RoutineFields({ said, zone, fresh = false, locked, chat, children, onType }: RoutineFieldsProps) {
   return (
     <Form>
       <FormLine>
         <FormField name="Name">
-          <Field autoFocus={routineId === null} placeholder="Morning summary" maxLength={80} value={form.name} readOnly={locked} onChange={(event) => onType({ name: event.target.value })} />
+          <Field data-first={fresh || undefined} placeholder="Routine name" maxLength={80} value={said.name} readOnly={locked} onChange={(event) => onType({ name: event.target.value })} />
         </FormField>
-        <FormButtons name="Bot">
-          <BotSelect workspaceId={workspaceId} routineId={routineId} value={form.bot} locked={locked} onChange={(bot) => onType({ bot })} />
-        </FormButtons>
+        {chat}
       </FormLine>
       <FormField name="Instructions">
-        <TextField className="min-h-20" placeholder="What should it do each time?" value={form.prompt} readOnly={locked} onChange={(event) => onType({ prompt: event.target.value })} />
+        <TextField className={`min-h-20 ${fresh ? "max-h-46 [scrollbar-width:none]" : ""}`} placeholder="What to do each time" value={said.prompt} readOnly={locked} onChange={(event) => onType({ prompt: event.target.value })} />
       </FormField>
-      <FormButtons name="When">
-        <When plan={form.plan} zone={zone} locked={locked} onChange={(plan) => onType({ plan })} />
+      <FormButtons name="Schedule">
+        <When plan={said.plan} zone={zone} locked={locked} onChange={(plan) => onType({ plan })} />
       </FormButtons>
+      {children}
     </Form>
-  );
-}
-
-/** A routine moves among the bots of its own machine, when that machine's Crew knows how. */
-function BotSelect({ workspaceId, routineId, value, locked, onChange }: { workspaceId: string; routineId: string | null; value: string; locked: boolean; onChange: (bot: string) => void }) {
-  const envId = useRoutines((state) => (routineId ? state.rows[routineId]?.envId : undefined));
-  const fixed = useRoutinesAsked((state) => routineId !== null && state.runs[routineId]?.told === false);
-  const bots = useSessions((state) => state.lists[workspaceId]?.bots) ?? [];
-  const here = envId ? bots.filter((id) => envOfSession(id) === envId) : bots;
-  const names = useSessions(useShallow((state) => here.map((id) => state.rows[id]?.name ?? "")));
-  return (
-    <Select
-      label="Bot"
-      className="flex-1"
-      hint="This workspace has no bots"
-      options={here.map((id, at) => ({ value: id, label: names[at]!, picture: <BotFace sessionId={id} size={18} /> }))}
-      value={value}
-      disabled={locked || fixed || here.length === 0}
-      onChange={onChange}
-    />
   );
 }

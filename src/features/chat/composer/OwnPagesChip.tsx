@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/shallow";
 import { Button } from "../../../kit/Button";
+import { Glide } from "../../../kit/Glide";
 import { Icon } from "../../../kit/Icon";
+import { Lead } from "../../../kit/Menu";
 import { ITEM } from "../../../kit/popup";
 import { Spinner } from "../../../kit/Signal";
 import { siteName } from "../../../lib/browser/url";
@@ -29,7 +31,8 @@ export default function OwnPagesChip({ sessionId }: { sessionId: string }) {
   if (tabs.length === 0) return null;
   return (
     <TrayMenu label="Pages in its own browser" picture={<Icon name="web" size={14} />} said={<span className="max-w-40 truncate @max-[420px]/chat:hidden">{name}</span>} onOpen={() => setPicked(null)}>
-      <div className="flex max-h-100 w-76 flex-col overflow-y-auto [scrollbar-width:none]">
+      <div className="relative flex max-h-100 w-76 flex-col gap-px overflow-y-auto [scrollbar-width:none]">
+        <Glide rows />
         {tabs.map((tab) => (
           <PageLine key={tab} tab={tab} sessionId={sessionId} open={picked === tab} onPick={() => setPicked(picked === tab ? null : tab)} />
         ))}
@@ -44,14 +47,14 @@ function PageLine({ tab, sessionId, open, onPick }: { tab: string; sessionId: st
   const act = (done: Promise<unknown>) => void done.catch((failure: unknown) => sayProblem(sessionId, failure));
   return (
     <div className="flex flex-none flex-col">
-      <button type="button" aria-expanded={open} title={page.url} onClick={onPick} className={`${ITEM} w-full text-left transition-colors duration-120 hover:bg-hover`}>
-        <span className="grid w-5 flex-none place-items-center text-t3">{page.loading ? <Spinner /> : <Icon name="web" size={15} />}</span>
+      <button type="button" data-row aria-expanded={open} title={page.url} onClick={onPick} className={`${ITEM} w-full`}>
+        <Lead>{page.loading ? <Spinner /> : <Icon name="web" size={15} />}</Lead>
         <span className="max-w-[65%] min-w-0 flex-none truncate">{nameOf(page)}</span>
         <span className="min-w-0 flex-1 truncate text-t3">{page.title.trim() && placeOf(page.url)}</span>
         <Icon name="chevron-right" size={13} className={`text-t3 transition-transform duration-120 ${open ? "rotate-90" : ""}`} />
       </button>
       {open && (
-        <div className="flex flex-col gap-2 px-1.5 pt-1 pb-2">
+        <div className="flex flex-col gap-2 px-2.5 pt-1 pb-2">
           <Picture page={page} />
           <span className="flex justify-end gap-2">
             <Button small look="quiet" onClick={() => act(closeOwnPage(page))}>

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Locator } from "playwright-core";
 import type { Session } from "../src/lib/types.ts";
-import { launchCrew, MOD, waitFor, type Crew } from "./harness.ts";
+import { launchCrew, messageField, MOD, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
 
@@ -39,6 +39,14 @@ test("shows the workspace, and a session as soon as the daemon makes one", async
   await row(workspace.name).waitFor();
   const session = await makeSession(workspace.id, "Fix the login");
   await row(session.name).waitFor();
+  // Its name alone, from where the word over the list starts.
+  assert.equal(await row(session.name).locator("img, i").count(), 0);
+  const startOf = (place: Locator) => place.evaluate((element) => {
+    const words = document.createRange();
+    words.selectNodeContents(element);
+    return Math.round(words.getBoundingClientRect().left);
+  });
+  assert.equal(await startOf(row(session.name).getByText(session.name)), await startOf(crew.window.getByRole("heading", { name: "Sessions" })));
 });
 
 test("a chat and a place open as tabs, and the right side stays as it was left on both", async () => {
@@ -60,6 +68,9 @@ test("a chat and a place open as tabs, and the right side stays as it was left o
   assert.equal(await win().getAttribute("data-panel"), "off");
   await crew.window.getByRole("button", { name: "Show the right side" }).click();
   await waitFor(async () => (await win().getAttribute("data-panel")) === "on", { message: "the right side opens" });
+  // Shown, it is the side in use, and the sidebar says what is open there.
+  assert.equal(await row(session.name).getAttribute("aria-current"), null);
+  await tab(session.name).click();
   assert.equal(await row(session.name).getAttribute("aria-current"), "page");
 });
 
@@ -117,6 +128,51 @@ test("a chat goes to the right side and back by dragging its tab, and stays wher
   await drag(crew.window.getByRole("tablist", { name: "Right side tabs" }).getByRole("tab", { name: "Alpha" }), tab("Library"));
   await tabsAre("right", "[New tab]");
   await waitFor(async () => (await tabsIn("middle")).includes("[Alpha]"), { message: "it is the open tab of the middle" });
+  // It was the right side's last.
+  await waitFor(async () => (await win().getAttribute("data-panel")) === "off", { message: "the right side closes" });
+});
+
+test("closing the right side's last tab closes it, by any way, and the keys go to the middle", async () => {
+  const panelIs = (said: string) => waitFor(async () => (await win().getAttribute("data-panel")) === said, { message: `the right side is ${said}` });
+  const words = messageField(crew.window.getByRole("tabpanel", { name: "Open tab", exact: true }));
+  const search = crew.window.getByRole("combobox", { name: "Search chats and places" });
+  const right = crew.window.getByRole("tablist", { name: "Right side tabs" });
+  const show = async () => {
+    await crew.window.getByRole("button", { name: "Show the right side" }).click();
+    await panelIs("on");
+    await tabsAre("right", "[New tab]");
+  };
+  const closedWithKeys = async () => {
+    await panelIs("off");
+    await waitFor(() => words.evaluate((element) => element === document.activeElement), { message: "the keys are in the chat" });
+  };
+  await row("Alpha").click();
+  await words.waitFor();
+
+  // Its button, with a new tab alone.
+  await show();
+  await right.getByRole("tab", { name: "New tab" }).hover();
+  await right.getByRole("button", { name: "Close New tab" }).click();
+  await closedWithKeys();
+
+  // ⌘W, from the new tab's field.
+  await show();
+  await search.click();
+  await press("w");
+  await closedWithKeys();
+
+  await show();
+  await right.getByRole("tab", { name: "New tab" }).click({ button: "right" });
+  await crew.window.getByRole("menuitem", { name: "Close", exact: true }).click();
+  await closedWithKeys();
+
+  // Going to a tab of the middle does not close it.
+  await show();
+  await tab("Library").click();
+  await row("Alpha").click();
+  assert.equal(await win().getAttribute("data-panel"), "on");
+  await press("Alt+b");
+  await panelIs("off");
 });
 
 /** Pressed and pulled a little, given up with Escape, and let go over what was pressed. */
@@ -155,6 +211,46 @@ test("a drag given up with Escape puts back what it held, and letting go of the 
   await sidebar.getByRole("button", { name: "Given up" }).click();
   await crew.window.getByRole("menuitemradio", { name: first!.name }).click();
   await row(first!.name).waitFor();
+});
+
+test("the workspaces are put in order by dragging one and with the keys, with a grip that moves nothing", async () => {
+  await crew.window.locator(".win-side button[aria-haspopup=menu]").first().click();
+  const items = crew.window.getByRole("menuitemradio");
+  const names = () => items.locator(".truncate:first-child").allInnerTexts();
+  const lit = () => crew.window.locator("[role=menuitemradio][data-highlighted]").innerText();
+  await waitFor(async () => (await names()).includes("Stays"), { message: "they are listed" });
+  const before = await names();
+  const at = before.indexOf("Given up");
+  assert.equal(before[at + 1], "Stays");
+  const swapped = before.with(at, "Stays").with(at + 1, "Given up");
+  const orderIs = (order: string[], message: string) => waitFor(async () => (await names()).join() === order.join() && (await lit()).includes("Given up"), { message });
+
+  const held = items.filter({ hasText: "Given up" });
+  const placed = () => held.evaluate((row) => [...row.querySelectorAll<HTMLElement>("span")].map((part) => part.offsetLeft).join());
+  const grip = () => held.locator("> svg").evaluate((one) => getComputedStyle(one).opacity);
+  const { mouse, keyboard } = crew.window;
+  // The pointer may have been where a row is now.
+  await mouse.move(900, 500);
+  await waitFor(() => crew.window.locator("[role=menu]").evaluate((menu) => menu.getAnimations().length === 0), { message: "the menu is open" });
+  const rest = await placed();
+  assert.equal(await grip(), "0");
+  const box = (await held.boundingBox())!;
+  await mouse.move(box.x + 60, box.y + box.height / 2, { steps: 4 });
+  await waitFor(async () => (await grip()) === "1", { message: "the grip shows under the pointer" });
+  assert.equal(await placed(), rest);
+  await mouse.down();
+  await mouse.move(box.x + 60, box.y + box.height / 2 + 10, { steps: 3 });
+  await mouse.move(box.x + 60, box.y + box.height / 2 + box.height, { steps: 3 });
+  await mouse.up();
+  await orderIs(swapped, "it is dropped after the next one, and stays lit");
+
+  await keyboard.press("Alt+ArrowUp");
+  await orderIs(before, "the keys take it back");
+  // Home is not passed.
+  for (let i = 0; i < before.length; i++) await keyboard.press("Alt+ArrowUp");
+  assert.equal((await names())[0], before[0]);
+  await keyboard.press("Escape");
+  await items.first().waitFor({ state: "hidden" });
 });
 
 test("Ctrl+Tab goes round the tabs of the side in use, with the Control key on every system", async () => {
@@ -214,25 +310,65 @@ test("tabs that do not fit are scrolled to, and once they fit nothing says there
   await earlier.waitFor({ state: "hidden" });
 });
 
-test("while a workspace is being made what goes to a tab asks first, and so does what closes one", async () => {
+test("while a workspace is being made the window's keys do nothing, and what closes a tab closes it", async () => {
   const before = await tabsIn("middle");
-  const page = crew.window.getByRole("main", { name: "New workspace" });
-  const question = crew.window.getByRole("dialog", { name: "Discard this workspace?" });
+  const page = crew.window.getByRole("dialog", { name: "New workspace" });
   await press("o");
   await page.getByRole("textbox", { name: "Name" }).fill("Half a name");
-  await crew.window.keyboard.press("Control+Tab");
   await press("t");
-  await question.waitFor();
-  await crew.window.keyboard.press("Escape");
-  await question.waitFor({ state: "detached" });
+  await press("k");
   await press("w");
-  await question.getByRole("button", { name: "Discard" }).click();
   await page.waitFor({ state: "detached" });
   assert.equal(await tabsIn("middle"), before);
-  // Nothing typed, nothing asked: it goes there.
-  await press("o");
-  await page.waitFor();
+});
+
+test("the right side is the one in use once the person shows it, until they go on writing in the middle", async () => {
+  const words = messageField(crew.window.getByRole("tabpanel", { name: "Open tab", exact: true }));
+  const search = crew.window.getByRole("combobox", { name: "Search chats and places" });
+  const hasKeys = (field: Locator) => field.evaluate((element) => element === document.activeElement);
+  const panelIs = (said: string) => waitFor(async () => (await win().getAttribute("data-panel")) === said, { message: `the right side is ${said}` });
+  /** With the keys in the chat, hides it if it shows, and shows it. */
+  const show = async (how: () => Promise<unknown>, shown = "on") => {
+    if ((await win().getAttribute("data-panel")) !== "off") await press("Alt+b");
+    await panelIs("off");
+    await words.focus();
+    await how();
+    await panelIs(shown);
+  };
+  await row("Beta").click();
+  await words.waitFor();
+  const middle = await tabsIn("middle");
+  const opensThere = async () => {
+    await press("t");
+    await waitFor(() => hasKeys(search), { message: "the keys are in the right side's new tab" });
+    assert.equal(await tabsIn("middle"), middle);
+  };
+
+  await show(() => press("Alt+b"));
+  assert.ok(await hasKeys(words), "the keys stay where one writes");
+  await opensThere();
+  await show(() => crew.window.getByRole("button", { name: "Show the right side" }).click());
+  await opensThere();
+  await show(async () => {
+    await press("k");
+    await crew.window.getByRole("dialog", { name: "Search" }).getByRole("combobox").fill("show the right side");
+    await crew.window.getByRole("option", { name: "Show the right side", exact: true }).waitFor();
+    await crew.window.keyboard.press("Enter");
+    await crew.window.getByRole("dialog", { name: "Search" }).waitFor({ state: "detached" });
+  });
+  await waitFor(() => hasKeys(words), { message: "the palette gives the keys back" });
+  await opensThere();
+
+  await show(() => press("Alt+b"));
+  await crew.window.keyboard.type("x");
   await press("t");
-  await page.waitFor({ state: "detached" });
-  await waitFor(async () => (await tabsIn("middle")).includes("[New tab]"), { message: "the new tab is open" });
+  await waitFor(async () => (await tabsIn("middle")).includes("[New tab]"), { message: "it is the middle's" });
+  await press("w");
+  await tabsAre("middle", middle);
+
+  // With no room for it beside the middle it lies over it.
+  await crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(900, 800));
+  await panelIs("off");
+  await show(() => press("Alt+b"), "over");
+  await opensThere();
 });

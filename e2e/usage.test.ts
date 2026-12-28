@@ -1,0 +1,81 @@
+// What is left of the plans, at the sidebar's foot: a ring for each provider and their limits on a press, in the words of the card under a new
+// tab's composer. Before anything is read it has what Settings acts out, or nothing with VITE_PRETEND=0. E2E_REMOTE_CREWD runs the other machine
+// on an older crewd; with E2E_SHOTS=<dir> it leaves a picture.
+import assert from "node:assert/strict";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { after, before, test } from "node:test";
+import { addRemote, launchCrew, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
+import { goToMachine } from "./terminals.ts";
+
+let crew: Crew;
+let remote: RemoteDaemon | undefined;
+
+before(async () => {
+  crew = await launchCrew({ repos: ["app"] });
+  crew.window.setDefaultTimeout(15_000);
+});
+after(async () => {
+  await remote?.stop();
+  await crew?.close();
+});
+
+const HOUR = 3_600_000;
+/** As a machine keeps it after a turn. */
+function keep(dataDir: string, provider: string, windows: [id: string, label: string, used: number][]) {
+  const updatedAt = Date.now();
+  const reading = { provider, account: `${provider}@home.dev`, plan: "max", windows: windows.map(([id, label, usedPercent]) => ({ id, label, usedPercent, resetsAt: updatedAt + 72 * HOUR, ...(id !== "five_hour" && { windowMinutes: 7 * 24 * 60 }) })), updatedAt, source: "api" };
+  const db = new DatabaseSync(path.join(dataDir, "crew.sqlite3"), { timeout: 5000 });
+  db.prepare("INSERT OR REPLACE INTO usage_readings (provider, account, reading, updated_at) VALUES (?, ?, ?, ?)").run(provider, reading.account, JSON.stringify(reading), updatedAt);
+  db.close();
+}
+
+const button = () => crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: /^Usage/ });
+const card = () => crew.window.getByRole("dialog", { name: "Usage" });
+const said = async () => (await button().getAttribute("aria-label")) ?? "";
+
+test("with nothing read there is nothing at the foot, or what Settings acts out where the window acts", async () => {
+  await crew.window.getByRole("button", { name: "Settings", exact: true }).waitFor();
+  await crew.window.waitForTimeout(500);
+  if (process.env.VITE_PRETEND === "0") return assert.equal(await button().count(), 0);
+  await button().waitFor();
+  assert.equal(await said(), "Usage: Claude 62% left, Codex 28% left");
+  // The other account is spent, and only the card says so.
+  await button().click();
+  await card().getByRole("region", { name: "ana@example.com" }).getByText("Limit reached").first().waitFor();
+  await crew.window.keyboard.press("Escape");
+  await card().waitFor({ state: "detached" });
+});
+
+test("it says what is left by the nearest limit, and the keys open all of them and close them", async () => {
+  keep(crew.userData, "claude", [["five_hour", "5 hours", 90], ["seven_day", "Weekly", 28], ["seven_day_opus", "Weekly Opus", 100]]);
+  await crew.reload();
+  await button().waitFor();
+  assert.equal(await said(), "Usage: Claude 10% left");
+  // The card under the composer, there because little is left, says the same.
+  await crew.window.getByRole("list", { name: "Usage" }).getByText("10% left").waitFor();
+  await button().focus();
+  await crew.window.keyboard.press("Enter");
+  const plan = card().getByRole("region", { name: "Claude" });
+  await plan.waitFor();
+  for (const words of ["Max", "5 hours", "10% left", "Weekly", "72% left", "Weekly Opus", "Limit reached"]) await plan.getByText(words, { exact: true }).waitFor();
+  assert.equal(await plan.getByText(/^Renews /).count(), 3);
+  // Only the weekly one has a pace to say: the first has no length, the last is spent. It lasts until it renews.
+  assert.equal(await plan.locator("[data-tip^='An even pace would leave 43%']").count(), 1);
+  assert.equal(await plan.getByText(/^Runs out/).count(), 0);
+  await crew.window.keyboard.press("Escape");
+  await card().waitFor({ state: "detached" });
+  assert.ok(await button().evaluate((one) => one === document.activeElement), "the keys are back on it");
+});
+
+test("a workspace on another machine has that one's plans", async () => {
+  remote = await addRemote(crew, "devbox");
+  keep(remote.dataDir, "codex", [["primary", "5 hours", 100], ["secondary", "Weekly", 80]]);
+  await goToMachine(crew, remote, await crew.makeRepo("api"), "api");
+  await waitFor(async () => (await button().count()) === 1 && /Codex limit reached/.test(await said()), { message: "it says Codex is spent" });
+  await button().click();
+  await card().getByRole("region", { name: "Codex" }).getByText("20% left").waitFor();
+  await card().getByText("Runs out in 24 h", { exact: true }).waitFor();
+  if (process.env.E2E_SHOTS) await crew.window.screenshot({ path: path.join(process.env.E2E_SHOTS, "uso-e2e.png") });
+  await crew.window.keyboard.press("Escape");
+});

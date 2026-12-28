@@ -296,7 +296,7 @@ mod tests {
     /// never one without the other.
     #[test]
     fn an_event_and_its_report_are_written_together_or_not_at_all() {
-        let dir = std::env::temp_dir().join(format!("crew-events-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-events-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         let ws = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("ws");
@@ -344,7 +344,7 @@ mod tests {
     fn each_event_is_traced_by_kind_and_outcome_class_without_its_report() {
         use crate::trace::capture;
         capture::install();
-        let dir = std::env::temp_dir().join(format!("crew-events-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-events-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         let ws = crate::workspace::create(&store, "w".into(), dir.to_string_lossy().into()).expect("ws");
@@ -414,7 +414,7 @@ mod tests {
     /// is heard, so the window can redraw the row.
     #[test]
     fn a_row_carries_its_last_event_and_what_the_user_has_seen() {
-        let dir = std::env::temp_dir().join(format!("crew-events-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-events-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         let heard = Arc::new(Mutex::new(Vec::<String>::new()));

@@ -44,7 +44,7 @@ describe("install failures", () => {
   });
 
   it("keeps the raw message for anything else, and for a daemon that cannot be reached", () => {
-    for (const message of ["Could not reach ws://100.64.0.1:17877", "x86_64 is fine, riscv64 is not a Linux architecture Crew ships"]) {
+    for (const message of ["Could not reach ws://100.64.0.1:17877", "x86_64 is fine, riscv64 is not a Linux architecture this runs on"]) {
       expect(classifyInstallFailure(message, context, "reach")).toEqual({ code: "other", message, hint: "" });
     }
   });

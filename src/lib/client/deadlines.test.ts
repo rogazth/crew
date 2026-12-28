@@ -37,7 +37,6 @@ const DAEMON_MAY_TAKE: Record<string, number> = {
   agent_browser_show: 85 * SECOND,
   agent_browser_close: 60 * SECOND,
   // As long as the calls that do the same work.
-  turn_send_now: deadlineFor("turn_start")!.ms - 1,
   routine_run_now: deadlineFor("turn_start")!.ms - 1,
   routine_delete: deadlineFor("turn_start")!.ms - 1,
   sessions_expire: deadlineFor("session_delete")!.ms,

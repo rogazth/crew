@@ -34,8 +34,12 @@ const QUIET: readonly RegExp[] = [
   /^(Started session|Delegated to subagent) .+ \([^()]+\)$/,
 ];
 
+/** Why a bot's conversation was cut: crewd 0.13.1 and before say it with `kind: "note"`. */
+const OLD_CUT = /^Started fresh because /;
+
 /** Whether a line of Crew's own is one to say nowhere. */
 export function isQuietNote(block: Block): boolean {
   if (block.role !== "system" || block.confirm) return false;
+  if (OLD_CUT.test(block.text)) return true;
   return block.kind === undefined ? QUIET.some((line) => line.test(block.text)) : block.kind === "quiet";
 }

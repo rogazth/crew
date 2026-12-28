@@ -1,16 +1,26 @@
 import { create } from "zustand";
 import { client } from "../lib/client";
 import { centralOf, getLinks, LOCAL } from "../lib/client/registry";
-import { accountsOf, givenByDefault, workspacesWith, type Account } from "../lib/connectors";
+import { accountsIn as signedIn, keyOfConnector, standingOf } from "../lib/connectorEntries";
+import { accountsOf, givenByDefault, wholeConnector, workspacesWith, type Account } from "../lib/connectors";
+import { PRETENDS } from "../lib/pretend";
 import type { Connector, VaultStatus } from "../lib/protocol";
 import type { Workspace } from "../lib/types";
+import * as acted from "./connectors.pretend";
 
 /** The accounts signed in to each connector, on the machine that keeps them. */
 export type Accounts = {
   list: Account[];
+  /** Those that can't be used until something is done. */
+  lost: LostAccount[];
+  /** The key of the connector each is of, by its id. */
+  keys: Record<string, string>;
   /** Why they are not here to change. */
   problem: string | null;
 };
+
+/** `out`: signed out. `failed`: it does not answer. `waits`: for another machine. */
+export type LostAccount = Account & { standing: "out" | "failed" | "waits" };
 
 /** By the machine that keeps them; none until it has been asked. */
 export const useConnectors = create<Record<string, Accounts>>()(() => ({}));
@@ -38,17 +48,30 @@ export async function findKeeper(envId: string): Promise<{ keeper: string; away:
   return { keeper: found, away: null };
 }
 
-const read = async (keeper: string) => accountsOf(await client.request<Connector[]>("connectors_list", {}, keeper));
+const readAll = async (keeper: string) => [...(await client.request<Connector[]>("connectors_list", {}, keeper)), ...(PRETENDS ? acted.actedOn(keeper) : [])].map(wholeConnector);
+
+function accountsIn(connectors: Connector[]): Pick<Accounts, "list" | "lost" | "keys"> {
+  const held = connectors.flatMap((connector) => signedIn(connector).map((account) => ({ account, key: keyOfConnector(connector) })));
+  const standings = new Map(held.map(({ account }) => [account.id, standingOf(account)]));
+  const lost = accountsOf(connectors, ({ id, state }) => standings.has(id) && state !== "connected");
+  return {
+    list: accountsOf(connectors),
+    lost: lost.map((account) => ({ ...account, standing: standings.get(account.id) as LostAccount["standing"] })),
+    keys: Object.fromEntries(held.map(({ account, key }) => [account.id, key])),
+  };
+}
+
+const NONE = { list: [], lost: [], keys: {} };
 
 export async function readConnectors(envId: string) {
   const put = (accounts: Accounts) => useConnectors.setState({ [keeperOf(envId)]: accounts });
   try {
     const { keeper, away } = await findKeeper(envId);
     // Kept by a machine this window has no link to, they are not changed from here.
-    put(away === null ? { list: await read(keeper), problem: null } : { list: [], problem: `Your connectors are kept on ${away}` });
+    put(away === null ? { ...accountsIn(await readAll(keeper)), problem: null } : { ...NONE, problem: `Your connectors are kept on ${away}` });
   } catch {
     // What was known stays.
-    if (!useConnectors.getState()[keeperOf(envId)]?.list.length) put({ list: [], problem: "Could not load your connectors" });
+    if (!useConnectors.getState()[keeperOf(envId)]?.list.length) put({ ...NONE, problem: "Could not load your connectors" });
   }
 }
 
@@ -70,7 +93,7 @@ export async function bindWorkspace(envId: string, workspaceId: string, wanted: 
   const keeper = keeperOf(envId);
   // As they are now: another window may have changed them since they were read.
   const [accounts, listed, kept] = await Promise.all([
-    read(keeper),
+    readAll(keeper).then((connectors) => accountsOf(connectors)),
     client.request<Workspace[]>("workspace_list"),
     client.request<Workspace[]>("workspace_list", {}, keeper),
   ]);

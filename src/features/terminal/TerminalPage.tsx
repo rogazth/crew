@@ -1,6 +1,8 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { dropZone } from "../../kit/drop";
 import { FindBar } from "../../kit/FindBar";
+import { useCarry } from "../../state/carry";
 import { sideOf, useTabs, type TabSide } from "../../state/tabs";
 import { keptOf, keyOf } from "../../state/terminals";
 import { useTerminalTabs } from "../../state/terminalTabs";
@@ -18,7 +20,7 @@ export default function TerminalPage({ workspaceId, terminalId: id }: TerminalPa
   const side = useTabs((state) => (state.strips[workspaceId] && sideOf(state.strips[workspaceId], keyOf(id))) ?? "middle");
   const title = useTerminalTabs((state) => state.titles[id]);
   const slot = useRef<HTMLDivElement>(null);
-  const [over, setOver] = useState(false);
+  const page = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const hide = view.show(slot.current!);
@@ -27,31 +29,30 @@ export default function TerminalPage({ workspaceId, terminalId: id }: TerminalPa
     // Going to the other side makes another page.
   }, [id, view, side]);
 
-  const holds = (event: DragEvent) => event.dataTransfer.types.includes("Files");
+  useEffect(
+    () =>
+      dropZone(page.current!, {
+        takes: (load) => {
+          const { things } = useCarry.getState();
+          const no = load.is === "own" ? view.cantTake(things) : null;
+          const art = load.is === "own" ? { files: things.map(({ name }) => name) } : undefined;
+          if (no) return { as: "all", refuses: no, art: "folder" };
+          return { as: "all", says: (load.is === "own" ? things.length : load.count) > 1 ? "Drop to type their paths" : "Drop to type its path", ...(art && { art }) };
+        },
+        drop: (load, _, brought) => void view.bring(load.is === "own" ? useCarry.getState().things : [...brought!.files, ...brought!.folders], brought?.folders),
+      }),
+    [view],
+  );
   return (
     <div
+      ref={page}
       className="relative min-h-0 flex-1 overflow-hidden"
       data-terminal={id}
-      onDragOver={(event) => {
-        if (!holds(event)) return;
-        event.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
-      }}
-      onDrop={(event) => {
-        if (!holds(event)) return;
-        event.preventDefault();
-        setOver(false);
-        void view.bring([...event.dataTransfer.files]);
-      }}
     >
       <ContextMenu.Root>
         <ContextMenu.Trigger ref={slot} role="group" aria-label={title ? `Terminal, ${title}` : "Terminal"} aria-keyshortcuts="Control+F6" className="absolute inset-0 font-mono" />
         <TerminalMenu view={view} />
       </ContextMenu.Root>
-      {over && <span aria-hidden className="pointer-events-none absolute inset-1.5 rounded-r2 bg-hover shadow-field" />}
       <Find id={id} view={view} />
       <Link id={id} />
       <Words id={id} view={view} workspaceId={workspaceId} side={side} />

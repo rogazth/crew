@@ -28,7 +28,7 @@ export function ModelChip({ choice: { provider, model, effort }, listed, disable
     <Popover.Root open={open} onOpenChange={onOpen}>
       <Popover.Trigger
         disabled={disabled}
-        render={<Chip aria-label={`Model: ${providerName(provider)} ${name}${level ? `, ${level} effort` : ""}`} title={`${providerName(provider)} ${name}`} picture={<Mark provider={provider} vivid />} />}
+        render={<Chip aria-label={`Model: ${providerName(provider)} ${name}${level ? `, ${level} effort` : ""}`} title={`${providerName(provider)} ${name}`} picture={<Mark provider={provider} />} />}
       >
         <span className="truncate font-medium text-t1">{name}</span>
         {level && <span className="flex-none text-t3 @max-[420px]:hidden">{level}</span>}

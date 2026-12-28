@@ -1304,7 +1304,6 @@ impl TurnHost {
         let mut entries = commands;
         entries.extend(crew_commands());
         entries.extend(skills);
-        let actions = crate::commands::crew_actions(super::offers_fast("opencode"));
         let now = crate::store::now_millis();
         if self.commands.learn("opencode", cwd, Some(entries), Some(names), now) {
             // Every window on this folder hears it, not only the one that asked.
@@ -1319,9 +1318,9 @@ impl TurnHost {
             if let Some(id) = session_id.filter(|id| !ids.iter().any(|known| known == id)) {
                 ids.push(id.to_string());
             }
-            let catalog = self.commands.catalog("opencode", cwd, actions, now);
             for id in ids {
-                self.commands.notify(crew_protocol::CommandsChanged { session_id: id, catalog: catalog.clone() });
+                let catalog = self.menu_in("opencode", cwd, self.is_bot(&id));
+                self.commands.notify(crew_protocol::CommandsChanged { session_id: id, catalog });
             }
         }
         Ok(())
@@ -1357,9 +1356,7 @@ impl TurnHost {
         ok(conn.client().post_json_in("/api/location/reload", None, cwd), "reload")?;
         // What the server read now is what every session of the folder has.
         self.opencode.learn_config(conn.epoch, cwd, self.mcp_config_of(session, cwd));
-        if !crate::session::runs_as_bot(&session) {
-            self.opencode_menu(Some(&session.id), cwd)?;
-        }
+        self.opencode_menu(Some(&session.id), cwd)?;
         Ok(OpencodeReload::Done)
     }
 

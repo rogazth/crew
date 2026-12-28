@@ -706,7 +706,7 @@ mod tests {
     impl Db {
         /// A folder with no database in it yet.
         fn missing() -> Self {
-            let dir = std::env::temp_dir().join(format!("crew-opencode-history-{}", uuid::Uuid::new_v4()));
+            let dir = crate::test_dir::root().join(format!("crew-opencode-history-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&dir).expect("temp dir");
             Db { dir, conn: None }
         }

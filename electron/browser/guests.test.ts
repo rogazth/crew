@@ -497,9 +497,9 @@ describe("the context menu", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, linkURL: "https://b.com/" });
-    expect(labels()).toContain("Open Link in New Tab");
+    expect(labels()).toContain("Open link in new tab");
     guest.emit("context-menu", {}, { ...params, linkURL: "javascript:alert(1)" });
-    expect(labels()).not.toContain("Open Link in New Tab");
+    expect(labels()).not.toContain("Open link in new tab");
   });
 
   const click = (label: string) =>
@@ -509,7 +509,7 @@ describe("the context menu", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, linkURL: "https://b.com/" });
-    click("Open Link in Private Tab");
+    click("Open link in private tab");
     expect(host.sent).toContainEqual([
       "browser:open-tab",
       { url: "https://b.com/", background: true, openerId: guest.id, incognito: true },
@@ -520,8 +520,8 @@ describe("the context menu", () => {
     willAttach({ ...INCOGNITO, src: "https://a.com" });
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, linkURL: "https://b.com/" });
-    expect(labels()).not.toContain("Open Link in Private Tab");
-    click("Open Link in New Tab");
+    expect(labels()).not.toContain("Open link in private tab");
+    click("Open link in new tab");
     expect(host.sent).toContainEqual([
       "browser:open-tab",
       { url: "https://b.com/", background: true, openerId: guest.id, incognito: true },
@@ -533,7 +533,7 @@ describe("the context menu", () => {
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, isEditable: true });
     expect(labels()).toEqual(
-      expect.arrayContaining(["cut", "copy", "paste", "selectAll", "Back", "Forward", "Reload", "Print", "Inspect Element"]),
+      expect.arrayContaining(["cut", "copy", "paste", "selectAll", "Back", "Forward", "Reload", "Print", "Inspect element"]),
     );
     click("Print");
     expect(guest.print).toHaveBeenCalled();
@@ -543,13 +543,13 @@ describe("the context menu", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, linkURL: "https://b.com/file.zip" });
-    click("Save Link As");
+    click("Save link as");
     expect(guest.downloadURL).toHaveBeenCalledWith("https://b.com/file.zip");
     const item = downloadItem("https://b.com/file.zip");
     electron.sessionHandlers.get("will-download")?.({}, item, guest);
     expect(item.setSaveDialogOptions).toHaveBeenCalledWith({ defaultPath: "/tmp/evil.sh" });
     expect(item.setSavePath).not.toHaveBeenCalled();
-    click("Open Link in Default Browser");
+    click("Open link in default browser");
     expect(electron.openExternal).toHaveBeenCalledWith("https://b.com/file.zip");
   });
 
@@ -557,15 +557,15 @@ describe("the context menu", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();
     guest.emit("context-menu", {}, { ...params, mediaType: "image", hasImageContents: true, srcURL: "https://a.com/i.png" });
-    expect(labels()).toEqual(expect.arrayContaining(["Open Image in New Tab", "Save Image As", "Copy Image"]));
-    click("Open Image in New Tab");
+    expect(labels()).toEqual(expect.arrayContaining(["Open image in new tab", "Save image as", "Copy image"]));
+    click("Open image in new tab");
     expect(host.sent).toContainEqual([
       "browser:open-tab",
       { url: "https://a.com/i.png", background: true, openerId: guest.id, incognito: false },
     ]);
     guest.emit("context-menu", {}, { ...params, mediaType: "image", hasImageContents: true, srcURL: "data:image/png;base64,AA" });
-    expect(labels()).not.toContain("Open Image in New Tab");
-    expect(labels()).toContain("Save Image As");
+    expect(labels()).not.toContain("Open image in new tab");
+    expect(labels()).toContain("Save image as");
   });
 });
 

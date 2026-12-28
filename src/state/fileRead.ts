@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
 import { filesHost } from "../lib/host";
 import { kindOf } from "../lib/library";
-import { drawingOf, isSample } from "../lib/librarySamples";
-import type { LibraryFile } from "../lib/protocol";
+import { viewOf } from "../lib/fileViews";
+import type { LibraryFile } from "../lib/libraryContract";
+import { sourceOf } from "./fileSource";
 import { useWords, WHOLE } from "./fileWords";
 import { isHere } from "./machines";
 
 /** What is read of a file of a library on a machine to show it whole. */
 export function useWhole(env: string, file: Pick<LibraryFile, "name" | "path" | "size" | "sentAt"> | undefined) {
-  const sample = file !== undefined && isSample(file);
   const kind = file && kindOf(file.name);
-  const read = useWords({ env, path: file?.path ?? "", at: file?.sentAt ?? 0 }, WHOLE, file !== undefined && kind !== "other" && !sample);
-  if (sample) return kind === "picture" ? { words: null, picture: drawingOf(file) } : { words: file.words };
-  return { words: read, cut: (file?.size ?? 0) > WHOLE };
+  const read = useWords({ env, path: file?.path ?? "", at: file?.sentAt ?? 0 }, WHOLE, file !== undefined && kind !== "other");
+  const { path = "", name = "", sentAt = 0 } = file ?? {};
+  const source = viewOf(name) ? sourceOf(env, path, sentAt) : null;
+  return { words: read, source, cut: (file?.size ?? 0) > WHOLE };
 }
 
 /** Opens a file with another app of this computer; null for one that is not on it. */

@@ -1,4 +1,4 @@
-// A new bot against the real daemon, here and on another machine: the page it is made in, whose tab becomes its chat, what is kept of it
+// A new bot against the real daemon, here and on another machine: the dialog it is made in, the chat that opens then, what is kept of it
 // while it is typed, and what keeps it from being made. E2E_REMOTE_CREWD runs the other machine on an older crewd.
 import assert from "node:assert/strict";
 import { rm, writeFile } from "node:fs/promises";
@@ -12,22 +12,23 @@ import { goToMachine } from "./terminals.ts";
 let crew: Crew;
 
 const sidebar = () => crew.window.getByRole("complementary", { name: "Sidebar" });
-const page = () => crew.window.getByRole("region", { name: "New bot" });
+const page = () => crew.window.getByRole("dialog", { name: "New bot" });
 const name = () => page().getByRole("textbox", { name: "Name" });
-const does = () => page().getByRole("textbox", { name: "What it does" });
+const does = () => page().getByRole("textbox", { name: "Instructions" });
 const button = (called: string | RegExp) => page().getByRole("button", { name: called, exact: true });
 /** Each has an input of its own that nobody sees, which is a radio too. */
 const faces = () => page().getByRole("radiogroup", { name: "Face", includeHidden: true }).locator("[role=radio]");
 const option = (called: string | RegExp) => crew.window.getByRole("menuitemradio", { name: called });
-const ask = () => crew.window.getByRole("dialog", { name: "Discard this bot?" });
+const gone = () => page().waitFor({ state: "detached" });
 const chat = () => crew.window.getByRole("tabpanel", { name: "Open tab", exact: true });
 const offer = () => chat().getByRole("group", { name: "Suggested replies" });
 const message = () => chat().getByRole("form", { name: "Message" }).getByRole("textbox", { name: "Message" });
 const press = (keys: string) => crew.window.keyboard.press(keys);
 const tabs = () =>
   crew.window
-    .getByRole("tablist", { name: "Tabs", exact: true })
-    .getByRole("tab")
+    // Under the dialog too.
+    .getByRole("tablist", { name: "Tabs", exact: true, includeHidden: true })
+    .getByRole("tab", { includeHidden: true })
     .evaluateAll((all: HTMLElement[]) => all.map((tab) => (tab.ariaSelected === "true" ? `[${tab.title}]` : tab.title)).join(" "));
 const tabsAre = (said: string) => waitFor(async () => (await tabs()) === said, { message: `the tabs are "${said}"` });
 const hasKeys = (field: ReturnType<typeof name>) => waitFor(() => field.evaluate((held) => held === document.activeElement), { message: "it has the keys" });
@@ -35,13 +36,6 @@ const hasKeys = (field: ReturnType<typeof name>) => waitFor(() => field.evaluate
 const drawn = () => faces().evaluateAll((all) => all.map((one) => one.querySelector("img")!.src));
 const picked = () => faces().evaluateAll((all) => all.findIndex((one) => one.ariaChecked === "true"));
 const faceIn = (bot: string) => sidebar().getByRole("button", { name: new RegExp(`^${bot}`) }).first().locator("img").getAttribute("src");
-
-/** Its name is said, and what it does is asked. */
-async function further(called: string) {
-  await name().fill(called);
-  await press("Enter");
-  await hasKeys(does());
-}
 
 async function open() {
   await sidebar().getByRole("button", { name: "New", exact: true }).click();
@@ -60,20 +54,22 @@ function works(there: () => There) {
   const bots = async () => (await there().request<Session[]>("session_list", { workspaceId: there().workspaceId })).filter(({ kind }) => kind === "bot");
   const made = (called: string) => waitFor(async () => (await bots()).find((bot) => bot.name === called), { message: `its machine has ${called}` });
 
-  test("it opens with the keys in the name, goes to the one there is, and closes with nothing typed", async () => {
+  test("it opens over what one is doing with the keys in the name and all its fields, and closes with nothing typed", async () => {
     await open();
-    await tabsAre("[New bot]");
-    assert.ok(await button("Continue").isDisabled(), "only the name is needed, and it is");
-    assert.deepEqual([await does().count(), await button(/^Model/).count(), await button("Create").count()], [0, 0, 0], "nothing else is asked yet");
-    assert.equal(await page().getByRole("heading", { name: "New bot" }).count(), 1);
-    await press("Escape");
+    await tabsAre("[New tab]");
+    assert.ok(await button("Create").isDisabled(), "only the name is needed, and it is");
+    assert.deepEqual([await does().count(), await button(/^Model/).count(), await button(/^Permissions/).count(), await button(/^Machine/).count()], [1, 1, 1, 0]);
+    // Behind it nothing answers to the window's own keys.
     await press(`${MOD}+n`);
-    await tabsAre("New bot [New session]");
-    await open();
-    await tabsAre("[New bot] New session");
-    await press(`${MOD}+w`);
-    await tabsAre("[New session]");
-    await press(`${MOD}+w`);
+    await tabsAre("[New tab]");
+    await press("Escape");
+    await gone();
+    assert.equal(await crew.window.evaluate(() => document.activeElement?.ariaLabel), "New", "the keys are back where they were");
+    for (const leave of [() => press(`${MOD}+w`), () => button("Close").click(), () => crew.window.mouse.click(20, 400)]) {
+      await open();
+      await leave();
+      await gone();
+    }
     await tabsAre("[New tab]");
   });
 
@@ -96,12 +92,13 @@ function works(there: () => There) {
     );
     // A face alone is nothing to ask about.
     await button("Cancel").click();
-    await tabsAre("[New tab]");
+    await gone();
   });
 
-  test("its tab becomes its chat, where it speaks first, with the face, the words and all that was chosen", async () => {
+  test("its chat opens, where it speaks first, with the face, the words and all that was chosen", async () => {
     await writeFile(path.join(crew.home, "fake-claude-greeting.json"), JSON.stringify({ wait: 1200 }));
     await press(`${MOD}+n`);
+    await tabsAre("[New tab]");
     await open();
     await name().pressSequentially("Mail helper");
     await faces().nth(4).click();
@@ -110,8 +107,6 @@ function works(there: () => There) {
     await press("Enter");
     await hasKeys(does());
     await does().pressSequentially("Reads my mail.\nTells me what matters.");
-    // Its machine is only asked about where there is more than one.
-    assert.equal(await button(/^Machine/).count(), 0);
     await button(/^Model: /).click();
     await crew.window.getByRole("combobox", { name: "Search models" }).fill("sonnet");
     await press("Enter");
@@ -120,7 +115,7 @@ function works(there: () => There) {
     await option("Full access").click();
     await button("Permissions: Full access").waitFor();
 
-    // Everything it goes through: the row never has another face, and no page shows in between.
+    // Everything it goes through: the row never has another face, and its chat is whole when it shows.
     await crew.window.evaluate(() => {
       const seen = { pages: [] as string[], rows: new Set<string>() };
       Object.assign(window, { seen });
@@ -139,14 +134,15 @@ function works(there: () => There) {
     });
     await does().focus();
     await press(`${MOD}+Enter`);
-    await tabsAre("New session [Mail helper]");
+    await tabsAre("[Mail helper]");
     await hasKeys(message());
     await chat().getByText("Working", { exact: true }).waitFor();
     const { pages, rows } = await crew.window.evaluate(() => {
       const { pages, rows } = (window as unknown as { seen: { pages: string[]; rows: Set<string> } }).seen;
       return { pages, rows: [...rows] };
     });
-    assert.deepEqual(pages, ["New bot", "chat"]);
+    assert.deepEqual(pages.filter((one, at) => one !== pages[at - 1]), ["chat"]);
+    await gone();
     assert.ok(rows.length <= 2, "awake and at rest, of one face");
     await offer().waitFor();
     assert.equal(await chat().locator('[data-by="me"]').count(), 0, "it speaks first");
@@ -163,16 +159,16 @@ function works(there: () => There) {
     await tabsAre("[New tab]");
   });
 
-  test("a name that is taken is said under it, however it is written, and the next one starts as a new session does", async () => {
+  test("a name that is taken is said, however it is written, and the next one starts as a new session does", async () => {
     await open();
-    await further("Another");
+    await name().fill("Another");
     await button("Permissions: Auto").waitFor();
     assert.equal(await button(/^Model: Claude Sonnet/).count(), 0, "a bot's model is its own");
-    const place = () => does().evaluate((field: HTMLElement) => [field.offsetTop, field.offsetHeight]);
-    const below = await place();
+    const place = () => page().evaluate((dialog) => JSON.stringify(dialog.getBoundingClientRect()));
+    const before = await place();
     await name().fill(" mail  HELPER");
     await page().getByRole("alert").getByText("There is already a bot with that name").waitFor();
-    assert.deepEqual(await place(), below, "nothing moves for it");
+    assert.equal(await place(), before, "nothing moves for it");
     assert.ok(await button("Create").isDisabled());
     await press(`${MOD}+Enter`);
     await name().fill("Mail helper 2");
@@ -183,13 +179,9 @@ function works(there: () => There) {
     assert.equal((await bots()).length, 2);
   });
 
-  test("what is typed stays through other tabs and a reload, and is asked about before it goes", async () => {
+  test("what is typed stays through a reload, and goes with the dialog, with nothing asked", async () => {
     await name().fill("Planner");
-    // The others are put away, and come back by its face.
-    assert.ok(await faces().nth(5).evaluate((one) => one.closest("[inert]") !== null));
-    await button("Change its face").click();
     await faces().nth(5).click();
-    await button("Change its face").click();
     await does().fill("Plans the week.");
     const hand = await drawn();
     const stays = async () => {
@@ -197,62 +189,21 @@ function works(there: () => There) {
       await waitFor(async () => (await picked()) === 5, { message: "and the face" });
       assert.deepEqual(await drawn(), hand);
     };
-    await press(`${MOD}+n`);
-    await message().waitFor();
-    await press("Control+Tab");
+    await crew.window.reload();
     await stays();
-    await crew.reload();
-    await stays();
-    await does().focus();
+    // By Escape, by its Close, by a press outside, and by what closes a tab.
+    for (const leave of [() => press("Escape"), () => button("Close").click(), () => crew.window.mouse.click(20, 400), () => press(`${MOD}+w`)]) {
+      await name().fill("Planner");
+      await does().fill("Plans the week.");
+      await leave();
+      await gone();
+      assert.equal(await crew.window.getByRole("alertdialog").count(), 0);
+      await open();
+      assert.deepEqual([await name().inputValue(), await does().inputValue()], ["", ""]);
+    }
     await press("Escape");
-    assert.equal(await ask().count(), 0);
-
-    await button("Cancel").click();
-    await ask().getByRole("button", { name: "Keep editing" }).click();
-    await ask().waitFor({ state: "detached" });
-    await stays();
-    // Closed from another tab, it is gone to.
-    await press("Control+Tab");
-    await crew.window.getByRole("button", { name: "Close New bot" }).click({ force: true });
-    await ask().waitFor();
-    await tabsAre("[New bot] New session");
-    await press("Escape");
-    await ask().waitFor({ state: "detached" });
-    await stays();
-    await press(`${MOD}+w`);
-    await ask().getByRole("button", { name: "Discard" }).click();
-    await tabsAre("[New session]");
-    await open();
-    assert.equal(await name().inputValue(), "");
-    assert.equal(await does().count(), 0);
-    // Asked twice, it goes.
-    await name().fill("x");
-    await press(`${MOD}+w`);
-    await ask().waitFor();
-    await press(`${MOD}+w`);
-    await press(`${MOD}+w`);
-    await tabsAre("[New tab]");
-  });
-
-  test("an example is pressed and changed, and goes after one's own words", async () => {
-    await open();
-    await further("Helper");
-    const examples = page().getByRole("group", { name: "Examples" }).getByRole("button");
-    assert.ok([4, 5].includes(await examples.count()));
-    await examples.nth(0).click();
-    await hasKeys(does());
-    const first = await does().inputValue();
-    assert.ok(first.length > 20);
-    await examples.nth(1).click();
-    const second = await waitFor(async () => (await does().inputValue()) !== first && does().inputValue(), { message: "the other one" });
-    assert.ok(!second.includes(first), "one that was left as it is gives its place");
-    await does().press("End");
-    await does().pressSequentially(" Only at work.");
-    await examples.nth(0).click();
-    await waitFor(async () => (await does().inputValue()) === `${second} Only at work.\n${first}`, { message: "what was written stays" });
-    await press(`${MOD}+w`);
-    await ask().getByRole("button", { name: "Discard" }).click();
-    await tabsAre("[New tab]");
+    await gone();
+    assert.equal((await bots()).length, 2);
   });
 
   test("with a name and ⌘ Enter it is made", async () => {
@@ -273,9 +224,8 @@ function works(there: () => There) {
     await open();
     // crewd holds what a provider said for half a minute.
     await waitFor(() => there().request<{ account?: { signedIn: boolean | null } }[]>("provider_status", { refresh: true, providers: ["claude"] }).then(([claude]) => claude?.account?.signedIn === false), { message: "its machine knows" });
-    await crew.reload();
+    await crew.window.reload();
     await name().fill("Tidy");
-    // Tried from the first part, what it runs with is there to be changed.
     await press(`${MOD}+Enter`);
     await page().getByRole("alert").getByText(/^Claude is signed out on /).waitFor();
     assert.equal((await bots()).filter((bot) => bot.name === "Tidy").length, 0);
@@ -298,31 +248,29 @@ describe("here", () => {
   after(() => crew?.close());
   works(() => ({ request: crew.request, workspaceId: crew.workspaces[0]!.id }));
 
-  test("the palette opens it, in the place of an open New tab", async () => {
+  test("the palette opens it", async () => {
     await press(`${MOD}+k`);
     const search = crew.window.getByRole("dialog", { name: "Search" });
     const actions = search.getByRole("option");
-    assert.deepEqual((await actions.allInnerTexts()).slice(0, 2), ["New session", "New bot"]);
+    await actions.first().waitFor();
+    assert.deepEqual((await actions.allInnerTexts()).slice(0, 2), ["New tab", "New bot"]);
     await search.getByRole("combobox").fill("new bot");
     await search.getByRole("option", { name: "New bot", exact: true }).first().waitFor();
     await press("Enter");
     await hasKeys(name());
-    await tabsAre("[New bot]");
+    await press("Escape");
+    await gone();
   });
 
-  test("it works on the right side too, and with reduced motion its chat is there at once", async () => {
+  test("with reduced motion its chat is there at once", async () => {
     await crew.window.emulateMedia({ reducedMotion: "reduce" });
-    await crew.window.getByRole("tab", { name: "New bot" }).click({ button: "right" });
-    await crew.window.getByRole("menuitem", { name: /right/i }).last().click();
-    const right = crew.window.getByRole("tabpanel", { name: "Open tab on the right side" });
-    const box = await right.getByRole("region", { name: "New bot" }).evaluate((region) => [region.scrollWidth, region.clientWidth]);
-    assert.equal(box[0], box[1], "it fits");
-    await further("Aside");
-    assert.equal(await page().evaluate((at) => at.getAnimations({ subtree: true }).filter((one) => !(one instanceof CSSAnimation)).length), 0);
+    await open();
+    await name().fill("Aside");
     await button("Create").click();
-    await right.locator(".chat").waitFor();
-    assert.equal(await right.locator(".chat").evaluate((at) => at.getAnimations({ subtree: true }).filter((one) => !(one instanceof CSSAnimation)).length), 0);
-    await right.getByRole("group", { name: "Suggested replies" }).waitFor();
+    await tabsAre("[Aside]");
+    assert.equal(await chat().locator(".chat").evaluate((at) => at.getAnimations({ subtree: true }).filter((one) => !(one instanceof CSSAnimation)).length), 0);
+    await offer().waitFor();
+    await press(`${MOD}+w`);
     await crew.window.emulateMedia({ reducedMotion: null });
   });
 
@@ -333,7 +281,7 @@ describe("here", () => {
     await crew.request("settings_set", { key: "providers:last", value: JSON.stringify({ opencode: { provider: "opencode", model: "", effort: "", access: "auto" } }), scope: "global" });
     await crew.reload();
     await open();
-    await further("Regret");
+    await name().fill("Regret");
     await button(/^Model: OpenCode/).waitFor();
     await button("Permissions: Full access").waitFor();
   });
@@ -348,8 +296,8 @@ describe("here", () => {
       };
     });
     await button("Create").click();
-    await press(`${MOD}+w`);
-    await ask().getByRole("button", { name: "Discard" }).click();
+    await press("Escape");
+    await gone();
     await tabsAre("[New tab]");
     const there = async () => (await crew.request<Session[]>("session_list", { workspaceId: crew.workspaces[0]!.id })).some((bot) => bot.name === "Regret");
     await holdsFor(3000, async () => (await sidebar().getByRole("button", { name: /^Regret/ }).count()) === 0 || "it is listed", "it is on no list");
@@ -374,7 +322,7 @@ describe("on another machine, 60 ms away", () => {
 
   test("with its machine off it says so, keeps all of it, and is made once it is back", async () => {
     await open();
-    await further("Patient");
+    await name().fill("Patient");
     remote.link(false);
     await page().getByText("devbox is off").waitFor({ timeout: 20_000 });
     await button("Create").click();
@@ -417,7 +365,7 @@ describe("in a workspace on two machines", () => {
 
   test("its machine is chosen beside what it runs with, and it is made there", async () => {
     await open();
-    await further("Far one");
+    await name().fill("Far one");
     await button(/^Machine: /).click();
     await option("studio").click();
     await button("Machine: studio").waitFor();
@@ -429,7 +377,7 @@ describe("in a workspace on two machines", () => {
     assert.equal((await crew.request<Session[]>("session_list", { workspaceId: made.id })).length, 0);
     // Where a bot was put says nothing of the next one.
     await open();
-    await further("Near one");
+    await name().fill("Near one");
     assert.equal(await button("Machine: studio").count(), 0);
     // A name is one's in the whole workspace, whatever machine has it.
     await name().fill("Far one");

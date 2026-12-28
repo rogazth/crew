@@ -21,6 +21,11 @@ describe("excerptOf", () => {
     expect(found(`${"a".repeat(60)}[[b]]`)).toBe("…[b]");
   });
 
+  it("keeps more before it where there is room", () => {
+    const line = "so that nothing which was left half done ever ships: the \u{e000}migration\u{e001} first";
+    expect(said(excerptOf(line, 60))).toBe("so that nothing which was left half done ever ships: the [migration] first");
+  });
+
   it("leaves out the formatting, also half of it", () => {
     expect(found("## A **bold [[plan]]** with `code`")).toBe("A bold [plan] with code");
     expect(found("…docs](https://x.y/z) and the [[plan]]**")).toBe("…docs and the [plan]");

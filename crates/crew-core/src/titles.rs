@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn codex_reads_the_name_crew_writes() {
-        let dir = std::env::temp_dir().join(format!("crew-titles-index-{}", std::process::id()));
+        let dir = crate::test_dir::root().join(format!("crew-titles-index-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let index = dir.join("session_index.jsonl");
         let _ = std::fs::remove_file(&index);

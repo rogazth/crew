@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import { client } from "../lib/client";
 import { envsOf, everyoneListed, keptSessions, newIdOf, onConnected, subscribeLinks } from "../lib/client/registry";
-import type { CentralJoinPair, SessionCreated, SessionsDeleted, SessionStatusEvent, SessionUpdated } from "../lib/protocol";
+import type { CentralJoinPair, SessionCreated, SessionsDeleted, SessionStatusEvent, SessionTurnEvent, SessionUpdated } from "../lib/protocol";
 import { reloader, type Reloader } from "../lib/reloader";
 import { saysNothing } from "../lib/newSession";
 import type { Session, SessionStatus } from "../lib/types";
-import { arrange, sameList, type Arranged, type Light } from "./arrange";
+import { arrange, loudest, sameList, type Arranged, type Light } from "./arrange";
 import { machineAnswers } from "./machineAnswers";
 import { isAwaited, isHidden, unsaidNow, useUnsaid } from "./unsaid";
 
@@ -22,6 +22,12 @@ type Sessions = {
 };
 
 export const useSessions = create<Sessions>()(() => ({ rows: {}, lists: {}, lights: {}, whole: {} }));
+
+/** What goes on in a workspace: the loudest of its chats' lights. Of one whose chats are not listed yet, nothing. */
+export function workspaceLight({ lists, lights }: Sessions, id: string): Light | undefined {
+  const list = lists[id];
+  return list && loudest([...list.bots, ...list.sessions].map((chat) => lights[chat]));
+}
 
 type Change = (row: Session) => Session;
 type Edit = { id: string; change: Change };
@@ -360,6 +366,10 @@ export function startSessions() {
     const row = (payload as SessionUpdated).session as unknown as Session;
     // Its status comes in its own event, but for a finished turn that was read since.
     edit(env, row.id, (held) => ({ ...held, ...row, status: unread(held.status) ? row.status : held.status }));
+  });
+  client.on("session-turn", (payload, env) => {
+    const { sessionId, turn } = payload as SessionTurnEvent;
+    edit(env, sessionId, (row) => ({ ...row, turn }));
   });
   client.on("session-created", (payload, env) => made(env, (payload as SessionCreated).session as unknown as Session));
   client.on("sessions-deleted", (payload) => drop(new Set((payload as SessionsDeleted).ids)));

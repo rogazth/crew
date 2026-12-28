@@ -225,7 +225,7 @@ fn a_caught_redirect_is_requested_only_from_this_machine() {
 }
 
 fn store() -> Store {
-    let dir = std::env::temp_dir().join(format!("crew-provider-servers-{}", uuid::Uuid::new_v4()));
+    let dir = crate::test_dir::root().join(format!("crew-provider-servers-{}", uuid::Uuid::new_v4()));
     Store::open(dir.join("crew.sqlite3")).expect("store")
 }
 
@@ -242,7 +242,7 @@ fn host(store: &Store, dir: &Path, fakes: &[(&str, &str)]) -> ProviderServers {
 }
 
 fn temp_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("crew-provider-fakes-{}", uuid::Uuid::new_v4()));
+    let dir = crate::test_dir::root().join(format!("crew-provider-fakes-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

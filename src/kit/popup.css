@@ -1,0 +1,4 @@
+/* The room for a picture is there only in a menu where some line has one: then the words of all of them line up. */
+.floats:not(:has([data-lead]:not(:empty))) [data-lead] {
+  display: none;
+}

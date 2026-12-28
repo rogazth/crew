@@ -51,7 +51,7 @@ export class Boundary extends Component<Props, State> {
 export function FailedPlace({ title, onRetry }: { title: string; onRetry: () => void }) {
   return (
     <Empty lead={<Icon name="alert" size={20} />} title={title}>
-      <Button className="mt-3" onClick={onRetry}>
+      <Button onClick={onRetry}>
         Try again
       </Button>
     </Empty>

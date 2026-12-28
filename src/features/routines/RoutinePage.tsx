@@ -4,15 +4,18 @@ import { EditPage } from "../../kit/EditPage";
 import { MenuItem } from "../../kit/Menu";
 import { More } from "../../kit/More";
 import { PagePart } from "../../kit/Page";
+import { envOfSession } from "../../lib/client/registry";
 import type { Routine } from "../../lib/routines";
-import { newPlan, planOf, planProblem } from "../../lib/schedule";
+import { planOf, planProblem } from "../../lib/schedule";
+import { zoneSaid } from "../../lib/time";
 import { savingOf } from "../../state/attempts";
 import { isOffIn } from "../../state/machineLists";
 import { machineName } from "../../state/machines";
-import { createRoutine, deleteRoutine, leaveRoutineEdit, runRoutine, saveRoutine, turnRoutine, useRoutines, useRoutinesAsked, type RoutineForm } from "../../state/routines";
+import { deleteRoutine, leaveRoutineEdit, runRoutine, saveRoutine, turnRoutine, useRoutines, useRoutinesAsked, useZoneOf, type RoutineForm } from "../../state/routines";
 import { useSessions } from "../../state/sessions";
-import { NEW, savedInside, subviewOf, useInside, useSubviews, type Edit } from "../../state/subviews";
+import { placeLeft, savedInside, useInside, type Edit } from "../../state/subviews";
 import type { TabSide } from "../../state/tabs";
+import { ChatField } from "./ChatField";
 import { LastRuns } from "./LastRuns";
 import { NextRun } from "./NextRun";
 import { RoutineFields } from "./RoutineFields";
@@ -20,38 +23,6 @@ import { RoutineFields } from "./RoutineFields";
 type PageProps = { workspaceId: string; side: TabSide };
 
 const isFilled = ({ name, prompt, bot }: RoutineForm) => Boolean(name.trim() && prompt.trim() && bot);
-
-/** One that is not made yet: it is on no list until it is. */
-export function RoutineDraft({ workspaceId, side }: PageProps) {
-  const { edit, visit, asking, back, onStay, onDiscard, type } = useInside<RoutineForm>(workspaceId, "routines", side);
-  const firstBot = useSessions((state) => state.lists[workspaceId]?.bots[0] ?? "");
-  const start = useSubviews((state) => subviewOf(state, workspaceId, "routines").start as Partial<RoutineForm> | null);
-  const [plan] = useState(newPlan);
-  const draft = `${NEW} ${visit}`;
-  const problem = useRoutinesAsked((state) => state.problems[draft]);
-  const base = { name: "", prompt: "", bot: firstBot, plan, ...start };
-  const form = edit?.now ?? base;
-  useEffect(() => () => leaveRoutineEdit(draft), [draft]);
-  return (
-    <EditPage
-      title="New routine"
-      back={{ name: "Routines", go: back }}
-      saveProblem={problem}
-      editing
-      ready={isFilled(form) && planProblem(form.plan) === null}
-      onSave={async () => {
-        const made = await createRoutine(workspaceId, draft, form);
-        if (made) savedInside(workspaceId, "routines", visit, made, form);
-      }}
-      question="Discard this routine?"
-      asking={asking}
-      onCancel={back}
-      onStay={onStay}
-      onDiscard={onDiscard}
-      form={<RoutineFields workspaceId={workspaceId} routineId={null} form={form} locked={false} onType={(typed) => type(base, typed)} />}
-    />
-  );
-}
 
 const formOf = ({ name, prompt, sessionId, schedule }: Routine): RoutineForm => ({ name, prompt, bot: sessionId, plan: planOf(schedule) });
 
@@ -72,6 +43,13 @@ export function RoutinePage({ id, workspaceId, side }: PageProps & { id: string 
   const editing = edit !== null;
   useEffect(() => (editing ? () => leaveRoutineEdit(saving) : undefined), [editing, saving]);
   const base = formOf(routine);
+  const form = edit?.now ?? base;
+  // It moves among the bots of its own machine, when that machine's Crew knows how.
+  const all = useSessions((state) => state.lists[workspaceId]?.bots) ?? [];
+  const bots = all.filter((bot) => envOfSession(bot) === envId);
+  const fixed = useRoutinesAsked((state) => state.runs[id]?.told === false);
+  // It runs by the clock of its bot's machine.
+  const zone = useZoneOf(envOfSession(form.bot));
   // What is said of it is by the same clock as its schedule.
   const timeZone = base.plan.repeat === "once" ? undefined : routine.timeZone;
   const run = async () => {
@@ -82,6 +60,7 @@ export function RoutinePage({ id, workspaceId, side }: PageProps & { id: string 
   return (
     <EditPage
       title={name}
+      of={placeLeft(workspaceId, "routines", id)}
       back={{ name: "Routines", go: back }}
       fact={
         off ? (
@@ -105,7 +84,15 @@ export function RoutinePage({ id, workspaceId, side }: PageProps & { id: string 
       onCancel={onUndo}
       onStay={onStay}
       onDiscard={onDiscard}
-      form={<RoutineFields workspaceId={workspaceId} routineId={id} form={edit?.now ?? base} locked={off} onType={(typed) => type(base, typed)} />}
+      form={
+        <RoutineFields
+          said={form}
+          zone={zoneSaid(zone)}
+          locked={off}
+          chat={<ChatField workspaceId={workspaceId} value={form.bot} among={{ bots, sessions: false }} locked={off || fixed} onChange={(bot) => type(base, { bot })} />}
+          onType={(typed) => type(base, typed)}
+        />
+      }
       under={
         <PagePart name="Last runs">
           <LastRuns id={id} timeZone={timeZone} />

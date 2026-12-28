@@ -189,7 +189,7 @@ mod tests {
     /// writes to) is given up on: the folder is taken as one with no remote.
     #[test]
     fn a_git_that_hangs_is_not_waited_on() {
-        let dir = std::env::temp_dir().join(format!("crew-key-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-key-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let git = |args: &[&str]| {
             assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(args).status().unwrap().success());

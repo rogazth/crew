@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import type { RefObject } from "react";
 import { Glide } from "../../kit/Glide";
 import { Icon } from "../../kit/Icon";
+import { Lead } from "../../kit/Menu";
 import { ITEM, POPUP } from "../../kit/popup";
 import { SiteIcon } from "../../kit/SiteIcon";
 import { siteName } from "../../lib/browser/url";
@@ -18,14 +19,17 @@ type Props = {
   onPick: (row: Choice) => void;
 };
 
+/** How far it goes past the field on each side: what is in it lies under what is typed. */
+const SIDE = 6;
+
 /** Where what is typed may be going, under the field, which keeps the keys. */
 export function Suggestions({ id, anchor, rows, lit, onLight, onPick }: Props) {
   return (
     <Popover.Root open={rows.length > 0}>
       <Popover.Portal>
-        <Popover.Positioner anchor={anchor} align="start" sideOffset={6} collisionPadding={8} collisionAvoidance={{ align: "shift" }} className="no-drag z-40">
-          <Popover.Popup initialFocus={false} finalFocus={false} className={`${POPUP} w-[max(var(--anchor-width),280px)] max-w-(--available-width)`}>
-            <div id={id} role="listbox" aria-label="Suggestions" className="relative" onMouseLeave={() => onLight(null)}>
+        <Popover.Positioner anchor={anchor} align="start" alignOffset={-SIDE} sideOffset={6} collisionPadding={4} collisionAvoidance={{ align: "shift" }} className="no-drag z-40">
+          <Popover.Popup initialFocus={false} finalFocus={false} style={{ width: `calc(max(var(--anchor-width), 260px) + ${2 * SIDE}px)` }} className={`${POPUP} max-w-(--available-width)`}>
+            <div id={id} role="listbox" aria-label="Suggestions" className="relative flex flex-col gap-px" onMouseLeave={() => onLight(null)}>
               <Glide />
               {rows.map((row, at) => (
                 <div
@@ -40,7 +44,7 @@ export function Suggestions({ id, anchor, rows, lit, onLight, onPick }: Props) {
                   onMouseMove={({ movementX, movementY }) => (movementX || movementY) && onLight(at)}
                   onClick={() => onPick(row)}
                 >
-                  <span className="grid w-5 flex-none place-items-center text-t3">{row.tab ? <TabIcon id={row.tab} /> : <Icon name="history" size={15} />}</span>
+                  <Lead>{row.tab ? <TabIcon id={row.tab} /> : <Icon name="history" size={15} />}</Lead>
                   <span className="min-w-0 truncate">{row.title.trim() ? row.label : siteName(row.url)}</span>
                   <span className="min-w-0 flex-1 shrink-[3] truncate text-t3">{row.title.trim() ? siteName(row.url) : pathOf(row.url)}</span>
                   {row.tab && <span className="flex-none text-small text-t3">Open tab</span>}

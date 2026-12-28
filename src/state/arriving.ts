@@ -1,18 +1,16 @@
-/** What the page a bot was made in leaves to its chat, which takes its place: where its face was, and the page as it was seen. */
-export type Left = { face: DOMRect; page: HTMLElement };
+/** Where a bot that was just made had its face, for its chat to bring it from there. */
+let arriving: { sessionId: string; face: DOMRect } | null = null;
 
-let arriving: { sessionId: string; left: Left } | null = null;
-
-export function sayArriving(sessionId: string, left: Left | null) {
-  arriving = left && { sessionId, left };
+export function sayArriving(sessionId: string, face: DOMRect | null) {
+  arriving = face && { sessionId, face };
 }
 
 export const isArriving = (sessionId: string): boolean => arriving?.sessionId === sessionId;
 
 /** For the chat, once. */
-export function takeArriving(sessionId: string): Left | null {
+export function takeArriving(sessionId: string): DOMRect | null {
   if (arriving?.sessionId !== sessionId) return null;
-  const { left } = arriving;
+  const { face } = arriving;
   arriving = null;
-  return left;
+  return face;
 }

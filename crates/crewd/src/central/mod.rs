@@ -38,6 +38,7 @@ pub fn hello(store: &Store, boot: &str) -> proto::Hello {
         boot: Some(boot.to_string()),
         node: store.with(placement::node_id).ok(),
         caps: CAPS.iter().map(|cap| cap.to_string()).collect(),
+        methods: None,
     }
 }
 

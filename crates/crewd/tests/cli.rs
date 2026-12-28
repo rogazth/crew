@@ -17,7 +17,7 @@ fn crewd() -> Command {
 }
 
 fn data_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("crewd-cli-{name}-{}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("crewd-cli-{name}-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -99,7 +99,7 @@ fn daemon_json_lives_as_long_as_the_daemon_and_speaks_as_the_user() {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     // Short: the bridge socket lives here and must fit in SUN_LEN.
-    let dir = std::env::temp_dir().join(format!("cdj-{}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("cdj-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let mut child = crewd()
         .arg("--data-dir")
@@ -252,7 +252,7 @@ setInterval(() => {}, 1 << 30);
 #[test]
 fn under_launchd_it_outlives_stdin_prints_no_token_and_stops_when_asked() {
     use std::io::{Read, Write};
-    let dir = std::env::temp_dir().join(format!("cla-{}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("cla-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("daemon.json");
     let _ = std::fs::remove_file(&path);
@@ -291,7 +291,7 @@ fn under_launchd_it_outlives_stdin_prints_no_token_and_stops_when_asked() {
 #[test]
 fn an_app_killed_together_with_crewd_is_opened_by_the_next_crewd() {
     use std::io::Write;
-    let dir = std::env::temp_dir().join(format!("caw-{}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("caw-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
     let path = dir.join("daemon.json");
@@ -344,7 +344,7 @@ fn an_app_killed_together_with_crewd_is_opened_by_the_next_crewd() {
 /// every ten seconds, and with a failure for the app, which says why.
 #[test]
 fn a_second_crewd_leaves_the_live_one_alone() {
-    let dir = std::env::temp_dir().join(format!("c2d-{}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("c2d-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let mut first = crewd()
         .arg("--data-dir")
@@ -421,7 +421,7 @@ fn a_start_that_cannot_succeed_is_not_retried_by_launchd() {
 #[test]
 fn a_sigterm_during_startup_cleans_up_and_exits_as_signalled() {
     use std::io::Read;
-    let dir = std::env::temp_dir().join(format!("cst-{}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("cst-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let mut child = crewd()
         .arg("--data-dir")

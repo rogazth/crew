@@ -30,7 +30,7 @@ const sameRange = (a: AbstractRange, b: AbstractRange) =>
 
 /** Where a message has its own words: not the hour, a file's name or what a call printed. */
 const WORDS = ".talk-fill, .talk-text > .md, .talk-thought, .talk-note, :is(.chat-line, .talk-work) > .truncate";
-const isShut = (node: Node) => node instanceof Element && node.matches("button, svg, input, [aria-hidden=true]");
+const isShut = (node: Node) => node instanceof Element && node.matches("button, svg, input, [aria-hidden=true], [data-unsaid]");
 
 /** The words found in what a message shows. `folded`: only those in the line it is folded into, where they may be cut. */
 export function rangesIn(message: Element, find: Finder, folded = false): Range[] {

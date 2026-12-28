@@ -1,6 +1,7 @@
 import { Button } from "../../kit/Button";
 import { FootLine } from "../../kit/FootLine";
 import { IconButton } from "../../kit/IconButton";
+import { errorSaid } from "../../lib/services";
 import { withoutHidden } from "../../lib/terminalText";
 import type { Unsent } from "../../lib/terminalTyped";
 import { closeTerminal, stopAsking, useAsking, type Asking } from "../../state/terminalClosing";
@@ -98,11 +99,12 @@ export function Words({ id, view, workspaceId, side }: WordsProps) {
 function Over({ stage, onAgain }: { stage: Stage; onAgain: () => void }) {
   if (stage.is === "making") return <FootLine icon="folder" text="Getting this workspace’s folder ready" />;
   if (stage.is === "away") return <FootLine icon="laptop" text="Its machine is off" />;
-  const text = stage.is === "failed" ? stage.problem : stage.is === "ended" ? endedText(stage.code) : "Ended when Crew restarted";
+  const text = stage.is === "failed" ? stage.problem : stage.is === "ended" ? endedText(stage.code) : "Ended by a restart";
+  const bad = stage.is === "failed" || (stage.is === "ended" && Boolean(stage.code));
   return (
-    <FootLine bad={stage.is === "failed"} text={text}>
+    <FootLine bad={bad} text={text}>
       <Button small onClick={onAgain}>
-        {stage.is === "failed" ? "Try again" : "Start again"}
+        {stage.is === "failed" ? "Try again" : "Start"}
       </Button>
     </FootLine>
   );
@@ -119,4 +121,4 @@ function unsentText({ words, maybe }: Unsent): string {
   return maybe ? "The connection was lost, and what you typed last may not have arrived" : "The connection was lost, and what you typed was not sent";
 }
 
-const endedText = (code: number | null) => (code === null ? "It was stopped" : `Ended with code ${code}`);
+const endedText = (code: number | null) => (code === null ? "It was stopped" : code === 0 ? "Ended" : errorSaid(code));

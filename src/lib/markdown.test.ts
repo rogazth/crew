@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fenceClosed, markdownReader, mended, plain, type Token } from "./markdown";
+import { calloutOf, fenceClosed, fenceOf, languageName, markdownReader, mended, plain, type Token, type Tokens } from "./markdown";
 
 const shapes = (tokens: Token[]) => tokens.filter((token) => token.type !== "space").map((token) => [token.type, token.raw.trim()]);
 
@@ -86,4 +86,34 @@ it("a block of code is closed by a fence as long as the one that opened it", () 
   expect(fenceClosed("```ts\nconst a = 1;\n``")).toBe(false);
   expect(fenceClosed("```")).toBe(false);
   expect(fenceClosed("    indented")).toBe(false);
+});
+
+describe("what a fence says", () => {
+  it.each([
+    ["ts", "ts", null],
+    ['ts title="src/lib/a b.ts"', "ts", "src/lib/a b.ts"],
+    ["ts {file=src/a.ts}", "ts", "src/a.ts"],
+    ["ts src/a.ts", "ts", "src/a.ts"],
+    ["ts:src/a.ts", "ts", "src/a.ts"],
+    ["src/a.ts", "ts", "src/a.ts"],
+    ["js {1,3-5}", "js", null],
+    ["", "", null],
+  ])("%j", (info, language, file) => expect(fenceOf(info)).toEqual({ language, file }));
+
+  it("names a language, and nothing for none", () => expect(["ts", "SQL", "elixir", "text", ""].map(languageName)).toEqual(["TypeScript", "SQL", "Elixir", null, null]));
+});
+
+describe("a callout", () => {
+  const read = (text: string) => {
+    const quote = markdownReader()(text, false)[0] as Tokens.Blockquote;
+    const callout = calloutOf(quote);
+    return callout && [callout.kind, callout.tokens.map((token) => (token as Tokens.Paragraph).tokens?.map(({ raw }) => raw).join("") ?? token.type)];
+  };
+  it.each([
+    ["> [!NOTE]\n> It is **so**.", ["note", ["It is **so**."]]],
+    ["> [!warning] In one line", ["warning", ["In one line"]]],
+    ["> [!TIP]\n>\n> After a blank one", ["tip", ["space", "After a blank one"]]],
+    ["> Said [!NOTE] later", null],
+    ["> [!OTHER]\n> No", null],
+  ])("%j", (text, callout) => expect(read(text)).toEqual(callout));
 });

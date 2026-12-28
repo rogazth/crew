@@ -1,15 +1,20 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Button } from "../../kit/Button";
+import { Empty } from "../../kit/Empty";
 import { FOUND_ROW as ROW, FoundFile, FoundHead, FoundLine, FoundRow } from "../../kit/FoundRows";
-import { showRow, useRows } from "../../kit/useRows";
+import { Icon } from "../../kit/Icon";
+import { roomOver, showAt, topsOf, useRows } from "../../kit/useRows";
 import { findFiles } from "../../lib/fileFind";
 import { fileKey } from "../../lib/filePlace";
 import { sameMatching, type Matching } from "../../lib/matching";
-import { folderOf } from "../../lib/paths";
+import { fileOf, folderOf } from "../../lib/paths";
 import type { LineMatch } from "../../lib/protocol";
+import { carries } from "../../state/carry";
 import { findInFiles, readNames, useNames, type Found } from "../../state/fileFinds";
 import type { FileRoot } from "../../state/fileRoots";
 import { openFile } from "../../state/fileTabs";
-import type { TabSide } from "../../state/tabs";
+import { openSearch } from "../../state/search";
+import { filesTab, onTabClosed, sideOf, sidesOf, useTabs, type TabSide } from "../../state/tabs";
 
 /** Enough names to pick from, and few enough for what files say to be in sight under them. */
 const NAMES = 8;
@@ -39,20 +44,41 @@ function rowsFor(names: readonly { path: string; relative: string }[], found: Fo
 
 const picks = (row: FindRow | undefined) => row?.is === "file" || row?.is === "line";
 
+const looks = ({ is }: FindRow) => ({ head: is === "head", under: is === "line" });
+
+/** What was found, and where one was in it, by workspace and root: the same words come back to it. */
+type Left = { workspaceId: string; query: string; matching: Matching; found: Found | null; lit: string | null; down: number };
+const lefts = new Map<string, Left>();
+onTabClosed((workspaceId, key) => {
+  if (key === filesTab().key) for (const [of, left] of lefts) if (left.workspaceId === workspaceId) lefts.delete(of);
+});
+
 type FindsProps = { id: string; workspaceId: string; side: TabSide; root: FileRoot; query: string; matching: Matching; field: () => HTMLInputElement | null };
 
 /** What was found: the files with that name, and then the lines that say it. The keys stay in the field, and one row is lit. */
 export function Finds({ id, workspaceId, side, root, query, matching, field }: FindsProps) {
   const { envId, path } = root;
   const files = useNames((state) => state[fileKey(root)]) ?? NONE;
-  const [found, setFound] = useState<Found | null>(null);
-  const [lit, setLit] = useState<string | null>(null);
+  const of = `${workspaceId} ${fileKey(root)}`;
+  const [left] = useState(() => {
+    const held = lefts.get(of);
+    return held?.query === query && sameMatching(held.matching, matching) ? held : null;
+  });
+  const [found, setFound] = useState(left?.found ?? null);
+  const [lit, setLit] = useState(left?.lit ?? null);
   const [asked, setAsked] = useState(query);
   if (asked !== query) {
     setAsked(query);
     setLit(null);
   }
   const box = useRef<HTMLDivElement>(null);
+  const keep = useEffectEvent((down: number) => {
+    if (sideOf(sidesOf(useTabs.getState(), workspaceId), filesTab().key)) lefts.set(of, { workspaceId, query, matching, found, lit, down });
+  });
+  useLayoutEffect(() => {
+    const view = box.current!;
+    return () => keep(view.scrollTop);
+  }, []);
 
   useEffect(() => void readNames({ envId, path }), [envId, path]);
   useEffect(() => {
@@ -68,7 +94,8 @@ export function Finds({ id, workspaceId, side, root, query, matching, field }: F
   // What was found for what was typed before stays until the new comes, so nothing blinks.
   const rows = rowsFor(findFiles(query, files, NAMES), query.length < LEAST ? null : found);
   const at = rows.findIndex((row) => (lit === null ? picks(row) : row.key === lit));
-  const { watch, from, to } = useRows(rows.length, ROW);
+  const tops = topsOf(rows, ROW, (row, before) => roomOver(looks(row), looks(before)));
+  const { watch, from, to } = useRows(rows.length, ROW, left?.down ?? 0, tops);
 
   const open = (row: FindRow | undefined, keep = false) => {
     if (row?.is === "file") openFile(workspaceId, { envId, path: row.path, side, keep });
@@ -82,7 +109,7 @@ export function Finds({ id, workspaceId, side, root, query, matching, field }: F
       while (rows[next] && !picks(rows[next])) next += by;
       if (rows[next]) {
         setLit(rows[next]!.key);
-        showRow(box.current!, next, ROW);
+        showAt(box.current!, tops[next]!, ROW);
       }
     } else if (event.key === "Enter") open(rows[at]);
     else return;
@@ -115,24 +142,26 @@ export function Finds({ id, workspaceId, side, root, query, matching, field }: F
       aria-label="Found"
       className="lines"
     >
-      <div role="none" className="relative mb-6" style={{ height: rows.length * ROW }}>
+      <div role="none" className="lines-in" style={{ height: rows.length > 0 ? tops.at(-1) : 0 }}>
         {rows.slice(from, to).map((row, index) => (
-          <Row key={row.key} id={`${id}-${from + index}`} row={row} lit={from + index === at} top={(from + index) * ROW} onPress={(twice) => open(row, twice)} />
+          <Row key={row.key} envId={envId} id={`${id}-${from + index}`} row={row} lit={from + index === at} top={tops[from + index]!} onLight={() => setLit(row.key)} onPress={(twice) => open(row, twice)} />
         ))}
       </div>
       {rows.length === 0 && looked && (
-        <p role="status" className="absolute top-1.5 px-4 text-t3">
-          Nothing found
-        </p>
+        <div role="status" className="flex h-full flex-col">
+          <Empty lead={<Icon name="search" />} title="Nothing found in these files">
+            <Button onClick={() => openSearch(workspaceId, { side, words: query })}>Search everything</Button>
+          </Empty>
+        </div>
       )}
     </div>
   );
 }
 
-function Row({ id, row, lit, top, onPress }: { id: string; row: FindRow; lit: boolean; top: number; onPress: (twice: boolean) => void }) {
+function Row({ id, envId, row, lit, top, onLight, onPress }: { id: string; envId: string; row: FindRow; lit: boolean; top: number; onLight: () => void; onPress: (twice: boolean) => void }) {
   if (row.is === "head" || row.is === "note") return <FoundHead top={top} note={row.is === "note"}>{row.text}</FoundHead>;
   return (
-    <FoundRow id={id} top={top} lit={lit} onPress={onPress}>
+    <FoundRow id={id} top={top} lit={lit} onLight={onLight} onPress={onPress} carry={carries({ envId, path: row.path, name: fileOf(row.path), size: null, folder: false })}>
       {row.is === "file" ? <FoundFile path={row.path} folder={row.folder} /> : <FoundLine line={row.line} />}
     </FoundRow>
   );

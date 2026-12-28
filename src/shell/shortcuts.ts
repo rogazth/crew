@@ -2,15 +2,17 @@ import { useEffect } from "react";
 import { openPalette } from "../features/palette/open";
 import { openNewWorkspace } from "../features/workspace/new/open";
 import { stepOf } from "../kit/findBars";
-import { resolveForward, type LiveCommand } from "../lib/keymap";
-import { matches, NARROW, TIGHT } from "../state/media";
+import { MODIFIER_KEYS, resolveForward, type LiveCommand } from "../lib/keymap";
+import { matches, NARROW } from "../state/media";
 import { askFind, chatInUse } from "../state/chatFind";
-import { closeOver, togglePanel, toggleSidebar } from "../state/frame";
+import { closeOver, toggleSidebar } from "../state/frame";
 import { leaveSettings, openSettings, overIs, settingsOpen } from "../state/settings";
-import { newSession } from "../state/newSessions";
+import { canMakeWorkspace } from "../state/machineCan";
+import { goToNewTab, newSession } from "../state/newSessions";
 import { openSearch } from "../state/search";
-import { closeTab, goToSide, openNewTab, reopenTab, stepTab, stripOf, useTabs, type TabSide } from "../state/tabs";
+import { closeTab, goToSide, reopenTab, stepTab, stripOf, turnRightSide, useTabs, type TabSide } from "../state/tabs";
 import { goToWorkspace, stepWorkspace, useWorkspaces } from "../state/workspaces";
+import { typeToChat } from "./typeToChat";
 
 export const IS_MAC = /Mac/.test(navigator.platform);
 
@@ -50,14 +52,14 @@ export type Command = LiveCommand & {
 /** What the shell answers whatever has focus. The ids are the old window's, which people's own bindings name; one may have two keys. */
 const COMMANDS: Command[] = [
   { id: "toggle-sidebar", keys: "Mod+B", repeat: false, settings: "window", run: () => toggleSidebar(matches(NARROW)) },
-  { id: "toggle-explorer", keys: { key: "b", mod: true, alt: true }, repeat: false, settings: "waits", run: () => togglePanel(matches(TIGHT)) },
+  { id: "toggle-explorer", keys: { key: "b", mod: true, alt: true }, repeat: false, settings: "waits", run: turnRightSide },
   { id: "open-palette", keys: "Mod+K", repeat: false, settings: "window", run: openPalette },
   { id: "open-settings", keys: "Mod+,", repeat: false, settings: "window", run: turnSettings },
-  { id: "new-session", keys: "Mod+N", repeat: false, run: inWorkspace((id) => newSession(id)) },
-  { id: "open-launcher", keys: "Mod+T", repeat: false, run: inSide(openNewTab) },
+  { id: "new-session", keys: "Mod+N", repeat: false, run: inWorkspace(newSession) },
+  { id: "open-launcher", keys: "Mod+T", repeat: false, run: inSide(goToNewTab) },
   { id: "close", keys: "Mod+W", repeat: false, run: inSide((id, side) => closeTab(id, side, stripOf(useTabs.getState(), id, side).active)) },
   { id: "reopen-tab", keys: "Mod+Shift+T", repeat: false, run: inWorkspace(reopenTab) },
-  { id: "open-workspace", keys: "Mod+O", repeat: false, run: openNewWorkspace },
+  { id: "open-workspace", keys: "Mod+O", repeat: false, when: canMakeWorkspace, run: openNewWorkspace },
   // In a chat. A page of the browser has its own (pageKeys.ts), a terminal and a file too.
   { id: "find", keys: "Mod+F", repeat: false, when: () => chatInUse() !== null, run: () => askFind(chatInUse()) },
   // What was said in every chat, and what files say.
@@ -97,6 +99,13 @@ export function answerTo(hit: { id: string; run: boolean }, inDialog: boolean): 
 
 const openDialog = () => document.querySelector<HTMLElement>("[aria-modal=true][data-open]");
 
+/** Out of the dialog. With what it asks on screen, asked again it goes, as a tab does. */
+function leaveDialog(dialog: HTMLElement) {
+  const discard = dialog.querySelector<HTMLElement>("[data-discards]");
+  if (discard) discard.click();
+  else escapeFrom(dialog);
+}
+
 /** Presses Escape in the dialog, so whatever is open in it, or it itself, does what it does with that key. */
 function escapeFrom(dialog: HTMLElement) {
   const at = dialog.contains(document.activeElement) ? document.activeElement! : dialog;
@@ -119,7 +128,7 @@ export function answer(hit: { id: string; run: boolean }) {
   const dialog = openDialog();
   const does = answerTo(hit, dialog !== null);
   if (does === "run") run(hit.id);
-  if (does === "leave" && dialog) escapeFrom(dialog);
+  if (does === "leave" && dialog) leaveDialog(dialog);
 }
 
 export function useShortcuts() {
@@ -128,7 +137,7 @@ export function useShortcuts() {
       // A menu or popover that is open takes its own Escape first.
       if (event.key === "Escape" && !event.defaultPrevented && !openDialog()) return closeOver();
       const hit = commandOf(event);
-      if (!hit) return;
+      if (!hit) return typeToChat(event, IS_MAC, (field) => sideAt(field) === useTabs.getState().side);
       event.preventDefault();
       answer(hit);
     };
@@ -137,10 +146,17 @@ export function useShortcuts() {
       const side = target instanceof Element && sideAt(target);
       if (side) goToSide(side);
     };
+    // The keys may still be on the other side, when the right one was shown: going on writing there is going back to it.
+    const write = (event: KeyboardEvent) => {
+      if (!MODIFIER_KEYS.has(event.key) && !commandOf(event)) go(event);
+    };
+    // Before a terminal, which keeps its own.
+    document.addEventListener("keydown", write, true);
     document.addEventListener("keydown", press);
     document.addEventListener("pointerdown", go, true);
     document.addEventListener("focusin", go);
     return () => {
+      document.removeEventListener("keydown", write, true);
       document.removeEventListener("keydown", press);
       document.removeEventListener("pointerdown", go, true);
       document.removeEventListener("focusin", go);

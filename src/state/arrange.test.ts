@@ -71,9 +71,11 @@ it("puts one right after another, or first", () => {
   expect(putAfter(["a", "b"], "new", "b")).toEqual(["a", "b", "new"]);
 });
 
-it("says under a bot's name what was last said, and by whom, or what it is for", () => {
+it("says under a bot's name what was last said, and by whom, and never what it is for", () => {
   const lastMessage = { text: "It is green", at: 1, from: "agent" as const };
   expect(lineOf(row("a", { description: "Watches the build", lastMessage }))).toBe("It is green");
   expect(lineOf(row("a", { description: "", lastMessage: { ...lastMessage, from: "user" } }))).toBe("You: It is green");
-  expect(lineOf(row("a", { description: "Watches the build" }))).toBe("Watches the build");
+  expect(lineOf(row("a", { description: "Watches the build" }))).toBe("");
+  const typed = "**ship** it, [@Lead](crew:b-1): `run` the ```sh npm test``` [notes](https://a.b)";
+  expect(lineOf(row("a", { lastMessage: { text: typed, at: 1, from: "user" } }))).toBe("You: ship it, @Lead: run the npm test notes");
 });

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("crew-write-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-write-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
         Self(dir)
     }

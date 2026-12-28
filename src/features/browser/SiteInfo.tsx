@@ -35,7 +35,7 @@ export function SiteInfo({ id, typing }: { id: string; typing: boolean }) {
     <Popover.Root>
       <Popover.Trigger
         aria-label="About this site"
-        title="About this site"
+        data-tip="About this site"
         className="mx-1 grid size-6 flex-none place-items-center rounded-[5px] text-t3 transition-colors duration-120 hover:bg-on hover:text-t1 aria-expanded:bg-on aria-expanded:text-t1"
       >
         <Icon name={secret ? "private" : there ? "server" : look} size={14} />

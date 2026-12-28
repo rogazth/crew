@@ -1,4 +1,4 @@
-import type { BranchBase, SessionLastEvent, WorkspaceRepo } from "./protocol";
+import type { BranchBase, SessionLastEvent, SessionTurn, WorkspaceRepo } from "./protocol";
 
 export type Workspace = {
   id: string;
@@ -67,6 +67,8 @@ export type Session = {
   userSeen?: number;
   /** Its last event (a child's): with `status`, what its chip says. */
   lastEvent?: SessionLastEvent;
+  /** The turn it is in, and the step it is at (a child's). Null or absent while none goes. */
+  turn?: SessionTurn | null;
   /** Letters no longer wake it (20 automatic turns in a row); the user's next message resumes it. */
   paused?: boolean;
   /** When it carries on by itself: its plan's limit cut its turn. Null while none does. */

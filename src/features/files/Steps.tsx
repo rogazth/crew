@@ -1,5 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { Fragment, useSyncExternalStore } from "react";
+import { FileIcon } from "../../kit/FileIcon";
 import { IconButton } from "../../kit/IconButton";
 import { MenuItem, MenuPopup } from "../../kit/Menu";
 import { sayCut } from "../../kit/sayCut";
@@ -7,6 +8,7 @@ import { subscribeLinks } from "../../lib/client/registry";
 import type { FilePlace } from "../../lib/filePlace";
 import { stepsTo, type Step } from "../../lib/fileRoots";
 import { fileOf } from "../../lib/paths";
+import { carries } from "../../state/carry";
 import { useRootWith } from "../../state/fileRoots";
 import { openFiles } from "../../state/fileTabs";
 import { useInLibrary } from "../../state/libraryFile";
@@ -26,8 +28,11 @@ export function Steps({ workspaceId, side, file }: { workspaceId: string; side: 
   const some = steps.length > 3 ? [null, ...steps.slice(-2)] : steps;
   const files = root ? { name: "Files", path: root } : null;
   const current = (
-    <span aria-current="page" onPointerEnter={(event) => sayCut(event.currentTarget)} className="min-w-12 flex-[0_1_auto] truncate font-medium text-t1">
-      {fileOf(path)}
+    <span className="flex min-w-12 flex-[0_1_auto] items-center gap-1" {...carries({ envId, path, name: fileOf(path), size: null, folder: false })}>
+      <FileIcon name={path} className="mx-0.5" />
+      <span aria-current="page" onPointerEnter={(event) => sayCut(event.currentTarget)} className="min-w-0 truncate font-medium text-t1">
+        {fileOf(path)}
+      </span>
     </span>
   );
   // Where the library keeps it on disk is Crew's own business: to the person it is in the Library.

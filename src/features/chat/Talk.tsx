@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { sayWordsShown } from "../../kit/ahead";
 import { IconButton } from "../../kit/IconButton";
 import { useAccess } from "../../state/browserAccess";
 import { useSessions } from "../../state/sessions";
 import { chatOf, keepPlace, loadNewer, loadOlder, placeOf, showEnd, useChat } from "../../state/transcripts";
 import { Outbox } from "./Outbox";
 import { Find } from "./find/Find";
-import { opening, further, within } from "./range";
+import { further, LAST, opening, within } from "./range";
 import { followScroll, type Scroll } from "./scroll";
 import { TalkRow } from "./TalkRow";
 import { Working } from "./Working";
@@ -13,9 +14,6 @@ import { Working } from "./Working";
 /** Leave to use the person's browser is not in the transcript, and comes with the first that is asked for. */
 const BrowserAsks = lazy(() => import("./ask/BrowserAsks"));
 const BrowserEnds = lazy(() => import("./ask/BrowserAsks").then(({ BrowserEnds }) => ({ default: BrowserEnds })));
-
-/** More than fit on a screen, at the chat's end: always laid out. By an attribute, as counting them in the CSS styles every row each time one comes. */
-const LAST = 15;
 
 /**
  * The talk itself, in the place that scrolls. It draws a stretch of the rows, that gets longer as the reader comes near an end of it, and
@@ -39,7 +37,10 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
   const ends = useAccess((state) => state.ends[sessionId]);
   const [range, setRange] = useState(() => opening(rows, placeOf(sessionId)?.row ?? null, later));
   const [away, setAway] = useState(false);
+  // With older ones to come over them, few words are at the foot, where they will be then. A chat that is all here starts at the top.
+  const [low] = useState(() => chatOf(sessionId).more);
   const scroll = useRef<Scroll | null>(null);
+  const place = useRef<HTMLDivElement | null>(null);
 
   const drawn = within(rows, range);
   // The page was read again and does not reach what was drawn: from the end, then.
@@ -58,6 +59,7 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
       },
     });
     scroll.current = scroller;
+    place.current = view;
     return () => {
       if (chatOf(sessionId).visit === visit) keepPlace(sessionId, scroller.place());
       scroller.stop();
@@ -65,7 +67,13 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
     };
   };
 
-  useLayoutEffect(() => scroll.current?.settle(), [rows, range]);
+  useLayoutEffect(() => {
+    scroll.current?.settle();
+    const { scrollHeight, clientHeight } = place.current!;
+    // A screen that is not full gets more of those there are before it is painted.
+    if (clientHeight > 0 && scrollHeight <= clientHeight) setRange((range) => further(rows, range, "top", later));
+  }, [rows, range, later]);
+  useEffect(sayWordsShown, []);
   // More rows, or more of them drawn, may still not be enough to scroll through.
   useEffect(() => scroll.current?.look(), [rows, range]);
 
@@ -85,12 +93,14 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
   }, [ending, mine, last]);
 
   const atEnd = !later && range.to === null;
+  // The chat's last rows are always laid out. The rest say that they are far: counting them in the CSS would style every row each time one comes.
+  const near = (drawn?.length ?? 0) - LAST;
   return (
     <div className="talk" data-bot={bot || undefined}>
       <div ref={start} className="talk-view" data-fade role="log" aria-label="Conversation" tabIndex={0}>
-        <div className="talk-rows" data-ends={atEnd || undefined}>
+        <div className={`talk-rows ${low ? "min-h-full content-end" : ""}`} data-ends={atEnd || undefined}>
           {drawn?.map((id, at) => (
-            <TalkRow key={id} sessionId={sessionId} id={id} far={!atEnd || at < drawn.length - LAST}>
+            <TalkRow key={id} sessionId={sessionId} id={id} far={!atEnd || at < near}>
               {ends?.some(({ after }) => after[sessionId] === id) && (
                 <Suspense>
                   <BrowserEnds sessionId={sessionId} row={id} />
@@ -99,7 +109,7 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
             </TalkRow>
           ))}
           {atEnd && (
-            <>
+            <Outbox sessionId={sessionId}>
               {asked ? (
                 <Suspense>
                   <BrowserAsks sessionId={sessionId} />
@@ -107,8 +117,7 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
               ) : (
                 <Working sessionId={sessionId} />
               )}
-              <Outbox sessionId={sessionId} />
-            </>
+            </Outbox>
           )}
         </div>
       </div>

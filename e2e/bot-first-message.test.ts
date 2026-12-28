@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Session } from "../src/lib/types.ts";
-import { holdsFor, installFakeCodex, installFakeGrok, installFakeOpencode, launchCrew, sessions, waitFor, type Crew } from "./harness.ts";
+import { holdsFor, installFakeCodex, installFakeGrok, installFakeOpencode, launchCrew, messageField, sessions, waitFor, type Crew } from "./harness.ts";
 
 const CREW = path.join(fileURLToPath(new URL("..", import.meta.url)), "target/debug/crew");
 
@@ -32,20 +32,19 @@ const mine = () => chat().locator('[data-by="me"]').count();
 const goTo = (name: string) => sidebar().getByRole("button", { name: new RegExp(`^${name}`) }).first().click();
 const named = (name: string) => waitFor(async () => (await sessions(crew, workspaceId)).find((row) => row.name === name), { message: `there is ${name}` });
 
-/** Makes one in its page. */
+/** Makes one in its dialog. */
 async function newBot(name: string, does = "") {
   await sidebar().getByRole("button", { name: "New", exact: true }).click();
   await crew.window.getByRole("menuitem", { name: "New bot" }).click();
-  const page = crew.window.getByRole("region", { name: "New bot" });
+  const page = crew.window.getByRole("dialog", { name: "New bot" });
   await page.getByRole("textbox", { name: "Name" }).fill(name);
-  await crew.window.keyboard.press("Enter");
-  await page.getByRole("textbox", { name: "What it does" }).fill(does);
+  await page.getByRole("textbox", { name: "Instructions" }).fill(does);
   await page.getByRole("button", { name: "Create" }).click();
   await greeted();
 }
 
 async function say(text: string) {
-  const field = chat().getByRole("form", { name: "Message" }).locator("textarea");
+  const field = messageField(chat());
   await field.fill(text);
   await field.press("Enter");
 }

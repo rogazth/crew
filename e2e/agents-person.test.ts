@@ -8,7 +8,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { agentAtWork, allow, allowAll, askEach, askOf, holdBar, leases, uidOf } from "./agents.ts";
-import { html, inPage, keysInPage, launchBrowser, loaded, openPage, over, pressInPage, serveWeb, strip, stripOf, type Web } from "./browser.ts";
+import { closePages, html, inPage, keysInPage, launchBrowser, loaded, openPage, over, pressInPage, serveWeb, strip, stripOf, type Web } from "./browser.ts";
 import { externalOpens, holdsFor, waitFor, withSystemClipboard, type Crew } from "./harness.ts";
 
 const CREW = path.join(fileURLToPath(new URL("..", import.meta.url)), "target/debug/crew");
@@ -36,8 +36,7 @@ after(async () => {
 });
 beforeEach(async () => {
   await askEach(crew);
-  const pages = stripOf(crew).getByRole("tab").and(crew.window.locator(":not([title='New tab'])"));
-  while ((await pages.count()) > 0) await pages.first().click({ button: "middle" });
+  await closePages(crew);
 });
 
 /** Opens a page of the person's, and waits until its crewd is told that there is one. */

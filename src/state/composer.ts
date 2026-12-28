@@ -4,14 +4,12 @@ import { envOfSession, onConnected } from "../lib/client/registry";
 import { askedOf, follow, unlinked, withLinks, type Mention } from "../lib/composing";
 import { plainMentions } from "../lib/crewRefs";
 import { failureText } from "../lib/failure";
-import { fileOf } from "../lib/paths";
 import type { AttachedFile } from "../lib/blocks";
 import type { MailboxChanged, ThreadLetter, TurnStarted } from "../lib/protocol";
 import { commandsOf, folderOf } from "./composerCommands";
-import { attachmentOf, changeDraft, draftOf, dropPreviews, isBlank, keptHere, openDraft, putBack, useDrafts, type Draft, type Outgoing } from "./drafts";
+import { changeDraft, draftOf, dropPreviews, isBlank, keptHere, openDraft, putBack, useDrafts, type Draft, type Outgoing } from "./drafts";
 import { pathOf, retryFile } from "./draftFiles";
 import { useSessions } from "./sessions";
-import { isPicture } from "./thumbnails";
 import { chatOf, showEnd, type Chat } from "./transcripts";
 import { forgetUnsaid, isHidden } from "./unsaid";
 
@@ -28,11 +26,11 @@ export function sayProblem(sessionId: string, failure: unknown) {
   useComposing.setState(({ problems: { [sessionId]: _, ...problems } }) => ({ problems: failure === null ? problems : { ...problems, [sessionId]: failureText(failure) } }));
 }
 
-/** Everyone a message to this chat can name. */
+/** Everyone a message to this chat can name. Not a subagent: it is of whoever started it. */
 export const namedIn = (sessionId: string): { id: string; name: string }[] => {
   const { rows } = useSessions.getState();
   const { workspaceId } = rows[sessionId] ?? {};
-  return Object.values(rows).filter((row) => row.workspaceId === workspaceId && row.id !== sessionId && !isHidden(row.id));
+  return Object.values(rows).filter((row) => row.workspaceId === workspaceId && row.id !== sessionId && row.kind !== "child" && !isHidden(row.id));
 };
 
 /** The last thing the person said in the chat, among what is held of it. */
@@ -88,7 +86,8 @@ async function tryOnce(sessionId: string, { nonce, text, files, named }: Outgoin
     forgetUnsaid(sessionId);
     const done = () => dropPreviews(forget(sessionId, nonce)?.files ?? []);
     // It waits: from here on it is one of the letters.
-    if (delivery === "queued" || delivery === "steered") void readLetters(sessionId).then(done);
+    if (delivery === "queued" || delivery === "steered") await readLetters(sessionId);
+    if (useComposing.getState().letters[sessionId]?.some(({ id }) => id === letterId)) done();
     // The next one does not wait for this.
     else setTimeout(done, SHOWN_MS);
   } catch (failure) {
@@ -111,7 +110,7 @@ function post(sessionId: string, said: Pick<Outgoing, "text" | "files" | "named"
   sayProblem(sessionId, null);
   // It goes at the end, wherever the chat was being read.
   showEnd(sessionId);
-  const message: Outgoing = { ...said, nonce: crypto.randomUUID(), at: Date.now(), problem: null, taken: false, after: lastSaid(chatOf(sessionId)) };
+  const message: Outgoing = { ...said, nonce: crypto.randomUUID(), at: Date.now(), problem: null, taken: false, after: lastSaid(chatOf(sessionId)), during: chatOf(sessionId).working };
   changeDraft(sessionId, ({ out }) => ({ ...left, out: [...out, message] }));
   deliver(sessionId, message);
 }
@@ -186,32 +185,6 @@ async function attempt(sessionId: string, act: () => Promise<unknown>): Promise<
   }
 }
 
-/** The letters that were told to go or to come back: another press before the answer is the same one. */
-const handled = new Set<string>();
-
-async function once(sessionId: string, letterId: string, method: "turn_send_now" | "mailbox_dispose"): Promise<boolean> {
-  if (handled.has(letterId)) return false;
-  handled.add(letterId);
-  const done = await attempt(sessionId, () => client.request(method, { sessionId, letterId }));
-  if (!done) handled.delete(letterId);
-  return done;
-}
-
-/** Stops what it is on, and goes on with this message. */
-export const sendNow = (sessionId: string, letterId: string) => once(sessionId, letterId, "turn_send_now");
-
-/** Takes a message out of the queue, and puts it back in the field. */
-export async function takeBack(sessionId: string, { id, text, files = [] }: ThreadLetter) {
-  if (!(await once(sessionId, id, "mailbox_dispose"))) return;
-  putBack(sessionId, {
-    ...unlinked(text),
-    files: files.map((path) => {
-      const file = { name: fileOf(path), path };
-      return attachmentOf({ ...file, kind: isPicture(file) ? "image" : "file" });
-    }),
-  });
-}
-
 const asks = new Map<string, number>();
 /** The chats whose letters are here as crewd has them: it says each change. */
 const current = new Set<string>();
@@ -224,8 +197,16 @@ async function readLetters(sessionId: string) {
   if (!all || asks.get(sessionId) !== ask) return;
   current.add(sessionId);
   const mine = all.filter((letter) => letter.from.kind === "user");
+  // One that was read leaves the queue a moment before the chat has it: until then it stays where it is.
+  const read = (useComposing.getState().letters[sessionId] ?? []).filter(({ id }) => !mine.some((letter) => letter.id === id) && !hasLanded(chatOf(sessionId), { text: null, letterId: id, after: null }));
+  setLetters(sessionId, () => [...read, ...mine]);
+  if (read.length > 0) setTimeout(() => setLetters(sessionId, (held) => held.filter((letter) => !read.includes(letter))), SHOWN_MS);
+}
+
+function setLetters(sessionId: string, to: (held: ThreadLetter[]) => ThreadLetter[]) {
   const held = useComposing.getState().letters[sessionId] ?? [];
-  if (JSON.stringify(held) !== JSON.stringify(mine)) useComposing.setState(({ letters }) => ({ letters: { ...letters, [sessionId]: mine } }));
+  const next = to(held);
+  if (JSON.stringify(held) !== JSON.stringify(next)) useComposing.setState(({ letters }) => ({ letters: { ...letters, [sessionId]: next } }));
 }
 
 /** How many composers show each chat. */

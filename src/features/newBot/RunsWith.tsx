@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
-import { AccessChip } from "../../kit/AccessChip";
+import { useEffect } from "react";
 import { ahead, useAhead } from "../../kit/ahead";
-import { ModelChip } from "../../kit/ModelChip";
-import { WherePicker } from "../../kit/WherePicker";
+import { Icon } from "../../kit/Icon";
+import { MenuPick } from "../../kit/Menu";
 import type { Choice } from "../../lib/models";
 import { machineIcon, useMachinesOf } from "../../state/machines";
-import { agentProblemNow, agentsOn, readAgent, useAgents } from "../../state/models";
+import { agentProblemNow, readAgent } from "../../state/models";
+import { Choose } from "./Choose";
+import { Labelled } from "./Labelled";
+import { ModelField } from "./ModelField";
+import { PermissionsField } from "./PermissionsField";
 
 const MENU = ahead(() => import("./StartModels"));
 
@@ -13,15 +16,13 @@ type RunsWithProps = {
   workspaceId: string;
   envId: string;
   choice: Choice;
+  disabled: boolean;
   onChoose: (change: (choice: Choice) => Choice) => void;
-  /** Null for one that stays where it is. */
-  onMachine: ((envId: string) => void) | null;
+  onMachine: (envId: string) => void;
 };
 
 /** What a bot runs with, in one line: its model, what it may do without asking, and its machine where there are several. */
-export function RunsWith({ workspaceId, envId, choice, onChoose, onMachine }: RunsWithProps) {
-  const [open, setOpen] = useState<"model" | "access" | null>(null);
-  const listed = useAgents((state) => agentsOn(state, envId).listed);
+export function RunsWith({ workspaceId, envId, choice, disabled, onChoose, onMachine }: RunsWithProps) {
   const machines = useMachinesOf(workspaceId);
   const { provider } = choice;
   useAhead(MENU);
@@ -32,15 +33,26 @@ export function RunsWith({ workspaceId, envId, choice, onChoose, onMachine }: Ru
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
   }, [envId, provider]);
+  const machine = machines.find(({ id }) => id === envId);
+  const several = machines.length > 1;
   return (
-    // What the first one says starts where the fields do.
-    <div role="group" aria-label="Runs with" className="-mx-2 flex min-w-0 items-center gap-0.5">
-      <ModelChip choice={choice} listed={listed} open={open === "model"} onOpen={(on) => setOpen(on ? "model" : null)} side="bottom" align="start">
-        <MENU.Part envId={envId} choice={choice} onChoose={onChoose} onDone={() => setOpen(null)} />
-      </ModelChip>
-      <AccessChip value={choice.autonomy} open={open === "access"} onOpen={(on) => setOpen(on ? "access" : null)} onChange={(autonomy) => onChoose((held) => ({ ...held, autonomy }))} />
-      {onMachine && machines.length > 1 && (
-        <WherePicker label="Machine" now={envId} all={machines.map(({ id, name, off }) => ({ id, icon: machineIcon(id), name, off }))} onPick={onMachine} />
+    <div role="group" aria-label="Runs with" className={`grid gap-3 ${several ? "grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)]" : "grid-cols-2"}`}>
+      <Labelled name="Model">
+        <ModelField envId={envId} choice={choice} disabled={disabled} menu={(onDone) => <MENU.Part envId={envId} choice={choice} onChoose={onChoose} onDone={onDone} />} />
+      </Labelled>
+      <Labelled name="Permissions">
+        <PermissionsField value={choice.autonomy} disabled={disabled} onChange={(autonomy) => onChoose((held) => ({ ...held, autonomy }))} />
+      </Labelled>
+      {several && (
+        <Labelled name="Machine">
+          <Choose label="Machine" now={machine?.name ?? ""} title={machine?.name} picture={<Icon name={machineIcon(envId)} size={15} />} disabled={disabled}>
+            {machines.map(({ id, name, off }) => (
+              <MenuPick key={id} on={id === envId} picture={<Icon name={machineIcon(id)} size={15} />} title={name} off={off} onClick={() => onMachine(id)}>
+                {name}
+              </MenuPick>
+            ))}
+          </Choose>
+        </Labelled>
       )}
     </div>
   );

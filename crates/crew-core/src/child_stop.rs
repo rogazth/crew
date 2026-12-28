@@ -105,7 +105,7 @@ mod tests {
     fn a_child_that_stays_is_asked_with_sigterm_before_any_kill() {
         // The trap answers SIGTERM by writing a mark and exiting 7: a SIGKILL
         // would leave no mark and no code.
-        let dir = std::env::temp_dir().join(format!("crew-child-stop-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-child-stop-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mark = dir.join("term");
         let mut child = spawn(&format!("trap 'touch {}; exit 7' TERM; while :; do sleep 0.05; done", mark.display()));

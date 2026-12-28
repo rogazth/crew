@@ -8,7 +8,7 @@ vi.mock("./browserHistory", () => ({
   forgetVisit: () => {},
   forgetVisits: () => Promise.resolve(),
 }));
-vi.mock("./tabs", () => ({}));
+vi.mock("./tabs", () => ({ onTabClosed: () => {} }));
 
 const { clearVisits, lookOf, readOlder, readVisits, removeVisit, searchVisits, useLooks } = await import("./visits");
 

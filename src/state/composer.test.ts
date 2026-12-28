@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Block } from "../lib/protocol";
 
 type Params = { sessionId: string; cwd: string; text: string; nonce: string; files?: unknown[] };
-const fake = vi.hoisted(() => ({ answer: [] as (() => Promise<unknown>)[], started: [] as Params[], kept: null as string | null, on: {} as Record<string, (payload: unknown) => void>, letters: 0 }));
+const fake = vi.hoisted(() => ({ answer: [] as (() => Promise<unknown>)[], started: [] as Params[], kept: null as string | null, on: {} as Record<string, (payload: unknown) => void>, letters: 0, pending: [] as object[] }));
 vi.mock("../lib/client", () => ({
   client: {
     on: (event: string, listener: (payload: unknown) => void) => (fake.on[event] = listener),
     request: (method: string, params: Params) => {
       if (method === "state_get") return Promise.resolve(fake.kept);
-      if (method === "mailbox_pending") return Promise.resolve((fake.letters++, []));
+      if (method === "mailbox_pending") return Promise.resolve((fake.letters++, fake.pending));
       if (method !== "turn_start") return Promise.resolve(null);
       fake.started.push(params);
       return (fake.answer.shift() ?? (() => Promise.resolve({ working: true, delivery: "started" })))();
@@ -22,7 +22,7 @@ vi.mock("./sessions", async () => ({
 }));
 vi.mock("./transcripts", () => ({ showEnd: () => {}, chatOf: () => ({ rows: [], row: new Map(), blocks: new Map() }) }));
 
-const { hasLanded, lastSent, openChatDraft, say, send, sendAgain, takeBack, watchLetters, writeAgain } = await import("./composer");
+const { hasLanded, lastSent, openChatDraft, say, send, sendAgain, useComposing, watchLetters, writeAgain } = await import("./composer");
 const { changeDraft, draftOf, useDrafts } = await import("./drafts");
 
 const draft = () => draftOf(useDrafts.getState(), "s");
@@ -117,12 +117,6 @@ describe("a window that comes back", () => {
   });
 });
 
-it("takes a message out of the queue once, with its pictures as pictures and who it named", async () => {
-  const letter = { id: "l1", text: "ask [@Lead](crew:b)", files: ["/r/shot.png", "/r/a.md"] } as Parameters<typeof takeBack>[1];
-  await Promise.all([takeBack("s", letter), takeBack("s", letter)]);
-  expect(draft()).toMatchObject({ text: "ask @Lead", named: [{ id: "b", at: 4 }], files: [{ name: "shot.png", kind: "image" }, { name: "a.md", kind: "file" }] });
-});
-
 describe("a message in the chat", () => {
   const said = (id: string, text: string, letterId?: string): Block => ({ id, role: "user", text, ...(letterId && { letterId }) });
   const chat = (...blocks: Block[]) =>
@@ -155,4 +149,22 @@ it("asks what waits in a chat once, and again after crewd says it changed", asyn
   expect(fake.letters).toBe(0);
   await look("b");
   expect(fake.letters).toBe(1);
+});
+
+it("keeps what was read where it is until the chat has had the time to show it", async () => {
+  const held = () => (useComposing.getState().letters["x"] ?? []).map(({ id }) => id);
+  const change = async (...ids: string[]) => {
+    fake.pending = ids.map((id) => ({ id, text: id, from: { kind: "user" }, queue: "waiting" }));
+    fake.on["mailbox-changed"]!({ sessionId: "x" });
+    await vi.advanceTimersByTimeAsync(1);
+  };
+  const leave = watchLetters("x");
+  await change("1", "2", "3");
+  await change("2", "3");
+  expect(held()).toEqual(["1", "2", "3"]);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(held()).toEqual(["2", "3"]);
+  await change();
+  leave();
+  fake.pending = [];
 });

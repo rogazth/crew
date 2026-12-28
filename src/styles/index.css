@@ -32,7 +32,11 @@
   --color-lit: color-mix(in srgb, var(--card), var(--t1) 5%);
   --color-info: var(--info);
   --color-bad: var(--bad);
+  --color-use-cpu: var(--use-cpu);
+  --color-use-memory: var(--use-memory);
+  --color-use-disk: var(--use-disk);
   --color-line: var(--line);
+  --color-frame: var(--frame);
 
   /* r1 inside a control, r2 a control or a row, r3 a surface. */
   --radius-r1: 5px;
@@ -52,6 +56,8 @@
   --text-mini--line-height: 15px;
   --text-small: 12.5px;
   --text-small--line-height: 16px;
+  --text-code: 12.5px; /* a block or a field of code; in a line it is 0.88em */
+  --text-code--line-height: 20px;
   --text-label: 13px;
   --text-label--line-height: 16px;
   --text-body: 13.5px;
@@ -63,6 +69,9 @@
   --text-dialog: 19px;
   --text-dialog--line-height: 28px;
   --text-dialog--letter-spacing: -0.01em;
+  --text-title: 24px;
+  --text-title--line-height: 32px;
+  --text-title--letter-spacing: -0.01em;
 
   --ease-out: var(--ease);
 }

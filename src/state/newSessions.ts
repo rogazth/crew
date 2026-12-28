@@ -7,6 +7,7 @@ import { choiceOf } from "../lib/models";
 import { samePick, saysNothing, UNNAMED } from "../lib/newSession";
 import type { Session } from "../lib/types";
 import { openChatDraft, send, sendWaiting } from "./composer";
+import { blankOf, forgetBlank, keepBlank, useBlanks } from "./blanks";
 import { followDraft } from "./draftFiles";
 import { draftOf, hasDraft, isBlank, moveDraft, startDraft, useDrafts } from "./drafts";
 import { passField, toField } from "./fieldFocus";
@@ -15,15 +16,16 @@ import { agentsOn, choose, readInstalled, useAgents } from "./models";
 import { firstAccess, pickWhere, readPicks } from "./picks";
 import { changeSession, dropSession, onSessionsGone, onSessionsLost, putSession, relist, useSessions } from "./sessions";
 import { pickOn, soon } from "./startPick";
-import { openSession, sessionTab, useTabs, type TabSide } from "./tabs";
+import { openNewTab, openSession, sessionTab, sidesOf, useTabs, type TabSide } from "./tabs";
 import { isOpen, openIn, swapTabs } from "./tabSwap";
 import { awaitOne, changeUnsaid, forgetUnsaid, keepUnsaid, unsaidNow, useUnsaid, type Unsaid } from "./unsaid";
 import { useWorkspaces } from "./workspaces";
 import { readTrees } from "./worktrees";
 
 /**
- * A new session is shown as soon as it is asked for, under an id of this window's, and made on its machine meanwhile. Once made it takes that
- * one's place (`become`): its tab, its words, its page, all but the id. Moving it to another machine or folder is making another in its place.
+ * A new session is shown as soon as it is asked for, under an id of this window's, and is made on its machine once something is written in it. Then
+ * the one its machine made takes that one's place (`become`): its tab, its words, its page, all but the id. Moving it to another machine or folder
+ * is another in its place too.
  */
 
 /** Why each could not be made. */
@@ -60,6 +62,7 @@ function become(from: string, to: string, next: Unsaid, row: Session) {
   putSession(row, next.made ? next.envId : null);
   moveDraft(from, to);
   followDraft(to, envId, next.envId);
+  if (blankOf(next.workspaceId) === from) keepBlank(next.workspaceId, to);
   sayNotMade(from, null);
   forgetUnsaid(from);
   swapTabs(sessionTab(from).key, sessionTab(to));
@@ -90,6 +93,24 @@ async function fit(id: string) {
   const fits = { ...now.choice, ...pick, ...(guess && { autonomy: firstAccess() }) };
   changeUnsaid(id, { choice: fits });
   changeSession(id, (row) => ({ ...row, ...fits }));
+}
+
+/** Has one that nobody wrote in ready to be made: it shows what it would run with there. */
+const ready = (id: string) =>
+  fit(id).then(
+    () => sayNotMade(id, null),
+    (failure: unknown) => unsaidNow(id)?.waits && sayNotMade(id, failureText(failure)),
+  );
+
+/** Something is written in one that waited: it has a tab of its own from here on, and its machine makes it. */
+function began(id: string) {
+  const { workspaceId } = unsaidNow(id)!;
+  changeUnsaid(id, { waits: false });
+  if (blankOf(workspaceId) === id) {
+    swapTabs("new", sessionTab(id), workspaceId, "middle");
+    forgetBlank(workspaceId);
+  }
+  void make(id);
 }
 
 const making = new Set<string>();
@@ -129,6 +150,15 @@ async function make(id: string) {
   }
 }
 
+/** Closed with words nobody sent: no session stays for them. They wait, on no list, for its tab to be opened again, and it is made then. */
+function shelve(id: string, held: Unsaid) {
+  const next = crypto.randomUUID();
+  const unsaid = { ...held, made: false, listed: false };
+  placeSession(next, held.envId);
+  become(id, next, unsaid, rowOf(next, unsaid));
+  remove(id, held);
+}
+
 /** Its tab was closed. With nothing written it goes, if crewd says that nothing is lost with it. */
 async function settle(id: string) {
   const written = await hasDraft(id);
@@ -136,7 +166,11 @@ async function settle(id: string) {
   if (!held || isOpen(id)) return;
   // What is written waits for it to be made.
   if (!held.made) return written ? undefined : remove(id, held);
-  if (written) return changeUnsaid(id, { listed: true });
+  if (written) {
+    const draft = draftOf(useDrafts.getState(), id);
+    // One that could not be read may hold anything, and one sent from is a session already.
+    return !isBlank(draft) && draft.out.length === 0 && !eager.has(id) ? shelve(id, held) : changeUnsaid(id, { listed: true });
+  }
   const free = await client.request<boolean>("session_is_disposable", { id }, held.envId).catch(() => null);
   // Not known: it is asked again once its machine is back.
   if (free === null || isOpen(id) || !unsaidNow(id)) return;
@@ -155,10 +189,10 @@ async function again(id: string) {
 
 /** Tries again to make one, reaching for its machine now. */
 export function tryAgain(id: string) {
-  const { envId, made } = unsaidNow(id) ?? {};
+  const { envId, made, waits } = unsaidNow(id) ?? {};
   const link = envId && linkOf(envId);
   if (link && link.status !== "online") reconnect(link.id);
-  if (made === false) void make(id);
+  if (made === false) void (waits ? ready(id) : make(id));
 }
 
 /** Whether nothing is written in one, nor on its way. */
@@ -170,6 +204,9 @@ const isEmpty = (id: string) => {
 /** One that waited since starts with what a new one would now, if nobody picked anything for it. */
 async function freshen(id: string) {
   const { envId, choice, guess } = unsaidNow(id)!;
+  const link = linkOf(envId);
+  // It can't be told now.
+  if (link && isOff(link)) return;
   const pick = guess && (await pickOn(envId));
   if (!pick || unsaidNow(id)?.choice !== choice) return;
   // With no model named it has its provider's own already.
@@ -179,18 +216,51 @@ async function freshen(id: string) {
   changeUnsaid(id, { guess: true });
 }
 
-/** Opens a new session, ready to write in. The one there is, while nothing is written in it. */
-export function newSession(workspaceId: string, side?: TabSide) {
+/** Goes to a side's new tab, with the keys where one writes in it. */
+export const goToNewTab = (workspaceId: string, side: TabSide = "middle") => (side === "middle" ? newSession(workspaceId) : openNewTab(workspaceId, side));
+
+/** Opens the middle's new tab: a new session, ready to write in. The one there is, while nothing is written in it. */
+export function newSession(workspaceId: string) {
   const { rows } = useSessions.getState();
   // Without a row it is only waiting to be deleted.
   const mine = Object.entries(useUnsaid.getState()).flatMap(([id, one]) => (one.workspaceId === workspaceId && rows[id] ? [id] : []));
+  const blank = blankOf(workspaceId);
+  const empty = blank ?? mine.find(isEmpty);
   // One that could not be made and was closed with something written is on no list: this is the way back to it.
-  const held = mine.find(isEmpty) ?? mine.find((id) => !unsaidNow(id)!.made && !isOpen(id));
-  const id = held ?? begin(workspaceId);
-  openSession(workspaceId, id, side);
+  const held = empty ?? mine.find((id) => !unsaidNow(id)!.made && !isOpen(id));
+  const has = held !== undefined && held !== blank;
+  if (has) openSession(workspaceId, held);
+  else openNewTab(workspaceId);
+  const id = has ? held : seat(workspaceId);
   toField(id);
-  if (unsaidNow(id)!.made) void freshen(id);
-  else void make(id);
+  const { made, waits } = unsaidNow(id)!;
+  if (made) void freshen(id);
+  else void (waits ? ready(id) : make(id));
+}
+
+const hasNewTab = (workspaceId: string) => sidesOf(useTabs.getState(), workspaceId).middle.tabs.some(({ kind }) => kind === "new");
+
+/** The one a workspace's new tab shows, begun if there is none. */
+function seat(workspaceId: string): string {
+  const held = blankOf(workspaceId);
+  if (held && unsaidNow(held)?.waits && useSessions.getState().rows[held]) return held;
+  const id = begin(workspaceId);
+  keepBlank(workspaceId, id);
+  void ready(id);
+  return id;
+}
+
+/** The workspace on screen has one as soon as its strip has a new tab, before it is drawn. */
+function seatShown() {
+  const { activeId } = useWorkspaces.getState();
+  if (activeId && hasNewTab(activeId)) seat(activeId);
+}
+
+/** Those whose tab went, or that another one took, are let go of: nothing was written in them. */
+function unseat() {
+  for (const workspaceId of Object.keys(useBlanks.getState())) if (!hasNewTab(workspaceId)) forgetBlank(workspaceId);
+  const seated = new Set(Object.values(useBlanks.getState()));
+  for (const [id, one] of Object.entries(useUnsaid.getState())) if (one.waits && !seated.has(id) && !isOpen(id) && isEmpty(id)) remove(id, one);
 }
 
 function begin(workspaceId: string): string {
@@ -199,7 +269,7 @@ function begin(workspaceId: string): string {
   const { installed } = agentsOn(useAgents.getState(), env);
   const choice = { ...(pickWhere(installed) ?? pickWhere(null)!), autonomy: firstAccess() };
   startDraft(id);
-  show(id, { workspaceId, envId: env, worktree: null, choice, guess: true, made: false, listed: false });
+  show(id, { workspaceId, envId: env, worktree: null, choice, guess: true, made: false, waits: true, listed: false });
   return id;
 }
 
@@ -223,7 +293,7 @@ export async function placeNew(id: string, where: { envId: string; worktree: str
   placeSession(next, where.envId);
   become(id, next, unsaid, rowOf(next, unsaid));
   if (held.made) remove(id, held);
-  await make(next);
+  await (unsaid.waits ? ready(next) : make(next));
 }
 
 /** Sends what is written, as soon as there is a session to send it to. */
@@ -235,6 +305,8 @@ export function sendWritten(id: string) {
 }
 
 export function startNewSessions() {
+  // Its words were kept, so it does not wait: or it is gone with the tab it was in.
+  unseat();
   for (const [id, unsaid] of Object.entries(useUnsaid.getState())) {
     show(id, unsaid);
     void openChatDraft(id);
@@ -251,18 +323,30 @@ export function startNewSessions() {
     // Something was said in it another way, or it was given a name.
     for (const id of Object.keys(useUnsaid.getState())) if (rows[id] && (!saysNothing(rows[id]) || rows[id].name !== UNNAMED)) forgetUnsaid(id);
   });
+  useDrafts.subscribe(() => {
+    for (const [id, one] of Object.entries(useUnsaid.getState())) if (one.waits && !isEmpty(id)) began(id);
+  });
   useTabs.subscribe(({ strips }, before) => {
     if (strips === before.strips) return;
+    seatShown();
+    // Not while the others still hear of this change: it is one more.
+    queueMicrotask(unseat);
     const ids = Object.keys(useUnsaid.getState());
     if (ids.length === 0) return;
     const [now, was] = [openIn(strips), openIn(before.strips)];
-    for (const id of ids) if (was.has(id) && !now.has(id)) void settle(id);
+    for (const id of ids) {
+      if (was.has(id) && !now.has(id)) void settle(id);
+      // Back after it was closed with words: after whoever opened it is done with it.
+      else if (!was.has(id) && now.has(id) && unsaidNow(id)?.waits === false) queueMicrotask(() => void make(id));
+    }
   });
   onConnected((env) => {
-    for (const [id, { envId, made, listed }] of Object.entries(useUnsaid.getState())) {
+    for (const [id, { envId, made, waits, listed }] of Object.entries(useUnsaid.getState())) {
       if (envId !== env) continue;
-      if (!made) void make(id);
-      else if (!listed && !isOpen(id)) void settle(id);
+      if (!made) {
+        if (waits) void ready(id);
+        else if (isOpen(id) || eager.has(id)) void make(id);
+      } else if (!listed && !isOpen(id)) void settle(id);
     }
   });
   useWorkspaces.subscribe(({ list, activeId }, before) => {
@@ -271,8 +355,13 @@ export function startNewSessions() {
         const now = newIdOf(workspaceId);
         if (!now) continue;
         changeUnsaid(id, { workspaceId: now });
+        if (blankOf(workspaceId) === id) {
+          forgetBlank(workspaceId);
+          keepBlank(now, id);
+        }
         changeSession(id, (row) => ({ ...row, workspaceId: now }));
       }
+    seatShown();
     if (activeId && activeId !== before.activeId) requestIdleCallback(() => readAhead(activeId));
   });
 }

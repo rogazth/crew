@@ -12,6 +12,8 @@ const SHOWN_AT = 1 / 3;
 const MOVES = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
 /** Words that were looked for are in plain sight clear of the bar they were typed in, and of the end of the view. */
 const CLEAR = { top: 56, bottom: 24 };
+/** A scroll this long after the person's last move is not theirs. */
+const THEIRS_MS = 500;
 /** Something opened by hand moves what is under it for this long, and the view stays. */
 const OPENING_MS = 300;
 
@@ -79,7 +81,9 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
   const list = view.firstElementChild!;
   let atEnd = from === null;
   let top = 0;
+  let tall = 0;
   let opened = -Infinity;
+  let movedAt = -Infinity;
   let away = false;
   let held: { row: HTMLElement; offset: number } | null = null;
   /** The message it was opened at. It stays where it was put, whatever comes, until the person moves. */
@@ -125,6 +129,9 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
   const settle = () => (atEnd ? toEnd() : putRight());
 
   const scrolled = () => {
+    // Rows come out lower than they were taken to be, and the browser goes up with them: a reader at the end is still there.
+    if (atEnd && view.scrollHeight < tall && performance.now() - movedAt > THEIRS_MS) toEnd();
+    tall = view.scrollHeight;
     // What is written between two frames moves the end away from a reader who did not move: only going up leaves it.
     if (!shown && (view.scrollTop < top - 1 || left() <= AT_END)) atEnd = isAtEnd();
     // The browser holds the lines still anywhere but at the very top.
@@ -133,7 +140,10 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
     hold();
     look();
   };
-  const moved = () => (shown = null);
+  const moved = () => {
+    shown = null;
+    movedAt = performance.now();
+  };
   const pressed = (event: Event) => {
     if ((event.target as Element).closest("[aria-expanded]")) opened = performance.now();
   };
@@ -160,7 +170,8 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
   view.addEventListener("scroll", scrolled, { passive: true });
   view.addEventListener("click", pressed, true);
   for (const move of MOVES) view.addEventListener(move, moved, { passive: true });
-  grew.observe(list);
+  // With its padding: the room at its end grows for what is said over the composer.
+  grew.observe(list, { box: "border-box" });
   grew.observe(view);
 
   /** Far from the screen a row is not laid out, and its words are nowhere. */

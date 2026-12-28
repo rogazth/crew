@@ -1,0 +1,3 @@
+# One rustc or link per core (20 on altair) filled its 15 GB: 10.7 GB at the peak, 27 Dec 2026.
+[build]
+jobs = 4

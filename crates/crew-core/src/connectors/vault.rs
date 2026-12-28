@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn grants_survive_a_restart_in_a_file_only_the_user_can_read() {
-        let dir = std::env::temp_dir().join(format!("cv-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("cv-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("vault.json");
         FileVault::new(path.clone()).put("a1", &grant("rt-1")).unwrap();
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     #[ignore = "writes to the login keychain"]
     fn the_keychain_takes_the_old_file_and_keeps_its_grants() {
-        let dir = std::env::temp_dir().join(format!("cv-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("cv-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("vault.json");
         FileVault::new(file.clone()).put("old", &grant("rt-old")).unwrap();

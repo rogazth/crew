@@ -303,7 +303,7 @@ mod tests {
     use super::*;
 
     fn decode(body: &str) -> Vec<Block> {
-        let dir = std::env::temp_dir().join(format!("crew-grok-history-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-grok-history-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("updates.jsonl");
         std::fs::write(&path, body).expect("write");
@@ -355,7 +355,9 @@ mod tests {
         let ran = tool(&blocks, "echo hi-from-tool");
         assert_eq!(ran.name, "bash");
         assert_eq!(ran.status, ToolStatus::Completed);
-        let Some(ToolDetail::Command { command, exit_code, output }) = ran.detail else { panic!("command: {:?}", ran.detail) };
+        let Some(ToolDetail::Command { command, exit_code, output, .. }) = ran.detail else {
+            panic!("command: {:?}", ran.detail)
+        };
         assert_eq!(command, "echo hi-from-tool");
         assert_eq!(exit_code, Some(0));
         assert_eq!(output.as_deref(), Some("hi-from-tool\n"));
@@ -439,7 +441,7 @@ mod tests {
             "{\"timestamp\":1,\"method\":\"_x.ai/session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"hook_execution\"}}}\n",
         );
         assert!(quiet.is_empty());
-        let dir = std::env::temp_dir().join(format!("crew-grok-empty-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-grok-empty-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("updates.jsonl");
         std::fs::write(
@@ -459,7 +461,7 @@ mod tests {
 
     #[test]
     fn the_tail_starts_on_a_message_and_earlier_calls_stay_settled() {
-        let dir = std::env::temp_dir().join(format!("crew-grok-tail-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-grok-tail-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("updates.jsonl");
         std::fs::write(&path, include_str!("../../tests/fixtures/grok/history-updates.jsonl")).unwrap();

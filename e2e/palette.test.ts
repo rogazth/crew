@@ -51,8 +51,8 @@ test("the keys go through every group and round, and come back to where they wer
   await field().waitFor();
   assert.deepEqual(await palette().getByRole("group").evaluateAll((all) => all.map((group) => group.ariaLabel)), ["Actions", "Go to", "Recent", "Window"]);
   const first = await lit();
-  assert.equal(first, "New session");
-  assert.deepEqual(await titles("Actions"), ["New session", "New bot", "New browser tab", "New terminal", "New service", "New workspace"]);
+  assert.equal(first, "New tab");
+  assert.deepEqual(await titles("Actions"), ["New tab", "New bot", "New browser tab", "New terminal", "New routine", "New service", "New workspace"]);
   assert.deepEqual((await titles("Recent")).toSorted(), ["Alpha", "Beta"]);
   assert.equal((await titles("Window"))[0], "Hide the sidebar");
   await press("Tab");
@@ -100,13 +100,14 @@ test("it opens a place, and a draft in it", async () => {
   await press("Enter");
   await crew.window.getByRole("region", { name: "New service", exact: true }).getByRole("button", { name: "Save", exact: true }).waitFor();
   await stripIs("Tabs", "[Services]");
-  // A bot runs a routine, and there is none.
   await open();
   await type("new");
   await option("New service").waitFor();
-  assert.equal(await option("New routine").count(), 0);
-  await press(`${MOD}+w`);
-  await closed();
+  // It is made over what one is doing.
+  await option("New routine").click();
+  const name = crew.window.getByRole("dialog", { name: "New routine", exact: true }).getByRole("textbox", { name: "Name" });
+  await waitFor(() => name.evaluate((el) => el === document.activeElement), { message: "the keys are in its name" });
+  await press("Escape");
   await stripIs("Tabs", "[Services]");
 });
 

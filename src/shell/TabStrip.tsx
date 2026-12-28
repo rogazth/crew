@@ -30,15 +30,17 @@ type Props = {
   onHold: (press: Press<HTMLElement>, key: string) => void;
   /** What a right click on a tab opens (kit's MenuPopup). */
   menu: (key: string) => ReactNode;
+  /** What its + makes. */
+  newName: string;
   /** Null while the new tab is the open one: a strip has one at most. */
   onNew: (() => void) | null;
 };
 
 /**
- * A strip of tabs, in the middle and in the right panel. Each is as wide as its name; short of room names shrink, then the strip
+ * A strip of tabs, in the middle and in the right panel. Each is as wide as its name; short of room names shrink and end in a fade, then the strip
  * scrolls. Its fades and its arrows follow the scroll in CSS (shell.css), and the drag moves its tabs (tabDrag.ts): neither draws.
  */
-export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onHold, menu, onNew }: Props) {
+export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onHold, menu, newName, onNew }: Props) {
   const measure = useMeasure();
   const sizes = tabs.map((tab) => measure(tab.name, closable));
   const [box, goal, room] = useRoom(total(sizes.map((size) => size.least)), total(sizes.map((size) => size.whole)));
@@ -95,7 +97,7 @@ export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onH
             style={held ? { paddingRight: INSET + held.tail } : undefined}
           >
             {tabs.map((tab, index) => (
-              <TabButton key={tab.key} tab={tab} width={widths[index]!} open={tab.key === active} closable={closable} onSelect={onSelect} onClose={closeHere} onHold={onHold} />
+              <TabButton key={tab.key} tab={tab} width={widths[index]!} cut={widths[index]! < sizes[index]!.needs} open={tab.key === active} closable={closable} onSelect={onSelect} onClose={closeHere} onHold={onHold} />
             ))}
           </ContextMenu.Trigger>
           {on !== null && menu(on)}
@@ -104,7 +106,7 @@ export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onH
         <Arrow back onClick={() => turn(-1)} />
         <Arrow onClick={() => turn(1)} />
         <span className="win-tabs-new">
-          <IconButton icon="plus" label="New tab" disabled={!onNew} onClick={() => onNew?.()} />
+          <IconButton icon="plus" label={newName} disabled={!onNew} onClick={() => onNew?.()} />
         </span>
       </div>
     </div>
@@ -114,17 +116,23 @@ export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onH
 function TabButton({
   tab,
   width,
+  cut,
   open,
   closable,
   onSelect,
   onClose,
   onHold,
-}: { tab: StripTab; width: number; open: boolean } & Pick<Props, "closable" | "onSelect" | "onClose" | "onHold">) {
+}: { tab: StripTab; width: number; /** Its name does not fit. */ cut: boolean; open: boolean } & Pick<Props, "closable" | "onSelect" | "onClose" | "onHold">) {
   return (
     <div
       data-tab={tab.key}
+      data-by-scroll
       style={{ width }}
       className={`group relative h-7 flex-none rounded-r2 transition-colors duration-120 ${open ? "bg-card shadow-lift" : "hover:bg-hover"}`}
+      // On Linux the middle button pastes too, and by then the keys are in the field of the tab that comes next.
+      onMouseUp={(event) => {
+        if (event.button === 1) event.preventDefault();
+      }}
       onAuxClick={(event) => {
         if (event.button === 1 && closable) onClose(tab.key);
       }}
@@ -138,19 +146,19 @@ function TabButton({
         onPointerDown={(press) => onHold(press, tab.key)}
         onClick={() => onSelect(tab.key)}
         onDoubleClick={() => tab.onKeep?.()}
-        className={`flex size-full items-center gap-1.5 rounded-r2 pl-2.5 whitespace-nowrap transition-colors duration-120 group-hover:text-t1 ${closable ? "pr-6.5" : "pr-2.5"} ${open ? "text-t1" : "text-t2"}`}
+        className={`flex size-full items-center gap-1.5 rounded-r2 pl-2.5 whitespace-nowrap transition-colors duration-120 group-hover:text-t1 ${closable ? "pr-5" : "pr-2.5"} ${open ? "text-t1" : "text-t2"}`}
       >
         <span className="grid w-4 flex-none grid-cols-[100%] place-items-center">{tab.lead}</span>
-        <span className={`min-w-0 truncate ${tab.onKeep ? "-mr-[3px] pr-[3px] italic" : ""}`}>{tab.name}</span>
+        <span className={`min-w-0 overflow-hidden ${cut ? "mask-r-from-[calc(100%-14px)]" : ""} ${tab.onKeep ? "-mr-[3px] pr-[3px] italic" : ""}`}>{tab.name}</span>
       </button>
-      {tab.end && <span className="pointer-events-none absolute top-1 right-[3px] grid size-5 place-items-center transition-opacity duration-120 group-hover:opacity-0">{tab.end}</span>}
+      {tab.end && <span className="peer pointer-events-none absolute top-1 right-px grid size-5 place-items-center transition-opacity duration-120 group-hover:opacity-0">{tab.end}</span>}
       {closable && (
         <button
           type="button"
           tabIndex={-1}
           aria-label={`Close ${tab.name}`}
           onClick={() => onClose(tab.key)}
-          className="absolute top-1 right-[3px] grid size-5 place-items-center rounded-r1 text-t2 opacity-0 transition-opacity duration-120 group-hover:opacity-100 hover:bg-on hover:text-t1"
+          className={`absolute top-1.5 right-[3px] grid size-4 place-items-center rounded-r1 text-t3 transition-[opacity,color,background-color] duration-120 before:absolute before:-inset-y-1.5 before:-right-[3px] before:left-0 hover:bg-on hover:text-t1 ${open ? "peer-[:not(:empty)]:not-group-hover:opacity-0" : "not-group-hover:opacity-0"}`}
         >
           <Icon name="x" size={12} />
         </button>

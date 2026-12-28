@@ -29,6 +29,7 @@ import {
 import { chromiumUserAgent } from "./browser/identity";
 import { openExternal } from "./external";
 import { release, sha } from "./build-info";
+import { registerCarryIpc } from "./carry";
 import { connectAgent, launchdStandIn, tailLog, unloadAgent, type AgentLink } from "./daemon-agent";
 import { RELOAD_WINDOW_MS, RELOADS, tries, watchedApp } from "./recovery";
 import { decideLaunch, translocated, TRANSLOCATED_NOTICE, type Outcome } from "./daemon-agent-plan";
@@ -109,12 +110,12 @@ async function connectDaemon(): Promise<string | null> {
     return null;
   }
   if (!app.isPackaged) {
-    await startDaemon().catch((error: unknown) => Promise.reject(new Error(`Could not start crewd: ${reason(error)}`)));
+    await startDaemon().catch((error: unknown) => Promise.reject(new Error(`Could not start the background service: ${reason(error)}`)));
     return null;
   }
   const uid = process.getuid?.() ?? 0;
   const viaAgent: Outcome = translocated(process.resourcesPath)
-    ? { ok: false, error: `Crew runs from App Translocation (${process.resourcesPath})`, notice: TRANSLOCATED_NOTICE }
+    ? { ok: false, error: `The app runs from App Translocation (${process.resourcesPath})`, notice: TRANSLOCATED_NOTICE }
     : await attempt(async () => {
         agent = await connectAgent({
           crewd: crewdPath(),
@@ -126,7 +127,7 @@ async function connectDaemon(): Promise<string | null> {
           // gone, so the window starts over, as it does when dev restarts its child.
           onNewDaemon: () => win?.reload(),
           onMismatch: (message) => {
-            if (Notification.isSupported()) new Notification({ title: "Crew", body: message }).show();
+            if (Notification.isSupported()) new Notification({ title: "Background service", body: message }).show();
           },
           app: watchedApp(process.pid, process.execPath),
         });
@@ -192,7 +193,8 @@ function csp(): string {
     // crew-icon: is a connector's logo, from the app's cache (icons.ts).
     "img-src 'self' data: blob: crew-file: crew-icon: https://www.google.com https://*.gstatic.com",
     "font-src 'self' data:",
-    "media-src 'self'",
+    // A sound or a video of a file tab, read a part at a time.
+    "media-src 'self' blob: crew-file:",
     `connect-src ${connect}`,
     "object-src 'none'",
     "base-uri 'self'",
@@ -233,6 +235,16 @@ function parseInfo(line: string): DaemonInfo | null {
   return null;
 }
 
+/** What crewd says instead of the handshake when it cannot start, for whoever opened Crew to read. */
+function parseFailure(line: string): string | null {
+  try {
+    const { error } = JSON.parse(line) as { error?: unknown };
+    return typeof error === "string" ? error : null;
+  } catch {
+    return null;
+  }
+}
+
 function ignoreStdout(proc: Daemon): void {
   proc.stdout.removeAllListeners();
   proc.stdout.resume();
@@ -249,6 +261,8 @@ function readInfo(proc: Daemon): Promise<DaemonInfo> {
       reject(error);
     };
     lines.on("line", (line) => {
+      const why = parseFailure(line);
+      if (why) fail(new Error(why));
       const parsed = parseInfo(line);
       if (!parsed || settled) return;
       settled = true;
@@ -312,7 +326,7 @@ async function startDaemon(): Promise<void> {
     void exited.then((error) => {
       if (stopping || restartingChild) return;
       void recover(error).catch((retryError) => {
-        dialog.showErrorBox("Crew", String(retryError));
+        dialog.showErrorBox("The background service stopped", String(retryError));
         app.quit();
       });
     });
@@ -349,7 +363,7 @@ async function stopDaemon(): Promise<void> {
 async function restartLocalDaemon(): Promise<void> {
   trace.info("daemon.restart_requested", { via: agent ? "agent" : "child" });
   if (agent) return agent.restart();
-  if (stopping) throw new Error("Crew is quitting");
+  if (stopping) throw new Error("The app is quitting");
   if (starting) await starting.catch(() => {});
   restartingChild = true;
   try {
@@ -403,7 +417,7 @@ function restartOnRebuild(): void {
 async function localDaemonLogs(): Promise<string> {
   const file = path.join(app.getPath("userData"), "crewd.log");
   const text = await tailLog(file);
-  if (!agent && text.startsWith("No log at")) return "crewd runs as a child of this Crew and writes to its console, not to a file.";
+  if (!agent && text.startsWith("No log at")) return "The background service runs inside the app here and writes to its console, not to a file.";
   return text;
 }
 
@@ -520,9 +534,9 @@ function watchRenderer(contents: Electron.WebContents): void {
     const owner = BrowserWindow.fromWebContents(contents);
     const ask = {
       type: "warning" as const,
-      message: "Crew's window keeps closing unexpectedly.",
+      message: "The window keeps closing unexpectedly.",
       detail: "Your sessions and bots keep working in the background.",
-      buttons: ["Try Again", "Quit Crew"],
+      buttons: ["Try again", "Quit"],
       defaultId: 0,
       cancelId: 0,
     };
@@ -584,7 +598,7 @@ function watchProcessFailures(): void {
 function registerIpc(): void {
   ipcMain.handle("daemon-info", () => {
     const current = daemonInfo();
-    if (!current) throw new Error("Crew daemon is not running");
+    if (!current) throw new Error("The background service is not running");
     return current;
   });
   ipcMain.handle("dialog-open", async (event, opts: OpenOptions = {}) => {
@@ -630,6 +644,7 @@ function registerIpc(): void {
   registerNotifyIpc(() => win, createWindow);
   registerBrowserIpc();
   registerFileIpc();
+  registerCarryIpc();
   registerRemoteIpc(daemonInfo, { restart: restartLocalDaemon, logs: localDaemonLogs });
   registerLoginItemIpc();
   registerAppInfoIpc();
@@ -739,7 +754,7 @@ app.whenReady().then(async () => {
   try {
     notice = await connectDaemon();
   } catch (error) {
-    dialog.showErrorBox("Crew", reason(error));
+    dialog.showErrorBox("Could not start", reason(error));
     app.quit();
     return;
   }
@@ -749,12 +764,12 @@ app.whenReady().then(async () => {
   createWindow();
   setTimeout(launch.settle, SETTLED_MS).unref();
   if (launch.safeStart && Notification.isSupported()) {
-    new Notification({ title: "Crew", body: "Crew closed unexpectedly while starting. Your pages wait until you open them." }).show();
+    new Notification({ title: "Closed unexpectedly while starting", body: "Your pages wait until you open them." }).show();
   }
   // The menu bar extra opens a session the way a banner's click does.
   if (!e2e) startMenuBar((target) => openTarget(() => win, createWindow, target));
   // Crew works as before; the user only needs to know quitting stops things.
-  if (notice && Notification.isSupported()) new Notification({ title: "Crew", body: notice }).show();
+  if (notice && Notification.isSupported()) new Notification({ title: "Background service", body: notice }).show();
   // Agents drive pages through main, over connections of its own, and only while the window says they may.
   const offered = offerBrowser({ info: daemonInfo, machines: () => remoteMachines(daemonInfo), onMachinesChanged });
   app.once("will-quit", () => offered.stop());

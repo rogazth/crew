@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedAt, askedOf, closest, commandsFor, follow, named, namesIn, unlinked, withLinks } from "./composing";
+import { askedAt, askedOf, canName, closest, commandsFor, filesIn, follow, named, namesIn, unlinked, withLinks } from "./composing";
 import type { CommandEntry } from "./protocol";
 
 const people = [
@@ -97,9 +97,22 @@ describe("commands and skills", () => {
   const names = (query: string, first: boolean) => commandsFor(entries, query, first).map(({ name }) => name);
 
   it("offer a command only as the first word, and what came with the CLI last", () => {
-    expect(names("", true)).toEqual(["model", "compact", "writing", "builtin"]);
-    expect(names("", false)).toEqual(["model", "writing", "builtin"]);
+    expect(names("", true)).toEqual(["compact", "writing", "builtin"]);
+    expect(names("", false)).toEqual(["writing", "builtin"]);
     expect(names("prose", false)).toEqual(["writing"]);
+  });
+
+  it("leave out what the composer has a control for, whoever would run it", () => {
+    const own: CommandEntry[] = ["model", "permissions", "effort"].map((name) => ({ name, description: "", kind: "command" }));
+    expect(commandsFor([...entries, ...own], "", true).map(({ name }) => name)).toEqual(["compact", "writing", "builtin"]);
+    expect(names("mod", true)).toEqual([]);
+    expect(askedOf("/permissions", own)).toEqual({ command: "permissions" });
+  });
+
+  it("offer a bot its skills, and nothing where it has none", () => {
+    const own: CommandEntry[] = ["model", "effort", "access", "fast"].map((name) => ({ name, description: "", kind: "crew" }));
+    expect(commandsFor(own, "", true)).toEqual([]);
+    expect(commandsFor([...own, { name: "writing", description: "", kind: "skill" }], "", true).map(({ name }) => name)).toEqual(["writing"]);
   });
 
   it("let one that is not offered be sent once it is whole", () => {
@@ -110,4 +123,12 @@ describe("commands and skills", () => {
     expect(askedOf("/compact and use /writing, then /writing.", entries)).toEqual({ command: "compact", skills: ["writing"] });
     expect(askedOf("please /compact, /model or /other", entries)).toEqual({});
   });
+});
+
+it("tells a file that is named from a word with an at sign", () => {
+  expect(filesIn("see @src/a.ts, @readme.md. and @.env").map(({ path }) => path)).toEqual(["src/a.ts", "readme.md", ".env"]);
+  expect(filesIn("ask @someone, me@mail.com or @Lead two")).toEqual([]);
+  expect(canName("src/a.ts")).toBe(true);
+  expect(canName("my notes/a.ts")).toBe(false);
+  expect(canName("año.md")).toBe(false);
 });

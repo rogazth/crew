@@ -10,17 +10,17 @@ describe("failureText", () => {
     ["Permission denied (os error 13)", /permission/],
     ["No such file or directory (os error 2)", /isn’t there/],
     ["Connection refused (os error 61)", /Couldn’t connect/],
-    ["Unknown method workspace_move", /needs an update/],
-    ["database is locked", /inside Crew/],
-    ['invalid type: string "x", expected u32', /inside Crew/],
-    ["missing field `id`", /inside Crew/],
-    ["", /inside Crew/],
+    ["Unknown method workspace_move", /can’t do that/],
+    ["database is locked", /inside the app/],
+    ['invalid type: string "x", expected u32', /inside the app/],
+    ["missing field `id`", /inside the app/],
+    ["", /inside the app/],
   ])("says %j in plain words", (raw, said) => {
     expect(failureText(new Error(raw))).toMatch(said);
   });
 
   it("hides a fault of the code", () => {
-    expect(failureText(new TypeError("x is undefined"))).toMatch(/inside Crew/);
+    expect(failureText(new TypeError("x is undefined"))).toMatch(/inside the app/);
   });
 
   it("keeps what was written for the person", () => {

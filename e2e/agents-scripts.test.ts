@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { agentAtWork, allowAll, holdBar, type Agent } from "./agents.ts";
-import { html, inPage, keysInPage, launchBrowser, loaded, openPage, over, serveWeb, stripOf, type Web } from "./browser.ts";
+import { closePages, html, inPage, keysInPage, launchBrowser, loaded, openPage, over, serveWeb, type Web } from "./browser.ts";
 import { holdsFor, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
@@ -61,8 +61,7 @@ async function write(text: string) {
 }
 
 beforeEach(async () => {
-  const pages = stripOf(crew).getByRole("tab").and(crew.window.locator(":not([title='New tab'])"));
-  while ((await pages.count()) > 0) await pages.first().click({ button: "middle" });
+  await closePages(crew);
   await openPage(crew, at("/login"));
   await loaded(crew, at("/login"));
   tab = `browser:${await crew.window.locator(".pg[data-shown]").getAttribute("data-page")}`;

@@ -13,6 +13,8 @@ export type Unsaid = {
   guess: boolean;
   /** Its machine has it. Until then its id is only this window's. */
   made: boolean;
+  /** Nobody wrote in it, so no machine was asked for it. */
+  waits?: boolean;
   /** Its tab was closed with something written in it: the lists have it, as any other. */
   listed: boolean;
 };

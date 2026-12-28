@@ -2,22 +2,21 @@ import { Suspense, useEffect, type CSSProperties } from "react";
 import { Palette } from "../features/palette/Palette";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { SettingsSide } from "../features/settings/SettingsSide";
-import { NewWorkspace } from "../features/workspace/new/NewWorkspace";
 import { openNewWorkspace } from "../features/workspace/new/open";
-import { WorkspaceSettings } from "../features/workspace/settings/WorkspaceSettings";
-import { WorkspaceSide } from "../features/workspace/settings/WorkspaceSide";
-import { ahead, useAhead } from "../kit/ahead";
 import { Boundary, FailedPlace } from "../kit/Failed";
 import { IconButton } from "../kit/IconButton";
 import { crewHost } from "../lib/host";
-import { closeOver, leavePeek, startPeek, togglePanel, toggleSidebar, useFrame } from "../state/frame";
+import { closeOver, leavePeek, startPeek, toggleSidebar, useFrame } from "../state/frame";
 import { NARROW, TIGHT, useMedia } from "../state/media";
 import { useSettings } from "../state/settings";
+import { turnRightSide } from "../state/tabs";
 import { closePalette, usePalette } from "../state/palette";
 import { watchSessions } from "../state/sessions";
-import { activeWorkspace, useWorkspaces } from "../state/workspaces";
+import { useWorkspaces } from "../state/workspaces";
 import { BrowserMark } from "./BrowserMark";
+import { Dialogs } from "./Dialogs";
 import { Grip } from "./Grip";
+import "./keysToMiddle";
 import { Over, Sheet } from "./Guard";
 import { Middle } from "./Middle";
 import { Notices } from "./Notices";
@@ -29,9 +28,6 @@ import { Sidebar } from "./Sidebar";
 import { commandOf, IS_MAC, useShortcuts } from "./shortcuts";
 import { WorkspaceTile } from "./WorkspaceTile";
 import "./shell.css";
-
-/** Only there while a workspace is being made. */
-const making = ahead(() => import("./MakingSide").then(({ MakingSide }) => ({ default: MakingSide })));
 
 /** What the palette takes from the shell. Its own keys and those that close a tab close it. */
 const FOR_PALETTE = {
@@ -71,13 +67,10 @@ export function Shell() {
   const narrow = useMedia(NARROW);
   const tight = useMedia(TIGHT);
   const workspaceId = useWorkspaces((state) => state.activeId);
-  const workspace = useWorkspaces(activeWorkspace);
   // Over the middle and the right side, which stay as they are, as wide as they were.
-  const inSettings = useSettings((state) => state.open);
-  const over = useSettings((state) => state.of);
+  const inSettings = useSettings((state) => state.open && state.of === "app");
 
   useShortcuts();
-  useAhead(making);
   useEffect(() => {
     if (workspaceId) watchSessions(workspaceId);
   }, [workspaceId]);
@@ -91,14 +84,13 @@ export function Shell() {
   return (
     <div
       className="win"
-      data-mac={IS_MAC || undefined}
+      data-buttons={(IS_MAC && crewHost() !== undefined) || undefined}
       data-layout={layout}
       data-side={sideOn ? "on" : "off"}
       data-peek={sideOn ? "no" : peek}
       data-panel={panelAt}
       data-moving={moving || undefined}
       data-settings={inSettings || undefined}
-      data-over={over}
       style={{ "--side-width": `${sideWidth}px`, "--panel-width": `${panelWidth}px` } as CSSProperties}
     >
       <main className="win-main" inert={inSettings} onPointerDown={closeOver}>
@@ -113,9 +105,9 @@ export function Shell() {
             </Boundary>
           </div>
           <div inert={!inSettings}>
-            <Boundary what={`side:${over}`} of={over} fallback={(retry) => <SideFailed onRetry={retry} />}>
+            <Boundary what="side:app" fallback={(retry) => <SideFailed onRetry={retry} />}>
               <Suspense fallback={<div className="win-head" />}>
-                {over === "new" ? <making.Part /> : over === "workspace" ? <WorkspaceSide picture={workspace && <WorkspaceTile workspace={workspace} size={18} />} /> : <SettingsSide />}
+                <SettingsSide />
               </Suspense>
             </Boundary>
           </div>
@@ -124,14 +116,8 @@ export function Shell() {
       <aside aria-label="Right side" className="win-panel" inert={panelAt === "off" || inSettings}>
         {workspaceId && <Panel workspaceId={workspaceId} />}
       </aside>
-      <Sheet of="app" label="Settings">
-        {inSettings && over === "app" && <SettingsPage alone={!sideOn} />}
-      </Sheet>
-      <Sheet of="workspace" label="Workspace settings">
-        <WorkspaceSettings alone={!sideOn} />
-      </Sheet>
-      <Sheet of="new" label="New workspace">
-        <NewWorkspace />
+      <Sheet>
+        {inSettings && <SettingsPage alone={!sideOn} />}
       </Sheet>
       <Over what="browser" title="Could not show the browser">
         <Pages />
@@ -151,10 +137,11 @@ export function Shell() {
       </span>
       {workspaceId && !inSettings && (
         <span className="win-switch" data-of="panel">
-          <IconButton icon="panel" label={panelAt === "off" ? "Show the right side" : "Hide the right side"} onClick={() => togglePanel(tight)} />
+          <IconButton icon="panel" label={panelAt === "off" ? "Show the right side" : "Hide the right side"} onClick={turnRightSide} />
         </span>
       )}
       <SearchOver />
+      <Dialogs />
     </div>
   );
 }

@@ -118,6 +118,11 @@ pub struct Hello {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub caps: Vec<String>,
+    /// All a window can ask of it (`crewd/src/methods.rs`). One up to 0.13.1
+    /// does not say, and neither does a daemon to another machine's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub methods: Option<Vec<String>>,
 }
 
 /// In `Hello::caps`: it knows the machines that connect to it by their id
@@ -500,10 +505,15 @@ pub struct DirEntry {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
 pub struct DirListing {
-    /// The folder listed, with `~` expanded.
+    /// The folder listed, where it really is: absolute, with no `..` nor link
+    /// left in it, and through the home as the machine calls it.
     pub path: String,
     pub repo: bool,
     pub entries: Vec<DirEntry>,
+    /// There are more than what is listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub more: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
@@ -936,6 +946,70 @@ pub struct WorkspaceFile {
     pub session_id: Option<String>,
     /// It is no longer on the disk.
     pub missing: bool,
+    /// Its days do not end it. An older crewd leaves this and `expires_at` out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kept: Option<bool>,
+    /// When its days end, in epoch milliseconds; none for one that is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub expires_at: Option<i64>,
+}
+
+/// `library_keep`: for the days of some files not to end them, or to. One let
+/// go of has all its days again from now, so none goes at once.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct LibraryKeep {
+    pub workspace_id: String,
+    pub files: Vec<String>,
+    pub keep: bool,
+}
+
+/// What `library_keep` answers, and `library_undo` takes: the files that
+/// changed, as they were.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct LibraryUndo {
+    pub workspace_id: String,
+    /// Empty: there are no folders yet.
+    #[serde(default)]
+    pub folders: Vec<String>,
+    pub files: Vec<LibraryFileWas>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct LibraryFileWas {
+    pub id: String,
+    /// Null: there are no folders yet.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// With none, it is left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kept: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub expires_at: Option<i64>,
+}
+
+/// What `library_undo` answers: the files it put back.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct LibraryUndone {
+    pub files: Vec<String>,
+}
+
+/// `library-changed`: something was done to a workspace's files.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct LibraryChanged {
+    pub workspace_id: String,
 }
 
 /// `library_place`: where in its conversation a file came, for going there.
@@ -1636,6 +1710,26 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_message: Option<LastMessage>,
+    /// For a subagent, the turn it is on: when it began and its step. Null while it is on none, so a window
+    /// drops the one it had; absent from a daemon that predates it. Its changes come as `session-turn`.
+    #[serde(default)]
+    #[ts(optional, type = "SessionTurn | null")]
+    pub turn: Option<SessionTurn>,
+}
+
+/// A subagent's turn, as a list shows it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct SessionTurn {
+    /// When it began. What arrives while it goes, and what it stops to ask, are part of it.
+    #[ts(type = "number")]
+    pub started_at: i64,
+    /// The step it is at, or the last one while the next has not begun; absent before the first. A block of
+    /// its chat with only what names it: a call without its output, and no text for one that thinks or writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub step: Option<Block>,
 }
 
 /// A chat's last message, as a list shows it under a name.
@@ -2313,6 +2407,7 @@ mod hello_tests {
             boot: None,
             node: Some("n".into()),
             caps: vec![CAP_CENTRAL.into()],
+            methods: None,
         };
         let text = serde_json::to_string(&new).unwrap();
         assert_eq!(text, r#"{"protocol":1,"version":"0.14.0","node":"n","caps":["central-v1"]}"#);

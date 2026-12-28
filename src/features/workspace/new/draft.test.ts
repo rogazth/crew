@@ -24,9 +24,8 @@ vi.mock("../../../lib/drawnPicture", () => ({ drawnPicture: (words: string) => `
 const started: string[] = [];
 vi.mock("../../../state/newSessions", () => ({ newSession: (id: string) => void started.push(id) }));
 
-const { addSources, canCreate, createWorkspace, discardDraft, goInside, goToStep, leaveDraft, machinesOf, nameOf, pickMachine, pickPicture, pictureOf, removeDraft, showPage, toggleSource, turnAccount, typeName, useDraft } = await import("./draft");
+const { addSources, canCreate, createWorkspace, goInside, goToStep, leaveDraft, machinesOf, nameOf, pick, pickMachine, pickPicture, pictureOf, putIn, removeDraft, showPage, turnAccount, typeAbout, typeName, useDraft } = await import("./draft");
 const { closeNewWorkspace, isMaking, openNewWorkspace } = await import("./open");
-const { closeSettings, openSettings, overIs } = await import("../../../state/settings");
 const { useWorkspaces } = await import("../../../state/workspaces");
 
 const get = useDraft.getState;
@@ -37,7 +36,7 @@ beforeEach(() => {
   machines = { several: false, list: [machine("local")] };
   asked.length = 0;
   started.length = 0;
-  closeSettings();
+  closeNewWorkspace();
   useDraft.setState(useDraft.getInitialState(), true);
   useWorkspaces.setState(useWorkspaces.getInitialState(), true);
   answers.workspace_repo_inspect = ({ url, path }: { url?: string; path?: string }) => ({ name: (url ?? path)!.split("/").at(-1), key: url?.replace("https://", "") ?? null, origin: "" });
@@ -66,33 +65,60 @@ describe("the draft of a workspace", () => {
     expect(await addSources([shop, shop, { path: "/home/ana/notes" }])).toBe(false);
     expect(get().drafts).toHaveLength(2);
     expect(get().problem).toBe("Already added as “shop”");
-    await toggleSource(shop);
+    removeDraft(get().drafts[0]!);
     expect(get()).toMatchObject({ problem: null, drafts: [{ found: { name: "notes" } }] });
   });
 
-  it("waits while its page is closed by something else, on the question it was, but for the list to add from", async () => {
+  it("waits while its dialog is closed by something else, on the question it was, but for the list to add from", async () => {
     await addSources([shop]);
-    goToStep("files");
-    showPage("github");
-    openSettings();
+    goToStep("context");
+    showPage("repository");
+    closeNewWorkspace();
     openNewWorkspace();
-    expect(get()).toMatchObject({ step: "files", page: null, drafts: [{ source: shop }] });
+    expect(get()).toMatchObject({ step: "context", page: null, drafts: [{ source: shop }] });
   });
 
-  it("is asked about before it is let go of, unless there is nothing in it", () => {
-    leaveDraft();
-    expect(isMaking()).toBe(false);
-    openNewWorkspace();
+  it("chooses on a page to add from, puts it in at once, and makes nothing with what is pressed right after", async () => {
+    vi.useFakeTimers();
+    const site = { url: "https://github.com/acme/site" };
+    typeName("Tienda");
+    goToStep("context");
+    showPage("repository");
+    pick(shop, false);
+    pick(site, false);
+    pick(shop, false);
+    expect(get()).toMatchObject({ picks: [site], drafts: [] });
+    // The way back lets go of them.
+    showPage(null);
+    expect(get()).toMatchObject({ picks: [], drafts: [] });
+    showPage("folders");
+    pick({ path: "/home/ana/notes" }, true);
+    pick({ path: "/home/ana/trip" }, true);
+    expect(get().picks).toEqual([{ path: "/home/ana/trip" }]);
+    await putIn(get().picks);
+    expect(get()).toMatchObject({ page: null, picks: [], drafts: [{ found: { name: "trip" } }] });
+    expect(canCreate(get())).toBe(false);
+    vi.runAllTimers();
+    expect(canCreate(get())).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("stays on the page with what could not be put in, and says why", async () => {
+    answers.workspace_repo_inspect = ({ url }: { url: string }) => (url === shop.url ? { name: "shop", key: "github.com/acme/shop", origin: "" } : Promise.reject(new Error("Couldn’t open it")));
+    showPage("repository");
+    const lost = { url: "https://github.com/acme/lost" };
+    pick(shop, false);
+    pick(lost, false);
+    await putIn(get().picks);
+    expect(get()).toMatchObject({ page: "repository", picks: [lost], drafts: [{ source: shop }], problem: "Couldn’t open it" });
+  });
+
+  it("is let go of with what is typed in it, and nothing is asked", () => {
     typeName("Tienda");
     leaveDraft();
-    expect(get().asking).toBe(true);
-    expect(isMaking()).toBe(true);
-    // Going on with it is an answer.
-    typeName("Tiendas");
-    expect(get().asking).toBe(false);
-    leaveDraft();
-    discardDraft();
     expect(isMaking()).toBe(false);
+    // It is as it was until it is out of sight.
+    expect(nameOf(get())).toBe("Tienda");
     openNewWorkspace();
     expect(nameOf(get())).toBe("");
   });
@@ -118,6 +144,19 @@ describe("the draft of a workspace", () => {
   });
 });
 
+describe("a draft kept through a reload", () => {
+  it("is on the step it was, also from when that one was called Files and nothing was told", async () => {
+    const kept = new Map([["crew:kept:new-workspace", JSON.stringify({ ...get(), step: "files", typed: "Tienda", about: undefined })]]);
+    vi.stubGlobal("sessionStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: () => {}, removeItem: (key: string) => kept.delete(key) });
+    vi.stubGlobal("window", { sessionStorage, addEventListener: () => {} });
+    vi.resetModules();
+    const again = await import("./draft");
+    expect(again.useDraft.getState()).toMatchObject({ step: "context", typed: "Tienda", about: "" });
+    vi.unstubAllGlobals();
+    vi.stubGlobal("document", { activeElement: null });
+  });
+});
+
 describe("making it", () => {
   it("lists it with the picture of its name, opens it on a new session, and forgets the draft", async () => {
     typeName("  Tienda ");
@@ -131,7 +170,7 @@ describe("making it", () => {
     expect(nameOf(get())).toBe("");
   });
 
-  it("keeps the draft when it fails, and says why, though its page was closed meanwhile", async () => {
+  it("keeps the draft when it fails, and says why, though its dialog was closed meanwhile", async () => {
     answers.workspace_create_new = () => Promise.reject(new Error("The disk is asleep"));
     typeName("Tienda");
     const making = createWorkspace();
@@ -148,19 +187,32 @@ describe("making it", () => {
     await making;
     expect(useWorkspaces.getState()).toMatchObject({ activeId: null, list: [made] });
     expect(started).toEqual([]);
-    expect(overIs("new")).toBe(false);
+    expect(isMaking()).toBe(false);
+  });
+
+  it("is described in the person's words, where it was made", async () => {
+    typeName("Tienda");
+    await createWorkspace();
+    expect(asked.some(([method]) => method === "workspace_profile_save")).toBe(false);
+    openNewWorkspace();
+    typeName("Tienda");
+    typeAbout("  Sells bread online\n");
+    await createWorkspace();
+    expect(asked).toContainEqual(["workspace_profile_save", "local", { id: "w9", description: "Sells bread online", add: [], edit: [], remove: [] }]);
   });
 
   it("stays to say what was not saved, in one sentence", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     answers.workspace_icon_set = () => Promise.reject(new Error("The image is damaged"));
+    answers.workspace_profile_save = () => Promise.reject(new Error("The disk is asleep"));
     typeName("Tienda");
+    typeAbout("Sells bread");
     useDraft.setState({ image: { upload: { mime: "image/png", data: "AAAA" }, url: "" } });
     turnAccount("a1", false);
     answers.connectors_list = () => Promise.reject(new Error("The machine is off"));
     await createWorkspace();
     expect(isMaking()).toBe(true);
-    expect(get()).toMatchObject({ stage: "made", problem: "“Tienda” was created, but its picture and connectors could not be saved" });
+    expect(get()).toMatchObject({ stage: "made", problem: "“Tienda” was created, but its picture, description, and connectors could not be saved" });
     expect(useWorkspaces.getState().activeId).toBe("w9");
     expect(started).toEqual([]);
     goInside();

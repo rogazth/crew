@@ -4,15 +4,20 @@ import { Card } from "../../../kit/Card";
 import { Icon } from "../../../kit/Icon";
 import { Spinner } from "../../../kit/Signal";
 import { useLanding } from "../../../kit/useLanding";
-import { GITHUB_DEVICE } from "../../../lib/gitConnect";
-import { openUrl } from "../../../lib/host";
-import { firstSight, leaveGit, useAway } from "../../../state/gitConnect";
-import { machineName } from "../../../state/machines";
+import { firstSight } from "../../../state/gitConnect";
 import "./git.css";
 
-/** The code that connects them, and the page of GitHub's that takes it, in the person's own browser. It goes on by itself once they say yes there. */
-export function GitCode({ envId, code }: { envId: string; code: string }) {
-  const away = useAway(envId);
+type GitCodeProps = {
+  code: string;
+  /** What it waits for, if it is not the person. */
+  waiting: string | null;
+  /** To the page that takes it, in the person's own browser. */
+  onOpen: () => void;
+  onCancel: () => void;
+};
+
+/** The code that connects them, and the page of GitHub's that takes it. It goes on by itself once they say yes there. */
+export function GitCode({ code, waiting, onOpen, onCancel }: GitCodeProps) {
   const open = useLanding<HTMLButtonElement>(true);
   const [copied, setCopied] = useState(false);
   const copy = () =>
@@ -44,7 +49,7 @@ export function GitCode({ envId, code }: { envId: string; code: string }) {
             onClick={() => {
               // They may have copied something else since.
               void copy();
-              void openUrl(GITHUB_DEVICE).catch(() => {});
+              onOpen();
             }}
           >
             Open GitHub
@@ -54,9 +59,9 @@ export function GitCode({ envId, code }: { envId: string; code: string }) {
       <div className="flex items-center justify-between gap-3 pl-3">
         <span role="status" className="flex min-w-0 items-center gap-2 text-t3">
           <Spinner />
-          <span className="truncate">{away ? `Waiting for ${machineName(envId)} to be back` : "Waiting for you on GitHub"}</span>
+          <span className="truncate">{waiting ?? "Waiting for you on GitHub"}</span>
         </span>
-        <Button small look="quiet" onClick={() => leaveGit(envId)}>
+        <Button small look="quiet" onClick={onCancel}>
           Cancel
         </Button>
       </div>

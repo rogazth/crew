@@ -1,23 +1,67 @@
 import { describe, expect, it } from "vitest";
-import { aim, foldersIn, parentOf, stepsTo } from "./folders";
+import { aim, complete, foldersIn, holdsHome, parentOf, plain, stepsTo } from "./folders";
 
 const entry = (name: string) => ({ name, path: `/home/ana/${name}`, repo: false });
 
+const HOME = "/home/ana";
+
 describe("what is typed over a folder's list", () => {
-  it("finds in the folder", () => {
-    expect(aim("/home/ana", "")).toEqual({ folder: "/home/ana", find: "" });
-    expect(aim("/home/ana", " sho ")).toEqual({ folder: "/home/ana", find: "sho" });
+  it.each([
+    // What it finds in the folder.
+    ["", HOME, ""],
+    [" sho ", HOME, "sho"],
+    [".", HOME, "."],
+    ["C:\\Users\\ana", HOME, "C:\\Users\\ana"],
+    ["~bob", HOME, "~bob"],
+    ["-rf", HOME, "-rf"],
+    // A path goes to its folder, and finds its last name there.
+    ["/srv/www/sh", "/srv/www", "sh"],
+    ["/srv/www/", "/srv/www", ""],
+    ["/sr", "/", "sr"],
+    ["/", "/", ""],
+    ["//srv///www//", "/srv/www", ""],
+    ["~", HOME, ""],
+    ["~/", HOME, ""],
+    ["~/code/shop", "/home/ana/code", "shop"],
+    ["~/../bo", "/home", "bo"],
+    ["/~/x", "/~", "x"],
+    ["code/sh", "/home/ana/code", "sh"],
+    ["./code/", "/home/ana/code", ""],
+    ["~bob/", "/home/ana/~bob", ""],
+    ["C:/Users", "/home/ana/C:", "Users"],
+    ["a b/ñandú/שלום", "/home/ana/a b/ñandú", "שלום"],
+    // Up, and over the root there is only the root.
+    ["..", "/home", ""],
+    ["../", "/home", ""],
+    ["../ana", "/home", "ana"],
+    ["../ana/", HOME, ""],
+    ["../..", "/", ""],
+    ["../".repeat(50), "/", ""],
+    ["/../../etc/", "/etc", ""],
+    ["code/../../bo", "/home", "bo"],
+    ["...", HOME, "..."],
+  ])("%j", (typed, folder, find) => {
+    expect(aim(HOME, typed, HOME)).toEqual({ folder, find });
   });
-  it("goes where a path says, and finds its last name there", () => {
-    expect(aim("/home/ana", "/srv/www/sh")).toEqual({ folder: "/srv/www", find: "sh" });
-    expect(aim("/home/ana", "/srv/www/")).toEqual({ folder: "/srv/www", find: "" });
-    expect(aim("/home/ana", "/sr")).toEqual({ folder: "/", find: "sr" });
-    expect(aim("/home/ana", "~")).toEqual({ folder: "~", find: "" });
-    expect(aim("/home/ana", "~/code/shop")).toEqual({ folder: "~/code", find: "shop" });
+  it("goes on from the root", () => {
+    expect(aim("/", "srv/", HOME)).toEqual({ folder: "/srv", find: "" });
+    expect(aim("/", "..", HOME)).toEqual({ folder: "/", find: "" });
   });
-  it("goes on from the folder with a path that starts in it", () => {
-    expect(aim("/home/ana", "code/sh")).toEqual({ folder: "/home/ana/code", find: "sh" });
-    expect(aim("/", "srv/")).toEqual({ folder: "/srv", find: "" });
+  it("leaves the home for the machine to say while it is not known", () => {
+    expect(plain("~/../bo", null)).toBe("~/../bo");
+    expect(aim("~", "code/", null)).toEqual({ folder: "~/code", find: "" });
+  });
+  it.each([
+    ["co", "code", "code/"],
+    ["/srv/w", "www", "/srv/www/"],
+    ["..", "bob", "../bob/"],
+    ["~", "code", "~/code/"],
+    ["a", "a b", "a b/"],
+    ["t", "two\nlines", null],
+    ["~", "~", "~/~/"],
+    ["x~", "~", null],
+  ])("Tab writes the rest of %j", (typed, name, whole) => {
+    expect(complete(typed, name)).toBe(whole);
   });
 });
 
@@ -46,5 +90,9 @@ describe("the way to a folder", () => {
     expect(parentOf("/home/ana")).toBe("/home");
     expect(parentOf("/home")).toBe("/");
     expect(parentOf("/")).toBe("/");
+  });
+  it("tells what holds the home from what is in it or beside it", () => {
+    expect(["/", "/home", "/home/ana"].map((path) => holdsHome(path, HOME))).toEqual([true, true, true]);
+    expect(["/home/an", "/home/ana/code", "/srv"].map((path) => holdsHome(path, HOME))).toEqual([false, false, false]);
   });
 });

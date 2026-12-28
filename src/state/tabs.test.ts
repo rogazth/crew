@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { browserTab, closed, closes, keptStrips, merged, moved, oneNewTab, opened, reopened, shut, wentTo, withRight, type Closing, type Sides, type Strip, type TabSide } from "./tabs";
+import { browserTab, closed, closes, closeTab, moveTab, onRightEmptied, keptStrips, merged, moved, onTabClosed, oneNewTab, opened, openNewTab, openTerminal, reopened, shut, wentTo, withoutBotTabs, withRight, useTabs, type Closing, type Sides, type Strip, type Tab, type TabSide } from "./tabs";
 
 // Only the strips are under test: the stores they hear from talk to crewd.
-vi.mock("./frame", () => ({}));
+const frame = vi.hoisted(() => ({ panel: true }));
+vi.mock("./frame", () => ({ useFrame: { getState: () => frame }, togglePanel: () => void (frame.panel = !frame.panel) }));
+vi.mock("./media", () => ({ matches: () => false, TIGHT: "" }));
 vi.mock("./sessions", () => ({}));
-vi.mock("./workspaces", () => ({}));
+vi.mock("./workspaces", () => ({ useWorkspaces: { getState: () => ({ activeId: "w" }) } }));
 vi.mock("../lib/client", () => ({}));
 vi.mock("../lib/client/registry", () => ({}));
 
@@ -194,9 +196,79 @@ describe("oneNewTab", () => {
   });
 });
 
+it.each([{ key: "new-bot", kind: "new-bot" }, { key: "profile:b1", kind: "profile", sessionId: "b1" }])("a tab a bot was made or changed in goes, open or closed, and the rest stays: $kind", (bot) => {
+  const a = { key: "a", kind: "session" };
+  const sides = { middle: { tabs: [a, bot], active: bot.key, trail: ["a"] }, right: { tabs: [bot], active: bot.key }, reopen: [{ tab: bot, side: "middle", at: 0 }] };
+  expect(withoutBotTabs({ w: sides } as never)).toMatchObject({ w: { middle: { tabs: [a], active: "a" }, right: kept("new", "new"), reopen: [] } });
+});
+
 describe("withRight", () => {
   it("keeps every tab of the middle as it was, and gives the right side a new one", () => {
     const middle = kept("b", "a", "b", "new");
     expect(withRight({ w: middle } as never)).toEqual({ w: { middle, right: kept("new", "new") } });
+  });
+});
+
+it("says which tabs a workspace no longer has, and nothing of one that changed sides", () => {
+  const gone: string[] = [];
+  onTabClosed((workspaceId, key) => gone.push(`${workspaceId} ${key}`));
+  const [a, b, c] = ["a", "b", "c"].map((id) => browserTab(id));
+  const put = (middle: Tab[], right: Tab[]) => useTabs.setState({ strips: { w: { middle: { tabs: middle, active: "" }, right: { tabs: right, active: "" } } } });
+  put([a!, b!], [c!]);
+  gone.length = 0;
+  put([a!], [c!, b!]);
+  expect(gone).toEqual([]);
+  put([a!], [b!]);
+  useTabs.setState({ strips: {} });
+  expect(gone).toEqual(["w browser:c", "w browser:a", "w browser:b"]);
+});
+
+it("says that a new tab gave its place to another, though the other side has its own", () => {
+  useTabs.setState({ strips: {} });
+  const gone: string[] = [];
+  onTabClosed((_, key, side) => gone.push(`${side} ${key}`));
+  openNewTab("w");
+  openTerminal("w");
+  expect(gone).toEqual(["middle new"]);
+});
+
+describe("the last tab of the right side", () => {
+  const [a, b] = ["a", "b"].map((id) => browserTab(id));
+  const none: Tab = { key: "new", kind: "new" };
+  let heard = 0;
+  onRightEmptied(() => heard++);
+  const start = (right: Tab[], id = "w") => {
+    frame.panel = true;
+    heard = 0;
+    useTabs.setState({ side: "right", strips: { [id]: { middle: { tabs: [none], active: "new" }, right: { tabs: right, active: right[0]!.key } } } });
+  };
+
+  it("closes the side, and leaves it a new tab", () => {
+    start([a!]);
+    closeTab("w", "right", a!.key);
+    expect([frame.panel, heard]).toEqual([false, 1]);
+    expect(useTabs.getState().strips.w!.right.tabs).toEqual([none]);
+  });
+  it("closes it when that tab is a new tab", () => {
+    start([none]);
+    closeTab("w", "right", "new");
+    expect(frame.panel).toBe(false);
+  });
+  it("closes it when the tab is taken to the middle, or all go but none is left", () => {
+    start([a!]);
+    moveTab("w", a!.key, "middle");
+    expect(frame.panel).toBe(false);
+    start([a!, b!]);
+    closeTab("w", "right", "none", "others");
+    expect(frame.panel).toBe(false);
+  });
+  it("leaves it open with a tab left, for the middle, and for another workspace", () => {
+    start([a!, b!]);
+    closeTab("w", "right", a!.key);
+    closeTab("w", "middle", "new");
+    expect([frame.panel, heard]).toEqual([true, 0]);
+    start([a!], "other");
+    closeTab("other", "right", a!.key);
+    expect(frame.panel).toBe(true);
   });
 });

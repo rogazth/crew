@@ -1,63 +1,133 @@
 import { Popover } from "@base-ui/react/popover";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { useShallow } from "zustand/shallow";
+import { Chip } from "../../../kit/Chip";
 import { Mark } from "../../../kit/Mark";
-import { ITEM } from "../../../kit/popup";
-import { Signal } from "../../../kit/Signal";
-import { lightOf } from "../../../state/arrange";
 import { useSessions } from "../../../state/sessions";
-import { openSession } from "../../../state/tabs";
-import { TrayMenu } from "./TrayMenu";
+import { openMate } from "../mate";
+import { follow, pushRest, type Places } from "./deck";
+import { SubagentsSheet } from "./SubagentsSheet";
+import { isAt, teamOf, wordsOf, type Word } from "./team";
+import "./team.css";
 
-const LOUDEST = ["asks", "stopped", "working"] as const;
+/** The deck shows this many, whoever wants the person first: the words say how many there are. */
+const SHOWN = 3;
+/** What a card takes to leave the deck (team.css). */
+const LEAVES_MS = 200;
 
-/** The light of a subagent that is at work, wants the person, or stopped. One that is done has none, and is not here. */
-function useLight(id: string) {
-  return useSessions((state) => {
-    const row = state.rows[id];
-    const light = row ? lightOf(row) : null;
-    return light === "unread" ? null : light;
-  });
-}
+type Held = { id: string; at: number };
+/** `ids`: whoever is in the deck. `cards`: those, and any that is leaving it, where it was. */
+type Deck = { ids: readonly string[]; cards: readonly Held[]; words: readonly Word[] };
 
-/** Whoever works for this chat now. Each opens as a chat of its own. */
+const cardsOf = (ids: readonly string[]): Held[] => ids.slice(0, SHOWN).map((id, at) => ({ id, at }));
+
+/** Whoever works for this chat now, as a deck of cards that opens a sheet of them. One alone opens as the chat it is. */
 export function SubagentsChip({ sessionId }: { sessionId: string }) {
-  const ids = useSessions(
-    useShallow((state) =>
-      Object.values(state.rows)
-        .filter((row) => row.parentId === sessionId && row.kind === "child" && LOUDEST.some((light) => light === lightOf(row)))
-        .map((row) => row.id),
-    ),
-  );
-  const light = useSessions((state) => LOUDEST.find((one) => ids.some((id) => state.rows[id] && lightOf(state.rows[id]) === one)));
-  const name = useSessions((state) => (ids.length === 1 ? state.rows[ids[0]!]?.name : null));
-  if (!light) return null;
+  const ids = useSessions(useShallow((state) => teamOf(state.rows, sessionId)));
+  const team = useSessions(useShallow((state) => ids.flatMap((id) => isAt(state.rows[id]) ?? [])));
+  const [deck, setDeck] = useState<Deck>({ ids: [], cards: [], words: [] });
+  const [open, setOpen] = useState(false);
+  const place = useRef<HTMLSpanElement>(null);
+  if (deck.ids !== ids) {
+    const now = cardsOf(ids);
+    setDeck({ ids, cards: [...now, ...deck.cards.filter(({ id }) => !ids.includes(id))], words: deck.words });
+    if (ids.length === 0) setOpen(false);
+  }
+  const words = team.length ? wordsOf(team) : deck.words;
+  if (team.length && said(words) !== said(deck.words)) setDeck((held) => ({ ...held, words }));
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDeck((held) => (held.cards.some(({ id }) => !held.ids.includes(id)) ? { ...held, cards: cardsOf(held.ids) } : held)), LEAVES_MS);
+    return () => clearTimeout(timer);
+  }, [ids]);
+
+  const count = deck.cards.length;
+  useMoves(place, `${said(words)} ${ids.join(" ")} ${count}`);
+
+  const alone = ids.length === 1 && !open;
+  const loud = words.some(({ of }) => of !== "working");
   return (
-    <TrayMenu
-      label="Subagents"
-      picture={<Signal light={light} />}
-      said={<span className="truncate @max-[420px]/chat:hidden">{name ?? "Subagents"}</span>}
-    >
-      <div className="flex max-h-56 flex-col overflow-y-auto [scrollbar-width:none]">
-        {ids.map((id) => (
-          <SubagentLine key={id} id={id} />
-        ))}
-      </div>
-    </TrayMenu>
+    <span ref={place} className="contents">
+      {count > 0 && (
+        <Popover.Root open={open} onOpenChange={(next) => (next && alone ? openMate(ids[0]!) : setOpen(next))}>
+          <Popover.Trigger
+            render={
+              <Chip
+                aria-label={said(words)}
+                {...(alone && { "aria-haspopup": undefined, "aria-expanded": undefined })}
+                inert={ids.length === 0}
+                data-gone={ids.length === 0 || undefined}
+                className="deck-chip flex-none"
+                picture={
+                  <span className="deck" style={{ "--cards": Math.max(1, Math.min(ids.length, SHOWN)) } as CSSProperties}>
+                    {deck.cards.map(({ id, at }) => (
+                      <DeckCard key={id} id={id} at={at} gone={!ids.includes(id)} />
+                    ))}
+                  </span>
+                }
+              />
+            }
+          >
+            <span aria-hidden className={`deck-words ${loud ? "" : "@max-[420px]/chat:hidden"}`}>
+              {words.map(({ key, text, of }) => (
+                <span key={key} data-word className={`${WORDS[of]} ${loud && of === "working" ? "@max-[520px]/chat:hidden" : ""}`}>
+                  {of === "working" && key.endsWith(" at") ? <Lit text={text} /> : text}
+                </span>
+              ))}
+            </span>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Positioner anchor={() => place.current?.closest(".writer") ?? null} side="top" sideOffset={8} collisionPadding={8} className="no-drag z-40 w-(--anchor-width)">
+              <Popover.Popup aria-label="Subagents" className="floats sheet team">
+                <SubagentsSheet ids={ids} />
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+    </span>
   );
 }
 
-function SubagentLine({ id }: { id: string }) {
-  const name = useSessions((state) => state.rows[id]?.name ?? "");
+const said = (words: readonly Word[]) => words.map(({ text }) => text).join(" ");
+const WORDS = { asks: "text-info", stopped: "text-bad", working: "" };
+
+/** A light goes over the word, and not over the comma after it. */
+const Lit = ({ text }: { text: string }) => (
+  <>
+    <span className="talk-light inline-block align-top">{text.replace(",", "")}</span>
+    {text.endsWith(",") && ","}
+  </>
+);
+
+function DeckCard({ id, at, gone }: { id: string; at: number; gone: boolean }) {
   const provider = useSessions((state) => state.rows[id]?.provider ?? "");
-  const workspaceId = useSessions((state) => state.rows[id]?.workspaceId ?? "");
-  const light = useLight(id);
   return (
-    <Popover.Close title={name} className={`${ITEM} transition-colors duration-120 hover:bg-hover`} onClick={() => openSession(workspaceId, id)}>
-      <span className="grid w-5 flex-none place-items-center">
-        <Mark provider={provider} vivid />
-      </span>
-      <span className="min-w-0 flex-1 truncate text-left">{name}</span>
-      {light && <Signal light={light} />}
-    </Popover.Close>
+    <span data-card={id} data-gone={gone || undefined} className="deck-card" style={{ "--at": at, zIndex: SHOWN - at } as CSSProperties}>
+      <Mark provider={provider} size={12} />
+    </span>
   );
+}
+
+/** What stays goes to its new place each time they are others: the words, and what comes after them in the tray. */
+function useMoves(place: RefObject<HTMLElement | null>, now: string) {
+  const held = useRef<{ words: Places; wide: number }>({ words: new Map(), wide: 0 });
+  useLayoutEffect(() => {
+    const chip = place.current!.querySelector<HTMLElement>(".deck-chip");
+    const was = held.current;
+    const wide = chip ? chip.offsetWidth + 2 : 0;
+    if (wide !== was.wide) pushRest(place.current!, was.wide - wide);
+    was.wide = wide;
+    if (!chip) return was.words.clear();
+    const parts = [...chip.querySelectorAll<HTMLElement>("[data-word]")];
+    const placeOf = (part: HTMLElement) => part.offsetLeft - chip.offsetLeft;
+    follow(parts, placeOf, was.words);
+    // A narrower chat hides some of them: they were never seen to move.
+    const watch = new ResizeObserver(() => {
+      was.wide = chip.offsetWidth + 2;
+      for (const part of parts) was.words.set(part, placeOf(part));
+    });
+    watch.observe(chip);
+    return () => watch.disconnect();
+  }, [place, now]);
 }

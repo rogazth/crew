@@ -7,7 +7,7 @@ export type SignInPage = { state: string; authUrl: string; redirectUri: string }
 /** Opens it, and waits until it sends the person back: the whole address it did with, or null if it was given up. Throws, with why, when it can't go on. */
 export async function catchRedirect({ state, authUrl, redirectUri }: SignInPage): Promise<string | null> {
   const host = browserHost();
-  if (!host?.signIn) throw new Error("Signing in needs the Crew app");
+  if (!host?.signIn) throw new Error("Signing in needs the desktop app");
   const outcome = await host.signIn({ state, authUrl, redirectUri });
   if (outcome.kind === "failed") throw new Error(outcome.message);
   return outcome.kind === "caught" ? outcome.url : null;

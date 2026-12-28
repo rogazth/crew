@@ -102,7 +102,7 @@ export class DropWatch {
 /** What the toast says about a drop. */
 export function dropText(news: DropNews): string {
   if (news.kind === "back") return "Back online";
-  if (news.cause === "restart") return "Didn't come back after the restart. Crew keeps trying.";
-  if (news.cause === "update") return "Didn't come back after the update. Crew keeps trying.";
-  return "Lost the connection. Crew keeps trying.";
+  if (news.cause === "restart") return "Didn’t come back after the restart. Still trying.";
+  if (news.cause === "update") return "Didn’t come back after the update. Still trying.";
+  return "Lost the connection. Still trying.";
 }

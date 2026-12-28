@@ -1,27 +1,25 @@
 import { Suspense, useEffect, useState } from "react";
 import { ahead, useAhead } from "../../../kit/ahead";
-import { useSettings } from "../../../state/settings";
+import { useWorkspaces } from "../../../state/workspaces";
+import { openNewWorkspace, useMaking } from "./open";
 
-const page = ahead(() => import("./NewWorkspacePage"));
+const DIALOG = ahead(() => import("./NewWorkspaceDialog"));
 
-/** As long as the page takes to go (new.css). */
-const LEAVE_MS = 220;
-
-/** The page a workspace is made in, over the window's middle and right side. It fades from over the one that was made. */
+/** The dialog a workspace is made in, over what one is doing. With none to be in, it is what there is to do. */
 export function NewWorkspace() {
-  const open = useSettings((state) => state.open && state.of === "new");
+  const open = useMaking((state) => state.open);
+  const none = useWorkspaces(({ status, list }) => status === "ready" && list.length === 0);
+  // It is still seen as it goes.
   const [seen, setSeen] = useState(open);
   if (open && !seen) setSeen(true);
-  useAhead(page);
+  useAhead(DIALOG);
   useEffect(() => {
-    if (open || !seen) return;
-    const gone = setTimeout(() => setSeen(false), LEAVE_MS);
-    return () => clearTimeout(gone);
-  }, [open, seen]);
+    if (none) openNewWorkspace();
+  }, [none]);
   return (
     seen && (
       <Suspense>
-        <page.Part leaving={!open} />
+        <DIALOG.Part open={open} stays={none} />
       </Suspense>
     )
   );

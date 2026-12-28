@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GithubRepo } from "./protocol";
-import { addressIn, asksGithub, besides, failedLine, isAddress, matching, SHOWN } from "./repoFinder";
+import { addressIn, asksGithub, besides, failedLine, hostIn, isAddress, matching, SHOWN } from "./repoFinder";
 
 const repo = (fullName: string, description: string | null = null): GithubRepo => ({
   fullName,
@@ -26,7 +26,28 @@ describe("addressIn", () => {
       expect(addressIn(text), text).toBe("https://github.com/acme/shop");
   });
   it("leaves any other address as it is", () => {
-    for (const text of ["git@github.com:acme/shop.git", "https://gitlab.com/team/group/app", "file:///tmp/shop"]) expect(addressIn(text), text).toBe(text);
+    for (const text of ["git@github.com:acme/shop.git", "https://git.acme.com/web/site", "file:///tmp/shop"]) expect(addressIn(text), text).toBe(text);
+  });
+});
+
+describe("a page of another git", () => {
+  it("is its repository's, however deep GitLab keeps it", () => {
+    expect(addressIn("gitlab.com/team/group/app/-/tree/main/src")).toBe("https://gitlab.com/team/group/app");
+    expect(addressIn("https://gitlab.com/acme/site/")).toBe("https://gitlab.com/acme/site");
+    expect(addressIn("https://gitlab.com/acme/site.git")).toBe("https://gitlab.com/acme/site.git");
+    expect(addressIn("https://codeberg.org/ana/shop/src/branch/main")).toBe("https://codeberg.org/ana/shop");
+    expect(isAddress("gitlab.com/acme/site") && isAddress("bitbucket.org/acme/site")).toBe(true);
+    expect(isAddress("gitlab.com/acme")).toBe(false);
+  });
+});
+
+describe("hostIn", () => {
+  it("is the host of a name or of any address on it", () => {
+    for (const text of ["git.acme.com", " https://git.acme.com/web/site ", "git@git.acme.com:web/site.git", "https://ana:secret@git.acme.com/x"]) expect(hostIn(text), text).toBe("git.acme.com");
+    expect(hostIn("git.acme.com:8443/web")).toBe("git.acme.com:8443");
+  });
+  it("is nothing for words", () => {
+    for (const text of ["", "acme", "my git.com", "ghp_4f9a", "https://"]) expect(hostIn(text), text).toBeNull();
   });
 });
 

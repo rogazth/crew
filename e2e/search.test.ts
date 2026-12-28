@@ -108,17 +108,17 @@ test("what is found is under what it belongs to, and each kind can be seen alone
   await find("walrus");
   await row("Zoo notes").waitFor();
   const all = await texts();
-  assert.equal(all[0], "Zoo notes");
+  assert.match(all[0]!, /^Zoo notes/);
   assert.match(all[1]!, /^The walrus eats at noon/);
-  assert.equal(all.filter((one) => /^Fish/.test(one)).length, 3, "with both, a part of each");
+  assert.equal(all.filter((one) => /^(You: )?Fish/.test(one)).length, 3, "with both, a part of each");
   assert.ok(!all.some((one) => /grep|boat/.test(one)), "neither what a tool ran nor another workspace");
   assert.equal(await list().locator("mark").first().textContent(), "walrus");
   assert.equal(await row(/^walrusPlan\.ts/).count(), 1, "a file with the name that says it is there once");
 
   await row("More messages").click();
-  await has(async () => (await texts()).filter((one) => /^Fish/.test(one)).length === 5, "more of each chat");
+  await has(async () => (await texts()).filter((one) => /^(You: )?Fish/.test(one)).length === 5, "more of each chat");
   await row("More in this chat").click();
-  await has(async () => (await texts()).filter((one) => /^Fish/.test(one)).length === 8, "all of it");
+  await has(async () => (await texts()).filter((one) => /^(You: )?Fish/.test(one)).length === 8, "all of it");
   assert.equal(await page().getByRole("button", { name: "Match case" }).count(), 0, "messages are not matched so");
   await page().getByRole("radio", { name: "Files" }).click();
   await row(/^tide\.ts/).waitFor();
@@ -142,17 +142,20 @@ test("it opens at the place, on the other side, and the results stay with the ke
   await has(() => right.locator(".cm-activeLineGutter").innerText().then((line) => line === "4"), "at its line");
 });
 
-test("it is come back to as it was left, with its words selected", async () => {
+test("it is come back to as it was left, with the caret where it was, and asked for again its words are selected", async () => {
   await find("heron");
   await page().getByText("heron 1", { exact: true }).waitFor();
-  await list().evaluate((box) => box.scrollTo(0, 9000));
+  await list().evaluate((box) => box.scrollTo(0, 7700));
   await has(async () => (await list().getByText("heron 325", { exact: true }).count()) > 0, "far down");
   await strip("Tabs").getByRole("tab", { name: "Search" }).waitFor();
   await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Library", exact: true }).click();
   await page().waitFor({ state: "detached" });
   await strip("Tabs").getByRole("tab", { name: "Search" }).click();
   await list().getByText("heron 325", { exact: true }).waitFor();
-  await has(() => field().evaluate((input: HTMLInputElement) => input === document.activeElement && input.selectionStart === 0 && input.selectionEnd === 5), "to be typed over");
+  const chosen = (from: number, to: number) => field().evaluate((input: HTMLInputElement, [from, to]) => input === document.activeElement && input.selectionStart === from && input.selectionEnd === to, [from, to] as const);
+  await has(() => chosen(5, 5), "the caret is at the end of what was typed");
+  await press(`${MOD}+Shift+f`);
+  await has(() => chosen(0, 5), "to be typed over");
   await crew.reload();
   await page().getByText("heron 1", { exact: true }).waitFor();
   assert.equal(await field().inputValue(), "heron");
@@ -161,7 +164,7 @@ test("it is come back to as it was left, with its words selected", async () => {
 test("words are matched in files as they are asked to", async () => {
   await find("walrus");
   await page().getByRole("radio", { name: "Files" }).click();
-  const lines = async () => (await texts()).filter((one) => !/\.ts/.test(one)).length;
+  const lines = async () => (await texts()).filter((one) => /^\d/.test(one)).length;
   await has(async () => (await lines()) === 4, "all of them");
   await page().getByRole("button", { name: "Match case" }).click();
   await has(async () => (await lines()) === 3, "not the capital");
@@ -216,7 +219,7 @@ test("it reads on as the end comes near", async () => {
     // Pressed where it is: by the time a pointer comes, the list may have moved on.
     if (await more.count()) await more.last().evaluate((one: HTMLElement) => one.click(), undefined, { timeout: 500 });
     await box.evaluate((one) => one.scrollTo(0, one.scrollHeight));
-    return (await row(/^Entry 0 about/).count()) > 0;
+    return (await row(/^You: Entry 0 about/).count()) > 0;
   }, "the very first");
 });
 

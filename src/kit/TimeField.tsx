@@ -2,6 +2,7 @@ import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useState } from "react";
 import { clockOf, readClock } from "../lib/time";
 import { Glide } from "./Glide";
+import { Check } from "./Menu";
 import { ITEM, POPUP } from "./popup";
 
 const HALF_HOURS = Array.from({ length: 48 }, (_, half) => clockOf(Math.floor(half / 2), (half % 2) * 30));
@@ -37,11 +38,12 @@ export function TimeField({ label, hour, minute, disabled = false, className, on
       <Autocomplete.Portal>
         <Autocomplete.Positioner align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Autocomplete.Popup className={`${POPUP} min-w-[min(var(--anchor-width),128px)]`}>
-            <Autocomplete.List className="relative flex max-h-64 flex-col overflow-y-auto outline-none [scrollbar-width:none] [&>[data-glide]]:w-full!">
+            <Autocomplete.List className="relative flex max-h-64 flex-col gap-px overflow-y-auto outline-none [scrollbar-width:none] [&>[data-glide]]:w-full!">
               <Glide />
               {HALF_HOURS.map((time) => (
-                <Autocomplete.Item key={time} value={time} ref={time === near ? toMiddle : undefined} className={`${ITEM} pl-2.5 ${time === now ? "font-medium" : ""}`}>
-                  {time}
+                <Autocomplete.Item key={time} value={time} ref={time === near ? toMiddle : undefined} className={ITEM}>
+                  <span className="flex-1">{time}</span>
+                  <Check on={time === now} />
                 </Autocomplete.Item>
               ))}
             </Autocomplete.List>

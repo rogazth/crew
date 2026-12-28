@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Session } from "../src/lib/types.ts";
 import { html, launchBrowser, loadedPages, serveWeb, strip, stripIs, type Web } from "./browser.ts";
-import { externalOpens, MOD, waitFor, type Crew } from "./harness.ts";
+import { externalOpens, messageField, MOD, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
 let web: Web;
@@ -26,7 +26,7 @@ const log = () => crew.window.getByRole("log", { name: "Conversation" });
 test("a link in a chat opens beside it, once, and goes out with ⌘", async () => {
   await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "terminal", name: "Links", provider: "claude", model: "", description: "", autonomy: "full", worktree: null });
   await sidebar("Links").click();
-  const field = crew.window.getByRole("form", { name: "Message" }).locator("textarea");
+  const field = messageField(crew.window);
   await field.fill(`see [the document](${at("/doc")}) and [the other](${at("/out")})`);
   await field.press("Enter");
   const link = (name: string) => log().getByRole("link", { name }).last();

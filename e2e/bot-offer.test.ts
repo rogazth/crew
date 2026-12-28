@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import type { Routine } from "../src/lib/protocol.ts";
 import type { Session } from "../src/lib/types.ts";
-import { launchCrew, waitFor, type Crew } from "./harness.ts";
+import { launchCrew, messageField, waitFor, wordsOf, type Crew } from "./harness.ts";
 
 let crew: Crew;
 
@@ -20,7 +20,7 @@ after(async () => {
 const page = () => crew.window.getByRole("tabpanel", { name: "Open tab", exact: true });
 const offer = () => page().getByRole("group", { name: "Suggested replies" });
 const choice = (label: string) => offer().getByRole("button", { name: label });
-const field = () => page().getByRole("form", { name: "Message" }).locator("textarea");
+const field = () => messageField(page());
 const mine = () => page().locator('[data-by="me"]').allInnerTexts();
 
 /** A new bot, that says hello with three choices. */
@@ -40,7 +40,7 @@ test("choosing one says it, and leaves what was being written", async () => {
   await page().getByText(/^Reply \d/).waitFor();
   assert.equal((await mine()).length, 1);
   assert.match((await mine())[0]!, /^Plan my week/);
-  assert.equal(await field().inputValue(), "not yet");
+  assert.equal(await wordsOf(field()), "not yet");
   assert.equal(await offer().count(), 0);
 });
 

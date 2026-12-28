@@ -10,6 +10,6 @@ export function useOffMachine(id: string): string | null {
   return useSyncExternalStore(subscribeLinks, () => {
     const link = linkOf(envId);
     if (!link || !isOff(link)) return null;
-    return link.mismatch ? `${machineName(envId)} needs an update` : `${machineName(envId)} is off`;
+    return link.mismatch ? `${machineName(envId)} can’t be reached` : `${machineName(envId)} is off`;
   });
 }

@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { access, agentAtWork, allow, askOf, holdBar } from "./agents.ts";
-import { launchBrowser, openPage, serveWeb, stripOf, type Web } from "./browser.ts";
-import { holdsFor, waitFor, type Crew } from "./harness.ts";
+import { closePages, launchBrowser, openPage, serveWeb, stripOf, type Web } from "./browser.ts";
+import { holdsFor, messageField, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
 let web: Web;
@@ -53,7 +53,7 @@ test("a no is for that once, and a yes lasts until it is taken back", async () =
   await waitFor(async () => (await askOf(crew, "Asker").count()) === 0 || (await crew.window.keyboard.press("Enter"), false), { interval: 150, message: "Enter answers, once the card has been there a moment" });
   await opening;
   await row("Asker", "Allowed").waitFor();
-  assert.equal(await crew.window.evaluate(() => document.activeElement?.tagName), "TEXTAREA", "the keys go to where one writes");
+  await waitFor(() => messageField(crew.window).evaluate((field) => field === document.activeElement), { message: "the keys go to where one writes" });
   await agent.open(at("/again"));
   assert.equal(await askOf(crew, "Asker").count(), 0, "it is not asked again");
 
@@ -88,8 +88,7 @@ test("any site, for who wants that", async () => {
 });
 
 test("the person's own pages: it hears how many there are and no more, until it may", async () => {
-  const pages = stripOf(crew).getByRole("tab").and(crew.window.locator(":not([title='New tab'])"));
-  while ((await pages.count()) > 0) await pages.first().click({ button: "middle" });
+  await closePages(crew);
   await openPage(crew, at("/secret-plans"));
   const mine = stripOf(crew).getByRole("tab", { name: "/secret-plans" });
   await mine.waitFor();

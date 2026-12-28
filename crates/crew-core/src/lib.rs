@@ -43,6 +43,7 @@ pub mod last_message;
 pub mod letters_remote;
 pub mod library;
 pub mod link_preview;
+pub(crate) mod live_turn;
 pub mod mailbox;
 pub mod mcp;
 pub mod mcp_config;
@@ -85,6 +86,9 @@ pub mod session_tools;
 pub mod settings;
 pub mod shell_path;
 pub mod store;
+mod store_guard;
+#[cfg(any(test, feature = "fakes"))]
+pub mod test_dir;
 pub mod titles;
 pub mod tools;
 pub mod trace;

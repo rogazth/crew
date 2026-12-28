@@ -4,10 +4,14 @@ import { IconButton } from "../../kit/IconButton";
 import { MenuItem, MenuLine, MenuPopup } from "../../kit/Menu";
 import { rendersAsPage } from "../../lib/browser/files";
 import type { FilePlace } from "../../lib/filePlace";
+import { fileOf } from "../../lib/paths";
 import { browserHost, filesHost } from "../../lib/host";
+import { kindOf } from "../../lib/library";
 import type { FileControls } from "../../state/fileControls";
 import { useInLibrary, useLibraryRecord } from "../../state/libraryFile";
 import { isHere } from "../../state/machines";
+import { KeepItem } from "../library/KeepItem";
+import { DownloadItem } from "./DownloadItem";
 import { openAsPage } from "./openAsPage";
 import { moveTab, type TabSide } from "../../state/tabs";
 import { goToFile } from "../../state/workspaceLibrary";
@@ -44,12 +48,12 @@ export function More({ workspaceId, side, tab, file, controls }: MoreProps) {
               Replace
             </MenuItem>
             <MenuItem icon="line" onClick={() => requestAnimationFrame(controls.goToLine)}>
-              Go to line
+              {kindOf(file.path) === "table" ? "Go to row" : "Go to line"}
             </MenuItem>
             <MenuLine />
           </>
         )}
-        {record && (
+        {record?.sessionId && (
           <MenuItem icon="message" onClick={() => void goToFile(workspaceId, record)}>
             Go to chat
           </MenuItem>
@@ -57,6 +61,7 @@ export function More({ workspaceId, side, tab, file, controls }: MoreProps) {
         <MenuItem icon="copy" onClick={() => void navigator.clipboard.writeText(file.path)}>
           Copy path
         </MenuItem>
+        <DownloadItem things={[{ ...file, name: fileOf(file.path), size: null, folder: false }]} />
         {page && (
           <MenuItem icon="web" onClick={() => openAsPage(workspaceId, side, file)}>
             Open as a page
@@ -67,6 +72,8 @@ export function More({ workspaceId, side, tab, file, controls }: MoreProps) {
             Show in its folder
           </MenuItem>
         )}
+        {/* Only of a file of the Library, whose machine says whether it is kept. */}
+        {record?.kept !== undefined && <KeepItem workspaceId={workspaceId} files={[record]} onDone={() => setOpened((times) => times + 1)} />}
         <MenuLine />
         <MenuItem icon="panel" onClick={() => moveTab(workspaceId, tab, other)}>
           {other === "right" ? "Move to the right side" : "Move to the middle"}

@@ -1,6 +1,9 @@
-import { Lexer, type Token, type TokensList } from "marked";
+import { Lexer, Marked, type Token, type Tokens, type TokensList } from "marked";
+import { formulas } from "./formulas";
 
 export type { Token, Tokens } from "marked";
+
+const OPTIONS = new Marked({ extensions: formulas }).defaults;
 
 /**
  * Reads a text that grows as the blocks it is made of. Each new version reads again only its last two blocks: more text can still
@@ -15,7 +18,7 @@ export function markdownReader(): (text: string, growing: boolean) => Token[] {
   let links: TokensList["links"] = {};
 
   const lex = (from: number, growing: boolean) => {
-    const lexer = new Lexer();
+    const lexer = new Lexer(OPTIONS);
     Object.assign(lexer.tokens.links, links);
     const tokens = lexer.lex(growing ? mended(read.slice(from)) : read.slice(from));
     const known = Object.keys(links).length;
@@ -65,6 +68,42 @@ export function fenceClosed(raw: string): boolean {
   return Boolean(open) && close.startsWith(open!) && close === open![0]!.repeat(close.length);
 }
 
+/** What the first line of a fence says: "ts", "ts title=\"src/a.ts\"", "ts src/a.ts", "ts:src/a.ts". */
+export function fenceOf(info = ""): { language: string; file: string | null } {
+  const [, language = "", rest = ""] = /^([^\s{:,]*)(.*)$/s.exec(info.trim())!;
+  const [, quoted, bare] = /(?:title|file|filename|path)=(?:"([^"]+)"|'?([^\s'}]+))/.exec(rest) ?? [];
+  const said = quoted ?? bare ?? /^[:\s]\s*([^\s{}=]*[./][^\s{}=]*)$/.exec(rest)?.[1];
+  // A fence can say only its file.
+  if (!said && /[^.]\.[a-z]\w*$/i.test(language)) return { language: language.slice(language.lastIndexOf(".") + 1), file: language };
+  return { language, file: said ?? null };
+}
+
+const NAMES: Record<string, string> = {
+  bash: "Bash", c: "C", "c++": "C++", cjs: "JavaScript", console: "Shell", cpp: "C++", cs: "C#", csharp: "C#", css: "CSS", csv: "CSV", graphql: "GraphQL",
+  html: "HTML", ini: "INI", js: "JavaScript", javascript: "JavaScript", json: "JSON", json5: "JSON5", jsonc: "JSON", jsx: "JSX", kt: "Kotlin", latex: "LaTeX", md: "Markdown",
+  mjs: "JavaScript", patch: "Diff", php: "PHP", powershell: "PowerShell", ps1: "PowerShell", py: "Python", rb: "Ruby", rs: "Rust", scss: "SCSS", sh: "Shell", shellscript: "Shell",
+  sql: "SQL", svg: "SVG", tex: "LaTeX", toml: "TOML", ts: "TypeScript", tsx: "TSX", typescript: "TypeScript", xml: "XML", yaml: "YAML", yml: "YAML", zsh: "Shell",
+}; // prettier-ignore
+const NO_LANGUAGE = /^(?:|te?xt|plain|plaintext|none|output)$/i;
+
+/** A language as people write its name. Null when a fence says it is none. */
+export const languageName = (language: string): string | null =>
+  NO_LANGUAGE.test(language) ? null : (NAMES[language.toLowerCase()] ?? language.charAt(0).toUpperCase() + language.slice(1));
+
+const CALLOUT = /^\[!(note|tip|important|warning|caution)\](?:[ \t]*\n|[ \t]+|$)/i;
+export type CalloutKind = "note" | "tip" | "important" | "warning" | "caution";
+
+/** A quote that opens with `[!NOTE]` or its like, and what it says without it. */
+export function calloutOf({ tokens: [first, ...rest] }: Tokens.Blockquote): { kind: CalloutKind; tokens: Token[] } | null {
+  const kind = first?.type === "paragraph" ? CALLOUT.exec(first.raw)?.[1] : undefined;
+  if (!kind) return null;
+  const [word, ...words] = (first as Tokens.Paragraph).tokens;
+  if (word?.type !== "text") return null;
+  const text = (word as Tokens.Text).text.replace(CALLOUT, "");
+  const left = text ? [{ ...word, text, raw: text }, ...words] : words[0]?.type === "br" ? words.slice(1) : words;
+  return { kind: kind.toLowerCase() as CalloutKind, tokens: left.length > 0 ? [{ ...first!, tokens: left } as Token, ...rest] : rest };
+}
+
 /** Whether the text ends inside a fence, where everything is code. */
 function inFence(text: string): boolean {
   let open: string | null = null;
@@ -86,7 +125,7 @@ export function mended(text: string): string {
   const from = text.lastIndexOf("\n\n") + 1;
   let last = text.slice(from).replace(/\n {0,3}(?:-+|=+|[*+]|\d+[.)])[ \t]*$/, "");
   if (count(last, /`/g) % 2 === 1) return text.slice(0, from) + (last.endsWith("`") ? last.slice(0, -1) : `${last}\``);
-  last = last.replace(/!?\[([^\]\n]*)(?:\](?:\([^)\n]*)?)?$/, (whole, words: string) => (/^\[[ xX]?\]?$/.test(whole) ? "" : words));
+  last = last.replace(/!?\[([^\]\n]*)(?:\](?:\([^)\n]*)?)?$/, (whole, words: string) => (/^\[(?:[ xX]|![a-z]*)?\]?$/i.test(whole) ? "" : words));
   if (count(last, /\*\*/g) % 2 === 1) last = last.endsWith("**") ? last.slice(0, -2) : `${last.replace(/\*$/, "")}**`;
   return text.slice(0, from) + last;
 }

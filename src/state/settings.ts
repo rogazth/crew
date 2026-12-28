@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { forgetDown } from "../lib/left";
 
-/** What takes the window's place: the app's settings, those of the workspace on screen, or a workspace being made. */
-export type Over = "app" | "workspace" | "new";
+/** The app's settings, which take the window's place, or those of the workspace on screen, over it. */
+export type Over = "app" | "workspace";
 
 type Settings = {
   open: boolean;
@@ -12,19 +13,32 @@ type Settings = {
   section: string | null;
   /** What is open inside the section, in its own words. */
   inside: string | null;
+  /** What was just come back from there: the keys go to what opens it. */
+  from: string | null;
   /** The machine it was opened from, for what each keeps of its own. Null: that of the workspace on screen. */
   envId: string | null;
+  /** The workspace whose own settings the person came from for something new: it is put there, and they go back to it. */
+  errand: string | null;
 };
 
-const SHUT = { open: false, section: null, inside: null, envId: null };
+const SHUT = { open: false, section: null, inside: null, from: null, envId: null, errand: null };
 
-/** Settings take the window's place, with all there was under them as it was. Kept for this window: a reload stays in them, and opening Crew again does not. */
+/** All there was under them stays as it was. Kept for this window: a reload stays in them, and opening Crew again does not. */
 export const useSettings = create<Settings>()(
   persist((): Settings => ({ ...SHUT, of: "app" }), {
     name: "crew:settings",
     storage: createJSONStorage(() => sessionStorage),
+    // Until version 1 a workspace was made here too.
+    version: 1,
+    migrate: () => ({ ...SHUT, of: "app" }) as const,
   }),
 );
+
+/** What is come back to is a list from what was opened in it: another section, or Settings opened again, start from their top. */
+useSettings.subscribe((now, before) => {
+  if (now.open !== before.open || now.of !== before.of || now.section !== before.section) forgetDown("settings");
+  else if (now.inside !== before.inside && now.inside !== null) forgetDown("settings", "inside", now.inside);
+});
 
 /** With a name, whether it is that one. */
 export const overIs = (of: Over): boolean => settingsOpen() && useSettings.getState().of === of;
@@ -38,7 +52,13 @@ export function openSettings(section: string | null = null, envId: string | null
   openOver("app", { section, envId });
 }
 
-export function openOver(of: Over, at: Partial<Pick<Settings, "section" | "envId">> = {}) {
+/** For something new of a section, from the same section of a workspace's settings. */
+export const openForWorkspace = (errand: string, section: string, envId: string, inside: string | null = null) => openOver("app", { section, envId, inside, errand });
+
+/** Back to them. `made`: what is there now because of it, which has the keys. */
+export const backToWorkspace = (made: string | null = null) => openOver("workspace", { section: useSettings.getState().section, from: made });
+
+export function openOver(of: Over, at: Partial<Pick<Settings, "section" | "envId" | "inside" | "errand" | "from">> = {}) {
   if (!settingsOpen()) from = document.activeElement;
   useSettings.setState({ ...SHUT, ...at, open: true, of });
 }
@@ -56,5 +76,9 @@ export function leaveSettings(): boolean {
   return true;
 }
 
-export const closeSettings = () => settingsOpen() && useSettings.setState(SHUT);
-export const goInSettings = (inside: string | null) => useSettings.setState({ inside });
+/** One step out of them: to the workspace's, if they were opened from there. */
+export const stepOutOfSettings = () => (useSettings.getState().errand === null ? void closeSettings() : backToWorkspace());
+
+/** What was open stays, to be seen as it goes: whoever opens them again says where. */
+export const closeSettings = () => settingsOpen() && useSettings.setState({ open: false });
+export const goInSettings = (inside: string | null) => useSettings.setState((state) => ({ inside, from: inside === null ? state.inside : null }));

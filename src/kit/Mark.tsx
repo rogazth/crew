@@ -8,10 +8,9 @@ const MARKS: Record<string, string> = { claude, codex, opencode };
 /** Drawn in one colour: they take the ink's, so they read in the dark too. */
 const INKED: Record<string, string> = { grok };
 
-/** A provider's own mark. In a list it is quiet until its row or tab is the open one (`vivid`). */
-export function Mark({ provider, vivid = false }: { provider: string; vivid?: boolean }) {
-  const look = `block size-[15px] transition-opacity duration-120 ${vivid ? "" : "opacity-60 grayscale"}`;
+/** A provider's own mark, in its colours. */
+export function Mark({ provider, size = 15 }: { provider: string; size?: number }) {
   const image = MARKS[provider];
-  if (image) return <img src={image} alt="" draggable={false} className={look} />;
-  return <i aria-hidden className={`${look} bg-t1`} style={{ mask: `url("${INKED[provider] ?? unknown}") center / contain no-repeat` }} />;
+  if (image) return <img src={image} alt="" draggable={false} className="block" style={{ width: size, height: size }} />;
+  return <i aria-hidden className="block bg-t1" style={{ width: size, height: size, mask: `url("${INKED[provider] ?? unknown}") center / contain no-repeat` }} />;
 }

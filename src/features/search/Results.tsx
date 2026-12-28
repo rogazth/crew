@@ -1,17 +1,29 @@
-import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "../../kit/Button";
-import { FOUND_ROW as ROW } from "../../kit/FoundRows";
-import { showRow, useRows } from "../../kit/useRows";
-import { firstOf, rowsIn, type SearchRow } from "../../lib/searchRows";
-import { changeLook, downOf, isSettled, isShort, keepDown, lookFor, lookOf, moreMessages, searchAgain, useSearch } from "../../state/search";
+import { Empty } from "../../kit/Empty";
+import { Icon } from "../../kit/Icon";
+import { fontsNow, onFonts } from "../../kit/textWidth";
+import { showAt, useRows } from "../../kit/useRows";
+import { firstOf, isBare, rowsIn, type SearchRow } from "../../lib/searchRows";
+import { ALL, changeLook, downOf, HERE, isSettled, isShort, keepDown, lookFor, lookOf, moreMessages, searchAgain, useSearch, useSeveralWorkspaces } from "../../state/search";
 import type { TabSide } from "../../state/tabs";
+import { LEAST, place } from "./geometry";
+import { Looking } from "./Looking";
 import { openRow } from "./open";
 import { ResultRow } from "./ResultRow";
 import type { ChatMark } from "./Search";
 
 /** The next page of messages is asked for this many rows before the last one. */
 const AHEAD = 60;
+/** What is lit stays clear of where the list fades (`data-fade`). */
+const FADE = 14;
 const picks = (row: SearchRow | undefined) => row !== undefined && row.is !== "head";
+
+/** How wide the list was on each side: come back to, its rows are where they were from the first. */
+const widths: Record<TabSide, number> = { middle: 720, right: 320 };
+
+/** Where the list is, and as wide as it is comfortable to read. */
+const COLUMN = "mx-auto max-w-(--column-width) px-4 @min-[560px]:px-8";
 
 type ResultsProps = { workspaceId: string; side: TabSide; Mark: ChatMark; field: () => HTMLInputElement | null };
 
@@ -24,8 +36,30 @@ export function Results({ workspaceId, side, Mark, field }: ResultsProps) {
   const rows = rowsIn(landed?.sections ?? [], kind, opened, landed?.parted ?? false);
   const chosen = lit === null ? -1 : rows.findIndex(({ key }) => key === lit);
   const at = chosen < 0 ? firstOf(rows) : chosen;
-  const { watch, from, to } = useRows(rows.length, ROW, downOf(workspaceId));
   const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(widths[side]);
+  // Read for what it says has changed: what is measured is another.
+  useSyncExternalStore(onFonts, fontsNow);
+  const { tops, heights, lines, cards } = place(rows, wide);
+  const { watch, from, to } = useRows(rows.length, LEAST, downOf(workspaceId), tops);
+  useLayoutEffect(() => {
+    const read = () => setWide((widths[side] = list.current!.clientWidth));
+    read();
+    const sized = new ResizeObserver(read);
+    sized.observe(list.current!);
+    return () => sized.disconnect();
+  }, [side]);
+  // Wider or narrower, what is at the top of the list stays there.
+  const laid = useRef({ wide, tops });
+  useLayoutEffect(() => {
+    const before = laid.current;
+    laid.current = { wide, tops };
+    const view = box.current!;
+    if (before.wide === wide || before.tops.length !== tops.length || view.scrollTop === 0) return;
+    const first = before.tops.findLastIndex((top) => top <= view.scrollTop);
+    if (first >= 0) view.scrollTop += tops[first]! - before.tops[first]!;
+  });
   const id = `search-${side}`;
 
   useEffect(() => {
@@ -57,7 +91,7 @@ export function Results({ workspaceId, side, Mark, field }: ResultsProps) {
       while (rows[next] && !picks(rows[next])) next += by;
       if (rows[next]) {
         changeLook(workspaceId, { lit: rows[next]!.key });
-        showRow(box.current!, next, ROW);
+        showAt(box.current!, tops[next]! - FADE, heights[next]! + 2 * FADE);
       }
     } else if (event.key === "Enter") {
       // What is there answers to the words before: now is when these are asked for.
@@ -87,12 +121,32 @@ export function Results({ workspaceId, side, Mark, field }: ResultsProps) {
       id={id}
       role="listbox"
       aria-label="Found"
+      data-fade
       className="lines"
     >
-      <div role="none" className="relative mb-6" style={{ height: rows.length * ROW }}>
-        {rows.slice(from, to).map((row, index) => (
-          <ResultRow key={row.key} id={`${id}-${from + index}`} row={row} lit={from + index === at} top={(from + index) * ROW} Mark={Mark} onPress={(twice) => openRow(workspaceId, side, row, twice)} />
-        ))}
+      <div role="none" className={COLUMN}>
+        <div ref={list} role="none" className="relative max-w-180 [--inset:4px]" style={rows.length > 0 ? { height: tops.at(-1), marginBottom: 24 } : undefined}>
+          {cards.map(({ key, top, height }) => top < tops[to]! && top + height > (tops[from] ?? 0) && <div key={key} role="presentation" className="absolute inset-x-0 top-0 rounded-r3 bg-card shadow-lift" style={{ transform: `translateY(${top}px)`, height }} />)}
+          {rows.slice(from, to).map((row, index) => {
+            const nth = from + index;
+            const before = rows[nth - 1];
+            return (
+              <ResultRow
+                key={row.key}
+                id={`${id}-${nth}`}
+                row={row}
+                lit={nth === at}
+                top={tops[nth]!}
+                height={heights[nth]!}
+                lines={lines[nth]!}
+                parted={before !== undefined && nth !== at && nth - 1 !== at && ((row.is === "said" && before.is === "said") || (isBare(row) && isBare(before)))}
+                Mark={Mark}
+                onLight={() => changeLook(workspaceId, { lit: row.key })}
+                onPress={(twice) => openRow(workspaceId, side, row, twice)}
+              />
+            );
+          })}
+        </div>
       </div>
       {rows.length === 0 && <Nothing workspaceId={workspaceId} />}
     </div>
@@ -101,6 +155,7 @@ export function Results({ workspaceId, side, Mark, field }: ResultsProps) {
 
 /** Why there is nothing to see: one line. */
 function Nothing({ workspaceId }: { workspaceId: string }) {
+  const here = useSearch((state) => lookOf(state, workspaceId).scope === HERE);
   const says = useSearch((state) => {
     const look = lookOf(state, workspaceId);
     if (!look.text.trim()) return "empty";
@@ -109,23 +164,34 @@ function Nothing({ workspaceId }: { workspaceId: string }) {
     if (look.failed.length > 0) return "failed";
     return isShort(look.text) ? "short" : "none";
   });
-  // The field says what it is for.
-  if (says === "empty") return null;
-  if (says === "searching") return <Line className="transition-opacity delay-200 duration-150 starting:opacity-0">Searching</Line>;
+  const wider = useSeveralWorkspaces() && here;
+  if (says === "empty") return <Nil says="Nothing searched yet" />;
+  if (says === "searching")
+    return (
+      <div role="status" aria-label="Searching" className={COLUMN}>
+        <Looking />
+      </div>
+    );
   if (says === "failed")
     return (
-      <Line>
-        Could not search
-        <Button small onClick={() => searchAgain(workspaceId)}>
+      <Nil says="Could not search">
+        <Button onClick={() => searchAgain(workspaceId)}>
           Try again
         </Button>
-      </Line>
+      </Nil>
     );
-  return <Line>{says === "short" ? "Write one more letter" : says === "none" ? "Nothing found" : says}</Line>;
+  if (says === "short") return <Nil says="Write one more letter" />;
+  return (
+    <Nil says={says === "none" ? "Nothing found" : says}>
+      {wider ? <Button onClick={() => lookFor(workspaceId, { scope: ALL }, true)}>Look in all workspaces</Button> : <Button onClick={() => lookFor(workspaceId, { text: "", scope: HERE }, true)}>Clear the search</Button>}
+    </Nil>
+  );
 }
 
-const Line = ({ className, children }: { className?: string; children: ReactNode }) => (
-  <p role="status" className={`absolute inset-x-0 top-1.5 flex items-center gap-3 px-4 text-t3 ${className ?? ""}`}>
-    {children}
-  </p>
+const Nil = ({ says, children }: { says: string; children?: ReactNode }) => (
+  <div role="status" className="flex h-full flex-col">
+    <Empty lead={<Icon name="search" size={20} />} title={says}>
+      {children}
+    </Empty>
+  </div>
 );

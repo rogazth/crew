@@ -1,5 +1,6 @@
-// Routines against the real daemon: one is made from a draft that is on no list until then, runs and says what its bot answered,
-// is changed and moved to another bot without losing a schedule nobody touched, paused, and deleted. The fake claude answers with a file's words.
+// Routines. A bot's, against the real daemon: made in a dialog, it runs and says what its bot answered, is changed and moved to another bot without
+// losing a schedule nobody touched, paused, and deleted. The fake claude answers with a file's words. Those no bot runs are acted out by the window
+// (src/state/sessionRoutines.pretend.ts), and crewd hears nothing of them.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -13,12 +14,6 @@ let bots: Session[];
 
 before(async () => {
   crew = await launchCrew();
-  bots = [];
-  for (const name of ["Planner", "Scribe"]) {
-    bots.push(
-      await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "bot", name, provider: "claude", model: "", description: "", autonomy: "full", worktree: null }),
-    );
-  }
 });
 
 after(async () => {
@@ -30,29 +25,82 @@ const card = (name: string) => crew.window.getByRole("list", { name: "Routines" 
 const place = () => crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Routines", exact: true });
 const kept = async () => (await crew.request<ScheduledRoutine[]>("routine_list")).map(({ routine }) => routine);
 const choose = async (list: string, option: string) => {
-  await crew.window.getByRole("combobox", { name: list }).click();
+  await crew.window.getByRole("combobox", { name: list, exact: true }).click();
   // The sidebar's rows are options too.
   await crew.window.locator("[data-open]").getByRole("option", { name: option, exact: true }).click();
 };
 
-test("a draft is on no list until it is made, and is asked about before it is let go", async () => {
-  await place().click();
-  await crew.window.getByRole("button", { name: "New routine" }).click();
-  const draft = page("New routine");
-  await waitFor(() => draft.getByRole("textbox", { name: "Name" }).evaluate((el) => el === document.activeElement), { message: "it opens on its name" });
-  assert.ok(await draft.getByRole("button", { name: "Save", exact: true }).isDisabled());
-  await crew.window.keyboard.type("Morning summary");
-  await draft.getByRole("heading", { level: 1, name: "New routine" }).waitFor();
-  await crew.window.keyboard.press("Escape");
-  await crew.window.getByRole("button", { name: "Keep editing" }).click();
-  assert.equal((await kept()).length, 0);
+const dialog = () => crew.window.getByRole("dialog", { name: "New routine", exact: true });
+const field = (name: string, within = dialog()) => within.getByRole("textbox", { name, exact: true });
+const add = () => page("Routines").getByRole("button", { name: "New routine" }).click();
+const sessions = () => crew.request<Session[]>("session_list", { workspaceId: crew.workspaces[0]!.id });
 
-  await crew.window.getByRole("textbox", { name: "Instructions" }).fill("say what is new\nreplyfile");
+test("with no bot one is made all the same, in a session of its own each time, and is there after a reload", async () => {
+  await place().click();
+  await crew.window.getByText("No routines yet").waitFor();
+  await add();
+  await waitFor(() => field("Name").evaluate((el) => el === document.activeElement), { message: "it opens on its name" });
+  assert.equal(await dialog().getByRole("combobox", { name: "Chat" }).textContent(), "New session each time");
+  await dialog().getByRole("button", { name: /^Model: Claude/ }).waitFor();
+  await crew.window.keyboard.type("Morning news");
+  assert.ok(await dialog().getByRole("button", { name: "Create" }).isDisabled());
+  await field("Instructions").fill("The news on electric bikes");
+  await crew.window.keyboard.press(`${MOD}+Enter`);
+  const news = page("Morning news");
+  await news.getByText(/^Next run .* at 9:00 am$/).waitFor();
+  const before = (await sessions()).length;
+  await news.getByRole("button", { name: "Run now" }).click();
+  await news.getByText("Running now").waitFor();
+  await crew.window.getByRole("list", { name: "Last runs" }).getByText("Done. There is nothing left for you to do.").waitFor();
+  assert.equal((await kept()).length, 0);
+  assert.equal((await sessions()).length, before);
+  await crew.reload();
+  await place().click();
+  await card("Morning news").waitFor();
+});
+
+test("it goes on with a session instead, which its page opens, and says so once that one is deleted", async () => {
+  const row = await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "terminal", name: "Quarterly report", provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
+  await card("Morning news").getByRole("button", { name: "Morning news" }).click();
+  await choose("Chat", "Quarterly report");
+  const news = page("Morning news");
+  assert.equal(await news.getByRole("button", { name: /^Model: / }).count(), 0);
+  await news.getByRole("button", { name: "Save", exact: true }).click();
+  await news.getByRole("button", { name: "Open chat" }).click();
+  await crew.window.getByRole("tablist", { name: "Tabs", exact: true }).getByRole("tab", { name: "Quarterly report", selected: true }).waitFor();
+  // Its tab goes with it, back to where it was opened from.
+  await crew.request("session_delete", { id: row.id });
+  await news.getByText("The session Quarterly report was deleted").waitFor();
+  assert.ok(await news.getByRole("button", { name: "Run now" }).isDisabled());
+  await crew.window.keyboard.press("Escape");
+  await card("Morning news").getByText("Session deleted").waitFor();
+  assert.ok(await card("Morning news").getByRole("switch").isDisabled());
+  await card("Morning news").getByRole("button", { name: "Morning news" }).click();
+  await crew.window.getByRole("button", { name: "More for Morning news" }).click();
+  await crew.window.getByRole("menuitem", { name: "Delete" }).click();
+  await crew.window.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await crew.window.getByText("No routines yet").waitFor();
+});
+
+test("one for a bot is asked about before it is let go, and is made on its machine", async () => {
+  bots = [];
+  for (const name of ["Planner", "Scribe"]) {
+    bots.push(
+      await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "bot", name, provider: "claude", model: "", description: "", autonomy: "full", worktree: null }),
+    );
+  }
+  await add();
+  await field("Name").fill("Morning summary");
+  await crew.window.keyboard.press("Escape");
+  await crew.window.getByRole("alertdialog", { name: "Discard this routine?" }).getByRole("button", { name: "Keep editing" }).click();
+  assert.equal(await field("Name").inputValue(), "Morning summary");
+  await field("Instructions").fill("say what is new\nreplyfile");
+  await choose("Chat", "Planner");
   await choose("Repeats", "Weekdays");
   await crew.window.getByRole("combobox", { name: "Time" }).fill("8:05");
   // The list it opens goes with the keys.
   await crew.window.keyboard.press("Tab");
-  await crew.window.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog().getByRole("button", { name: "Create" }).click();
   const [routine] = await waitFor(async () => ((await kept()).length ? kept() : null), { message: "crewd has it" });
   assert.deepEqual(JSON.parse(routine!.schedule), { kind: "daily", hour: 8, minute: 5, days: [1, 2, 3, 4, 5] });
   assert.equal(routine!.sessionId, bots[0]!.id);
@@ -80,7 +128,7 @@ test("a change is saved over what it is, and a cron with no plain words stays as
 
   await crew.window.getByRole("textbox", { name: "Name" }).fill("New year");
   assert.ok(await page("Morning summary").getByRole("button", { name: "Run now" }).isDisabled());
-  await choose("Bot", "Scribe");
+  await choose("Chat", "Scribe");
   await crew.window.getByRole("button", { name: "Save", exact: true }).click();
   await page("New year").getByRole("button", { name: "Run now" }).waitFor();
   const [saved] = await kept();

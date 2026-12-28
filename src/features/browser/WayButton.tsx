@@ -1,8 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useRef, useState } from "react";
-import { Glide } from "../../kit/Glide";
 import { IconButton } from "../../kit/IconButton";
-import { ITEM, POPUP } from "../../kit/popup";
+import { MenuItem, MenuPopup } from "../../kit/Menu";
 import { siteName } from "../../lib/browser/url";
 import { browserHost } from "../../lib/host";
 import { controlsOf } from "../../state/browserControls";
@@ -64,18 +63,13 @@ export function WayButton({ id, way }: { id: string; way: "back" | "forward" }) 
         }}
       />
       <Menu.Root open={entries !== null} modal={false} onOpenChange={(next) => next || setEntries(null)}>
-        <Menu.Portal>
-          <Menu.Positioner anchor={button} align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
-            <Menu.Popup aria-label={way === "back" ? "Pages before" : "Pages after"} finalFocus={false} className={`${POPUP} max-w-80`}>
-              <Glide />
-              {entries?.map(({ index, name }) => (
-                <Menu.Item key={index} className={`${ITEM} pl-2.5`} onClick={() => controlsOf(id)?.goTo(index)}>
-                  <span className="truncate">{name}</span>
-                </Menu.Item>
-              ))}
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
+        <MenuPopup anchor={button} label={way === "back" ? "Pages before" : "Pages after"} finalFocus={false}>
+          {entries?.map(({ index, name }) => (
+            <MenuItem key={index} onClick={() => controlsOf(id)?.goTo(index)}>
+              {name}
+            </MenuItem>
+          ))}
+        </MenuPopup>
       </Menu.Root>
     </>
   );

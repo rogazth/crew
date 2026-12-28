@@ -40,13 +40,13 @@ export function describeLoadError(code: number, host: string): { title: string; 
     case -6:
       return { title: `There is no file ${host} there` };
     case -10:
-      return { title: `Crew can't open ${host}`, detail: "Only files of this computer and of the machines it is linked to open here" };
+      return { title: `Can’t open ${host}`, detail: "Only files of this computer and of the machines it is linked to open here" };
     case -100:
     case -101:
     case -324:
       return { title: `${host} closed the connection` };
     case -310:
-      return { title: "This page never stops redirecting", detail: "Clearing this site's data may help" };
+      return { title: "This page never stops redirecting", detail: "Clearing this site’s data may help" };
   }
   return { title: "This page did not load" };
 }

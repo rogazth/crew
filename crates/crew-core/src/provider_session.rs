@@ -1059,25 +1059,22 @@ pub struct ClaudeMenu {
 }
 
 /// Asks a Claude CLI for the `/` menu of `cwd` without a model turn: it is
-/// started with the user's, the project's and the local settings the user's
-/// sessions read and none of their MCP servers, sent `initialize` for the
+/// started with the settings its sessions read (`user_settings`, as
+/// [`crate::providers::claude::ClaudeSpawn`] has it) and none of their MCP servers, sent `initialize` for the
 /// commands and `reload_skills` for which of them are skills, and killed once
 /// both have answered. A CLI too old to know `reload_skills` leaves the skills
 /// out and the commands stand.
 /// `config` is the account's folder the folder's sessions run on; None for the default.
-pub fn probe_claude_commands(binary: &Path, cwd: &Path, config: Option<&Path>) -> Result<ClaudeMenu, String> {
+pub fn probe_claude_commands(
+    binary: &Path,
+    cwd: &Path,
+    config: Option<&Path>,
+    user_settings: bool,
+) -> Result<ClaudeMenu, String> {
+    let sources = crate::providers::claude::setting_sources(user_settings);
     let (mut child, mut stdin, lines) = spawn_claude_control(
         binary,
-        &[
-            "-p",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--input-format",
-            "stream-json",
-            "--setting-sources=user,project,local",
-            "--strict-mcp-config",
-        ],
+        &["-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", &sources, "--strict-mcp-config"],
         cwd,
         config,
         "claude commands",
@@ -1927,7 +1924,7 @@ time.sleep(600)
         let reload = r#"json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": second["request_id"], "response": {"skills": [{"name": "prototype"}]}}})"#;
         let path = fake_menu_claude(&dir, reload);
 
-        let menu = probe_claude_commands(&path, &work, None).expect("menu");
+        let menu = probe_claude_commands(&path, &work, None, true).expect("menu");
         let names: Vec<_> = menu.commands.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, ["prototype", "compact"]);
         assert_eq!(menu.commands[1].argument_hint.as_deref(), Some("<hint>"));
@@ -1949,7 +1946,7 @@ time.sleep(600)
         let dir = temp_dir("claude-commands-old");
         let reload = r#"json.dumps({"type": "control_response", "response": {"subtype": "error", "request_id": second["request_id"], "error": "Unsupported"}})"#;
         let path = fake_menu_claude(&dir, reload);
-        let menu = probe_claude_commands(&path, &dir, None).expect("menu");
+        let menu = probe_claude_commands(&path, &dir, None, true).expect("menu");
         assert_eq!(menu.commands.len(), 2);
         assert!(menu.skills.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1961,7 +1958,7 @@ time.sleep(600)
     #[ignore = "starts the installed claude"]
     fn the_installed_claude_lists_its_commands_and_skills() {
         let binary = shell_path::resolve("claude").expect("claude on the PATH");
-        let menu = probe_claude_commands(&binary, &std::env::current_dir().unwrap(), None).expect("menu");
+        let menu = probe_claude_commands(&binary, &std::env::current_dir().unwrap(), None, true).expect("menu");
         let names: Vec<_> = menu.commands.iter().map(|entry| entry.name.as_str()).collect();
         assert!(names.contains(&"compact") && names.contains(&"context"), "{names:?}");
         assert!(!names.contains(&"login"), "{names:?}");
@@ -1972,13 +1969,13 @@ time.sleep(600)
     #[test]
     fn the_claude_probe_reports_a_binary_that_is_not_there() {
         let dir = temp_dir("claude-commands-missing");
-        let error = probe_claude_commands(&dir.join("absent"), &dir, None).expect_err("no binary");
+        let error = probe_claude_commands(&dir.join("absent"), &dir, None, true).expect_err("no binary");
         assert!(error.starts_with("claude commands:"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-provider-session-{name}-{}", std::process::id()));
+        let dir = crate::test_dir::root().join(format!("crew-provider-session-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

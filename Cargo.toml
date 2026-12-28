@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.13.1"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.100"
 license = "MIT"
 authors = ["Gabriel Rodriguez"]
 
@@ -30,8 +30,11 @@ strip = true
 
 [profile.dev]
 incremental = true
+# Backtraces keep file and line; a debugger no longer shows locals. Full debuginfo made crewd 371 MB, and each test binary as big.
+debug = "line-tables-only"
 
 # Dependencies rarely change; compiling them optimised makes the dev build's
 # terminal and SQLite paths behave like the release one.
 [profile.dev.package."*"]
 opt-level = 2
+debug = false

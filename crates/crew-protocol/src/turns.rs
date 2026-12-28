@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{ApprovalDecision, AttachedFile, BotRef, HarnessEvent, Session};
+use crate::{ApprovalDecision, AttachedFile, BotRef, HarnessEvent, Session, SessionTurn};
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +128,15 @@ pub struct SessionStatusEvent {
     pub provider_session_id: Option<String>,
     #[ts(type = "number")]
     pub updated_at: i64,
+}
+
+/// `session-turn`: a subagent began a turn, got to another step of it, or ended it (`turn` is null).
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct SessionTurnEvent {
+    pub session_id: String,
+    pub turn: Option<SessionTurn>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]

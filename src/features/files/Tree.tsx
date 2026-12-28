@@ -1,16 +1,32 @@
-import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { ContextMenu } from "@base-ui/react/context-menu";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Button } from "../../kit/Button";
 import { Empty } from "../../kit/Empty";
+import { FileIcon } from "../../kit/FileIcon";
+import { FolderNaming } from "../../kit/FolderNaming";
 import { Icon } from "../../kit/Icon";
+import { MenuPopup } from "../../kit/Menu";
+import { Thing } from "../../kit/Thing";
 import { showRow, useRows } from "../../kit/useRows";
 import { Waiting } from "../../kit/Waiting";
+import { fileKey } from "../../lib/filePlace";
+import { folderOf } from "../../lib/paths";
+import { carriedBy } from "../../state/carry";
+import { isPicked, keyToPick, pressToPick, takeFrom, unpick, usePicked } from "../../state/picked";
+import type { Carried } from "../../lib/carry";
+import { problemText } from "../../lib/fileProblem";
 import { rowsOf, treeMove, typedRow, type TreeRow } from "../../lib/fileTree";
 import { downIn, foldersIn, goToRow, keepDownIn, openFolder, readShown, useFolders } from "../../state/folders";
 import { useWrapsOne, type FileRoot } from "../../state/fileRoots";
 import { openFile } from "../../state/fileTabs";
+import { openOver } from "../../state/settings";
 import { activeTab, stripOf, useTabs, type TabSide } from "../../state/tabs";
-import { fileIcon } from "../../kit/fileIcon";
-import { problemText } from "./problems";
+import { makeDir, movePaths, placeOfFiles, renamePath, trashPaths, useMoves } from "../../state/diskFiling";
+import { undoLast } from "../../state/undo";
+import { takesInTree } from "./dropInTree";
+import { MoveInTree } from "./MoveInTree";
+import { TreeItems } from "./TreeItems";
+import { doneNamingRow, nameRow, useTreeNaming } from "./treeNaming";
 import "../../kit/lines.css";
 
 const ROW = 28;
@@ -43,7 +59,9 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
   useEffect(() => {
     if (only && shut) openFolder(root, only, true);
   }, [root, only, shut]);
-  const rows = rowsOf(base, listed, opened);
+  const list = `tree ${fileKey(root)}`;
+  const naming = useTreeNaming(({ now }) => (now?.list === list ? now : null));
+  const rows = withNew(rowsOf(base, listed, opened), naming?.path === null ? naming.holder : null, base);
   const current = useOpenFile(workspaceId, root.envId);
   const on = at === null ? -1 : rows.findIndex(({ entry }) => entry.path === at);
   const { watch, from, to } = useRows(rows.length, ROW, downIn(root));
@@ -65,6 +83,45 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
     return () => view.removeEventListener("scroll", keep);
   }, [root]);
 
+  // What is chosen, and what is carried from here.
+  const paths = rows.map(({ entry }) => entry.path);
+  const carried = useEffectEvent(({ dataset }: HTMLElement): Carried[] =>
+    takeFrom(list, paths, dataset.path!).flatMap((path) => {
+      const entry = rows.find((row) => row.entry.path === path)?.entry;
+      return entry ? [{ envId: root.envId, path, name: entry.name, size: null, folder: entry.dir }] : [];
+    }),
+  );
+  useEffect(() => {
+    const stop = carriedBy(list, (element) => carried(element));
+    return () => {
+      stop();
+      unpick(list);
+      doneNamingRow();
+    };
+  }, [list]);
+
+  // What is done to them.
+  const moves = useMoves(root.envId);
+  useEffect(() => takesInTree(box.current!, root, base), [root, base]);
+  const [asked, setAsked] = useState<{ things: readonly Carried[]; holder: string }>({ things: [], holder: base });
+  const [moving, setMoving] = useState(false);
+  const thingsAt = (path: string): Carried[] =>
+    takeFrom(list, paths, path).flatMap((one) => {
+      const entry = rows.find((row) => row.entry.path === one)?.entry;
+      return entry ? [{ envId: root.envId, path: one, name: entry.name, size: null, folder: entry.dir }] : [];
+    });
+  const ask = (path: string | null) => {
+    const things = path === null ? [] : thingsAt(path);
+    const [thing] = things;
+    setAsked({ things, holder: !thing ? base : thing.folder ? thing.path : folderOf(thing.path) });
+    if (path !== null) goToRow(root, path);
+  };
+  const makeIn = (holder: string) => {
+    if (holder !== base) openFolder(root, holder, true);
+    nameRow({ list, holder, path: null });
+  };
+  const back = () => requestAnimationFrame(() => box.current?.focus({ preventScroll: true }));
+
   const go = (index: number) => {
     goToRow(root, rows[index]!.entry.path);
     showRow(box.current!, index, ROW);
@@ -74,8 +131,30 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
     else openFile(workspaceId, { envId: root.envId, path: entry.path, side, keep });
   };
   const press = (event: KeyboardEvent) => {
+    // Not from the field a name is typed in.
+    if (event.target !== event.currentTarget) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && !event.shiftKey && event.key.toLowerCase() === "z") return void (undoLast(placeOfFiles(root)) && event.preventDefault());
+    if (at !== null && rows[on] && moves && (event.key === "F2" || event.key === "Delete" || (event.metaKey && event.key === "Backspace"))) {
+      event.preventDefault();
+      return void (event.key === "F2" ? nameRow({ list, holder: folderOf(at), path: at }) : trashPaths(root, thingsAt(at)));
+    }
+    if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && rows[on]) {
+      event.preventDefault();
+      const row = document.getElementById(`${id}-${on}`);
+      const { left, bottom } = (row ?? event.currentTarget).getBoundingClientRect();
+      return void row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left + 32, clientY: bottom }));
+    }
+    if (event.key.startsWith("Arrow") && event.shiftKey) {
+      const move = treeMove(event.key, rows, on, 1);
+      const to = move && "go" in move ? move.go : null;
+      if (to !== null) go(to);
+      return void keyToPick(event, list, paths, { from: at, to: to === null ? null : paths[to]! });
+    }
+    if (keyToPick(event, list, paths, { from: null, to: null })) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const move = treeMove(event.key, rows, on, Math.floor(box.current!.clientHeight / ROW) - 1);
+    if (move) unpick(list);
     if (move && "go" in move) go(move.go);
     else if (move) openFolder(root, rows[move.turn]!.entry.path, move.open);
     else if ((event.key === "Enter" || (event.key === " " && !typed.current.text)) && rows[on]) open(rows[on]);
@@ -91,69 +170,152 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
 
   const here = listed[base] !== undefined;
   return (
-    <div
-      ref={(element) => {
-        box.current = element;
-        return watch(element);
-      }}
-      role="tree"
-      aria-label="Files"
-      tabIndex={0}
-      aria-activedescendant={on >= from && on < to ? `${id}-${on}` : undefined}
-      onKeyDown={press}
-      className="lines"
-    >
-      {rows.length > 0 && (
-        <div role="none" className="relative mb-6" style={{ height: rows.length * ROW }}>
-          {rows.slice(from, to).map((row, index) => (
-            <Row key={row.entry.path} id={`${id}-${from + index}`} row={row} at={from + index === on} current={row.entry.path === current} top={(from + index) * ROW} onPress={(twice) => {
-              goToRow(root, row.entry.path);
-              // The second press of a double one keeps the file that the first one opened.
-              if (!twice) open(row);
-              else if (!row.entry.dir) open(row, true);
-            }} />
-          ))}
-        </div>
-      )}
-      {problem && !here && <Trouble root={root} text={problemText(problem, "folder")} />}
-      {!root.path && <Empty lead={<Icon name="folder" size={20} />} title="This workspace has no folder here yet" />}
-      {here && rows.length === 0 && <Empty lead={<Icon name="folder" size={20} />} title="No files yet" />}
-      {!here && !problem && root.path && <Waiting />}
+    <>
+      <ContextMenu.Root>
+        <ContextMenu.Trigger
+          render={<div />}
+          ref={(element) => {
+            box.current = element;
+            return watch(element);
+          }}
+          role="tree"
+          aria-label="Files"
+          aria-multiselectable
+          tabIndex={0}
+          aria-activedescendant={on >= from && on < to ? `${id}-${on}` : undefined}
+          onKeyDown={press}
+          onContextMenu={(event) => {
+            const path = (event.target as Element).closest<HTMLElement>("[data-path]")?.dataset.path ?? null;
+            if (!here || (event.target as Element).matches("input")) return event.preventBaseUIHandler();
+            ask(path);
+          }}
+          className="lines"
+        >
+          {rows.length > 0 && (
+            <div role="none" className="lines-in" style={{ height: rows.length * ROW }}>
+              {rows.slice(from, to).map((row, index) => naming && row.entry.path === (naming.path ?? NEW) ? (
+                <NamingRow key="naming" row={row} top={(from + index) * ROW}>
+                  <FolderNaming
+                    look="line"
+                    label={naming.path === null ? "Name of the new folder" : `Name of ${row.entry.name}`}
+                    name={naming.path === null ? "" : row.entry.name}
+                    wrong={(name) => (name.includes("/") ? "No / in a name" : null)}
+                    onSave={(name) => (naming.path === null ? makeDir(root, naming.holder, name) : renamePath(root, { envId: root.envId, path: naming.path, name: row.entry.name, folder: row.entry.dir }, name))}
+                    onLeave={() => {
+                      // The keys come back to the tree, but not from somewhere they were taken to.
+                      if (box.current?.contains(document.activeElement)) back();
+                      doneNamingRow();
+                    }}
+                  />
+                </NamingRow>
+              ) : (
+                <Row key={row.entry.path} list={list} onPick={(event) => pressToPick(event, list, paths, row.entry.path) && goToRow(root, row.entry.path)} id={`${id}-${from + index}`} row={row} at={from + index === on} current={row.entry.path === current} within={current !== null && row.entry.path.startsWith(`${folderOf(current)}/`) ? depthOf(folderOf(current), base) : null} top={(from + index) * ROW} onPress={(twice) => {
+                  goToRow(root, row.entry.path);
+                  // The second press of a double one keeps the file that the first one opened.
+                  if (!twice) open(row);
+                  else if (!row.entry.dir) open(row, true);
+                }} />
+              ))}
+            </div>
+          )}
+          {rows.length === 0 && (
+            <div role="none" className="flex h-full flex-col">
+              {problem && !here && <Trouble root={root} text={problemText(problem, "folder")} />}
+              {!root.path && (
+                <Empty lead={<Thing name="files" size={30} />} title="This workspace has no folder here yet">
+                  <Button onClick={() => openOver("workspace", { section: "context" })}>Link a folder</Button>
+                </Empty>
+              )}
+              {here && root.path && (
+                <Empty lead={<Thing name="files" size={30} />} title="No files yet">
+                  <Button icon="folder-new" onClick={() => makeIn(base)}>
+                    New folder
+                  </Button>
+                </Empty>
+              )}
+              {!here && !problem && root.path && <Waiting />}
+            </div>
+          )}
+        </ContextMenu.Trigger>
+        <MenuPopup>
+          <TreeItems
+            things={asked.things}
+            moves={moves}
+            onNew={() => requestAnimationFrame(() => makeIn(asked.holder))}
+            onRename={() => requestAnimationFrame(() => nameRow({ list, holder: folderOf(asked.things[0]!.path), path: asked.things[0]!.path }))}
+            onMove={() => setMoving(true)}
+            onDelete={() => void trashPaths(root, asked.things)}
+          />
+        </MenuPopup>
+      </ContextMenu.Root>
+      <MoveInTree open={moving} root={root} base={base} things={asked.things} onPick={(folder) => void movePaths(root, asked.things, folder)} onClose={() => setMoving(false)} />
+    </>
+  );
+}
+
+/** What stands for a folder that has no name yet. */
+const NEW = "\0new";
+/** The rows with a new folder at the start of the one it is made in. */
+function withNew(rows: TreeRow[], holder: string | null, base: string): TreeRow[] {
+  if (holder === null) return rows;
+  const at = holder === base ? -1 : rows.findIndex(({ entry }) => entry.path === holder);
+  if (at < 0 && holder !== base) return rows;
+  return rows.toSpliced(at + 1, 0, { entry: { name: "", path: NEW, dir: true, ignored: false }, depth: at < 0 ? 0 : rows[at]!.depth + 1, open: false, waiting: false });
+}
+
+function NamingRow({ row: { entry, depth }, top, children }: { row: TreeRow; top: number; children: React.ReactNode }) {
+  return (
+    <div role="none" style={{ transform: `translateY(${top}px)` }} className="line-row z-1 h-auto! min-h-(--row) bg-sheet!">
+      <span aria-hidden className="tree-depth" style={{ "--depth": depth, "--in": 0 } as React.CSSProperties} />
+      <span className="w-3 flex-none" />
+      <FileIcon name={entry.name} folder={entry.dir} className="tree-lead" />
+      <span className="ml-0.5 flex min-w-0 flex-1 rounded-r1 bg-card px-1.5 py-0.5 shadow-field">{children}</span>
     </div>
   );
 }
 
+/** Which line a folder draws down what it holds: the first one is that of a folder at the top. None for the top itself. */
+function depthOf(folder: string, base: string): number | null {
+  const deep = folder.slice(base.length).split("/").length - 2;
+  return folder.startsWith(`${base}/`) ? deep : null;
+}
+
 function Trouble({ root, text }: { root: FileRoot; text: string }) {
   return (
-    <Empty lead={<Icon name="folder" size={20} />} title={text}>
-      <Button className="mt-3" onClick={() => void readShown(root)}>
+    <Empty lead={<Thing name="files" size={30} />} title={text}>
+      <Button onClick={() => void readShown(root)}>
         Try again
       </Button>
     </Empty>
   );
 }
 
-type RowProps = { id: string; row: TreeRow; at: boolean; current: boolean; top: number; onPress: (twice: boolean) => void };
+type RowProps = { list: string; onPick: (event: MouseEvent) => void; id: string; row: TreeRow; at: boolean; current: boolean; /** Which of its lines is of the folder the open file is in. */ within: number | null; top: number; onPress: (twice: boolean) => void };
 
-function Row({ id, row: { entry, depth, open }, at, current, top, onPress }: RowProps) {
+function Row({ list, onPick, id, row: { entry, depth, open }, at, current, within, top, onPress }: RowProps) {
+  const picked = usePicked((state) => isPicked(state, list, entry.path));
   return (
     <div
       id={id}
       role="treeitem"
       aria-level={depth + 1}
-      aria-selected={current}
+      aria-selected={picked || current}
+      data-carry={list}
+      data-path={entry.path}
+      data-picked={picked || undefined}
       aria-expanded={entry.dir ? open : undefined}
       data-at={at || undefined}
       data-ignored={entry.ignored || undefined}
       title={entry.name}
       style={{ transform: `translateY(${top}px)` }}
+      onClickCapture={onPick}
       onClick={({ detail }) => onPress(detail > 1)}
       className="line-row"
     >
-      <span aria-hidden className="tree-depth" style={{ "--depth": depth } as React.CSSProperties} />
-      {entry.dir ? <Icon name="chevron-right" size={13} className="tree-turn ml-1.5 text-quiet" /> : <span className="ml-1.5 w-[13px] flex-none" />}
-      <Icon name={entry.dir ? "folder" : fileIcon(entry.name)} size={15} className="tree-lead text-quiet" />
-      <span className="min-w-0 truncate">{entry.name}</span>
+      <span aria-hidden className="tree-depth" data-in={within ?? undefined} style={{ "--depth": depth, "--in": within ?? 0 } as React.CSSProperties} />
+      <span className="grid w-3 flex-none place-items-center text-quiet">{entry.dir && <Icon name="chevron-right" size={12} className="tree-turn" />}</span>
+      <FileIcon name={entry.name} folder={entry.dir} className="tree-lead" />
+      <span className="ml-0.5 min-w-0 truncate">{entry.name}</span>
     </div>
   );
 }

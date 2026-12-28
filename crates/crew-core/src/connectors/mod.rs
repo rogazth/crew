@@ -647,7 +647,7 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("cc-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("cc-{}", uuid::Uuid::new_v4()));
         Store::open(dir.join("crew.db")).expect("store")
     }
 

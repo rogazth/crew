@@ -9,6 +9,7 @@
 
 /* The foot is as wide as the talk and a little more, so what is written in it lines up with what is said. It takes room only for what is in it. */
 .chat-foot:not(:empty) {
+  position: relative;
   width: 100%;
   max-width: 728px;
   flex: none;
@@ -16,13 +17,43 @@
   padding: 0 16px 12px;
 }
 
-/* Nothing was said yet: the composer is in the middle, a little up, and what it asks over it. The field grows down from there. */
-.chat[data-fresh]::before {
-  content: "";
-  flex: 0 1 calc(round(down, 50%, 1px) - 118px);
+/* Nothing was said yet: the composer is up from the middle, and what it asks over it. The field grows down from there. It stands in the same place
+   whatever is under it, and all of it scrolls when that needs more room than there is. */
+.chat[data-fresh] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+
+  &::before {
+    content: "";
+    flex: 0 0 clamp(64px, round(down, 27%, 1px), 320px);
+  }
 }
-.chat[data-fresh] > .chat-foot {
-  position: relative;
+/* A menu of the composer has more room under it than over it there. */
+.chat[data-fresh] .sheet {
+  inset: calc(100% + 8px) 0 auto;
+}
+.chat-under {
+  width: 100%;
+  flex: none;
+  padding: 16px 16px 24px;
+  transition:
+    opacity 200ms var(--ease),
+    translate 160ms var(--ease);
+}
+/* What is being written comes first, until the person goes to them. */
+.chat-under[data-quiet]:not(:has([data-used], [role="toolbar"] :is(:hover, :focus-visible))) {
+  opacity: 0.45;
+}
+/* What the composer says under itself takes the place of the gap. */
+.chat:has(.write-notice) > .chat-under {
+  translate: 0 22px;
+}
+.chat-under[data-leaves] {
+  position: absolute;
+  z-index: -1;
+  opacity: 0;
+  transition-duration: 120ms;
 }
 .chat-next {
   position: absolute;
@@ -35,30 +66,41 @@
   color: var(--t1);
 }
 
-/* Who the bot is, over what was said and never on it. */
+/* Who the bot is, floating over what is said, which goes under it. It takes no room, and only the pill itself takes the pointer. */
 .chat-door {
+  position: relative;
+  z-index: 2;
   display: flex;
+  height: 0;
   flex: none;
+  align-items: flex-start;
   justify-content: center;
-  padding: 2px 16px 4px;
 
   button {
     display: flex;
     height: 30px;
+    flex: none;
     align-items: center;
     gap: 7px;
+    margin-top: 8px;
     padding: 0 11px 0 6px;
     border-radius: 15px;
+    background: var(--pop);
+    box-shadow: var(--float);
     font-size: 13px;
     color: var(--t2);
-    transition:
-      background-color 120ms,
-      color 120ms;
+    transition: color 120ms;
   }
   button:is(:hover, [aria-expanded="true"]) {
-    background: var(--on);
     color: var(--t1);
   }
+  button:focus-visible {
+    box-shadow: var(--focusring), var(--float);
+  }
+}
+/* The first thing said starts clear of it. */
+.chat-door ~ .talk > .talk-view {
+  padding-top: 52px;
 }
 
 .talk {
@@ -81,8 +123,8 @@
   max-width: 672px;
   margin-inline: auto;
   padding-bottom: 30px;
-  font-size: 14.5px;
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 23px;
   color: var(--t1);
   user-select: text;
 
@@ -192,11 +234,35 @@
 .talk-row[data-by="me"] .talk-bubbles {
   justify-items: end;
 }
+/* What the agent has not read is its outline, of the size it will be. When it goes is said in the room under it: as it is read
+   nothing moves. */
+.talk-row[data-unread] .talk-fill {
+  background: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 16%, transparent);
+  color: var(--t2);
+}
+:is(.talk-row[data-out], .talk-stands) + .talk-row[data-by="agent"] {
+  --room: 22px;
+}
+.talk-stands {
+  position: relative;
+  top: 3px;
+  height: 0;
+  text-align: right;
+  font-size: 12.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--t3);
+}
+.talk-stands[data-late] {
+  animation: chat-in 200ms 1500ms backwards;
+}
 .talk[data-bot] {
   .talk-row:not([data-by="me"]) {
     padding-left: 32px;
   }
   .talk-row[data-by="agent"] .talk-fill {
+    --surface: var(--card);
     background: var(--card);
     box-shadow: var(--lift);
   }
@@ -276,6 +342,26 @@
   text-align: left;
   color: var(--t2);
 }
+/* A light goes over its word: a band of what it is on, moved as a whole, which is no work for the window's thread. */
+.talk-light {
+  position: relative;
+  overflow: hidden;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, var(--surface) 50%, transparent);
+    opacity: 0.8;
+    transform: translateX(-100%);
+    animation: talk-light 1.6s linear infinite;
+  }
+}
+@keyframes talk-light {
+  to {
+    transform: translateX(100%);
+  }
+}
 button.talk-work {
   transition:
     color 120ms,
@@ -284,8 +370,59 @@ button.talk-work {
 button.talk-work:hover {
   background: var(--on);
 }
-.talk-work.text-bad {
-  color: var(--bad);
+.talk-work:has(> .step-tile, > span > .step-tile) {
+  padding-left: 3px;
+  margin-left: -3px;
+}
+/* What a step went to: a file, an app, the terminal. */
+.step-tile {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: var(--lift);
+  color: var(--t2);
+}
+/* One thing takes the place of another: this one comes from under as that one goes. */
+.swap {
+  display: grid;
+
+  > span {
+    grid-area: 1 / 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  > [data-was] {
+    opacity: 0;
+    animation: swap-out 220ms var(--ease);
+  }
+}
+.swap[data-moves] > :not([data-was]) {
+  animation: swap-in 220ms var(--ease);
+}
+.talk-light > .swap > [data-was] {
+  width: 0;
+  min-width: 100%;
+}
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    translate: 0 70%;
+  }
+}
+@keyframes swap-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    translate: 0 -70%;
+  }
 }
 .talk-steps {
   display: grid;
@@ -325,6 +462,19 @@ button.chat-line {
 }
 .chat-line + .chat-opened {
   padding-left: 24px;
+}
+/* All it did of one kind, in a line with its tile. What it opens is under its words. */
+.chat-chapter {
+  min-height: 28px;
+}
+.chat-chapter + .chat-opened {
+  padding: 2px 0 8px 31px;
+}
+.talk-work + .chat-opened:has(> .talk-steps) {
+  padding-left: 31px;
+}
+.talk-output + .talk-output {
+  margin-top: 6px;
 }
 @keyframes chat-in {
   from {
@@ -422,6 +572,12 @@ button.chat-line {
 .md + .talk-files {
   margin-top: 10px;
 }
+.talk-files + .talk-files {
+  margin-top: 6px;
+}
+.talk-bubbles > .talk-files + .talk-files {
+  margin-top: 2px;
+}
 .talk-row[data-by="me"] .talk-files {
   justify-content: flex-end;
 }
@@ -472,7 +628,7 @@ button.chat-line {
   gap: 12px;
   margin-inline: auto;
   padding: 24px 28px;
-  animation: chat-in 200ms 150ms backwards;
+  animation: chat-in 200ms 400ms backwards;
 
   i {
     height: 12px;

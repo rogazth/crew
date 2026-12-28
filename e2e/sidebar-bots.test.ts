@@ -51,17 +51,24 @@ async function drag(name: string, over: string, by = 0) {
   await settled();
 }
 
-test("nothing is said of bots until there is one, which says what it is for until something is said", async () => {
+test("nothing is said of bots until there is one, and under its name goes the last thing said", async () => {
   const [workspace] = crew.workspaces;
   await crew.request("session_create", { workspaceId: workspace!.id, kind: "terminal", name: "Fix the login", provider: "claude", model: "", description: "", autonomy: "full", worktree: null });
   await crew.window.getByRole("button", { name: "Fix the login", exact: true }).waitFor();
   assert.equal(await section().count(), 0);
 
   await makeBot("Ada", "Watches the build");
-  await bot("Ada").getByText("Watches the build").waitFor();
+  // With nothing said, the name alone, in the middle of its row. What it is for is not said.
+  await bot("Ada").waitFor();
+  assert.equal(await bot("Ada").textContent(), "Ada");
+  const [row, name] = [await bot("Ada").boundingBox(), await bot("Ada").getByText("Ada", { exact: true }).boundingBox()];
+  assert.ok(row && name && Math.abs(row.y + row.height / 2 - (name.y + name.height / 2)) <= 1);
   fs.writeFileSync(path.join(crew.home, "fake-claude-reply.txt"), "The build is **green**.");
   await crew.request("turn_start", { sessionId: bots.get("Ada")!.id, cwd: workspace!.path, text: "How is it?\nreplyfile" });
   await bot("Ada").getByText("The build is green.").waitFor();
+  // Theirs, and without its marks.
+  await crew.request("turn_start", { sessionId: bots.get("Ada")!.id, cwd: workspace!.path, text: "**Ship** it `now` quiet" });
+  await bot("Ada").getByText("You: Ship it now quiet").waitFor();
 });
 
 test("a bot is featured by dragging it over the list, a click opens it, and Escape puts it back", async () => {

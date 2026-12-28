@@ -13,8 +13,9 @@ export type Section = { key: string; title: string; late: string } & ({ of: "mes
 
 export type SearchRow =
   | { is: "head"; key: string; text: string }
-  | { is: "chat"; key: string; chat: string }
-  | { is: "said"; key: string; hit: SearchHit }
+  /** `last`: when what was found in it was last said. */
+  | { is: "chat"; key: string; chat: string; last: number }
+  | { is: "said"; key: string; hit: SearchHit; last: number }
   /** Shows the rest of what was found in that chat. */
   | { is: "rest"; key: string; group: string }
   /** Shows all of a kind. */
@@ -59,7 +60,7 @@ export function withMore(sections: readonly Section[], more: Section): Section[]
 
 export const kindsIn = (sections: readonly Section[]): Section["of"][] => (["messages", "files"] as const).filter((of) => sections.some((section) => section.of === of));
 
-/** The lines of the page, each as high as the next. `open`: the chats that show all that was found in them. */
+/** The rows of the page. `open`: the chats that show all that was found in them. */
 export function rowsIn(sections: readonly Section[], kind: Kind, open: Readonly<Record<string, true>>, parted = kindsIn(sections).length > 1): SearchRow[] {
   const rows: SearchRow[] = [];
   const both = kind === "all" && parted;
@@ -71,9 +72,10 @@ export function rowsIn(sections: readonly Section[], kind: Kind, open: Readonly<
     let cut = section.groups.length > most.groups;
     if (section.of === "messages")
       for (const { key, chat, hits } of section.groups.slice(0, most.groups)) {
-        rows.push({ is: "chat", key, chat });
+        const last = hits[0]!.at;
+        rows.push({ is: "chat", key, chat, last });
         const shown = both ? most.lines : open[key] ? Infinity : SAID;
-        for (const hit of hits.slice(0, shown)) rows.push({ is: "said", key: `${key}:${hit.pos}`, hit });
+        for (const hit of hits.slice(0, shown)) rows.push({ is: "said", key: `${key}:${hit.pos}`, hit, last });
         if (hits.length > shown && !both) rows.push({ is: "rest", key: `rest ${key}`, group: key });
         cut ||= hits.length > shown;
       }
@@ -87,6 +89,9 @@ export function rowsIn(sections: readonly Section[], kind: Kind, open: Readonly<
   }
   return rows;
 }
+
+/** A file that was found only by its name. */
+export const isBare = (row: SearchRow) => row.is === "file" && row.file.lines.length === 0;
 
 /** The row Enter opens before the arrows say another: the first thing that was found, and not the chat it is in. */
 export const firstOf = (rows: readonly SearchRow[]): number => {

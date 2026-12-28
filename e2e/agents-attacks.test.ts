@@ -5,7 +5,7 @@ import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { agentAtWork, allow, allowAll, askEach, askOf, holdBar, leases, uidOf, type Agent } from "./agents.ts";
-import { goTo, html, inPage, launchBrowser, loaded, openPage, over, serveWeb, strip, stripIs, stripOf, tabNamed, type Web } from "./browser.ts";
+import { closePages, goTo, html, inPage, launchBrowser, loaded, openPage, over, serveWeb, strip, stripIs, tabNamed, type Web } from "./browser.ts";
 import { holdsFor, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
@@ -32,10 +32,7 @@ after(async () => {
 });
 
 const tabs = (...args: string[]) => agent.crew("tabs", ...args);
-const close = async () => {
-  const all = stripOf(crew).getByRole("tab").and(crew.window.locator(":not([title='New tab'])"));
-  while ((await all.count()) > 0) await all.first().click({ button: "middle" });
-};
+const close = () => closePages(crew);
 /** The ids the window has for its pages, which an agent could have got to know. */
 const pageIds = () => crew.window.locator(".pg").evaluateAll((pages: HTMLElement[]) => pages.map((page) => `browser:${page.dataset.page}`));
 

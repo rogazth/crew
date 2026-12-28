@@ -1108,7 +1108,7 @@ mod tests {
     #[test]
     fn a_server_with_no_sign_in_takes_a_key() {
         net::allow_insecure_for_tests();
-        let dir = std::env::temp_dir().join(format!("cf-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("cf-{}", uuid::Uuid::new_v4()));
         let store = Store::open(dir.join("crew.db")).expect("store");
         let vault = Arc::new(MemoryVault::default());
         let c = Connectors::new(store.clone(), vault.clone(), Arc::new(|| {})).expect("connectors");
@@ -1162,7 +1162,7 @@ mod tests {
 
     fn signed_in(opts: Options) -> (Arc<Connectors>, Arc<MemoryVault>, FakeServer, String) {
         net::allow_insecure_for_tests();
-        let dir = std::env::temp_dir().join(format!("cf-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("cf-{}", uuid::Uuid::new_v4()));
         let store = Store::open(dir.join("crew.db")).expect("store");
         let vault = Arc::new(MemoryVault::default());
         let c = Connectors::new(store.clone(), vault.clone(), Arc::new(|| {})).expect("connectors");
@@ -1202,7 +1202,7 @@ mod tests {
     fn google() -> (Arc<Connectors>, Arc<MemoryVault>, FakeServer, Store) {
         use std::os::unix::fs::PermissionsExt;
         net::allow_insecure_for_tests();
-        let dir = std::env::temp_dir().join(format!("cf-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("cf-{}", uuid::Uuid::new_v4()));
         let store = Store::open(dir.join("crew.db")).expect("store");
         let vault = Arc::new(MemoryVault::default());
         let c = Connectors::new(store.clone(), vault.clone(), Arc::new(|| {})).expect("connectors");
@@ -1388,7 +1388,7 @@ mod tests {
     /// A machine that is not the vault: a copy of the config, no grant, and a
     /// `gws` that can't run, so nothing of a call can run here.
     fn member_of(vault: &Arc<Connectors>) -> (Arc<Connectors>, Arc<TestLink>, Arc<MemoryVault>) {
-        let dir = std::env::temp_dir().join(format!("cf-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("cf-{}", uuid::Uuid::new_v4()));
         let store = Store::open(dir.join("crew.db")).unwrap();
         super::super::machines::import(&store, &super::super::machines::snapshot(&vault.store).unwrap()).unwrap();
         let grants = Arc::new(MemoryVault::default());
@@ -1538,7 +1538,7 @@ mod tests {
     fn a_new_vault_starts_with_the_config_and_no_sign_in() {
         let (old, _grants, fake, id) = signed_in(Options::default());
         let config = crate::connectors::machines::snapshot(&old.store).unwrap();
-        let dir = std::env::temp_dir().join(format!("cf-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("cf-{}", uuid::Uuid::new_v4()));
         let store = Store::open(dir.join("crew.db")).unwrap();
         let grants = Arc::new(MemoryVault::default());
         let new = Connectors::new(store, grants.clone(), Arc::new(|| {})).unwrap();
@@ -1905,7 +1905,7 @@ mod refused_tests {
     #[test]
     fn a_server_that_takes_no_registration_is_refused_and_says_so_on_the_connector() {
         net::allow_insecure_for_tests();
-        let dir = std::env::temp_dir().join(format!("cr-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("cr-{}", uuid::Uuid::new_v4()));
         let store = Store::open(dir.join("crew.db")).expect("store");
         let c = Connectors::new(store.clone(), Arc::new(MemoryVault::default()), Arc::new(|| {})).expect("connectors");
         let fake = c.block_on(fake_server::start(Options { refuse_dcr: true, ..Options::default() }));

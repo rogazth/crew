@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { agentAtWork, allowAll, holdBar, leases, uidOf, type Agent } from "./agents.ts";
-import { address, bar, html, inPage, launchBrowser, loaded, loadedPages, over, panel, serveWeb, strip, stripIs, stripOf, tabNamed, type Web } from "./browser.ts";
-import { holdsFor, MOD, waitFor, type Crew } from "./harness.ts";
+import { address, bar, closePages, html, inPage, launchBrowser, loaded, loadedPages, over, panel, serveWeb, strip, stripIs, stripOf, tabNamed, type Web } from "./browser.ts";
+import { holdsFor, messageField, MOD, waitFor, wordsOf, type Crew } from "./harness.ts";
 
 let crew: Crew;
 let web: Web;
@@ -31,8 +31,8 @@ after(async () => {
 });
 
 const at = (path: string) => web.origin + path;
-const field = () => crew.window.getByRole("form", { name: "Message" }).locator("textarea");
-const keysAt = () => crew.window.evaluate(() => document.activeElement?.tagName ?? "");
+const field = () => messageField(crew.window);
+const keysIn = () => crew.window.evaluate(() => document.activeElement?.matches("[data-write]"));
 const title = (path: string) => inPage<string>(crew, at(path), "document.title");
 const does = async (...args: string[]) => {
   const { ok, text } = await agent.crew("tabs", ...args);
@@ -41,11 +41,7 @@ const does = async (...args: string[]) => {
 };
 
 beforeEach(async () => {
-  // Each starts with a right side of one new tab.
-  const shut = crew.window.getByRole("button", { name: "Show the right side" });
-  if ((await shut.count()) > 0) await shut.click();
-  const pages = stripOf(crew).getByRole("tab").and(crew.window.locator(":not([title='New tab'])"));
-  while ((await pages.count()) > 0) await pages.first().click({ button: "middle" });
+  await closePages(crew);
   await stripIs(crew, "[New tab]");
   await waitFor(async () => (await leases(crew)).length === 0, { message: "a tab that is closed is held by nobody" });
 });
@@ -56,9 +52,9 @@ test("it opens beside the chat, and who writes there goes on writing", async () 
   await agent.open(at("/big"));
   await stripIs(crew, "[Big]");
   await holdBar(crew).getByText("Personal").waitFor();
-  assert.equal(await keysAt(), "TEXTAREA");
+  assert.equal(await keysIn(), true);
   await crew.window.keyboard.type("goes on");
-  assert.equal(await field().inputValue(), "a draft goes on");
+  assert.equal(await wordsOf(field()), "a draft goes on");
   await field().fill("");
 
   // Its tab stays as it is when the next one comes, and so does the side they closed.
@@ -93,7 +89,7 @@ test("nothing the person presses or types reaches it, and all of the agent's doe
   await field().click();
   await press();
   await holdBar(crew).getByText("Take control to use it").and(crew.window.locator("[aria-hidden=false]")).waitFor();
-  assert.equal(await keysAt(), "TEXTAREA", "the keys stay where they were");
+  assert.equal(await keysIn(), true, "the keys stay where they were");
   await crew.window.keyboard.type("person");
   await crew.window.keyboard.press(`${MOD}+r`);
   assert.equal(await title("/big"), "Big");
@@ -101,7 +97,7 @@ test("nothing the person presses or types reaches it, and all of the agent's doe
 
   // One that takes the keys by itself does not keep them.
   await inPage(crew, at("/big"), "document.getElementById('field').focus(); window.focus(); true");
-  await holdsFor(400, async () => (await keysAt()) !== "WEBVIEW", "the page took the keys");
+  await holdsFor(400, async () => (await keysIn()) === true, "the page took the keys");
 
   await does("eval", "--tab", tab, "window.turn = 'the agent'");
   await does("click", "--tab", tab, await uidOf(agent, tab, 'button "Big"'));
@@ -129,7 +125,7 @@ test("nothing the person presses or types reaches it, and all of the agent's doe
   busy = false;
   await writing;
   // One in a hundred at most, at some sixty a second.
-  const got = (await field().inputValue()).length;
+  const got = (await wordsOf(field())).length;
   assert.ok(typed.length > 50 && got >= typed.length * 0.99, `${got} of ${typed.length} letters`);
   await field().fill("");
 });
@@ -217,7 +213,7 @@ test("what a page it uses opens stays behind, and it closes its own", async () =
   await field().click();
   await does("click", "--tab", tab, await uidOf(agent, tab, 'link "Another tab"'));
   await stripIs(crew, "[Opens] /there");
-  assert.equal(await keysAt(), "TEXTAREA");
+  assert.equal(await keysIn(), true);
   await does("click", "--tab", tab, await uidOf(agent, tab, 'button "Pop"'));
   await waitFor(() => web.asked.includes("/pop"), { message: "the popup opens" });
   assert.equal(await crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((win) => win.isFocused()).length <= 1), true);
@@ -241,6 +237,9 @@ test("the person closes one, and its agent hears of it; a page that has changes 
   await stripOf(crew).getByRole("tab", { name: "/next" }).click({ button: "middle" });
   await waitFor(async () => (await leases(crew)).length === 0, { message: "it is held no more" });
   assert.match((await agent.crew("tabs", "snapshot", "--tab", tab)).text, /There is no tab/);
+  // It was the side's last tab, so the side closed with it.
+  const shut = crew.window.getByRole("button", { name: "Show the right side" });
+  await shut.click();
   await holdsFor(500, async () => (await strip(crew)) === "[New tab]", "it came back");
 });
 

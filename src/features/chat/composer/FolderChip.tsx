@@ -1,3 +1,4 @@
+import { FolderArt } from "../../../kit/FolderArt";
 import { Icon } from "../../../kit/Icon";
 import { WherePicker, type Where } from "../../../kit/WherePicker";
 import { envOfSession } from "../../../lib/client/registry";
@@ -8,7 +9,7 @@ import { useTreesOf } from "../../../state/worktrees";
 import { NewWorktree } from "./NewWorktree";
 
 /** The workspace's own folder has no path of a worktree. */
-const MAIN: Where = { id: "", icon: "folder", name: "Main folder" };
+const MAIN: Where = { id: "", icon: "folder", art: <FolderArt size={17} />, name: "Main folder" };
 
 /** The folder a chat works in, once there can be more than one. While it is `fresh` it can be another; later it is said only when it is a worktree. */
 export function FolderChip({ sessionId, fresh }: { sessionId: string; fresh: boolean }) {
@@ -20,8 +21,8 @@ export function FolderChip({ sessionId, fresh }: { sessionId: string; fresh: boo
   if (!fresh || !trees)
     return (
       name && (
-        <span title={worktree} className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-t2">
-          <Icon name="worktree" size={14} />
+        <span title={worktree} className="flex h-7 min-w-0 items-center gap-[7px] px-2 text-t2">
+          <Icon name="worktree" size={15} />
           <span className="truncate">{name}</span>
         </span>
       )

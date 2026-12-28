@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Button } from "../../kit/Button";
 import { Empty } from "../../kit/Empty";
-import { Icon } from "../../kit/Icon";
+import { Thing } from "../../kit/Thing";
 import { browserHost } from "../../lib/host";
 import { focusField, whereIs } from "../../state/browserControls";
 import { loadAnyway, useWaiting } from "../../state/browserLoaded";
@@ -14,7 +14,7 @@ import "./browser.css";
 
 /** A tab of the browser: its bar, and the place its page is laid over (PageLayer). */
 export default function BrowserPage({ workspaceId, pageId }: { workspaceId: string; pageId: string }) {
-  if (!browserHost()) return <Empty lead={<Icon name="web" size={20} />} title="Pages open in the Crew app" />;
+  if (!browserHost()) return <Empty lead={<Thing name="browser" size={30} />} title="Pages open in the desktop app" />;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <Bar id={pageId} workspaceId={workspaceId} />
@@ -35,8 +35,8 @@ function Under({ id, workspaceId }: { id: string; workspaceId: string }) {
   if (blank) return <Blank id={id} workspaceId={workspaceId} />;
   if (!waits) return null;
   return (
-    <Empty lead={<Icon name="web" size={20} />} title="Crew closed while this page was open">
-      <Button className="mt-3" onClick={() => loadAnyway(id)}>
+    <Empty lead={<Thing name="browser" size={30} />} title="The app closed while this page was open">
+      <Button onClick={() => loadAnyway(id)}>
         Open it again
       </Button>
     </Empty>

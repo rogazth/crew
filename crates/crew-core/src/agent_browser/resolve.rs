@@ -121,7 +121,7 @@ mod unit {
 
     #[test]
     fn a_snap_wrapper_is_not_a_chrome_crew_can_drive() {
-        let dir = std::env::temp_dir().join(format!("crew-resolve-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-resolve-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let snap = dir.join("chromium-browser");
         std::fs::write(&snap, "#!/bin/sh\nexec /snap/bin/chromium \"$@\"\n").unwrap();

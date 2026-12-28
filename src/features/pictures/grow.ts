@@ -18,7 +18,9 @@ export function placeOnPage(id: string): HTMLElement | null {
 function asIn(place: HTMLElement, hold: HTMLElement): Keyframe {
   const box = place.getBoundingClientRect();
   const stage = hold.parentElement!.getBoundingClientRect();
-  const { objectFit, objectPosition } = getComputedStyle(place);
+  const { objectFit, objectPosition, borderTopLeftRadius } = getComputedStyle(place);
+  // Its corners are its own, or those of what cuts it.
+  const round = parseFloat(borderTopLeftRadius) || parseFloat(getComputedStyle(place.closest("[data-picture]")!).borderTopLeftRadius) || 0;
   const [across, down] = [box.width / hold.offsetWidth, box.height / hold.offsetHeight];
   const scale = objectFit === "cover" ? Math.max(across, down) : Math.min(across, down);
   const cut = (side: number, whole: number) => Math.max(0, whole - side / scale);
@@ -28,19 +30,29 @@ function asIn(place: HTMLElement, hold: HTMLElement): Keyframe {
   const y = box.top + box.height / 2 - stage.top - stage.height / 2 + (over / 2 - above) * scale;
   return {
     transform: `translate(${x}px, ${y}px) scale(${scale})`,
-    clipPath: `inset(${above}px ${beside}px ${over - above}px round ${8 / scale}px)`,
+    clipPath: `inset(${above}px ${beside}px ${over - above}px round ${round / scale}px)`,
+    // It has no line of its own there.
+    outlineColor: "transparent",
   };
 }
 
-/** Moves the picture, and hides the one it is of meanwhile: there is one, and it goes. */
+/** The one on the page that the moving picture is of, out of sight meanwhile: there is one, and it goes. */
+let away: HTMLElement | null = null;
+// Not by its opacity, which a tile's picture eases: it would be seen twice as it leaves, and not at all for a moment once it is back.
+function putAway(place: HTMLElement | null) {
+  if (away) away.style.visibility = "";
+  away = place;
+  if (place) place.style.visibility = "hidden";
+}
+
+/** Moves the picture. False when another move took its place before it got there. */
 async function go(hold: HTMLElement, place: HTMLElement | null, frames: Keyframe[]) {
-  if (place) place.style.opacity = "0";
+  putAway(place);
   try {
     await hold.animate(frames, TIMING).finished;
+    return true;
   } catch {
-    // Something else took its place.
-  } finally {
-    if (place) place.style.opacity = "";
+    return false;
   }
 }
 
@@ -48,15 +60,24 @@ async function go(hold: HTMLElement, place: HTMLElement | null, frames: Keyframe
 export async function grow(hold: HTMLElement, place: HTMLElement | null) {
   if (calm()) return;
   const from = place ? asIn(place, hold) : { transform: "translate(0px, 0px) scale(0.96)", opacity: 0 };
-  await go(hold, place, [from, { transform: REST, ...(place ? { clipPath: "inset(0px 0px 0px round 0px)" } : { opacity: 1 }) }]);
+  if (!(await go(hold, place, [from, { transform: REST, ...(place ? { clipPath: "inset(0px 0px 0px round 8px)" } : { opacity: 1 }) }]))) return;
+  putAway(null);
   // Zooming is its own from here.
   for (const animation of hold.getAnimations()) animation.cancel();
 }
 
-/** Takes it back, from however it was being seen. */
-export async function shrink(hold: HTMLElement, place: HTMLElement | null) {
-  if (calm()) return;
-  const now = getComputedStyle(hold).transform;
-  const from = now === "none" ? REST : now;
-  await go(hold, place, place ? [{ transform: from, clipPath: "inset(0px 0px 0px round 0px)" }, asIn(place, hold)] : [{ opacity: 1 }, { opacity: 0 }]);
+/**
+ * Takes it back, from however it was being seen, even on its way here. `gone` takes the viewer away: in the same frame as the one on the
+ * page comes back, and not one before or after.
+ */
+export async function shrink(hold: HTMLElement, place: HTMLElement | null, gone: () => void) {
+  if (!calm()) {
+    const { transform, clipPath } = getComputedStyle(hold);
+    const from = { transform: transform === "none" ? REST : transform, clipPath: clipPath === "none" ? "inset(0px 0px 0px round 8px)" : clipPath };
+    // Read first: without them it is at rest.
+    for (const animation of hold.getAnimations()) animation.cancel();
+    await go(hold, place, place ? [from, asIn(place, hold)] : [{ transform: from.transform, opacity: 1 }, { opacity: 0 }]);
+  }
+  gone();
+  putAway(null);
 }

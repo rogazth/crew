@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { addCommands, answerTo, commandOf } from "./shortcuts";
 
 // Only which command a key is: what the commands change talks to crewd.
+vi.mock("../state/transcripts", () => ({}));
 vi.mock("../state/frame", () => ({}));
-vi.mock("../state/tabs", () => ({ openNewTab: null, reopenTab: null, stepTab: null }));
+vi.mock("../state/tabs", () => ({ reopenTab: null, turnRightSide: null }));
 vi.mock("../state/workspaces", () => ({}));
 
 const press = (key: string, code: string, held: Partial<KeyboardEvent> = {}) =>

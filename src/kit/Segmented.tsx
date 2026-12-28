@@ -33,7 +33,7 @@ export function Segmented<T extends string>({
         <Radio.Root
           key={option.id}
           value={option.id}
-          title={option.icon && option.label}
+          data-tip={option.icon && option.label}
           className="relative flex h-7 items-center justify-center gap-1.5 rounded-r2 px-[11px] text-label font-medium text-t2 outline-none not-data-disabled:hover:text-t1 focus-visible:shadow-[var(--focusring)] data-checked:text-t1"
         >
           {option.icon && <Icon name={option.icon} size={15} />}

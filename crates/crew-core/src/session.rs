@@ -90,6 +90,9 @@ pub struct Session {
     /// from every other query.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<crew_protocol::LastMessage>,
+    /// The turn a subagent is on. Read as `last_message` is.
+    #[serde(default)]
+    pub turn: Option<crew_protocol::SessionTurn>,
 }
 
 /// How many turns in a row letters may start in a session before it waits for
@@ -267,6 +270,7 @@ pub fn row_to_session(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Sessio
         wakes_at: row.get(at + 27)?,
         folder: row.get(at + 28)?,
         last_message: None,
+        turn: None,
     })
 }
 
@@ -391,6 +395,8 @@ pub fn list(store: &Store, workspace_id: String) -> Result<Vec<Session>, String>
         let rows = stmt.query_map(params![workspace_id], |row| row_to_session(row, 0))?;
         let mut sessions = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         crate::last_message::fill(store, conn, &mut sessions)?;
+        let turns = store.live_turns();
+        sessions.iter_mut().for_each(|session| session.turn = turns.get(&session.id).cloned());
         Ok(sessions)
     })
 }
@@ -426,10 +432,11 @@ pub fn get(store: &Store, id: String) -> Result<Option<Session>, String> {
     })
 }
 
-/// [`get`], with its last message: for the windows, which show it. The daemon's own reads have no use for it.
+/// [`get`], with its last message and its turn: for the windows, which show it. The daemon's own reads have no use for it.
 pub fn get_listed(store: &Store, id: String) -> Result<Option<Session>, String> {
     let Some(mut session) = get(store, id)? else { return Ok(None) };
     store.with(|conn| crate::last_message::fill(store, conn, std::slice::from_mut(&mut session)))?;
+    session.turn = store.live_turns().get(&session.id).cloned();
     Ok(Some(session))
 }
 
@@ -641,6 +648,7 @@ fn insert(
         wakes_at: None,
         folder: None,
         last_message: None,
+        turn: None,
         parent_name: None,
         user_seen: 0,
         last_event: None,
@@ -1438,10 +1446,10 @@ mod tests {
     use super::*;
 
     fn world() -> (Store, String) {
-        let dir = std::env::temp_dir().join(format!("crew-session-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-session-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).expect("root");
         let workspace = crate::workspace::create(&store, "w".into(), root.to_string_lossy().into()).expect("workspace");
         (store, workspace.id)
@@ -1670,7 +1678,7 @@ mod tests {
     fn a_session_lists_only_in_its_own_workspace() {
         let (store, workspace) = world();
         let other = {
-            let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
             std::fs::create_dir_all(&root).expect("root");
             crate::workspace::create(&store, "other".into(), root.to_string_lossy().into()).expect("workspace").id
         };
@@ -1918,7 +1926,7 @@ mod tests {
     }
 
     fn a_folder() -> String {
-        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let dir = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).expect("dir");
         dir.to_string_lossy().into_owned()
     }

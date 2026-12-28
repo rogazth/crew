@@ -1,12 +1,12 @@
 import { useEffect } from "react";
 import { Button } from "../../../kit/Button";
 import { Card } from "../../../kit/Card";
+import { ConnectorLogo } from "../../../kit/ConnectorLogo";
 import { Page, PageHead, PagePart } from "../../../kit/Page";
 import { accountsIn, type Entry } from "../../../lib/connectorEntries";
 import { useFlows } from "../../../state/connecting";
 import { AccountRow } from "./AccountRow";
 import { ConnectButton } from "./ConnectButton";
-import { ConnectorLogo } from "./ConnectorLogo";
 import { Facts } from "./Facts";
 import { FlowState } from "./FlowState";
 import { letGo } from "./held";
@@ -25,7 +25,7 @@ export function ConnectorPage({ entry }: { entry: Entry }) {
       entry={entry}
       label={`${words} to ${entry.name}`}
       button={
-        <Button small {...(main ? { look: "main" } : { icon: "plus" })} disabled={Boolean(flow) || entry.unavailable !== null}>
+        <Button {...(main ? { look: "main" } : { icon: "plus", small: true })} disabled={Boolean(flow) || entry.unavailable !== null}>
           {words}
         </Button>
       }
@@ -33,7 +33,7 @@ export function ConnectorPage({ entry }: { entry: Entry }) {
   );
   return (
     <Page label={entry.name} lands>
-      <PageHead title={entry.name} picture={<ConnectorLogo name={entry.name} logo={entry.logo} />} back={back()}>
+      <PageHead title={entry.name} lead={<ConnectorLogo name={entry.name} logo={entry.logo} />} back={back()}>
         {!on && add("Connect", true)}
       </PageHead>
       {entry.about && <p className="mt-2 leading-5 text-pretty wrap-anywhere text-t2 select-text">{entry.about}</p>}
@@ -42,7 +42,7 @@ export function ConnectorPage({ entry }: { entry: Entry }) {
           Not made by the service itself. Connect it only if you trust {entry.maker}.
         </p>
       )}
-      {entry.unavailable && !on && <p className="mt-2 leading-5 text-t2">This Crew can’t connect it</p>}
+      {entry.unavailable && !on && <p className="mt-2 leading-5 text-t2">It can’t be connected</p>}
       {on ? (
         <PagePart name="Accounts" actions={add("Add account", false)}>
           <Card role="list">

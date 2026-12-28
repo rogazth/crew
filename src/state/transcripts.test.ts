@@ -7,6 +7,7 @@ const fake = vi.hoisted(() => ({
   asked: [] as unknown[],
   frames: [] as (() => void)[],
   connected: (_env: string) => {},
+  closed: (_workspaceId: string, _key: string) => {},
   env: "local",
   kinds: {} as Record<string, string>,
 }));
@@ -18,6 +19,7 @@ vi.mock("../lib/client", () => ({
   },
 }));
 vi.mock("../lib/client/registry", () => ({ envOfSession: () => fake.env, onConnected: (hook: (env: string) => void) => (fake.connected = hook) }));
+vi.mock("./tabs", () => ({ sessionTab: (id: string) => ({ key: `session:${id}` }), onTabClosed: (hook: typeof fake.closed) => (fake.closed = hook) }));
 vi.mock("./sessions", () => ({
   onSessionsGone: () => {},
   useSessions: { getState: () => ({ rows: new Proxy({}, { get: (_, id: string) => ({ kind: fake.kinds[id] ?? "terminal" }) }) }) },
@@ -69,14 +71,41 @@ describe("opening", () => {
     expect(asked()).toHaveLength(0);
   });
 
-  it("goes further back at once when the page is all calls", async () => {
+  it("shows the end of a long run of calls at once, as one line that stays the same while its beginning comes", async () => {
     chats.openChat("s");
-    await answer(page([ran("9")], 1, { fromPos: 9 }));
+    await answer(page([ran("8"), ran("9")], 1, { fromPos: 8 }));
+    expect(chat()).toMatchObject({ status: "ready", rows: ["8"] });
+    expect(chat().row.get("8")).toMatchObject({ cut: true, steps: ["8", "9"] });
+    void chats.loadOlder("s");
+    await answer(page([ran("6"), ran("7")], 1, { fromPos: 6 }));
+    expect(chat().row.get("8")).toMatchObject({ cut: true, steps: ["6", "7", "8", "9"] });
+    await answer(page([said("go", { role: "user" }), ran("5")], 1, { fromPos: 4 }));
+    expect(chat().rows).toEqual(["go", "8"]);
+    expect(chat().row.get("8")).toMatchObject({ kind: "work", cut: false, steps: ["5", "6", "7", "8", "9"] });
+    expect(asked()).toHaveLength(0);
+    // And from then on.
+    hear(2, delta("done"));
+    await settle();
+    expect(chat().rows.slice(0, 2)).toEqual(["go", "8"]);
+  });
+
+  it("goes further back before it shows, when nothing of the page is drawn", async () => {
+    fake.kinds.s = "bot";
+    chats.openChat("s");
+    await answer(page([ran("9"), said("NO_REPLY")], 1, { fromPos: 9 }));
     expect(chat().status).toBe("loading");
     expect(asked()[0]!.params).toMatchObject({ beforePos: 9 });
-    await answer(page([said("before"), ran("8")], 1, { fromPos: 7 }));
+    await answer(page([said("hi", { role: "user" }), said("hello"), said("a letter", { role: "user", fromBot: { id: "b", name: "B" } }), ran("8")], 1, { fromPos: 5 }));
     expect(chat().status).toBe("ready");
-    expect(chat().row.get("8")).toMatchObject({ kind: "work", steps: ["8", "9"] });
+    expect(texts()).toEqual(["hi", "hello", "a letter"]);
+  });
+
+  it("asks for little, and for more once there is something to keep", async () => {
+    await open(page([said("one")], 1, { fromPos: 41 }));
+    chats.openChat("other");
+    const first = asked().shift()!.params.limit;
+    fake.connected("local");
+    expect(asked()[0]!.params.limit).toBeGreaterThan(first);
   });
 
   it("says when it could not, and tries again", async () => {
@@ -300,12 +329,12 @@ describe("opening at a message", () => {
   it("goes on at both ends without a hole, and what is written meanwhile waits at the end", async () => {
     chats.openChat("s");
     await reply();
-    chats.showMessage("s", 705);
+    chats.showMessage("s", 765);
     await reply();
-    expect(ends()).toEqual(["606", "804"]);
+    expect(ends()).toEqual(["666", "864"]);
     hear(6, delta("new"));
     await settle();
-    expect(ends()).toEqual(["606", "804"]);
+    expect(ends()).toEqual(["666", "864"]);
     void chats.loadOlder("s");
     await reply();
     void chats.loadNewer("s");
@@ -313,7 +342,7 @@ describe("opening at a message", () => {
     expect(asked()).toHaveLength(1);
     await reply();
     expect(chat()).toMatchObject({ later: false, visit: 1 });
-    expect(texts()).toEqual([...all.slice(505).map(({ text }) => text), "new"]);
+    expect(texts()).toEqual([...all.slice(565).map(({ text }) => text), "new"]);
     void chats.loadNewer("s");
     expect(asked()).toHaveLength(0);
   });
@@ -321,9 +350,9 @@ describe("opening at a message", () => {
   it("goes at once to one that is here, and reads on when a page did not come", async () => {
     chats.openChat("s");
     await reply();
-    chats.showMessage("s", 950);
+    chats.showMessage("s", 980);
     await settle();
-    expect(chat()).toMatchObject({ later: false, found: { row: "950" } });
+    expect(chat()).toMatchObject({ later: false, found: { row: "980" } });
     expect(asked()).toHaveLength(0);
     chats.showMessage("s", 5);
     asked().shift()!.fail();
@@ -344,7 +373,7 @@ describe("opening at a message", () => {
     await reply();
     chats.showEnd("s");
     expect(chat()).toMatchObject({ later: false, visit: 2 });
-    expect(ends()).toEqual(["901", "1000"]);
+    expect(ends()).toEqual(["961", "1000"]);
     expect(chats.placeOf("s")).toBeNull();
     chats.showMessage("s", 305);
     for (let at = 0; at < 3; at += 1) {
@@ -379,7 +408,7 @@ describe("opening at a message", () => {
     await reply();
     await reply();
     expect(chat()).toMatchObject({ status: "ready", later: false, found: null });
-    expect(ends()).toEqual(["901", "1000"]);
+    expect(ends()).toEqual(["961", "1000"]);
   });
 
   it("finds the line it is inside", async () => {
@@ -417,6 +446,41 @@ describe("a machine that goes and comes back", () => {
   });
 });
 
+describe("a chat that may be opened", () => {
+  it("is there when it is, and nothing of it is kept when it is not", async () => {
+    const letGo = chats.readAhead("s");
+    await answer(page([said("hello")], 1));
+    chats.openChat("s");
+    letGo();
+    await settle();
+    expect(asked()).toHaveLength(0);
+    expect(texts()).toEqual(["hello"]);
+
+    const passed = chats.readAhead("t");
+    await answer(page([said("not this one")], 1));
+    passed();
+    await settle();
+    expect(chat("t")).toMatchObject({ status: "loading", rows: [] });
+  });
+
+  it("is kept when it was opened, also when it closes right as it is let go of", async () => {
+    const letGo = chats.readAhead("s");
+    const close = await open(page([said("hello")], 1));
+    letGo();
+    close();
+    await settle();
+    expect(texts()).toEqual(["hello"]);
+  });
+
+  it("is not read again when it is held already", async () => {
+    (await open(page([said("hello")], 1)))();
+    chats.readAhead("s")();
+    await settle();
+    expect(asked()).toHaveLength(0);
+    expect(texts()).toEqual(["hello"]);
+  });
+});
+
 describe("a chat that was closed", () => {
   it("goes on being heard, and opens as it is now, where it was", async () => {
     (await open(page([said("one")], 1)))();
@@ -426,6 +490,63 @@ describe("a chat that was closed", () => {
     expect(texts()).toEqual(["one", "two"]);
     expect(chats.placeOf("s")).toEqual({ row: "one", offset: 12 });
     expect(asked()).toHaveLength(0);
+  });
+
+  describe("in the middle of its history", () => {
+    const all = Array.from({ length: 1000 }, (_, at) => said(`${at + 1}`, at % 10 ? {} : { role: "user" }));
+    const reply = async (blocks = all) => {
+      const { params, answer } = asked().shift()!;
+      const end = Math.min(blocks.length, (params.beforePos ?? blocks.length + 1) - 1);
+      const from = Math.max(0, end - params.limit);
+      answer(page(blocks.slice(from, end), 5, { fromPos: from + 1 }));
+      await settle();
+    };
+    /** Reads it at 305, goes, and opens so many others that nothing of it is held. */
+    const leave = async () => {
+      chats.showMessage("s", 305);
+      const close = chats.openChat("s");
+      await reply();
+      await reply();
+      chats.keepPlace("s", { row: "307", offset: 12 });
+      close();
+      for (let at = 0; at < 9; at += 1) (await open(page([said(`${at}`)], 1), `s${at}`))();
+      await settle();
+    };
+
+    it("is read there again after it was let go of, with what came since at its end", async () => {
+      await leave();
+      chats.openChat("s");
+      const now = [...all, said("new")];
+      await reply(now);
+      expect(chat().status).toBe("loading");
+      await reply(now);
+      expect(chat()).toMatchObject({ status: "ready", later: true, found: null });
+      expect(chats.placeOf("s")).toEqual({ row: "307", offset: 12 });
+      expect(texts()).toContain("307");
+      chats.showEnd("s");
+      expect(texts().at(-1)).toBe("new");
+    });
+
+    it("is read there also when it was only read ahead in between", async () => {
+      await leave();
+      chats.readAhead("s")();
+      await settle();
+      fake.asked = [];
+      chats.openChat("s");
+      await reply();
+      await reply();
+      expect(chats.placeOf("s")).toEqual({ row: "307", offset: 12 });
+    });
+
+    it("opens at its end once its tab was closed", async () => {
+      await leave();
+      fake.closed("w", "session:s");
+      await settle();
+      chats.openChat("s");
+      await reply();
+      expect(chat()).toMatchObject({ status: "ready", later: false });
+      expect(chats.placeOf("s")).toBeNull();
+    });
   });
 
   it("is let go of when many others were opened since", async () => {

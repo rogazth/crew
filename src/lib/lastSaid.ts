@@ -20,6 +20,23 @@ export function answerOf(blocks: readonly Block[]): string | null {
   return "";
 }
 
+/** The last thing the person or a bot said, in a line, from the end of its transcript. Null when none of it is one. `live`: its last turn still goes, so its last words may be a note. */
+export function saidLast(blocks: readonly Block[], live: boolean): string | null {
+  let answered = live;
+  for (const { role, text, sent, hidden, fromBot } of blocks.toReversed()) {
+    if (role === "user") {
+      answered = false;
+      const line = hidden || fromBot ? "" : plainLine(plainMentions(text));
+      if (line) return `You: ${line}`;
+    }
+    if (role !== "assistant" || (!sent && answered)) continue;
+    if (!sent) answered = true;
+    const line = hidden || isNoReply(text) ? "" : lineSaid(text);
+    if (line) return line;
+  }
+  return null;
+}
+
 /** Why a turn failed, as its transcript ends. */
 export const failureOf = (blocks: readonly Block[]): string => plainLine(blocks.findLast((block) => block.role === "system" && block.kind === "error")?.text ?? "");
 

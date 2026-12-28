@@ -1,16 +1,16 @@
-/** What a tab needs: its width with the whole name, and the least it can be read at. */
-export type Size = { whole: number; least: number };
+/** What a tab needs: its width with the whole name, as much of it as one is given, and the least it can be read at. */
+export type Size = { needs: number; whole: number; least: number };
 
 export const GAP = 2;
-/** The strip's own room at each end: a tab's shadow is not cut there. */
-export const INSET = 2;
+/** The strip's own room at each end: a tab's shadow, and its light with the keys, are not cut there (shell.css has the same number). */
+export const INSET = 4;
 /** How far from an edge with more beyond it a tab is clear of the fade and the arrow (shell.css has the same number). */
 export const FADE = 40;
 
 export const total = (widths: readonly number[]) => widths.reduce((sum, width) => sum + width, 0) + GAP * Math.max(0, widths.length - 1);
 
 /** Shares `room` between the tabs: the longest names give way first, and none goes under its least. What does not fit then is scrolled to. */
-export function share(sizes: readonly Size[], room: number): number[] {
+export function share(sizes: readonly Omit<Size, "needs">[], room: number): number[] {
   const at = (cap: number) => sizes.map(({ whole, least }) => Math.max(least, Math.min(whole, cap)));
   let low = 0;
   let high = Math.max(0, ...sizes.map((size) => size.whole));

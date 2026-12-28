@@ -13,12 +13,11 @@ export const PLACES = ["library", "routines", "services"] as const;
 export type Place = (typeof PLACES)[number];
 
 /**
- * A tab of either side. A chat, a bot's profile, a file, a place, the files, the search, the browser's history and the bot that is being made have one each, so their key says which they are. There are as many pages and terminals as the
+ * A tab of either side. A chat, a file, a place, the files, the search and the browser's history have one each, so their key says which they are. There are as many pages and terminals as the
  * person opens. A private page is never kept: neither when the window closes nor among the closed tabs.
  */
 export type Tab =
   | { key: string; kind: "session"; sessionId: string }
-  | { key: string; kind: "profile"; sessionId: string }
   | { key: string; kind: "place"; place: Place }
   | { key: string; kind: "browser"; pageId: string; private?: true }
   | { key: string; kind: "terminal"; terminalId: string }
@@ -28,14 +27,13 @@ export type Tab =
   | ({ key: string; kind: "file"; passing?: true } & FilePlace)
   /** What was said and what files say, looked through whole. */
   | { key: string; kind: "search" }
-  | { key: string; kind: "new-bot" }
   | { key: string; kind: "new" };
 
 /** `passing`: opened to look at. The next one of its kind takes its place, unless it is kept. */
 type Keyed = { key: string; kind: string; private?: true; passing?: true };
 
 /**
- * A strip always has a tab open: the last one to close leaves a new tab. `trail` is the tabs the open one was opened from, the nearest
+ * A strip always has a tab open: the last one to close leaves a new tab, and on the right side closes it. `trail` is the tabs the open one was opened from, the nearest
  * last: closing it goes back along them, as in a browser. Going to another tab ends it.
  */
 export type Strip<T extends { key: string } = Tab> = { tabs: T[]; active: string; trail?: string[] };
@@ -50,8 +48,6 @@ export type Sides<T extends { key: string } = Tab> = Record<TabSide, Strip<T>> &
 const REMEMBERED = 25;
 
 export const sessionTab = (sessionId: string): Tab => ({ key: `session:${sessionId}`, kind: "session", sessionId });
-/** Who a bot is, what it knows and what it made. */
-export const profileTab = (sessionId: string): Tab => ({ key: `profile:${sessionId}`, kind: "profile", sessionId });
 export const placeTab = (place: Place): Tab => ({ key: `place:${place}`, kind: "place", place });
 /** A strip has one new tab at most: asking for another goes to it. */
 const NEW = { key: "new", kind: "new" } as const;
@@ -62,8 +58,6 @@ export const filesTab = (): Tab => ({ key: "files", kind: "files" });
 export const fileTab = ({ envId, path }: FilePlace, passing = false): Tab => ({ key: `file:${fileKey({ envId, path })}`, kind: "file", envId, path, ...(passing && { passing: true }) });
 export const historyTab = (): Tab => ({ key: "history", kind: "history" });
 export const searchTab = (): Tab => ({ key: "search", kind: "search" });
-/** Its chat takes its place once it is made. */
-export const newBotTab = (): Tab => ({ key: "new-bot", kind: "new-bot" });
 const newTab = () => NEW;
 
 /** What a strip nobody has opened yet shows. Always the same one, so reading it twice is no change. */
@@ -192,6 +186,13 @@ export function withRight(strips: Record<string, Strip>): Record<string, Sides> 
   return Object.fromEntries(Object.entries(oneNewTab(strips)).map(([id, middle]) => [id, { middle, right: BLANK }]));
 }
 
+/** Until version 4 a bot was made in a tab, and until version 5 it was changed in another. */
+export function withoutBotTabs(strips: Record<string, Sides>): Record<string, Sides> {
+  const goes = ({ key }: Tab) => key === "new-bot" || key.startsWith("profile:");
+  const left = (strip: Strip) => closed(strip, goes, newTab);
+  return Object.fromEntries(Object.entries(strips).map(([id, { middle, right, reopen = [] }]) => [id, { middle: left(middle), right: left(right), reopen: reopen.filter(({ tab }) => !goes(tab)) }]));
+}
+
 /** What is kept when the window closes: everything but the private pages. */
 export function keptStrips(strips: Record<string, Sides>): Record<string, Sides> {
   const secret = (tab: Tab) => tab.kind === "browser" && tab.private === true;
@@ -210,9 +211,12 @@ type Tabs = {
 export const useTabs = create<Tabs>()(
   persist((): Tabs => ({ strips: {}, side: "middle" }), {
     name: "crew:tabs",
-    version: 3,
+    version: 5,
     partialize: ({ strips }) => ({ strips: keptStrips(strips) }),
-    migrate: (old) => ({ strips: withRight((old as { strips: Record<string, Strip> }).strips) }),
+    migrate: (old, version) => {
+      const { strips } = old as { strips: Record<string, never> };
+      return { strips: withoutBotTabs(version < 3 ? withRight(strips) : strips) };
+    },
   }),
 );
 
@@ -255,6 +259,28 @@ export function goToSide(side: TabSide) {
 function showSide(side: TabSide) {
   if (side === "right" && !rightShows()) togglePanel(matches(TIGHT));
   goToSide(side);
+}
+
+/** The person shows the right side, or hides it. Shown, it is the one in use; the keys stay where they are. */
+export function turnRightSide() {
+  togglePanel(matches(TIGHT));
+  if (rightShows()) goToSide("right");
+}
+
+const emptiedListeners = new Set<() => void>();
+/** Hears that the right side closed because its last tab went. */
+export function onRightEmptied(listener: () => void) {
+  emptiedListeners.add(listener);
+}
+/**
+ * Called before the tabs that `goes` names leave the right side: with none left of the workspace the person is in, the side closes,
+ * as by its button. Before, so that the new tab its strip is left with comes to a side that is not in use.
+ */
+function lastGoes(workspaceId: string, goes: (tab: Tab) => boolean) {
+  if (workspaceId !== useWorkspaces.getState().activeId || !rightShows()) return;
+  if (!stripOf(useTabs.getState(), workspaceId, "right").tabs.every(goes)) return;
+  togglePanel(matches(TIGHT));
+  for (const listener of emptiedListeners) listener();
 }
 
 /** Opens a tab in a side, or goes to the side that already has it: a chat, a place and the history are in one at most. `moveTab` changes its side. */
@@ -302,6 +328,7 @@ export function openNewTab(workspaceId: string, side: TabSide = "middle") {
 /** Puts a tab at a place of either strip and opens it there (`moved`); with no place, at the end. */
 export function moveTab(workspaceId: string, key: string, side: TabSide, at = Infinity) {
   keepTab(key);
+  if (side !== "right") lastGoes(workspaceId, (tab) => tab.key === key && tab.kind !== "new");
   changeSides(workspaceId, (sides) => moved<Tab>(sides, key, side, at, newTab));
   showSide(side);
 }
@@ -331,7 +358,9 @@ export function closeTab(workspaceId: string, side: TabSide, key: string, closin
   const act = { answers: closing === "it" && strip.active === key };
   // Asked before anything changes: who holds one may change the strips itself.
   const going = new Set(strip.tabs.filter((tab) => goes(tab) && ![...holders].some((holds) => holds(workspaceId, side, tab, act))));
-  if (going.size > 0) changeSides(workspaceId, (sides) => shut<Tab>(sides, side, (tab) => going.has(tab), newTab));
+  if (going.size === 0) return;
+  if (side === "right") lastGoes(workspaceId, (tab) => going.has(tab));
+  changeSides(workspaceId, (sides) => shut<Tab>(sides, side, (tab) => going.has(tab), newTab));
 }
 
 export function closes<T extends Keyed>({ tabs }: Strip<T>, key: string, closing: Closing): (tab: T) => boolean {
@@ -340,6 +369,22 @@ export function closes<T extends Keyed>({ tabs }: Strip<T>, key: string, closing
     return (tab) => after.includes(tab);
   }
   return (tab) => (tab.key === key) === (closing === "it");
+}
+
+/** Whether the tab a side has, or had, is still in its workspace: on either side, but for a new tab, which each side has its own of. */
+export const hasTab = (sides: Sides, side: TabSide, key: string): boolean => (key === NEW.key ? sides[side].tabs.some((tab) => tab.key === key) : sideOf(sides, key) !== undefined);
+
+/** Hears of each tab that a workspace no longer has, closed or with another in its place, and of the side it was on. */
+export function onTabClosed(hear: (workspaceId: string, key: string, side: TabSide) => void) {
+  useTabs.subscribe((now, before) => {
+    if (now.strips === before.strips) return;
+    // One nobody had opened anything in is not kept yet, and has its new tabs.
+    for (const id of new Set([...Object.keys(before.strips), ...Object.keys(now.strips)])) {
+      const was = sidesOf(before, id);
+      if (now.strips[id] === was) continue;
+      for (const side of ["middle", "right"] as const) for (const { key } of was[side].tabs) if (!hasTab(sidesOf(now, id), side, key)) hear(id, key, side);
+    }
+  });
 }
 
 /** Whether there is a closed tab to bring back. */
@@ -352,9 +397,10 @@ export function reopenTab(workspaceId: string) {
   showSide(side);
 }
 
-/** Without the chats that no longer are, nor the profiles of their bots, nor the way back to them. */
+/** Without the chats that no longer are, nor the way back to them. */
+const isOf = (goes: (sessionId: string) => boolean) => (tab: Tab) => tab.kind === "session" && goes(tab.sessionId);
 function closeSessions(sides: Sides, goes: (sessionId: string) => boolean): Sides {
-  const dead = (tab: Tab) => (tab.kind === "session" || tab.kind === "profile") && goes(tab.sessionId);
+  const dead = isOf(goes);
   const left = (strip: Strip) => closed(strip, dead, newTab);
   return { middle: left(sides.middle), right: left(sides.right), reopen: (sides.reopen ?? []).filter(({ tab }) => !dead(tab)) };
 }
@@ -377,21 +423,29 @@ export function stepTab(workspaceId: string, side: TabSide, by: 1 | -1) {
 
 export function startTabs() {
   onSessionsGone((ids) => {
+    const active = useWorkspaces.getState().activeId;
+    if (active) lastGoes(active, isOf((session) => ids.has(session)));
     useTabs.setState(({ strips }) => ({
       strips: Object.fromEntries(Object.entries(strips).map(([id, sides]) => [id, closeSessions(sides, (session) => ids.has(session))])),
     }));
   });
   // Deleted while the window was closed: nobody said so, but it is not among the ones there are.
   onSessionsWhole((workspaceId, ids) => {
-    if (useTabs.getState().strips[workspaceId]) changeSides(workspaceId, (sides) => closeSessions(sides, (session) => !ids.has(session)));
+    if (!useTabs.getState().strips[workspaceId]) return;
+    lastGoes(workspaceId, isOf((session) => !ids.has(session)));
+    changeSides(workspaceId, (sides) => closeSessions(sides, (session) => !ids.has(session)));
   });
   client.on("workspaces-joined", (payload) => {
     const { from, into } = payload as CentralJoinPair;
     moveStrips(from, into);
   });
+  const left = new Map<string, TabSide>();
   useWorkspaces.subscribe((state, before) => {
-    // Another workspace starts from its middle.
-    if (state.activeId !== before.activeId) goToSide("middle");
+    if (state.activeId !== before.activeId) {
+      // Another workspace starts from its middle, and one that is come back to from the side it was left on.
+      if (before.activeId) left.set(before.activeId, useTabs.getState().side);
+      goToSide((state.activeId && rightShows() && left.get(state.activeId)) || "middle");
+    }
     if (state.list === before.list) return;
     for (const id of Object.keys(useTabs.getState().strips)) {
       const now = newIdOf(id);

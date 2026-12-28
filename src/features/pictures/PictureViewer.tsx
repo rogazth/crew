@@ -1,5 +1,6 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { Icon } from "../../kit/Icon";
 import { IconButton } from "../../kit/IconButton";
 import { Spinner } from "../../kit/Signal";
@@ -64,8 +65,8 @@ export default function PictureViewer({ open }: { open: Pressed & { back: Elemen
   const leave = async () => {
     if (leaving) return;
     setLeaving(true);
-    if (hold) await shrink(hold, placeOnPage(id));
-    leavePictures();
+    if (hold) await shrink(hold, placeOnPage(id), () => flushSync(leavePictures));
+    else leavePictures();
   };
   const go = (by: 1 | -1) => {
     if (!pictures[at + by]) return;

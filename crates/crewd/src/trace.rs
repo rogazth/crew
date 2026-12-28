@@ -386,7 +386,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crewd-trace-{name}-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crewd-trace-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("dir");
         dir

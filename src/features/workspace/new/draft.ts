@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { Brought } from "../../../kit/drop";
 import { client } from "../../../lib/client";
 import { centralOf, heardOf, LOCAL, nodeOf } from "../../../lib/client/registry";
 import { drawnPicture, drawnUpload } from "../../../lib/drawnPicture";
@@ -9,15 +10,20 @@ import { addDraft, isFrom, isOnDisk, type Draft } from "../../../lib/newWorkspac
 import type { CentralRepo, IconUpload, RepoInspected, RepoSource } from "../../../lib/protocol";
 import type { Workspace } from "../../../lib/types";
 import { bindWorkspace } from "../../../state/connectors";
+import { foundOwn, isOwn } from "../../../state/gitAccounts";
 import { keepThroughReload } from "../../../state/keepThroughReload";
 import { isHere, machineChoices, machineName, type MachineChoices } from "../../../state/machines";
 import { newSession } from "../../../state/newSessions";
+import { closeSettings } from "../../../state/settings";
+import { addFolder } from "../../../state/workspaceFolders";
+import { saveProfile } from "../../../state/workspaceProfile";
 import { activateWorkspace, listWorkspace, saveWorkspaceImage } from "../../../state/workspaces";
 import { closeNewWorkspace, isMaking, onOpened, openNewWorkspace } from "./open";
 
 /** What is asked, in its order. */
-export type Step = "name" | "files" | "connectors";
-export type AddFrom = "github" | "folders";
+export type Step = "name" | "context" | "connectors";
+const ORDER: readonly Step[] = ["name", "context", "connectors"];
+export type AddFrom = "repository" | "folders";
 
 /** Its picture: one that words draw, an image of the person's, or its initials. */
 export type Picture = { words: string } | { upload: IconUpload; url: string } | "initials";
@@ -34,6 +40,8 @@ export type NewWorkspace = {
   image: Picture | null;
   /** The name as it draws it: a moment after it is typed. */
   words: string;
+  /** What the work is, as the person tells it: its description. */
+  about: string;
   drafts: Draft[];
   /** The machines picked, by the ids of their choices; null while nobody picked: this one. */
   machines: string[] | null;
@@ -41,16 +49,18 @@ export type NewWorkspace = {
   accounts: Record<string, boolean>;
   /** How many are being looked at before they are listed. */
   adding: number;
-  /** `made`: there is a workspace, so what was in here is forgotten the next time it opens. */
-  stage: "draft" | "creating" | "made";
+  /** `made`: there is a workspace; `left`: it was let go of. What was in here is then seen as it goes, and forgotten the next time it opens. */
+  stage: "draft" | "creating" | "made" | "left";
   /** The one that was made. */
   made: string | null;
   problem: string | null;
   notice: string | null;
-  /** Open in the question about its files, to add from. */
+  /** Open in the question about its context, to add from. */
   page: AddFrom | null;
-  /** Asked whether to let go of it, on the way out. */
-  asking: boolean;
+  /** What is chosen there, and not in it yet. */
+  picks: RepoSource[];
+  /** Something was just put in from there: what is pressed again meanwhile was meant for that. */
+  settling: boolean;
 };
 
 const EMPTY: NewWorkspace = {
@@ -60,6 +70,7 @@ const EMPTY: NewWorkspace = {
   typed: null,
   image: null,
   words: "",
+  about: "",
   drafts: [],
   machines: null,
   accounts: {},
@@ -69,52 +80,61 @@ const EMPTY: NewWorkspace = {
   problem: null,
   notice: null,
   page: null,
-  asking: false,
+  picks: [],
+  settling: false,
 };
 
-/** A workspace that is not made yet. It outlives its page: only the person lets go of it. */
+/** A workspace that is not made yet. */
 export const useDraft = create<NewWorkspace>()(() => EMPTY);
 
 const { getState: get } = useDraft;
 /** Any change but its own takes away what was said of the last one. */
-const set = (change: Partial<NewWorkspace>) => useDraft.setState({ problem: null, notice: null, asking: false, ...change });
+const set = (change: Partial<NewWorkspace>) => useDraft.setState({ problem: null, notice: null, ...change });
 
-onOpened(() => set(get().stage === "made" ? EMPTY : { page: null }));
+let went = false;
+/** Whether its dialog closed for the one that was made. */
+export const wentInside = () => went;
+
+onOpened(() => {
+  went = false;
+  set(["made", "left"].includes(get().stage) ? EMPTY : { page: null, picks: [] });
+});
 
 export const nameOf = ({ typed, drafts }: NewWorkspace): string => typed ?? drafts[0]?.found.name ?? "";
 
-export const canCreate = (draft: NewWorkspace): boolean => draft.stage === "draft" && draft.adding === 0 && nameOf(draft).trim() !== "";
+export const canCreate = (draft: NewWorkspace): boolean => draft.stage === "draft" && draft.adding === 0 && !draft.settling && nameOf(draft).trim() !== "";
 
 /** Whether leaving would lose something. */
-const isTouched = (draft: NewWorkspace): boolean => draft.stage === "draft" && (nameOf(draft).trim() !== "" || draft.image !== null || draft.drafts.length > 0);
+const isTouched = (draft: NewWorkspace): boolean => draft.stage === "draft" && (nameOf(draft).trim() !== "" || draft.image !== null || draft.about.trim() !== "" || draft.drafts.length > 0);
 
 export const typeName = (typed: string) => set({ typed });
+export const typeAbout = (about: string) => set({ about });
 
 keepThroughReload(
   "new-workspace",
-  () => (isTouched(get()) ? { ...get(), adding: 0, asking: false, page: null, problem: null, notice: null } : null),
-  (kept: NewWorkspace) => useDraft.setState(kept),
+  () => (isTouched(get()) ? { ...get(), adding: 0, page: null, picks: [], settling: false, problem: null, notice: null } : null),
+  // One kept by a window from before this one may lack something, or be on a step that is called something else now.
+  (kept: NewWorkspace) => useDraft.setState({ ...EMPTY, ...kept, step: ORDER.includes(kept.step) ? kept.step : "context" }),
 );
-const ORDER: readonly Step[] = ["name", "files", "connectors"];
-export const goToStep = (step: Step) => set({ step, page: null, back: ORDER.indexOf(step) < ORDER.indexOf(get().step) });
+export const goToStep = (step: Step) => set({ step, page: null, picks: [], back: ORDER.indexOf(step) < ORDER.indexOf(get().step) });
 export const leaveName = (asks: boolean) => {
   set({ asks });
-  goToStep("files");
+  goToStep("context");
 };
-export const showPage = (page: AddFrom | null) => set({ page, back: page === null });
+export const showPage = (page: AddFrom | null) => set({ page, picks: [], back: page === null });
 export const say = (problem: string | null) => set({ problem });
 export const removeDraft = (draft: Draft) => set({ drafts: get().drafts.filter((other) => other !== draft) });
 export const turnAccount = (id: string, on: boolean) => set({ accounts: { ...get().accounts, [id]: on } });
 
-/** The person's way out. What was typed is asked about; one on its way is made all the same. */
+/** The person's way out, which asks nothing: what was typed goes. One on its way is made all the same. */
 export function leaveDraft() {
-  if (isTouched(get())) return void useDraft.setState({ asking: true });
-  if (get().stage === "draft") set(EMPTY);
-  closeNewWorkspace();
+  const draft = get();
+  if (draft.stage === "draft") discardDraft();
+  else if (draft.stage === "made") goInside();
+  else closeNewWorkspace();
 }
-export const stayInDraft = () => useDraft.setState({ asking: false });
-export function discardDraft() {
-  set(EMPTY);
+function discardDraft() {
+  useDraft.setState({ stage: "left" });
   closeNewWorkspace();
 }
 
@@ -195,7 +215,9 @@ export async function addSources(sources: RepoSource[]): Promise<boolean> {
   set({ adding: get().adding + 1 });
   for (const source of sources) {
     try {
-      const found = await client.request<RepoInspected>("workspace_repo_inspect", source, envId);
+      const found = isOwn(source) ? foundOwn(source) : await client.request<RepoInspected>("workspace_repo_inspect", source, envId);
+      // Another machine was picked meanwhile: that folder is not on it.
+      if (source.path && envId !== askedEnv()) continue;
       const next = addDraft(get().drafts, { source, found });
       if ("problem" in next) problems.push(next.problem);
       // An emptied name is nobody's: what was added may give it one again.
@@ -208,11 +230,28 @@ export async function addSources(sources: RepoSource[]): Promise<boolean> {
   return problems.length === 0;
 }
 
-/** Puts it in, or takes it out when it is there. */
-export async function toggleSource(source: RepoSource) {
-  const held = get().drafts.find((draft) => isFrom(draft, source));
-  if (held) removeDraft(held);
-  else await addSources([source]);
+/** Chosen, or no longer. Of folders only one is, by its name on what links it. */
+export function pick(source: RepoSource, one: boolean) {
+  const { picks } = get();
+  const held = picks.filter((other) => !isSame(other, source));
+  set({ picks: held.length < picks.length ? held : one ? [source] : [...picks, source] });
+}
+export const letGo = () => set({ picks: [] });
+export const isSame = (a: RepoSource, b: RepoSource): boolean => a.url === b.url && a.path === b.path;
+
+/** How long after something is put in the second press of a double one may come. */
+const SETTLE_MS = 500;
+
+/** Puts them in, and goes back to the question they are for. What can't be is said there, and stays chosen. */
+export async function putIn(sources: RepoSource[]) {
+  const { page, adding } = get();
+  if (!page || adding > 0) return;
+  const done = await addSources(sources);
+  // They went back meanwhile.
+  if (get().page !== page) return;
+  if (!done) return useDraft.setState(({ picks, drafts }) => ({ picks: picks.filter((one) => !drafts.some((draft) => isFrom(draft, one))) }));
+  set({ page: null, picks: [], back: true, settling: true });
+  setTimeout(() => useDraft.setState({ settling: false }), SETTLE_MS);
 }
 
 /** The system's own window, where it shows the folders that machine sees; a list of them anywhere else. */
@@ -227,21 +266,15 @@ export async function chooseFolders() {
   }
 }
 
-/** Dropped on the window: a folder goes in the list, and an image is the workspace's. */
-export async function drop(transfer: DataTransfer) {
-  if (get().stage !== "draft") return;
-  // Read now: the browser empties it as soon as this waits for anything.
-  const dropped = [...transfer.items].flatMap((item) => {
-    const file = item.getAsFile();
-    return file ? [{ file, folder: item.webkitGetAsEntry()?.isDirectory ?? false }] : [];
-  });
-  const image = dropped.find((one) => !one.folder);
-  if (image) await takeImage(image.file);
-  const folders = dropped.filter((one) => one.folder);
-  if (folders.length === 0) return;
+/** Dropped on the window: a folder goes in the list, and an image is the workspace's. Whether a folder was added. */
+export async function drop({ files: [image], folders }: Brought): Promise<boolean> {
+  if (get().stage !== "draft") return false;
+  if (image) await takeImage(image);
+  if (folders.length === 0) return false;
   const envId = askedEnv();
-  if (await isHere(envId)) await addSources(folders.map(({ file }) => ({ path: pathForFile(file) })));
-  else say(`${machineName(envId)} can’t open a folder of this computer`);
+  if (await isHere(envId)) return addSources(folders.map((folder) => ({ path: pathForFile(folder) })));
+  say(`${machineName(envId)} can’t open a folder of this computer`);
+  return false;
 }
 
 /* Making it. */
@@ -269,6 +302,8 @@ export async function createWorkspace() {
   const draft = get();
   if (!canCreate(draft)) return;
   const { drafts, image, accounts } = draft;
+  const description = draft.about.trim();
+  const sources = drafts.map((one) => one.source);
   const name = nameOf(draft).trim();
   const choices = machineChoices();
   const source = sourceEnv(draft, choices);
@@ -279,7 +314,7 @@ export async function createWorkspace() {
   try {
     ({ made, envId } = await make(
       name,
-      drafts.map((one) => one.source),
+      sources.filter((one) => !isOwn(one)),
       choices,
     ));
   } catch (error) {
@@ -289,9 +324,11 @@ export async function createWorkspace() {
   }
 
   const { id } = made;
+  for (const one of sources.filter(isOwn)) await addFolder(id, one, envId);
   const upload = image === "initials" ? null : image && "upload" in image ? image.upload : drawnUpload(image?.words ?? name);
   const lost = await unsaved({
     picture: upload && (() => saveWorkspaceImage(id, upload, envId)),
+    description: description !== "" && (() => saveProfile(id, { description }, envId)),
     connectors: Object.keys(accounts).length > 0 && (() => bindWorkspace(source, id, accounts)),
   });
   listWorkspace(made);
@@ -300,15 +337,22 @@ export async function createWorkspace() {
   // There is something to read before it goes.
   else if (lost.length > 0) openNewWorkspace();
   set({ stage: "made", made: id, problem: lost.length > 0 ? `“${name}” was created, but its ${new Intl.ListFormat("en").format(lost)} could not be saved` : null });
-  if (waiting && lost.length === 0) goInside();
+  if (!waiting || lost.length > 0) return;
+  // It is seen to be done.
+  await new Promise((done) => setTimeout(done, MADE_MS));
+  if (get().made === id && isMaking()) goInside();
 }
+
+const MADE_MS = 850;
 
 /** Into the one that was made, on something to write in. */
 export function goInside() {
   const { made } = get();
   if (!made) return;
+  went = true;
   activateWorkspace(made);
-  // First: what is under this page takes no keys.
+  // They may have asked for it from there.
+  closeSettings();
   closeNewWorkspace();
   newSession(made);
 }

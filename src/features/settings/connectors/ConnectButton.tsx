@@ -5,6 +5,7 @@ import { PopCard } from "../../../kit/PopCard";
 import { offeredAccounts, type Entry } from "../../../lib/connectorEntries";
 import { listNow } from "../../../state/connectorList";
 import { useWorkspaces } from "../../../state/workspaces";
+import { placesAtFirst } from "./errand";
 import { connectHere } from "./held";
 import { Pick, WorkspacePicks } from "./WorkspacePicks";
 
@@ -37,7 +38,7 @@ export function ConnectButton({ entry, button, label }: ConnectButtonProps) {
 const TITLE = "px-2.5 pt-1.5 pb-1 text-label text-t3";
 
 function Asked({ entry, known, several, onDone }: { entry: Entry; known: readonly string[]; several: boolean; onDone: () => void }) {
-  const [workspaces, setWorkspaces] = useState<string[] | null>(null);
+  const [workspaces, setWorkspaces] = useState(placesAtFirst);
   const [who, setWho] = useState<string | null>(known[0] ?? null);
   return (
     <>
@@ -52,7 +53,7 @@ function Asked({ entry, known, several, onDone }: { entry: Entry; known: readonl
       )}
       {several && (
         <>
-          <span className={TITLE}>Use it in</span>
+          <span className={TITLE}>Workspaces</span>
           <WorkspacePicks value={workspaces} onChange={setWorkspaces} />
         </>
       )}

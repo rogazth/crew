@@ -1,18 +1,21 @@
 import { useSyncExternalStore } from "react";
 import { client } from "../lib/client";
 import { envOf, envOfNode, envsOf, isOnMachine, linkOf, LOCAL, onWorkspacesChanged, sharedList, subscribeLinks, workspaceOn } from "../lib/client/registry";
-import { addressOf, isGithub, tidyPath } from "../lib/newWorkspace";
+import { addressOf, gitOf, keyOf, markOf, tidyPath, type Git, type Mark } from "../lib/newWorkspace";
+import { PRETENDS } from "../lib/pretend";
 import type { CentralPlacedRepo, RepoSource, WorkspaceRepo } from "../lib/protocol";
 import { isCopy, OTHER_REPOSITORY, problemDetail, problemText } from "../lib/repoState";
 import type { Workspace } from "../lib/types";
 import { acrossMachines, acrossSummary, removesOn, type PlacedRepo, type RepoMachine } from "../lib/workspaceRepos";
+import { isOwn } from "./gitAccounts";
 import { homeOn, machineName } from "./machines";
+import * as acted from "./workspaceFolders.pretend";
 
 /** A folder or repository a workspace works with, as its list says it. */
 export type HeldFolder = {
   key: string;
-  /** It comes from GitHub; anything else is a folder. */
-  github: boolean;
+  /** Whose git it comes from; null is a folder. */
+  git: Mark | null;
   name: string;
   /** Where it is, how it is, or what is wrong with it. */
   fact: string;
@@ -64,19 +67,19 @@ function machinesOf(workspaceId: string): RepoMachine[] {
 
 /** By its name alone, for one that has an address as for one that is a folder. */
 const titleOf = ({ url, name }: Pick<WorkspaceRepo, "url" | "name">) => (url && !/^(file:|[/~])/i.test(url) ? addressOf(url).split("/").at(-1)! : name);
-/** A GitHub one's second line: where on GitHub. */
-const onGithub = (address: string) => `GitHub, ${addressOf(address).split("/").slice(-2).join("/")}`;
+/** The second line of one from a git that is known: where on it. */
+const onGit = (git: Git, address: string) => `${git}, ${addressOf(address).split("/").slice(1).join("/")}`;
 const retries = (repo: PlacedRepo) => failed(repo) && isCopy(repo);
 
 /** On one machine only, so there is no other to tell apart. */
 function onOne(envId: string, repo: WorkspaceRepo): HeldFolder {
   const wrong = problemText(repo);
-  const github = isCopy(repo) && isGithub(repo.url ?? "");
-  const where = github ? onGithub(repo.url!) : isCopy(repo) ? addressOf(repo.url ?? "") : tidyPath(repo.path, homeOn(envId));
+  const git = isCopy(repo) ? gitOf(repo.url ?? "") : null;
+  const where = git ? onGit(git, repo.url!) : isCopy(repo) ? addressOf(repo.url ?? "") : tidyPath(repo.path, homeOn(envId));
   const ask = { envId, key: repo.key };
   return {
     key: repo.key,
-    github,
+    git: isCopy(repo) ? markOf(repo.url ?? "") : null,
     name: titleOf(repo),
     fact: repo.state === "cloning" ? "Copying" : (wrong ?? where),
     bad: failed(repo),
@@ -94,15 +97,16 @@ function onSeveral(workspaceId: string, machines: RepoMachine[]): HeldFolder[] {
   return [
     ...repos.map((repo): HeldFolder => {
       const { label, tone } = acrossSummary(repo);
+      const git = gitOf(repo.key);
       const wrong = repo.at.find((place) => place.repo && failed(place.repo));
       const again = repo.at.find((place) => place.repo && retries(place.repo) && place.machine.on && place.machine.envId);
       const from = removesOn(machines, (machine) => repo.at.some((place) => place.machine === machine && place.repo !== null));
       return {
         key: repo.key,
-        github: isGithub(repo.key),
+        git: markOf(repo.key),
         name: repo.key.split("/").at(-1)!,
         // Ready is the normal case, so where it comes from is said instead.
-        fact: isGithub(repo.key) && tone === "ok" && label.startsWith("Ready") ? onGithub(repo.key) : label.replace(/…$/, ""),
+        fact: git && tone === "ok" && label.startsWith("Ready") ? onGit(git, repo.key) : label.replace(/…$/, ""),
         bad: tone === "problem",
         busy: tone === "busy",
         detail: (wrong?.repo && (problemDetail(wrong.repo) ?? problemText(wrong.repo))) || repo.key,
@@ -118,7 +122,7 @@ function onSeveral(workspaceId: string, machines: RepoMachine[]): HeldFolder[] {
         const path = tidyPath(folder.path, machine.envId && homeOn(machine.envId));
         return {
           key: `${machine.key} ${folder.key}`,
-          github: false,
+          git: null,
           name: folder.name,
           fact: problemText(folder) ?? `${path} on ${machine.name}`,
           bad: failed(folder),
@@ -133,7 +137,9 @@ function onSeveral(workspaceId: string, machines: RepoMachine[]): HeldFolder[] {
   ];
 }
 
-export function foldersOf(workspaceId: string): HeldFolder[] {
+export const foldersOf = (workspaceId: string): HeldFolder[] => (PRETENDS ? acted.foldersWith(workspaceId, onMachines(workspaceId)) : onMachines(workspaceId));
+
+function onMachines(workspaceId: string): HeldFolder[] {
   const machines = machinesOf(workspaceId);
   if (machines.length > 1) return onSeveral(workspaceId, machines);
   const envId = envOf(workspaceId);
@@ -145,7 +151,7 @@ export function foldersOf(workspaceId: string): HeldFolder[] {
 /** On a machine with an older Crew a workspace is one folder, and stays it. */
 const theOnly = (envId: string, { path }: Workspace): HeldFolder => ({
   key: path,
-  github: false,
+  git: null,
   name: path.split("/").filter(Boolean).at(-1) ?? path,
   fact: tidyPath(path, homeOn(envId)),
   bad: false,
@@ -153,29 +159,55 @@ const theOnly = (envId: string, { path }: Workspace): HeldFolder => ({
   detail: path,
   keys: [],
   retry: null,
-  remove: null,
+  remove: PRETENDS ? { envId, key: path } : null,
 });
 
-/** The machine whose Crew is too old to be given folders, by its name; null when they can be. */
-export function useTooOld(workspaceId: string): string | null {
-  return useSyncExternalStore(subscribeHolders, () => {
-    const envId = envOf(workspaceId);
-    const row = workspaceOn(workspaceId, envId);
-    return row && !row.repos ? machineName(envId) : null;
-  });
+/** That machine gives a workspace one folder and no more: its Crew is from before it could have several. */
+const hasOne = (workspaceId: string): boolean => {
+  const row = workspaceOn(workspaceId, envOf(workspaceId));
+  return row !== null && !row.repos;
+};
+
+function hearFolders(listener: () => void) {
+  const stops = [subscribeHolders(listener), PRETENDS && acted.hear(listener)];
+  return () => stops.forEach((stop) => stop && stop());
 }
+
+/** Whether what it works with can be changed. */
+export const useCanChange = (workspaceId: string): boolean => useSyncExternalStore(hearFolders, () => PRETENDS || !hasOne(workspaceId));
 
 /** What a workspace works with, on every machine it is on. */
 export function useFoldersOf(workspaceId: string): HeldFolder[] {
-  const key = useSyncExternalStore(subscribeHolders, () => JSON.stringify(foldersOf(workspaceId)));
+  const key = useSyncExternalStore(hearFolders, () => JSON.stringify(foldersOf(workspaceId)));
   return JSON.parse(key) as HeldFolder[];
 }
 
-export const addFolder = (workspaceId: string, source: RepoSource, envId: string) => client.request("workspace_repo_add", { id: workspaceId, ...source }, envId);
+export async function addFolder(workspaceId: string, source: RepoSource, envId: string) {
+  if (!PRETENDS || (!hasOne(workspaceId) && !isOwn(source))) return client.request("workspace_repo_add", { id: workspaceId, ...source }, envId);
+  const place = source.url ?? source.path!;
+  const git = source.url ? gitOf(source.url) : null;
+  const key = source.url ? keyOf(source.url) : place;
+  const drawn: HeldFolder = {
+    key,
+    git,
+    name: place.replace(/\.git$/, "").split("/").filter(Boolean).at(-1) ?? place,
+    fact: git ? onGit(git, place) : source.url ? addressOf(place) : tidyPath(place, homeOn(envId)),
+    bad: false,
+    busy: false,
+    detail: source.url ? addressOf(place) : place,
+    keys: source.url ? [key] : [],
+    retry: null,
+    remove: { envId, key },
+  };
+  acted.add(workspaceId, source, drawn, foldersOf(workspaceId));
+}
 
 /** Its files stay where they are. */
-export const removeFolder = (workspaceId: string, { remove }: HeldFolder) =>
-  remove ? client.request("workspace_repo_remove", { id: workspaceId, key: remove.key }, remove.envId) : Promise.reject(new Error("The machine it is on is off"));
+export async function removeFolder(workspaceId: string, { remove }: HeldFolder) {
+  if (!remove) throw new Error("The machine it is on is off");
+  if (PRETENDS && (hasOne(workspaceId) || acted.holds(workspaceId, remove.key))) acted.remove(workspaceId, remove.key);
+  else await client.request("workspace_repo_remove", { id: workspaceId, key: remove.key }, remove.envId);
+}
 
 export async function retryFolder(workspaceId: string, { name, retry }: HeldFolder) {
   if (!retry) return;

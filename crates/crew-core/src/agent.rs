@@ -547,7 +547,7 @@ mod tests {
 
     #[test]
     fn an_agent_runs_where_it_was_told_to() {
-        let dir = std::env::temp_dir().join(format!("crew-cwd-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-cwd-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let script = dir.join("say-where");
         // Both answers matter: a tool may ask the kernel or trust the variable.
@@ -594,7 +594,7 @@ mod tests {
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-{name}-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         dir
     }

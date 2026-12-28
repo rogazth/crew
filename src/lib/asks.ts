@@ -34,8 +34,8 @@ export type ChangeView = AskView & { keep: string; make: string };
 
 const CHANGES: Record<BlockConfirm["kind"], { kind: AskKind; of: string }> = {
   description: { kind: "edit", of: "its description" },
-  workspaceDescription: { kind: "edit", of: "the workspace's description" },
-  workspaceIcon: { kind: "edit", of: "the workspace's image" },
+  workspaceDescription: { kind: "edit", of: "the workspace’s description" },
+  workspaceIcon: { kind: "edit", of: "the workspace’s image" },
   workspaceRules: { kind: "rule", of: "a workspace rule" },
   memory: { kind: "rule", of: "a memory" },
 };
@@ -47,7 +47,7 @@ export function changeView({ kind, action, body, before, image }: BlockConfirm):
   const line = kind === "workspaceIcon" ? (image ? body : "Back to its initials") : undefined;
   return {
     ...viewOf(change.kind, `${verb} ${change.of}`, { prose: true, line, body: kind === "workspaceIcon" ? [] : [...(before ? [{ text: before, old: true }] : []), ...partsOf(now)] }),
-    keep: verb === "Save" ? "Don't save" : "Keep as is",
+    keep: verb === "Save" ? "Don’t save" : "Keep as is",
     make: verb,
   };
 }

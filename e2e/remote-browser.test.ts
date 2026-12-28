@@ -36,6 +36,8 @@ test("its pages open the machine's localhost, sockets, code and workers too, and
   const crew = await launchBrowser();
   const dev = await devServer();
   let remote: RemoteDaemon | null = null;
+  // What the field says at rest, over what it holds.
+  const atRest = address(crew).locator("..").locator("> span[aria-hidden]");
   const workspace = async (from: string, to: string) => {
     await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: from, exact: true }).click();
     await crew.window.getByRole("menuitemradio", { name: to }).or(crew.window.getByRole("menuitem", { name: to })).first().click();
@@ -48,6 +50,12 @@ test("its pages open the machine's localhost, sockets, code and workers too, and
     await openPage(crew, `localhost:${dev.port}/page`);
     await stripIs(crew, "[live]");
     await addressIs(crew, `http://devbox.localhost:${dev.port}/page`);
+    // At rest it names the machine and reads as there; with the keys it is all of the real address, selected.
+    assert.equal(await atRest.innerText(), `devbox\nlocalhost:${dev.port}/page`);
+    await address(crew).click();
+    assert.equal(await address(crew).evaluate((field: HTMLInputElement) => field.value.slice(field.selectionStart!, field.selectionEnd!)), `http://devbox.localhost:${dev.port}/page`);
+    await crew.window.getByRole("button", { name: "About this site" }).focus();
+    assert.match(await atRest.innerText(), /^devbox/);
     await crew.window.getByRole("button", { name: "About this site" }).click();
     await crew.window.getByText("Runs on devbox").waitFor();
     await crew.window.keyboard.press("Escape");
@@ -76,6 +84,12 @@ test("its pages open the machine's localhost, sockets, code and workers too, and
     await openPage(crew, `localhost:${dev.port}/from-here`);
     await stripIs(crew, "[/from-here]");
     assert.equal(await address(crew).inputValue(), `http://localhost:${dev.port}/from-here`);
+    await address(crew).blur();
+    assert.equal(await atRest.innerText(), `localhost:${dev.port}`);
+    await goTo(crew, `app.localhost:${dev.port}/sub`);
+    await addressIs(crew, `http://app.localhost:${dev.port}/sub`);
+    await address(crew).blur();
+    assert.equal(await atRest.innerText(), `app.localhost:${dev.port}`);
 
     await remote.start();
     await workspace("app", "web");

@@ -5,10 +5,11 @@ import { readShelf } from "../../state/paletteFiles";
 import { watchEveryChat } from "../../state/paletteReach";
 import { lookAtThings } from "../../state/paletteThings";
 import { closeSettings } from "../../state/settings";
+import { giveOwed } from "../../state/takesKeys";
 import { Finder } from "./Finder";
 import type { Window } from "./item";
 import { look } from "./offered";
-import { keysCameFrom } from "./open";
+import { giveKeysBack } from "./open";
 import { Rename } from "./Rename";
 
 /** One field to go anywhere and do anything, over a veil. Its top stays where it is, whatever is found. */
@@ -47,7 +48,11 @@ export default function PaletteDialog({ window }: { window: Window }) {
           // The window's own shortcuts look for it (shell/shortcuts.ts).
           aria-modal
           aria-label="Search"
-          finalFocus={() => (left.current ? false : keysCameFrom())}
+          finalFocus={() => {
+            if (left.current) giveOwed();
+            else giveKeysBack();
+            return false;
+          }}
           onKeyDown={press}
           className="no-drag fixed top-[14%] left-1/2 z-30 w-[min(600px,calc(100%-40px))] -translate-x-1/2 overflow-hidden rounded-r3 bg-sheet shadow-dialog outline-none transition-[opacity,scale] duration-160 ease-out data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-120 data-starting-style:scale-98 data-starting-style:opacity-0"
         >

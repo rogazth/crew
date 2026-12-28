@@ -73,6 +73,9 @@ function read(root: FileRoot, path: string): Promise<void> {
   return done;
 }
 
+/** Reads a folder now, whether it is open or not. */
+export const readFolder = (root: FileRoot, path: string): Promise<void> => read(root, path);
+
 export function openFolder(root: FileRoot, path: string, open: boolean) {
   change(root, ({ opened: { [path]: _, ...opened } }) => ({ opened: open ? { ...opened, [path]: true as const } : opened }));
   // Also when it was read before: agents write all the time.

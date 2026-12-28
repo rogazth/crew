@@ -9,9 +9,11 @@
 //! says nothing the workspace does not.
 //!
 //! One rule clears what Crew holds of files: 30 days from the file's date,
-//! unless an agent or the person asked to keep it (`KEEP`, `sweep`). It covers
+//! unless it is kept (`KEEP`, `sweep`). What the person gives is kept from the
+//! start; what an agent makes, once an agent or the person asks. It covers
 //! the library, the browser's screenshots and the images tools showed
-//! (`media`). A file sent or shown again starts its 30 days again. What a
+//! (`media`). A file sent or shown again starts its 30 days again, and so does
+//! one that is let go of. What a
 //! message says of a file that went stays, and the window says it expired.
 
 use std::collections::{HashMap, HashSet};
@@ -20,7 +22,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crew_protocol::{AttachedFile, AttachedFileKind, LibraryAsk, LibraryFile, LibrarySource, WorkspaceFile, WorkspaceLibrary};
+use crew_protocol::{
+    AttachedFile, AttachedFileKind, LibraryAsk, LibraryFile, LibraryFileWas, LibraryKeep, LibrarySource, LibraryUndo,
+    WorkspaceFile, WorkspaceLibrary,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -94,6 +99,16 @@ pub(crate) fn migrate_v73(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch("CREATE INDEX IF NOT EXISTS library_files_given_idx ON library_files (given);")
 }
 
+/// `days_from`: when its days started again without it being sent, which is
+/// when it was let go of; 0 when it never was. What the person gave before
+/// this stays too: until now nothing told them it would go.
+pub(crate) fn migrate_v75(conn: &Connection) -> rusqlite::Result<()> {
+    if !crate::store::has_column(conn, "library_files", "days_from")? {
+        conn.execute_batch("ALTER TABLE library_files ADD COLUMN days_from INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    conn.execute("UPDATE library_files SET keep = 1 WHERE direction = ?1 AND gone = 0", [FROM_USER]).map(drop)
+}
+
 /// A path as a disk may read it, which on a Mac tells neither case nor how an
 /// accent is written.
 fn spelled(path: &str) -> String {
@@ -111,9 +126,17 @@ struct Row {
     hash: String,
     sent_at: i64,
     keep: bool,
+    days_from: i64,
 }
 
-const COLUMNS: &str = "id, direction, name, path, copy, size, hash, sent_at, keep";
+impl Row {
+    /// When its days end; `None` for one that is kept.
+    fn expires_at(&self) -> Option<i64> {
+        (!self.keep).then(|| self.sent_at.max(self.days_from) + KEEP.as_millis() as i64)
+    }
+}
+
+const COLUMNS: &str = "id, direction, name, path, copy, size, hash, sent_at, keep, days_from";
 
 fn row_of(row: &rusqlite::Row) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -126,6 +149,7 @@ fn row_of(row: &rusqlite::Row) -> rusqlite::Result<Row> {
         hash: row.get(6)?,
         sent_at: row.get(7)?,
         keep: row.get(8)?,
+        days_from: row.get(9)?,
     })
 }
 
@@ -219,7 +243,8 @@ fn insert(store: &Store, owner: &Owner, new: &New) -> Result<i64, String> {
     })
 }
 
-/// Sent again: its 30 days start again. Kept once is kept.
+/// Sent again: its 30 days start again. One that is kept stays so, and one the
+/// person let go of is not kept for being sent.
 fn again(store: &Store, id: i64, size: u64, hash: &str, keep: bool) -> Result<(), String> {
     store.with(|conn| {
         conn.prepare_cached("UPDATE library_files SET sent_at = ?2, size = ?3, hash = ?4, keep = MAX(keep, ?5) WHERE id = ?1")?
@@ -329,7 +354,7 @@ fn receive(store: &Store, session: &Session, places: &Places, file: &AttachedFil
                     kind,
                     size: meta.len(),
                     hash: "",
-                    keep: false,
+                    keep: true,
                 };
                 insert(store, &owner, &new)?;
             }
@@ -354,7 +379,7 @@ fn receive(store: &Store, session: &Session, places: &Places, file: &AttachedFil
         kind: kind.clone(),
         size: meta.len(),
         hash: &hash,
-        keep: false,
+        keep: true,
     };
     if let Err(error) = insert(store, &owner, &new) {
         let _ = std::fs::remove_file(&taken);
@@ -803,6 +828,8 @@ pub fn workspace(store: &Store, ask: &LibraryAsk) -> Result<WorkspaceLibrary, St
             id: label(row.id),
             given: row.direction == FROM_USER,
             missing: !Path::new(&row.path).is_file(),
+            kept: Some(row.keep),
+            expires_at: row.expires_at(),
             name: row.name,
             path: row.path,
             size: row.size,
@@ -814,9 +841,64 @@ pub fn workspace(store: &Store, ask: &LibraryAsk) -> Result<WorkspaceLibrary, St
     Ok(WorkspaceLibrary { files, next, types: types.into_iter().collect(), sources })
 }
 
+/// For the days of a workspace's files not to end them, or to. Answers with
+/// those that changed, as they were. One that is gone, or is another
+/// workspace's, is left out: the window may have read it before it went.
+pub fn keep(store: &Store, ask: &LibraryKeep) -> Result<LibraryUndo, String> {
+    let ids = ask.files.iter().map(|file| id_of(file)).collect::<Result<Vec<_>, _>>()?;
+    let _changing = changing();
+    let files = store.with_tx(|conn| {
+        let mut were = Vec::new();
+        for id in ids {
+            let Some(row) = held(conn, &ask.workspace_id, id)?.filter(|row| row.keep != ask.keep) else { continue };
+            stay(conn, id, ask.keep, if ask.keep { row.days_from } else { now_millis() })?;
+            were.push(LibraryFileWas { id: label(id), folder: None, kept: Some(row.keep), expires_at: row.expires_at() });
+        }
+        Ok::<_, String>(were)
+    })?;
+    Ok(LibraryUndo { workspace_id: ask.workspace_id.clone(), folders: Vec::new(), files })
+}
+
+/// Puts files back as `keep` said they were. Answers with those it did.
+pub fn undo(store: &Store, was: &LibraryUndo) -> Result<Vec<String>, String> {
+    if !was.folders.is_empty() || was.files.iter().any(|file| file.folder.is_some()) {
+        return Err("This library has no folders.".into());
+    }
+    let files = was.files.iter().map(|file| Ok((id_of(&file.id)?, file))).collect::<Result<Vec<_>, String>>()?;
+    let _changing = changing();
+    store.with_tx(|conn| {
+        let mut back = Vec::new();
+        for (id, file) in files {
+            let (Some(kept), Some(row)) = (file.kept, held(conn, &was.workspace_id, id)?) else { continue };
+            // Its days end when they did, or later if it was sent meanwhile.
+            let from = file.expires_at.map_or(row.days_from, |at| (at - KEEP.as_millis() as i64).max(0));
+            stay(conn, id, kept, from)?;
+            back.push(file.id.clone());
+        }
+        Ok::<_, String>(back)
+    })
+}
+
+fn held(conn: &Connection, workspace_id: &str, id: i64) -> Result<Option<Row>, String> {
+    conn.prepare_cached(&format!("SELECT {COLUMNS} FROM library_files WHERE id = ?1 AND workspace_id = ?2 AND gone = 0"))
+        .and_then(|mut read| read.query_row(params![id, workspace_id], row_of).optional())
+        .map_err(|e| e.to_string())
+}
+
+fn stay(conn: &Connection, id: i64, keep: bool, days_from: i64) -> Result<(), String> {
+    conn.prepare_cached("UPDATE library_files SET keep = ?2, days_from = ?3 WHERE id = ?1")
+        .and_then(|mut write| write.execute(params![id, keep, days_from]))
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+fn id_of(file: &str) -> Result<i64, String> {
+    file.strip_prefix('f').and_then(|id| id.parse().ok()).ok_or_else(|| format!("No file {file}"))
+}
+
 /// The last message of a file's conversation that names it.
 pub fn place_of(store: &Store, file: &str) -> Result<Option<i64>, String> {
-    let id: i64 = file.strip_prefix('f').and_then(|id| id.parse().ok()).ok_or_else(|| format!("No file {file}"))?;
+    let id = id_of(file)?;
     store.with(|conn| {
         let found: Option<(Option<String>, String)> = conn
             .query_row("SELECT session_id, path FROM library_files WHERE id = ?1", [id], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -846,10 +928,10 @@ fn listed(row: &Row) -> Value {
         "size": media::megabytes(row.size),
         "sent": crate::store::stamp(row.sent_at),
     });
-    if row.keep {
-        out["kept"] = json!(true);
-    } else if row.copy {
-        out["expires"] = json!(crate::store::stamp(row.sent_at + KEEP.as_millis() as i64)[..10]);
+    match row.expires_at() {
+        None => out["kept"] = json!(true),
+        Some(at) if row.copy => out["expires"] = json!(crate::store::stamp(at)[..10]),
+        Some(_) => {}
     }
     if !row.copy {
         out["original"] = json!(true);
@@ -941,7 +1023,7 @@ fn sweep_at(store: &Store, now: SystemTime) -> Result<Swept, String> {
     date_media(store, now)?;
     let mut swept = Swept::default();
     let cutoff = now.duration_since(UNIX_EPOCH).unwrap_or_default().saturating_sub(KEEP).as_millis() as i64;
-    let old = "gone = 0 AND keep = 0 AND sent_at < ?1";
+    let old = "gone = 0 AND keep = 0 AND MAX(sent_at, days_from) < ?1";
     let due: Vec<i64> = store.with(|conn| {
         conn.prepare(&format!("SELECT id FROM library_files WHERE {old}"))?.query_map([cutoff], |row| row.get(0))?.collect()
     })?;

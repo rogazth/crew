@@ -88,10 +88,12 @@ test("a shell that ends takes its tab, unless it failed", async () => {
   await runLine(crew, "false");
   await runLine(crew, "exit");
   await tabsAre(crew, "[New tab]");
+  // Its tab was the right side's last.
+  await waitFor(async () => (await crew.window.locator(".win").getAttribute("data-panel")) === "off", { message: "the right side closes" });
 
   await openTerminal(crew);
   await runLine(crew, "exit 7");
-  await wordsOn(crew).filter({ hasText: "Ended with code 7" }).waitFor();
+  await wordsOn(crew).filter({ hasText: "Ended with an error (code 7)" }).waitFor();
   await crew.window.keyboard.press("Enter");
   await wordsOn(crew).waitFor({ state: "detached" });
   assert.equal(await answerTo(crew, "echo again"), "again");

@@ -20,12 +20,25 @@ export function TextField({ className, ...rest }: ComponentProps<"textarea">) {
   );
 }
 
+type SearchFieldProps = {
+  /** As high as what is beside it in a row of tools. */
+  small?: boolean;
+  /** Empties it by the pointer. The keys do it with Escape. */
+  onClear?: () => void;
+} & ComponentProps<"input">;
+
 /** The field that finds something in what is under it. */
-export function SearchField({ className, ...rest }: ComponentProps<"input">) {
+export function SearchField({ small = false, onClear, className, ...rest }: SearchFieldProps) {
+  const box = small ? "h-7 rounded-[6px] bg-card px-2 shadow-lift transition-shadow duration-120" : BOX;
   return (
-    <label className={`${BOX} flex flex-none items-center gap-2 text-t3 has-[input:focus]:shadow-field ${className ?? ""}`}>
+    <label className={`${box} flex flex-none items-center ${small ? "gap-1.5" : "gap-2"} text-t3 has-[input:focus]:shadow-field ${className ?? ""}`}>
       <Icon name="search" size={15} />
       <input spellCheck={false} autoComplete="off" className="min-w-0 flex-1 text-t1 outline-none placeholder:text-t3" {...rest} />
+      {onClear && rest.value && (
+        <button type="button" aria-label="Clear" tabIndex={-1} className="-mr-0.5 grid size-4 flex-none place-items-center rounded-full bg-box text-t3 hover:bg-on hover:text-t1" onMouseDown={(event) => event.preventDefault()} onClick={onClear}>
+          <Icon name="x" size={10} />
+        </button>
+      )}
     </label>
   );
 }

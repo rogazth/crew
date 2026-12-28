@@ -1,12 +1,13 @@
-import { historyField } from "@codemirror/commands";
-import { Annotation, Compartment, EditorState, Text, Transaction, type ChangeSpec, type StateEffect, type TransactionSpec } from "@codemirror/state";
+import { historyField, isolateHistory, redo, undo } from "@codemirror/commands";
+import { Annotation, type ChangeSet, Compartment, EditorState, Text, Transaction, type ChangeSpec, type StateEffect, type TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { create } from "zustand";
 import { client } from "../../lib/client";
 import { failureText } from "../../lib/failure";
 import { fileKey, type FilePlace } from "../../lib/filePlace";
-import { problemOf, type FileProblem } from "../../lib/fileProblem";
+import { problemOf, problemText, type FileProblem } from "../../lib/fileProblem";
 import { closeText, indentIn, isBinary, openText, stampOf, type Shape } from "../../lib/fileText";
+import { forgetDown } from "../../lib/left";
 import { languageOf, loadLanguage } from "../../lib/languages";
 import { fileOf } from "../../lib/paths";
 import type { WroteText } from "../../lib/protocol";
@@ -16,7 +17,6 @@ import { written, type Written } from "../../state/fileWritten";
 import { showToast } from "../../state/toasts";
 import { looks } from "./look";
 import { setMode, useModes } from "./modes";
-import { problemText } from "./problems";
 
 /** What a file's page draws of it. */
 export type Shown = {
@@ -55,6 +55,20 @@ function notKept(failure: unknown) {
 
 const linesOf = (text: string, end: Shape["end"]) => text.split(end);
 
+/** What a page that is not its text does with it (Sheet.tsx): the bars over it act on this one. */
+export type Cells = {
+  picked: () => string;
+  /** Goes to the next one from where the person is, or only counts them. */
+  find: (query: string, go: boolean) => { at: number; count: number } | null;
+  step: (by: 1 | -1) => void;
+  replace: (words: string, all: boolean) => void;
+  goTo: (line: number) => void;
+  /** Nothing is looked for any more. */
+  leave: () => void;
+  /** The keys come back to it. */
+  focus: () => void;
+};
+
 /**
  * A text file that is open, whether or not its page shows: its words, what can be undone, where the person is in it, and what the disk had when it was last
  * read. The disk is never written over without having read it right before, and what is written here is never lost without a question.
@@ -64,6 +78,9 @@ export class Doc {
   private readonly name: string;
   private state: EditorState | null = null;
   view: EditorView | null = null;
+  /** While it shows as a sheet, and not as its text. */
+  cells: Cells | null = null;
+  private readonly hearing = new Set<(changes: ChangeSet) => void>();
   /** What the disk had, as this shows it. Null while that is not known. */
   private base: Text | null = null;
   private stamp = "";
@@ -150,9 +167,9 @@ export class Doc {
       looks(this.name, indentIn(text)),
       this.ends.of(EditorState.lineSeparator.of(this.shape.end)),
       this.language.of([]),
-      EditorView.updateListener.of(({ state, docChanged, transactions }) => {
+      EditorView.updateListener.of(({ state, docChanged, changes, transactions }) => {
         this.state = state;
-        if (docChanged) this.changed(transactions.some((one) => one.annotation(fromDisk)));
+        if (docChanged) this.changed(changes, transactions.some((one) => one.annotation(fromDisk)));
       }),
     ];
   }
@@ -178,10 +195,13 @@ export class Doc {
 
   private apply(spec: TransactionSpec) {
     if (this.view) return this.view.dispatch(spec);
-    const turn = this.state!.update(spec);
+    this.turn(this.state!.update(spec));
+  }
+
+  private turn(turn: Transaction) {
     this.state = turn.state;
     if (!turn.docChanged) return;
-    this.changed(turn.annotation(fromDisk) === true);
+    this.changed(turn.changes, turn.annotation(fromDisk) === true);
     this.show({ turn: shownOf(useShown.getState(), this.key).turn + 1 });
   }
 
@@ -242,8 +262,9 @@ export class Doc {
     this.weigh();
   }
 
-  private changed(byDisk: boolean) {
+  private changed(changes: ChangeSet, byDisk: boolean) {
     this.weigh();
+    for (const hear of this.hearing) hear(changes);
     if (!byDisk) typedIn(this.key);
   }
 
@@ -281,7 +302,7 @@ export class Doc {
     void this.attempt(async () => {
       for (let tries = 0; tries < TRIES; tries += 1) {
         if (this.meet(await this.read(), true) !== "same" || !isUnsaved(this.key)) return;
-        if (await this.write(this.stamp)) return;
+        if (await this.store(this.stamp)) return;
       }
       throw new Error("Something else keeps writing this file. Try again");
     });
@@ -298,7 +319,7 @@ export class Doc {
       this.show({ clash: null });
       if (raw !== null && !clash?.saving) return this.weigh();
       // Another one was written since: it is another question.
-      if (!(await this.write(raw === null ? "" : this.stamp))) this.meet(await this.read(), true);
+      if (!(await this.store(raw === null ? "" : this.stamp))) this.meet(await this.read(), true);
     });
   }
 
@@ -315,7 +336,7 @@ export class Doc {
   /** Writes again a file that is gone. */
   putBack() {
     void this.attempt(async () => {
-      if (await this.write("")) return;
+      if (await this.store("")) return;
       // There is one again, and what is here is no longer what the disk had.
       this.base = null;
       this.weigh();
@@ -337,7 +358,7 @@ export class Doc {
   }
 
   /** `expect`: the stamp of what the disk had right before, empty for no file. False: it had something else by then, and nothing was written. An older crewd does not look. */
-  private async write(expect: string): Promise<boolean> {
+  private async store(expect: string): Promise<boolean> {
     // Typing goes on meanwhile: what is saved is this.
     const { doc } = this.state!;
     const raw = closeText(doc.iterLines(), this.shape);
@@ -380,10 +401,29 @@ export class Doc {
 
   /** Goes to a line, in the middle of the page. */
   goTo(line: number, column = 1) {
+    if (this.cells) return this.cells.goTo(line);
     if (!this.state) return;
     const at = this.state.doc.line(Math.max(1, Math.min(line, this.state.doc.lines)));
     const anchor = Math.min(at.to, at.from + Math.max(0, column - 1));
     this.apply({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
+  }
+
+  /** Writes in it from a page that is not its text. It is undone as one thing. */
+  write(changes: readonly ChangeSpec[]) {
+    if (changes.length > 0) this.apply({ changes, annotations: isolateHistory.of("full") });
+  }
+
+  undo = () => void undo({ state: this.state!, dispatch: (one) => this.turn(one) });
+  redo = () => void redo({ state: this.state!, dispatch: (one) => this.turn(one) });
+
+  /** Hears what changes in its text, whoever does it. The answer ends it. */
+  hear(listener: (changes: ChangeSet) => void): () => void {
+    this.hearing.add(listener);
+    return () => void this.hearing.delete(listener);
+  }
+
+  get lines(): Text {
+    return this.state?.doc ?? Text.empty;
   }
 
   /** Its words are here, whether or not the disk has them. */
@@ -415,6 +455,7 @@ export function docOf(place: FilePlace): Doc {
 onFileClosed((key) => {
   docs.get(key)?.end();
   docs.delete(key);
+  forgetDown("file", key);
   useShown.setState(({ [key]: _, ...rest }) => rest, true);
 });
 

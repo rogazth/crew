@@ -36,7 +36,7 @@ fn every(kind: CallerKind) -> Vec<&'static str> {
 }
 
 fn store() -> Store {
-    let dir = std::env::temp_dir().join(format!("crew-prompt-budget-{}", uuid::Uuid::new_v4()));
+    let dir = crate::test_dir::root().join(format!("crew-prompt-budget-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("dir");
     Store::open(dir.join("crew.sqlite3")).expect("store")
 }
@@ -44,7 +44,7 @@ fn store() -> Store {
 /// A caller of the given kind with fixed identity. Only its kind, name,
 /// provider and parent reach the texts below.
 fn caller(store: &Store, kind: &str) -> Caller {
-    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(&root).expect("root");
     let workspace = crate::workspace::create(store, "w".into(), root.to_string_lossy().into()).expect("workspace");
     let mut row = session::create(

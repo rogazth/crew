@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FADE, GAP, heldWithout, INSET, placeAt, share, showing, starts, total, type Size } from "./tabLayout";
 
-const tab = (whole: number, least = Math.min(whole, 80)): Size => ({ whole, least });
+const tab = (whole: number, least = Math.min(whole, 80)): Omit<Size, "needs"> => ({ whole, least });
 
 describe("share", () => {
   it("gives every tab its whole name while they fit", () => {

@@ -161,7 +161,7 @@ describe("connectAgent", () => {
   });
 
   // A tick already on its way to launchctl used to start crewd again behind
-  // a quit, or behind "Quit Crew and Stop Everything".
+  // a quit, or behind "Quit and stop everything".
   for (const quit of ["release", "shutdown"] as const) {
     it(`does not start crewd again once a quit began (${quit})`, async () => {
       const launchd = fresh();

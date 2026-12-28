@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { inDays, readAgain, readOn, type Day, type Visits } from "../lib/browser/visited";
+import { forgetDown } from "../lib/left";
 import { forgetVisit, forgetVisits, listVisits } from "./browserHistory";
-import { historyTab, openTab, type TabSide } from "./tabs";
+import { historyTab, onTabClosed, openTab, type TabSide } from "./tabs";
 
 /** How many are asked for at a time. */
 const PAGE = 100;
@@ -104,6 +105,9 @@ export async function clearVisits() {
     change(workspaceId, () => ({ visits: [], more: false }));
   }
 }
+
+/** Closed, it starts from its top the next time. */
+onTabClosed((id, key) => key === historyTab().key && forgetDown("history", id));
 
 /** The workspace whose History the person has just asked for, until it shows; and the one that shows, for when it is asked for again. */
 let asked: string | null = null;

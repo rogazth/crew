@@ -151,7 +151,7 @@ export const saveRoutine = (workspaceId: string, id: string, was: RoutineForm, n
     lists.hear(workspaceId, saved);
     // What was wrong with it before may be what was just changed.
     forget(id);
-    if (was.bot !== now.bot && saved.sessionId !== now.bot) throw new Error("This machine’s Crew cannot move a routine to another bot. Update it first.");
+    if (was.bot !== now.bot && saved.sessionId !== now.bot) throw new Error("It can’t go to another bot on this machine.");
   });
 
 async function readRuns(id: string) {

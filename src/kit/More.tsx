@@ -14,13 +14,15 @@ type MoreProps = {
   disabled?: boolean;
   /** What deleting it is called, when it is not that. */
   verb?: string;
+  /** What goes with it, and what stays. */
+  fact?: string | undefined;
   onRemove: () => Promise<unknown>;
   /** The rest of its lines. */
   children: ReactNode;
 };
 
 /** The ⋯ at the end of a group of buttons: what is done now and then, and the way to delete it. That can't be undone, so it asks, in the same place. */
-export function More({ of, problem, disabled = false, verb = "Delete", onRemove, children }: MoreProps) {
+export function More({ of, problem, disabled = false, verb = "Delete", fact, onRemove, children }: MoreProps) {
   const [step, setStep] = useState<"lines" | "ask" | "tried" | "busy">("lines");
   const button = useRef<HTMLButtonElement>(null);
   const remove = async () => {
@@ -33,18 +35,18 @@ export function More({ of, problem, disabled = false, verb = "Delete", onRemove,
   };
   return (
     <Menu.Root modal={false} onOpenChange={(open) => open && setStep("lines")}>
-      <Menu.Trigger ref={button} disabled={disabled} render={<GroupButton icon="more" label={`More for ${of}`} title="More" />} />
+      <Menu.Trigger ref={button} disabled={disabled} render={<GroupButton icon="more" label={`More for ${of}`} data-tip="More" />} />
       <MenuPopup align="end">
         {step === "lines" ? (
           <>
             {children}
             <MenuLine />
-            <MenuItem icon="delete" closeOnClick={false} onClick={() => setStep("ask")}>
+            <MenuItem icon="delete" bad closeOnClick={false} onClick={() => setStep("ask")}>
               {verb}
             </MenuItem>
           </>
         ) : (
-          <Asking question={`${verb} ${of}?`} problem={step === "tried" ? problem : undefined}>
+          <Asking question={`${verb} ${of}?`} {...(fact && { fact })} problem={step === "tried" ? problem : undefined}>
             <CancelLine />
             <Menu.Item nativeButton closeOnClick={false} render={<Button small busy={step === "busy"} />} onClick={() => void remove()}>
               <span className="text-bad">{verb}</span>

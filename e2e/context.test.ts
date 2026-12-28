@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Locator } from "playwright-core";
 import type { Session } from "../src/lib/types.ts";
-import { launchCrew, waitFor, type Crew } from "./harness.ts";
+import { launchCrew, waitFor, wordsOf, type Crew } from "./harness.ts";
 
 let crew: Crew;
 
@@ -22,14 +22,15 @@ const card = () => crew.window.getByRole("dialog", { name: "Context window" });
 const reads = (used: string) => page().getByRole("button", { name: `Context: ${used} used`, exact: true }).waitFor();
 
 async function chat(name: string, more: Partial<Session> = {}) {
-  await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "terminal", name, provider: "claude", model: "", description: "", autonomy: "auto", worktree: null, ...more });
+  const made = await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "terminal", name, provider: "claude", model: "", description: "", autonomy: "auto", worktree: null, ...more });
   await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name, exact: true }).click();
-  await form().locator("textarea").waitFor();
+  await form().locator("[data-write]").waitFor();
+  return made;
 }
 
 async function send(text: string) {
-  await form().locator("textarea").fill(text);
-  await form().locator("textarea").press("Enter");
+  await form().locator("[data-write]").fill(text);
+  await form().locator("[data-write]").press("Enter");
 }
 
 test("the ring comes with the first reading, and nothing beside it moves", async () => {
@@ -58,14 +59,14 @@ test("it opens and closes with the keys, and compacts when it is asked", async (
   await card().waitFor({ state: "detached" });
   await waitFor(() => ring().evaluate((button) => button === document.activeElement), { message: "the focus is back on the ring" });
 
-  await form().locator("textarea").fill("still writing");
+  await form().locator("[data-write]").fill("still writing");
   await ring().click();
   await card().getByRole("button", { name: "Compact now" }).click();
   await card().getByText("Compacting", { exact: true }).waitFor();
   await reads("20k of 200k tokens, 10%");
   await card().getByText("Compacts at 160k").waitFor();
   await waitFor(() => card().getByRole("button", { name: "Compact now" }).isEnabled(), { message: "it can be asked again" });
-  assert.equal(await form().locator("textarea").inputValue(), "still writing");
+  assert.equal(await wordsOf(form().locator("[data-write]")), "still writing");
   await page().getByRole("log", { name: "Conversation" }).getByText("Context compacted").waitFor();
   await crew.window.keyboard.press("Escape");
   await card().waitFor({ state: "detached" });
@@ -78,12 +79,9 @@ test("it opens and closes with the keys, and compacts when it is asked", async (
   await form().getByRole("button", { name: "Stop" }).click();
 });
 
-test("a bot says where its conversation starts anew, and is not compacted by hand", async () => {
-  await chat("Keeper", { kind: "bot" });
+test("a bot has none: it starts anew by itself", async () => {
+  const { id } = await chat("Keeper", { kind: "bot" });
   await send("hello");
-  await reads("20k of 200k tokens, 10%");
-  await ring().click();
-  // Nine tenths of where its provider would compact, as crewd cuts it.
-  await card().getByText("Starts a new conversation at 144k").waitFor();
-  assert.equal(await card().getByRole("button").count(), 0);
+  await waitFor(() => crew.request<{ used: number } | null>("session_context", { sessionId: id }).then((reading) => Boolean(reading?.used)), { message: "its reading is known" });
+  assert.equal(await ring().count(), 0);
 });

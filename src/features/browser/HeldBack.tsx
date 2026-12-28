@@ -1,6 +1,8 @@
 import { Popover } from "@base-ui/react/popover";
+import { Glide } from "../../kit/Glide";
 import { IconButton } from "../../kit/IconButton";
 import { PopCard } from "../../kit/PopCard";
+import { ITEM, LIST } from "../../kit/popup";
 import { siteName } from "../../lib/browser/url";
 import { openHeldBack } from "../../state/browserEvents";
 import { liveOf, useLive } from "../../state/browserPages";
@@ -15,9 +17,10 @@ export function HeldBack({ id }: { id: string }) {
       <Popover.Trigger render={<IconButton icon="new-tab" label={label} />} />
       <PopCard label={label} align="end" className="w-72">
         <strong className="px-2.5 pt-1.5 pb-1 leading-5 font-medium">{label}</strong>
-        <div className="flex max-h-60 flex-col overflow-y-auto [scrollbar-width:none]">
+        <div className={LIST}>
+          <Glide rows />
           {urls.map((url) => (
-            <Popover.Close key={url} title={url} className="flex h-8 flex-none items-center gap-2 rounded-r2 px-2.5 text-left transition-colors duration-120 hover:bg-on" onClick={() => openHeldBack(id, url)}>
+            <Popover.Close key={url} title={url} data-row className={ITEM} onClick={() => openHeldBack(id, url)}>
               <span className="flex-none truncate">{siteName(url)}</span>
               <span className="min-w-0 truncate text-t3">{new URL(url).pathname.replace(/^\/$/, "")}</span>
             </Popover.Close>

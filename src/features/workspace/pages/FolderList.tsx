@@ -1,20 +1,22 @@
 import { useEffect, useRef } from "react";
-import { Card, CardRow } from "../../../kit/Card";
+import { Card } from "../../../kit/Card";
+import { FolderArt } from "../../../kit/FolderArt";
 import { IconButton } from "../../../kit/IconButton";
 import { passFocus } from "../../../kit/passFocus";
+import type { Mark } from "../../../lib/newWorkspace";
+import { GitMark } from "../git/GitMark";
+import { CutPath } from "./CutPath";
 
 export type FolderLine = {
   id: string;
-  /** It comes from GitHub; anything else is a folder. */
-  github: boolean;
+  /** Whose git it comes from; null is a folder. */
+  git: Mark | null;
   name: string;
   /** Where it is, whole. */
   place: string;
-  /** Said under its name: what tells it from another, or how it is. */
-  fact: string | null;
 };
 
-/** The folders and repositories a workspace works with, each with the way out of it. */
+/** The folders and repositories a workspace will work with, each with the way out of it. */
 export function FolderList({ folders, disabled, onRemove }: { folders: readonly FolderLine[]; disabled: boolean; onRemove: (id: string) => void }) {
   // What was just added is at the end.
   const list = useRef<HTMLDivElement>(null);
@@ -25,20 +27,26 @@ export function FolderList({ folders, disabled, onRemove }: { folders: readonly 
   }, [folders.length]);
   return (
     <Card ref={list} role="list" aria-label="Folders and repositories">
-      {folders.map(({ id, github, name, place, fact }) => (
-        <CardRow key={id} role="listitem" className="scroll-my-4" lead={github ? "github" : "folder"} name={name} title={place} fact={fact}>
-          <IconButton
-            icon="x"
-            label={`Remove ${name}`}
-            tip="Remove"
-            className="-mr-1"
-            disabled={disabled}
-            onClick={(event) => {
-              passFocus(event.currentTarget);
-              onRemove(id);
-            }}
-          />
-        </CardRow>
+      {folders.map(({ id, git, name, place }) => (
+        <div key={id} role="listitem" title={place} className="group/row flex h-12 min-w-0 scroll-my-4 items-center gap-3 pr-1 pl-2.5 transition-opacity duration-200 ease-out starting:opacity-0">
+          <span className="grid w-6 flex-none place-items-center text-t1">{git ? <GitMark of={git} size={20} /> : <FolderArt size={24} />}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-3 self-stretch shadow-[0_-1px_var(--line)] group-first/row:shadow-none">
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate font-medium text-t1">{name}</span>
+              <span className="min-w-0 truncate text-small text-t3">{git ? place : <CutPath of={place} />}</span>
+            </span>
+            <IconButton
+              icon="x"
+              label={`Remove ${name}`}
+              tip="Remove"
+              disabled={disabled}
+              onClick={(event) => {
+                passFocus(event.currentTarget);
+                onRemove(id);
+              }}
+            />
+          </span>
+        </div>
       ))}
     </Card>
   );

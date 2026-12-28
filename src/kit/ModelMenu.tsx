@@ -4,7 +4,8 @@ import { Dial } from "./Dial";
 import { Glide } from "./Glide";
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
-import { ITEM } from "./popup";
+import { Check, Lead } from "./Menu";
+import { FIND, ITEM } from "./popup";
 
 type ModelMenuProps = {
   /** Every model there is to choose from. */
@@ -55,7 +56,7 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
 
   return (
     <>
-      <label className="flex h-10 flex-none items-center gap-2.5 px-3 text-t3 shadow-[0_1px_var(--line)]">
+      <label className={FIND}>
         <Icon name="search" size={15} />
         <input
           autoFocus
@@ -77,7 +78,7 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
           className="min-w-0 flex-1 text-t1 outline-none placeholder:text-t3"
         />
       </label>
-      <div id={list} ref={(rows) => rows?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "center" })} role="listbox" aria-label="Models" data-fade className="relative h-[186px] flex-none overflow-y-auto p-1 [scrollbar-width:none]">
+      <div id={list} ref={(rows) => rows?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "center" })} role="listbox" aria-label="Models" data-fade className="relative flex h-[186px] flex-none flex-col gap-px overflow-y-auto p-1 [scrollbar-width:none]">
         <Glide />
         {found.map((row, place) => (
           <div
@@ -93,11 +94,11 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
             onPointerMove={(event) => (event.movementX || event.movementY) && setLit(place)}
             onClick={() => pick(row)}
           >
-            <span className="grid w-5 flex-none place-items-center">
-              <Mark provider={row.provider} vivid />
-            </span>
+            <Lead>
+              <Mark provider={row.provider} />
+            </Lead>
             <span className="min-w-0 flex-1 truncate">{row.model.label}</span>
-            {isNow(row) && <Icon name="check" size={15} />}
+            <Check on={isNow(row)} />
           </div>
         ))}
         {found.length === 0 && <p className="px-2 py-4 text-center text-t3">No model is called that</p>}

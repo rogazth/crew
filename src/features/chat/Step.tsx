@@ -1,50 +1,34 @@
-import { Icon, type IconName } from "../../kit/Icon";
-import { Spinner } from "../../kit/Signal";
-import { howShort, stepFailed, stepKind, stepOpens, stepText, type StepKind } from "../../lib/steps";
-import { useBlock, useChat } from "../../state/transcripts";
+import { FileIcon } from "../../kit/FileIcon";
+import { Icon } from "../../kit/Icon";
+import { stepOpens } from "../../lib/steps";
+import { shortTime } from "../../lib/time";
+import type { Item } from "../../lib/work";
+import { useChat } from "../../state/transcripts";
 import { StepBody } from "./StepBody";
 import { useUnfolding } from "./unfolding";
-
-const ICONS: Record<StepKind, IconName> = {
-  command: "command",
-  file: "file",
-  edit: "edit",
-  search: "search",
-  web: "web",
-  connector: "connectors",
-  list: "tasks",
-  thought: "thought",
-  note: "message",
-  tool: "tool",
-};
 
 /** Under this it was at once, which goes without saying. */
 const WORTH_MS = 1000;
 
-/** One thing the agent did: its picture, what it was, and how long it took when that is known. It opens onto what it ran and what came of it. */
-export function Step({ sessionId, blockId }: { sessionId: string; blockId: string }) {
-  const found = useChat(sessionId, (chat) => chat.found?.block === blockId);
-  const [open, turn] = useUnfolding(sessionId, blockId, found);
-  const block = useBlock(sessionId, blockId);
-  const thought = useChat(sessionId, (chat) => chat.took.get(blockId));
-  if (!block) return null;
-  const took = block.tool?.durationMs ?? thought;
-  const failed = stepFailed(block);
-  const opens = stepOpens(block);
-  const status = block.tool?.status;
+/** One thing the agent did, among others like it: what it was, and what changed or how long it took. It opens onto what it ran and what came of it. */
+export function Step({ sessionId, item }: { sessionId: string; item: Item }) {
+  const { id, steps, text, file, lines, stopped, failed } = item;
+  const found = useChat(sessionId, (chat) => chat.found !== null && steps.includes(chat.found.block));
+  const [open, turn] = useUnfolding(sessionId, id, found);
+  const ms = useChat(sessionId, (chat) => item.ms || (chat.took.get(id) ?? 0));
+  const opens = useChat(sessionId, ({ blocks }) => steps.some((step) => blocks.has(step) && stepOpens(blocks.get(step)!)));
+  const end = lines ? `+${lines.added} \u2212${lines.removed}` : ms >= WORTH_MS ? shortTime(ms) : "";
   const line = (
     <>
-      <span className={`grid w-[15px] flex-none place-items-center ${failed ? "text-bad" : "text-t3"}`}>
-        {status === "pending" ? <Spinner /> : <Icon name={failed ? "alert" : ICONS[stepKind(block)]} size={15} />}
-      </span>
-      <span className="min-w-0 truncate">{stepText(block, status === "pending")}</span>
-      {status === "interrupted" && <span className="flex-none text-t3">Stopped</span>}
+      {file && <FileIcon name={file} size={15} />}
+      <span className="min-w-0 truncate">{text}</span>
+      {(stopped || failed) && <span className="flex-none text-t3">{stopped ? "Stopped" : "Failed"}</span>}
       {opens && <Icon name="chevron-right" size={13} className="chat-chevron" />}
-      {took !== undefined && took >= WORTH_MS && <span className="ml-auto flex-none pl-3 text-small text-t3 tabular-nums">{howShort(took)}</span>}
+      {end && <span className="ml-auto flex-none pl-3 text-t3 tabular-nums">{end}</span>}
     </>
   );
   return (
-    <li data-block={blockId} data-found={found || undefined}>
+    <li data-block={id} data-found={found || undefined}>
       {opens ? (
         <button type="button" aria-expanded={open} onClick={turn} className="chat-line chat-opens w-full">
           {line}
@@ -54,7 +38,9 @@ export function Step({ sessionId, blockId }: { sessionId: string; blockId: strin
       )}
       {open && opens && (
         <div className="chat-opened">
-          <StepBody sessionId={sessionId} blockId={blockId} />
+          {steps.map((step) => (
+            <StepBody key={step} sessionId={sessionId} blockId={step} />
+          ))}
         </div>
       )}
     </li>

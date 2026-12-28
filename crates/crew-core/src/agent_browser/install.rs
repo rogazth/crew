@@ -356,7 +356,7 @@ mod unit {
 
     /// A zip holding `chrome-test/chrome`, as the system's `zip` makes it.
     fn fixture() -> Fixture {
-        let dir = std::env::temp_dir().join(format!("crew-cft-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-cft-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("src/chrome-test")).unwrap();
         // Big enough to stream in many chunks.
         let filler: String = (0..200_000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
@@ -525,7 +525,7 @@ mod unit {
         let body = std::fs::read(zip).unwrap();
         assert_eq!(body.len() as u64, real.bytes);
         let (url, _, _) = serve(body, Duration::ZERO);
-        let dir = std::env::temp_dir().join(format!("crew-cft-real-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-cft-real-{}", uuid::Uuid::new_v4()));
         let installer = Installer::new(dir.join("chrome"), Pin { url, ..real });
         let Status::Ready(chrome) = installer.ensure(Duration::from_secs(300)) else { panic!("not installed") };
         let options = super::super::BrowserOptions {

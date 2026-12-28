@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import { onScreen } from "../../kit/onScreen";
 import { readWhileShown } from "../../state/transcriptRead";
 import { useAccess } from "../../state/browserAccess";
 import { openChat, useChat } from "../../state/transcripts";
-import { draftOf, useDrafts } from "../../state/drafts";
+import { draftOf, isBlank, useDrafts } from "../../state/drafts";
+import { toField } from "../../state/fieldFocus";
 import { useFresh } from "../../state/fresh";
 import { pageOf } from "../../state/newSessions";
 import { useSessions } from "../../state/sessions";
@@ -12,21 +13,24 @@ import { BotDoor } from "./BotDoor";
 import { Composer } from "./Composer";
 import { ChatEmpty, ChatFailed, ChatLoading, ChatUnlisted } from "./ChatStates";
 import { landFace } from "./faceMove";
-import { footMove, type FootMove } from "./footMove";
+import { footMove, MOVE, type FootMove } from "./footMove";
 import { OffLine } from "./OffLine";
 import { Talk } from "./Talk";
 import "./chat.css";
 
+/** What is under the composer of a new tab. `onLeave`: the keys go back to its field. */
+export type Under = ComponentType<{ workspaceId: string; onLeave: () => void }>;
+
 /** A chat, with a bot or a session: what was said, and where to answer. It is the same page in the middle and on the right side. */
-export function ChatPage({ workspaceId, sessionId }: { workspaceId: string; sessionId: string }) {
+export function ChatPage({ workspaceId, sessionId, Under }: { workspaceId: string; sessionId: string; Under: Under }) {
   // Until it is listed, nobody knows which machine has it.
   const known = useSessions((state) => state.rows[sessionId] !== undefined);
   // A new session that takes another's place, as once it is made, takes its page as it is.
-  return known ? <Chat key={pageOf(sessionId)} sessionId={sessionId} /> : <ChatUnlisted workspaceId={workspaceId} />;
+  return known ? <Chat key={pageOf(sessionId)} workspaceId={workspaceId} sessionId={sessionId} Under={Under} /> : <ChatUnlisted workspaceId={workspaceId} />;
 }
 
 /** While nothing was said in a session its composer is in the middle of the page. It goes to the foot, and stays the same one, as the first words are said. */
-function Chat({ sessionId }: { sessionId: string }) {
+function Chat({ workspaceId, sessionId, Under }: { workspaceId: string; sessionId: string; Under: Under }) {
   const fresh = useFresh(sessionId);
   const bot = useSessions((state) => state.rows[sessionId]?.kind === "bot");
   const made = useUnsaid((state) => state[sessionId]?.made ?? true);
@@ -48,14 +52,39 @@ function Chat({ sessionId }: { sessionId: string }) {
   useLayoutEffect(() => landFace(sessionId, page.current!), [sessionId]);
   useEffect(() => onScreen(page.current!, () => readWhileShown(sessionId)), [sessionId]);
 
+  const written = useDrafts((state) => !isBlank(draftOf(state, sessionId)));
+  // They go as the composer does, and are there until it is in its place.
+  const [left, setLeft] = useState(false);
+  useEffect(() => {
+    if (fresh) return;
+    const timer = setTimeout(() => setLeft(true), MOVE.duration);
+    return () => clearTimeout(timer);
+  }, [fresh]);
+  if (fresh && left) setLeft(false);
+  const goDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const { key, target, shiftKey, altKey, ctrlKey, metaKey } = event;
+    // While a menu of the field is open the arrows are for it.
+    if (key !== "ArrowDown" || !fresh || written || event.nativeEvent.isComposing || shiftKey || altKey || ctrlKey || metaKey || !(target as Element).matches("[data-write]:not([aria-expanded=true])")) return;
+    const first = page.current!.querySelector<HTMLElement>(".chat-under [data-stop]:not(header *)");
+    if (!first) return;
+    event.preventDefault();
+    first.focus();
+  };
+
   return (
-    <div className="chat" data-fresh={fresh || undefined} ref={page}>
+    // Before the field, which keeps every arrow.
+    <div className="chat" data-fresh={fresh || undefined} ref={page} onKeyDownCapture={goDown}>
       {bot && <BotDoor sessionId={sessionId} />}
       {!fresh && <Body sessionId={sessionId} began={began} />}
       <div className="chat-foot">
         {fresh ? <h1 className="chat-next">What’s next?</h1> : <OffLine sessionId={sessionId} />}
         <Composer sessionId={sessionId} fresh={fresh} />
       </div>
+      {began && !left && (
+        <div className="chat-under" data-quiet={written || undefined} data-leaves={!fresh || undefined} inert={!fresh}>
+          <Under workspaceId={workspaceId} onLeave={() => toField(sessionId)} />
+        </div>
+      )}
     </div>
   );
 }

@@ -185,6 +185,10 @@ pub enum ToolDetail {
     /// A shell command. `exitCode` is absent while it runs.
     Command {
         command: String,
+        /// What it is for, in the agent's words. Only a provider that asks for it (Claude, opencode) has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        description: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional, type = "number")]
         exit_code: Option<i32>,
@@ -467,9 +471,12 @@ impl ToolDetail {
     /// `clipped`, to a limit of its own: a subagent's steps keep less.
     pub fn clipped_to(self, limit: usize) -> Self {
         match self {
-            ToolDetail::Command { command, exit_code, output } => {
-                ToolDetail::Command { command: clip(&command, limit), exit_code, output: output.map(|text| clip(&text, limit)) }
-            }
+            ToolDetail::Command { command, description, exit_code, output } => ToolDetail::Command {
+                command: clip(&command, limit),
+                description: description.map(|text| clip(&text, 512.min(limit))),
+                exit_code,
+                output: output.map(|text| clip(&text, limit)),
+            },
             ToolDetail::File { path, line_start, line_end, preview } => {
                 ToolDetail::File { path, line_start, line_end, preview: preview.map(|text| clip(&text, limit)) }
             }
@@ -1101,9 +1108,13 @@ mod tests {
 
     #[test]
     fn clipped_trims_command_output_but_keeps_the_exit_code() {
-        let detail =
-            ToolDetail::Command { command: "ls".into(), exit_code: Some(0), output: Some("x".repeat(TOOL_TEXT_LIMIT * 2)) }
-                .clipped();
+        let detail = ToolDetail::Command {
+            command: "ls".into(),
+            description: None,
+            exit_code: Some(0),
+            output: Some("x".repeat(TOOL_TEXT_LIMIT * 2)),
+        }
+        .clipped();
         let ToolDetail::Command { output, exit_code, .. } = detail else {
             panic!("kind changed");
         };
@@ -1113,7 +1124,8 @@ mod tests {
 
     #[test]
     fn summary_is_the_first_line_of_a_command() {
-        let detail = ToolDetail::Command { command: "git status\ngit log".into(), exit_code: None, output: None };
+        let detail =
+            ToolDetail::Command { command: "git status\ngit log".into(), description: None, exit_code: None, output: None };
         assert_eq!(detail.summary(), "git status");
     }
 

@@ -60,16 +60,15 @@ export const dayName = (at: number, now = Date.now(), timeZone?: string): string
 /** "Today at 8:00 am", "Friday at 8:00 am", "Dec 28 at 8:00 am": by this clock, or by a zone's. */
 export const momentOf = (at: number, now = Date.now(), timeZone?: string): string => `${dayName(at, now, timeZone)} at ${timeOfDay(at, timeZone)}`;
 
-/** "9s", "3m 12s", "1h 4m": how long the agent worked. */
-export function duration(ms: number): string {
-  const total = Math.max(1, Math.round(ms / 1000));
-  if (total < 60) return `${total}s`;
+/** "9 s", "3 min 12 s", "1 h 4 min": how long, in the room of a column. */
+export function shortTime(ms: number): string {
+  const total = Math.max(1, Math.floor(ms / 1000));
+  if (total < 60) return `${total} s`;
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
-  if (minutes < 60) return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
+  if (minutes < 60) return seconds ? `${minutes} min ${seconds} s` : `${minutes} min`;
   const rest = minutes % 60;
-  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+  return rest ? `${Math.floor(minutes / 60)} h ${rest} min` : `${Math.floor(minutes / 60)} h`;
 }
 
 /** "2 minutes", "1 hour 30 seconds", "0.5 seconds": a length of time in full, with nothing rounded away. */

@@ -6,12 +6,15 @@ import type { MessagePage, SessionStatusEvent, TranscriptApply } from "../lib/pr
 import { reloader, RETRY_MS, type Reloader } from "../lib/reloader";
 import { sameList } from "./arrange";
 import { onSessionsGone, useSessions } from "./sessions";
+import { onTabClosed, sessionTab } from "./tabs";
 import { blockAt, endOf, joined, linked, type Pages } from "./transcriptPages";
 import { cleanEdge, cleanFoot, rowOf, rowsOf, sameRow, sameShape, WAITS_WITHIN, withOlder, type Row } from "./transcriptRows";
 
-/** What a chat opens with: a few screens. The rest comes as the reader goes up. */
+/** What a chat opens with: more than a screen, and little to wait for. The rest comes behind it, as the reader goes up. */
+const FIRST = 40;
+/** And each time after that. */
 const PAGE = 100;
-/** One that starts in the middle of a long run of calls goes further back at once, to where a line starts. crewd gives 500 at most. */
+/** Where it starts in the middle of a long run of calls it goes further back at once, to where a line starts. crewd gives 500 at most. */
 const LEAP = 400;
 const LEAPS = 10;
 /** How many closed chats are kept, to go back to as they were, and how many blocks they may hold between them. */
@@ -54,6 +57,9 @@ const EMPTY: Omit<Chat, "row" | "blocks" | "took"> = { status: "loading", rows: 
 /** Where a chat was being read: a row, and how far under the top edge it was. With no offset, it was asked for. Null at the end, which it follows. */
 export type Place = { row: string; offset: number | null } | null;
 
+/** The same by its position, which it has for good. `asked`: for the message that is there, which is marked. */
+type Spot = { pos: number; offset: number | null; asked: boolean };
+
 type Entry = {
   id: string;
   store: StoreApi<Chat>;
@@ -64,8 +70,8 @@ type Entry = {
   tail: Pages;
   /** A stretch from before it, while that is what is read. It goes on at both ends, and is one with the tail once they touch. */
   apart: Pages | null;
-  /** The position it was asked to open at, until it does. */
-  wanted: { pos: number } | null;
+  /** Where it was asked to open, until it does. */
+  wanted: Spot | null;
   /** Confirmations that wait, from before the pages in hand. */
   cards: Block[];
   /** The last event in hand: the next one is one more, or something was missed. */
@@ -91,10 +97,14 @@ type Entry = {
   place: Place;
   /** The lines the person opened. */
   unfolded: Set<string>;
+  /** The line it starts with, while the beginning of that one is not here. */
+  cut: string | null;
   frame: number | null;
 };
 
 const entries = new Map<string, Entry>();
+/** Where the chats that were let go of were being read, to be read there again. Those with nothing here open at their end. */
+const spots = new Map<string, Spot>();
 
 function entryOf(id: string): Entry {
   let entry = entries.get(id);
@@ -103,7 +113,7 @@ function entryOf(id: string): Entry {
     entry = {
       id, store: createStore<Chat>()(() => ({ ...EMPTY, ...maps })), row: maps.row, drawn: maps.blocks, took: maps.took,
       tail: { blocks: [], fromPos: 1, more: false }, apart: null, wanted: null, cards: [], seq: 0, working: false, shown: { blocks: [], key: "", more: false },
-      early: null, heard: null, older: null, going: null, coming: null, reader: null, stale: true, env: "", opened: 0, place: null, unfolded: new Set(), frame: null,
+      early: null, heard: null, older: null, going: null, coming: null, reader: null, stale: true, env: "", opened: 0, place: null, unfolded: new Set(), cut: null, frame: null,
     }; // prettier-ignore
     entries.set(id, entry);
   }
@@ -136,6 +146,7 @@ export function openChat(sessionId: string): () => void {
   entry.opened += 1;
   if (entry.opened === 1) {
     entry.reader = readerOf(entry);
+    if (entry.store.getState().status !== "ready") entry.wanted ??= spots.get(sessionId) ?? null;
     if (entry.stale || entry.env !== envOfSession(sessionId)) entry.reader.load();
     else if (entry.wanted) void seek(entry);
     else publish(entry);
@@ -171,13 +182,27 @@ export async function openAhead(sessionId: string, soon: number): Promise<() => 
   return close;
 }
 
+/** Reads a chat that may be about to be opened. Answers what lets go of it: nothing of it is kept, unless it was opened meanwhile. */
+export function readAhead(sessionId: string): () => void {
+  const entry = entryOf(sessionId);
+  // As it was left, it is here.
+  if (entry.opened > 0 || entry.store.getState().status === "ready") return () => {};
+  const close = openChat(sessionId);
+  return () => {
+    // Opened and closed again since, it is kept as any other.
+    const opened = entry.opened > 1;
+    close();
+    if (!opened) setTimeout(() => entry.opened === 0 && drop(entry));
+  };
+}
+
 /** Asks for the chat again, over what is held of it. */
 export const reloadChat = (sessionId: string) => entries.get(sessionId)?.reader?.load();
 
 /** Opens a chat at a message, by its position in the transcript, whether it is on screen or about to be. */
 export function showMessage(sessionId: string, pos: number) {
   const entry = entryOf(sessionId);
-  entry.wanted = { pos };
+  entry.wanted = { pos, offset: null, asked: true };
   // Not its end first, and then the message.
   if (entry.opened === 0) entry.store.setState({ status: "loading" });
   else if (!entry.early && entry.store.getState().status === "ready") void seek(entry);
@@ -263,8 +288,21 @@ function letGo() {
 }
 
 function drop(entry: Entry) {
+  const { id, place } = entry;
+  // One that never opened leaves what there was.
+  if (entry.store.getState().status === "ready") {
+    const pos = place ? posOf(id, place.row) : undefined;
+    if (place && pos !== undefined) spots.set(id, { pos, offset: place.offset, asked: false });
+    else spots.delete(id);
+  }
   if (entry.frame !== null) cancelAnimationFrame(entry.frame);
-  entries.delete(entry.id);
+  entries.delete(id);
+}
+
+/** It opens at its end the next time. */
+function forgetPlace(id: string) {
+  spots.delete(id);
+  keepPlace(id, null);
 }
 
 const pageOf = (sessionId: string, limit: number, beforePos?: number) =>
@@ -276,7 +314,8 @@ function readerOf(entry: Entry): Reloader {
       entry.early = [];
       entry.heard = null;
       entry.env = envOfSession(entry.id);
-      return pageOf(entry.id, PAGE);
+      // What was held stays only if this touches it.
+      return pageOf(entry.id, entry.wanted || entry.tail.blocks.length ? PAGE : FIRST);
     },
     {
       loaded: (page) => void take(entry, page),
@@ -299,14 +338,16 @@ async function take(entry: Entry, page: MessagePage) {
   // One the page already has is not news; one after a gap asks for the page again.
   for (const event of early) if (event.seq > entry.seq) hear(event);
   const { reader } = entry;
-  for (let leap = 0; leap < LEAPS && !entry.wanted && startsCut(entry, readOf(entry)); leap += 1) {
-    const { fromPos } = readOf(entry);
+  // What a bot did unasked and unsaid draws nothing: it goes back to where something does.
+  for (let leap = 0; leap < LEAPS && !entry.wanted; leap += 1) {
+    publish(entry);
+    const { fromPos, more } = readOf(entry);
+    if (!more || chatOf(entry.id).rows.length > 0) break;
     await readOlder(entry, LEAP);
     if (entry.reader !== reader || readOf(entry).fromPos === fromPos) break;
   }
   if (entry.wanted) return seek(entry);
   entry.store.setState({ status: "ready" });
-  publish(entry);
 }
 
 /** The stretch that is read. */
@@ -343,7 +384,7 @@ async function seek(entry: Entry): Promise<void> {
   // One that is not drawn, as a bot's words to itself, is where it would be.
   const at = rowOf(rows, row, held.blocks, wanted.pos - held.fromPos);
   const block = blockAt(held, wanted.pos);
-  go(entry, at && { row: at.row, offset: null }, at?.whole && block ? { row: at.row, block: block.id } : null);
+  go(entry, at && { row: at.row, offset: wanted.offset }, wanted.asked && at?.whole && block ? { row: at.row, block: block.id } : null);
 }
 
 /** The pages with a position and some on both sides, from what is held if it is there. They start and end where a row does. */
@@ -490,13 +531,14 @@ function publish(entry: Entry) {
   const reshaped = key !== shown.key || more !== shown.more || blocks.length !== shown.blocks.length || blocks.some((block, at) => !sameShape(shown.blocks[at]!, block));
   if (reshaped) {
     drawn.clear();
-    const options = { bot: kind === "bot", marker: kind !== "child", working, more };
+    const options = { bot: kind === "bot", marker: kind !== "child", working, more, called: entry.cut };
     const added = blocks.length - shown.blocks.length;
     const longer = key === shown.key && shown.more && added > 0 && shown.blocks.every((block, at) => block === blocks[added + at]);
     const made = (longer && withOlder([...row.values()], blocks, added, options)) || rowsOf(blocks, options);
     const next = made.map((one) => sameRow(row.get(one.id), one));
     row.clear();
     for (const one of next) row.set(one.id, one);
+    if (next[0]?.kind === "work" && next[0].cut) entry.cut = next[0].id;
     rows = sameList(rows as string[], [...row.keys()]);
     blocks.forEach((block, at) => {
       drawn.set(block.id, block);
@@ -521,6 +563,8 @@ function isSilent(rows: readonly string[], row: ReadonlyMap<string, Row>, blocks
   if (row.get(last)!.kind === "ask") return !rows.slice(-WAITS_WITHIN).some((id) => awaitsUser(blocks.get(id)!));
   return row.get(last)!.kind === "said" && (block.role === "user" || !block.streaming);
 }
+
+const SESSION = sessionTab("").key;
 
 let listening = false;
 function listen() {
@@ -547,5 +591,8 @@ function listen() {
   });
   onSessionsGone((ids) => {
     for (const entry of entries.values()) if (ids.has(entry.id) && entry.opened === 0) drop(entry);
+    for (const id of ids) spots.delete(id);
   });
+  // Its page says where it was as it goes, which is after this.
+  onTabClosed((_, key) => void (key.startsWith(SESSION) && setTimeout(() => forgetPlace(key.slice(SESSION.length)))));
 }

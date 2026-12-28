@@ -1,9 +1,14 @@
 import type { PointerEvent as Press } from "react";
 import { flushSync } from "react-dom";
+import { scrollAtEdge } from "../kit/edge";
 import { pull, type Held } from "../kit/pull";
-import { togglePanel } from "../state/frame";
-import { matches, TIGHT } from "../state/media";
-import { moveTab, type TabSide } from "../state/tabs";
+import { drag } from "../kit/drop";
+import type { Carried } from "../lib/carry";
+import { fileOf } from "../lib/paths";
+import { getReady, letGoOutside, pickUp, putDown } from "../state/carry";
+import { moveTab, sideOf, sidesOf, useTabs, type TabSide } from "../state/tabs";
+import { rightDoor } from "./door";
+import { saidOf, wayOut } from "./fileDrag";
 import { glide } from "./glide";
 import { GAP, INSET, placeAt } from "./tabLayout";
 import { goOn, LAND_MS, rowIn, tabsOf, whereIs, type Row } from "./tabMoves";
@@ -11,12 +16,6 @@ import { endScroll } from "./tabScroll";
 
 /** How far under a strip a tab still lands where the pointer is in it. */
 const UNDER = 16;
-/** Held this near an end of a strip that scrolls, it scrolls, faster the nearer: up to this much each millisecond. */
-const EDGE = 40;
-const FASTEST = 0.8;
-/** Held this near the window's right edge for this long, it opens the right side. */
-const DOOR = 48;
-const DOOR_MS = 350;
 
 /** One of the two strips on the page. */
 type Lane = Row & { side: TabSide; whole: HTMLElement };
@@ -58,15 +57,24 @@ let settle: (() => void) | undefined;
 /**
  * A press on a tab, on its `onPointerDown`: pulled, the tab lifts and goes where the pointer does, to a place of either strip. The
  * tabs there make room. Nothing draws until it is dropped: then `moveTab`, and what moved goes on from where it was to where it is.
- * Escape, or a drop outside both sides, puts everything back.
+ * Escape, or a drop outside both sides, puts everything back. Out of the window, a file's tab is its file (fileDrag.ts).
  */
 export function dragTab(press: Press<HTMLElement>, workspaceId: string, key: string) {
   const tab = press.currentTarget.closest<HTMLElement>("[data-tab]")!;
   const from = { x: press.clientX, y: press.clientY };
-  pull(press, tab, (lost) => lift(tab, from, workspaceId, key, lost));
+  const file = fileOfTab(workspaceId, key);
+  if (file && press.button === 0) getReady([file]);
+  pull(press, tab, (lost, handed) => lift(tab, from, workspaceId, key, file, lost, handed));
 }
 
-function lift(tab: HTMLElement, from: { x: number; y: number }, workspaceId: string, key: string, lost: () => void): Held {
+function fileOfTab(workspaceId: string, key: string): Carried | null {
+  const sides = sidesOf(useTabs.getState(), workspaceId);
+  const side = sideOf(sides, key);
+  const tab = side && sides[side].tabs.find((one) => one.key === key);
+  return tab?.kind === "file" ? { envId: tab.envId, path: tab.path, name: fileOf(tab.path), size: null, folder: false } : null;
+}
+
+function lift(tab: HTMLElement, from: { x: number; y: number }, workspaceId: string, key: string, file: Carried | null, lost: () => void, handed: () => void): Held {
   settle?.();
   const win = tab.closest<HTMLElement>(".win")!;
   const lanes = lanesOf(win);
@@ -75,9 +83,7 @@ function lift(tab: HTMLElement, from: { x: number; y: number }, workspaceId: str
   const { width } = place;
   const scrolled = home.list.scrollLeft;
   const pointer = { ...from };
-  let door: ReturnType<typeof setTimeout> | undefined;
-  /** The right side was closed, and opened to drop the tab in it. */
-  let letIn = false;
+  const door = rightDoor(win);
 
   const box = carry(tab, width);
   const corner = () => ({ x: place.left + pointer.x - from.x, y: place.top + pointer.y - from.y });
@@ -88,6 +94,13 @@ function lift(tab: HTMLElement, from: { x: number; y: number }, workspaceId: str
   win.append(box);
   tab.dataset.lifted = "";
   win.dataset.dragging = "";
+
+  let isGone = false;
+  if (file) pickUp([file], home.side);
+  const way = file && wayOut(from, () => {
+    isGone = true;
+    handed();
+  });
 
   /** Where the tab would land: its place among the tabs that stay in that strip. */
   const aim = (): { lane: Lane; at: number } | null => {
@@ -127,26 +140,6 @@ function lift(tab: HTMLElement, from: { x: number; y: number }, workspaceId: str
     for (const other of tabsOf(lane.list)) other.toggleAttribute("data-leaves", other !== tab && !stay.includes(other));
   };
 
-  const scrollAtEdge = ({ list }: Lane, ms: number) => {
-    if (list.scrollWidth <= list.clientWidth) return;
-    const { left, right, bottom } = list.getBoundingClientRect();
-    if (pointer.y > bottom + UNDER) return;
-    const past = Math.max(0, pointer.x - (right - EDGE)) - Math.max(0, left + EDGE - pointer.x);
-    if (past) list.scrollLeft += Math.max(-1, Math.min(1, past / EDGE)) * FASTEST * ms;
-  };
-
-  const waitAtDoor = () => {
-    const near = win.dataset.panel === "off" && pointer.x > win.clientWidth - DOOR;
-    if (!near) {
-      clearTimeout(door);
-      door = undefined;
-    } else
-      door ??= setTimeout(() => {
-        letIn = true;
-        togglePanel(matches(TIGHT));
-      }, DOOR_MS);
-  };
-
   // On each frame, not on each move: a strip may be scrolling or sliding under a pointer that is still.
   let then = performance.now();
   let next = 0;
@@ -154,21 +147,26 @@ function lift(tab: HTMLElement, from: { x: number; y: number }, workspaceId: str
     if (!tab.isConnected) return lost();
     next = requestAnimationFrame(step);
     const target = aim();
-    if (target) scrollAtEdge(target.lane, Math.max(0, now - then));
+    if (target && pointer.y <= target.lane.list.getBoundingClientRect().bottom + UNDER) scrollAtEdge(target.lane.list, "x", pointer.x, now - then);
     then = now;
     for (const lane of lanes) {
       const at = target ? (lane === target.lane ? target.at : null) : lane === home ? tabsOf(home.list).indexOf(tab) : null;
       arrange(lane, at);
     }
     put(corner().x, corner().y);
-    waitAtDoor();
+    door.at(pointer.x);
+    if (way) drag.say(saidOf(way.out()), pointer.x, pointer.y);
   };
   next = requestAnimationFrame(step);
 
   const land = (drop: boolean) => {
     cancelAnimationFrame(next);
-    clearTimeout(door);
-    const target = drop && tab.isConnected ? aim() : null;
+    way?.stop();
+    const out = Boolean(way?.out());
+    if (way) drag.say(null, 0, 0);
+    if (drop && out) letGoOutside();
+    else if (file && !isGone) putDown();
+    const target = drop && !out && tab.isConnected ? aim() : null;
     const start = corner();
     const before = lanes.map(whereIs);
     delete win.dataset.dragging;
@@ -181,7 +179,7 @@ function lift(tab: HTMLElement, from: { x: number; y: number }, workspaceId: str
     }
     flushSync(() => {
       if (target) moveTab(workspaceId, key, target.lane.side, target.at);
-      if (letIn && target?.lane.side !== "right") togglePanel(matches(TIGHT));
+      door.shut(target?.lane.side === "right");
     });
     if (target) for (const { list } of lanes) endScroll(list);
     else home.list.scrollLeft = scrolled;
@@ -213,12 +211,15 @@ function lift(tab: HTMLElement, from: { x: number; y: number }, workspaceId: str
       finish,
     );
     settle = finish;
+    // The system has it: there is nothing to see going back.
+    if (isGone) finish();
   };
 
   return {
     to: (x, y) => {
       pointer.x = x;
       pointer.y = y;
+      way?.to(pointer);
     },
     land,
   };

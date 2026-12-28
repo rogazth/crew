@@ -1,4 +1,3 @@
-import { fileIcon } from "../../kit/fileIcon";
 import { namedFiles } from "../../lib/fileFind";
 import { fileKey, type FilePlace } from "../../lib/filePlace";
 import { folderOf } from "../../lib/paths";
@@ -17,7 +16,7 @@ const FOUND = 5;
 
 const fileItem = (envId: string, { name, path, relative }: ProjectFile, marks: readonly number[]): Found => ({
   key: `file:${fileKey({ envId, path })}`,
-  lead: { icon: fileIcon(name) },
+  lead: { file: name },
   name,
   fact: folderOf(relative) || undefined,
   does: { go: (side) => goToFile({ envId, path }, side) },

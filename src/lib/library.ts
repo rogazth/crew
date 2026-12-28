@@ -1,5 +1,6 @@
 import { PICTURE_TYPES, pictureType } from "./pictures";
-import type { LibraryFile } from "./protocol";
+import type { LibraryFile, LibraryOrder } from "./libraryContract";
+import { dayName, timeOfDay } from "./time";
 
 /** What a file is, for how it is shown: `text` reads as a page, `table` as rows, and `code` as it is. Nothing of the `other`s can be shown. */
 export type FileKind = "picture" | "text" | "table" | "code" | "other";
@@ -14,6 +15,14 @@ const KINDS: Record<string, FileKind> = {
 export function nameParts(name: string): [stem: string, ext: string] {
   const at = name.lastIndexOf(".");
   return at > 0 && name.length - at <= 6 ? [name.slice(0, at), name.slice(at)] : [name, ""];
+}
+
+/** `notes-2.md`, when there is a `notes.md`. */
+export function freeName(isTaken: (name: string) => boolean, name: string, folder = false): string {
+  const [stem, ext] = folder ? [name, ""] : nameParts(name);
+  let free = name;
+  for (let at = 2; isTaken(free); at++) free = `${stem}-${at}${ext}`;
+  return free;
 }
 
 /** How many lines a small drawing of a file has. */
@@ -52,28 +61,31 @@ export function sortsIn(files: readonly { name: string }[]): Sort[] {
   return there.size > 1 ? (Object.keys(SORTS) as Sort[]).filter((sort) => sort === "all" || there.has(sort)) : [];
 }
 
-const DAY_MS = 86_400_000;
-const dayStart = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+/** What the files are put in order by. */
+export const ORDERS = { last: "Last first", name: "Name", size: "Size" } as const satisfies Record<LibraryOrder, string>;
+export type Order = LibraryOrder;
 
-/** "Today", "Yesterday", "This week", "Earlier this month", and then its month. */
-function whenOf(at: number, now: number): string {
-  const days = Math.round((dayStart(now) - dayStart(at)) / DAY_MS);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  if (days < 7) return "This week";
-  const [day, today] = [new Date(at), new Date(now)];
-  if (day.getMonth() === today.getMonth() && day.getFullYear() === today.getFullYear()) return "Earlier this month";
-  return day.toLocaleDateString("en-US", { month: "long", ...(day.getFullYear() !== today.getFullYear() && { year: "numeric" }) });
-}
+/** As crewd compares names: no case and no accents. */
+const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
-/** The files by when they came, the last first. */
-export function shelvesOf<File extends Pick<LibraryFile, "sentAt">>(files: readonly File[], now = Date.now()): { when: string; files: File[] }[] {
-  const shelves = new Map<string, File[]>();
-  for (const file of files.toSorted((a, b) => b.sentAt - a.sentAt)) {
-    const when = whenOf(file.sentAt, now);
-    shelves.set(when, [...(shelves.get(when) ?? []), file]);
-  }
-  return [...shelves].map(([when, all]) => ({ when, files: all }));
+type Placed = Pick<LibraryFile, "id" | "name" | "size" | "sentAt">;
+const idOf = ({ id }: Placed) => Number(id.replace(/\D+/g, "")) || 0;
+
+/** Which of two files goes first, as crewd puts them (`Rank` in library.rs): among those alike, the last one. */
+export const byOrder =
+  (order: Order) =>
+  (a: Placed, b: Placed): number => {
+    if (order === "name") {
+      const [one, other] = [plain(a.name), plain(b.name)];
+      if (one !== other) return one < other ? -1 : 1;
+    }
+    return (order === "size" ? b.size - a.size : 0) || b.sentAt - a.sentAt || idOf(b) - idOf(a);
+  };
+
+/** When a file came, in a word: today, the hour. */
+export function cameAt(sentAt: number, now = Date.now()): string {
+  const day = dayName(sentAt, now);
+  return day === "Today" ? timeOfDay(sentAt) : day;
 }
 
 /** The cells of a table's text, with the commas a quoted one has. `most`: only so many rows. */

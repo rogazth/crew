@@ -1,5 +1,10 @@
-/* The tree. Its lines are the kit's (kit/lines.css). */
-.line-row[data-ignored] {
+/* The tree. Its lines are the kit's (kit/lines.css). Folders and files are what is read here, so their names are in ink. */
+.line-row[role="treeitem"] {
+  gap: 4px;
+  padding-left: 6px;
+  color: var(--t1);
+}
+.line-row[role="treeitem"][data-ignored] {
   color: var(--t3);
 
   & > .tree-lead {
@@ -14,12 +19,19 @@
   align-self: stretch;
   flex: none;
   width: calc(var(--depth) * 16px);
-  background: repeating-linear-gradient(to right, transparent 0 12px, var(--line) 12px 13px, transparent 13px 16px);
+  margin-right: -4px;
+  background: repeating-linear-gradient(to right, transparent 0 6px, var(--line) 6px 7px, transparent 7px 16px);
+}
+/* The folder of the file that is open. */
+.tree-depth[data-in] {
+  background:
+    linear-gradient(var(--faint), var(--faint)) calc(var(--in) * 16px + 6px) 0 / 1px 100% no-repeat,
+    repeating-linear-gradient(to right, transparent 0 6px, var(--line) 6px 7px, transparent 7px 16px);
 }
 .tree-turn {
   transition: rotate 150ms var(--ease);
 }
-[aria-expanded="true"] > .tree-turn {
+[aria-expanded="true"] .tree-turn {
   rotate: 90deg;
 }
 
@@ -91,12 +103,18 @@
     background: var(--box);
     color: var(--t3);
   }
+  /* As ⌘F marks it in a chat. */
   .cm-searchMatch {
     border-radius: 2px;
-    background: color-mix(in srgb, var(--warn) 24%, transparent);
+    background: color-mix(in srgb, var(--info) 18%, transparent);
   }
   .cm-searchMatch-selected {
-    background: color-mix(in srgb, var(--warn) 55%, transparent);
+    background: var(--info);
+
+    &,
+    & * {
+      color: var(--onink);
+    }
   }
   /* The panels are the window's own (Bars.tsx). */
   .cm-panels {

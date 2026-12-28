@@ -122,6 +122,11 @@ describe("a bot", () => {
     expect(sameShape(send(), send({ error: "Too long" }))).toBe(false);
   });
 
+  it("never says that its conversation was started afresh, however old the note", () => {
+    const cuts = [block("system", "q", { kind: "quiet", text: "The conversation starts afresh" }), block("system", "n", { kind: "note", text: "Started fresh because the context was full" })];
+    expect(drawn([me("a"), ...cuts, says("done")], BOT)).toEqual(["me:a", "agent:done"]);
+  });
+
   it("shows nothing of a turn nobody asked for and that had nothing to say", () => {
     const routine = me("r", { hidden: true });
     expect(drawn([routine, says("Checking"), tool("1"), says("NO_REPLY", { hidden: true })], BOT)).toEqual([]);

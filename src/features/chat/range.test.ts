@@ -1,12 +1,12 @@
 import { expect, it } from "vitest";
-import { further, MOST, opening, OPENS, STEP, within, type Range } from "./range";
+import { further, LAST, MOST, opening, OPENS, STEP, within, type Range } from "./range";
 
 const rows = Array.from({ length: 200 }, (_, at) => `${at}`);
 const ends = (range: Range) => [within(rows, range)!.at(0), within(rows, range)!.at(-1)];
 
 it("opens on the last rows, and takes what comes", () => {
   const range = opening(rows, null);
-  expect(ends(range)).toEqual([`${200 - OPENS}`, "199"]);
+  expect(ends(range)).toEqual([`${200 - LAST}`, "199"]);
   expect(within([...rows, "new"], range)!.at(-1)).toBe("new");
 });
 

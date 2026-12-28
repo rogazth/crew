@@ -367,6 +367,7 @@ pub fn tool_detail(name: &str, input: &Map<String, Value>, end: &ToolEnd) -> Opt
         // 1.x calls it `bash`, 2.x `shell`.
         "bash" | "shell" => Some(ToolDetail::Command {
             command: string_field(Some(input), "command")?,
+            description: string_field(Some(input), "description"),
             exit_code: meta.and_then(|meta| meta.get("exit")).and_then(Value::as_i64).map(|code| code as i32),
             output: meta_text("output").or_else(|| end.output.clone()),
         }),
@@ -411,9 +412,12 @@ pub fn tool_detail(name: &str, input: &Map<String, Value>, end: &ToolEnd) -> Opt
             thread: string_field(Some(input), "sessionID").or_else(|| meta_text("sessionID")),
         }),
         // Code the model ran against a server's tools (Code Mode): what it ran.
-        "execute" => {
-            Some(ToolDetail::Command { command: string_field(Some(input), "code")?, exit_code: None, output: end.output.clone() })
-        }
+        "execute" => Some(ToolDetail::Command {
+            command: string_field(Some(input), "code")?,
+            description: None,
+            exit_code: None,
+            output: end.output.clone(),
+        }),
         _ => Some(ToolDetail::Output { text: end.output.clone()? }),
     }
 }
@@ -1110,6 +1114,7 @@ mod tests {
             tool_detail("shell", &input, &end),
             Some(ToolDetail::Command {
                 command: "ls /nope".into(),
+                description: None,
                 exit_code: Some(2),
                 output: Some("ls: /nope: No such file".into())
             })

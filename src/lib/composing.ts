@@ -67,17 +67,21 @@ export function follow(mentions: readonly Mention[], before: string, after: stri
 }
 
 /**
- * The text as an agent reads it: each `@name` is a link to who it is. One that was picked is who was picked, also when it has another name by now.
- * One only typed is a link when a single one has that name: which of two it is, nobody said.
+ * Who is named in a text, and where. One that was picked is who was picked, also when it has another name by now, while it is there to be named.
+ * One only typed is when a single one has that name: which of two it is, nobody said.
  */
-export function withLinks(text: string, names: readonly (Named & { id: string })[], picked: readonly Mention[] = []): string {
+export function whoIn(text: string, names: readonly (Named & { id: string })[], picked: readonly Mention[] = []): { from: number; to: number; id: string; name: string; picked: boolean }[] {
   const known = new Set(names.map(({ id }) => id));
-  const sure = picked.filter((mention) => text.startsWith(`@${mention.name}`, mention.at) && ENDS.test(text.slice(endOf(mention)))).map((mention) => ({ from: mention.at, to: endOf(mention), named: mention }));
-  const typed = namesIn(text, names).filter(({ from, to, named }) => !sure.some((one) => one.from < to && from < one.to) && names.filter(({ name }) => name === named.name).length === 1);
-  return [...sure.filter(({ named }) => known.has(named.id)), ...typed]
-    .toSorted((a, b) => a.from - b.from)
-    .reduceRight((said, { from, to, named }) => said.slice(0, from) + crewLink(named.name, named.id) + said.slice(to), text);
+  const sure = picked.filter((mention) => text.startsWith(`@${mention.name}`, mention.at) && ENDS.test(text.slice(endOf(mention), endOf(mention) + 2))).map((mention) => ({ from: mention.at, to: endOf(mention), id: mention.id, name: mention.name, picked: true }));
+  const typed = namesIn(text, names)
+    .filter(({ from, to, named }) => !sure.some((one) => one.from < to && from < one.to) && names.filter(({ name }) => name === named.name).length === 1)
+    .map(({ from, to, named }) => ({ from, to, id: named.id, name: named.name, picked: false }));
+  return [...sure.filter(({ id }) => known.has(id)), ...typed].toSorted((a, b) => a.from - b.from);
 }
+
+/** The text as an agent reads it: each `@name` of someone is a link to who it is. */
+export const withLinks = (text: string, names: readonly (Named & { id: string })[], picked: readonly Mention[] = []): string =>
+  whoIn(text, names, picked).reduceRight((said, { from, to, name, id }) => said.slice(0, from) + crewLink(name, id) + said.slice(to), text);
 
 /** What was sent, as it was written, with who each name in it is. */
 export function unlinked(text: string): { text: string; named: Mention[] } {
@@ -123,30 +127,46 @@ export function closest<T>(query: string, items: readonly T[], said: (item: T) =
   return best.map(({ item }) => item);
 }
 
-/** Crew's own actions that have something to open here. Each does its thing and leaves no words. */
-const OPENS = ["model", "access"];
+/** What the composer has a control for, in sight: a provider's own command for it would only say it twice. Typed whole, it is sent as it is. */
+const IN_SIGHT = new Set(["model", "effort", "fast", "access", "permissions", "approvals"]);
 
 /** What `/` offers: a provider's command only as the first word, where it works; a skill anywhere. What came with the CLI goes after the rest. */
 export function commandsFor(entries: readonly CommandEntry[], query: string, first: boolean): CommandEntry[] {
-  const called = (entry: CommandEntry) => [entry.name, ...(entry.aliases ?? [])];
-  // Typed in full, one that is not offered is sent as it is.
-  if (first && entries.some((entry) => entry.place === "hidden" && called(entry).includes(query))) return [];
-  const offered = entries.filter((entry) => entry.place !== "hidden" && (entry.kind === "skill" || (entry.kind === "crew" ? OPENS.includes(entry.name) : first)));
+  const called = ({ name, aliases = [] }: CommandEntry) => [name, ...aliases];
+  const offers = ({ kind, name, place }: CommandEntry) => place !== "hidden" && (kind === "skill" || (kind === "command" && first && !IN_SIGHT.has(name)));
+  // Typed whole, one that is not offered is what was meant.
+  if (first && entries.some((entry) => !offers(entry) && called(entry).includes(query))) return [];
   const score = (entry: CommandEntry) => Math.max(...called(entry).map((name) => fuzzyMatch(query, name)?.score ?? -Infinity));
-  const hits = offered.map((entry) => ({ entry, score: score(entry), later: Number(entry.place === "more") })).filter((hit) => hit.score > -Infinity);
+  const hits = entries.filter(offers).map((entry) => ({ entry, score: score(entry), later: Number(entry.place === "more") })).filter((hit) => hit.score > -Infinity);
   return hits.toSorted((a, b) => a.later - b.later || b.score - a.score).map(({ entry }) => entry);
+}
+
+/** Where a text names what the provider can run: the command it opens with, and skills anywhere. */
+export function runsIn(text: string, entries: readonly CommandEntry[]): { from: number; to: number; entry: CommandEntry }[] {
+  if (!text.includes("/")) return [];
+  const byName = new Map(entries.filter((entry) => entry.kind !== "crew").flatMap((entry) => [entry.name, ...(entry.aliases ?? [])].map((name) => [name, entry] as const)));
+  return [...text.matchAll(/(?<!\S)\/([\w:.-]+)(?=$|[\s,;!?)])/g)].flatMap(({ index, 1: said }) => {
+    // A sentence can end on the name.
+    const name = byName.has(said!) ? said! : said!.replace(/\.+$/, "");
+    const entry = byName.get(name);
+    return entry && (entry.kind === "skill" || !text.slice(0, index).trim()) ? [{ from: index, to: index + 1 + name.length, entry }] : [];
+  });
 }
 
 /** What a message asks of the provider besides its words: the command it opens with, and the skills it names. */
 export function askedOf(text: string, entries: readonly CommandEntry[]): { command?: string; skills?: string[] } {
-  const byName = new Map(entries.filter((entry) => entry.kind !== "crew").flatMap((entry) => [entry.name, ...(entry.aliases ?? [])].map((name) => [name, entry] as const)));
-  let command: string | undefined;
-  const skills = new Set<string>();
-  for (const match of text.matchAll(/(?<!\S)\/([\w:.-]+)(?=$|[\s,;!?)])/g)) {
-    // A sentence can end on the name.
-    const entry = byName.get(match[1]!) ?? byName.get(match[1]!.replace(/\.+$/, ""));
-    if (entry?.kind === "skill") skills.add(entry.name);
-    else if (entry && !text.slice(0, match.index).trim()) command = entry.name;
-  }
+  const runs = runsIn(text, entries).map(({ entry }) => entry);
+  const command = runs.find((entry) => entry.kind !== "skill")?.name;
+  const skills = new Set(runs.filter((entry) => entry.kind === "skill").map(({ name }) => name));
   return { ...(command && { command }), ...(skills.size > 0 && { skills: [...skills] }) };
 }
+
+/** `@src/lib/tabs.ts` in a text: a file by its place in the folder the chat works in. A dot it ends on closes the sentence. */
+const FILE = /(?<!\S)@([\w./~-]*[\w~-])/g;
+
+/** The paths a text names with an at sign, and where: only what reads as one, since `@someone` is just words. */
+export const filesIn = (text: string): { from: number; to: number; path: string }[] =>
+  [...text.matchAll(FILE)].flatMap(({ index, 0: whole, 1: path }) => (/\w\.\w+$|^\.\w|\w\/\w/.test(path!) ? [{ from: index, to: index + whole.length, path: path! }] : []));
+
+/** Whether a path can be named in a text and read back whole. */
+export const canName = (path: string): boolean => filesIn(`@${path}`)[0]?.path === path;

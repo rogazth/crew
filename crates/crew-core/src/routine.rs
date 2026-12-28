@@ -656,7 +656,7 @@ mod tests {
     use crate::schedule::Schedule;
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-routine-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-routine-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
@@ -677,7 +677,7 @@ mod tests {
     }
 
     fn a_routine(store: &Store) -> Routine {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).expect("root");
         let workspace = crate::workspace::create(store, "w".into(), root.to_string_lossy().into()).expect("workspace");
         let bot = crate::session::create(
@@ -1010,7 +1010,7 @@ mod tests {
     /// were, a routine with no notes, and runs whose lines have no `error`.
     #[test]
     fn a_database_from_before_notes_and_reports_keeps_its_routines() {
-        let dir = std::env::temp_dir().join(format!("crew-routine-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-routine-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let store = Store::open(path.clone()).expect("store");
@@ -1101,7 +1101,7 @@ mod tests {
         let routine = a_routine(&store);
         let before = scheduled(&store, routine.id.clone()).unwrap().unwrap();
         assert_eq!(before.cwd, crate::session::cwd(&store, &before.session).unwrap());
-        let tree = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let tree = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&tree).expect("worktree");
         let tree = tree.to_string_lossy().into_owned();
         store

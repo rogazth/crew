@@ -20,7 +20,7 @@ async function wordsOf(env: string, path: string, length: number): Promise<strin
 }
 
 /** The words of a file on a machine, from its start, once `near` the screen. Undefined until they come, and null when there are none. */
-export function useWords({ env, path, at }: { env: string; path: string; at: number }, length: number, near = true): string | null | undefined {
+export function useWords({ env, path, at }: { env: string; path: string; at: number | undefined }, length: number, near = true): string | null | undefined {
   const key = `${env}\0${path}\0${at}\0${length}`;
   const [words, setWords] = useState<{ key: string; text: string | null }>();
   useEffect(() => {

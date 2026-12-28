@@ -58,6 +58,11 @@ fs.appendFileSync(
 );
 
 const signedOut = path.join(HOME, "fake-claude-signed-out");
+if (argv[0] === "--version") {
+  console.log("2.1.42 (Claude Code)");
+  process.exit(0);
+}
+
 if (argv[0] === "mcp" && argv[1] === "remove") {
   const file = path.join(HOME, "fake-claude-mcp.json");
   fs.writeFileSync(file, JSON.stringify(JSON.parse(fs.readFileSync(file, "utf8")).filter(({ name }) => name !== argv[2])));
@@ -272,6 +277,8 @@ serve();
  * - `shots` is a turn that takes two browser screenshots, each result an
  *   image, with a note to self between them (`First one taken.`), so the
  *   finished turn folds behind "Worked for".
+ * - `steps N ms` is a turn of N calls, each that long: it reads, searches, edits,
+ *   tests, uses Linear and commits. With `bad` after them its last one, the tests, fails.
  * - `shell` is a turn that sends a shell, `npm test`, to the background
  *   (`sh1`) beside the subagents that run; it runs until the session ends.
  * - `ask` is a turn that asks Crew, as a `can_use_tool` control request, to
@@ -512,6 +519,28 @@ function serve() {
       emit({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: said, is_error: result.isError === true }] } });
     }
     fs.rmSync(asked, { force: true });
+  }
+
+  async function steps(mine, nap, many, ms, bad) {
+    const files = ["invoice.ts", "total.ts", "App.tsx", "report.md"];
+    const src = (k) => path.join(CWD, "src", files[k % files.length]);
+    const kinds = [
+      (k) => ["Read", { file_path: src(k) }, "1\tconst total = 0;"],
+      (k) => ["Grep", { pattern: `total${k}` }, "src/total.ts"],
+      (k) => ["Edit", { file_path: src(k), old_string: `a${k}`, new_string: `b${k}\nc${k}` }, "The file was updated."],
+      (k) => ["Bash", { command: `wc -l src/*.ts | sort -n | head -${k + 1}` }, "12 src/total.ts\n40 total"],
+      () => ["mcp__claude_ai_Linear__get_issue", { id: "INV-12" }, "INV-12 Totals are off by a cent"],
+      (k) => ["Bash", { command: "npm test" }, k === 5 ? "1 failed" : "24 passed", k === 5],
+    ];
+    for (let k = 0; k < many && !mine.stopped; k++) {
+      const last = k === many - 1;
+      const [name, input, said, failed = false] = last && bad ? ["Bash", { command: "npm test" }, "2 failed", true] : last ? ["Bash", { command: 'git commit -am "Round the totals"' }, "1 file changed"] : kinds[k % kinds.length](k);
+      const id = `toolu_step${randomUUID().slice(0, 8)}`;
+      emit({ type: "assistant", session_id: sessionId, message: { id: `msg_${id}`, role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
+      await nap(ms);
+      if (mine.stopped) return;
+      emit({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: said, is_error: failed }] } });
+    }
   }
 
   function crewCalls(sent) {
@@ -761,6 +790,12 @@ function serve() {
       const [, , perSecond, toolEvery] = text.trim().split(/\s+/);
       await streamFor(mine, nap, id, Number(seconds) || 5, Number(perSecond) || 25, Number(toolEvery) || 2);
       if (mine.stopped) return;
+    }
+    if (command === "steps") {
+      const [, , ms, how] = text.trim().split(/\s+/);
+      await steps(mine, nap, Number(seconds) || 6, Number(ms) || 0, how === "bad");
+      if (mine.stopped) return;
+      reply = how === "bad" ? "Two tests still fail." : "The totals add up.";
     }
     if (command === "shots") shots();
     if (/(^|\s)slowshots$/.test(text.trim())) {

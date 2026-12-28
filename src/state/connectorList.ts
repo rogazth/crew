@@ -1,11 +1,13 @@
 import { create } from "zustand";
 import { client } from "../lib/client";
-import { getLinks, linkOf, onConnected, remotesLoaded, subscribeLinks } from "../lib/client/registry";
+import { getLinks, linkOf, onConnected, reconnect, remotesLoaded, subscribeLinks } from "../lib/client/registry";
 import { accountsIn } from "../lib/connectorEntries";
 import { wholeAccount, wholeConnector } from "../lib/connectors";
 import { isOff } from "../lib/envText";
+import { PRETENDS } from "../lib/pretend";
 import type { BuiltinConnector, Connector, ConnectorAccount } from "../lib/protocol";
 import { findKeeper, keeperOf, readConnectors } from "./connectors";
+import * as acted from "./connectors.pretend";
 import { machineAnswers } from "./machineAnswers";
 import { machineName } from "./machines";
 
@@ -31,13 +33,16 @@ export const listNow = () => useConnectorList.getState();
 
 /** The machine the page was opened from, or that the person picked. */
 let from = "";
+/** Only those its chats can use: the page is of one workspace, or of something for it. */
+let only = false;
 let turn = 0;
 
 /** Those that kept some when they last said: while one is off, nothing else says that there are any. */
 const LAST = "crew:connectors-on";
 const lastKeepers = () => (localStorage.getItem(LAST) ?? "").split("\n").filter((id) => linkOf(id) !== null);
 
-const listOn = async (envId: string) => (await client.request<Connector[]>("connectors_list", {}, envId)).map(wholeConnector);
+const withActed = (envId: string, list: Connector[]) => [...list, ...(PRETENDS ? acted.actedOn(envId) : [])].map(wholeConnector);
+const listOn = async (envId: string) => withActed(envId, await client.request<Connector[]>("connectors_list", {}, envId));
 
 type Kept = { places: Map<string, Connector[]>; /** Who keeps those of the machine it was opened from. */ own: string | null; away: string | null };
 
@@ -46,11 +51,13 @@ async function look(asked: string): Promise<Kept> {
   const places = new Map<string, Connector[]>();
   let own: string | null = null;
   let away: string | null = null;
+  // While that machine is off, whoever keeps its list may still answer.
+  const nearest = machineAnswers(asked) === "yes" ? asked : keeperOf(asked);
   await Promise.all(
     getLinks().map(async ({ id }) => {
-      if (machineAnswers(id) !== "yes") return;
+      if (machineAnswers(id) !== "yes" || (only && id !== nearest)) return;
       const found = await findKeeper(id).catch(() => null);
-      if (id === asked) [own, away] = [found && found.away === null ? found.keeper : null, found?.away ?? null];
+      if (id === (only ? nearest : asked)) [own, away] = [found && found.away === null ? found.keeper : null, found?.away ?? null];
       if (!found || found.away !== null || places.has(found.keeper)) return;
       const connectors = await listOn(found.keeper).catch(() => []);
       if (connectors.some((one) => accountsIn(one).length > 0)) places.set(found.keeper, connectors);
@@ -76,13 +83,14 @@ async function load() {
   // What is on screen stays, also when its last one goes.
   const wanted = state === "ready" && machineAnswers(shown) === "yes" && !picked ? shown : own;
   const silent = lastKeepers().filter((id) => machineAnswers(id) !== "yes");
-  localStorage.setItem(LAST, [...order, ...silent].join("\n"));
-  if (order.length === 0 && state !== "ready") {
+  if (!only) localStorage.setItem(LAST, [...order, ...silent].join("\n"));
+  if (!only && order.length === 0 && state !== "ready") {
     const lost = silent.find((id) => isOff(linkOf(id)!));
     if (lost) return said({ keeper: lost, state: "off", where: machineName(lost) });
     // Whoever comes says so (watchConnectorList).
     if (someoneComes() && Date.now() < until) return;
   }
+  if (only && !own && away === null && state !== "ready" && machineAnswers(keeperOf(from)) === "soon" && Date.now() < until) return;
   const keeper = wanted && (order.includes(wanted) || order.length === 0 || state === "ready") ? wanted : (order[0] ?? own);
   if (!keeper) {
     const link = linkOf(keeperOf(from));
@@ -112,14 +120,16 @@ export function showPlace(envId: string) {
 }
 
 export const reloadConnectorList = () => {
+  if (listNow().state === "off") reconnect(listNow().keeper);
   if (listNow().state !== "ready") useConnectorList.setState({ state: "loading" });
   return load();
 };
 
-/** Reads them, and hears every change, for as long as they are looked at. The answer ends it. */
-export function watchConnectorList(envId: string): () => void {
+/** Reads them, and hears every change, for as long as they are looked at. The answer ends it. `ofIt`: only those that machine's chats can use. */
+export function watchConnectorList(envId: string, ofIt = false): () => void {
   useConnectorList.setState(NONE, true);
   from = envId;
+  only = ofIt;
   picked = false;
   until = Date.now() + WAIT_MS;
   void load();
@@ -128,7 +138,7 @@ export function watchConnectorList(envId: string): () => void {
     () => clearTimeout(late),
     client.on("connectors", (payload, env) => {
       if (env !== listNow().keeper || listNow().state !== "ready") return;
-      useConnectorList.setState({ connectors: (payload as Connector[]).map(wholeConnector) });
+      useConnectorList.setState({ connectors: withActed(env, payload as Connector[]) });
       // The chats' own lists are read from the same place.
       void readConnectors(env);
     }),
@@ -146,7 +156,11 @@ export function watchConnectorList(envId: string): () => void {
 }
 
 /** Asks the machine that keeps them. */
-export const ask = <T>(method: string, params: object): Promise<T> => client.request<T>(method, params, listNow().keeper);
+export async function ask<T>(method: string, params: object): Promise<T> {
+  const { keeper } = listNow();
+  if (PRETENDS && ["accountId", "connectorId"].some((key) => acted.isActed((params as Record<string, unknown>)[key]))) return acted.answer(keeper, method, params) as T;
+  return client.request<T>(method, params, keeper);
+}
 
 export const connectorOf = (accountId: string): Connector | undefined => listNow().connectors.find(({ accounts }) => accounts.some(({ id }) => id === accountId));
 

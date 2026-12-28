@@ -1,14 +1,14 @@
 import { envOfSession } from "../lib/client/registry";
 import { failureText } from "../lib/failure";
-import { pathForFile } from "../lib/host";
+import type { Carried } from "../lib/carry";
+import type { FilePlace } from "../lib/filePlace";
 import type { ProjectFile } from "../lib/types";
-import { extensionFor, fileSource, pathSource, upload } from "../lib/upload";
+import { bringFile } from "./bring";
 import { attachmentOf, changeDraft, draftOf, dropPreviews, useDrafts, type Attachment } from "./drafts";
-import { isHere } from "./machines";
 import { isPicture } from "./thumbnails";
 
 /** Where its bytes are: here, or on another machine. */
-type From = File | { path: string; envId: string };
+type From = File | FilePlace;
 /** `chat`: whose it is now, for that may change while it goes. */
 type Going = { chat: string; from: From; stop: AbortController; done: Promise<string> };
 
@@ -21,21 +21,12 @@ function change(sessionId: string, id: string, changes: Partial<Attachment>) {
   changeDraft(sessionId, ({ files, out }) => ({ files: changed(files), out: out.map((message) => ({ ...message, files: changed(message.files) })) }));
 }
 
-async function bring(sessionId: string, name: string, from: From, sent: (sent: number) => void, stop: AbortController): Promise<string> {
-  const env = envOfSession(sessionId);
-  if (!(from instanceof File)) return upload(await pathSource(from.path, from.envId), env, extensionFor(name), sent, stop.signal, name);
-  const here = pathForFile(from);
-  // The chat's machine is this one: it reads the file where it is.
-  if (here && (await isHere(env))) return here;
-  return upload(fileSource(from), env, extensionFor(name, from.type), sent, stop.signal, name);
-}
-
 function start(sessionId: string, { id, name, size }: Pick<Attachment, "id" | "name" | "size">, from: From) {
   const stop = new AbortController();
   const say = (changes: Partial<Attachment>) => {
     if (!stop.signal.aborted) change(one.chat, id, changes);
   };
-  const done = bring(sessionId, name, from, (sent) => say({ sent }), stop).then(
+  const done = bringFile(from, envOfSession(sessionId), { name, sent: (sent) => say({ sent }), signal: stop.signal }).then(
     (path) => {
       if (going.get(id) === one) going.delete(id);
       say({ path, sent: size });
@@ -80,9 +71,24 @@ export function followDraft(sessionId: string, from: string, to: string) {
 }
 
 /** Attaches a file that is on the chat's machine already. */
-export function attachPath(sessionId: string, { name, path }: ProjectFile) {
+export function attachPath(sessionId: string, { name, path }: Pick<ProjectFile, "name" | "path">) {
   const picture = isPicture({ name, path });
   changeDraft(sessionId, ({ files }) => (files.some((file) => file.path === path) ? {} : { files: [...files, attachmentOf({ name, path, kind: picture ? "image" : "file" })] }));
+}
+
+/** Attaches files of the app. Those of another machine go to the chat's, and those that are on it already are as they are. */
+export function attachPlaces(sessionId: string, things: readonly Carried[]) {
+  const envId = envOfSession(sessionId);
+  for (const thing of things) {
+    if (thing.envId === envId) {
+      attachPath(sessionId, { name: thing.name, path: thing.path });
+      continue;
+    }
+    const { name, path, size } = thing;
+    const made: Attachment = { ...attachmentOf({ name, path: "", size: size ?? 0, kind: isPicture({ name, path }) ? "image" : "file" }), path: null, sent: 0 };
+    changeDraft(sessionId, ({ files }) => ({ files: [...files, made] }));
+    start(sessionId, made, { envId: thing.envId, path });
+  }
 }
 
 /** Whether its bytes are still here to try again: those of one from before the window went are not. */

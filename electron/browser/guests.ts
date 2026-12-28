@@ -1150,12 +1150,12 @@ function contextMenu(
   group(
     link
       ? [
-          { label: "Open Link in New Tab", click: open(incognito) },
-          ...(incognito ? [] : [{ label: "Open Link in Private Tab", click: open(true) }]),
-          { label: "Open Link in Default Browser", click: () => void openExternal(params.linkURL) },
+          { label: "Open link in new tab", click: open(incognito) },
+          ...(incognito ? [] : [{ label: "Open link in private tab", click: open(true) }]),
+          { label: "Open link in default browser", click: () => void openExternal(params.linkURL) },
           { type: "separator" },
-          { label: "Save Link As", click: saveAs(params.linkURL) },
-          { label: "Copy Link", click: () => clipboard.writeText(params.linkURL) },
+          { label: "Save link as", click: saveAs(params.linkURL) },
+          { label: "Copy link", click: () => clipboard.writeText(params.linkURL) },
         ]
       : [],
   );
@@ -1167,14 +1167,14 @@ function contextMenu(
           ...(imageUrl
             ? [
                 {
-                  label: "Open Image in New Tab",
+                  label: "Open image in new tab",
                   click: () => openTab(host, { url: imageUrl, background: true, openerId: guest.id, incognito }),
                 },
               ]
             : []),
-          { label: "Save Image As", click: saveAs(params.srcURL) },
-          { label: "Copy Image", click: () => guest.copyImageAt(params.x, params.y) },
-          { label: "Copy Image Address", click: () => clipboard.writeText(params.srcURL) },
+          { label: "Save image as", click: saveAs(params.srcURL) },
+          { label: "Copy image", click: () => guest.copyImageAt(params.x, params.y) },
+          { label: "Copy image address", click: () => clipboard.writeText(params.srcURL) },
         ]
       : [],
   );
@@ -1195,6 +1195,6 @@ function contextMenu(
     { label: "Reload", click: () => guest.reload() },
   ]);
   group([{ label: "Print", click: () => guest.print() }]);
-  group([{ label: "Inspect Element", click: () => guest.inspectElement(params.x, params.y) }]);
+  group([{ label: "Inspect element", click: () => guest.inspectElement(params.x, params.y) }]);
   return items;
 }

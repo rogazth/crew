@@ -194,7 +194,7 @@ mod tests {
     use super::*;
 
     fn folder() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-files-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-files-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("in")).unwrap();
         dir
     }
@@ -216,7 +216,7 @@ mod tests {
         read_paths(&mut upload, &root).unwrap();
         assert_eq!(upload, json!({ "content_base64": "JVBERg==", "name": "factura.pdf", "mime_type": "application/pdf" }));
 
-        let outside = std::env::temp_dir().join(format!("crew-out-{}", uuid::Uuid::new_v4()));
+        let outside = crate::test_dir::root().join(format!("crew-out-{}", uuid::Uuid::new_v4()));
         std::fs::write(&outside, b"secret").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("in/link")).unwrap();
         for bad in ["../x", "/etc/hosts", "in/link", "in/missing.pdf", "in"] {

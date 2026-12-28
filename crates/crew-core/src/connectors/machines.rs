@@ -540,7 +540,7 @@ mod tests {
     use crew_protocol::AccountState;
 
     fn store() -> Store {
-        Store::open(std::env::temp_dir().join(format!("machines-{}", uuid::Uuid::new_v4())).join("crew.db")).unwrap()
+        Store::open(crate::test_dir::root().join(format!("machines-{}", uuid::Uuid::new_v4())).join("crew.db")).unwrap()
     }
 
     #[test]

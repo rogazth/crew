@@ -252,7 +252,7 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("crew-log-{name}-{}", uuid::Uuid::new_v4()))
+        crate::test_dir::root().join(format!("crew-log-{name}-{}", uuid::Uuid::new_v4()))
     }
 
     fn files(dir: &Path) -> Vec<String> {

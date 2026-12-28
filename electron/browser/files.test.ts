@@ -54,18 +54,18 @@ describe("files on another machine", () => {
   });
 });
 
-describe("Save Image As", () => {
+describe("Save image as", () => {
   const image = { src: "data:image/png;base64,aGk=", name: "a.png", x: 0, y: 0 };
   const saveTo = (filePath: string | undefined) => {
     electron.save.mockResolvedValueOnce({ canceled: !filePath, filePath });
     const outcome = call(FILE_CHANNELS.imageMenu, image);
-    electron.menu.find((item) => item.label === "Save Image As")!.click();
+    electron.menu.find((item) => item.label === "Save image as")!.click();
     return outcome;
   };
 
   it("says so when the file can't be written", async () => {
     expect(await saveTo("/nowhere/at/all/a.png")).toBe(null);
-    expect(electron.message).toHaveBeenCalledWith(expect.objectContaining({ message: "Couldn't save the image" }));
+    expect(electron.message).toHaveBeenCalledWith(expect.objectContaining({ message: "Couldn’t save the image" }));
   });
 
   it("says nothing on a cancel", async () => {
@@ -75,10 +75,10 @@ describe("Save Image As", () => {
   });
 });
 
-describe("Copy Image", () => {
+describe("Copy image", () => {
   const copy = () => {
     const outcome = call(FILE_CHANNELS.imageMenu, { src: "data:image/png;base64,aGk=", name: "a.png", x: 0, y: 0 });
-    electron.menu.find((item) => item.label === "Copy Image")!.click();
+    electron.menu.find((item) => item.label === "Copy image")!.click();
     return outcome;
   };
 

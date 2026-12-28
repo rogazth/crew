@@ -334,9 +334,12 @@ fn tool_detail(tool: &AcpTool) -> Option<ToolDetail> {
         return Some(ToolDetail::Mcp { server, tool: name, input: pretty_input(&args), output: None });
     }
     match tool.kind.as_str() {
-        "execute" => {
-            Some(ToolDetail::Command { command: string_field(Some(&tool.input), "command")?, exit_code: None, output: None })
-        }
+        "execute" => Some(ToolDetail::Command {
+            command: string_field(Some(&tool.input), "command")?,
+            description: None,
+            exit_code: None,
+            output: None,
+        }),
         "read" => Some(ToolDetail::File { path: tool.path()?, line_start: None, line_end: None, preview: None }),
         "edit" => Some(ToolDetail::Edit { path: tool.path()?, added: None, removed: None, hunks: None }),
         "search" => Some(ToolDetail::Search {
@@ -427,7 +430,7 @@ mod tests {
     use super::*;
 
     fn decode(body: &str) -> Vec<Block> {
-        let dir = std::env::temp_dir().join(format!("crew-cursor-history-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-cursor-history-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("chat.jsonl");
         std::fs::write(&path, body).expect("write");
@@ -478,7 +481,7 @@ mod tests {
         };
         let reply = |text: &str| format!(r#"{{"role":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
         let ended = r#"{"type":"turn_ended","status":"success"}"#;
-        let dir = std::env::temp_dir().join(format!("crew-cursor-rewrite-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-cursor-rewrite-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("chat.jsonl");
         std::fs::write(&path, format!("{}\n{}\n{ended}\n", prompt("What is 2+2?"), reply("4."))).expect("write");

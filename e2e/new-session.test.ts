@@ -1,5 +1,5 @@
-// A new session against the real daemon, here and on another machine: its page is there and has the keys at once, it is on no list until
-// something is said in it, it goes when nothing was, it can work in another folder or on another machine with what was written, and what keeps
+// A new session against the real daemon, here and on another machine: its page is there and has the keys at once, its machine makes it with the first
+// letter, it is on no list until something is said in it, it goes when nothing was, it can work in another folder or on another machine with what was written, and what keeps
 // it from being made is said where one writes.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { CentralStatus, VaultMinted } from "../src/lib/protocol.ts";
 import type { Session, Workspace, Worktree } from "../src/lib/types.ts";
-import { addRemote, installFakeOpencode, launchCrew, MOD, nodeOf, remoteRequest, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
+import { addRemote, installFakeOpencode, launchCrew, messageField, MOD, nodeOf, remoteRequest, waitFor, wordsOf, type Crew, type RemoteDaemon } from "./harness.ts";
 import { goToMachine } from "./terminals.ts";
 
 let crew: Crew;
@@ -15,7 +15,7 @@ let crew: Crew;
 const sidebar = () => crew.window.getByRole("complementary", { name: "Sidebar" });
 const page = () => crew.window.getByRole("tabpanel", { name: "Open tab", exact: true });
 const form = () => page().getByRole("form", { name: "Message" });
-const field = () => form().locator("textarea");
+const field = () => messageField(page());
 const title = () => page().getByRole("heading", { name: "What’s next?" });
 const tray = (name: RegExp) => page().getByRole("button", { name });
 const option = (name: string) => crew.window.getByRole("menuitemradio", { name });
@@ -26,7 +26,7 @@ const tabs = () =>
     .evaluateAll((all: HTMLElement[]) => all.map((tab) => (tab.ariaSelected === "true" ? `[${tab.title}]` : tab.title)).join(" "));
 const tabsAre = (said: string) => waitFor(async () => (await tabs()) === said, { message: `the tabs are "${said}"` });
 const hasKeys = () => waitFor(() => field().evaluate((area) => area === document.activeElement), { message: "the field has the keys" });
-const reads = (text: string) => waitFor(async () => (await field().inputValue()) === text, { message: `the field reads "${text}"` });
+const reads = (text: string) => waitFor(async () => (await wordsOf(field())) === text, { message: `the field reads "${text}"` });
 const listed = (name: string) => sidebar().getByRole("button", { name, exact: true });
 const press = (keys: string) => crew.window.keyboard.press(keys);
 const said = (text: string | RegExp) => page().getByRole("log", { name: "Conversation" }).getByText(text).first();
@@ -34,10 +34,12 @@ const said = (text: string | RegExp) => page().getByRole("log", { name: "Convers
 const place = () => page().locator(".chat-foot").evaluate((foot: HTMLElement) => ({ left: foot.offsetLeft, width: foot.offsetWidth, top: foot.offsetTop }));
 /** The session of the tab the window shows. */
 const shownId = () => crew.window.evaluate(() => document.querySelector(".win-main [data-tab]:has([aria-selected=true])")!.getAttribute("data-tab")!.replace("session:", ""));
+/** It is the middle's new tab, and no session yet. */
+const waits = () => waitFor(async () => (await shownId()) === "new", { message: "nobody wrote in it" });
 
 async function fromMenu() {
   await sidebar().getByRole("button", { name: "New", exact: true }).click();
-  await crew.window.getByRole("menuitem", { name: "New session" }).click();
+  await crew.window.getByRole("menuitem", { name: "New tab" }).click();
 }
 
 /** What is asked of a machine's own crewd, and of the workspace there. */
@@ -60,9 +62,12 @@ function works(there: () => There) {
 
   test("it opens at once with the keys in its field, and is nowhere else until something is said in it", async () => {
     await fromMenu();
+    await hasKeys();
+    await waits();
+    await countIs(0);
     await field().pressSequentially("hello there");
     await title().waitFor();
-    await tabsAre("[New session]");
+    await tabsAre("[New tab]");
     await hasKeys();
     await countIs(1);
     await reads("hello there");
@@ -70,8 +75,8 @@ function works(there: () => There) {
     await press(`${MOD}+k`);
     const search = crew.window.getByRole("dialog", { name: "Search" });
     await search.getByRole("combobox").fill("new session");
-    await search.getByRole("option", { name: "New session", exact: true }).first().waitFor();
-    assert.equal(await search.getByRole("option", { name: "New session", exact: true }).count(), 1, "the action alone");
+    await search.getByRole("option", { name: "New tab", exact: true }).waitFor();
+    assert.equal(await search.getByRole("option", { name: "New session", exact: true }).count(), 0, "it is not found yet");
     await press("Escape");
     await press("Escape");
     await search.waitFor({ state: "detached" });
@@ -89,43 +94,52 @@ function works(there: () => There) {
     const foot = await place();
     assert.deepEqual([foot.left, foot.width], [middle.left, middle.width]);
     assert.ok(foot.top > middle.top + 100);
-    await listed("New session").waitFor();
+    // The provider gave it no name: it goes by what was said first.
+    await listed("hello there").waitFor();
+    assert.equal(await listed("New session").count(), 0);
     await name("Greeting");
   });
 
   test("asked for again it is the empty one there is, and another once that one has something written", async () => {
     await press(`${MOD}+n`);
     await hasKeys();
-    await countIs(2);
-    const first = await madeId();
-    await press(`${MOD}+n`);
+    await press(`${MOD}+t`);
     await field().evaluate((area: HTMLElement) => area.blur());
     await fromMenu();
     await hasKeys();
-    assert.equal(await shownId(), first);
-    await countIs(2);
+    await tabsAre("Greeting [New tab]");
+    await countIs(1);
     await field().fill("kept words");
-    await press(`${MOD}+n`);
+    const first = await madeId();
+    await countIs(2);
+    // The strip's own button is another way to it.
+    await crew.window.locator(".win-main").getByRole("button", { name: "New tab", exact: true }).click();
+    await tabsAre("Greeting New tab [New tab]");
     await reads("");
+    await waits();
+    await field().fill("x");
     await countIs(3);
     assert.notEqual(await madeId(), first);
+    // With its words taken out it is the empty one again.
+    await field().fill("");
+    await press(`${MOD}+n`);
+    await tabsAre("Greeting New tab [New tab]");
   });
 
-  test("closed with nothing written it is deleted, and with something it is kept and listed", async () => {
+  test("closed with nothing sent no session stays, and the words are there when its tab is opened again", async () => {
     await press(`${MOD}+w`);
     await countIs(2);
     await reads("kept words");
     await press(`${MOD}+w`);
-    await listed("New session").waitFor();
-    await countIs(2);
-    // It is the same page when one goes back to it, and with the words taken out it goes.
-    await listed("New session").click();
-    await title().waitFor();
+    await countIs(1);
+    assert.equal(await listed("New session").count(), 0);
+    await press(`${MOD}+Shift+T`);
     await reads("kept words");
+    await countIs(2);
     await field().fill(" ");
     await press(`${MOD}+w`);
     await countIs(1);
-    await waitFor(async () => (await listed("New session").count()) === 0, { message: "it is on no list" });
+    assert.equal(await listed("New session").count(), 0);
   });
 
   test("it moves to a new worktree with what is written, and says where it works from then on", async () => {
@@ -150,7 +164,7 @@ function works(there: () => There) {
     await hasKeys();
     await reads("!pwd");
     assert.ok(await field().evaluate((area) => (area as unknown as { same?: boolean }).same), "nothing of the page is drawn anew");
-    await tabsAre("Greeting [New session]");
+    await tabsAre("Greeting [New tab]");
     await waitFor(async () => (await all()).length === 2 && !(await all()).some((one) => one.id === before), { message: "the first one is gone" });
     const { path: folder } = (await there().request<Worktree[]>("worktree_list", { path: there().repo })).find((tree) => tree.branch === "New-look")!;
     assert.equal((await row(await madeId())).worktree, folder);
@@ -169,18 +183,33 @@ function works(there: () => There) {
     await press("Enter");
     await form().getByRole("button", { name: /^Permissions/ }).click();
     await option("Full access").click();
+    // Picked before there is a session: it is made with it.
+    await waits();
+    await field().fill("one");
     await waitFor(async () => (await row(await madeId())).autonomy === "full", { message: "at once" });
     const { model } = await row(await madeId());
     assert.match(model, /sonnet/);
-    await field().fill("one");
     await press("Enter");
     await said(/Reply 1/).waitFor();
     await name("Picked");
     await press(`${MOD}+n`);
-    await title().waitFor();
+    await waits();
+    await field().fill("x");
     const { model: next, autonomy } = await row(await madeId());
     assert.deepEqual([next, autonomy], [model, "auto"]);
+    await field().fill("");
     await press(`${MOD}+w`);
+  });
+
+  test("sent and closed at once it stays, under its first words", async () => {
+    await press(`${MOD}+n`);
+    await hasKeys();
+    await field().fill("**Ship** the footer quiet");
+    await press("Enter");
+    await press(`${MOD}+w`);
+    await listed("Ship the footer quiet").waitFor();
+    assert.ok((await all()).some((one) => one.name === "Ship the footer quiet"), "its machine says so too");
+    assert.equal(await listed("New session").count(), 0);
   });
 }
 
@@ -203,8 +232,10 @@ describe("here", () => {
     await crew.request("settings_set", { key: "sessions:access", value: "full", scope: "global" });
     await last("opencode", "");
     await press(`${MOD}+n`);
-    await waitFor(async () => (await crew.request<Session | null>("session_get", { id: await shownId() }))?.provider === "opencode", { message: "the one picked last" });
     await form().getByRole("button", { name: "Permissions: Full access" }).waitFor();
+    await field().fill("x");
+    await waitFor(async () => (await crew.request<Session | null>("session_get", { id: await shownId() }))?.provider === "opencode", { message: "the one picked last" });
+    await field().fill("");
     await press(`${MOD}+w`);
     await last("codex", "gpt-6-luna");
     await press(`${MOD}+n`);
@@ -212,20 +243,23 @@ describe("here", () => {
     await press(`${MOD}+w`);
   });
 
-  test("the palette opens one, in the place of an open New tab", async () => {
+  test("the palette goes to the one that is open", async () => {
     await press(`${MOD}+t`);
+    const strip = await tabs();
     await press(`${MOD}+k`);
     const search = crew.window.getByRole("dialog", { name: "Search" });
     await search.getByRole("combobox").fill("new session");
-    await search.getByRole("option", { name: "New session", exact: true }).first().waitFor();
+    await search.getByRole("option", { name: "New tab", exact: true }).waitFor();
     await press("Enter");
     await title().waitFor();
     await hasKeys();
-    assert.ok(!(await tabs()).includes("New tab"), await tabs());
+    assert.equal(await tabs(), strip);
   });
 
-  test("a window that comes back finds its empty one, though crewd swept it as it started", async () => {
+  test("a window that comes back finds the one whose words were taken out, though crewd swept it as it started", async () => {
+    await field().fill("x");
     await waitFor(async () => Boolean(await crew.request<Session | null>("session_get", { id: await shownId() })), { message: "it is made" });
+    await field().fill("");
     const before = await shownId();
     const strip = await tabs();
     const errors: string[] = [];
@@ -356,7 +390,8 @@ describe("in a workspace on two machines", () => {
   test("one that is off is there, and says so", async () => {
     await tray(/^Machine: /).click();
     await crew.window.getByRole("menuitemradio").filter({ hasNotText: "studio" }).click();
-    await waitFor(async () => (await here()).length === 1, { message: "it is back here" });
+    await tray(/^Machine: (?!studio)/).waitFor();
+    assert.equal((await here()).length, 0, "nobody wrote in it");
     await studio.stop();
     await waitFor(
       async () => {

@@ -10,7 +10,11 @@ import { PopCard } from "./PopCard";
 type AskFirstProps = {
   icon: IconName;
   label: string;
+  /** The button says what it does in words, and what it asks starts where it does. */
+  named?: boolean;
   question: string;
+  /** What goes with it, and what stays. */
+  fact?: string | undefined;
   /** What the answer that goes on says. */
   yes: string;
   /** What went wrong as it was done, said where it was asked. */
@@ -20,7 +24,7 @@ type AskFirstProps = {
 };
 
 /** A button for what can't be undone: it asks, in the same place. */
-export function AskFirst({ icon, label, question, yes, problem, disabled = false, onYes }: AskFirstProps) {
+export function AskFirst({ icon, label, named = false, question, fact, yes, problem, disabled = false, onYes }: AskFirstProps) {
   const [step, setStep] = useState<"ask" | "tried" | "busy">("ask");
   const button = useRef<HTMLButtonElement>(null);
   const go = async () => {
@@ -33,9 +37,9 @@ export function AskFirst({ icon, label, question, yes, problem, disabled = false
   };
   return (
     <Popover.Root onOpenChange={(open) => open && setStep("ask")}>
-      <Popover.Trigger ref={button} disabled={disabled} render={<IconButton icon={icon} label={label} />} />
-      <PopCard label={question} align="end">
-        <Asking question={question} problem={step === "tried" ? problem : undefined}>
+      <Popover.Trigger ref={button} disabled={disabled} render={named ? <Button small look="quiet" icon={icon} children={label} /> : <IconButton icon={icon} label={label} />} />
+      <PopCard label={question} align={named ? "start" : "end"}>
+        <Asking question={question} {...(fact && { fact })} problem={step === "tried" ? problem : undefined}>
           <Popover.Close render={<Button small look="quiet" />}>Cancel</Popover.Close>
           <Button small busy={step === "busy"} onClick={() => void go()}>
             <span className="text-bad">{yes}</span>

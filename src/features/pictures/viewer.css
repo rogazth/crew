@@ -13,24 +13,24 @@
     inset: 0;
     background: var(--ground);
   }
+  /* Transitions, to turn back from where they are when it is closed on its way in. */
   &::before,
   > :is(header, footer, button) {
-    animation: viewer-in 200ms var(--ease) both;
+    transition: opacity 200ms var(--ease);
+
+    @starting-style {
+      opacity: 0;
+    }
   }
   &[data-leaving] {
     &::before,
     > :is(header, footer, button) {
-      animation: viewer-out 200ms var(--ease) both;
+      opacity: 0;
     }
   }
 }
 @keyframes viewer-in {
   from {
-    opacity: 0;
-  }
-}
-@keyframes viewer-out {
-  to {
     opacity: 0;
   }
 }
@@ -46,6 +46,7 @@
 .viewer-hold {
   width: min(var(--w) * 1px, 100vw - 112px, (100vh - 112px) * var(--ratio));
   aspect-ratio: var(--ratio);
+  border-radius: 8px;
   outline: 1px solid var(--imgline);
   outline-offset: -1px;
   cursor: zoom-in;
@@ -54,11 +55,15 @@
   img {
     width: 100%;
     height: 100%;
+    border-radius: inherit;
   }
   &[data-eased] {
-    transition: transform 200ms var(--ease);
+    transition:
+      transform 200ms var(--ease),
+      border-radius 200ms var(--ease);
   }
   &[data-zoomed] {
+    border-radius: 0;
     cursor: zoom-out;
   }
   &[data-zoomed]:active {
@@ -138,6 +143,7 @@
 .viewer :is(.viewer-head > *, .viewer-step, .viewer-foot > span) {
   border-radius: 8px;
   transition:
+    opacity 200ms var(--ease),
     background-color 120ms,
     color 120ms,
     box-shadow 120ms;

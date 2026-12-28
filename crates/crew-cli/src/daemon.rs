@@ -441,7 +441,7 @@ mod tests {
 
     #[test]
     fn install_finds_crewd_beside_it_or_where_it_is_told() {
-        let dir = std::env::temp_dir().join(format!("crew-cli-crewd-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crew-cli-crewd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let crewd = dir.join("crewd");
         std::fs::write(&crewd, "").expect("crewd");
@@ -464,7 +464,7 @@ mod tests {
     fn a_session_cannot_drive_the_daemon() {
         use crate::args::Global;
         use crate::identity::Env;
-        let dir = std::env::temp_dir().join(format!("crew-cli-daemon-session-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crew-cli-daemon-session-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let sessions = [
             Env { socket: Some(dir.join("crew.sock").to_string_lossy().into_owned()), token: Some("t".into()), ..Env::default() },
@@ -492,7 +492,7 @@ mod tests {
 
     #[test]
     fn stopping_with_no_daemon_says_crew_is_not_running() {
-        let dir = std::env::temp_dir().join(format!("crew-cli-daemon-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crew-cli-daemon-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         assert!(matches!(stop_daemon(&dir), Err(CliError::NotRunning(_))));
     }

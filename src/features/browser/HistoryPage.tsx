@@ -1,38 +1,33 @@
 import { Popover } from "@base-ui/react/popover";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "../../kit/Button";
 import { Card } from "../../kit/Card";
 import { Empty } from "../../kit/Empty";
 import { SearchField } from "../../kit/Field";
-import { Icon } from "../../kit/Icon";
+import { Icon, type IconName } from "../../kit/Icon";
 import { Page, PageHead } from "../../kit/Page";
 import type { Day } from "../../lib/browser/visited";
-import type { TabSide } from "../../state/tabs";
+import { leftKey } from "../../lib/left";
+import { useTabs, type TabSide } from "../../state/tabs";
+import { openBrowser } from "../../state/browserPages";
 import { lookOf, readOlder, readVisits, searchVisits, useLooks, wasHistoryAsked, whileHistoryShows } from "../../state/visits";
 import { ClearCard } from "./ClearCard";
-import { takesKeys } from "../../state/takesKeys";
 import { VisitRow } from "./VisitRow";
 
 /** The older ones are asked for this long before the last one is on screen. */
 const AHEAD = "800px";
 
-/** How far down each workspace's was read, for when it is come back to. */
-const readTo = new Map<string, number>();
-
 /** Everywhere the browser has been: each address once, by its last visit. */
 export default function HistoryPage({ workspaceId, side }: { workspaceId: string; side: TabSide }) {
   const [asked] = useState(() => wasHistoryAsked(workspaceId));
-  const [lands] = useState(() => !asked && takesKeys(side));
+  const [lands] = useState(() => !asked && useTabs.getState().side === side);
   const field = useRef<HTMLInputElement>(null);
   const text = useLooks((looks) => lookOf(looks, workspaceId).text);
-  const page = useRef<HTMLDivElement>(null);
   useEffect(() => void readVisits(workspaceId), [workspaceId]);
-  useLayoutEffect(() => {
-    const scroller = page.current!.querySelector("[role=region]")!;
-    scroller.scrollTop = readTo.get(workspaceId) ?? 0;
-    return () => void readTo.set(workspaceId, scroller.scrollTop);
-  }, [workspaceId]);
   useEffect(() => whileHistoryShows(workspaceId, () => field.current?.select()), [workspaceId]);
+  useEffect(() => {
+    if (asked) field.current?.select();
+  }, [asked]);
 
   /** The arrows go from the field to the rows, and along them. */
   const press = (event: KeyboardEvent<HTMLElement>) => {
@@ -51,7 +46,6 @@ export default function HistoryPage({ workspaceId, side }: { workspaceId: string
   return (
     // Come back to by the pointer or the keys with its tab already open, it has what was gone to on the other side.
     <div
-      ref={page}
       className="contents"
       onKeyDown={press}
       onPointerEnter={() => void readVisits(workspaceId)}
@@ -59,13 +53,12 @@ export default function HistoryPage({ workspaceId, side }: { workspaceId: string
         if (!currentTarget.contains(relatedTarget)) void readVisits(workspaceId);
       }}
     >
-      <Page label="History" lands={lands}>
+      <Page label="History" of={leftKey("history", workspaceId)} lands={lands}>
         <PageHead title="History">
           <Clear />
         </PageHead>
         <SearchField
           ref={field}
-          autoFocus={asked}
           aria-label="Search history"
           placeholder="Search history"
           value={text}
@@ -75,7 +68,7 @@ export default function HistoryPage({ workspaceId, side }: { workspaceId: string
             event.preventDefault();
             searchVisits(workspaceId, "");
           }}
-          className="mt-5"
+          className="mt-5 max-w-200"
         />
         <Found workspaceId={workspaceId} side={side} />
       </Page>
@@ -104,18 +97,27 @@ function Found({ workspaceId, side }: { workspaceId: string; side: TabSide }) {
   const count = useLooks((looks) => lookOf(looks, workspaceId).visits?.length ?? 0);
   const more = useLooks((looks) => lookOf(looks, workspaceId).more);
   if (count === 0) {
-    if (failed) return <None said="Your history can’t be read right now" />;
+    if (failed)
+      return (
+        <None said="Your history can’t be read right now">
+          <Button onClick={() => void readVisits(workspaceId)}>Try again</Button>
+        </None>
+      );
     if (!read) return null;
     if (looked)
       return (
-        <p role="status" className="px-1 pt-5.5 text-t3">
-          Nothing found
-        </p>
+        <None said="Nothing found" icon="search">
+          <Button onClick={() => searchVisits(workspaceId, "")}>Show all</Button>
+        </None>
       );
-    return <None said="No history yet" />;
+    return (
+      <None said="No history yet">
+        <Button onClick={() => openBrowser(workspaceId, { side })}>Go to a page</Button>
+      </None>
+    );
   }
   return (
-    <div className="flex flex-col gap-5.5 pt-5.5 [--row:48px] @min-[480px]:[--row:36px]">
+    <div className="flex max-w-200 flex-col gap-5.5 pt-5.5 [--row:48px] @min-[480px]:[--row:36px]">
       {days.map((day) => (
         <DayList key={day.at} day={day} workspaceId={workspaceId} side={side} />
       ))}
@@ -124,14 +126,18 @@ function Found({ workspaceId, side }: { workspaceId: string; side: TabSide }) {
   );
 }
 
-const None = ({ said }: { said: string }) => <Empty lead={<Icon name="history" size={20} />} title={said} />;
+const None = ({ said, icon = "history", children }: { said: string; icon?: IconName; children: ReactNode }) => (
+  <Empty lead={<Icon name={icon} />} title={said}>
+    {children}
+  </Empty>
+);
 
 function DayList({ day: { name, visits }, ...where }: { day: Day; workspaceId: string; side: TabSide }) {
   return (
     <section aria-label={name} className="flex flex-col gap-2">
-      <h2 className="px-1 text-small font-medium text-quiet">{name}</h2>
+      <h2 className="px-3 text-small font-medium text-quiet">{name}</h2>
       {/* A day that is far is not laid out, and has the height it will have. */}
-      <Card role="list" aria-label={name} className="[content-visibility:auto]" style={{ containIntrinsicBlockSize: `calc(${visits.length} * var(--row) + 8px)` }}>
+      <Card role="list" aria-label={name} className="[content-visibility:auto]" style={{ containIntrinsicBlockSize: `calc(${visits.length} * var(--row))` }}>
         {visits.map((visit) => (
           <VisitRow key={visit.urlKey} visit={visit} {...where} />
         ))}

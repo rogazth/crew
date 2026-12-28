@@ -49,7 +49,6 @@ const DEADLINES: Record<string, Deadline | null> = {
 
   // A CLI that has to start, sign in or answer initialize first.
   turn_start: { ms: 3 * MINUTE },
-  turn_send_now: { ms: 3 * MINUTE },
   // One routine starts at a time: each waits for the one before.
   routine_run_now: { ms: 3 * MINUTE },
   routine_delete: { ms: 3 * MINUTE },
@@ -146,6 +145,6 @@ export function deadlineFor(method: string): Deadline | null {
  */
 export class CallTimeout extends Error {
   constructor(readonly method: string) {
-    super("This is taking longer than expected, so Crew stopped waiting. It may still finish; check again in a moment.");
+    super("This is taking longer than expected, so the wait was stopped. It may still finish; check again in a moment.");
   }
 }

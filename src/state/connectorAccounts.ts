@@ -1,8 +1,11 @@
 import { create } from "zustand";
 import { accountsIn } from "../lib/connectorEntries";
 import type { ConnectorAccount } from "../lib/protocol";
+import { PRETENDS } from "../lib/pretend";
 import { attemptsIn } from "./attempts";
-import { ask, connectorOf, dropConnector, editAccount, putAccount } from "./connectorList";
+import { turnAccount } from "./composerConnectors";
+import * as acted from "./connectors.pretend";
+import { ask, connectorOf, dropConnector, editAccount, listNow, putAccount } from "./connectorList";
 
 /** What went wrong with what was last done to an account, by its id. */
 export const useAccountProblems = create<{ problems: Record<string, string> }>()(() => ({ problems: {} }));
@@ -25,6 +28,13 @@ function change<Key extends "workspaces" | "label" | "toolsOff">(account: Connec
 
 /** The workspaces it is for: null is every one, those to come too. */
 export const setWorkspaces = (account: ConnectorAccount, workspaces: string[] | null) => change(account, "workspaces", workspaces, "account_workspaces_set", { workspaces });
+/** On or off in one workspace. In the others it stays as it is. */
+export const turnIn = ({ id }: ConnectorAccount, workspaceId: string, on: boolean) => attempt(id, async () => {
+    const { keeper } = listNow();
+    await turnAccount(keeper, workspaceId, id, on);
+    // Nobody says it of one that is acted out.
+    if (PRETENDS && acted.isActed(id)) putAccount(acted.actedOn(keeper).flatMap(({ accounts }) => accounts).find((one) => one.id === id)!);
+  });
 export const renameAccount = (account: ConnectorAccount, label: string) => change(account, "label", label, "account_rename", { label });
 export const setTool = (account: ConnectorAccount, tool: string, on: boolean) =>
   change(account, "toolsOff", on ? account.toolsOff.filter((name) => name !== tool) : [...account.toolsOff.filter((name) => name !== tool), tool], "tool_set", { tool, on });

@@ -449,7 +449,7 @@ pub fn tool_detail(tool: &AcpTool, update: &Map<String, Value>) -> Option<ToolDe
             let command = string_field(Some(&tool.input), "command")?;
             let printed =
                 text("stdout").or_else(|| text("output")).or_else(|| text("stderr")).or_else(|| prompt_body(output)).or(printed);
-            Some(ToolDetail::Command { command, exit_code: output.and_then(exit_code), output: printed })
+            Some(ToolDetail::Command { command, description: None, exit_code: output.and_then(exit_code), output: printed })
         }
         "read" => {
             let preview = file_body(output).or_else(|| text("content")).or(printed);
@@ -903,7 +903,7 @@ mod tests {
         assert_eq!(tool_end("completed", output.as_object()), Some(ToolStatus::Failed));
         assert_eq!(tool_end("completed", json!({ "exit_code": 0 }).as_object()), Some(ToolStatus::Completed));
         let update = json!({ "status": "completed", "rawOutput": { "exit_code": 0, "output_for_prompt": "exit: 0\nhi\n" } });
-        let Some(ToolDetail::Command { command, exit_code, output }) = tool_detail(&tool, update.as_object().unwrap()) else {
+        let Some(ToolDetail::Command { command, exit_code, output, .. }) = tool_detail(&tool, update.as_object().unwrap()) else {
             panic!("command");
         };
         assert_eq!(command, "echo hi");

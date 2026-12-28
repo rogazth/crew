@@ -18,6 +18,20 @@ use serde_json::Value;
 /// folder's files can have changed since nothing was watching.
 pub const MAX_AGE_MS: i64 = 10 * 60 * 1000;
 
+/// Where a Claude bot's menu is kept, apart from its folder's: a bot's CLI is
+/// started without the user's own settings, so it has fewer skills than a
+/// session's there.
+pub const CLAUDE_BOT: &str = "claude-bot";
+
+/// Whose menu it is: the provider, or [`CLAUDE_BOT`].
+pub fn source(provider: &str, bot: bool) -> &str {
+    if bot && provider == "claude" {
+        CLAUDE_BOT
+    } else {
+        provider
+    }
+}
+
 pub type Listener = Arc<dyn Fn(CommandsChanged) + Send + Sync>;
 
 /// What one provider reported for one folder. The kinds are not stored: a
@@ -111,8 +125,8 @@ impl CommandsHost {
     }
 
     /// `learn` for a session's own process, and when that changed what its
-    /// windows see, a push to the session's windows. `actions` are Crew's own
-    /// for the provider, as `catalog` merges them in.
+    /// windows see, a push to the session's windows, of the menu it shows
+    /// (see [`Self::menu`]).
     pub fn learn_for_session(
         &self,
         session_id: &str,
@@ -120,13 +134,30 @@ impl CommandsHost {
         cwd: &str,
         entries: Option<Vec<CommandEntry>>,
         skills: Option<HashSet<String>>,
-        actions: Vec<CommandEntry>,
+        fast: bool,
+        bot: bool,
     ) {
         let now = crate::store::now_millis();
-        if self.learn(provider, cwd, entries, skills, now) {
-            let catalog = self.catalog(provider, cwd, actions, now);
+        if self.learn(source(provider, bot), cwd, entries, skills, now) {
+            let catalog = self.menu(provider, cwd, fast, bot, now);
             self.notify(CommandsChanged { session_id: session_id.to_string(), catalog });
         }
+    }
+
+    /// The menu a session of the provider shows in a folder: Crew's actions
+    /// and all the provider listed. A bot's keeps the skills alone of what the
+    /// provider listed, and has no `reload`: it starts a new conversation by
+    /// itself when its context goes cold or fills, so it has nothing to reload
+    /// or compact by hand.
+    pub fn menu(&self, provider: &str, cwd: &str, fast: bool, bot: bool, now: i64) -> CommandCatalog {
+        let mut catalog = self.catalog(source(provider, bot), cwd, crew_actions(fast), now);
+        if bot {
+            catalog.entries.retain(|entry| match entry.kind.as_str() {
+                "crew" => entry.name != "reload",
+                kind => kind == "skill",
+            });
+        }
+        catalog
     }
 
     /// The catalog as a window shows it: Crew's `actions`, then the
@@ -251,13 +282,6 @@ pub fn crew_actions(fast: bool) -> Vec<CommandEntry> {
         ..action("reload", "Reload its skills, settings and MCP servers")
     });
     actions
-}
-
-/// What a bot's menu offers: Crew's actions but `reload`. A bot starts a new
-/// conversation by itself when its context goes cold or fills, so it has
-/// nothing to reload or compact by hand.
-pub fn bot_actions(fast: bool) -> Vec<CommandEntry> {
-    crew_actions(fast).into_iter().filter(|action| action.name != "reload").collect()
 }
 
 /// The entries of a Claude `commands` array: the `initialize` answer's, the
@@ -415,18 +439,46 @@ mod tests {
     }
 
     /// `/reload` is the one action that reads everything again, and answers
-    /// to `/restart` too; a bot has neither, nor any of the provider's.
+    /// to `/restart` too; a bot has neither.
     #[test]
     fn reload_answers_to_restart_and_a_bot_has_no_reload() {
         let reload = crew_actions(false).into_iter().find(|action| action.name == "reload").expect("reload");
         assert_eq!(reload.aliases, Some(vec!["restart".to_string()]));
         assert!(!crew_actions(false).iter().any(|action| action.name == "restart"));
-        let names: Vec<_> = bot_actions(true).into_iter().map(|action| action.name).collect();
+        let host = CommandsHost::default();
+        let names: Vec<_> = host.menu("claude", "/repo", true, true, 1).entries.into_iter().map(|entry| entry.name).collect();
         assert_eq!(names, ["model", "effort", "access", "fast"]);
 
-        let host = CommandsHost::default();
         host.learn("claude", "/repo", Some(vec![entry("restart", "command")]), None, 1);
         assert!(!host.catalog("claude", "/repo", crew_actions(false), 2).entries.iter().any(|entry| entry.kind == "command"));
+    }
+
+    /// A bot is offered the skills its provider lists, placed as a session's
+    /// are, and none of the provider's commands. Claude's are its own list,
+    /// since its CLI has fewer than a session's; any other provider's are the
+    /// folder's.
+    #[test]
+    fn a_bots_menu_has_the_skills_and_none_of_the_commands() {
+        let host = CommandsHost::default();
+        let listed = || {
+            let more = CommandEntry { place: Some("more".into()), ..entry("pdf", "command") };
+            vec![entry("compact", "command"), entry("goal", "command"), entry("lint", "command"), more]
+        };
+        let skills = || Some(HashSet::from(["lint".to_string(), "pdf".to_string()]));
+        let shown = |provider: &str, bot: bool| -> Vec<(String, Option<String>)> {
+            let menu = host.menu(provider, "/repo", false, bot, 2);
+            menu.entries.into_iter().filter(|entry| entry.kind != "crew").map(|entry| (entry.name, entry.place)).collect()
+        };
+        let both = [("lint".to_string(), None), ("pdf".to_string(), Some("more".to_string()))];
+
+        host.learn("codex", "/repo", Some(listed()), skills(), 1);
+        assert_eq!(shown("codex", true), both);
+        assert_eq!(shown("codex", false)[2..], both);
+
+        host.learn("claude", "/repo", Some(listed()), skills(), 1);
+        assert!(shown("claude", true).is_empty(), "a bot was offered the user's skills, which its CLI does not have");
+        host.learn(source("claude", true), "/repo", Some(listed()), skills(), 1);
+        assert_eq!(shown("claude", true), both);
     }
 
     /// Claude says where each entry came from, and the menu places it by

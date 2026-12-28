@@ -9,7 +9,7 @@ import { openPage } from "../../state/links";
 import { isOffIn } from "../../state/machineLists";
 import { machineName } from "../../state/machines";
 import { commandRun, createService, leaveServiceEdit, saveService, useServices, useServicesAsked } from "../../state/services";
-import { NEW, savedInside, useInside } from "../../state/subviews";
+import { NEW, placeLeft, savedInside, useInside } from "../../state/subviews";
 import type { TabSide } from "../../state/tabs";
 import { Outputs } from "./Outputs";
 import { RunControl } from "./RunControl";
@@ -32,6 +32,7 @@ export function ServiceDraft({ workspaceId, side }: PageProps) {
   return (
     <EditPage
       title="New service"
+      of={placeLeft(workspaceId, "services", NEW)}
       back={{ name: "Services", go: back }}
       saveProblem={problem}
       editing
@@ -82,6 +83,7 @@ export function ServicePage({ id, workspaceId, side }: PageProps & { id: string 
   return (
     <EditPage
       title={name}
+      of={placeLeft(workspaceId, "services", id)}
       back={{ name: "Services", go: back }}
       fact={
         off ? (

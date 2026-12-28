@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { AskFirst } from "../../../kit/AskFirst";
 import { Button } from "../../../kit/Button";
 import { Card, CardRow } from "../../../kit/Card";
+import { ConnectorLogo } from "../../../kit/ConnectorLogo";
 import { CopyButton } from "../../../kit/CopyButton";
 import { FormSwitch } from "../../../kit/Form";
 import { Mark } from "../../../kit/Mark";
@@ -12,7 +13,6 @@ import { providerName } from "../../../lib/models";
 import { agentChoices, connectorsNow, copyKey, leaveCopy, openClaudeAi, openCopyPageAgain, removeCopy, signInCopy, tryCopy, turnAgentConnector, useAgentConnectors, type Doing } from "../../../state/agentConnectors";
 import { machineName } from "../../../state/machines";
 import { goInSettings } from "../../../state/settings";
-import { ConnectorLogo } from "./ConnectorLogo";
 import { Facts } from "./Facts";
 import { back } from "./inside";
 
@@ -33,14 +33,14 @@ export function AgentConnectorPage({ id }: { id: string }) {
   const wheres = [...new Set(one.copies.map(whereOf).filter(Boolean))];
   return (
     <Page label={one.name} lands>
-      <PageHead title={one.name} picture={<ConnectorLogo name={one.name} logo={one.registry?.iconUrl ?? null} />} back={back()} />
+      <PageHead title={one.name} lead={<ConnectorLogo name={one.name} logo={one.registry?.iconUrl ?? null} />} back={back()} />
       {one.registry?.description && <p className="mt-2 leading-5 text-pretty wrap-anywhere text-t2 select-text">{one.registry.description}</p>}
       <div className="mt-6 grid gap-2">
-        <FormSwitch name="Use it in Crew" on={on} onChange={(next) => turnAgentConnector(one, next)} />
-        {/* That one is not only Crew's to turn off. */}
-        {one.copies.some(isOffOutside) && <p className="text-label text-t3">Off, it is off in {providerName(one.copies.find(isOffOutside)!.provider)} outside Crew too</p>}
+        <FormSwitch name="Use it here" on={on} onChange={(next) => turnAgentConnector(one, next)} />
+        {/* That one is not only the app's to turn off. */}
+        {one.copies.some(isOffOutside) && <p className="text-label text-t3">Off here, it is off in {providerName(one.copies.find(isOffOutside)!.provider)} too</p>}
       </div>
-      <PagePart name="Set up in">
+      <PagePart name="Agents">
         <Card role="list">
           {one.copies.map((copy) => (
             <CopyRow key={copyKey(copy)} copy={copy} name={one.name} machine={several || machineName(copy.envId) !== machineName("local") ? machineName(copy.envId) : null} />
@@ -72,7 +72,7 @@ function CopyRow({ copy, name, machine }: { copy: Copy; name: string; machine: s
   const live = !isOff(copy) && (!doing || doing.stage === "failed");
   return (
     <div role="listitem" className="group/copy relative">
-      <CardRow lead={{ logo: <Mark provider={copy.provider} vivid /> }} name={by} fact={machine}>
+      <CardRow lead={{ logo: <Mark provider={copy.provider} /> }} name={by} fact={machine}>
         <span className="flex min-w-0 flex-none items-center gap-1.5">
           {doing && doing.stage !== "failed" && doing.stage !== "waiting" && doing.stage !== "command" && <Spinner />}
           {!bad && said && <span className="text-label text-t3">{said}</span>}

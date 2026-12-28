@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { extOf, kindOf, linesOf, nameParts, numbersIn, rowsOf, shelvesOf, SORTS, sortOf, sortsIn, typesOf, type Sort } from "./library";
+import { byOrder, cameAt, extOf, freeName, kindOf, linesOf, nameParts, numbersIn, rowsOf, SORTS, sortOf, sortsIn, typesOf, type Order, type Sort } from "./library";
 
 test("a name is cut before its extension, and one without has none", () => {
   expect(nameParts("trip.plan.md")).toEqual(["trip.plan", ".md"]);
@@ -7,11 +7,21 @@ test("a name is cut before its extension, and one without has none", () => {
   expect(nameParts(".env")).toEqual([".env", ""]);
 });
 
-test("files are on a shelf by when they came", () => {
+test("a name that is taken gets a number before its extension", () => {
+  const taken = new Set(["a.md", "a-2.md", "b.old"]);
+  expect([freeName((one) => taken.has(one), "a.md"), freeName((one) => taken.has(one), "c.md"), freeName((one) => taken.has(one), "b.old", true)]).toEqual(["a-3.md", "c.md", "b.old-2"]);
+});
+
+test("files are put in order as crewd does: with no case or accents, and among those alike the last one first", () => {
+  const file = (id: string, name: string, size: number, sentAt: number) => ({ id, name, size, sentAt });
+  const files = [file("f1", "b.md", 30, 1), file("f2", "Écrit.md", 10, 2), file("f3", "a.md", 20, 3), file("f4", "A.md", 20, 3)];
+  const ids = (order: Order) => files.toSorted(byOrder(order)).map(({ id }) => id).join();
+  expect([ids("last"), ids("name"), ids("size")]).toEqual(["f4,f3,f2,f1", "f4,f3,f1,f2", "f1,f4,f3,f2"]);
+});
+
+test("today says the hour, and any other day which it was", () => {
   const now = new Date(2026, 11, 27, 9).getTime();
-  const at = (year: number, month: number, day: number, hour = 23) => ({ sentAt: new Date(year, month, day, hour).getTime() });
-  const shelves = shelvesOf([at(2025, 10, 2), at(2026, 11, 26), at(2026, 11, 27, 1), at(2026, 11, 21), at(2026, 11, 20), at(2026, 10, 1)], now);
-  expect(shelves.map(({ when }) => when)).toEqual(["Today", "Yesterday", "This week", "Earlier this month", "November", "November 2025"]);
+  expect([cameAt(new Date(2026, 11, 27, 8, 5).getTime(), now), cameAt(new Date(2026, 11, 26, 8).getTime(), now)]).toEqual(["8:05 am", "Yesterday"]);
 });
 
 test("they are parted only when there is more than one kind", () => {

@@ -8,7 +8,7 @@ import type { Process } from "../src/lib/protocol.ts";
 import type { Session } from "../src/lib/types.ts";
 import { agentAtWork } from "./agents.ts";
 import { keysInPage, loaded, openPage, pressInPage, serveWeb, type Web } from "./browser.ts";
-import { holdsFor, installFakeOpencode, waitFor, type Crew } from "./harness.ts";
+import { holdsFor, installFakeOpencode, MOD, waitFor, type Crew } from "./harness.ts";
 import { badge, clickNote, comeBack, launchQuiet, leave, makeChat, makeService, region, sounds, startService, systemEver, systemIs, toast, toasts, toastsAre, write } from "./notices.ts";
 import { openTerminal, terminalOn } from "./terminals.ts";
 
@@ -301,6 +301,48 @@ test("they stand in the corner of the middle, and in a chat over all of its foot
   assert.deepEqual(await window.evaluate(() => [...new Set((globalThis as unknown as { crewGaps: number[] }).crewGaps)]), [8]);
   await field.fill("");
   await clear();
+  await sidebar("Library").click();
+});
+
+test("in a bot's chat too, where its way to the profile floats over what is said, and with the right side lying over the window", async () => {
+  const { window } = crew;
+  const rect = (selector: string) => window.locator(selector).first().evaluate((one) => one.getBoundingClientRect().toJSON() as DOMRect);
+  const size = (width: number, height: number) => crew.app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]!.setContentSize(...to), [width, height] as [number, number]);
+  const before = await window.evaluate(() => [innerWidth, innerHeight] as const);
+  const bot = sidebar("Scout").or(window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: /^Scout/ })).first();
+  await ask("session_create", { workspaceId: app().id, kind: "bot", name: "Scout", provider: "claude", model: "", description: "", autonomy: "full", worktree: null });
+  /** 8 over the composer of that side's chat. */
+  const overFoot = (side: string) =>
+    waitFor(async () => Math.abs((await rect(`${side} .chat-foot`)).top - 8 - (await rect(".notice")).bottom) < 1, { message: `it stands over the composer of ${side}` });
+
+  await bot.click();
+  const field = middle().getByRole("textbox", { name: "Message" });
+  await field.fill("hello");
+  await field.press("Enter");
+  await window.locator(".win-main .chat:not([data-fresh]) .chat-door button").waitFor();
+  await startService(ask, await makeService(ask, app(), "Door", "exit 1"));
+  await toastsAre(crew, ["Door: Ended with an error (code 1)"]);
+  await overFoot(".win-main");
+  await clear();
+
+  // With no room beside the middle the right side lies over it, and the chat is opened there, from its new tab.
+  await window.keyboard.press(`${MOD}+w`);
+  await openTab("Scout").waitFor({ state: "detached" });
+  await size(900, 800);
+  await waitFor(async () => (await window.locator(".win").getAttribute("data-panel")) === "off", { message: "no room for the right side" });
+  await window.getByRole("button", { name: "Show the right side" }).click();
+  await waitFor(async () => (await window.locator(".win").getAttribute("data-panel")) === "over", { message: "it lies over the window" });
+  await window.keyboard.press(`${MOD}+t`);
+  const search = window.getByRole("combobox", { name: "Search chats and places" });
+  await search.fill("Scout");
+  await window.getByRole("option", { name: /Scout/ }).first().waitFor();
+  await search.press("Enter");
+  await window.locator(".win-panel .chat:not([data-fresh]) .chat-door button").waitFor();
+  await startService(ask, await makeService(ask, app(), "Over", "exit 1"));
+  await toastsAre(crew, ["Over: Ended with an error (code 1)"]);
+  await overFoot(".win-panel");
+  await clear();
+  await size(...before);
   await sidebar("Library").click();
 });
 

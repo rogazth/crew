@@ -133,8 +133,9 @@ pub(crate) fn batch_remaining(oldest: i64, newest: i64, now: i64, wait: i64, max
     (newest + wait).min(oldest + max) - now
 }
 
-/// What Claude Code reads for the main conversation's cache lifetime.
-const CACHE_TTL_ENV: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+/// What Claude Code reads for its cache's lifetime: the main conversation's,
+/// and that of the subagents it runs itself.
+const CACHE_TTL_ENVS: [&str; 2] = ["CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"];
 
 const BACKGROUND_GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 600 });
 /// How long after a completed turn the CLI has to start a turn of its own on
@@ -770,9 +771,8 @@ struct ClaudeLive {
     /// Only while the process is being launched: the id `initialize` was sent
     /// under, so its answer, which lists the commands, is told from the rest.
     init_id: Option<String>,
-    /// The folder whose `/` menu this process keeps current, when it is the
-    /// user's own menu: a bot's CLI reads fewer settings, so what it lists
-    /// must not stand for the folder.
+    /// The folder whose `/` menu this process keeps current: the user's own,
+    /// or a bot's (see [`crate::commands::CLAUDE_BOT`]).
     menu_cwd: Option<String>,
     /// Whether the user has been told this process runs fast turns at
     /// standard speed, which is said once.
@@ -1981,9 +1981,8 @@ impl TurnHost {
         let mut cut = None;
         let run = session.kind == "routine";
         let session = if drive == Driven::Bot {
-            // A bot's persona must not see the user's commands or skills.
+            // A bot is offered no command of its provider's (see `CommandsHost::menu`).
             params.command = None;
-            params.skills = None;
             // Carried on or cut here, before anything asks whether it carries. A routine's run has no
             // episode: its conversation is made for the run and goes with it.
             if run {
@@ -2101,7 +2100,7 @@ impl TurnHost {
             // of its own (see `mailbox::claim_batch`), so it is the one letter
             // and its command; otherwise the skills of every letter.
             let asks = |letter: &mailbox::Letter| letter.dispatch.clone().unwrap_or_default();
-            params.command = letters.iter().find_map(|letter| asks(letter).command);
+            params.command = letters.iter().find_map(|letter| asks(letter).command).filter(|_| drive != Driven::Bot);
             let mut skills: Vec<String> = Vec::new();
             for skill in letters.iter().flat_map(|letter| asks(letter).skills) {
                 if !skills.contains(&skill) {
@@ -2263,21 +2262,19 @@ impl TurnHost {
     /// no process up, a catalog older than [`crate::commands::MAX_AGE_MS`] (or
     /// none) is read again by starting the CLI with no turn, which takes a
     /// moment, so this is for a thread that may wait. A CLI that cannot be
-    /// asked leaves the menu to Crew's actions. A bot gets those alone: its
-    /// persona must not see the user's skills.
+    /// asked leaves the menu to Crew's actions. A bot's has the skills alone
+    /// of what its provider lists (see [`crate::commands::CommandsHost::menu`]).
     pub fn commands_list(&self, session_id: &str) -> Result<crew_protocol::CommandCatalog, String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or("No such session")?;
-        if session.kind == "bot" {
-            return Ok(self.menu_of(&session, ""));
-        }
         let cwd = session::cwd(&self.store, &session)?;
         if session.provider == "claude" {
             let now = crate::store::now_millis();
+            let source = crate::commands::source("claude", session::runs_as_bot(&session));
             let live =
                 matches!(self.lock().get(session_id), Some(Live::Claude(live)) if live.menu_cwd.as_deref() == Some(cwd.as_str()));
-            let held = if live { self.commands.holds("claude", &cwd) } else { self.commands.is_fresh("claude", &cwd, now) };
+            let held = if live { self.commands.holds(source, &cwd) } else { self.commands.is_fresh(source, &cwd, now) };
             if !held {
-                if let Err(error) = self.probe_claude_commands(session_id, &cwd, false) {
+                if let Err(error) = self.probe_claude_commands(&session, &cwd, false) {
                     tracing::warn!(error = %crate::trace::error_text(&error.to_string()), "commands.probe_failed");
                 }
             }
@@ -2293,15 +2290,18 @@ impl TurnHost {
     }
 
     /// The catalog as the session's window shows it now, without reading
-    /// anything: a bot's is Crew's actions alone, but `reload`.
+    /// anything.
     fn menu_of(&self, session: &session::Session, cwd: &str) -> crew_protocol::CommandCatalog {
-        if session.kind == "bot" {
-            return crew_protocol::CommandCatalog {
-                entries: crate::commands::bot_actions(offers_fast(&session.provider)),
-                at: crate::store::now_millis(),
-            };
-        }
-        self.commands_catalog(&session.provider, cwd)
+        self.menu_in(&session.provider, cwd, session::runs_as_bot(session))
+    }
+
+    fn menu_in(&self, provider: &str, cwd: &str, bot: bool) -> crew_protocol::CommandCatalog {
+        self.commands.menu(provider, cwd, offers_fast(provider), bot, crate::store::now_millis())
+    }
+
+    fn is_bot(&self, session_id: &str) -> bool {
+        let session = session::get(&self.store, session_id.to_string()).ok().flatten();
+        session.is_some_and(|session| session::runs_as_bot(&session))
     }
 
     /// Reads a session's commands, skills and servers again in its running
@@ -2321,7 +2321,7 @@ impl TurnHost {
     ///   does when the session restarts.
     pub fn commands_reload(&self, session_id: &str) -> Result<crew_protocol::CommandCatalog, String> {
         let session = session::get(&self.store, session_id.to_string())?.ok_or("No such session")?;
-        let cwd = if session.kind == "bot" { String::new() } else { session::cwd(&self.store, &session)? };
+        let cwd = session::cwd(&self.store, &session)?;
         // Read only: a retired provider's session has nothing to read again, and says nothing.
         if session::is_retired_provider(&session.provider) {
             return Ok(self.menu_of(&session, &cwd));
@@ -2353,16 +2353,12 @@ impl TurnHost {
     }
 
     fn reload_claude(&self, session: &session::Session, cwd: &str) -> Result<(), String> {
-        // A bot runs without the user's settings, so there is nothing of theirs to read again.
-        if session.kind == "bot" {
-            return Ok(());
-        }
         let up = match self.lock().get(&session.id) {
             Some(Live::Claude(live)) => Some(live.menu_cwd.clone()),
             _ => None,
         };
         let Some(menu_cwd) = up else {
-            return self.probe_claude_commands(&session.id, cwd, true);
+            return self.probe_claude_commands(session, cwd, true);
         };
         // Plugins first: they bring commands and skills of their own, and the
         // skill list is read after them. A CLI too old for `reload_skills`
@@ -2374,6 +2370,7 @@ impl TurnHost {
         if let Some(menu_cwd) = menu_cwd {
             self.learn_commands(
                 &session.id,
+                "claude",
                 &menu_cwd,
                 plugins.get("commands").map(crate::commands::claude_entries),
                 skills.map(|answer| crate::commands::claude_skill_names(answer.get("skills").unwrap_or(&Value::Null))),
@@ -2450,7 +2447,7 @@ impl TurnHost {
         }
         self.running.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
         if session.provider == "opencode" {
-            let cwd = if session.kind == "bot" { String::new() } else { session::cwd(&self.store, &session)? };
+            let cwd = session::cwd(&self.store, &session)?;
             return match self.reload_opencode(&session, &cwd)? {
                 OpencodeReload::Done => {
                     if let Some(note) = signed_in {
@@ -2465,58 +2462,49 @@ impl TurnHost {
             self.transcripts.append_system(session_id, note, NoteKind::Note);
         }
         // The restart is done: a folder that cannot be read only leaves the menu as fresh as it was.
-        if session.provider == "claude" && session.kind != "bot" {
+        if session.provider == "claude" {
             if let Ok(cwd) = session::cwd(&self.store, &session) {
-                self.commands.expire("claude", &cwd);
+                self.commands.expire(crate::commands::source("claude", session::runs_as_bot(&session)), &cwd);
             }
         }
         Ok(())
     }
 
-    /// Reads a folder's Claude menu with a CLI of its own. One at a time: a
+    /// Reads a folder's Claude menu with a CLI of its own, on the settings the
+    /// session's would have. One at a time: a
     /// list that arrives while another probes waits, and finds the answer
     /// unless it is `force`d (a reload) past what is held.
-    fn probe_claude_commands(&self, session_id: &str, cwd: &str, force: bool) -> Result<(), String> {
+    fn probe_claude_commands(&self, session: &session::Session, cwd: &str, force: bool) -> Result<(), String> {
+        let bot = session::runs_as_bot(session);
         let _probing = self.commands.probe_lock();
-        if !force && self.commands.is_fresh("claude", cwd, crate::store::now_millis()) {
+        if !force && self.commands.is_fresh(crate::commands::source("claude", bot), cwd, crate::store::now_millis()) {
             return Ok(());
         }
         let binary = self.resolve_bin("claude")?;
         // The account the session's workspace runs on: an isolated one has skills of its own.
-        let config = crate::session::get(&self.store, session_id.to_string())
-            .ok()
-            .flatten()
-            .and_then(|session| crate::agent_accounts::workspace_claude(&self.store, &session.workspace_id).ok().flatten());
+        let config = crate::agent_accounts::workspace_claude(&self.store, &session.workspace_id).ok().flatten();
         let menu = crate::provider_session::probe_claude_commands(
             std::path::Path::new(&binary),
             std::path::Path::new(cwd),
             config.as_deref(),
+            !bot,
         )?;
-        self.learn_commands(session_id, cwd, Some(menu.commands), Some(menu.skills));
+        self.learn_commands(&session.id, "claude", cwd, Some(menu.commands), Some(menu.skills));
         Ok(())
     }
 
-    /// Keeps what Claude said of a folder's menu, and tells the windows of the
-    /// session when it changed.
+    /// Keeps what a session's provider said of a folder's menu, and tells the
+    /// windows of the session when it changed.
     fn learn_commands(
         &self,
         session_id: &str,
+        provider: &str,
         cwd: &str,
         entries: Option<Vec<crew_protocol::CommandEntry>>,
         skills: Option<HashSet<String>>,
     ) {
-        self.commands.learn_for_session(
-            session_id,
-            "claude",
-            cwd,
-            entries,
-            skills,
-            crate::commands::crew_actions(offers_fast("claude")),
-        );
-    }
-
-    fn commands_catalog(&self, provider: &str, cwd: &str) -> crew_protocol::CommandCatalog {
-        self.commands.catalog(provider, cwd, crate::commands::crew_actions(offers_fast(provider)), crate::store::now_millis())
+        let bot = self.is_bot(session_id);
+        self.commands.learn_for_session(session_id, provider, cwd, entries, skills, offers_fast(provider), bot);
     }
 
     /// The context a session holds (`used`), as the bot reads it: only a
@@ -5304,18 +5292,13 @@ impl TurnHost {
                 let mut env = self.agent_env(&session_id);
                 env.insert("CLAUDE_CODE_ARTIFACT".into(), "1".into());
                 env.insert("CLAUDE_CODE_ENTRYPOINT".into(), crate::providers::claude::ENTRYPOINT.into());
-                // A bot's next message often comes minutes later: an hour's
-                // cache carries its episode on where five minutes would not.
-                // Asked for here rather than left to the CLI's default.
-                if session.kind == "bot" {
-                    env.insert(CACHE_TTL_ENV.into(), "1h".into());
-                }
-                // A subagent works without pauses, so five minutes keep its
-                // cache and cost less to write. Claude does the same for its
-                // own subagents, but takes Crew's for a main conversation and
-                // would give them the hour.
-                if session.kind == "child" {
-                    env.insert(CACHE_TTL_ENV.into(), "5m".into());
+                // The next message often comes minutes later, and a subagent
+                // waits on tests and builds longer than five: an hour's cache
+                // carries both on, where a colder one is written whole again.
+                // Asked for here rather than left to the CLI's default, which
+                // gives its own subagents five minutes.
+                for name in CACHE_TTL_ENVS {
+                    env.insert(name.into(), "1h".into());
                 }
                 // The workspace's account; the default's is whatever crewd was started with.
                 if let Some(dir) = &account {
@@ -5347,7 +5330,7 @@ impl TurnHost {
             // Not a call waited on: its answer is what tells the CLI is up,
             // and it is also the first to list the commands.
             live.init_id = Some(id.clone());
-            live.menu_cwd = spawn.user_settings.then(|| params.cwd.clone());
+            live.menu_cwd = Some(params.cwd.clone());
             id
         };
         // `perTaskStopAffordance`: Crew stops background work one task at a
@@ -5670,7 +5653,7 @@ impl TurnHost {
                 let menu = live.menu_cwd.clone().zip(rec.get("commands").map(crate::commands::claude_entries));
                 drop(map);
                 if let Some((cwd, entries)) = menu {
-                    self.learn_commands(session_id, &cwd, Some(entries), None);
+                    self.learn_commands(session_id, "claude", &cwd, Some(entries), None);
                 }
                 return;
             }
@@ -5725,7 +5708,7 @@ impl TurnHost {
                     self.transcripts.apply(session_id, HarnessEvent::SessionProviderBound { provider_session_id: id });
                 }
                 if let Some((cwd, entries, skills)) = menu.filter(|(_, entries, skills)| entries.is_some() || skills.is_some()) {
-                    self.learn_commands(session_id, &cwd, entries, skills);
+                    self.learn_commands(session_id, "claude", &cwd, entries, skills);
                 }
                 if let Some(servers) = servers {
                     self.mcp_init(session_id, &servers);
@@ -6466,8 +6449,7 @@ impl crate::transcript::TranscriptEvents for Applied {
 #[cfg(test)]
 impl TurnHost {
     pub(crate) fn test_new() -> Self {
-        let dir = std::path::PathBuf::from(format!("/tmp/c{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = crate::test_dir::short();
         let store = crate::store::Store::open(dir.join("crew.sqlite3")).expect("store");
         let transcripts = crate::transcript::TranscriptHub::new(store.clone());
         let bridge = crate::bridge::Bridge::start(dir).expect("bridge");
@@ -6595,7 +6577,7 @@ mod mailbox_tests {
     fn world() -> World {
         let host = TurnHost::test_new();
         host.test_agents().set_events(Arc::new(Fanout(host.clone())));
-        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let dir = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).expect("dir");
         host.override_binary("opencode", fake_opencode(&dir));
         World { host, dir }
@@ -6684,9 +6666,7 @@ mod mailbox_tests {
         let dir = world.dir.clone();
         let store = crate::store::Store::open(disk).expect("store");
         let transcripts = crate::transcript::TranscriptHub::new(store.clone());
-        let bridge_dir = std::path::PathBuf::from(format!("/tmp/c{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
-        std::fs::create_dir_all(&bridge_dir).expect("dir");
-        let bridge = crate::bridge::Bridge::start(bridge_dir).expect("bridge");
+        let bridge = crate::bridge::Bridge::start(crate::test_dir::short()).expect("bridge");
         let host = TurnHost::new(crate::agent::AgentHost::new(), store, transcripts, bridge);
         host.test_agents().set_events(Arc::new(Fanout(host.clone())));
         host.override_binary("opencode", opencode);
@@ -7748,7 +7728,7 @@ mod mailbox_tests {
         let host = TurnHost::test_new();
         host.toolbox().register(Arc::new(crate::tools::CatalogOnly(crate::session_tools::catalog)));
         let store = host.test_store();
-        let dir = std::env::temp_dir().join(format!("sheet-{}", uuid::Uuid::new_v4().simple()));
+        let dir = crate::test_dir::root().join(format!("sheet-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).expect("dir");
         let ws = crate::workspace::create(store, "sheet".into(), dir.to_string_lossy().into_owned()).expect("workspace").id;
         let bot = crate::session::create(
@@ -7844,7 +7824,7 @@ mod mailbox_tests {
     fn the_persona_carries_the_workspace_the_user_wrote_about() {
         let host = TurnHost::test_new();
         let store = host.test_store();
-        let dir = std::env::temp_dir().join(format!("profile-{}", uuid::Uuid::new_v4().simple()));
+        let dir = crate::test_dir::root().join(format!("profile-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).expect("dir");
         let ws = crate::workspace::create(store, "shop".into(), dir.to_string_lossy().into_owned()).expect("workspace").id;
         let bot = crate::session::create(
@@ -9011,7 +8991,7 @@ mod mailbox_tests {
         assert_eq!(crate::bot_episode::get(store, &coder.id).unwrap().unwrap().cwd, made.root);
         let said =
             world.host.transcripts().read(&coder.id, |blocks| blocks.iter().any(|block| block.text.contains("another folder")));
-        assert!(!said, "the model is why it started fresh, and what the chat says");
+        assert!(!said, "the model is why it started fresh");
     }
 
     /// The folder it worked in is gone: there is no conversation to go on with there.
@@ -9083,7 +9063,7 @@ mod mailbox_tests {
         let session = bot(&world, &ws, "Reader");
         let paste = crate::files::write_temp("png", crate::media::TEST_PNG, Some("Menu board.png")).unwrap();
         // The workspace starts in `world.dir`, so the file goes beside it.
-        let own = std::env::temp_dir().join(format!("crew-own-{}.csv", uuid::Uuid::new_v4()));
+        let own = crate::test_dir::root().join(format!("crew-own-{}.csv", uuid::Uuid::new_v4()));
         std::fs::write(&own, "a,b").unwrap();
         let own = own.to_string_lossy().into_owned();
         world
@@ -9700,7 +9680,7 @@ mod mailbox_tests {
         assert_ne!(all[0]["session"], all[1]["session"], "a new session");
         assert!(all[1]["system"].as_str().unwrap().contains("m1 (user) Never push."), "{}", all[1]["system"]);
         assert!(!all[1]["prompt"].as_str().unwrap().contains("_update"), "{}", all[1]["prompt"]);
-        assert!(blocks(&world, &coder.id).iter().any(|block| block.text == "Started fresh because the model changed."));
+        assert!(blocks(&world, &coder.id).iter().any(|block| block.text == "New session: the model changed."));
     }
 }
 
@@ -9832,8 +9812,7 @@ mod context_tests {
 
     /// A host on the same store, as the next daemon is.
     fn restarted(host: &TurnHost) -> TurnHost {
-        let dir = std::path::PathBuf::from(format!("/tmp/c{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = crate::test_dir::short();
         let store = host.test_store().clone();
         let transcripts = crate::transcript::TranscriptHub::new(store.clone());
         let bridge = crate::bridge::Bridge::start(dir).expect("bridge");
@@ -9842,7 +9821,7 @@ mod context_tests {
 
     fn a_session(host: &TurnHost) -> String {
         let store = host.test_store();
-        let dir = std::env::temp_dir().join(format!("ctx-{}", uuid::Uuid::new_v4().simple()));
+        let dir = crate::test_dir::root().join(format!("ctx-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).expect("dir");
         let ws = crate::workspace::create(store, "ctx".into(), dir.to_string_lossy().into_owned()).expect("workspace").id;
         crate::session::create(store, ws, "bot".into(), "S".into(), "claude".into(), "".into(), "".into(), "ask".into())

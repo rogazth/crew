@@ -21,7 +21,7 @@ export function MatchField({ matching, onMatching, ...rest }: { matching: Matchi
               key={id}
               type="button"
               aria-label={label}
-              title={label}
+              data-tip={label}
               aria-pressed={matching[id]}
               // The keys stay in the field.
               onMouseDown={(event) => event.preventDefault()}

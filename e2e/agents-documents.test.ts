@@ -5,7 +5,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { agentAtWork, allow, askOf, holdBar, uidOf, type Agent } from "./agents.ts";
-import { bar, html, inPage, keysInPage, launchBrowser, loaded, openPage, over, pressInPage, serveWeb, stripOf, type Web } from "./browser.ts";
+import { bar, closePages, html, inPage, keysInPage, launchBrowser, loaded, openPage, over, pressInPage, serveWeb, type Web } from "./browser.ts";
 import { holdsFor, waitFor, withSystemClipboard, type Crew } from "./harness.ts";
 
 let crew: Crew;
@@ -57,8 +57,7 @@ let count = 0;
 /** One agent for each, with leave for the first site and no more. */
 beforeEach(async () => {
   await agent?.end();
-  const pages = stripOf(crew).getByRole("tab").and(crew.window.locator(":not([title='New tab'])"));
-  while ((await pages.count()) > 0) await pages.first().click({ button: "middle" });
+  await closePages(crew);
   heard.length = bank.asked.length = 0;
   agent = await agentAtWork(crew, { name: `Reader ${++count}` });
   const opening = agent.open(at("/"));

@@ -1,0 +1,15 @@
+/* The grid draws itself on a canvas with the window's tokens (look.ts). This is what it lays over it. */
+.crew-grid {
+  overflow: hidden;
+}
+/* As large as what is in it, from the cell on. */
+.crew-cell {
+  field-sizing: content;
+  resize: none;
+  overflow: auto;
+  padding: 4px 8px;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

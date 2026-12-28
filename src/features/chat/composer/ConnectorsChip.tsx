@@ -1,94 +1,125 @@
-import { Popover } from "@base-ui/react/popover";
-import { useEffect, useState } from "react";
-import { Icon } from "../../../kit/Icon";
+import { Menu } from "@base-ui/react/menu";
+import { Children, Suspense, useEffect, useState, type ReactNode } from "react";
+import { ahead, useAhead } from "../../../kit/ahead";
+import { appLogo } from "../../../kit/appLogos";
 import { Chip } from "../../../kit/Chip";
 import { Logo } from "../../../kit/Logo";
-import { ITEM } from "../../../kit/popup";
+import { MenuPopup } from "../../../kit/Menu";
 import { envOfSession } from "../../../lib/client/registry";
 import type { Account } from "../../../lib/connectors";
-import { crewHost } from "../../../lib/host";
-import { iconSrc } from "../../../lib/icons";
+import { appsFor, popularApps, type App } from "../../../lib/popularApps";
 import { keepConnectors, keeperOf, readConnectors, useConnectors } from "../../../state/connectors";
-import { sayProblem } from "../../../state/composer";
-import { turnAccount } from "../../../state/composerConnectors";
 import { toField } from "../../../state/fieldFocus";
+import { pageOf } from "../../../state/newSessions";
+import { readPopularApps, usePopularApps } from "../../../state/popularApps";
 import { useSessions } from "../../../state/sessions";
-import { openSettings } from "../../../state/settings";
-import { TrayMenu } from "./TrayMenu";
+import { goInSettings, openSettings } from "../../../state/settings";
+import { isIn, logoOf } from "./apps";
 
 /** How many logos the tray shows. */
-const SHOWN = 4;
+const SHOWN = 3;
 const NONE: Account[] = [];
+/** While whoever keeps the accounts has not said which it builds in, or can't be asked. */
+const KNOWN = popularApps([]);
+const MENU = ahead(() => import("./AppsMenu"));
 
-const logoOf = ({ logo }: Account) => logo && iconSrc(logo, crewHost() !== undefined);
-
-/** The accounts the chat's workspace can use. Each is turned on or off for the whole of it. With none, the way to connect one. */
+/** The apps the chat's workspace uses, or with none, those there are to use. It opens to change them. */
 export function ConnectorsChip({ sessionId }: { sessionId: string }) {
   const env = envOfSession(sessionId);
   const workspaceId = useSessions((state) => state.rows[sessionId]?.workspaceId ?? "");
   const accounts = useConnectors((state) => state[keeperOf(env)]?.list) ?? NONE;
+  const lost = useConnectors((state) => state[keeperOf(env)]?.lost.length) ?? 0;
   const read = useConnectors((state) => state[keeperOf(env)] !== undefined);
-  // What was asked for, until it is done.
-  const [wanted, setWanted] = useState<Record<string, boolean>>({});
-  useEffect(() => keepConnectors(env), [env]);
-  const manage = () => {
+  const away = useConnectors((state) => Boolean(state[keeperOf(env)]?.problem));
+  const apps = usePopularApps(env);
+  const [open, setOpen] = useState(false);
+  // While it is open it stays what it was: what is over it does not move.
+  const [held, setHeld] = useState<Account[] | null>(null);
+  useEffect(() => {
+    keepConnectors(env);
+    readPopularApps(env);
+  }, [env]);
+  useAhead(MENU);
+  const manage = (inside: string | null = null) => {
     // Back from there, the keys are in the field, where the person was writing.
     toField(sessionId);
     openSettings("connectors", env);
+    if (inside) goInSettings(inside);
   };
-  if (accounts.length === 0)
-    return (
-      read && (
-        <Chip picture={<Icon name="connectors" size={14} />} className="flex-initial" onClick={manage}>
-          <span className="truncate">Connectors</span>
-        </Chip>
-      )
-    );
 
-  const isOn = ({ id, workspaces }: Account) => wanted[id] ?? (workspaces === null || workspaces.includes(workspaceId));
-  const turn = async (account: Account) => {
-    const next = !isOn(account);
-    setWanted((held) => ({ ...held, [account.id]: next }));
-    try {
-      await turnAccount(env, workspaceId, account.id, next);
-    } catch (failure) {
-      sayProblem(sessionId, failure);
-    }
-    setWanted((held) => {
-      const left = { ...held };
-      delete left[account.id];
-      return left;
-    });
-  };
-  const on = accounts.filter(isOn);
+  const { shown } = appsFor(pageOf(sessionId), apps ?? KNOWN);
+  const said = held ?? accounts;
+  const used = said.filter((account) => isIn(account, workspaceId));
+  // With none on here, those there are to turn on. Two accounts of an app are one logo.
+  const from = used.length > 0 ? used : said;
+  const each = from.filter(({ connector }, at) => from.findIndex((other) => other.connector === connector) === at);
+  const words = used.length > 0 ? undefined : "Connect apps";
+  const more = words ? 0 : each.length - SHOWN;
+  const face = (
+    <Said words={words}>
+      {said.length > 0 ? each.slice(0, SHOWN).map(({ id, connector, logo }) => <Logo key={id} name={connector} image={logoOf({ connector, logo })} size={16} />) : logosOf(shown)}
+      {more > 0 && <span className="text-label font-medium">+{more}</span>}
+    </Said>
+  );
+
+  if (accounts.length === 0 && lost === 0 && !held) {
+    // They are kept where nothing can be connected from here: that page says where.
+    if (away)
+      return (
+        <Chip picture={null} className="flex-initial" onClick={() => manage()}>
+          {face}
+        </Chip>
+      );
+    // Its place is kept: what else is in the tray does not give way as it comes.
+    if (!read || !apps)
+      return (
+        <Chip picture={null} className="invisible flex-initial">
+          {face}
+        </Chip>
+      );
+  }
+  const label = words ?? "Connectors";
   return (
-    <TrayMenu
-      label="Connectors"
-      align="end"
-      onOpen={() => void readConnectors(env)}
-      picture={on.length > 0 ? on.slice(0, SHOWN).map((account) => <Logo key={account.id} name={account.connector} image={logoOf(account)} size={14} />) : <Icon name="connectors" size={14} />}
+    <Menu.Root
+      open={open}
+      modal={false}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) return;
+        setHeld(accounts);
+        // What it was may be old: another window, or an agent, changed it since.
+        void readConnectors(env).then(() => setHeld((was) => was && (useConnectors.getState()[keeperOf(env)]?.list ?? NONE)));
+      }}
+      onOpenChangeComplete={(next) => next || setHeld(null)}
     >
-      <div className="flex max-h-56 flex-col overflow-y-auto [scrollbar-width:none]">
-        {accounts.map((account) => (
-          <button key={account.id} type="button" role="switch" aria-checked={isOn(account)} title={account.who} className={`${ITEM} transition-colors duration-120 hover:bg-hover`} onClick={() => void turn(account)}>
-            <span className="grid w-5 flex-none place-items-center">
-              <Logo name={account.connector} image={logoOf(account)} size={15} />
-            </span>
-            <span className="min-w-0 flex-1 truncate text-left">
-              {account.connector}
-              {accounts.some((other) => other !== account && other.connector === account.connector) && <span className="pl-2 text-t3">{account.who}</span>}
-            </span>
-            <span className="w-4 flex-none">{isOn(account) && <Icon name="check" size={15} />}</span>
-          </button>
-        ))}
-      </div>
-      <span aria-hidden className="mx-2 my-1 h-px flex-none bg-line" />
-      <Popover.Close className={`${ITEM} transition-colors duration-120 hover:bg-hover`} onClick={manage}>
-        <span className="grid w-5 flex-none place-items-center text-t3">
-          <Icon name="connectors" size={15} />
-        </span>
-        <span className="min-w-0 flex-1 truncate text-left">Manage connectors</span>
-      </Popover.Close>
-    </TrayMenu>
+      <Menu.Trigger render={<Chip aria-label={label} data-tip={label} picture={null} className="flex-initial" />}>{face}</Menu.Trigger>
+      <MenuPopup label={label} side="top" align="end" stays className="w-72">
+        <Suspense fallback={<span className="h-40" />}>
+          <MENU.Part
+            sessionId={sessionId}
+            envId={env}
+            workspaceId={workspaceId}
+            apps={apps ?? KNOWN}
+            onSettings={(key) => {
+              setOpen(false);
+              manage(key);
+            }}
+          />
+        </Suspense>
+      </MenuPopup>
+    </Menu.Root>
+  );
+}
+
+const logosOf = (apps: readonly App[]) => apps.map(({ key, name }) => <Logo key={key} name={name} image={appLogo(name)} size={16} />);
+
+/** The logos, and before them the words that go first where there is no room. With no logo the words stay: the chip would say nothing. */
+function Said({ words, children }: { words: string | undefined; children: ReactNode }) {
+  const logos = Children.toArray(children).length > 0;
+  return (
+    <>
+      {words && <span className={`truncate ${logos ? "write-apps-words mr-1" : ""}`}>{words}</span>}
+      {logos && <span className="flex flex-none items-center gap-[7px]">{children}</span>}
+    </>
   );
 }

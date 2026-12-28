@@ -626,7 +626,12 @@ mod tests {
             new_block(BlockRole::Reasoning, "let me look at the trim"),
             tool(
                 "Bash",
-                ToolDetail::Command { command: "cargo test".into(), exit_code: Some(0), output: Some("running 14 tests".into()) },
+                ToolDetail::Command {
+                    command: "cargo test".into(),
+                    description: None,
+                    exit_code: Some(0),
+                    output: Some("running 14 tests".into()),
+                },
                 ToolStatus::Completed,
             ),
             tool(
@@ -652,7 +657,12 @@ mod tests {
     fn a_tool_line_never_carries_its_output() {
         let blocks = vec![tool(
             "Bash",
-            ToolDetail::Command { command: "ls".into(), exit_code: Some(0), output: Some("SECRET-OUTPUT".into()) },
+            ToolDetail::Command {
+                command: "ls".into(),
+                description: None,
+                exit_code: Some(0),
+                output: Some("SECRET-OUTPUT".into()),
+            },
             ToolStatus::Completed,
         )];
         let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
@@ -663,7 +673,7 @@ mod tests {
     fn a_tool_that_failed_says_so() {
         let blocks = vec![tool(
             "Bash",
-            ToolDetail::Command { command: "cargo test".into(), exit_code: Some(101), output: None },
+            ToolDetail::Command { command: "cargo test".into(), description: None, exit_code: Some(101), output: None },
             ToolStatus::Failed,
         )];
         let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
@@ -1015,11 +1025,11 @@ mod tests {
     fn a_quiet_line_is_not_in_the_bots_history() {
         let mut quiet = new_block(BlockRole::System, "Stopped");
         quiet.kind = Some(crew_protocol::NoteKind::Quiet);
-        let mut said = new_block(BlockRole::System, "Started fresh because the model changed.");
+        let mut said = new_block(BlockRole::System, "Reached the plan's weekly limit");
         said.kind = Some(crew_protocol::NoteKind::Note);
         let blocks = vec![new_block(BlockRole::User, "hola"), quiet, said];
         let out = render(&blocks, TAIL_BUDGET, Harness::Opencode).expect("history");
-        assert_eq!(unstamped(&out), "[#1 · user] hola\n[crew] Started fresh because the model changed.");
+        assert_eq!(unstamped(&out), "[#1 · user] hola\n[crew] Reached the plan's weekly limit");
     }
 
     /// A change to the rules is one short line, never folded into a run of

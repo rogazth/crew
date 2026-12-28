@@ -133,7 +133,7 @@ describe("translocated", () => {
   it("runs crewd as the child, with a notice to move Crew", () => {
     const launch = decideLaunch({ ok: false, error: "translocated", notice: TRANSLOCATED_NOTICE }, { ok: true });
     expect(launch).toEqual({ run: "child", notice: TRANSLOCATED_NOTICE, why: "translocated" });
-    expect(TRANSLOCATED_NOTICE).toContain("Move Crew to Applications");
+    expect(TRANSLOCATED_NOTICE).toContain("Move the app to Applications");
   });
 });
 
@@ -200,7 +200,7 @@ describe("watchStep", () => {
     expect(watchStep(found, current, 0)).toEqual({ do: "warn", file: other });
     expect(watchStep(found, current, 0, "0.1.8")).toEqual({ do: "leave" });
     expect(watchStep({ kind: "mismatch", file: file({ version: "0.1.9" }) }, current, 0, "0.1.8").do).toBe("warn");
-    expect(mismatchNotice("0.1.8", "0.1.7")).toMatch(/0\.1\.8[\s\S]*0\.1\.7[\s\S]*open it again/);
+    expect(mismatchNotice("0.1.8", "0.1.7")).toMatch(/0\.1\.8[\s\S]*0\.1\.7[\s\S]*open again/);
   });
 });
 
@@ -213,7 +213,7 @@ describe("decideLaunch", () => {
     const agent = { ok: false, error: "launchctl bootstrap: 5: Input/output error" } as const;
     expect(decideLaunch(agent)).toEqual({ run: "try-child" });
     expect(decideLaunch(agent, { ok: true })).toEqual({ run: "child", notice: CHILD_NOTICE, why: agent.error });
-    expect(CHILD_NOTICE).toContain("stop when Crew quits");
+    expect(CHILD_NOTICE).toContain("stop when you quit");
   });
 
   it("gives up with both reasons only when the child fails too", () => {

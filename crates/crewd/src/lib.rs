@@ -55,6 +55,7 @@ mod central;
 mod http;
 pub mod lock;
 pub mod machine;
+mod methods;
 mod socks;
 mod stall;
 pub mod trace;
@@ -520,6 +521,10 @@ impl TranscriptEvents for Hub {
             },
         );
     }
+
+    fn turn(&self, session_id: &str, turn: Option<&proto::SessionTurn>) {
+        self.emit("session-turn", proto::SessionTurnEvent { session_id: session_id.to_string(), turn: turn.cloned() });
+    }
 }
 
 impl crew_core::scheduler::RoutineEvents for Hub {
@@ -895,6 +900,7 @@ fn proto_session(row: &crew_core::session::Session) -> proto::Session {
         wakes_at: row.wakes_at,
         folder: row.folder.clone(),
         last_message: row.last_message.clone(),
+        turn: row.turn.clone(),
     }
 }
 
@@ -1431,7 +1437,11 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
         }
         return;
     }
-    let hello = proto::event("hello", central::hello(&hosts.store, hosts.vault.boot()));
+    let hello = proto::Hello {
+        methods: Some(methods::METHODS.iter().map(ToString::to_string).collect()),
+        ..central::hello(&hosts.store, hosts.vault.boot())
+    };
+    let hello = proto::event("hello", hello);
     let Ok(hello) = hello.and_then(|event| serde_json::to_string(&event)) else {
         return;
     };
@@ -2000,11 +2010,13 @@ async fn apply_access(hosts: &Hosts, rows: &[proto::SettingRow]) -> Result<(), S
         return Ok(());
     };
     let store = hosts.store.clone();
-    let changed = block(move || session::set_access_everywhere(&store, &level)).await?;
-    for row in &changed {
-        hosts.hub.emit("session-updated", SessionUpdated { session: proto_session(row) });
-    }
-    Ok(())
+    block(move || {
+        let changed = session::set_access_everywhere(&store, &level)?;
+        // As a list has them: a row read any other way would take their turn off the windows.
+        changed.iter().for_each(|row| store.session_changed(&row.id));
+        Ok(())
+    })
+    .await
 }
 
 /// What a send was answered, once it was.
@@ -2477,6 +2489,25 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let ask: proto::LibraryAsk = parse(params)?;
             let store = hosts.store.clone();
             json(block(move || crew_core::library::workspace(&store, &ask)).await?)
+        }
+        "library_keep" => {
+            let ask: proto::LibraryKeep = parse(params)?;
+            let store = hosts.store.clone();
+            let was = block(move || crew_core::library::keep(&store, &ask)).await?;
+            if !was.files.is_empty() {
+                hosts.hub.emit("library-changed", proto::LibraryChanged { workspace_id: was.workspace_id.clone() });
+            }
+            json(was)
+        }
+        "library_undo" => {
+            let was: proto::LibraryUndo = parse(params)?;
+            let workspace_id = was.workspace_id.clone();
+            let store = hosts.store.clone();
+            let files = block(move || crew_core::library::undo(&store, &was)).await?;
+            if !files.is_empty() {
+                hosts.hub.emit("library-changed", proto::LibraryChanged { workspace_id });
+            }
+            json(proto::LibraryUndone { files })
         }
         "library_place" => {
             let Id { id } = parse(params)?;
@@ -3743,7 +3774,7 @@ mod tests {
     pub(crate) type Ws = WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 
     pub(crate) fn test_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("crewd-{name}-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crewd-{name}-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         dir
     }
@@ -3758,7 +3789,8 @@ mod tests {
     pub(crate) fn traced() -> &'static std::path::Path {
         static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
         DIR.get_or_init(|| {
-            let dir = test_dir("trace-shared");
+            let dir = crew_core::test_dir::shared("crewd-trace-shared");
+            std::fs::create_dir_all(&dir).expect("dir");
             std::env::set_var("CREW_TRACE", "trace");
             trace::init(&dir).expect("trace");
             dir
@@ -4317,9 +4349,9 @@ mod tests {
         let run = bridge.opencode().start_run();
         bridge.opencode().bind(&run.run_id, "ses_1", &bot).expect("bind");
         let info = bridge.info().expect("info");
-        // The binary this package builds, beside the test's own.
-        let exe =
-            std::env::current_exe().expect("exe").parent().and_then(|deps| deps.parent()).expect("target dir").join("crewd");
+        // The binary this package builds, in a folder above the test's own.
+        let test = std::env::current_exe().expect("exe");
+        let exe = test.ancestors().map(|dir| dir.join("crewd")).find(|file| file.is_file()).expect("crewd is built");
         let (socket, token) = (info.socket_path.clone(), run.host_token.clone());
         let lines = tokio::task::spawn_blocking(move || {
             let mut shim = std::process::Command::new(exe)
@@ -5694,8 +5726,8 @@ time.sleep(600)
 
     /// `commands_list` answers a session's menu, Crew's actions first and then
     /// what its provider's CLI lists in the folder, skills told from commands;
-    /// the window hears the read as `commands-changed`, and a bot's menu is
-    /// Crew's actions alone.
+    /// the window hears the read as `commands-changed`, and a bot's menu has
+    /// the skills but none of the commands.
     #[tokio::test]
     async fn commands_list_answers_a_sessions_menu_and_the_window_hears_it_change() {
         let dir = test_dir("commands-list");
@@ -5756,7 +5788,8 @@ time.sleep(600)
 
         let bot = rpc(&mut ws, 5, "commands_list", serde_json::json!({ "sessionId": sessions[1] })).await;
         let bot: proto::CommandCatalog = serde_json::from_value(bot.result.expect("catalog")).expect("catalog");
-        assert!(bot.entries.iter().all(|entry| entry.kind == "crew"), "{bot:?}");
+        let provided: Vec<_> = bot.entries.iter().filter(|entry| entry.kind != "crew").map(|entry| entry.name.as_str()).collect();
+        assert_eq!(provided, ["prototype"], "{bot:?}");
         let unknown = rpc(&mut ws, 6, "commands_list", serde_json::json!({ "sessionId": "nobody" })).await;
         assert!(!unknown.ok);
         handle.shutdown();

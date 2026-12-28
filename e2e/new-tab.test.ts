@@ -61,7 +61,7 @@ test("the field finds a chat or a place by name, and the keys open it", async ()
   await waitFor(focused, { message: "the field takes the focus" });
 
   await crew.window.keyboard.type("nothing like it");
-  await page().getByText("Nothing found").waitFor();
+  await page().getByText("No chat or place is called that").waitFor();
   await crew.window.keyboard.press("Escape");
   assert.equal(await field().inputValue(), "");
 

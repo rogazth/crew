@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capOf, isCompact, mergedReading, newStartAt, nextReading, readingSaid, tokenCount, usedShare } from "./context";
+import { isCompact, mergedReading, nextReading, readingSaid, tokenCount, usedShare } from "./context";
 
 describe("a new reading over the last", () => {
   const last = { used: 10, window: 200_000, autoCompactAt: 160_000 };
@@ -39,21 +39,6 @@ describe("a reading in words", () => {
 
   it("has no share without a window", () => {
     expect([usedShare({ used: 5 }), usedShare({ used: 5, window: 0 }), usedShare({ used: 0, window: 10 })]).toEqual([null, null, 0]);
-  });
-});
-
-/** The same cases as crewd's own (bot_episode.rs), which is what really cuts it. */
-describe("where a bot's conversation starts anew", () => {
-  it("is the least of the setting, the window and where the provider compacts", () => {
-    expect(newStartAt(200_000, { used: 0 })).toBe(200_000);
-    expect(newStartAt(1_000_000, { used: 0, window: 1_000_000 })).toBe(900_000);
-    expect(newStartAt(200_000, { used: 0, window: 128_000 })).toBe(115_200);
-    expect(newStartAt(200_000, { used: 0, window: 200_000, autoCompactAt: 167_000 })).toBe(150_300);
-    expect(newStartAt(200_000, { used: 0, window: 0, autoCompactAt: 0 })).toBe(200_000);
-  });
-
-  it("reads the setting as crewd does", () => {
-    expect([null, "", "lots", "150000", "5", "9000000"].map(capOf)).toEqual([200_000, 200_000, 200_000, 150_000, 100_000, 1_000_000]);
   });
 });
 

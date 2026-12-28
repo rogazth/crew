@@ -58,29 +58,71 @@ fn is_repo(dir: &Path) -> bool {
     dir.join(".git").exists()
 }
 
+/// The most folders one listing names; a path typed whole still goes to the rest.
+const LISTED: usize = 5000;
+/// How long a folder may take to say what is in it, and then which of those are
+/// repositories. A disk that is not there any more, as a network one, never answers.
+const LIST_WAIT: Duration = Duration::from_secs(10);
+const REPOS_WAIT: Duration = Duration::from_secs(2);
+
+/// Lists on a thread of its own, which is left behind when the disk does not answer.
 pub fn dir_list(path: &str) -> Result<DirListing, String> {
     let dir = expand(path);
     if !dir.is_absolute() {
         return Err(format!("{path}: Not an absolute path"));
     }
-    let read = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut entries: Vec<DirEntry> = read
+    let shown = dir.display().to_string();
+    let (say, heard) = std::sync::mpsc::channel();
+    let work = move || {
+        let mut listing = match list(&dir) {
+            Ok(listing) => listing,
+            Err(e) => return drop(say.send(Err(format!("{}: {e}", dir.display())))),
+        };
+        // First without them: one that is another disk's may never say it.
+        let _ = say.send(Ok(listing.clone()));
+        listing.repo = is_repo(Path::new(&listing.path));
+        for entry in &mut listing.entries {
+            entry.repo = is_repo(Path::new(&entry.path));
+        }
+        let _ = say.send(Ok(listing));
+    };
+    std::thread::Builder::new().name("dir-list".into()).spawn(work).map_err(|e| e.to_string())?;
+    let first = heard.recv_timeout(LIST_WAIT).map_err(|_| format!("{shown} doesn't answer. Its disk may be off"))??;
+    Ok(heard.recv_timeout(REPOS_WAIT).ok().and_then(Result::ok).unwrap_or(first))
+}
+
+/// The folders in `dir`, by name. One that can't be named in text is left out: it could not be asked for.
+fn list(dir: &Path) -> std::io::Result<DirListing> {
+    let dir = as_home_says(std::fs::canonicalize(dir)?);
+    let mut names: Vec<String> = std::fs::read_dir(&dir)?
         .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let child = entry.path();
-            // Followed through symlinks: a linked folder opens like any other.
-            if !std::fs::metadata(&child).ok()?.is_dir() {
-                return None;
-            }
-            Some(DirEntry {
-                name: entry.file_name().to_string_lossy().into_owned(),
-                repo: is_repo(&child),
-                path: child.to_string_lossy().into_owned(),
+        // Followed through symlinks: a linked folder opens like any other. Only a link asks more of the disk than its name.
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| {
+                kind.is_dir() || kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|to| to.is_dir())
             })
         })
+        .filter_map(|entry| entry.file_name().into_string().ok())
         .collect();
-    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
-    Ok(DirListing { repo: is_repo(&dir), path: dir.to_string_lossy().into_owned(), entries })
+    names.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+    let more = names.len() > LISTED;
+    names.truncate(LISTED);
+    let entries = names
+        .into_iter()
+        .map(|name| DirEntry { path: dir.join(&name).to_string_lossy().into_owned(), name, repo: false })
+        .collect();
+    Ok(DirListing { path: dir.to_string_lossy().into_owned(), repo: false, entries, more: more.then_some(true) })
+}
+
+/// A home that is a link is still called as `daemon_info` says it, so what is in it is seen to be.
+fn as_home_says(real: PathBuf) -> PathBuf {
+    let home = home();
+    let inside = std::fs::canonicalize(&home).ok().and_then(|at| real.strip_prefix(at).map(Path::to_path_buf).ok());
+    match inside {
+        Some(rest) if rest.as_os_str().is_empty() => home,
+        Some(rest) => home.join(rest),
+        None => real,
+    }
 }
 
 /// Makes the folder at `path`, and any above it that are missing; one that is
@@ -251,7 +293,7 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crewd-machine-{name}-{}", std::process::id()));
+        let dir = crew_core::test_dir::root().join(format!("crewd-machine-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -279,6 +321,66 @@ mod tests {
     fn a_relative_path_is_refused() {
         assert!(dir_list("code").is_err());
         assert!(dir_create("code").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_listing_says_where_it_really_is() {
+        use std::os::unix::fs::symlink;
+        let root = std::fs::canonicalize(temp("dir-real")).unwrap();
+        let odd = ["-rf", "a b", "ñandú", "שלום", "two\nlines", ".hidden", "~", "C:\\Users"];
+        for name in odd.iter().copied().chain(["deep/in"]) {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        std::fs::write(root.join("file"), "").unwrap();
+        symlink("deep", root.join("link")).unwrap();
+        symlink("round", root.join("round")).unwrap();
+        symlink("nowhere", root.join("broken")).unwrap();
+        let at = root.to_str().unwrap();
+        let up = "/..".repeat(40);
+        let deep = |rest: &str| Ok(format!("{at}{rest}"));
+        let rows: Vec<(String, Result<String, &str>)> = vec![
+            (format!("{at}/deep/in/../.."), deep("")),
+            (format!("{at}//deep/./"), deep("/deep")),
+            (format!("{at}/link/in"), deep("/deep/in")),
+            (format!("{at}{up}"), Ok("/".into())),
+            (format!("{at}/two\nlines"), deep("/two\nlines")),
+            (format!("{at}/-rf"), deep("/-rf")),
+            (format!("{at}/file"), Err("os error 20")),
+            (format!("{at}/missing"), Err("os error 2")),
+            (format!("{at}/broken"), Err("os error 2")),
+            (format!("{at}/round"), Err("os error")),
+            (format!("{at}/{}", "n".repeat(300)), Err("os error")),
+            (format!("{at}/nul\0"), Err("")),
+            ("~someone".into(), Err("Not an absolute path")),
+            ("C:\\Users".into(), Err("Not an absolute path")),
+            ("".into(), Err("Not an absolute path")),
+        ];
+        for (asked, said) in rows {
+            match (dir_list(&asked), said) {
+                (Ok(listing), Ok(path)) => assert_eq!(listing.path, path, "{asked}"),
+                (Err(why), Err(part)) => assert!(why.contains(part), "{asked}: {why}"),
+                (got, _) => panic!("{asked}: {got:?}"),
+            }
+        }
+        let names: Vec<String> = dir_list(at).unwrap().entries.into_iter().map(|entry| entry.name).collect();
+        assert!(odd.iter().all(|name| names.contains(&name.to_string())), "{names:?}");
+        assert!(names.contains(&"link".into()));
+        assert!(!["file", "round", "broken"].iter().any(|name| names.contains(&name.to_string())), "{names:?}");
+        assert_eq!(dir_list("~/..//").unwrap().path, dir_list(&format!("{}/..", home().display())).unwrap().path);
+        assert_eq!(dir_list("~").unwrap().path, home().to_string_lossy());
+    }
+
+    #[test]
+    fn a_folder_with_too_many_says_so() {
+        let root = temp("dir-many");
+        for at in 0..LISTED + 1 {
+            std::fs::create_dir(root.join(format!("{at:05}"))).unwrap();
+        }
+        let listing = dir_list(root.to_str().unwrap()).unwrap();
+        assert_eq!((listing.entries.len(), listing.more), (LISTED, Some(true)));
+        assert_eq!(listing.entries[0].name, "00000");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

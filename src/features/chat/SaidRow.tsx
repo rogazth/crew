@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Markdown } from "../../kit/Markdown";
 import { MarkdownFiles } from "../../kit/markdownFiles";
+import { MarkdownNames } from "../../kit/markdownNames";
 import { MarkdownPictures, type WrittenPicture } from "../../kit/markdownPictures";
 import { bubblesOf } from "../../lib/bubbles";
 import type { FileRef } from "../../lib/fileRefs";
@@ -10,7 +11,10 @@ import { Files } from "./Files";
 import { MessageActions } from "./MessageActions";
 import { MyWords } from "./MyWords";
 import { Offer } from "./Offer";
+import { Someone } from "./Someone";
 import { WrittenPictures } from "./WrittenPictures";
+
+const someone = (id: string, name: string) => <Someone id={id} name={name} />;
 
 /** Something that was said. A person's is a bubble on the right; a session's is words on the sheet; a bot's, bubbles on the left. */
 export function SaidRow({ sessionId, blockId, mine, bot }: { sessionId: string; blockId: string; mine: boolean; bot: boolean }) {
@@ -35,17 +39,19 @@ export function SaidRow({ sessionId, blockId, mine, bot }: { sessionId: string; 
     return (
       <MarkdownFiles value={fileIn}>
         <MarkdownPictures value={pictures}>
-          <div className="talk-bubbles">
-            {mine && files}
-            {bubbles.map((words, at) => (
-              <div key={at} className="talk-bubble">
-                <div className="talk-fill">{mine ? <MyWords text={words} /> : <Markdown text={words} growing={growing && at === bubbles.length - 1} />}</div>
-                {!growing && <MessageActions text={words} at={block.at} />}
-              </div>
-            ))}
-            {!mine && files}
-            {!mine && block.choices && <Offer sessionId={sessionId} blockId={blockId} choices={block.choices} />}
-          </div>
+          <MarkdownNames value={someone}>
+            <div className="talk-bubbles">
+              {mine && files}
+              {bubbles.map((words, at) => (
+                <div key={at} className="talk-bubble">
+                  <div className="talk-fill">{mine ? <MyWords text={words} /> : <Markdown text={words} growing={growing && at === bubbles.length - 1} />}</div>
+                  {!growing && <MessageActions text={words} at={block.at} />}
+                </div>
+              ))}
+              {!mine && files}
+              {!mine && block.choices && <Offer sessionId={sessionId} blockId={blockId} choices={block.choices} />}
+            </div>
+          </MarkdownNames>
         </MarkdownPictures>
       </MarkdownFiles>
     );
@@ -53,11 +59,13 @@ export function SaidRow({ sessionId, blockId, mine, bot }: { sessionId: string; 
   return (
     <MarkdownFiles value={fileIn}>
       <MarkdownPictures value={pictures}>
-        <div className="talk-text">
-          {text.trim() && <Markdown text={text} growing={growing} />}
-          {files}
-          {text.trim() && !growing && <MessageActions text={text} at={block.at} />}
-        </div>
+        <MarkdownNames value={someone}>
+          <div className="talk-text">
+            {text.trim() && <Markdown text={text} growing={growing} />}
+            {files}
+            {text.trim() && !growing && <MessageActions text={text} at={block.at} />}
+          </div>
+        </MarkdownNames>
       </MarkdownPictures>
     </MarkdownFiles>
   );

@@ -222,7 +222,7 @@ mod tests {
     }
 
     fn scratch(files: &[(&str, &str)]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("crew-search-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-search-{}", uuid::Uuid::new_v4()));
         for (name, text) in files {
             let path = dir.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

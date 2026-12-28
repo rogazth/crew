@@ -1147,7 +1147,7 @@ mod tests {
         // A script named after the marker, rather than `exec -a`: that is a
         // bashism, and /bin/sh is dash on most Linux.
         let marker = format!("crew_pty_race_{}", std::process::id());
-        let script = std::env::temp_dir().join(format!("{marker}.sh"));
+        let script = crate::test_dir::root().join(format!("{marker}.sh"));
         // No `exec`: the shell has to stay, because its command line is what
         // carries the marker that pgrep looks for.
         std::fs::write(&script, "sleep 30\n").expect("write marker script");
@@ -1216,7 +1216,7 @@ mod tests {
     // left working must not stop at a full terminal.
     #[test]
     fn a_terminal_runs_on_once_its_window_goes() {
-        let counter = std::env::temp_dir().join(format!("crew_pty_unwatched_{}", std::process::id()));
+        let counter = crate::test_dir::root().join(format!("crew_pty_unwatched_{}", std::process::id()));
         let script = format!("i=0; while true; do i=$((i+1)); echo $i > {}; printf '%01000d' 0; done", counter.display());
         let host = PtyHost::new();
         let id = "session:unwatched".to_string();
@@ -1661,7 +1661,7 @@ mod tests {
     /// groups in the registry the agents share.
     #[test]
     fn a_terminal_is_on_the_registry_while_its_group_lives() {
-        let dir = std::env::temp_dir().join(format!("crew-pty-registry-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-pty-registry-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("agent-groups.json");
         let host = PtyHost::with_registry(Arc::new(crate::agent_groups::Registry::new(path.clone())));
@@ -1683,7 +1683,7 @@ mod tests {
     /// the app that opened the window was started with.
     #[test]
     fn a_terminal_names_its_daemons_data_dir() {
-        let out = std::env::temp_dir().join(format!("crew-pty-datadir-{}", uuid::Uuid::new_v4()));
+        let out = crate::test_dir::root().join(format!("crew-pty-datadir-{}", uuid::Uuid::new_v4()));
         let host = PtyHost::new();
         let script = format!("printf %s \"$CREW_DATA_DIR\" > {:?}", out.to_string_lossy());
         host.spawn("t".into(), "/".into(), vec!["/bin/sh".into(), "-c".into(), script], 80, 24, None).expect("spawn");

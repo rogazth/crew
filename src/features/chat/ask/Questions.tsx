@@ -22,7 +22,6 @@ export function Questions({ id, block, problem, onReply }: AskProps & { id: stri
   const go = (by: 1 | -1) => changeAnswers(id, (held) => ({ step: held.step + by }));
   return (
     <AskCard
-      icon="asks"
       title={seen(question.question)}
       problem={problem}
       aside={

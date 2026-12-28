@@ -9,7 +9,7 @@ export function buildMenu({ quitAndStopEverything }: Actions): Menu {
       label: "Crew",
       submenu: [
         { role: "about" },
-        { label: "Check for Updates", click: checkFromMenu },
+        { label: "Check for updates", click: checkFromMenu },
         { type: "separator" },
         { role: "hide" },
         { role: "hideOthers" },
@@ -18,7 +18,7 @@ export function buildMenu({ quitAndStopEverything }: Actions): Menu {
         { role: "quit" },
         // Quit leaves crewd running with the processes and agents it holds;
         // this stops them too.
-        { label: "Quit Crew and Stop Everything", click: quitAndStopEverything },
+        { label: "Quit and stop everything", click: quitAndStopEverything },
       ],
     },
     {

@@ -12,12 +12,16 @@ const SHOWN = 10;
 export function LastRuns({ id, timeZone }: { id: string; timeZone: string | undefined }) {
   const runs = useRoutinesAsked((state) => state.runs[id]);
   useEffect(() => watchRuns(id), [id]);
-  if (!runs) return null;
-  if (runs.list.length === 0) return <Note>No runs yet</Note>;
+  return runs && <RunList runs={runs.list} told={runs.told} timeZone={timeZone} />;
+}
+
+/** `told`: what each delivered is kept, so one with nothing had nothing to say. */
+export function RunList({ runs, told, timeZone }: { runs: readonly RoutineRun[]; told: boolean; timeZone: string | undefined }) {
+  if (runs.length === 0) return <Note>No runs yet</Note>;
   return (
     <Card role="list" aria-label="Last runs">
-      {runs.list.slice(0, SHOWN).map((run) => (
-        <Run key={run.id} run={run} told={runs.told} timeZone={timeZone} />
+      {runs.slice(0, SHOWN).map((run) => (
+        <Run key={run.id} run={run} told={told} timeZone={timeZone} />
       ))}
     </Card>
   );
@@ -33,8 +37,8 @@ function Run({ run, told, timeZone }: { run: RoutineRun; told: boolean; timeZone
     sized.observe(words);
     return () => sized.disconnect();
   };
-  const { text, when, word } = runSaid(run, told, timeZone);
-  const said = <span ref={watch} className={`leading-5 text-t1 wrap-anywhere whitespace-pre-line ${whole ? "" : "line-clamp-2"}`}>{text}</span>;
+  const { text, when, word, failed } = runSaid(run, told, timeZone);
+  const said = <span ref={watch} className={`leading-5 ${failed && !word ? "text-bad" : "text-t1"} wrap-anywhere whitespace-pre-line ${whole ? "" : "line-clamp-2"}`}>{text}</span>;
   return (
     <div role="listitem" className="mx-2.5 flex items-start gap-3 py-2 shadow-[0_-1px_var(--line)] first:shadow-none">
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -52,7 +56,7 @@ function Run({ run, told, timeZone }: { run: RoutineRun; told: boolean; timeZone
           <Spinner />
         </span>
       )}
-      {word && <span className={`flex-none text-small leading-5 font-medium ${word === "Failed" ? "text-bad" : "text-t3"}`}>{word}</span>}
+      {word && <span className={`flex-none text-small leading-5 font-medium ${failed ? "text-bad" : "text-t3"}`}>{word}</span>}
     </div>
   );
 }

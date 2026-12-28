@@ -1,9 +1,10 @@
 import { Popover } from "@base-ui/react/popover";
 import { useState } from "react";
 import { Button } from "../../kit/Button";
-import { Icon } from "../../kit/Icon";
+import { FileIcon } from "../../kit/FileIcon";
 import { IconButton } from "../../kit/IconButton";
 import { PopCard } from "../../kit/PopCard";
+import { LINE } from "../../kit/popup";
 import type { DownloadInfo } from "../../lib/browser/bridge";
 import { downloadStatus, isRunning, overallProgress, progressOf } from "../../lib/browser/downloads";
 import { browserHost } from "../../lib/host";
@@ -49,7 +50,7 @@ function List() {
           <Download key={info.id} info={info} />
         ))}
       </div>
-      <span className="mx-2 my-1 h-px flex-none bg-line" />
+      <span className={LINE} />
       <Button small look="quiet" className="self-end" disabled={list.every((info) => isRunning(info) || info.state === "held")} onClick={forgetFinished}>
         Clear
       </Button>
@@ -71,9 +72,7 @@ function Download({ info }: { info: DownloadInfo }) {
   const failed = problem || state === "interrupted";
   return (
     <div className="flex flex-none items-center gap-2.5 rounded-r2 py-1.5 pr-1 pl-2">
-      <span className="text-t3">
-        <Icon name="file" />
-      </span>
+      <FileIcon name={filename} size={18} />
       <button type="button" disabled={!done} title={filename} className="flex min-w-0 flex-1 flex-col rounded-r1 text-left enabled:hover:[&>span:first-child]:underline" onClick={() => act("open")}>
         <span className={`max-w-full truncate leading-5 decoration-[var(--faint)] underline-offset-2 ${done || running || held ? "" : "text-t3"}`}>{filename || "Download"}</span>
         {running && <Progress done={progressOf(info)} />}

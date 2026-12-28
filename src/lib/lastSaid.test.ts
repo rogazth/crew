@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block } from "./blocks";
-import { answerOf, askOf, failureOf } from "./lastSaid";
+import { answerOf, askOf, failureOf, saidLast } from "./lastSaid";
 
 const block = (role: Block["role"], text: string, more: Partial<Block> = {}): Block => ({ id: text, role, text, ...more });
 
@@ -31,4 +31,21 @@ it("says what it waits for: the last thing it asked that nobody answered", () =>
   expect(askOf([approval("npm publish"), approval("ls", "allow")])).toEqual({ kind: "approval", text: "Asks for permission: npm publish" });
   expect(askOf([block("question", "Refunds", { question: { requestId: 2, questions: [{ id: "q", header: "Refunds", question: "Allow them?", options: [] } as never] } })])).toEqual({ kind: "needs-input", text: "Asks: Allow them?" });
   expect(askOf([approval("ls", "allow")])).toBeNull();
+});
+
+describe("the last thing said", () => {
+  it("is of whoever said it", () => {
+    expect(saidLast([block("user", "go"), block("assistant", "**Done**"), block("tool", "ls")], false)).toBe("Done");
+    expect(saidLast([block("assistant", "Old"), block("user", "go on")], true)).toBe("You: go on");
+  });
+
+  it("is no note of a turn, but what was sent in it", () => {
+    expect(saidLast([block("user", "go"), block("assistant", "Looking"), block("tool", "ls")], true)).toBe("You: go");
+    expect(saidLast([block("user", "go"), block("assistant", "Here", { sent: true }), block("assistant", "Looking")], true)).toBe("Here");
+    expect(saidLast([block("assistant", "Here", { sent: true }), block("assistant", "Note"), block("assistant", "NO_REPLY")], false)).toBe("Here");
+  });
+
+  it("is not what another bot wrote, and may be further back", () => {
+    expect(saidLast([block("tool", "ls"), block("user", "a letter", { hidden: true })], false)).toBeNull();
+  });
 });

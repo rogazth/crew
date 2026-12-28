@@ -1,12 +1,10 @@
-import { Menu } from "@base-ui/react/menu";
 import type { ReactNode } from "react";
-import { MenuLine, MenuPopup } from "../kit/Menu";
-import { ITEM } from "../kit/popup";
+import { MenuItem, MenuLine, MenuPopup } from "../kit/Menu";
 import { findIn } from "../state/chatFind";
 import { useFresh } from "../state/fresh";
-import { openProfile, talkTo } from "../state/profiles";
+import { openProfile } from "../state/profiles";
 import { useSessions } from "../state/sessions";
-import { canReopen, closes, closeTab, moveTab, reopenTab, stripOf, useTabs, type Closing, type Tab, type TabSide } from "../state/tabs";
+import { canReopen, closes, closeTab, moveTab, reopenTab, stripOf, useTabs, type Closing, type TabSide } from "../state/tabs";
 
 /** What a right click on a tab opens. It moves a tab without dragging it, too. */
 export function TabMenu({ workspaceId, side, on }: { workspaceId: string; side: TabSide; on: string }) {
@@ -16,14 +14,14 @@ export function TabMenu({ workspaceId, side, on }: { workspaceId: string; side: 
   const blank = on === "new";
   const other = side === "middle" ? "right" : "middle";
   const close = (closing: Closing, name: string) => (
-    // A new tab alone would only leave another.
-    <Item off={!strip.tabs.some(closes(strip, on, closing)) || (blank && strip.tabs.length === 1)} onClick={() => closeTab(workspaceId, side, on, closing)}>
+    // A new tab alone in the middle would only leave another. On the right it closes that side.
+    <Item off={!strip.tabs.some(closes(strip, on, closing)) || (side === "middle" && blank && strip.tabs.length === 1)} onClick={() => closeTab(workspaceId, side, on, closing)}>
       {name}
     </Item>
   );
   return (
     <MenuPopup>
-      <OfBot workspaceId={workspaceId} tab={tab} />
+      {tab?.kind === "session" && <OfBot workspaceId={workspaceId} sessionId={tab.sessionId} />}
       {tab?.kind === "session" && <OfChat workspaceId={workspaceId} sessionId={tab.sessionId} />}
       {close("it", "Close")}
       {close("others", "Close others")}
@@ -40,21 +38,10 @@ export function TabMenu({ workspaceId, side, on }: { workspaceId: string; side: 
   );
 }
 
-/** From a bot's chat, to who it is; and from there, to its chat. */
-function OfBot({ workspaceId, tab }: { workspaceId: string; tab: Tab | undefined }) {
-  const id = tab?.kind === "session" || tab?.kind === "profile" ? tab.sessionId : "";
-  const bot = useSessions((state) => state.rows[id]?.kind === "bot");
-  if (!bot) return null;
-  return (
-    <>
-      {tab?.kind === "session" ? (
-        <Item onClick={() => openProfile(workspaceId, id)}>Profile</Item>
-      ) : (
-        <Item onClick={() => talkTo(workspaceId, id)}>Message</Item>
-      )}
-      {tab?.kind === "profile" && <MenuLine />}
-    </>
-  );
+/** What there is of a bot, from its chat. */
+function OfBot({ workspaceId, sessionId }: { workspaceId: string; sessionId: string }) {
+  const bot = useSessions((state) => state.rows[sessionId]?.kind === "bot");
+  return bot && <Item onClick={() => openProfile(workspaceId, sessionId)}>Profile</Item>;
 }
 
 function OfChat({ workspaceId, sessionId }: { workspaceId: string; sessionId: string }) {
@@ -71,8 +58,8 @@ function OfChat({ workspaceId, sessionId }: { workspaceId: string; sessionId: st
 
 function Item({ off = false, onClick, children }: { off?: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <Menu.Item disabled={off} onClick={onClick} className={ITEM}>
+    <MenuItem disabled={off} onClick={onClick}>
       {children}
-    </Menu.Item>
+    </MenuItem>
   );
 }

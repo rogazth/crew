@@ -25,7 +25,7 @@ export function openSigned(envelope: unknown, spki = UPDATE_PUBLIC_KEY): string 
   }
   const bytes = Buffer.from(signature, "base64");
   if (bytes.length !== 64 || !verify(null, Buffer.from(manifest, "utf8"), keyOf(spki), bytes)) {
-    throw new Error("latest.signed.json is not signed by Crew's release key");
+    throw new Error("latest.signed.json is not signed with the release key");
   }
   return manifest;
 }

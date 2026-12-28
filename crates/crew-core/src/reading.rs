@@ -62,7 +62,7 @@ mod tests {
     use crate::store::Store;
 
     fn store() -> (std::path::PathBuf, Store) {
-        let dir = std::env::temp_dir().join(format!("crew-reading-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-reading-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(dir.join("crew.sqlite3")).unwrap();
         (dir, store)

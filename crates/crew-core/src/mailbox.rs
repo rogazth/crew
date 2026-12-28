@@ -1403,13 +1403,13 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-mailbox-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-mailbox-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
 
     fn session(store: &Store, name: &str) -> String {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).expect("root");
         let workspace = crate::workspace::create(store, format!("w-{name}"), root.to_string_lossy().into()).expect("workspace");
         crate::session::create(
@@ -1820,7 +1820,7 @@ mod tests {
     /// puts it back in the box; a delivered one stays delivered.
     #[test]
     fn a_letter_claimed_by_a_turn_that_never_ended_goes_back_in_the_box() {
-        let dir = std::env::temp_dir().join(format!("crew-mailbox-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-mailbox-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         let (to, lost, done) = {
@@ -1848,7 +1848,7 @@ mod tests {
     /// the test carries seven claimed letters (no other test reopens with that many) and finds the line by them.
     #[test]
     fn letters_put_back_at_startup_are_counted_in_the_trace() {
-        let dir = std::env::temp_dir().join(format!("crew-mailbox-trace-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-mailbox-trace-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
         {

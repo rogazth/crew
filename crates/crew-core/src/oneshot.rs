@@ -183,7 +183,7 @@ mod tests {
     /// A CLI that is a script: it writes its arguments, environment and stdin to
     /// `$DIR/seen.*` and then runs `body`.
     fn fake(body: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("crew-oneshot-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-oneshot-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("cli");
         std::fs::write(

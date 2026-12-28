@@ -1,20 +1,25 @@
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { ahead, useAhead } from "../../../kit/ahead";
 import { useSettings } from "../../../state/settings";
 import { useWorkspaces } from "../../../state/workspaces";
+import type { Shared } from "./sections";
 
-const page = ahead(() => import("./WorkspaceSettingsPage"));
+const DIALOG = ahead(() => import("./WorkspaceDialog"));
 
-/** The settings of the workspace on screen, over the window's middle and its right side. `alone`: the sidebar is out of sight, and the way back with it. */
-export function WorkspaceSettings({ alone }: { alone: boolean }) {
-  const open = useSettings((state) => state.open && state.of === "workspace");
-  const workspaceId = useWorkspaces((state) => state.activeId);
-  useAhead(page);
+/** The settings of the workspace on screen, over the window. `shared`: the sections that are the app's own settings seen from it. */
+export function WorkspaceSettings({ shared }: { shared: Shared }) {
+  const at = useWorkspaces((state) => state.activeId);
+  const open = useSettings((state) => state.open && state.of === "workspace") && at !== null;
+  // They are still seen as they go, and so may the workspace.
+  const [seen, setSeen] = useState<string | null>(null);
+  if (open && at !== seen) setSeen(at);
+  useAhead(DIALOG);
+  useAhead(shared.connectors);
+  useAhead(shared.machines);
   return (
-    open &&
-    workspaceId && (
+    seen && (
       <Suspense>
-        <page.Part key={workspaceId} workspaceId={workspaceId} alone={alone} />
+        <DIALOG.Part key={seen} open={open} workspaceId={seen} shared={shared} />
       </Suspense>
     )
   );

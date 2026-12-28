@@ -53,7 +53,7 @@ mod tests {
 
     #[test]
     fn a_request_is_remembered_per_caller_and_the_first_write_wins() {
-        let dir = std::env::temp_dir().join(format!("crew-requests-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-requests-{}", uuid::Uuid::new_v4()));
         let store = Store::open(dir.join("crew.sqlite3")).expect("store");
         assert!(get(&store, "a", "r1").unwrap().is_none());
         put(&store, "a", "r1", "delegate", &json!({ "id": "one" })).unwrap();

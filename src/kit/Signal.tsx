@@ -19,9 +19,14 @@ export function Spinner({ className = "text-t3" }: { className?: string }) {
   );
 }
 
-/** The light on a chat, only for what wants the person or is at work. Blue: it waits for you. Red: it stopped. */
+/** The light on a chat, only for what wants the person or is at work. Blue: it waits for you. Red: it stopped. Both are as large as the ring, so one
+ *  over another they share a centre. */
 export function Signal({ light }: { light: "asks" | "stopped" | "working" }) {
   if (light === "working") return <Spinner />;
   const asks = light === "asks";
-  return <span role="img" aria-label={asks ? "Waiting for you" : "Stopped"} className={`block size-[7px] rounded-full ${asks ? "bg-info" : "bg-bad"}`} />;
+  return (
+    <span role="img" aria-label={asks ? "Waiting for you" : "Stopped"} className="grid size-[13px] flex-none place-items-center">
+      <span className={`size-[7px] rounded-full ${asks ? "bg-info" : "bg-bad"}`} />
+    </span>
+  );
 }

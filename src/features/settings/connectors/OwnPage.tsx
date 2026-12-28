@@ -11,6 +11,7 @@ import { connect, leave, useFlows } from "../../../state/connecting";
 import { useConnectorList } from "../../../state/connectorList";
 import { goInSettings } from "../../../state/settings";
 import { useWorkspaces } from "../../../state/workspaces";
+import { placesAtFirst } from "./errand";
 import { FlowState } from "./FlowState";
 import { back } from "./inside";
 import { WorkspacePicks } from "./WorkspacePicks";
@@ -20,7 +21,7 @@ import { placesSaid } from "./words";
 export function OwnPage() {
   const [typed, setTyped] = useState("");
   const [name, setName] = useState("");
-  const [workspaces, setWorkspaces] = useState<string[] | null>(null);
+  const [workspaces, setWorkspaces] = useState(placesAtFirst);
   const url = addressIn(typed);
   const key = url ? keyOfSource({ kind: "address", url, name: null }) : "";
   const flow = useFlows((flows) => flows[key]);
@@ -48,7 +49,7 @@ export function OwnPage() {
       >
         <Form>
           <FormField name="Address">
-            <Field autoFocus type="text" inputMode="url" placeholder="https://mcp.example.com/mcp" value={typed} readOnly={locked} onChange={(event) => setTyped(event.target.value)} />
+            <Field autoFocus type="text" inputMode="url" placeholder="Web address of the connector" value={typed} readOnly={locked} onChange={(event) => setTyped(event.target.value)} />
           </FormField>
           <FormField name="Name">
             <Field placeholder={fallback || "Optional"} maxLength={80} value={name} readOnly={locked} onChange={(event) => setName(event.target.value)} />
@@ -77,13 +78,13 @@ function Where({ value, locked, onChange }: { value: string[] | null; locked: bo
   if (list.length < 2) return null;
   return (
     <div className="grid justify-items-start gap-2">
-      <span className="leading-5 font-medium text-t1">Use it in</span>
+      <span className="leading-5 font-medium text-t1">Workspaces</span>
       <Popover.Root>
         <Popover.Trigger render={<Button disabled={locked} />}>
           {placesSaid(value, list)}
           <Icon name="chevron-down" size={14} className="text-t3" />
         </Popover.Trigger>
-        <PopCard label="Use it in" className="w-64">
+        <PopCard label="Workspaces" className="w-64">
           <WorkspacePicks value={value} onChange={onChange} />
         </PopCard>
       </Popover.Root>

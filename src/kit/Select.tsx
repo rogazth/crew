@@ -1,10 +1,12 @@
 import { Select as Base } from "@base-ui/react/select";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Icon } from "./Icon";
+import { closesBehind } from "./closesBehind";
 import { Glide } from "./Glide";
-import { ITEM, POPUP } from "./popup";
+import { Lead, MenuHead } from "./Menu";
+import { FIELD, FIELD_MORE, ITEM, POPUP } from "./popup";
 
-export type Option<T extends string> = { value: T; label: string; picture?: ReactNode };
+export type Option<T extends string> = { value: T; label: string; picture?: ReactNode; /** What it and those after it are, over it. */ head?: string; /** Why it can't be chosen, in the place of its mark. */ off?: string | null };
 
 type SelectProps<T extends string> = {
   label: string;
@@ -24,27 +26,34 @@ export function Select<T extends string>({ label, options, value, disabled = fal
     <Base.Root value={value} disabled={disabled} modal={false} onValueChange={(next) => next !== null && onChange(next)}>
       <Base.Trigger
         aria-label={label}
-        className={`flex h-8 min-w-0 items-center gap-2 rounded-r2 bg-card px-2.5 text-left shadow-lift transition-shadow duration-120 data-disabled:opacity-60 data-popup-open:shadow-field ${className ?? ""}`}
+        className={`${FIELD} ${className ?? ""}`}
       >
-        {chosen?.picture}
+        {chosen?.picture && <span className="flex-none text-quiet">{chosen.picture}</span>}
         <span className={`min-w-0 flex-1 truncate ${chosen ? "text-t1" : "text-t3"}`}>{chosen?.label ?? hint}</span>
-        <Icon name="chevron-down" size={14} className="text-t3" />
+        <Icon name="chevron-down" size={14} className={FIELD_MORE} />
       </Base.Trigger>
       <Base.Portal>
         <Base.Positioner alignItemWithTrigger={false} align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
-          <Base.Popup className={`${POPUP} min-w-[min(var(--anchor-width),224px)]`}>
-            <Base.List className="relative flex max-h-72 flex-col overflow-y-auto outline-none [scrollbar-width:none] [&>[data-glide]]:w-full!">
+          <Base.Popup ref={closesBehind} className={`${POPUP} min-w-[min(var(--anchor-width),224px)]`}>
+            <Base.List className="relative flex max-h-72 flex-col gap-px overflow-y-auto outline-none [scrollbar-width:none] [&>[data-glide]]:w-full!">
               <Glide />
               {options.map((option) => (
-                <Base.Item key={option.value} value={option.value} className={`${ITEM} pl-2.5`}>
-                  {option.picture}
-                  <Base.ItemText className="min-w-0 flex-1 truncate">{option.label}</Base.ItemText>
-                  <span className="w-4 flex-none">
-                    <Base.ItemIndicator>
-                      <Icon name="check" size={15} />
-                    </Base.ItemIndicator>
-                  </span>
-                </Base.Item>
+                <Fragment key={option.value}>
+                  {option.head && <MenuHead>{option.head}</MenuHead>}
+                  <Base.Item value={option.value} disabled={Boolean(option.off)} className={ITEM}>
+                    <Lead>{option.picture}</Lead>
+                    <Base.ItemText className="min-w-0 flex-1 truncate">{option.label}</Base.ItemText>
+                    {option.off ? (
+                      <span className="flex-none pl-3 text-label text-t3">{option.off}</span>
+                    ) : (
+                      <span className="w-3.5 flex-none">
+                        <Base.ItemIndicator>
+                          <Icon name="check" size={14} />
+                        </Base.ItemIndicator>
+                      </span>
+                    )}
+                  </Base.Item>
+                </Fragment>
               ))}
             </Base.List>
           </Base.Popup>

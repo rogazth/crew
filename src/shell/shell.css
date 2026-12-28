@@ -30,7 +30,7 @@
   background: var(--ground);
 }
 
-.win[data-mac] {
+.win[data-buttons] {
   --lights: 64px;
 }
 
@@ -208,32 +208,6 @@
   translate: -100%;
 }
 
-/* A workspace being made is drawn line on line where the sidebar is: one gives way to the other in its place (MakingSide.tsx). */
-.win[data-over="new"] .win-turn > :is(:first-child, :last-child) {
-  translate: none;
-  transition:
-    opacity 200ms var(--ease),
-    visibility 0s;
-}
-.win[data-over="new"][data-settings] .win-turn > :first-child,
-.win[data-over="new"]:not([data-settings]) .win-turn > :last-child {
-  opacity: 0;
-  transition-delay: 0s, 200ms;
-}
-.making-later {
-  opacity: 0.5;
-}
-.making-part {
-  transition:
-    opacity 200ms var(--ease),
-    translate 200ms var(--ease);
-
-  @starting-style {
-    opacity: 0;
-    translate: 0 4px;
-  }
-}
-
 .win-panel {
   right: 0;
   width: var(--pi);
@@ -365,6 +339,7 @@
 /* The sidebar, off, shown over the window while the pointer is on it. It is the same sheet, 8 to the right, so pinning it moves no row
    but by those 8. */
 .win[data-side="off"]:not([data-peek="no"]) .win-side {
+  --card: var(--raised);
   z-index: 8;
   padding-bottom: 8px;
 }
@@ -407,6 +382,14 @@
 .win-head {
   flex: none;
   height: calc(var(--cy) + 26px);
+}
+/* With no buttons of a Mac's window over it, the sidebar's first line is the window's own, up to the switch. While it is shown over the
+   window the switch is at its left, and it stays under it. */
+.win:not([data-buttons], [data-peek="yes"], [data-peek="leaving"]) .win-side .win-head {
+  height: calc(var(--cy) - 14px);
+}
+.win:not([data-buttons], [data-peek="yes"], [data-peek="leaving"]) .win-side .win-first {
+  margin-right: 32px;
 }
 
 .win-strip {
@@ -461,18 +444,19 @@
   flex: 1;
   timeline-scope: --win-tabs;
   --over: max(0px, var(--full) + var(--gap, 0px) - (100% - 30px)); /* of the box: worked out where it is used */
+  --past: max(0px, var(--tabs) + var(--gap, 0px) - (100% - 30px)); /* less what closed tabs left (tabLayout.ts, Held) */
 }
 .win-tabs {
   position: absolute;
-  inset: 0 28px 0 -2px; /* 2 at each end for a tab's shadow (tabLayout.ts, INSET) */
+  inset: 0 26px 0 -4px; /* 4 at each end for a tab's light with the keys (tabLayout.ts, INSET) */
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-inline: 2px;
+  padding-inline: 4px;
   overflow: auto hidden;
   overscroll-behavior: contain;
   scrollbar-width: none;
-  --over: max(0px, var(--full) + var(--gap, 0px) - (100% - 4px));
+  --over: max(0px, var(--full) + var(--gap, 0px) - (100% - 8px));
   --faded-before: min(var(--tabs-before), var(--over));
   --faded-after: min(var(--tabs-after), var(--over));
   mask-image: linear-gradient(
@@ -491,11 +475,27 @@
     0% 40px,
     calc(100% - 40px) 100%;
 }
+/* Of a tab that goes under a fade there is, at the end, a bit of a letter: with less than 24 of it left to see, none of it shows. */
+.win-tabs > [data-tab] {
+  animation:
+    win-tab-gone 1ms linear both reverse,
+    win-tab-gone 1ms linear both;
+  animation-timeline: view(x);
+  animation-range:
+    entry 48px entry 60px,
+    exit calc(100% - 60px) exit calc(100% - 48px);
+  animation-composite: replace, accumulate;
+}
+@keyframes win-tab-gone {
+  to {
+    opacity: 0;
+  }
+}
 .win-tabs-arrow {
   position: absolute;
   top: calc(50% - 11px);
   right: 30px;
-  width: min(22px, var(--over) * 22);
+  width: min(22px, var(--past) * 22);
   overflow: hidden;
   visibility: hidden;
   animation: win-tabs-arrow 1ms linear both reverse;
@@ -505,6 +505,7 @@
 .win-tabs-arrow[data-back] {
   right: auto;
   left: 0;
+  width: min(22px, var(--over) * 22);
   scale: -1 1;
   animation-direction: normal;
   animation-range: 0% 40px;
@@ -562,7 +563,7 @@
   visibility: hidden;
 }
 .win-tabs > [data-leaves] {
-  opacity: 0;
+  opacity: 0 !important; /* over what the scroll says of it */
 }
 .win-held {
   position: absolute;
@@ -600,6 +601,11 @@
   -webkit-app-region: drag;
 }
 .no-drag {
+  -webkit-app-region: no-drag;
+}
+/* While a menu, a card or a dialog is open nothing drags the window: on a Mac the system keeps the press of a region that does, the page never hears
+   it, and what a press outside closes would stay. */
+:root:has(:is(.floats, [role="dialog"])[data-open], .sheet) :is(.win-head, .win-strip) {
   -webkit-app-region: no-drag;
 }
 
@@ -654,8 +660,8 @@
   right: 8px;
 }
 /* What is over the foot, and not the foot: that one glides there from the middle of the page. The panel's comes after the middle's, which it lies over. */
-.win-main .chat:not([data-fresh]) > :first-child,
-.win[data-panel="over"] .win-panel .chat:not([data-fresh]) > :first-child {
+.win-main .chat:not([data-fresh]) > :nth-child(1 of :not(.chat-door)),
+.win[data-panel="over"] .win-panel .chat:not([data-fresh]) > :nth-child(1 of :not(.chat-door)) {
   anchor-name: --chat-body;
 }
 

@@ -2808,7 +2808,7 @@ CONTROL = os.path.join(HERE, "claude-control.log")
 LAUNCH = os.path.join(HERE, "claude-launch.log")
 INPUT = os.path.join(HERE, "claude-input.log")
 MCP = os.path.join(HERE, "claude-mcp.log")
-with open(LAUNCH, "a") as f: f.write(json.dumps({"argv": args, "pid": os.getpid(), "cwd": os.getcwd(), "env": {"CREW_TOKEN": os.environ.get("CREW_TOKEN", ""), "CLAUDE_CODE_PROMPT_CACHE_TTL": os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL", ""), "CLAUDE_CODE_AUTO_COMPACT_WINDOW": os.environ.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW")}}) + "\n")
+with open(LAUNCH, "a") as f: f.write(json.dumps({"argv": args, "pid": os.getpid(), "cwd": os.getcwd(), "env": {"CREW_TOKEN": os.environ.get("CREW_TOKEN", ""), "CLAUDE_CODE_PROMPT_CACHE_TTL": os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL", ""), "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL": os.environ.get("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", ""), "CLAUDE_CODE_AUTO_COMPACT_WINDOW": os.environ.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW")}}) + "\n")
 sid = args[args.index("--resume") + 1] if "--resume" in args else args[args.index("--session-id") + 1]
 replay = "--replay-user-messages" in args
 spare = [False]
@@ -3240,7 +3240,7 @@ while True:
         crate::trace::capture::install();
         let turns = TurnHost::test_new();
         turns.test_agents().set_events(Arc::new(Fanout(turns.clone())));
-        let dir = std::env::temp_dir().join(format!("crew-st-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-st-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let (fake, log) = fake_opencode(&dir);
         turns.override_binary("opencode", fake.clone());
@@ -3850,10 +3850,11 @@ while True:
         assert_eq!(episode.turns, 2);
     }
 
-    /// A subagent's Claude is launched on a five minute cache, and compacts
+    /// A subagent's Claude is launched on an hour's cache, its own subagents
+    /// included, and compacts
     /// where a session of the user's does: Crew sets no window of its own.
     #[test]
-    fn a_claude_subagent_is_launched_on_a_short_cache_and_with_no_compact_window() {
+    fn a_claude_subagent_is_launched_on_an_hours_cache_and_with_no_compact_window() {
         let w = world();
         w.turns.override_binary("claude", fake_claude(&w.dir));
         w.turns.override_claude_home(w.dir.join("home"));
@@ -3862,7 +3863,8 @@ while True:
         w.wait(&parent, started["id"].as_str().unwrap(), json!({}));
         let launches = launched(&w.dir.join("claude-launch.log"));
         assert_eq!(launches.len(), 1, "{launches:?}");
-        assert_eq!(launches[0]["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"], "5m", "{launches:?}");
+        assert_eq!(launches[0]["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"], "1h", "{launches:?}");
+        assert_eq!(launches[0]["env"]["CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"], "1h", "{launches:?}");
         assert_eq!(launches[0]["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], Value::Null, "{launches:?}");
     }
 
@@ -3929,7 +3931,7 @@ while True:
     }
 
     /// Cold and large, an episode is cut: a new process on a new
-    /// conversation, and the chat says why. Cold and small, it carries on,
+    /// conversation, and the transcript keeps why. Cold and small, it carries on,
     /// from Claude's own file when its process is gone; with the file gone
     /// too, it is cut.
     #[test]
@@ -3938,11 +3940,7 @@ while True:
         let bot = claude_bot(&w);
         let log = w.dir.join("claude-launch.log");
         let notes = |w: &World| -> Vec<String> {
-            w.blocks(&bot.id)
-                .into_iter()
-                .map(|block| block.text)
-                .filter(|text| text.starts_with("New session") || text.starts_with("Started fresh"))
-                .collect()
+            w.blocks(&bot.id).into_iter().map(|block| block.text).filter(|text| text.starts_with("New session")).collect()
         };
         w.type_to(&bot, "one", None, None);
         w.settle(&bot.id);
@@ -3977,10 +3975,7 @@ while True:
         let launches = launched(&log);
         assert_eq!(launches.len(), 4, "{launches:?}");
         assert!(after_flag(&launches[3], "--resume").is_none(), "{launches:?}");
-        assert_eq!(
-            notes(&w).last().map(String::as_str),
-            Some("Started fresh because the earlier conversation is no longer available.")
-        );
+        assert_eq!(notes(&w).last().map(String::as_str), Some("New session: the earlier conversation is no longer available."));
     }
 
     /// A bot's idle process goes when its cache's window closes, not after
@@ -4487,17 +4482,94 @@ if context:
         assert_eq!(launched(&log).len(), 1, "a list started a CLI");
     }
 
-    /// A bot's menu is Crew's actions alone, whatever its folder holds: its
-    /// persona must not see the user's skills, and no CLI is asked.
+    /// A bot's menu has the skills its own CLI would: with no process up it is
+    /// asked on a bot's settings, without the user's, and what it says does
+    /// not stand for the folder's sessions. No command of the CLI's is in it.
     #[test]
-    fn a_bots_menu_is_crews_actions_alone() {
+    fn a_bots_menu_is_crews_actions_and_the_skills_of_its_own_cli() {
         let w = world();
-        let bot = w.session("bot", "helper", "ask");
-        let id = bot.session_id().unwrap().to_string();
+        let heard = hear_commands(&w);
+        let id = claude_bot(&w).id;
+        w.turns.override_binary("claude", fake_menu_claude(&w.dir));
+        let skill = [("prototype".to_string(), "skill".to_string())];
         let menu = w.turns.commands_list(&id).expect("menu");
-        assert!(!menu.entries.is_empty() && menu.entries.iter().all(|entry| entry.kind == "crew"), "{menu:?}");
+        assert_eq!(provider_entries(&menu), skill);
+        assert!(menu.entries.iter().any(|entry| entry.name == "model"), "{menu:?}");
+        assert!(!menu.entries.iter().any(|entry| entry.name == "reload"), "a bot has no reload");
+        assert_eq!(provider_entries(&w.turns.commands_list(&id).expect("menu")), skill);
+        let launches = launched(&w.dir.join("menu-launch.log"));
+        assert_eq!(launches.len(), 1, "{launches:?}");
+        let argv: Vec<_> = launches[0]["argv"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(argv.contains(&"--setting-sources=project,local"), "{argv:?}");
         assert!(!w.turns.commands().holds("claude", &w.dir.to_string_lossy()));
+        {
+            let heard = heard.lock().unwrap();
+            assert_eq!(heard.iter().map(|change| change.session_id.as_str()).collect::<Vec<_>>(), [id.as_str()]);
+            assert_eq!(provider_entries(&heard[0].catalog), skill);
+        }
         assert!(w.turns.commands_list("nobody").is_err());
+    }
+
+    /// A bot's running CLI keeps its menu as a session's does, and each change
+    /// reaches the windows with the skills alone.
+    #[test]
+    fn a_bots_menu_follows_what_its_running_cli_says() {
+        let w = world();
+        let heard = hear_commands(&w);
+        let bot = claude_bot(&w);
+        w.type_to(&bot, "one", None, None);
+        w.settle(&bot.id);
+        let skill = [("prototype".to_string(), "skill".to_string())];
+        assert_eq!(provider_entries(&w.turns.commands_list(&bot.id).expect("menu")), skill);
+        {
+            let heard = heard.lock().unwrap();
+            let last = heard.last().expect("a push");
+            assert_eq!((last.session_id.as_str(), provider_entries(&last.catalog).as_slice()), (bot.id.as_str(), &skill[..]));
+        }
+        // Read again: a plugin brought a skill of its own.
+        let menu = w.turns.commands_reload(&bot.id).expect("reload");
+        let two = [skill[0].clone(), ("fresh".to_string(), "skill".to_string())];
+        assert_eq!(provider_entries(&menu), two);
+        assert_eq!(provider_entries(&heard.lock().unwrap().last().expect("a push").catalog), two);
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1, "a list started a CLI");
+    }
+
+    /// A skill the user invokes reaches a bot's CLI as a session's does, the
+    /// slash opening the last block: straight away, and from the box when it
+    /// came mid-turn. A command does not, by either way. Neither the menu nor
+    /// the skill opens or cuts an episode.
+    #[test]
+    fn a_skill_sent_to_a_bot_reaches_claude_and_leaves_its_episode_alone() {
+        let w = world();
+        let bot = claude_bot(&w);
+        w.type_to(&bot, "one", None, None);
+        w.settle(&bot.id);
+        let episode = || crate::bot_episode::get(w.turns.store(), &bot.id).expect("read").expect("an episode");
+        let (conversation, began) = (w.row(&bot.id).provider_session_id, episode().started_at);
+        w.turns.commands_list(&bot.id).expect("menu");
+        assert_eq!(episode().turns, 1);
+
+        w.type_with(&bot, "look at it /prototype now", None, &["prototype"], None, None);
+        w.settle(&bot.id);
+        w.type_to(&bot, "SLEEP 2", None, None);
+        until_claude_turn(&w, &bot.id);
+        let queued = w.type_with(&bot, "/prototype again", None, &["prototype"], None, None);
+        assert_eq!(queued.delivery.as_deref(), Some("queued"), "a skill is not steered");
+        until("the queue went over", || w.queue(&bot.id).is_empty() && !w.turns.is_running(&bot.id));
+        w.settle(&bot.id);
+        w.type_to(&bot, "SLEEP 2", None, None);
+        until_claude_turn(&w, &bot.id);
+        w.type_with(&bot, "/compact", Some("compact"), &[], None, None);
+        until("the queue went over", || w.queue(&bot.id).is_empty() && !w.turns.is_running(&bot.id));
+        w.settle(&bot.id);
+
+        let last: Vec<String> = w.claude_inputs().into_iter().map(|blocks| blocks.last().expect("a block").1.clone()).collect();
+        assert_eq!(last.len(), 6, "{last:?}");
+        assert_eq!((last[1].as_str(), last[3].as_str()), ("/prototype now", "/prototype again"));
+        assert!(!last[5].starts_with('/') && last[5].ends_with("/compact"), "a bot ran a command: {last:?}");
+        assert_eq!(w.row(&bot.id).provider_session_id, conversation);
+        assert_eq!((episode().started_at, episode().turns), (began, 6));
+        assert_eq!(launched(&w.dir.join("claude-launch.log")).len(), 1, "one process served them all");
     }
 
     /// A Claude that answers `initialize` and `reload_skills`, and logs how it
@@ -5088,13 +5160,13 @@ time.sleep(600)
         assert!(w.blocks(&id).is_empty(), "{:?}", w.blocks(&id));
     }
 
-    /// A bot reads its folder when its session starts, so a reload has nothing
-    /// to read and starts nothing; nor does a CLI that lists nothing. Neither
-    /// writes in the transcript.
+    /// A reload of a bot with no process reads its skills with a CLI of its
+    /// own, as a session's does. One of a CLI that lists nothing starts
+    /// nothing. Neither writes in the transcript.
     #[test]
-    fn a_reload_of_a_bot_or_a_cli_with_no_listing_starts_nothing_and_says_nothing() {
+    fn a_reload_of_a_bot_or_of_a_cli_with_no_listing_says_nothing() {
         let w = world();
-        w.turns.override_binary("claude", w.dir.join("absent").to_string_lossy().into_owned());
+        w.turns.override_binary("claude", fake_menu_claude(&w.dir));
         let bot = session::create(
             w.turns.store(),
             w.workspace.clone(),
@@ -5108,7 +5180,7 @@ time.sleep(600)
         .expect("bot")
         .id;
         let menu = w.turns.commands_reload(&bot).expect("reload");
-        assert!(menu.entries.iter().all(|entry| entry.kind == "crew"), "{menu:?}");
+        assert_eq!(provider_entries(&menu), [("prototype".to_string(), "skill".to_string())]);
         assert!(!menu.entries.iter().any(|entry| entry.name == "reload"), "a bot has no reload");
         assert!(w.blocks(&bot).is_empty());
 
@@ -7365,7 +7437,7 @@ time.sleep(600)
     #[test]
     fn files_sent_to_the_user_are_kept_and_shown_with_the_message() {
         let w = world();
-        let dir = std::env::temp_dir().join(format!("crew-sent-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-sent-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let chart = dir.join("chart.png");
         std::fs::write(
@@ -8002,7 +8074,7 @@ time.sleep(600)
         assert!(refused.contains("Add one in the workspace’s settings"), "{refused}");
         assert!(folders.lock().unwrap().is_empty());
 
-        let shop = std::env::temp_dir().join(format!("crew-st-shop-{}", uuid::Uuid::new_v4()));
+        let shop = crate::test_dir::root().join(format!("crew-st-shop-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&shop).expect("shop");
         assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&shop).status().expect("git").success());
         let repo = crate::placement::link(store, &w.workspace, &shop.to_string_lossy()).expect("linked");
@@ -10961,9 +11033,8 @@ time.sleep(600)
     /// The unit-test binary does not speak `--mcp`. `crewd` from this build does.
     fn crewd_for_live_tests() -> String {
         let exe = std::env::current_exe().expect("exe");
-        let crewd = exe.parent().and_then(|deps| deps.parent()).map(|dir| dir.join("crewd")).expect("target dir");
-        assert!(crewd.is_file(), "build crewd before a live grok test: cargo build -p crewd ({crewd:?})");
-        crewd.to_string_lossy().into_owned()
+        let crewd = exe.ancestors().map(|dir| dir.join("crewd")).find(|file| file.is_file());
+        crewd.expect("build crewd before a live grok test: cargo build -p crewd").to_string_lossy().into_owned()
     }
 
     fn live_grok_user(w: &World, autonomy: &str) -> Session {

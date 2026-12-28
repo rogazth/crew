@@ -47,7 +47,7 @@ fn has_chrome() -> bool {
 fn daemon(name: &str) -> Daemon {
     // Short: the bridge's socket path has to fit in SUN_LEN.
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|at| at.subsec_nanos()).unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("cob-{name}-{}-{nanos}", std::process::id()));
+    let dir = crew_core::test_dir::root().join(format!("cob-{name}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let pty = PtyHost::new();
     let store = Store::open(dir.join("crew.sqlite3")).expect("store");
@@ -422,7 +422,8 @@ impl Drop for Tls {
 }
 
 fn tls_site() -> Option<Tls> {
-    let dir = std::env::temp_dir().join(format!("cob-tls-{}-{}", std::process::id(), Instant::now().elapsed().subsec_nanos()));
+    let dir =
+        crew_core::test_dir::root().join(format!("cob-tls-{}-{}", std::process::id(), Instant::now().elapsed().subsec_nanos()));
     std::fs::create_dir_all(&dir).ok()?;
     std::fs::write(dir.join("index.html"), "<!doctype html><title>staging</title><p>staging ok").ok()?;
     let quiet = || std::process::Stdio::null();

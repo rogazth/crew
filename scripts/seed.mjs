@@ -11,7 +11,7 @@
 // Re-running wipes the directory and seeds it again. Build the daemon first:
 // cargo build -p crewd.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,16 @@ if (!existsSync(join(REPO, "target/debug/crewd"))) {
 rmSync(DATA, { recursive: true, force: true });
 mkdirSync(REPOS, { recursive: true });
 mkdirSync(TREES, { recursive: true });
+
+// Its crewds run turns and probe the CLIs: with a home of the profile's own they find none of the person's. design-env.mjs puts the
+// fakes there after.
+if (process.env.CREW_REAL_PROVIDERS !== "1") {
+  const home = join(DATA, "home");
+  mkdirSync(join(home, "bin"), { recursive: true });
+  symlinkSync(process.execPath, join(home, "bin/node"));
+  for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) delete process.env[name];
+  Object.assign(process.env, { HOME: home, PATH: [join(home, ".local/bin"), join(home, "bin"), "/usr/local/bin", "/usr/bin", "/bin"].join(":"), SHELL: "/bin/bash", CREW_SANDBOX: "1" });
+}
 
 const git = (cwd, ...args) =>
   execFileSync("git", args, {

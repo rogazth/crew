@@ -231,7 +231,7 @@ function transcriptBlocks(count) {
 
 const daemon = spawn(join(REPO, "target/debug/crewd"), [`--data-dir=${DATA}`], {
   stdio: ["pipe", "pipe", "pipe"],
-  env: { ...process.env, HOME: HOME_DIR, CREW_SANDBOX: "1", CREW_MISSING_PROVIDERS: "claude,codex,opencode,grok" },
+  env: { ...process.env, HOME: HOME_DIR, PATH: "/usr/local/bin:/usr/bin:/bin", CREW_SANDBOX: "1", CREW_MISSING_PROVIDERS: "claude,codex,opencode,grok" },
 });
 daemon.stderr.on("data", (chunk) => process.env.SEED_VERBOSE && process.stderr.write(`[crewd] ${chunk}`));
 const info = await new Promise((resolve, reject) => {

@@ -1729,13 +1729,13 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-tools-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-tools-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
 
     fn workspace(store: &Store) -> String {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).expect("root");
         crate::workspace::create(store, "w".into(), root.to_string_lossy().into()).expect("workspace").id
     }
@@ -1788,6 +1788,7 @@ mod tests {
             user_seen: 0,
             last_event: None,
             last_message: None,
+            turn: None,
         })
     }
 

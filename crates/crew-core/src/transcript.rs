@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crew_protocol::{Block, HarnessEvent, LastMessage, MessagePage, ToolDetail, ToolStatus};
+use crew_protocol::{Block, HarnessEvent, LastMessage, MessagePage, SessionTurn, ToolDetail, ToolStatus};
 use tokio::task::AbortHandle;
 
 use crate::blocks::apply_event;
 use crate::last_message;
+use crate::live_turn;
 use crate::reading::Lane;
 use crate::session;
 use crate::store::{now_millis, Store};
@@ -26,6 +27,8 @@ const MAX_WINDOW: u32 = 500;
 pub trait TranscriptEvents: Send + Sync {
     fn apply(&self, session_id: &str, seq: u64, event: &HarnessEvent);
     fn status(&self, session_id: &str, status: &str, provider_session_id: Option<&str>, updated_at: i64);
+    /// A subagent began a turn, is at another step of it, or ended it.
+    fn turn(&self, _session_id: &str, _turn: Option<&SessionTurn>) {}
 }
 
 /// Where a transcript's blocks are.
@@ -64,6 +67,8 @@ struct Live {
     last: Option<LastMessage>,
     /// A bot talks: what it wrote between calls is not a message.
     bot: bool,
+    /// A subagent: whoever lists it is told of its turn.
+    child: bool,
 }
 
 impl Live {
@@ -123,6 +128,7 @@ impl TranscriptHub {
     pub fn forget(&self, session_id: &str) {
         let mut map = self.lock();
         map.remove(session_id);
+        self.store.live_turns().remove(session_id);
         self.forgotten.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -204,6 +210,7 @@ impl TranscriptHub {
         };
         let session = session::get(&self.store, session_id.to_string()).ok().flatten();
         let bot = session.as_ref().is_some_and(|row| row.kind == "bot");
+        let child = session.as_ref().is_some_and(|row| row.kind == "child");
         let status = session.map(|row| row.status).unwrap_or_else(|| "idle".into());
         let working = status == "working" || status == "needs-input";
         let last = last_message::latest(&blocks, bot, working);
@@ -211,6 +218,7 @@ impl TranscriptHub {
             held,
             asked: Instant::now(),
             bot,
+            child,
             last,
             blocks,
             working,
@@ -442,16 +450,26 @@ impl TranscriptHub {
             &event,
             HarnessEvent::UserMessage { hidden, from_bot: None, .. } if *hidden != Some(true)
         );
-        let (seq, emit_event) = self.with_row(session_id, |row| {
+        let (seq, emit_event, turn) = self.with_row(session_id, |row| {
+            let mut event = event;
+            if let HarnessEvent::SessionNote { message, kind } = &mut event {
+                if row.bot && crate::bot_episode::is_of_the_conversation(message) {
+                    *kind = Some(crew_protocol::NoteKind::Quiet);
+                }
+            }
             row.blocks = apply_event(std::mem::take(&mut row.blocks), event.clone());
             // Here and not in `apply_event`: a history read from a CLI's file is applied long after it happened.
             time_tool(&mut row.blocks, &event, now_millis());
             row.seq += 1;
             row.dirty = true;
-            (row.seq, event.clone())
+            let turn = if row.child { self.step_on(session_id, &row.blocks, &event) } else { None };
+            (row.seq, event, turn)
         });
         if let Some(events) = self.events() {
             events.apply(session_id, seq, &emit_event);
+            if let Some(turn) = turn {
+                events.turn(session_id, Some(&turn));
+            }
         }
         if flush_now {
             self.flush(session_id);
@@ -492,19 +510,56 @@ impl TranscriptHub {
 
     pub fn set_status(&self, session_id: &str, status: &str, provider_session_id: Option<&str>) {
         let _ = session::set_status(&self.store, session_id.to_string(), status.to_string());
-        self.with_row(session_id, |row| {
+        let updated_at = now_millis();
+        let turn = self.with_row(session_id, |row| {
             row.status = status.to_string();
             row.working = status == "working" || status == "needs-input";
+            if row.child {
+                self.turn_on(session_id, row.working, updated_at)
+            } else {
+                None
+            }
         });
-        let updated_at = now_millis();
         if let Some(events) = self.events() {
             events.status(session_id, status, provider_session_id, updated_at);
+            if let Some(turn) = turn {
+                events.turn(session_id, turn.as_ref());
+            }
         }
         // A turn that is over makes a message of its last words.
         if status != "working" && status != "needs-input" {
             self.flush(session_id);
             self.announce(session_id);
         }
+    }
+
+    /// The turn a subagent began, or the end of the one it was on; `None` when neither.
+    fn turn_on(&self, session_id: &str, working: bool, now: i64) -> Option<Option<SessionTurn>> {
+        let mut turns = self.store.live_turns();
+        if !working {
+            return turns.remove(session_id).map(|_| None);
+        }
+        if turns.contains_key(session_id) {
+            return None;
+        }
+        let turn = SessionTurn { started_at: now, step: None };
+        turns.insert(session_id.to_string(), turn.clone());
+        Some(Some(turn))
+    }
+
+    /// The turn, if `event` put it at another step.
+    fn step_on(&self, session_id: &str, blocks: &[Block], event: &HarnessEvent) -> Option<SessionTurn> {
+        let mut turns = self.store.live_turns();
+        let turn = turns.get_mut(session_id)?;
+        if !live_turn::may_move(event, blocks.last(), turn.step.as_ref()) {
+            return None;
+        }
+        let step = live_turn::step(blocks)?;
+        if turn.step.as_ref() == Some(&step) {
+            return None;
+        }
+        turn.step = Some(step);
+        Some(turn.clone())
     }
 
     /// Tells whoever shows the session that its last message is another one. A routine's run is in no list.
@@ -682,9 +737,26 @@ mod tests {
     use crew_protocol::{ApprovalResolution, BlockRole};
 
     fn tmp_store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-transcript-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-transcript-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&dir);
         Store::open(dir.join("crew.sqlite3")).expect("store")
+    }
+
+    /// A bot is the same one whatever happens to the conversation behind it: its chat does not say so. A
+    /// session's does.
+    #[test]
+    fn a_compaction_is_quiet_in_a_bots_chat_only() {
+        let store = tmp_store();
+        let workspace = crate::workspace::create(&store, "w".into(), std::env::temp_dir().to_string_lossy().into()).unwrap();
+        let hub = TranscriptHub::new(store.clone());
+        for (kind, said) in [("bot", crew_protocol::NoteKind::Quiet), ("terminal", crew_protocol::NoteKind::Note)] {
+            let [workspace, kind, name, provider, model, effort, autonomy] =
+                [&workspace.id, kind, "A", "claude", "m", "", "ask"].map(String::from);
+            let id = crate::session::create(&store, workspace, kind.clone(), name, provider, model, effort, autonomy).unwrap().id;
+            let message = crate::prompt_state::COMPACTED.to_string();
+            hub.apply(&id, HarnessEvent::SessionNote { message, kind: Some(crew_protocol::NoteKind::Note) });
+            assert_eq!(hub.window(&id, None, None).blocks[0].kind, Some(said), "{kind}");
+        }
     }
 
     #[test]
@@ -747,6 +819,113 @@ mod tests {
         assert_eq!(hear(), []);
         let listed = session::list(&store, session::get(&store, id.clone()).unwrap().unwrap().workspace_id).unwrap();
         assert_eq!(listed[0].last_message.as_ref().map(|last| last.from.as_str()), Some("agent"));
+    }
+
+    /// A list of subagents says since when each works and at what, and hears of it only when it changes.
+    #[test]
+    fn a_subagents_turn_is_told_step_by_step() {
+        #[derive(Default)]
+        struct Heard(Mutex<Vec<Option<SessionTurn>>>);
+        impl TranscriptEvents for Heard {
+            fn apply(&self, _: &str, _: u64, _: &HarnessEvent) {}
+            fn status(&self, _: &str, _: &str, _: Option<&str>, _: i64) {}
+            fn turn(&self, _: &str, turn: Option<&SessionTurn>) {
+                self.0.lock().unwrap().push(turn.cloned());
+            }
+        }
+        let store = tmp_store();
+        let bot = super::review_tests::bot(&store);
+        let child = super::review_tests::bot(&store);
+        store
+            .with(|conn| {
+                conn.execute("UPDATE sessions SET kind = 'child', bot_id = NULL, parent_id = ?1 WHERE id = ?2", [&bot, &child])
+            })
+            .unwrap();
+        let heard = Arc::new(Heard::default());
+        let hub = TranscriptHub::new(store.clone());
+        hub.set_events(heard.clone());
+        let hear = || std::mem::take(&mut *heard.0.lock().unwrap());
+        let listed = || session::get_listed(&store, child.clone()).unwrap().unwrap().turn;
+        let command = |output: Option<&str>| ToolDetail::Command {
+            command: "cargo test".into(),
+            description: Some("Run the tests".into()),
+            exit_code: None,
+            output: output.map(str::to_string),
+        };
+        let start = |call: &str| HarnessEvent::ToolStarted {
+            call_id: call.into(),
+            name: "Bash".into(),
+            title: "cargo test".into(),
+            detail: Some(command(None)),
+        };
+        let end = |call: &str| HarnessEvent::ToolUpdated {
+            call_id: call.into(),
+            title: None,
+            status: Some(ToolStatus::Completed),
+            detail: Some(command(Some("ok"))),
+        };
+
+        hub.set_status(&bot, "working", None);
+        hub.apply(&bot, start("b1"));
+        assert_eq!(hear(), []);
+
+        hub.append_user(&child, "test it", false, None, None);
+        hub.set_status(&child, "working", None);
+        let began = listed().expect("a turn");
+        assert_eq!((hear(), began.step.clone()), (vec![Some(began.clone())], None));
+
+        hub.apply(&child, HarnessEvent::ReasoningDelta { text: "Let me".into() });
+        hub.apply(&child, HarnessEvent::ReasoningDelta { text: " see".into() });
+        let told = hear();
+        assert_eq!(told.len(), 1, "{told:?}");
+        let step = told[0].as_ref().unwrap().step.as_ref().unwrap();
+        assert_eq!((step.role.clone(), step.text.as_str()), (crew_protocol::BlockRole::Reasoning, ""));
+
+        // Two calls at once: the first runs until it ends. Asking for permission is part of the turn.
+        hub.apply(&child, start("c1"));
+        hub.apply(&child, start("c2"));
+        hub.set_status(&child, "needs-input", None);
+        hub.set_status(&child, "working", None);
+        hub.apply(&child, end("c1"));
+        hub.apply(&child, end("c2"));
+        let told: Vec<_> = hear().into_iter().map(|turn| turn.unwrap()).collect();
+        let calls: Vec<_> = told.iter().map(|turn| turn.step.as_ref().unwrap().tool.as_ref().unwrap()).collect();
+        assert_eq!(calls.iter().map(|tool| tool.call_id.as_str()).collect::<Vec<_>>(), ["c1", "c2"]);
+        assert_eq!(calls[0].detail, Some(command(None)));
+        assert!(told.iter().all(|turn| turn.started_at == began.started_at));
+        assert_eq!(listed().as_ref(), told.last());
+
+        hub.set_status(&child, "done", None);
+        assert_eq!((hear(), listed()), (vec![None], None));
+    }
+
+    #[test]
+    fn an_unnamed_session_is_listed_by_what_was_first_said_in_it() {
+        let store = tmp_store();
+        let workspace = crate::workspace::create(&store, "w".into(), std::env::temp_dir().to_string_lossy().into()).unwrap();
+        let name = session::PLACEHOLDER_NAME.to_string();
+        let id = session::create(
+            &store,
+            workspace.id,
+            "terminal".into(),
+            name.clone(),
+            "claude".into(),
+            "m".into(),
+            "".into(),
+            "ask".into(),
+        )
+        .unwrap()
+        .id;
+        let listed = || session::get_listed(&store, id.clone()).unwrap().unwrap().name;
+        assert_eq!(listed(), name);
+        let hub = TranscriptHub::new(store.clone());
+        hub.append_user(&id, "**Fix** the [login](https://x.y)\nand be quick", false, None, None);
+        hub.append_user(&id, "and the footer", false, None, None);
+        assert_eq!(listed(), "Fix the login");
+        // Unnamed still, so the provider's name takes over.
+        assert_eq!(session::get(&store, id.clone()).unwrap().unwrap().name, name);
+        session::adopt_answered_title(&store, id.clone(), "Login fix".into()).unwrap();
+        assert_eq!(listed(), "Login fix");
     }
 
     #[test]
@@ -885,13 +1064,13 @@ mod review_tests {
     use crate::store::Store;
 
     pub(super) fn tmp_store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-flush-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-flush-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&dir);
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
 
     pub(super) fn bot(store: &Store) -> String {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         let _ = std::fs::create_dir_all(&root);
         let workspace = crate::workspace::create(store, "w".into(), root.to_string_lossy().into()).unwrap();
         crate::session::create(
@@ -973,13 +1152,13 @@ mod window_tests {
     use crew_protocol::BlockRole;
 
     fn tmp_store() -> Store {
-        let dir = std::env::temp_dir().join(format!("crew-window-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::root().join(format!("crew-window-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&dir);
         Store::open(dir.join("crew.sqlite3")).expect("store")
     }
 
     pub(super) fn bot(store: &Store) -> String {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = crate::test_dir::root().join(uuid::Uuid::new_v4().to_string());
         let _ = std::fs::create_dir_all(&root);
         let workspace = crate::workspace::create(store, "w".into(), root.to_string_lossy().into()).unwrap();
         crate::session::create(
@@ -1148,6 +1327,7 @@ mod cost_tests {
             status: ToolStatus::Completed,
             detail: Some(ToolDetail::Command {
                 command: format!("echo {n}"),
+                description: None,
                 exit_code: Some(0),
                 output: Some("x".repeat(2048)),
             }),
@@ -1219,6 +1399,7 @@ mod window_review {
             status: ToolStatus::Completed,
             detail: Some(ToolDetail::Command {
                 command: format!("echo {n}"),
+                description: None,
                 exit_code: Some(0),
                 output: Some("x".repeat(2048)),
             }),
