@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { Button } from "../../../kit/Button";
+import { useMedia } from "../../../kit/useMedia";
 import { knows } from "../../../lib/client/registry";
-import { ON_PHONE } from "../../../lib/phoneHost";
+import { PHONE as A_PHONE } from "../../../lib/media";
 import { PRETENDS } from "../../../lib/pretend";
 import { codeAsked, turnPhoneOn, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
 import { goInSettings, useSettings } from "../../../state/settings";
@@ -17,8 +18,9 @@ export function OnPhone() {
   const status = usePhoneStatus();
   const off = useMainOff();
   const button = useAfter();
+  const here = useMedia(A_PHONE);
   // On the phone one has them already.
-  if (ON_PHONE || (door !== null && !PRETENDS && !knows(door, "phone_on"))) return null;
+  if (here || (door !== null && !PRETENDS && !knows(door, "phone_on"))) return null;
   const show = () => {
     codeAsked();
     goInSettings(PHONE);

@@ -35,6 +35,7 @@ import type { InstallInput, InstallStep, ManualRemote, RemoteUpdateResult, Remot
 import type { AppInfo } from "./appInfo";
 import type { ReleaseList, UpdateState } from "./update";
 import type { TraceHost } from "./trace";
+import { matches, TOUCH } from "./media";
 import { ON_PHONE, phoneDaemonInfo, phoneMachines } from "./phoneHost";
 
 export type OpenOptions = { multiple?: boolean; directory?: boolean };
@@ -379,10 +380,13 @@ const clicks = new Set<(target: NotificationTarget | null) => void>();
 /** A browser's banners, by what they are about, so seeing it can close them. */
 const shown = new Map<string, Notification>();
 
+/** A phone's browser has the word and no page may make one. A computer's may, wherever the page is from. */
+const hasBanners = () => typeof Notification !== "undefined" && !matches(TOUCH);
+
 export async function notify(banner: Banner): Promise<BannerResult> {
   const host = crewHost();
   if (host) return host.notify(banner);
-  if (typeof Notification === "undefined" || ON_PHONE) return "unsupported";
+  if (!hasBanners()) return "unsupported";
   if (Notification.permission === "denied") return "blocked";
   if (Notification.permission !== "granted") {
     if (!allowed) {
@@ -423,7 +427,7 @@ export function beep(): void {
 export async function notificationStatus(): Promise<BannerState> {
   const host = crewHost();
   if (host) return host.notifications.status();
-  if (typeof Notification === "undefined" || ON_PHONE) return "unsupported";
+  if (!hasBanners()) return "unsupported";
   return Notification.permission === "denied" ? "blocked" : Notification.permission === "granted" ? "shown" : "unknown";
 }
 
