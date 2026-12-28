@@ -7,7 +7,7 @@ import { envsOf, isOnMachine, linkOf, newIdOf, placeSession, reconnect, startOf,
 import { isOff } from "../lib/envText";
 import { failureText } from "../lib/failure";
 import type { Choice } from "../lib/models";
-import { dealAgain, dealHand, isTaken } from "../lib/newBot";
+import { dealFace, isTaken } from "../lib/newBot";
 import type { Session } from "../lib/types";
 import { sayArriving } from "./arriving";
 import { awayText } from "./away";
@@ -27,9 +27,11 @@ export type BotDraft = {
   /** Which one: another is started after it. */
   id: string;
   workspaceId: string;
-  /** Its face, among those there are to choose. */
   face: Face;
-  hand: Face[];
+  /** The one it came with. */
+  was: Face;
+  /** Its face is being made. */
+  facing: boolean;
   name: string;
   /** What it does: its instructions. */
   does: string;
@@ -52,7 +54,7 @@ const SHUT: NewBot = { draft: null, making: false, problem: null };
 
 /** Its dialog is open still after a reload, with what was typed, and not once Crew is opened again. */
 export const useNewBot = create<NewBot>()(
-  persist((): NewBot => SHUT, { name: "crew:new-bot", version: 1, storage: createJSONStorage(() => sessionStorage), partialize: ({ draft }) => ({ draft }) }),
+  persist((): NewBot => SHUT, { name: "crew:new-bot", version: 2, storage: createJSONStorage(() => sessionStorage), partialize: ({ draft }) => ({ draft }) }),
 );
 const { getState: get, setState: set } = useNewBot;
 
@@ -74,14 +76,11 @@ function offNow(envId: string): string | null {
   return link && isOff(link) ? awayText(envId) : null;
 }
 
-/** The faces of a workspace's bots. */
-export const facesIn = (workspaceId: string): Face[] => facesOf(useSessions.getState().lists[workspaceId]?.bots ?? []);
-
 function begin(workspaceId: string): BotDraft {
   const { installed } = agentsOn(useAgents.getState(), startOf(workspaceId).env);
   const choice = { ...(pickWhere(installed) ?? pickWhere(null)!), autonomy: firstAccess() };
-  const hand = dealHand(facesIn(workspaceId));
-  return { id: crypto.randomUUID(), workspaceId, face: hand[0]!, hand, name: "", does: "", choice, guess: true, envId: null };
+  const face = dealFace(facesOf(useSessions.getState().lists[workspaceId]?.bots ?? []));
+  return { id: crypto.randomUUID(), workspaceId, face, was: face, facing: false, name: "", does: "", choice, guess: true, envId: null };
 }
 
 /** Opens the dialog a bot is made in. */
@@ -93,11 +92,6 @@ export function newBot(workspaceId: string) {
 export function changeDraft(change: Partial<Omit<BotDraft, "id" | "workspaceId">>) {
   const { draft, making } = get();
   if (draft && !making) set({ draft: { ...draft, ...change }, problem: null });
-}
-
-export function dealFaces() {
-  const { draft } = get();
-  if (draft) changeDraft({ hand: dealAgain(draft.hand, draft.face, facesIn(draft.workspaceId)) });
 }
 
 export function chooseFor(change: (choice: Choice) => Choice) {

@@ -13,11 +13,14 @@ import { useChatMachine, useUnlistedChat } from "../../state/chatMachine";
 import { wakeMachines } from "../../state/machines";
 import { newBot, useBotNames } from "../../state/newBots";
 import { placeBot, usePinned } from "../../state/pinned";
-import { closeProfile, discardInProfile, goFromProfile, leaveMemory, shutProfile, stayInProfile, wentFromProfile, type Profile } from "../../state/profiles";
+import { changeProfile, closeProfile, discardInProfile, goFromProfile, leaveMemory, shutProfile, stayInProfile, wentFromProfile, type Profile } from "../../state/profiles";
 import { useSessions } from "../../state/sessions";
+import { FaceHead, FacePage } from "../face/FacePage";
+import { useFacePage } from "../face/useFacePage";
 import { BotFields } from "./BotFields";
 import { goToChat } from "./go";
 import { Memory } from "./Memory";
+import { useFaceEdit } from "./useFaceEdit";
 import { useRunning } from "./useRunning";
 
 /** What a bot is called, its face, what it runs with, and the ways to what it knows, what it made and what it does by itself. */
@@ -31,6 +34,9 @@ export default function BotDialog({ open, profile }: { open: boolean; profile: P
   const names = useBotNames(workspaceId).split("\n");
   const taken = profile.name !== null && isTaken(profile.name, names.toSpliced(names.indexOf(known ?? ""), 1));
   const main = known !== undefined && at === "all";
+  const { edit, locked } = useFaceEdit(profile);
+  const { page, lands } = useFacePage(open, main && profile.facing && !locked);
+  const leaveFace = () => changeProfile({ facing: false });
   return (
     <Dialog
       open={open}
@@ -38,13 +44,21 @@ export default function BotDialog({ open, profile }: { open: boolean; profile: P
       width={480}
       tall={568}
       steady
-      head={<DialogTitle>{name.is ?? "Bot"}</DialogTitle>}
-      foot={main && <Foot workspaceId={workspaceId} sessionId={sessionId} name={known} problem={taken ? "There is already a bot with that name" : (profile.problem ?? running.problem)} />}
-      onLeave={(escape) => (escape && at === "memory" ? leaveMemory() : closeProfile())}
+      head={page ? <FaceHead {...edit} onBack={leaveFace} /> : <DialogTitle>{name.is ?? "Bot"}</DialogTitle>}
+      foot={main && !page && <Foot workspaceId={workspaceId} sessionId={sessionId} name={known} problem={taken ? "There is already a bot with that name" : (profile.problem ?? running.problem)} />}
+      onLeave={(escape) => (escape && page ? leaveFace() : escape && at === "memory" ? leaveMemory() : closeProfile())}
       asks={{ on: profile.asking !== null, question: "Discard changes?", onStay: stayInProfile, onDiscard: discardInProfile }}
       goesOn={wentFromProfile}
     >
-      {known === undefined ? open && <Unlisted workspaceId={workspaceId} /> : at === "memory" ? <Memory key={sessionId} profile={profile} name={known} /> : <BotFields key={sessionId} profile={profile} name={known} taken={taken} running={running} />}
+      {known === undefined ? (
+        open && <Unlisted workspaceId={workspaceId} />
+      ) : at === "memory" ? (
+        <Memory key={sessionId} profile={profile} name={known} />
+      ) : page ? (
+        <FacePage {...edit} />
+      ) : (
+        <BotFields key={sessionId} profile={profile} name={known} taken={taken} running={running} edit={edit} faceLocked={locked} lands={lands} />
+      )}
     </Dialog>
   );
 }

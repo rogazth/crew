@@ -12,8 +12,8 @@ const LOOKS = ["smile", "natural", "curious", "surprise"] as const;
 
 const WHITE = "#ffffff";
 const BLACK = "#000000";
-/** A body and its eyes: white on what is deep, black on what is pale. */
-const HUES = {
+/** A body and its eyes: white on what is deep, black on what is pale. One more may be added, and no bot has it until it is chosen. */
+export const HUES = {
   coral: ["#ff6a5b", WHITE],
   tomato: ["#ef3e2a", WHITE],
   tangerine: ["#ff8417", WHITE],
@@ -34,9 +34,10 @@ const HUES = {
   berry: ["#c92a6b", WHITE],
   cocoa: ["#97643c", WHITE],
   sand: ["#e6c49a", BLACK],
+  slate: ["#7f858f", WHITE],
 } as const satisfies Record<string, readonly [Hex, Hex]>;
 
-type Hue = keyof typeof HUES;
+export type Hue = keyof typeof HUES;
 
 const SET: readonly (readonly [Face["shape"], readonly `${Hue} ${Coat}`[]])[] = [
   ["circle", ["coral plush", "sky flat", "lilac plush", "lime sticker", "cocoa plush", "teal flat"]],
@@ -66,9 +67,6 @@ export const BLOUB_SET: readonly Face[] = SET.flatMap(([shape, pairs]) =>
 
 /** The same seed is the same face, on every machine and after every update. */
 export const bloubOf = (seed: string): Face => BLOUB_SET[hashOf(seed) % BLOUB_SET.length]!;
-
-/** Whether two are told apart at a glance: neither the same shape nor the same colour. */
-export const areApart = (one: Face, other: Face): boolean => one.shape !== other.shape && one.body !== other.body;
 
 /** Whether two would be taken for one another. */
 export const areAlike = (one: Face, other: Face): boolean => one.shape === other.shape && one.body === other.body;

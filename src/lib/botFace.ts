@@ -29,6 +29,8 @@ const MARK = "bloub:";
  */
 export const writeFace = (face: Face): string => MARK + [...NAMED, ...TINTS].map((part) => `${part}=${face[part]}`).join(",");
 
+export const isSameFace = (one: Face, other: Face): boolean => writeFace(one) === writeFace(other);
+
 /** A bot's face, by what is kept of it: its parts, a seed from before they were, or nothing, and then it is by its id. A part that can't be read is as by its id too. */
 export function readFace(id: string, kept: string | undefined): Face {
   if (!kept?.startsWith(MARK)) return bloubOf(kept ?? id);

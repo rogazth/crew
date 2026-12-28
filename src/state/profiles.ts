@@ -1,7 +1,9 @@
 import { create } from "zustand";
+import type { Face } from "../lib/botFace";
 import { failureText } from "../lib/failure";
 import { tidy } from "../lib/memory";
 import { changeBot } from "./botEdit";
+import { faceNow, giveFace } from "./faces";
 import { toField } from "./fieldFocus";
 import { keepThroughReload } from "./keepThroughReload";
 import { useSessions } from "./sessions";
@@ -18,6 +20,10 @@ export type Profile = {
   at: "all" | "memory";
   /** Its memory was just come back from: the keys go to what opens it. */
   back: boolean;
+  /** Its face is being made. */
+  facing: boolean;
+  /** The face it had as these were opened, once it has another. */
+  was: Face | null;
   query: string;
   writing: Writing | null;
   /** What is typed over its name, and why it could not be that. Null: nothing is. */
@@ -27,7 +33,7 @@ export type Profile = {
   asking: (() => void) | null;
 };
 
-const START = { at: "all", back: false, query: "", writing: null, name: null, problem: null, asking: null } as const;
+const START = { at: "all", back: false, facing: false, was: null, query: "", writing: null, name: null, problem: null, asking: null } as const;
 
 /** The bot whose settings are open, over the window. A reload stays in them. */
 export const useBotOpen = create<{ open: Profile | null }>()(() => ({ open: null }));
@@ -75,6 +81,14 @@ export const goFromProfile = (go: () => void) =>
 export const goToMemory = () => leaving(() => changeProfile({ at: "memory" }));
 export const leaveMemory = () => leaving(() => changeProfile({ at: "all", back: true, query: "" }));
 export const write = (writing: Writing | null) => leaving(() => changeProfile({ writing }));
+
+/** Gives it a face at once. The one it had is there to go back to while its settings are open. */
+export function changeFace(face: Face) {
+  const open = get();
+  if (!open) return;
+  changeProfile({ was: open.was ?? faceNow(open.sessionId) });
+  giveFace(open.sessionId, face);
+}
 
 export function typeOver(text: string) {
   const writing = get()?.writing;

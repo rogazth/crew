@@ -16,8 +16,19 @@ const page = () => crew.window.getByRole("dialog", { name: "New bot" });
 const name = () => page().getByRole("textbox", { name: "Name" });
 const does = () => page().getByRole("textbox", { name: "Instructions" });
 const button = (called: string | RegExp) => page().getByRole("button", { name: called, exact: true });
-/** Each has an input of its own that nobody sees, which is a radio too. */
-const faces = () => page().getByRole("radiogroup", { name: "Face", includeHidden: true }).locator("[role=radio]");
+/** What its face is made of. */
+const parts = () => crew.window.getByRole("dialog", { name: "Face", exact: true });
+const part = (called: string) => parts().locator(`[role=radio][aria-label="${called}"]`);
+const chosen = () => parts().locator("[role=radiogroup]:not([aria-label=Preview]) [role=radio][aria-checked=true]").evaluateAll((all) => all.map((one) => one.ariaLabel));
+/** Its face, as it is drawn large. */
+const drawn = () => page().locator("[data-big-face]").getAttribute("data-face");
+const drawnAs = (face: string) => waitFor(async () => (await drawn()) === face, { message: `it is ${face}` });
+async function chooseFace(...names: string[]) {
+  await button("Edit face").click();
+  for (const name of names) await part(name).click();
+  await press("Escape");
+  await parts().waitFor({ state: "detached" });
+}
 const option = (called: string | RegExp) => crew.window.getByRole("menuitemradio", { name: called });
 const gone = () => page().waitFor({ state: "detached" });
 const chat = () => crew.window.getByRole("tabpanel", { name: "Open tab", exact: true });
@@ -32,9 +43,6 @@ const tabs = () =>
     .evaluateAll((all: HTMLElement[]) => all.map((tab) => (tab.ariaSelected === "true" ? `[${tab.title}]` : tab.title)).join(" "));
 const tabsAre = (said: string) => waitFor(async () => (await tabs()) === said, { message: `the tabs are "${said}"` });
 const hasKeys = (field: ReturnType<typeof name>) => waitFor(() => field.evaluate((held) => held === document.activeElement), { message: "it has the keys" });
-/** The faces to choose from, as they are drawn. */
-const drawn = () => faces().evaluateAll((all) => all.map((one) => one.querySelector<HTMLElement>("[data-face]")!.dataset.face!));
-const picked = () => faces().evaluateAll((all) => all.findIndex((one) => one.ariaChecked === "true"));
 const faceIn = (bot: string) => sidebar().getByRole("button", { name: new RegExp(`^${bot}`) }).first().locator("[data-face]").getAttribute("data-face");
 
 async function open() {
@@ -73,23 +81,24 @@ function works(there: () => There) {
     await tabsAre("[New tab]");
   });
 
-  test("a face is chosen with a press or the arrows, and others are dealt around it", async () => {
+  test("its face is made part by part, with a press or the arrows, and goes back to the one it came with", async () => {
     await open();
-    await waitFor(async () => (await faces().locator("[data-face] canvas").count()) === 6, { message: "they are drawn" });
-    const hand = await drawn();
-    assert.equal(new Set(hand).size, 6);
-    assert.equal(await picked(), 0);
-    await faces().nth(2).click();
-    assert.equal(await picked(), 2);
+    const first = (await drawn())!;
+    await button("Edit face").click();
+    assert.equal((await chosen()).length, 4, "one of each part");
+    assert.ok(await parts().getByRole("button", { name: "Reset" }).isDisabled());
+    await waitFor(async () => (await parts().locator("[data-face] canvas[data-shows]").count()) === 23, { message: "they are drawn" });
+    for (const name of ["Ghost", "Honey", "Firm", "Flat"]) await part(name).click();
+    await drawnAs("bloub:shape=ghost,coat=flat,look=firm,view=auto,body=#f5b01c,eyes=#000000");
+    await part("Ghost").click();
     await press("ArrowRight");
-    await waitFor(async () => (await picked()) === 3, { message: "the next one" });
-    await button("Other faces").click();
-    const next = await waitFor(async () => (await drawn())[0] !== hand[0] && drawn(), { message: "others" });
-    assert.equal(await picked(), 3);
-    assert.deepEqual(
-      next.map((face) => hand.includes(face)),
-      [false, false, false, true, false, false],
-    );
+    await drawnAs("bloub:shape=spark,coat=flat,look=firm,view=auto,body=#f5b01c,eyes=#000000");
+    assert.deepEqual(await chosen(), ["Spark", "Honey", "Firm", "Flat"]);
+    await parts().getByRole("button", { name: "Reset" }).click();
+    await drawnAs(first);
+    await press("Escape");
+    await parts().waitFor({ state: "detached" });
+    await hasKeys(button("Edit face"));
     // A face alone is nothing to ask about.
     await button("Cancel").click();
     await gone();
@@ -101,8 +110,8 @@ function works(there: () => There) {
     await tabsAre("[New tab]");
     await open();
     await name().pressSequentially("Mail helper");
-    await faces().nth(4).click();
-    const face = (await drawn())[4];
+    await chooseFace("Octopus", "Sky", "Surprise", "Sticker");
+    const face = await drawn();
     await name().focus();
     await press("Enter");
     await hasKeys(does());
@@ -181,13 +190,12 @@ function works(there: () => There) {
 
   test("what is typed stays through a reload, and goes with the dialog, with nothing asked", async () => {
     await name().fill("Planner");
-    await faces().nth(5).click();
+    await chooseFace("Cloud", "Slate");
     await does().fill("Plans the week.");
-    const hand = await drawn();
+    const face = (await drawn())!;
     const stays = async () => {
       await waitFor(async () => (await name().inputValue()) === "Planner" && (await does().inputValue()) === "Plans the week.", { message: "the words are there" });
-      await waitFor(async () => (await picked()) === 5, { message: "and the face" });
-      assert.deepEqual(await drawn(), hand);
+      await drawnAs(face);
     };
     await crew.window.reload();
     await stays();

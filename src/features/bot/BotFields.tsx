@@ -1,34 +1,31 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Card, CardRow } from "../../kit/Card";
 import { Icon } from "../../kit/Icon";
 import { Page } from "../../kit/Page";
 import { Thing } from "../../kit/Thing";
 import { useLanding } from "../../kit/useLanding";
-import { readFace } from "../../lib/botFace";
-import { dealAgain, dealHand, isSame } from "../../lib/newBot";
-import { OwnFace } from "../../state/BotFace";
 import { useChatMachine } from "../../state/chatMachine";
-import { giveFace, useFace } from "../../state/faces";
 import { useHasLibrary } from "../../state/machineCan";
 import { useMemory, watchMemory } from "../../state/memory";
-import { facesIn } from "../../state/newBots";
 import { changeProfile, goToMemory, saveName, type Profile } from "../../state/profiles";
 import { useRoutines, watchRoutines } from "../../state/routines";
-import { FacePicker } from "../newBot/FacePicker";
+import type { FaceEdit } from "../face/edit";
+import { FaceField } from "../face/FaceField";
 import { NameField } from "../newBot/NameField";
 import { goToLibrary, goToRoutines } from "./go";
 import { RunsWith } from "./RunsWith";
 import type { Running } from "./useRunning";
 
-type BotFieldsProps = { profile: Profile; /** What it is called now. */ name: string; /** Another has the name that is typed. */ taken: boolean; running: Running };
+type BotFieldsProps = { profile: Profile; /** What it is called now. */ name: string; /** Another has the name that is typed. */ taken: boolean; running: Running; edit: FaceEdit; /** Its face cannot be another now. */ faceLocked: boolean; /** The page of its face was just come back from. */ lands: boolean };
 
 /** Everything of a bot that is changed here, each at once. What it is for is for the agents, and is not said. */
-export function BotFields({ profile: { workspaceId, sessionId, back, name: typed, problem }, name, taken, running }: BotFieldsProps) {
+export function BotFields({ profile, name, taken, running, edit, faceLocked, lands }: BotFieldsProps) {
+  const { workspaceId, sessionId, back, name: typed, problem } = profile;
   const locked = useChatMachine(sessionId) !== null;
   return (
     <Page label="Bot">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 pt-1">
-        <Face workspaceId={workspaceId} sessionId={sessionId} locked={locked}>
+        <FaceField edit={edit} open={profile.facing} disabled={faceLocked} lands={lands} onOpen={(facing) => changeProfile({ facing })}>
           <NameField
             name={typed ?? name}
             wrong={taken || problem !== null}
@@ -38,26 +35,11 @@ export function BotFields({ profile: { workspaceId, sessionId, back, name: typed
             onBlur={() => void saveName(taken)}
             onUndo={typed === null ? null : () => changeProfile({ name: null, problem: null })}
           />
-        </Face>
+        </FaceField>
         <RunsWith sessionId={sessionId} running={running} disabled={locked} />
         <Ways workspaceId={workspaceId} sessionId={sessionId} back={back} />
       </div>
     </Page>
-  );
-}
-
-type FaceProps = { workspaceId: string; sessionId: string; /** Its machine is off, and the face is kept there. */ locked: boolean; children: ReactNode };
-
-function Face({ workspaceId, sessionId, locked, children }: FaceProps) {
-  const known = useFace(sessionId);
-  const face = known ?? readFace(sessionId, undefined);
-  const [dealt, setHand] = useState(() => dealHand(facesIn(workspaceId), [face]));
-  // Its own is always among them, also one that came since.
-  const hand = dealt.some((held) => isSame(held, face)) ? dealt : [face, ...dealt.slice(1)];
-  return (
-    <FacePicker face={face} big={<OwnFace sessionId={sessionId} size={92} />} hand={hand} disabled={locked || !known} onPick={(next) => giveFace(sessionId, next)} onDeal={() => setHand(dealAgain(hand, face, facesIn(workspaceId)))}>
-      {children}
-    </FacePicker>
   );
 }
 

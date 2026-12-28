@@ -71,12 +71,17 @@ test("one given here is kept on the bot's machine, and a window of that machine 
 
   await row(window, "Ada").click();
   await profile();
-  const radio = window.getByRole("radiogroup", { name: "Face" }).locator("[role=radio]").nth(3);
+  await window.getByRole("button", { name: "Edit face" }).click();
+  const options = window.getByRole("dialog", { name: "Face", exact: true });
+  const { shape } = bloubOf("old");
+  const radio = options.getByRole("radiogroup", { name: "Shape" }).locator(`[role=radio][aria-label="${shape === "ghost" ? "Cloud" : "Ghost"}"]`);
   const chosen = await faceIn(radio);
   await radio.click();
   await waitFor(async () => (await kept(onAttic))[ada.id], { message: "its machine has it" });
   assert.deepEqual(await kept(onAttic), { [bob.id]: { seed: writeFace(bobs) }, [ada.id]: { seed: chosen } }, "the others stay");
   assert.deepEqual(await kept(crew.request), { [ada.id]: { style: "moods", seed: "old" } }, "this computer's is not touched");
+  await window.keyboard.press("Escape");
+  await options.waitFor({ state: "detached" });
   await window.keyboard.press("Escape");
   assert.equal(await faceIn(row(window, "Ada")), chosen);
 
