@@ -13,7 +13,7 @@ import { doneAsking, useFileTabs } from "../../state/fileTabs";
 import { readShown, showInTree } from "../../state/folders";
 import type { TabSide } from "../../state/tabs";
 import { Finds } from "./Finds";
-import { Tree } from "./Tree";
+import { NewFolder, Tree } from "./Tree";
 import { Where } from "./Where";
 import "./files.css";
 
@@ -74,22 +74,27 @@ export default function Files({ workspaceId, side }: { workspaceId: string; side
       top={
         <div className="flex flex-col gap-1.5">
           {phone && <PageHead title="Files" />}
-          <MatchField
-            ref={field}
-            matching={matching}
-            onMatching={(to) => useMatchings.setState({ [workspaceId]: to })}
-            aria-label="Find a file, or what one says"
-            placeholder="Find in files"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={press}
-            {...(looking && {
-              role: "combobox",
-              "aria-expanded": true,
-              "aria-controls": `finds-${side}`,
-              "aria-autocomplete": "list" as const,
-            })}
-          />
+          <div className="flex items-center gap-1.5">
+            <div className="min-w-0 flex-1">
+              <MatchField
+                ref={field}
+                matching={matching}
+                onMatching={(to) => useMatchings.setState({ [workspaceId]: to })}
+                aria-label="Find a file, or what one says"
+                placeholder="Find in files"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={press}
+                {...(looking && {
+                  role: "combobox",
+                  "aria-expanded": true,
+                  "aria-controls": `finds-${side}`,
+                  "aria-autocomplete": "list" as const,
+                })}
+              />
+            </div>
+            {!looking && <NewFolder key={fileKey(root)} workspaceId={workspaceId} root={root} />}
+          </div>
           <Where workspaceId={workspaceId} root={root} />
         </div>
       }

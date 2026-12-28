@@ -78,6 +78,12 @@ function Shown({ scope, side }: { scope: Scope; side: TabSide }) {
   useEffect(() => whileShown(scope), [scope]);
   // Wherever the keys are: a menu that closes may have left them nowhere.
   useEscape(() => useTabs.getState().side === side && pickedIn(scope, keys ?? []).length > 0, () => unpick(scope));
+  /** Those a menu at it would be of, if there is one. */
+  const menuAt = (target: EventTarget): readonly Entry[] | null => {
+    const key = (target as Element).closest<HTMLElement>("[data-key]")?.dataset.key;
+    const files = key ? filesWith(scope, key) : [];
+    return files.length > 0 && hasMenu(scope, files) ? files : null;
+  };
   if (!keys) return null;
   if (keys.length + uploads.length === 0) {
     if (narrowed)
@@ -105,10 +111,13 @@ function Shown({ scope, side }: { scope: Scope; side: TabSide }) {
           render={<div />}
           onKeyDown={(event) => pressKeys(event, scope)}
           onContextMenu={(event) => {
-            const key = (event.target as Element).closest<HTMLElement>("[data-key]")?.dataset.key;
-            const files = key ? filesWith(scope, key) : [];
-            if (files.length > 0 && hasMenu(scope, files)) setAsked(files);
+            const files = menuAt(event.target);
+            if (files) setAsked(files);
             else event.preventBaseUIHandler();
+          }}
+          // A long press has a wait of its own, which opens what was asked for before.
+          onTouchStart={(event) => {
+            if (!menuAt(event.target)) event.preventBaseUIHandler();
           }}
         >
           <FileShelf view={view} label="Files">

@@ -22,6 +22,14 @@ export function Scopes({ workspaceId, Mark }: { workspaceId: string; Mark: ChatM
   const name = useSessions((state) => NAMES[scope] ?? state.rows[scope]?.name ?? "Chat");
   const places = several ? [HERE, ALL] : [HERE];
   if (!several && chats.length < 2 && scope === HERE) return null;
+  // The chat it looks in was all there was found, and no longer is: one place to go, and no list for it.
+  if (places.length + chats.length === 1)
+    return (
+      <Button small look="quiet" aria-label="Look in this workspace" data-tip="Look in this workspace" className="-mr-2.5 max-w-48 min-w-0 flex-initial!" onClick={() => lookFor(workspaceId, { scope: HERE }, true)}>
+        <span className="min-w-0 truncate">{name}</span>
+        <Icon name="x" size={14} className="flex-none text-t3" />
+      </Button>
+    );
   return (
     <Menu.Root modal={false}>
       <Menu.Trigger render={<Button small look="quiet" aria-label={`Look in: ${name}`} className="-mr-2.5 max-w-48 min-w-0 flex-initial!" />}>

@@ -1,5 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { useState } from "react";
+import { CopyButton } from "../../kit/CopyButton";
 import { IconButton } from "../../kit/IconButton";
 import { MenuItem, MenuLine, MenuPopup } from "../../kit/Menu";
 import { useMedia } from "../../kit/useMedia";
@@ -7,7 +8,7 @@ import { PHONE } from "../../lib/media";
 import { rendersAsPage } from "../../lib/browser/files";
 import type { FilePlace } from "../../lib/filePlace";
 import { fileOf } from "../../lib/paths";
-import { browserHost, filesHost } from "../../lib/host";
+import { browserHost, carryHost, filesHost } from "../../lib/host";
 import { kindOf } from "../../lib/library";
 import type { FileControls } from "../../state/fileControls";
 import { useInLibrary, useLibraryRecord } from "../../state/libraryFile";
@@ -30,6 +31,8 @@ export function More({ workspaceId, side, tab, file, controls }: MoreProps) {
   const page = browserHost() !== null && rendersAsPage(file.path);
   const phone = useMedia(PHONE);
   const other = side === "middle" ? "right" : "middle";
+  // With the path alone to offer there is no menu.
+  if (phone && !controls && !record?.sessionId && !page && !here && record?.kept === undefined && !carryHost()) return <CopyButton text={file.path} label="Copy path" className="-ml-1" />;
   return (
     <Menu.Root
       modal={false}

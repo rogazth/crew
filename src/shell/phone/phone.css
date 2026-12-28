@@ -330,6 +330,13 @@
 .phone-new {
   right: 6px;
 }
+.phone-new.phone-second {
+  right: 52px;
+}
+/* Two buttons on one side, and the name stays in the middle of the screen. */
+.phone-head:has(.phone-second) .phone-title {
+  max-width: calc(100% - 96px);
+}
 /* The same weight for both, and that of the name between them. */
 :is(.phone-back, .phone-new) path {
   stroke-width: 2.2;

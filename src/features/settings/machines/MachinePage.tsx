@@ -1,8 +1,7 @@
-import { Menu } from "@base-ui/react/menu";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../../../kit/Button";
 import { ButtonGroup, GroupButton } from "../../../kit/ButtonGroup";
-import { MenuItem, MenuPopup } from "../../../kit/Menu";
+import { ChoiceItems, ChoiceMenu, type Choices } from "../../../kit/Choices";
 import { More } from "../../../kit/More";
 import { Page, PageHead, PagePart } from "../../../kit/Page";
 import { Spinner } from "../../../kit/Signal";
@@ -73,19 +72,16 @@ function Shown({ machine }: { machine: MachineNow }) {
         {(!local || makes) && (
           <div ref={setActions} className="flex">
             <ButtonGroup>
-              <Actions machine={machine} keeps={keeps || central || local} disabled={busy}>
-                {!local && (
-                  <MenuItem icon="edit" onClick={() => setOpen(true)}>
-                    Edit
-                  </MenuItem>
-                )}
-                {makes && (
-                  <MenuItem icon="server" onClick={() => askCentral(id)}>
-                    Make main machine
-                  </MenuItem>
-                )}
-                {!local && restart.item}
-              </Actions>
+              <Actions
+                machine={machine}
+                keeps={keeps || central || local}
+                disabled={busy}
+                choices={[
+                  !local && { icon: "edit", label: "Edit", onClick: () => setOpen(true) },
+                  makes && { icon: "server", label: "Make main machine", onClick: () => askCentral(id) },
+                  !local && restart.choice,
+                ]}
+              />
             </ButtonGroup>
           </div>
         )}
@@ -112,18 +108,19 @@ function Shown({ machine }: { machine: MachineNow }) {
 }
 
 /** What is done to it now and then. One that keeps what is everyone's can't be taken out. */
-function Actions({ machine: { id, name }, keeps, disabled, children }: { machine: MachineNow; keeps: boolean; disabled: boolean; children: ReactNode }) {
+function Actions({ machine: { id, name }, keeps, disabled, choices }: { machine: MachineNow; keeps: boolean; disabled: boolean; choices: Choices }) {
   const problem = useMachineWork((state) => state.problems[id]);
   if (keeps)
     return (
-      <Menu.Root modal={false}>
-        <Menu.Trigger disabled={disabled} render={<GroupButton icon="more" label={`More for ${name}`} data-tip="More" />} />
-        <MenuPopup align="end">{children}</MenuPopup>
-      </Menu.Root>
+      <ChoiceMenu
+        choices={choices}
+        trigger={<GroupButton icon="more" label={`More for ${name}`} data-tip="More" disabled={disabled} />}
+        alone={({ icon, label, onClick }) => <GroupButton icon={icon} label={label} disabled={disabled} onClick={onClick} />}
+      />
     );
   return (
     <More of={name} verb="Remove" fact="What its agents are doing there stops. Its chats and files stay." problem={problem} disabled={disabled} onRemove={() => removeMachine(id)}>
-      {children}
+      <ChoiceItems choices={choices} />
     </More>
   );
 }

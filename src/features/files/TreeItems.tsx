@@ -3,7 +3,7 @@ import type { Carried } from "../../lib/carry";
 import { namesOf } from "../../lib/carry";
 
 type TreeItemsProps = {
-  /** Those it is of; none, it is of the folder all of them are in. */
+  /** Those it is of. */
   things: readonly Carried[];
   /** Its machine moves and deletes files. */
   moves: boolean;
@@ -16,12 +16,7 @@ type TreeItemsProps = {
 /** What is done to a row of the tree, or to all that are chosen. */
 export function TreeItems({ things, moves, onNew, onRename, onMove, onDelete }: TreeItemsProps) {
   const [thing] = things;
-  if (!thing)
-    return (
-      <MenuItem icon="folder-new" onClick={onNew}>
-        New folder
-      </MenuItem>
-    );
+  if (!thing) return null;
   return (
     <>
       {things.length > 1 ? (

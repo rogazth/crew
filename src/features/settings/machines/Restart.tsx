@@ -2,7 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useState } from "react";
 import { Asking } from "../../../kit/Asking";
 import { Button } from "../../../kit/Button";
-import { MenuItem } from "../../../kit/Menu";
+import type { Choice } from "../../../kit/Choices";
 import { PopCard } from "../../../kit/PopCard";
 import type { MachineNow } from "../../../state/machineList";
 import { doToMachine, workingOn } from "../../../state/machineWork";
@@ -15,11 +15,7 @@ export function useRestart({ id, name }: MachineNow, anchor: HTMLElement | null)
     if (count > 0) setWorking(count);
     else void doToMachine(id, "restart");
   };
-  const item = (
-    <MenuItem icon="restart" onClick={() => void press()}>
-      Restart
-    </MenuItem>
-  );
+  const choice: Choice = { icon: "restart", label: "Restart", onClick: () => void press() };
   // Apart from its menu, which is gone by the time it asks.
   const asking = (
     <Popover.Root open={working !== null} onOpenChange={(open) => !open && setWorking(null)}>
@@ -38,5 +34,5 @@ export function useRestart({ id, name }: MachineNow, anchor: HTMLElement | null)
       </PopCard>
     </Popover.Root>
   );
-  return { item, asking };
+  return { choice, asking };
 }

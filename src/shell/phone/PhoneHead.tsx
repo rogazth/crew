@@ -1,6 +1,6 @@
-import { Menu } from "@base-ui/react/menu";
+import type { ReactNode } from "react";
+import { ChoiceMenu } from "../../kit/Choices";
 import { Icon } from "../../kit/Icon";
-import { MenuItem, MenuPopup } from "../../kit/Menu";
 import { findIn } from "../../state/chatFind";
 import { useFresh } from "../../state/fresh";
 import { newSession } from "../../state/newSessions";
@@ -19,18 +19,12 @@ export function PhoneHead({ workspaceId }: { workspaceId: string }) {
       {tab.kind === "new" && <span className="phone-title">{newName()}</span>}
       {tab.kind === "session" && (
         <>
-          <Menu.Root modal={false}>
-            <Menu.Trigger className="phone-title">
-              <span className="grid w-5 flex-none place-items-center text-quiet">
-                <TabLead tab={tab} />
-              </span>
-              <span className="min-w-0 truncate">{name}</span>
-              <Icon name="chevron-down" size={14} className="flex-none text-faint" />
-            </Menu.Trigger>
-            <MenuPopup align="start" label={name!}>
-              <OfChat workspaceId={workspaceId} sessionId={tab.sessionId} />
-            </MenuPopup>
-          </Menu.Root>
+          <ChatTitle workspaceId={workspaceId} sessionId={tab.sessionId} name={name!}>
+            <span className="grid w-5 flex-none place-items-center text-quiet">
+              <TabLead tab={tab} />
+            </span>
+            <span className="min-w-0 truncate">{name}</span>
+          </ChatTitle>
           <button type="button" aria-label="New session" className="phone-new" onClick={() => newSession(workspaceId)}>
             <Icon name="plus" size={20} />
           </button>
@@ -40,19 +34,32 @@ export function PhoneHead({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-function OfChat({ workspaceId, sessionId }: { workspaceId: string; sessionId: string }) {
+/** The name of the chat, which opens what there is to do with it. With one thing alone, that is a button beside the other. */
+function ChatTitle({ workspaceId, sessionId, name, children }: { workspaceId: string; sessionId: string; name: string; children: ReactNode }) {
   const bot = useSessions((state) => state.rows[sessionId]?.kind === "bot");
   const fresh = useFresh(sessionId);
+  const plain = <span className="phone-title">{children}</span>;
   return (
-    <>
-      {bot && (
-        <MenuItem icon="profile" onClick={() => openProfile(workspaceId, sessionId)}>
-          Profile
-        </MenuItem>
+    <ChoiceMenu
+      align="start"
+      label={name}
+      choices={[
+        bot && { icon: "profile", label: "Profile", onClick: () => openProfile(workspaceId, sessionId) },
+        !fresh && { icon: "search", label: "Find in chat", onClick: () => findIn(workspaceId, sessionId) },
+      ]}
+      trigger={<button type="button" className="phone-title" />}
+      none={plain}
+      alone={({ icon, label, onClick }) => (
+        <>
+          {plain}
+          <button type="button" aria-label={label} data-tip={label} className="phone-new phone-second" onClick={onClick}>
+            <Icon name={icon} size={20} />
+          </button>
+        </>
       )}
-      <MenuItem icon="search" disabled={fresh} onClick={() => findIn(workspaceId, sessionId)}>
-        Find in chat
-      </MenuItem>
-    </>
+    >
+      {children}
+      <Icon name="chevron-down" size={14} className="flex-none text-faint" />
+    </ChoiceMenu>
   );
 }

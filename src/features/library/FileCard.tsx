@@ -15,6 +15,7 @@ import { canCarry } from "./choosing";
 import { InFolder } from "./InFolder";
 import { KeepIt } from "./KeepIt";
 import { createdBy, useMaker } from "./maker";
+import { hasMenu } from "./offers";
 
 export function FileCard({ scope, fileKey, dots }: { scope: Scope; fileKey: string; /** What is done to it is offered on it. */ dots: boolean }) {
   const file = useWorkspaceLibrary((state) => state[scope]?.entries[fileKey]);
@@ -98,7 +99,7 @@ function Card({ scope, file, dots }: { scope: Scope; file: Entry; dots: boolean 
         onOpen={open}
       />
       {dots && soon && <KeepIt workspaceId={workspaceId} file={file} list={list} />}
-      {dots && <MenuDots of={name} className={list ? "top-1/2 right-3 -translate-y-1/2" : "top-3 right-3"} />}
+      {dots && hasMenu(scope, [file]) && <MenuDots of={name} className={list ? "top-1/2 right-3 -translate-y-1/2" : "top-3 right-3"} />}
     </div>
   );
 }

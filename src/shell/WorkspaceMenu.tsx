@@ -20,7 +20,16 @@ import { activateWorkspace, moveWorkspace, useWorkspaces } from "../state/worksp
 export function WorkspaceMenu() {
   const active = useWorkspaceLook(useWorkspaces((state) => state.activeId) ?? "");
   const makes = useCanMakeWorkspace();
+  const only = useWorkspaceRows().length < 2 && !makes;
   if (!active) return <span className="h-[30px]" />;
+  // Where the person already is, and nowhere to go: its name alone.
+  if (only)
+    return (
+      <span className="flex h-[30px] min-w-0 items-center gap-1.5 px-1.5 text-head font-medium text-t1">
+        <WorkspaceTile workspace={active} size={18} />
+        <span className="min-w-0 truncate">{active.name}</span>
+      </span>
+    );
   return (
     <Menu.Root modal={false} onOpenChange={(open) => open && watchEveryChat()}>
       <Menu.Trigger className="group flex h-[30px] min-w-0 items-center gap-1.5 rounded-r2 px-1.5 text-head font-medium text-t1 transition-colors duration-120 hover:bg-hover data-popup-open:bg-hover">

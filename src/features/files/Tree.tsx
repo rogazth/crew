@@ -5,6 +5,7 @@ import { Empty } from "../../kit/Empty";
 import { FileIcon } from "../../kit/FileIcon";
 import { FolderNaming } from "../../kit/FolderNaming";
 import { Icon } from "../../kit/Icon";
+import { IconButton } from "../../kit/IconButton";
 import { MenuPopup } from "../../kit/Menu";
 import { Thing } from "../../kit/Thing";
 import { showRow, useLineHeight, useRows } from "../../kit/useRows";
@@ -44,21 +45,35 @@ function useOpenFile(workspaceId: string, envId: string): string | null {
   });
 }
 
+/** The folder whose things are the first level: with a single folder in the workspace, that folder is not a row. */
+function useBase(workspaceId: string, root: FileRoot): { base: string; only: string | null } {
+  const top = useFolders((state) => foldersIn(state, root).listed[root.path]);
+  const wraps = useWrapsOne(workspaceId, root);
+  const only = wraps && top?.length === 1 && top[0]!.dir ? top[0]!.path : null;
+  return { base: only ?? root.path, only };
+}
+
+const listOf = (root: FileRoot) => `tree ${fileKey(root)}`;
+
+/** Makes a folder at the first level, which no row of the tree is for. While the tree is empty, the way to it is there. */
+export function NewFolder({ workspaceId, root }: { workspaceId: string; root: FileRoot }) {
+  const { base } = useBase(workspaceId, root);
+  const any = useFolders((state) => (foldersIn(state, root).listed[base]?.length ?? 0) > 0);
+  if (!any) return null;
+  return <IconButton icon="folder-new" label="New folder" onClick={() => nameRow({ list: listOf(root), holder: base, path: null })} />;
+}
+
 /** The folders of a root, opened one at a time. The keys stay on the tree, and one row is where they are. */
 export function Tree({ workspaceId, side, root }: { workspaceId: string; side: TabSide; root: FileRoot }) {
   const id = useId();
   const { listed, opened, at, problem, shown } = useFolders((state) => foldersIn(state, root));
-  // With a single folder in the workspace, that folder is not a row: what it holds is the first level.
-  const wraps = useWrapsOne(workspaceId, root);
-  const top = listed[root.path];
-  const only = wraps && top?.length === 1 && top[0]!.dir ? top[0]!.path : null;
-  const base = only ?? root.path;
+  const { base, only } = useBase(workspaceId, root);
   const shut = only !== null && !opened[only];
   // Opened is what is read again with the rest.
   useEffect(() => {
     if (only && shut) openFolder(root, only, true);
   }, [root, only, shut]);
-  const list = `tree ${fileKey(root)}`;
+  const list = listOf(root);
   const naming = useTreeNaming(({ now }) => (now?.list === list ? now : null));
   const rows = withNew(rowsOf(base, listed, opened), naming?.path === null ? naming.holder : null, base);
   const current = useOpenFile(workspaceId, root.envId);
@@ -66,6 +81,11 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
   const high = useLineHeight();
   const { watch, from, to } = useRows(rows.length, high, downIn(root));
   const box = useRef<HTMLDivElement>(null);
+  // A folder asked for at the first level is named in the first row, wherever the tree was.
+  const atTop = naming?.path === null && naming.holder === base;
+  useLayoutEffect(() => {
+    if (atTop) box.current!.scrollTop = 0;
+  }, [atTop]);
   const typed = useRef({ text: "", when: 0 });
 
   // Asked for from outside: only then does the tree move by itself.
@@ -110,11 +130,17 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
       const entry = rows.find((row) => row.entry.path === one)?.entry;
       return entry ? [{ envId: root.envId, path: one, name: entry.name, size: null, folder: entry.dir }] : [];
     });
-  const ask = (path: string | null) => {
-    const things = path === null ? [] : thingsAt(path);
-    const [thing] = things;
-    setAsked({ things, holder: !thing ? base : thing.folder ? thing.path : folderOf(thing.path) });
-    if (path !== null) goToRow(root, path);
+  /** Those a menu at it would be of. None where it would have nothing, or one thing alone: what is under the rows has its button over them, and several that can't be moved have nothing. */
+  const menuAt = (target: EventTarget): { path: string; things: Carried[] } | null => {
+    const path = (target as Element).closest<HTMLElement>("[data-path]")?.dataset.path;
+    if (path === undefined || (target as Element).matches("input")) return null;
+    const things = thingsAt(path);
+    return things.length === 1 || (things.length > 1 && moves) ? { path, things } : null;
+  };
+  const ask = ({ path, things }: { path: string; things: Carried[] }) => {
+    const thing = things[0]!;
+    setAsked({ things, holder: thing.folder ? thing.path : folderOf(thing.path) });
+    goToRow(root, path);
   };
   const makeIn = (holder: string) => {
     if (holder !== base) openFolder(root, holder, true);
@@ -185,9 +211,13 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
           aria-activedescendant={on >= from && on < to ? `${id}-${on}` : undefined}
           onKeyDown={press}
           onContextMenu={(event) => {
-            const path = (event.target as Element).closest<HTMLElement>("[data-path]")?.dataset.path ?? null;
-            if (!here || (event.target as Element).matches("input")) return event.preventBaseUIHandler();
-            ask(path);
+            const at = menuAt(event.target);
+            if (at) ask(at);
+            else event.preventBaseUIHandler();
+          }}
+          // A long press has a wait of its own, which opens what was asked for before.
+          onTouchStart={(event) => {
+            if (!menuAt(event.target)) event.preventBaseUIHandler();
           }}
           className="lines"
         >

@@ -1,8 +1,7 @@
-import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { useRef, useState } from "react";
 import { GroupButton } from "../../../kit/ButtonGroup";
-import { MenuItem, MenuPopup } from "../../../kit/Menu";
+import { ChoiceItems, ChoiceMenu, type Choices } from "../../../kit/Choices";
 import { More } from "../../../kit/More";
 import { PopCard } from "../../../kit/PopCard";
 import { WorkspacePicker } from "../../../kit/WorkspacePicker";
@@ -25,40 +24,25 @@ export function AccountMore({ account, several }: { account: ProviderAccount; /*
     const said = await ways.makeDefault(account);
     if (said) showToast({ title: "The default did not change", text: said, failed: true, about: "default-account" });
   };
-  const lines = (
-    <>
-      {several && !isDefault && !out && (
-        <MenuItem icon="star" onClick={() => void makeDefault()}>
-          Make default
-        </MenuItem>
-      )}
-      {!out && (
-        <MenuItem icon="restart" disabled={goes} onClick={() => ways.signIn({ provider, accountId: id }, way)}>
-          Sign in again
-        </MenuItem>
-      )}
-      {/* The rest run on the default one. */}
-      {several && !isDefault && (
-        <MenuItem icon="folder" onClick={() => setPicks(true)}>
-          Workspaces
-        </MenuItem>
-      )}
-      <MenuItem icon="server" onClick={() => goInSettings(provider)}>
-        Machines
-      </MenuItem>
-    </>
-  );
+  const lines: Choices = [
+    several && !isDefault && !out && { icon: "star", label: "Make default", onClick: () => void makeDefault() },
+    !out && { icon: "restart", label: "Sign in again", disabled: goes, onClick: () => ways.signIn({ provider, accountId: id }, way) },
+    // The rest run on the default one.
+    several && !isDefault && { icon: "folder", label: "Workspaces", onClick: () => setPicks(true) },
+    { icon: "server", label: "Machines", onClick: () => goInSettings(provider) },
+  ];
   return (
     <span ref={spot} className="flex flex-none text-quiet">
       {signsOut ? (
         <More of={who} verb="Sign out" fact="It is signed out on every machine." problem={problem ?? undefined} onRemove={async () => setProblem(await ways.signOut(account))}>
-          {lines}
+          <ChoiceItems choices={lines} />
         </More>
       ) : (
-        <Menu.Root modal={false}>
-          <Menu.Trigger render={<GroupButton icon="more" label={`More for ${who}`} data-tip="More" />} />
-          <MenuPopup align="end">{lines}</MenuPopup>
-        </Menu.Root>
+        <ChoiceMenu
+          choices={lines}
+          trigger={<GroupButton icon="more" label={`More for ${who}`} data-tip="More" />}
+          alone={({ icon, label, onClick }) => <GroupButton icon={icon} label={`${label} of ${who}`} data-tip={label} onClick={onClick} />}
+        />
       )}
       <Popover.Root open={picks} onOpenChange={setPicks}>
         <PopCard label={`Workspaces of ${who}`} anchor={spot} align="end" className="w-64">
