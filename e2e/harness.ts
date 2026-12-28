@@ -315,9 +315,13 @@ async function launch(opts: LaunchOptions, owns: boolean): Promise<Crew> {
       await request("active_workspace_set", { id: workspaces[0]!.id });
       // The specs read sessions under their worktree's heading; the app's own default groups by status.
       await request("state_set", { key: "sidebar:prefs", value: JSON.stringify({ groupBy: "worktree" }) });
+      // With no workspace yet it opened on making one, and a reload would leave it so.
+      await page.evaluate(() => sessionStorage.removeItem("crew:new-workspace"));
       await page.reload();
     } else {
-      workspaces.push(...(await request<Workspace[]>("workspace_list")));
+      // The specs mean their first repo by the first one. The window makes its Home on its own, before that or after it.
+      const all = await request<Workspace[]>("workspace_list");
+      workspaces.push(...all.filter((one) => !one.home), ...all.filter((one) => one.home));
       if (turned) await page.reload();
     }
     await ready(page);

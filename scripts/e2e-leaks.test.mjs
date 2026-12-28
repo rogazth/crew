@@ -75,7 +75,8 @@ describe("what an e2e run leaves behind", () => {
 
   it("finds a real process that names a sandbox", () => {
     const m = machine();
-    const child = execFileSync("/bin/sh", ["-c", `(exec -a "probe ${m.sandbox}" sleep 30) >/dev/null 2>&1 & echo $!`], {
+    // bash by name: `exec -a` is not POSIX, and Linux's /bin/sh is dash.
+    const child = execFileSync("bash", ["-c", `(exec -a "probe ${m.sandbox}" sleep 30) >/dev/null 2>&1 & echo $!`], {
       encoding: "utf8",
     }).trim();
     try {

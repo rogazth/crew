@@ -86,9 +86,13 @@ describe("here", () => {
     const back = crew.window.getByRole("button", { name: /^Back to / });
     for (let up = 0; up < 5; up++) {
       await library().or(back).first().waitFor();
-      if (await library().isVisible()) return;
+      if (await library().isVisible()) break;
       await back.first().click();
     }
+    // The one that made a folder had them all shown.
+    await library().getByRole("list", { name: "Folders" }).getByRole("listitem").first().waitFor();
+    const rest = button("See all");
+    if (await rest.isVisible()) await rest.click();
   });
 
   test("files are added from this computer, and one whose name is taken gets a number", async () => {

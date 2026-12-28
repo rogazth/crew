@@ -115,7 +115,8 @@ describe("the layout a remote data dir is given", () => {
 
 // Routines fire from crewd, so it has to outlive the user's last ssh session.
 describe("lingering", () => {
-  // A loginctl that answers as `enable` and `state` say, and logs what it was asked.
+  // A loginctl that answers as `enable` and `state` say, and logs what it was asked. The user is made up:
+  // the command also looks in /var/lib/systemd/linger, where this machine's own may well be.
   const run = (enable: "ok" | "denied", state: "yes" | "no") => {
     const bin = mkdtempSync(path.join(tmpdir(), "crew-loginctl-"));
     const log = path.join(bin, "calls");
@@ -125,8 +126,9 @@ describe("lingering", () => {
       `#!/bin/sh\necho "$*" >> "${log}"\ncase "$1" in\n  enable-linger) ${enable === "ok" ? "exit 0" : 'echo "Could not enable linger: Access denied" >&2; exit 1'} ;;\n  show-user) echo Linger=${state} ;;\nesac\n`,
       { mode: 0o755 },
     );
+    const user = "crew-no-such-user";
+    writeFileSync(path.join(bin, "id"), `#!/bin/sh\necho ${user}\n`, { mode: 0o755 });
     const output = execFileSync("sh", ["-c", LINGER_COMMAND], { env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }, encoding: "utf8" });
-    const user = execFileSync("id", ["-un"], { encoding: "utf8" }).trim();
     return { output, calls: readFileSync(log, "utf8").trim().split("\n"), user };
   };
 
