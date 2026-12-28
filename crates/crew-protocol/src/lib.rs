@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -10,6 +12,7 @@ mod files;
 mod letters;
 mod mcp;
 mod messages;
+mod phone;
 mod processes;
 mod provider_servers;
 mod providers;
@@ -25,6 +28,7 @@ pub use files::*;
 pub use letters::*;
 pub use mcp::*;
 pub use messages::*;
+pub use phone::*;
 pub use processes::*;
 pub use provider_servers::*;
 pub use providers::*;
@@ -1099,6 +1103,33 @@ pub struct WorkspaceIcon {
     pub found: Vec<IconFile>,
     /// With `choices`: the image uploaded last, as a data URL, kept to go back to.
     pub uploaded: Option<String>,
+}
+
+/// `workspace_icons_get`: the icons of several workspaces, in one answer.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspaceIconsGet {
+    pub icons: Vec<WorkspaceIconGet>,
+}
+
+/// By workspace. One whose icon could not be read is not there.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WorkspaceIcons {
+    pub icons: BTreeMap<String, WorkspaceIcon>,
+}
+
+/// `window_snapshot`: what a window reads as it connects, in one answer. Each
+/// part is what the call that reads it alone answers (`session_list` of each
+/// workspace, `process_list`, `workspace_list`, `settings_list`).
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[ts(export, export_to = "../../../src/lib/protocol.ts")]
+pub struct WindowSnapshot {
+    pub workspaces: Vec<Workspace>,
+    /// By workspace, as the next one.
+    pub sessions: BTreeMap<String, Vec<Session>>,
+    pub processes: BTreeMap<String, Vec<Process>>,
+    pub settings: Vec<SettingRow>,
 }
 
 /// One of the repo's images: its path relative to the workspace, and itself as a data URL.

@@ -37,8 +37,18 @@ fn ordered_dirs(login_first: bool) -> Vec<PathBuf> {
     // A sandbox (`CREW_SANDBOX`, set by the e2e harness) finds CLIs only where
     // its own PATH says: the machine's Homebrew and its login shell hold the
     // real ones, which a test must never start.
-    let sandboxed = std::env::var_os("CREW_SANDBOX").is_some_and(|value| !value.is_empty());
-    dirs_for(login_first, sandboxed)
+    dirs_for(login_first, sandboxed())
+}
+
+fn sandboxed() -> bool {
+    std::env::var_os("CREW_SANDBOX").is_some_and(|value| !value.is_empty())
+}
+
+/// In a sandbox, the one folder where a command that changes the machine itself
+/// is looked for: `/usr/bin`, which `search_dirs` has there too, holds the real
+/// one. None outside a sandbox.
+pub fn sandbox_bin() -> Option<PathBuf> {
+    sandboxed().then(|| home_dir().map(PathBuf::from).unwrap_or_default().join(".local/bin"))
 }
 
 fn dirs_for(login_first: bool, sandboxed: bool) -> Vec<PathBuf> {
