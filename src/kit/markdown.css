@@ -121,6 +121,94 @@
     box-shadow: var(--focusring);
   }
 
+  /* The number of a note. It is over its line and does not make it taller. */
+  .md-mark {
+    position: relative;
+    top: -0.45em;
+    border-radius: 4px;
+    font-size: 0.72em;
+    line-height: 0;
+    vertical-align: baseline;
+    font-variant-numeric: tabular-nums;
+    color: var(--t2);
+    scroll-margin-block: 72px 40px;
+
+    > button {
+      position: relative;
+      padding-inline: 2px;
+      border-radius: 4px;
+      line-height: 1.3;
+      outline: none;
+      transition: color 120ms;
+    }
+    /* More than its letters, to be pressed. */
+    > button::after {
+      position: absolute;
+      inset: -4px -3px;
+      content: "";
+    }
+    > button:hover {
+      color: var(--t1);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    > button:focus-visible {
+      box-shadow: var(--focusring);
+    }
+  }
+  /* The notes, under all of it. */
+  > .md-notes {
+    margin-top: 16px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--t2);
+
+    > ol {
+      gap: 2px;
+      padding: 0;
+      list-style: none;
+    }
+    li {
+      display: grid;
+      grid-template-columns: minmax(14px, auto) fit-content(100%) auto;
+      align-items: baseline;
+      gap: 6px;
+      padding-block: 2px;
+      border-radius: 5px;
+      scroll-margin-block: 56px 24px;
+
+      > span {
+        color: var(--t3);
+        font-variant-numeric: tabular-nums;
+      }
+      > div {
+        min-width: 0;
+      }
+      > div > :where(:not(:first-child)) {
+        margin-top: 6px;
+      }
+      > button {
+        display: grid;
+        align-self: start;
+        width: 20px;
+        height: 20px;
+        place-items: center;
+        border-radius: 5px;
+        outline: none;
+        color: var(--t3);
+        transition: color 120ms;
+      }
+      > button:hover {
+        color: var(--t1);
+      }
+      > button:focus-visible {
+        box-shadow: var(--focusring);
+      }
+    }
+  }
+
   code {
     font-family: var(--font-mono);
     font-size: 0.88em;

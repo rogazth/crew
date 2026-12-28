@@ -7,6 +7,7 @@ import ArrowLeft01 from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import ArrowLeft02 from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import ArrowRight01 from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import ArrowTurnBackward from "@hugeicons/core-free-icons/ArrowTurnBackwardIcon";
+import ArrowTurnUp from "@hugeicons/core-free-icons/ArrowTurnUpIcon";
 import ArrowUp01 from "@hugeicons/core-free-icons/ArrowUp01Icon";
 import ArrowUp02 from "@hugeicons/core-free-icons/ArrowUp02Icon";
 import ArrowUpDown from "@hugeicons/core-free-icons/ArrowUpDownIcon";
@@ -157,6 +158,7 @@ const ICONS = {
   theme: DarkMode,
   thought: Idea01,
   "to-end": ArrowDown02,
+  "to-mark": ArrowTurnUp,
   tool: Wrench01,
   unpin: PinOff,
   usage: DashboardSpeed01,

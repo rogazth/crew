@@ -1,9 +1,10 @@
 import { Lexer, Marked, type Token, type Tokens, type TokensList } from "marked";
+import { footnotes } from "./footnotes";
 import { formulas } from "./formulas";
 
 export type { Token, Tokens } from "marked";
 
-const OPTIONS = new Marked({ extensions: formulas }).defaults;
+const OPTIONS = new Marked({ extensions: [...footnotes, ...formulas] }).defaults;
 
 /**
  * Reads a text that grows as the blocks it is made of. Each new version reads again only its last two blocks: more text can still
@@ -125,7 +126,11 @@ export function mended(text: string): string {
   const from = text.lastIndexOf("\n\n") + 1;
   let last = text.slice(from).replace(/\n {0,3}(?:-+|=+|[*+]|\d+[.)])[ \t]*$/, "");
   if (count(last, /`/g) % 2 === 1) return text.slice(0, from) + (last.endsWith("`") ? last.slice(0, -1) : `${last}\``);
-  last = last.replace(/!?\[([^\]\n]*)(?:\](?:\([^)\n]*)?)?$/, (whole, words: string) => (/^\[(?:[ xX]|![a-z]*)?\]?$/i.test(whole) ? "" : words));
+  last = last.replace(/!?\[([^\]\n]*)(?:\](?:\([^)\n]*)?)?$/, (whole, words: string, at: number) => {
+    // Where a note is sent to, once it is whole. At the start of a line it may be the note itself.
+    if (words.startsWith("^")) return whole.endsWith("]") && !/(?:^|\n) {0,3}$/.test(last.slice(0, at)) ? whole : "";
+    return /^\[(?:[ xX]|![a-z]*)?\]?$/i.test(whole) ? "" : words;
+  });
   if (count(last, /\*\*/g) % 2 === 1) last = last.endsWith("**") ? last.slice(0, -2) : `${last.replace(/\*$/, "")}**`;
   return text.slice(0, from) + last;
 }

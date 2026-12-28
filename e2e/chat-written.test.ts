@@ -49,6 +49,21 @@ test("a comment is left out and nothing after it, and one that never ends does n
   assert.ok(!text.includes("summary") && !text.includes("a note"), text);
 });
 
+test("the number of a note goes to it, at the foot of the message, and back to where it was pressed", async () => {
+  const chat = await answer("Noted", `The timeline[^1] is new, and so is the timeline[^1] of ${words(6)}a gone one[^9].\n\n[^1]: Only *weekdays* count.\n`);
+  await ended(chat);
+  const note = talk().getByRole("region", { name: "Notes" });
+  await note.getByText("Only weekdays count.").waitFor();
+  assert.ok(!/\^|\]:/.test(await talk().innerText()), "no mark of it is on screen");
+  const numbers = talk().getByRole("button", { name: "Note 1", exact: true });
+  assert.equal(await numbers.count(), 2, "one that is not there leads nowhere");
+  await numbers.nth(1).click();
+  const back = note.getByRole("button", { name: "Back to note 1 in the text" });
+  assert.ok(await back.evaluate((one) => one === document.activeElement), "the note has the keys");
+  await crew.window.keyboard.press("Enter");
+  assert.ok(await numbers.nth(1).evaluate((one) => one === document.activeElement), "back at the one that was pressed");
+});
+
 for (const language of ["ts", "text"])
   test(`what is selected in a block of ${language} stays as the answer goes on`, async () => {
     // Selected as the block comes, before any colour.

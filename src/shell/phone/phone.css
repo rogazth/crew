@@ -346,6 +346,34 @@
   .chat-under {
     padding: 8px 8px calc(8px + var(--safe-foot));
   }
+  /* The number of a note is small, and what a finger has of it is not. A link beside it goes first. */
+  .md-mark > button::after {
+    inset: 50% auto auto 50%;
+    width: 44px;
+    height: 44px;
+    translate: -50% -50%;
+  }
+  .md a {
+    position: relative;
+    z-index: 1;
+  }
+  .md > .md-notes {
+    font-size: 14.5px;
+    line-height: 21px;
+
+    li {
+      padding-block: 0;
+
+      > :is(span, div) {
+        padding-block: 11.5px;
+      }
+      > button {
+        width: 44px;
+        height: 44px;
+        margin-right: -14px;
+      }
+    }
+  }
   /* The title says who it is, and its menu goes to it. */
   .chat-door {
     display: none;

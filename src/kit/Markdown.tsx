@@ -3,6 +3,7 @@ import { refOfCode, refOfLink } from "../lib/fileRefs";
 import { openLink } from "../lib/links";
 import { linesOfPatch } from "../lib/diff";
 import { calloutOf, fenceClosed, fenceOf, languageName, markdownReader, plain, uncommented, type CalloutKind, type Token, type Tokens } from "../lib/markdown";
+import { footnotesOf, type FootnoteRef } from "../lib/footnotes";
 import type { Formula as Written } from "../lib/formulas";
 import { isFileHref } from "../lib/pictures";
 import { PickMark } from "./Checkbox";
@@ -11,10 +12,12 @@ import { useCodeInk, type Reading } from "./codeInk";
 import { Diagram } from "./Diagram";
 import { Diff } from "./Diff";
 import { FileName } from "./FileName";
+import { Footnotes, NoteMark } from "./Footnotes";
 import { Formula } from "./Formula";
 import { Icon, type IconName } from "./Icon";
 import { MarkdownNames } from "./markdownNames";
 import { MarkdownPictures } from "./markdownPictures";
+import { NoteNumbers } from "./noteNumbers";
 import { Table } from "./Table";
 import "./markdown.css";
 
@@ -30,14 +33,23 @@ const Coming = createContext(false);
 export function Markdown({ text, growing = false, className }: { text: string; growing?: boolean; className?: string }) {
   const [read] = useState(markdownReader);
   const blocks = read(text, growing);
+  const drawing = blocks.map((token, at) => <Block key={at} token={token} growing={growing} coming={growing && at === blocks.length - 1} />);
   return (
     <div className={`md ${className ?? ""}`}>
-      <Writing value={growing}>
-        {blocks.map((token, at) => (
-          <Block key={at} token={token} growing={growing} coming={growing && at === blocks.length - 1} />
-        ))}
-      </Writing>
+      <Writing value={growing}>{text.includes("[^") ? <Noted blocks={blocks}>{drawing}</Noted> : drawing}</Writing>
     </div>
+  );
+}
+
+/** A text that sends to notes, and the notes, at its foot wherever they were written. */
+function Noted({ blocks, children }: { blocks: Token[]; children: ReactNode }) {
+  const growing = useContext(Writing);
+  const { numbers, sent, notes } = footnotesOf(blocks, growing);
+  return (
+    <NoteNumbers value={{ numbers, there: new Set(notes.map(({ label }) => label)) }}>
+      {children}
+      {notes.length > 0 && <Footnotes notes={notes} sent={(label) => sent.has(label)} draw={(tokens) => tokens.map((token, at) => <Block key={at} token={token} growing={growing} coming={false} />)} />}
+    </NoteNumbers>
   );
 }
 
@@ -120,6 +132,8 @@ function draw(token: Token, key: number, grew: boolean): ReactNode {
       return (token as Tokens.Text).tokens ? inside() : <Line key={key} text={plain(token.text as string)} grew={grew} />;
     case "escape":
       return token.text as string;
+    case "footnoteRef":
+      return <NoteMark key={key} label={(token as FootnoteRef).label} raw={token.raw} />;
     case "html":
       return /^<br\s*\/?>$/i.test(token.raw.trim()) ? <br key={key} /> : <Html key={key} token={token as Tokens.HTML} grew={grew} />;
     default:

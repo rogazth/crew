@@ -4,6 +4,8 @@ export const plainText = (markdown: string): string =>
     .replace(/^\s*(```.*|---+|\|[\s|:-]+\|)\s*$/gm, "")
     .replace(/^\s*(#{1,6}|>)\s+/gm, "")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    // Where a note is sent to. Any other name could be a pattern.
+    .replace(/\[\^\d+\](?::[ \t]*)?/g, "")
     // Inside a word two underscores are its own.
     .replace(/(\*\*|`)(.+?)\1|(?<!\w)__(.+?)__(?!\w)/g, "$2$3")
     .replace(/\n{3,}/g, "\n\n")
