@@ -101,14 +101,16 @@ export const Computers = () => (
 );
 
 const PLATE = shape("front", [0, 0, 0], [66, 66, 9], ROUND, FRONT);
-const PINS = [22, 38].map((x) => shape("front", [x, 48, -25], [6, 16, 24], 2, PALE));
-const PLUG = shape("front", [12, 84, -12], [42, 42, 38], ROUND, ORANGE);
-const COLLAR = shape("front", [24, 90, -24], [18, 18, 6], 9, ORANGE);
+/** How far from the socket the pins begin: enough for nothing of them to be seen over it. */
+const OUT = 82;
+const PINS = [22, 38].map((x) => shape("front", [x, OUT, -25], [6, 16, 24], 2, PALE));
+const PLUG = shape("front", [12, OUT + 36, -12], [42, 42, 38], ROUND, ORANGE);
+const COLLAR = shape("front", [24, OUT + 42, -24], [18, 18, 6], 9, ORANGE);
 /** Out of the plug, along the ground to the left, and then away from it. */
-const CORD = `M${seen([33, 90, -33]).join(" ")}L${seen([33, 100, -33]).join(" ")}Q${seen([33, 116, -33]).join(" ")} ${seen([17, 116, -33]).join(" ")}L${seen([-12, 116, -33]).join(" ")}`;
-/** A plug that is out of its socket. */
+const CORD = `M${seen([33, OUT + 42, -33]).join(" ")}L${seen([33, OUT + 52, -33]).join(" ")}Q${seen([33, OUT + 68, -33]).join(" ")} ${seen([17, OUT + 68, -33]).join(" ")}L${seen([-4, OUT + 68, -33]).join(" ")}`;
+/** A plug that is out of its socket, and goes a little further. */
 export const Unplugged = () => {
-  const from = [141, 19] as const;
+  const from = [150, 12] as const;
   return (
     <>
       <Sheet from={from}>
@@ -117,7 +119,7 @@ export const Unplugged = () => {
           <path d="M25 27v12M41 27v12" stroke="#0f4f9c" strokeWidth="6" strokeLinecap="round" />
         </Solid>
       </Sheet>
-      <Sheet from={from} by={[6.93, -4]}>
+      <Sheet from={from} by={[-5.2, 3]}>
         {PINS.map((pin, nth) => (
           <Solid key={nth} {...pin} />
         ))}
