@@ -41,9 +41,10 @@ export function SettingsSide() {
         </>
       )}
       <nav aria-label="Settings">
-        {sections().map(({ id, name, icon }) => (
+        {sections().map(({ id, name, icon, apart }) => (
           <Row
             key={id}
+            className={apart ? "mt-3" : ""}
             lead={<Icon name={icon} />}
             name={name}
             current={!phone && id === at}
