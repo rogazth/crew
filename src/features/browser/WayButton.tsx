@@ -33,9 +33,11 @@ export function WayButton({ id, way }: { id: string; way: "back" | "forward" }) 
   /** It opened the list, so letting go of it is not a press. */
   const opened = useRef(false);
   const open = async () => {
-    opened.current = true;
     const found = await entriesOf(id, way);
-    if (found.length > 0) setEntries(found);
+    // With one page there is no list: it is what a press goes to.
+    if (found.length < 2) return;
+    opened.current = true;
+    setEntries(found);
   };
   return (
     <>

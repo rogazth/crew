@@ -8,6 +8,7 @@ import { useSessions } from "../../state/sessions";
 import { openSession } from "../../state/tabs";
 import { DeleteFolder } from "./DeleteFolder";
 import { MoveFolder } from "./MoveTo";
+import { hasSourceMenu } from "./offers";
 
 /** What is asked of a folder in a dialog, from its menu. */
 export type FolderAsk = { what: "move" | "delete"; folder: Folder };
@@ -35,14 +36,14 @@ export function FolderItems({ workspaceId, folder, off, onRename, onAsk }: Folde
 
 /** What is done to a folder that fills itself: the person's takes files, and a bot's or a chat's leads to it while it is still here. */
 export function SourceItems({ workspaceId, source, off, onAdd }: { workspaceId: string; source: LibrarySource; off: boolean; onAdd: () => void }) {
-  const chat = useSessions((state) => state.rows[source.id] !== undefined);
+  const has = useSessions((state) => hasSourceMenu(source.id, state.rows));
+  if (!has) return null;
   if (source.id === "you")
     return (
       <MenuItem icon="plus" disabled={off} onClick={onAdd}>
         Add files
       </MenuItem>
     );
-  if (!chat) return null;
   return (
     <MenuItem icon="message" onClick={() => openSession(workspaceId, source.id)}>
       Go to chat

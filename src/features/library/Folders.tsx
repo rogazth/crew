@@ -12,10 +12,11 @@ import type { LibrarySource } from "../../lib/libraryContract";
 import { makeFolder, renameFolder } from "../../state/libraryFiling";
 import { folderId, openFolder, useCameFrom } from "../../state/libraryPlace";
 import { useComing } from "../../state/libraryUploads";
+import { useSessions } from "../../state/sessions";
 import { narrowLibrary, partsOf, useLibraryViews, useWorkspaceLibrary, viewOf, type FolderKind, type Scope } from "../../state/workspaceLibrary";
 import { FolderAsks, FolderItems, SourceItems, type FolderAsk } from "./FolderMenu";
 import { doneNaming, nameHere, useIsNaming, useNamedKey } from "./naming";
-import { useAllOff } from "./offers";
+import { hasSourceMenu, useAllOff } from "./offers";
 import { useChooseFiles } from "./useChooseFiles";
 
 const KINDS: { id: FolderKind; label: string }[] = [
@@ -84,6 +85,12 @@ function Shelf({ scope, folders, sources, all, kind }: { scope: Scope; folders: 
   const [choose, field] = useChooseFiles(workspaceId, "Chosen for From you");
   const holder = own ?? "";
   if (folders.length === 0 && !naming && sources.length === 0) return null;
+  /** The folder under it, if that one has a menu. */
+  const menuAt = (target: EventTarget): On => {
+    const card = (target as Element).closest<HTMLElement>("[data-own], [data-source]")?.dataset;
+    if (card?.own !== undefined) return { own: card.own };
+    return card?.source !== undefined && hasSourceMenu(card.source, useSessions.getState().rows) ? { source: card.source } : null;
+  };
   return (
     <>
       <ContextMenu.Root>
@@ -91,10 +98,13 @@ function Shelf({ scope, folders, sources, all, kind }: { scope: Scope; folders: 
           render={<div />}
           onKeyDown={arrowGrid}
           onContextMenu={(event) => {
-            const card = (event.target as Element).closest<HTMLElement>("[data-own], [data-source]")?.dataset;
-            if (card?.own !== undefined) setOn({ own: card.own });
-            else if (card?.source !== undefined) setOn({ source: card.source });
+            const at = menuAt(event.target);
+            if (at) setOn(at);
             else event.preventBaseUIHandler();
+          }}
+          // A long press has a wait of its own, which opens what was asked for before.
+          onTouchStart={(event) => {
+            if (!menuAt(event.target)) event.preventBaseUIHandler();
           }}
         >
           <FolderShelf label="Folders" all={all}>
@@ -165,10 +175,11 @@ function SourceFolder({ workspaceId, source }: { workspaceId: string; source: Li
   const { id, name, files } = source;
   const back = useCameFrom(workspaceId, folderId(id));
   const named = id === "you" ? "From you" : name;
+  const menu = useSessions((state) => hasSourceMenu(id, state.rows));
   return (
     <div role="listitem" data-source={id} className="group/card relative min-w-0">
       <FolderCard name={named} mark={id} files={files} back={back} onOpen={() => openFolder(workspaceId, id)} />
-      <MenuDots of={named} className="top-4 right-3" />
+      {menu && <MenuDots of={named} className="top-4 right-3" />}
     </div>
   );
 }

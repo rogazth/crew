@@ -1,5 +1,6 @@
 import { kindOf } from "../../lib/library";
 import { isComingTo, useComing } from "../../state/libraryUploads";
+import type { useSessions } from "../../state/sessions";
 import { partsOf, useWorkspaceLibrary, type Entry, type Scope } from "../../state/workspaceLibrary";
 
 /** Whether some machine of the workspace takes files into the library, and folders. */
@@ -24,6 +25,9 @@ export const useDots = (scope: Scope): boolean =>
   });
 /** With the path alone to offer there is no menu: one choice is none. */
 export const hasMenu = (scope: string, files: readonly Entry[]): boolean => changes(scope, files) || keeps(files) || (files.length === 1 && (files[0]!.sessionId !== null || opens(files[0]!)));
+
+/** A folder that fills itself has a menu while there is more to it than opening it: the person's takes files, and a chat's or a bot's leads to it while it is here. */
+export const hasSourceMenu = (id: string, rows: ReturnType<typeof useSessions.getState>["rows"]): boolean => id === "you" || rows[id] !== undefined;
 
 /** The files on their way into what is shown, by id: each gives way to its file once that is listed. */
 export function useUploads(scope: Scope): string[] {

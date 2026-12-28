@@ -346,6 +346,19 @@ describe("here", () => {
     assert.equal(new Set(await covers()).size, (await covers()).length, "none twice");
   });
 
+  test("the folder of a chat that is gone has no menu, for opening it is all there is", async () => {
+    const cal = await agentAtWork(crew, { name: "Cal", shown: false });
+    await sends(cal, await make(folder(), { "left.md": "# Left\n" }));
+    await open();
+    await button("More about Cal").waitFor({ state: "attached" });
+    await crew.request("session_delete", { id: cal.session.id });
+    await button("More about Cal").waitFor({ state: "detached" });
+    await button("Cal").click({ button: "right" });
+    await crew.window.waitForTimeout(300);
+    assert.equal(await crew.window.getByRole("menu").count(), 0);
+    await button("More about Bea").waitFor({ state: "attached" });
+  });
+
   test("it fits where there is little room", async () => {
     await library().evaluate((region) => ((region as HTMLElement).style.width = "360px"));
     const box = await library().evaluate((region) => [region.scrollWidth, region.clientWidth]);
