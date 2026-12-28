@@ -641,6 +641,8 @@ export function installBrowser(win: BrowserWindow): void {
     const { partition } = decision;
     pageSession(partition);
     hardenWebPreferences(prefs as Record<string, unknown>, GUEST_PRELOAD, partition);
+    // A page with no background of its own gets the one a browser gives it, not the panel's dark behind black text.
+    prefs.transparent = false;
     const token = decision.restoreToken;
     if (token && pendingRestores.has(token)) {
       // restore() only works on a webContents that has never loaded anything.

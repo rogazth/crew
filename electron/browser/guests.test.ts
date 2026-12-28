@@ -168,6 +168,10 @@ describe("attaching", () => {
     expect(willAttach({ ...PAGE, src: "https://a.com" }).prevented).toBe(false);
   });
 
+  it("paints a background behind a page that has none", () => {
+    expect(willAttach({ ...PAGE, src: "https://a.com" }).prefs.transparent).toBe(false);
+  });
+
   it("puts every page in one session, set up once, and incognito ones in another", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     willAttach({ ...PAGE, src: "https://b.com" });
