@@ -1,7 +1,6 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Clear } from "../../kit/Clear";
 import { failureText } from "../../lib/failure";
-import { PRETENDS } from "../../lib/pretend";
 import { onShelf, shelfNow } from "../../state/paletteFiles";
 import { onMoreToFind } from "../../state/paletteReach";
 import type { TabSide } from "../../state/tabs";
@@ -12,7 +11,6 @@ import { look, lookAgain, NEW } from "./offered";
 import { PaletteField } from "./PaletteField";
 import { PaletteList } from "./PaletteList";
 import { Problem } from "./Problem";
-import * as shape from "./shape.pretend";
 import { useSaid } from "./useSaid";
 import { walk } from "./walk";
 
@@ -22,8 +20,6 @@ type FinderProps = {
   /** `gone`: it left for somewhere else. */
   onDone: (gone: boolean) => void;
 };
-
-const useHasTiles: () => boolean = PRETENDS ? shape.useHasTiles : () => true;
 
 const LABEL = "Search chats, files, places and actions";
 
@@ -42,7 +38,6 @@ export function Finder({ window, onRename, onDone }: FinderProps) {
   const [lit, setLit] = useState<string | null>(null);
   /** The tile that was lit last. */
   const [lastTile, setLastTile] = useState(0);
-  const hasTiles = useHasTiles();
   const [problem, setProblem] = useState<string | null>(null);
   /** At work on what was picked, or done with it and leaving: another press is not another pick. */
   const busy = useRef(false);
@@ -64,7 +59,7 @@ export function Finder({ window, onRename, onDone }: FinderProps) {
   const litAt = rows.findIndex(({ key }) => key === lit);
   const at = litAt < 0 ? 0 : litAt;
   // What is typed is answered with rows.
-  const tiles = hasTiles && !query && groups[0]?.label === NEW ? groups[0].items.length : 0;
+  const tiles = !query && groups[0]?.label === NEW ? groups[0].items.length : 0;
   const cols = tiles > 0 ? colsFor(tiles) : 0;
   if (at < tiles && lastTile !== at) setLastTile(at);
 

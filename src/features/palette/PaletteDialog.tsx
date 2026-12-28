@@ -1,9 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DrawerGrip } from "../../kit/DrawerHead";
-import { isInCorner } from "../../kit/inCorner";
 import { useComes } from "../../kit/useComes";
-import { PRETENDS } from "../../lib/pretend";
 import { closePalette, usePalette } from "../../state/palette";
 import { readShelf } from "../../state/paletteFiles";
 import { watchEveryChat } from "../../state/paletteReach";
@@ -15,7 +13,6 @@ import type { Window } from "./item";
 import { look } from "./offered";
 import { giveKeysBack } from "./open";
 import { Rename } from "./Rename";
-import { ShapeLook } from "./ShapeLook.pretend";
 
 /** One field to go anywhere and do anything, over a veil. Its top stays where it is, whatever is found. */
 export default function PaletteDialog({ window }: { window: Window }) {
@@ -47,7 +44,7 @@ export default function PaletteDialog({ window }: { window: Window }) {
     if (hit.run) closePalette();
   };
   return (
-    <Dialog.Root open={comes} onOpenChange={(next, { event }) => next || (PRETENDS && isInCorner(event)) || closePalette()}>
+    <Dialog.Root open={comes} onOpenChange={(next) => next || closePalette()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="no-drag fixed inset-0 z-30 bg-veil transition-opacity duration-160 data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <Dialog.Popup
@@ -63,7 +60,6 @@ export default function PaletteDialog({ window }: { window: Window }) {
           className="no-drag fixed top-[14%] left-1/2 z-30 w-[min(600px,calc(100%-40px))] -translate-x-1/2 overflow-hidden rounded-r3 bg-sheet shadow-dialog outline-none transition-[opacity,scale] duration-160 ease-out data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-120 data-starting-style:scale-98 data-starting-style:opacity-0"
         >
           <DrawerGrip />
-          {PRETENDS && open && <ShapeLook />}
           <Pages
             key={time}
             window={window}
