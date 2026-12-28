@@ -126,7 +126,7 @@ test("with none, one is connected from the chat with a press, and what was writt
 test("the logos move a little under the pointer, and not at all under a finger", async () => {
   const at = (all: Locator) => all.evaluateAll((ones) => ones.map((one) => one.getBoundingClientRect()).map(({ x, y, width }) => [x, y, width].map((n) => Math.round(n * 10)).join()));
   await composer().getByRole("button", { name: "Apps", exact: true }).click();
-  const cards = menu().locator(".apps-card");
+  const cards = menu().locator(".fan-card");
   await line("Add new").waitFor();
   await settled();
   const rest = await at(cards);
@@ -161,7 +161,7 @@ test("the logos move a little under the pointer, and not at all under a finger",
     assert.equal(await still(logos), apart);
     assert.ok((await add.boundingBox())!.height >= 44);
     // How they are to one another: what they are in may move.
-    const hand = () => phone.page.locator(".apps-card").evaluateAll((ones) => ones.map((one) => [getComputedStyle(one).translate, getComputedStyle(one).rotate].join()));
+    const hand = () => phone.page.locator(".fan-card").evaluateAll((ones) => ones.map((one) => [getComputedStyle(one).translate, getComputedStyle(one).rotate].join()));
     const held = await still(hand);
     assert.equal((await hand()).length, 5);
     await add.tap();

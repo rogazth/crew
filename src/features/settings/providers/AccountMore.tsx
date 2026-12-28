@@ -7,6 +7,7 @@ import { More } from "../../../kit/More";
 import { PopCard } from "../../../kit/PopCard";
 import { flowKeyOf, useProviders, type ProviderAccount } from "../../../state/providerAccounts";
 import { goInSettings } from "../../../state/settings";
+import { showToast } from "../../../state/toasts";
 import { useWorkspaces } from "../../../state/workspaces";
 import { Pick } from "../connectors/WorkspacePicks";
 import { whoOf } from "./words";
@@ -20,8 +21,17 @@ export function AccountMore({ account, several }: { account: ProviderAccount; /*
   const [picks, setPicks] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const who = whoOf(account);
+  const makeDefault = async () => {
+    const said = await ways.makeDefault(account);
+    if (said) showToast({ title: "The default did not change", text: said, failed: true, about: "default-account" });
+  };
   const lines = (
     <>
+      {several && !isDefault && !out && (
+        <MenuItem icon="star" onClick={() => void makeDefault()}>
+          Make default
+        </MenuItem>
+      )}
       {!out && (
         <MenuItem icon="restart" disabled={goes} onClick={() => ways.signIn({ provider, accountId: id }, way)}>
           Sign in again
@@ -66,7 +76,7 @@ function WorkspacesOf({ account }: { account: ProviderAccount }) {
   const [problem, setProblem] = useState<string | null>(null);
   return (
     <>
-      <span className="px-2.5 pt-1.5 pb-1 text-mini font-medium text-t3">Workspaces</span>
+      <span className="px-2.5 pt-1.5 pb-1 text-label font-medium text-t3">Workspaces</span>
       <div data-fade className="flex max-h-56 flex-col overflow-y-auto [scrollbar-width:none]">
         {list.map(({ id, name }) => {
           const on = account.workspaces.includes(id);
@@ -74,7 +84,7 @@ function WorkspacesOf({ account }: { account: ProviderAccount }) {
         })}
       </div>
       {problem && (
-        <span role="alert" className="px-2.5 py-1.5 text-small text-bad">
+        <span role="alert" className="px-2.5 py-1.5 text-label text-bad">
           {problem}
         </span>
       )}

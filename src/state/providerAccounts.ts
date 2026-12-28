@@ -27,6 +27,8 @@ export type ProviderWays = {
   /** How a first account of it is signed in to. None: only by its own command. */
   waysOf: (provider: string) => readonly SignInWay[];
   signIn: (whose: SignInFor, way: SignInWay) => void;
+  /** Puts its command on the window's own machine. */
+  install: (provider: string) => Outcome;
   /** The person closed the page, or can't find it. */
   openAgain: (key: string) => void;
   /** They have a code, and bring it. */
@@ -42,6 +44,8 @@ export type ProviderWays = {
   setWorkspace: (account: ProviderAccount, workspaceId: string, on: boolean) => Outcome;
 };
 
+export type ProvidersLook = "accounts" | "none" | "missing";
+
 type Providers = {
   /** They were read, and what is not there is not. */
   read: boolean;
@@ -52,10 +56,14 @@ type Providers = {
   sending: string[];
   /** By provider, the machines that are signed in to it. Null: all are. */
   on: Record<string, string[]> | null;
+  /** Those installed since the window opened: a machine may not have said so yet. */
+  installed: string[];
+  /** Seen another way, only while the window is developed (features/settings/providers/ProvidersLook.tsx): the ones no machine would have. */
+  look: { missing: string[] | null; show(look: ProvidersLook): void } | null;
   ways: ProviderWays | null;
 };
 
-export const useProviders = create<Providers>()(() => ({ read: false, accounts: [], flows: {}, sending: [], on: null, ways: null }));
+export const useProviders = create<Providers>()(() => ({ read: false, accounts: [], flows: {}, sending: [], on: null, installed: [], look: null, ways: null }));
 
 /** crewd keeps more than one account only for Claude. */
 export const hasSeveral = (provider: string) => provider === "claude";

@@ -28,9 +28,9 @@ export function TokenChart({ use: { days, providers, top } }: { use: TokenDays }
   // The one that is first in the list stands on the ground.
   const stacked = providers.toReversed();
   return (
-    <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-2 text-mini text-t3 tabular-nums">
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-2 text-label text-t3 tabular-nums">
       {/* As high as the plot, each word on its rule. */}
-      <div aria-hidden className="relative h-33 w-7">
+      <div aria-hidden className="relative h-33 w-8 in-data-phone:w-10">
         {RULES.map((share) => (
           <span key={share} className="absolute left-0 -translate-y-1/2" style={{ top: `${(1 - share) * 100}%` }}>
             {tokensSaid(top * share)}

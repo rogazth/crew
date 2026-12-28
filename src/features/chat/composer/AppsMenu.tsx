@@ -63,7 +63,7 @@ export default function AppsMenu({ sessionId, envId, workspaceId, apps, turns: {
 
   return (
     // It grows upward: its foot is what stays.
-    <div ref={place} className="apps-menu flex flex-col justify-end overflow-hidden transition-[height] duration-200 ease-out">
+    <div ref={place} data-fan="" className="apps-menu flex flex-col justify-end overflow-hidden transition-[height] duration-200 ease-out">
       <div ref={followHeight} className="relative flex flex-none flex-col gap-px">
         {/* While what is beside is open the lit line is there. Here lines come over the one that was, which the menu knows by its number. */}
         {!adding && <Glide />}
@@ -116,7 +116,7 @@ export default function AppsMenu({ sessionId, envId, workspaceId, apps, turns: {
         )}
         {/* One place for both states: what is beside is the same one as it goes from one to the other. */}
         {/* Not one of the lines: no light goes to it. */}
-        <div className="mt-1.5 mb-1 flex-none">
+        <div data-fans="" className="mt-1.5 mb-1 flex-none">
           <AddNew
             workspaceId={workspaceId}
             apps={apps}

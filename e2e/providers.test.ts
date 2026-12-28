@@ -1,4 +1,4 @@
-// Settings' Providers: what to fix, what is left of each account, signing in by the browser, a code or a key, the default account and its star, the workspaces of another,
+// Settings' Providers: what to fix, what is left of each account, signing in by the browser, a code or a key, the default account, adding one, no provider at all, the workspaces of another,
 // the tokens of the last days, and the machines that have it.
 // Its accounts are acted out (src/state/providerAccounts.pretend.ts). With E2E_SHOTS=<dir> it leaves pictures there.
 import assert from "node:assert/strict";
@@ -21,7 +21,13 @@ const tray = (name: string) => page().getByRole("region", { name, exact: true })
 /** The account agents use, and the rest. */
 const lead = (provider: string) => tray(provider).getByRole("group");
 const rest = (provider: string) => list(`Other accounts of ${provider}`).getByRole("listitem");
-const other = (name: string) => list("Other providers").getByRole("listitem").filter({ hasText: name });
+/** What adds a provider, or another account of one. */
+const adder = () => crew.window.getByRole("dialog", { name: "Add provider" });
+const inAdder = (name: string) => adder().getByRole("button", { name, exact: true });
+const look = async (name: string) => {
+  await page().getByRole("combobox", { name: "Preview" }).click();
+  await crew.window.getByRole("option", { name, exact: true }).click();
+};
 const machine = (name: string) => list("Machines").getByRole("listitem").filter({ hasText: name });
 const button = (name: string) => page().getByRole("button", { name, exact: true });
 const pick = (name: string) => crew.window.getByRole("menuitem", { name }).click();
@@ -64,16 +70,17 @@ test("what to fix comes first, and signing in again puts it with those that work
 
 test("each account says what is left of its limits, and a spent one that it is", async () => {
   await lead("Claude").getByText("ana@acme.com").waitFor();
-  await lead("Claude").getByRole("img", { name: "Default" }).waitFor();
   assert.equal(await lead("Claude").getByRole("meter", { name: "Claude, 5 hours, left" }).getAttribute("aria-valuenow"), "62");
-  await lead("Claude").getByText("(Max)").waitFor();
+  await lead("Claude").getByText("(Max, default)").waitFor();
   await lead("Claude").getByText("62%").waitFor();
   await lead("Claude").getByText(/^Renews /).first().waitFor();
   await rest("Claude").getByText("ana@example.com").waitFor();
   await rest("Claude").getByText("Limit reached").waitFor();
-  // Of a provider with one account there is no default to say, and only Claude can have another.
-  assert.equal(await lead("Codex").getByRole("img", { name: "Default" }).count(), 0);
-  assert.equal(await page().getByRole("button", { name: /^Add account/ }).count(), 1);
+  await rest("Claude").getByText("(Pro)").waitFor();
+  // Of a provider with one account there is no default to say, and what one is not signed in to is not here.
+  await lead("Codex").getByText("(Plus)").waitFor();
+  assert.equal(await page().getByText("Grok").count(), 0);
+  assert.equal(await button("Add").count(), 1);
 });
 
 test("the tokens of a day are read by the arrows", async () => {
@@ -86,28 +93,38 @@ test("the tokens of a day are read by the arrows", async () => {
 });
 
 test("signing in by the browser: cancelled, failed, tried again and done", async () => {
-  await button("Sign in to Grok").click();
-  await pick("In your browser");
-  await button("Cancel Grok").click();
-  await button("Sign in to Grok").waitFor();
+  await button("Add").click();
+  // Only Claude takes another account, so Codex, which has one, is not offered.
+  await adder().getByRole("listitem").filter({ hasText: "Claude" }).getByText("Another account").waitFor();
+  assert.equal(await inAdder("Codex").count(), 0);
+  await shot("add");
+  await inAdder("Grok").click();
+  await shot("add-ways");
+  await inAdder("In your browser").click();
+  await inAdder("Cancel Grok").click();
+  await inAdder("Back").click();
+  await inAdder("Grok").click();
   await crew.window.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false }));
-  await button("Sign in to Grok").click();
-  await pick("In your browser");
-  await other("Grok").getByText("No connection").waitFor();
+  await inAdder("In your browser").click();
+  await adder().getByText("No connection").waitFor();
   await crew.window.evaluate(() => Reflect.deleteProperty(navigator, "onLine"));
-  await button("Try Grok again").click();
-  await other("Grok").getByText("KXQF-RTWB").waitFor();
+  await inAdder("Try Grok again").click();
+  await adder().getByText("KXQF-RTWB").waitFor();
+  await shot("add-waiting");
   await lead("Grok").getByText("SuperGrok").waitFor();
   await lead("Grok").getByText("ana@acme.com").waitFor();
+  await adder().waitFor({ state: "detached" });
 });
 
 test("a code brought by hand, and one that is wrong", async () => {
-  await button("Add account to Claude").click();
-  await button("Enter a code").click();
-  const code = page().getByRole("textbox", { name: "Code" });
+  await button("Add").click();
+  await inAdder("Claude").click();
+  await inAdder("In your browser").click();
+  await inAdder("Enter a code").click();
+  const code = adder().getByRole("textbox", { name: "Code" });
   await code.fill("abc");
   await code.press("Enter");
-  await page().getByText("That code did not work").waitFor();
+  await adder().getByText("That code did not work").waitFor();
   await code.fill("a-longer-code");
   await code.press("Enter");
   await rest("Claude").nth(1).getByText("ana@studio.example.com").waitFor();
@@ -126,10 +143,16 @@ test("a workspace runs on another account", async () => {
 });
 
 test("the default is another, and an account is signed out once it is asked", async () => {
-  await rest("Claude").filter({ hasText: "ana@example.com" }).getByRole("button", { name: "Make default" }).click();
+  // The one that is the default has nothing to make.
+  await button("More for ana@acme.com").first().click();
+  await crew.window.getByRole("menuitem", { name: "Sign in again" }).waitFor();
+  assert.equal(await crew.window.getByRole("menuitem", { name: "Make default" }).count(), 0);
+  await crew.window.keyboard.press("Escape");
+  await button("More for ana@example.com").click();
+  await pick("Make default");
   await lead("Claude").getByText("ana@example.com").waitFor();
-  await lead("Claude").getByRole("img", { name: "Default" }).waitFor();
-  assert.equal(await page().getByRole("img", { name: "Default" }).count(), 1);
+  await lead("Claude").getByText("(Pro, default)").waitFor();
+  assert.equal(await page().getByText("default)").count(), 1);
   await button("More for ana@studio.example.com").click();
   await pick("Sign out");
   await crew.window.getByText("Sign out ana@studio.example.com?").waitFor();
@@ -139,17 +162,19 @@ test("the default is another, and an account is signed out once it is asked", as
 });
 
 test("a key, and how each machine is", async () => {
-  // Grok has an account by now, and what no machine has is not on the page.
-  await waitFor(async () => (await list("Other providers").count()) === 0, { message: "nothing is left to sign in to" });
-  assert.equal(await page().getByText("Other providers").count(), 0);
   await installFakeOpencode(crew);
   // Settings is still open when the window comes back.
   await crew.window.reload();
-  await button("Sign in to OpenCode").click();
-  const key = page().getByLabel("API key");
+  await button("Add").click();
+  // Grok has an account by now, and takes no other.
+  await inAdder("OpenCode").waitFor();
+  assert.equal(await inAdder("Grok").count(), 0);
+  // It has one way in: it goes to it.
+  await inAdder("OpenCode").click();
+  const key = adder().getByLabel("API key");
   await key.fill("short");
   await key.press("Enter");
-  await page().getByText("That key did not work").waitFor();
+  await adder().getByText("That key did not work").waitFor();
   await key.fill("not-a-real-key");
   await key.press("Enter");
   await lead("OpenCode").getByText("API key").waitFor();
@@ -165,4 +190,31 @@ test("a key, and how each machine is", async () => {
   await shot("machine-off");
   await button("Back to Providers").click();
   await lead("OpenCode").waitFor();
+});
+
+test("with no provider there is one thing to do, and what is not installed is put on this machine first", async () => {
+  await look("Not installed");
+  await look("No providers");
+  await page().getByText("Add your first provider").waitFor();
+  assert.equal(await button("Add").count(), 1);
+  assert.equal(await tray("Claude").count(), 0);
+  await shot("none");
+  await look("Accounts");
+  await button("More for API key").click();
+  await pick("Sign out");
+  await pick("Sign out");
+  await tray("OpenCode").waitFor({ state: "detached" });
+  await look("Not installed");
+  await button("Add").click();
+  await adder().getByRole("listitem").filter({ hasText: "OpenCode" }).getByText("Not installed").waitFor();
+  await inAdder("OpenCode").click();
+  await adder().getByText("OpenCode is not installed on any machine").waitFor();
+  await shot("not-installed");
+  await adder().getByRole("button", { name: /^Install on / }).click();
+  await adder().getByText(/^Installing on /).waitFor();
+  await inAdder("With an API key").click();
+  await adder().getByLabel("API key").waitFor();
+  await crew.window.keyboard.press("Escape");
+  await adder().waitFor({ state: "detached" });
+  assert.equal(await tray("OpenCode").count(), 0);
 });

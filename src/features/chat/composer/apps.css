@@ -62,29 +62,6 @@
   padding-inline: 18px;
 }
 
-/* A hand of cards (AppsFan.tsx): almost open, and a little more while the button that adds an app is under the pointer or has the keys. A finger does not
-   point: there it stays as it is. `--at`: how far a card is from the middle. */
-.apps-fan {
-  --out: 32px;
-  --down: 3.4px;
-  --turn: 6.5deg;
-}
-@media (hover: hover) and (pointer: fine) {
-  .apps-menu:has([aria-haspopup]:is(:hover, :focus-visible, [data-popup-open])) .apps-fan {
-    --out: 36px;
-    --down: 4px;
-    --turn: 8deg;
-  }
-}
-.apps-card {
-  translate: calc(var(--at) * var(--out)) calc(var(--at) * var(--at) * var(--down));
-  rotate: calc(var(--at) * var(--turn));
-  transform-origin: 50% 130%;
-  transition:
-    translate 260ms var(--ease),
-    rotate 260ms var(--ease);
-}
-
 /* A line that comes, and one that was taken: the ones under it make room, or close the gap. */
 .apps-came {
   animation: apps-taken 180ms var(--ease) reverse;

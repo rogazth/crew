@@ -1,0 +1,22 @@
+/* A hand of cards (Fan.tsx): almost open, and a little more while the button that adds one (`data-fans`, or in it), in the same `data-fan`, is under the pointer or has the keys.
+   A finger does not point: there it stays as it is. `--at`: how far a card is from the middle. */
+.fan {
+  --out: 32px;
+  --down: 3.4px;
+  --turn: 6.5deg;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-fan]:has([data-fans]:hover, [data-fans]:is(:focus-visible, [data-popup-open]), [data-fans] :is(:focus-visible, [data-popup-open])) .fan {
+    --out: 36px;
+    --down: 4px;
+    --turn: 8deg;
+  }
+}
+.fan-card {
+  translate: calc(var(--at) * var(--out)) calc(var(--at) * var(--at) * var(--down));
+  rotate: calc(var(--at) * var(--turn));
+  transform-origin: 50% 130%;
+  transition:
+    translate 260ms var(--ease),
+    rotate 260ms var(--ease);
+}

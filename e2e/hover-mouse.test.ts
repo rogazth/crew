@@ -72,7 +72,7 @@ test("in the window as it opens", async () => {
   const apps = chat().getByRole("button", { name: "Apps", exact: true });
   await lights("the logos of Apps", apps);
   await apps.click();
-  const fan = crew.window.locator(".apps-fan");
+  const fan = crew.window.locator(".fan");
   await fan.waitFor();
   await lights("the cards of Apps", fan, crew.window.locator(".apps-menu [aria-haspopup]"));
   await crew.window.keyboard.press("Escape");

@@ -11,8 +11,8 @@ export function SignInState({ flowKey, name }: { flowKey: string; name: string }
   const ways = useProviders((state) => state.ways);
   if (!flow || !ways) return null;
   const cancel = () => ways.leave(flowKey);
-  if (flow.stage === "key") return <SecretForm label="API key" placeholder={`The key ${name} gave you`} problem={flow.problem} submit="Sign in" onGive={(value) => ways.giveKey(flowKey, value)} onCancel={cancel} />;
-  if (flow.stage === "code") return <SecretForm open label="Code" placeholder={`The code ${name} shows you`} problem={flow.problem} submit="Sign in" onGive={(code) => ways.giveCode(flowKey, code)} onCancel={cancel} />;
+  if (flow.stage === "key") return <SecretForm label="API key" placeholder={`From ${name}`} problem={flow.problem} submit="Sign in" onGive={(value) => ways.giveKey(flowKey, value)} onCancel={cancel} />;
+  if (flow.stage === "code") return <SecretForm open label="Code" placeholder={`From ${name}`} problem={flow.problem} submit="Sign in" onGive={(code) => ways.giveCode(flowKey, code)} onCancel={cancel} />;
   if (flow.stage === "failed")
     return (
       <FlowLine failed says={flowSays(flow)}>

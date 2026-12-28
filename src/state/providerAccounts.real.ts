@@ -4,7 +4,7 @@ import { getLinks, isOnMachine, linkOf, LOCAL, subscribeLinks } from "../lib/cli
 import { failureText } from "../lib/failure";
 import { openUrl } from "../lib/host";
 import { accountsOf, type OnMachine, type ProviderAccount, type Seat, type Was } from "../lib/providerAccounts";
-import type { AgentAccount, ProviderLoginEvent, ProviderLoginFlow, ProviderStatus } from "../lib/protocol";
+import type { AgentAccount, ProviderJob, ProviderLoginEvent, ProviderLoginFlow, ProviderStatus } from "../lib/protocol";
 import { machineAnswers } from "./machineAnswers";
 import { isHere } from "./machines";
 import { flowKeyOf, type ProviderFlow, type SignInFor, type useProviders } from "./providerAccounts";
@@ -113,10 +113,27 @@ export function begin({ getState: get, setState: set }: Pick<StoreApi<Providers>
     ended.set(event.loginId, event);
     if (event.phase === "done") void load(envId, event.provider, true);
   });
+  /** Who waits for one to be installed here, by its provider. */
+  const installs = new Map<string, (problem: string | null) => void>();
+  const heardOf = ({ provider, action, phase, error }: ProviderJob) => {
+    if (action !== "install" || phase === "running") return;
+    if (phase === "done") set({ installed: [...new Set([...get().installed, provider])] });
+    installs.get(provider)?.(phase === "done" ? null : error ? whyOf(error) : "Could not install it");
+    installs.delete(provider);
+  };
   // One was installed or removed.
   client.on("provider-job", (payload, envId) => {
-    const { provider, phase } = payload as { provider: string; phase: string };
-    if (phase === "done") void load(envId, provider, true);
+    const job = payload as ProviderJob;
+    if (job.phase === "done") void load(envId, job.provider, true);
+    if (envId === LOCAL) heardOf(job);
+  });
+  const install = (provider: string) =>
+    new Promise<string | null>((tell) => {
+      installs.set(provider, tell);
+      client.request<ProviderJob>("provider_job_start", { provider, action: "install" }, LOCAL).then(heardOf, (failure: unknown) => {
+        installs.delete(provider);
+        tell(whyOf(failure));
+      });
   });
 
   /** Where a new one is signed in to: here, or on the first machine that can. */
@@ -167,6 +184,7 @@ export function begin({ getState: get, setState: set }: Pick<StoreApi<Providers>
     ways: {
       waysOf: (provider) => (SIGNS_IN.includes(provider) ? ["browser"] : []),
       signIn: (whose) => void run(flowKeyOf(whose), whose),
+      install,
       openAgain: (key) => {
         const page = attempts.get(key)?.page;
         if (page) void openUrl(page.verificationUrl);

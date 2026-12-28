@@ -34,7 +34,7 @@ async function begun() {
   vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) });
   const { create } = await import("zustand");
   const { begin } = await import("./providerAccounts.real");
-  const store = create<Providers>(() => ({ read: false, accounts: [], flows: {}, sending: [], on: null, ways: null }));
+  const store = create<Providers>(() => ({ read: false, accounts: [], flows: {}, sending: [], on: null, installed: [], look: null, ways: null }));
   const stop = begin(store)();
   await vi.waitFor(() => expect(store.getState().read).toBe(true));
   return { store, stop, asked: (method: string) => machine.asks.filter((ask) => ask.method === method) };

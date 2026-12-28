@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { getLinks, subscribeLinks } from "../lib/client/registry";
 import { PROVIDERS } from "../lib/models";
+import { useProviders } from "./providerAccounts";
 
 /** The providers that no machine has, once one of them has said what it has. As words, so that the same is the same. */
 const missing = (): string => {
@@ -12,4 +13,9 @@ const missing = (): string => {
         .join(" ");
 };
 
-export const useMissingProviders = (): string[] => useSyncExternalStore(subscribeLinks, missing).split(" ");
+export function useMissingProviders(): string[] {
+  const said = useSyncExternalStore(subscribeLinks, missing);
+  const looked = useProviders((state) => state.look?.missing);
+  const installed = useProviders((state) => state.installed);
+  return (looked ?? said.split(" ")).filter((id) => !installed.includes(id));
+}

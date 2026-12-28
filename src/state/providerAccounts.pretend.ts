@@ -15,6 +15,7 @@ const OPEN_MS = 600;
 const YES_MS = 4_000;
 const LAND_MS = 900;
 const SEND_MS = 2_500;
+const INSTALL_MS = 2_500;
 /** Any real one is longer. */
 const SHORT = 8;
 
@@ -25,6 +26,8 @@ const FIRST: ProviderAccount[] = [some("claude-1", "claude", "ana@acme.com", "Ma
 const keptOf = ({ out, way, ...one }: ProviderAccount): ProviderAccount => ({ ...REST, ...one, workspaces: one.workspaces ?? [], way: way ?? (one.plan ? "browser" : "key"), out: Boolean(out) });
 /** The first of each provider is the default. */
 const led = (all: ProviderAccount[]) => all.map((one) => ({ ...one, isDefault: all.find(({ provider }) => provider === one.provider) === one }));
+/** What no machine has, when that is what is looked at. */
+const NOT_THERE = ["grok", "opencode"];
 /** Who the person turns out to be, the first that is not there yet. */
 const WHO = ["ana@acme.com", "ana@example.com", "ana@studio.example.com"];
 const PLANS: Record<string, string> = { claude: "Pro", codex: "Plus", grok: "SuperGrok" };
@@ -96,8 +99,19 @@ export function begin({ getState: get, setState: set, subscribe }: Pick<StoreApi
 
   const keep = (accounts: ProviderAccount[]) => set({ accounts: led(accounts) });
   keep(accounts);
+  // As they were before none was asked for.
+  let before = accounts.length > 0 ? accounts : FIRST;
   set({
     read: true,
+    look: {
+      missing: null,
+      show: (look) => {
+        Object.keys(get().flows).forEach(end);
+        if (get().accounts.length > 0) before = get().accounts;
+        keep(look === "none" ? [] : before);
+        set(({ look: now }) => ({ installed: [], look: now && { ...now, missing: look === "missing" ? NOT_THERE : null } }));
+      },
+    },
     ways: {
       // OpenCode has no sign in of its own.
       waysOf: (provider) => (provider === "opencode" ? ["key"] : ["browser", "key"]),
@@ -106,6 +120,13 @@ export function begin({ getState: get, setState: set, subscribe }: Pick<StoreApi
         clearTimeout(attempts.get(key)?.timer);
         attempts.set(key, { whose, way });
         run(key);
+      },
+      // Nothing is put anywhere.
+      install: async (provider) => {
+        await new Promise((next) => setTimeout(next, INSTALL_MS));
+        if (!navigator.onLine) return "No connection";
+        set({ installed: [...get().installed, provider] });
+        return null;
       },
       openAgain: wait,
       askCode: (key) => {
