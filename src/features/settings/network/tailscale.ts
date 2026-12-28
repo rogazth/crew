@@ -12,6 +12,14 @@ export function getTailscale() {
   if (seen) acts?.join();
   else void openUrl(DOWNLOAD);
 }
+/** How one signs in on a computer, as Tailscale tells it. */
+const SIGN_IN = "https://tailscale.com/docs/how-to/quickstart";
+/** Until this computer's crewd can ask Tailscale for the page itself: once in, it is seen here. */
+export function signInToTailscale() {
+  const { seen, acts } = useLooks.getState();
+  if (seen) acts?.join();
+  else void openUrl(SIGN_IN);
+}
 /** The one that is added there shows up here by itself. */
 export function addInTailscale() {
   const { seen, acts } = useLooks.getState();

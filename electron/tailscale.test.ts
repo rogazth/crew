@@ -88,9 +88,9 @@ describe("tailnetFrom", () => {
     expect(tailnet.devices).toHaveLength(5);
   });
 
-  it("says so when Tailscale is stopped or signed out", () => {
+  it("tells stopped from signed out", () => {
     expect(tailnetFrom({ BackendState: "Stopped" }, new Set())).toMatchObject({ state: "stopped", devices: [] });
-    expect(tailnetFrom({ BackendState: "NeedsLogin" }, new Set()).message).toBe("Tailscale is signed out");
+    expect(tailnetFrom({ BackendState: "NeedsLogin" }, new Set())).toMatchObject({ state: "signedOut", devices: [] });
   });
 });
 

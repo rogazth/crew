@@ -39,7 +39,7 @@ const LOOKS: Record<Exclude<Look, "real">, { others: MachineNow[]; central?: str
   looking: { others: [], tailnet: null },
   missing: { others: [], tailnet: { state: "missing", account: null, message: "Tailscale is not installed", devices: [] } },
   // It was on, with a phone: signed out, nobody gets in.
-  signedOut: { others: [], tailnet: { state: "stopped", account: null, message: "Tailscale is signed out", devices: [] } },
+  signedOut: { others: [], tailnet: { state: "signedOut", account: null, message: "Tailscale is signed out", devices: [] } },
   centralOff: { others: [studio(true), attic], central: "looked:studio", tailnet: net(FOUND) },
   unfinished: { others: THREE, tailnet: net(FOUND) },
 };
@@ -97,7 +97,7 @@ export const begin = () =>
       join: () => void setTimeout(() => {
           const { look } = useLooks.getState();
           if (look === "missing") show("signedOut");
-          else if (look === "signedOut") show("ready");
+          else if (look === "signedOut") show("three");
         }, 2500),
       more() {
         const { look } = useLooks.getState();

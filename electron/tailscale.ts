@@ -46,10 +46,8 @@ export function tailnetFrom(raw: unknown, added: ReadonlySet<string>): Tailnet {
   if (!raw || typeof raw !== "object") return { state: "error", account: null, message: "Tailscale said nothing", devices: [] };
   const status = raw as Status;
   const backend = status.BackendState ?? "";
-  if (backend !== "Running") {
-    const message = backend === "NeedsLogin" ? "Tailscale is signed out" : "Tailscale is not running";
-    return { state: "stopped", account: null, message, devices: [] };
-  }
+  if (backend === "NeedsLogin") return { state: "signedOut", account: null, message: "Tailscale is signed out", devices: [] };
+  if (backend !== "Running") return { state: "stopped", account: null, message: "Tailscale is not running", devices: [] };
   const selfUser = status.Self?.UserID;
   const account =
     (selfUser !== undefined ? status.User?.[String(selfUser)]?.LoginName : undefined) ?? status.CurrentTailnet?.Name ?? null;

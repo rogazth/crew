@@ -8,7 +8,7 @@ import { useMachinesSeen, useSaidHere } from "../../../state/machineList";
 import { watchMachineWork } from "../../../state/machineWork";
 import { usePhoneDoor, usePhoneStatus, watchPhone } from "../../../state/phone";
 import { goInSettings, useSettings } from "../../../state/settings";
-import { useWithoutTailscale, watchTailscaleHere } from "../../../state/tailscaleHere";
+import { useTailscaleLack, watchTailscaleHere } from "../../../state/tailscaleHere";
 import { useBackToWorkspace } from "../back";
 import { Looks } from "../Looks";
 import { OnPhone, PHONE } from "../phone/OnPhone";
@@ -38,14 +38,14 @@ export default function Devices() {
 }
 
 function Listed({ inside }: { inside: string | null }) {
-  const without = useWithoutTailscale();
+  const lack = useTailscaleLack();
   const machines = useMachinesSeen();
   const on = usePhoneStatus()?.on === true;
   const here = useSaidHere();
   const looked = useLooks((state) => state.look !== "real");
   const from = useSettings((state) => state.from);
   // Another is reached by the app, and not by a page of the browser.
-  const able = without === false && (remotesHost() !== null || looked);
+  const able = lack === "nothing" && (remotesHost() !== null || looked);
   return (
     <Page label="Devices" of={leftKey("settings", "devices")} lands>
       <PageHead title="Devices" {...useBackToWorkspace()}>
@@ -56,8 +56,8 @@ function Listed({ inside }: { inside: string | null }) {
           </Button>
         )}
       </PageHead>
-      {without && <WithoutTailscale />}
-      {without === false && (
+      {(lack === "missing" || lack === "signedOut") && <WithoutTailscale lack={lack} />}
+      {lack === "nothing" && (
         <div className="flex flex-col gap-3 pt-7">
           <OnPhone still={inside !== null} />
           <div role="list" aria-label="Computers" className="flex flex-col gap-3">
@@ -68,7 +68,7 @@ function Listed({ inside }: { inside: string | null }) {
         </div>
       )}
       <AddMachine open={able && inside === NEW} />
-      <PhoneDialog open={without === false && inside === PHONE} />
+      <PhoneDialog open={lack === "nothing" && inside === PHONE} />
       <MakeCentral />
     </Page>
   );

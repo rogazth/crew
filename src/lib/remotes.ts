@@ -16,7 +16,8 @@ export type TailscaleDevice = {
 
 /** Tailscale on this Mac, as Settings shows it. `devices` is empty unless it runs. */
 export type Tailnet = {
-  state: "running" | "stopped" | "missing" | "error";
+  /** `stopped`: turned off, with somebody signed in. */
+  state: "running" | "stopped" | "signedOut" | "missing" | "error";
   /** The signed-in login, or the tailnet's name. */
   account: string | null;
   message: string | null;

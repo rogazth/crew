@@ -20,9 +20,9 @@ export function ChooseStep({ onGo }: { onGo: () => void }) {
       </div>
     );
   if (net.state === "stopped")
-    return <Without words={/signed out/.test(net.message ?? "") ? "Tailscale is signed out" : "Tailscale is off"} line="Turn it on and sign in, on this computer. Your computers show up here by themselves." waits="Waiting for Tailscale" onGo={onGo} />;
+    return <Without words="Tailscale is off" line="Turn it on, on this computer. Your computers show up here by themselves." waits="Waiting for Tailscale" onGo={onGo} />;
   // Gone while this was open: the page says it as soon as it knows.
-  if (net.state === "error" || net.state === "missing") return <Without words="Tailscale doesn’t answer" line={net.message} waits="Trying again" onGo={onGo} />;
+  if (net.state === "error" || net.state === "missing" || net.state === "signedOut") return <Without words="Tailscale doesn’t answer" line={net.message} waits="Trying again" onGo={onGo} />;
   if (none)
     return (
       <Without
