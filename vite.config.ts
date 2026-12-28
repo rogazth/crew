@@ -12,12 +12,24 @@ const daemonDir = process.env.CREW_WEB_DAEMON;
 const port = Number(process.env.CREW_PORT) || 1420;
 
 // What the window only acts out (src/lib/pretend.ts) never gets into a release: such a file is empty there, so one that is asked for by name
-// from real code stops the build, and one that comes later has nothing in it.
+// from real code stops the build, and one that comes later has nothing in it. The phone's page (VITE_PRETEND=designs) has only the designs.
+// Which are the designs is asked for as it builds: were it imported above, the dev server and its crewd would start again whenever the list changes.
+let isLeftOut: (path: string, pretend: string | undefined) => boolean;
 const nothingPretended = {
   name: "crew:nothing-pretended",
   enforce: "pre" as const,
-  apply: (_: unknown, { command }: { command: string }) => command === "build" && process.env.VITE_PRETEND !== "1",
-  load: (id: string) => (/\.pretend\.tsx?$/.test(id.split("?")[0]!) ? "export {};" : null),
+  apply: (_: unknown, { command }: { command: string }) => command === "build",
+  async buildStart() {
+    ({ isLeftOut } = await import(new URL("src/lib/designs.ts", import.meta.url).href));
+  },
+  load: (id: string) => (isLeftOut(id.split("?")[0]!, process.env.VITE_PRETEND) ? "export {};" : null),
+  // Data made of numbers alone has no words to be found by in what came out (scripts/phone/acted.mjs): that its file gave nothing is seen here.
+  // Asked for whole (import * as), an empty one still gives an empty object: so it is what went in that is looked at.
+  generateBundle(this: { error: (message: string) => never; getModuleInfo: (id: string) => { code: string | null } | null }, _: unknown, bundle: Record<string, { modules?: Record<string, unknown> }>) {
+    for (const { modules = {} } of Object.values(bundle))
+      for (const id of Object.keys(modules))
+        if (isLeftOut(id.split("?")[0]!, process.env.VITE_PRETEND) && this.getModuleInfo(id)?.code?.trim() !== "export {};") this.error(`${id} is only acted out, and got into the page`);
+  },
 };
 
 // What pdf.js decodes two rare kinds of picture with, in plain code. Its worker asks for them by their own names (src/kit/view/openPdf.ts).
