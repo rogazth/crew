@@ -130,10 +130,10 @@ export function closest<T>(query: string, items: readonly T[], said: (item: T) =
 /** What the composer has a control for, in sight: a provider's own command for it would only say it twice. Typed whole, it is sent as it is. */
 const IN_SIGHT = new Set(["model", "effort", "fast", "access", "permissions", "approvals"]);
 
-/** What `/` offers: a provider's command only as the first word, where it works; a skill anywhere. What came with the CLI goes after the rest. */
+/** What `/` offers: starting the agent again, and a provider's command, only as the first word, where it works; a skill anywhere. What came with the CLI goes after the rest. */
 export function commandsFor(entries: readonly CommandEntry[], query: string, first: boolean): CommandEntry[] {
   const called = ({ name, aliases = [] }: CommandEntry) => [name, ...aliases];
-  const offers = ({ kind, name, place }: CommandEntry) => place !== "hidden" && (kind === "skill" || (kind === "command" && first && !IN_SIGHT.has(name)));
+  const offers = ({ kind, name, place }: CommandEntry) => place !== "hidden" && (kind === "skill" || (first && (kind === "command" ? !IN_SIGHT.has(name) : name === "reload")));
   // Typed whole, one that is not offered is what was meant.
   if (first && entries.some((entry) => !offers(entry) && called(entry).includes(query))) return [];
   const score = (entry: CommandEntry) => Math.max(...called(entry).map((name) => fuzzyMatch(query, name)?.score ?? -Infinity));

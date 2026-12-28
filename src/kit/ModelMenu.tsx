@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from "react";
-import { effortOf, EFFORTS, modelOf, providerName, searchModels, withModel, type Choice, type Listed, type ModelRow } from "../lib/models";
+import { atSpeed, effortOf, EFFORTS, modelOf, providerName, searchModels, speedsOf, withModel, type Choice, type Listed, type ModelRow } from "../lib/models";
 import { byMouse, matches, PHONE } from "../lib/media";
 import { Clear } from "./Clear";
 import { Dial } from "./Dial";
@@ -8,18 +8,21 @@ import { Icon } from "./Icon";
 import { Mark } from "./Mark";
 import { Lead } from "./Menu";
 import { FIND, ITEM } from "./popup";
+import { Switch } from "./Switch";
 
 type ModelMenuProps = {
   /** Every model there is to choose from. */
   rows: readonly ModelRow[];
   choice: Choice;
   listed: Listed;
+  /** Without how quickly it is served: whoever keeps the choice does not keep that. */
+  noSpeed?: boolean;
   onChange: (change: (choice: Choice) => Choice) => void;
   onDone: () => void;
 };
 
-/** The models, in one list with a search, and under it how hard the chosen one thinks. */
-export function ModelMenu({ rows, choice: { provider, model, effort }, listed, onChange, onDone }: ModelMenuProps) {
+/** The models, in one list with a search, and under it how hard the chosen one thinks and how quickly it is served. */
+export function ModelMenu({ rows, choice: { provider, model, effort, serviceTier }, listed, noSpeed = false, onChange, onDone }: ModelMenuProps) {
   const [query, setQuery] = useState("");
   const [lit, setLit] = useState<number | null>(null);
   const list = useId();
@@ -31,6 +34,10 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
   const isNow = (row: ModelRow) => row.provider === provider && row.model.id === now?.id;
   const at = Math.min(lit ?? (query ? 0 : Math.max(0, found.findIndex(isNow))), found.length - 1);
   const hard = effortOf(provider, now, effort);
+
+  const speeds = noSpeed ? [] : speedsOf(now);
+  const speed = speeds.some(({ id }) => id === serviceTier) ? serviceTier : "default";
+  const other = speeds.find(({ id }) => id !== "default");
 
   const pick = (row: ModelRow | undefined) => row && !isNow(row) && onChange((choice) => withModel(choice, row.provider, row.model));
   const enter = () => {
@@ -106,7 +113,7 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
         ))}
         {found.length === 0 && <p className="px-2 py-4 text-center text-t3">No model is called that</p>}
       </div>
-      <div className="flex-none px-3 pt-2.5 pb-3 shadow-[0_-1px_var(--line)]">
+      <div className="grid flex-none gap-3 px-3 pt-2.5 pb-3 shadow-[0_-1px_var(--line)]">
         <Dial
           label="Effort"
           none="Fixed"
@@ -114,6 +121,13 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
           steps={hard ? (now?.efforts ?? []).map((id) => ({ id, label: EFFORTS[id] })) : []}
           onChange={(next) => onChange((choice) => ({ ...choice, effort: next }))}
         />
+        {speeds.length > 2 && <Dial label="Speed" none="Standard" value={speed} steps={speeds} onChange={(next) => onChange((choice) => atSpeed(choice, next))} />}
+        {speeds.length === 2 && other && (
+          <div className="flex items-center justify-between leading-5 text-t2">
+            {other.label}
+            <Switch label={other.label} on={speed === other.id} onChange={(on) => onChange((choice) => atSpeed(choice, on ? other.id : "default"))} />
+          </div>
+        )}
       </div>
     </>
   );

@@ -5,7 +5,7 @@ import { envOfSession } from "../../../lib/client/registry";
 import { isGone, modelLabel, providerName } from "../../../lib/models";
 import { dayName, timeOfDay } from "../../../lib/time";
 import { useChatMachine } from "../../../state/chatMachine";
-import { resumeChat, sayProblem, useComposing } from "../../../state/composer";
+import { reloadAgent, resumeChat, sayProblem, useComposing } from "../../../state/composer";
 import { agentProblem, agentsOn, useAgents, useChoice } from "../../../state/models";
 import { tryAgain, useNotMade } from "../../../state/newSessions";
 import { useSessions } from "../../../state/sessions";
@@ -17,6 +17,7 @@ export function Notice({ sessionId, fresh, onModels }: { sessionId: string; fres
   const env = envOfSession(sessionId);
   const { provider, model } = useChoice(sessionId);
   const problem = useComposing((state) => state.problems[sessionId]);
+  const busy = useComposing((state) => sessionId in state.busy);
   const paused = useSessions((state) => state.rows[sessionId]?.paused === true);
   const limit = useSessions((state) => state.rows[sessionId]?.limitUntil ?? null);
   const unable = useAgents((state) => agentProblem(state, env, provider));
@@ -28,6 +29,11 @@ export function Notice({ sessionId, fresh, onModels }: { sessionId: string; fres
   if (problem)
     return (
       <Line bad text={problem}>
+        {busy && (
+          <Button small look="quiet" onClick={() => void reloadAgent(sessionId, true)}>
+            Reload anyway
+          </Button>
+        )}
         <IconButton icon="x" label="Dismiss" onClick={() => sayProblem(sessionId, null)} />
       </Line>
     );

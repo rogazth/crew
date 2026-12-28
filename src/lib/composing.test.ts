@@ -97,14 +97,14 @@ describe("commands and skills", () => {
   const names = (query: string, first: boolean) => commandsFor(entries, query, first).map(({ name }) => name);
 
   it("offer a command only as the first word, and what came with the CLI last", () => {
-    expect(names("", true)).toEqual(["compact", "writing", "builtin"]);
+    expect(names("", true)).toEqual(["reload", "compact", "writing", "builtin"]);
     expect(names("", false)).toEqual(["writing", "builtin"]);
     expect(names("prose", false)).toEqual(["writing"]);
   });
 
   it("leave out what the composer has a control for, whoever would run it", () => {
     const own: CommandEntry[] = ["model", "permissions", "effort"].map((name) => ({ name, description: "", kind: "command" }));
-    expect(commandsFor([...entries, ...own], "", true).map(({ name }) => name)).toEqual(["compact", "writing", "builtin"]);
+    expect(commandsFor([...entries, ...own], "", true).map(({ name }) => name)).toEqual(["reload", "compact", "writing", "builtin"]);
     expect(names("mod", true)).toEqual([]);
     expect(askedOf("/permissions", own)).toEqual({ command: "permissions" });
   });

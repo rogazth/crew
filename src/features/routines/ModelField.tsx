@@ -41,7 +41,7 @@ export function ModelField({ envId, choice, locked, onChoose }: ModelFieldProps)
         <Popover.Positioner align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Popover.Popup ref={closesBehind} aria-label="Model and effort" className={`${POPUP} w-62 p-0!`}>
             <DrawerHead />
-            <ModelMenu rows={rows} choice={choice} listed={listed} onChange={(change) => onChoose(change(choice))} onDone={() => setOpen(false)} />
+            <ModelMenu rows={rows} choice={choice} listed={listed} noSpeed onChange={(change) => onChoose(change(choice))} onDone={() => setOpen(false)} />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

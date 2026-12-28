@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effortOf, isGone, modelLabel, modelOf, modelsFrom, modelsOf, searchModels, withModel, type Choice, type ModelRow } from "./models";
+import { atSpeed, effortOf, isGone, modelLabel, modelOf, modelsFrom, modelsOf, searchModels, speedOf, speedsOf, withFast, withModel, type Choice, type ModelRow } from "./models";
 
 const claude = modelsFrom("claude", [
   { id: "opus", label: "Opus 5.5 (default)", efforts: ["low", "high", "max"], defaultEffort: "high" },
@@ -54,6 +54,29 @@ describe("another model", () => {
     const codex = modelsFrom("codex", [{ id: "sol", label: "Sol", tiers: [] }])[0]!;
     expect(withModel(choice, "codex", codex).serviceTier).toBe("");
     expect(withModel({ ...choice, provider: "codex" }, "codex", codex).serviceTier).toBe("");
+  });
+});
+
+describe("the speed", () => {
+  const codex = modelsFrom("codex", [{ id: "sol", label: "Sol", tiers: [{ id: "ultrafast", label: "Ultrafast" }, { id: "fast", label: "Fast" }, { id: "flex", label: "Flex" }] }])[0]!;
+
+  it("goes from the least to the most, and is no choice where there is one", () => {
+    expect(speedsOf(codex).map(({ id }) => id)).toEqual(["flex", "default", "fast", "ultrafast"]);
+    expect(speedsOf(claude[0])).toEqual([]);
+    expect(speedsOf(withFast(claude, false)[0])).toEqual([]);
+    expect(speedsOf(withFast(claude, true)[0]).map(({ label }) => label)).toEqual(["Standard", "Fast"]);
+  });
+
+  it("is said when it is not the usual one, and only where it is to be had", () => {
+    expect(speedOf(codex, "flex")).toBe("Flex");
+    expect(speedOf(codex, "default")).toBeNull();
+    expect(speedOf(codex, "")).toBeNull();
+    expect(speedOf(claude[0], "fast")).toBeNull();
+  });
+
+  it("goes back to the usual one by the word its provider has for it", () => {
+    expect(atSpeed(choice, "default").serviceTier).toBe("");
+    expect(atSpeed({ ...choice, provider: "codex" }, "default").serviceTier).toBe("default");
   });
 });
 

@@ -301,7 +301,8 @@ serve();
  * - `initialize` answers the `/` menu: the commands `cold-run`, `compact` and
  *   `context`, and `writing-for-agents`, which `reload_skills` names a skill
  *   (as `system/init`'s `skills` does each turn). `reload_plugins` answers
- *   the same commands.
+ *   the same commands. With a `~/fake-claude-fast`, `initialize` says too
+ *   that the account can use fast mode.
  * - The context is 20k tokens a turn of the 200k window (compacting at 160k),
  *   in the usage of each reply and in the answer to `get_context_usage`, none
  *   before the first turn. `/compact` takes it back to 20k.
@@ -392,7 +393,7 @@ function serve() {
     fs.appendFileSync(path.join(HOME, "fake-claude-control.log"), `${subtype} ${detail}\n`);
     const reply = {
       get_task_output: { output: "", total_bytes: 0, truncated: false },
-      initialize: { commands: MENU },
+      initialize: { commands: MENU, ...(fs.existsSync(path.join(HOME, "fake-claude-fast")) && { fast_mode_state: "off" }) },
       reload_plugins: { commands: MENU, agents: [], plugins: [], mcpServers: [] },
       reload_skills: { skills: SKILLS.map((name) => ({ name })) },
     };

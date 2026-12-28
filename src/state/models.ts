@@ -2,8 +2,8 @@ import { create } from "zustand";
 import { useShallow } from "zustand/shallow";
 import { client } from "../lib/client";
 import { envOfSession } from "../lib/client/registry";
-import { choiceOf, modelsFrom, modelsOf, providerName, PROVIDERS, type Choice, type Listed, type ModelRow } from "../lib/models";
-import type { ListedModel, ProviderStatus } from "../lib/protocol";
+import { choiceOf, modelsFrom, modelsOf, providerName, PROVIDERS, withFast, type Choice, type Listed, type ModelRow } from "../lib/models";
+import type { FastMode, ListedModel, ProviderStatus } from "../lib/protocol";
 import type { Session } from "../lib/types";
 import { samePick } from "../lib/newSession";
 import { isSubagent } from "./arrange";
@@ -18,10 +18,12 @@ type Agents = {
   /** The providers whose command is there; null until it has said. */
   installed: string[] | null;
   listed: Listed;
+  /** Claude's account there can run its models faster. */
+  fast: boolean;
   status: Readonly<Record<string, ProviderStatus>>;
 };
 
-const UNKNOWN: Agents = { installed: null, listed: {}, status: {} };
+const UNKNOWN: Agents = { installed: null, listed: {}, fast: false, status: {} };
 
 /** What can run a chat, by machine. */
 export const useAgents = create<Record<string, Agents>>()(() => ({}));
@@ -43,10 +45,32 @@ async function readListed(env: string, provider: string) {
   asked.set(key, Date.now());
   try {
     const rows = await client.request<ListedModel[]>("agent_models", { provider }, env);
-    if (rows.length > 0) put(env, ({ listed }) => ({ listed: { ...listed, [provider]: modelsFrom(provider, rows) } }));
+    const models = modelsFrom(provider, rows);
+    if (rows.length > 0) put(env, ({ listed, fast }) => ({ listed: { ...listed, [provider]: provider === "claude" ? withFast(models, fast) : models } }));
   } catch {
     asked.delete(key);
   }
+}
+
+function putFast(env: string, { availability }: FastMode) {
+  // Cooling down, it is back by itself: what was picked stays.
+  const fast = availability === "available" || availability === "cooldown";
+  put(env, ({ listed }) => ({ fast, ...(listed.claude && { listed: { ...listed, claude: withFast(listed.claude, fast) } }) }));
+}
+
+/** The machines that were asked for Claude's speed. From then on they say when it changes. */
+const paced = new Set<string>();
+let hearsPace = false;
+
+async function readFast(env: string) {
+  if (!hearsPace) client.on("fast-mode-changed", (payload, from) => putFast(from, payload as FastMode));
+  hearsPace = true;
+  if (paced.has(env)) return;
+  paced.add(env);
+  // An older crewd knows of none.
+  const mode = await client.request<FastMode>("agent_fast_mode", undefined, env).catch(() => null);
+  if (mode) putFast(env, mode);
+  else paced.delete(env);
 }
 
 /** crewd answers from what a provider said in the last half minute: asked again sooner, it would say the same. */
@@ -79,6 +103,7 @@ export function readAgent(env: string, provider: string) {
       });
   }
   void readListed(env, provider);
+  if (provider === "claude") void readFast(env);
   void readStatus(env, provider, false);
 }
 
@@ -93,7 +118,9 @@ export async function readInstalled(env: string): Promise<string[] | null> {
 
 /** Asks for every provider a machine has, and the models of each. */
 export async function readAgents(env: string) {
-  await Promise.all(((await readInstalled(env)) ?? []).map((provider) => readListed(env, provider)));
+  const installed = (await readInstalled(env)) ?? [];
+  if (installed.includes("claude")) void readFast(env);
+  await Promise.all(installed.map((provider) => readListed(env, provider)));
 }
 
 /** What was picked for a chat, until its machine says it back. */

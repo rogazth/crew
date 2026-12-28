@@ -115,6 +115,26 @@ export function effortOf(provider: string, model: Model | undefined, picked: str
   return efforts.find((effort) => effort === picked) ?? efforts.find((effort) => effort === usual) ?? efforts.at(-1)!;
 }
 
+const SPEEDS: Record<string, string> = { flex: "Flex", default: "Standard", fast: "Fast", ultrafast: "Ultrafast" };
+
+/** How quickly a model can be served, from the least to the most. None for one that is served in one way. */
+export function speedsOf(model: Model | undefined): { id: string; label: string }[] {
+  const others = (model?.tiers ?? []).filter((id) => id !== "default");
+  if (others.length === 0) return [];
+  const order = Object.keys(SPEEDS);
+  const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+  return ["default", ...others].toSorted((a, b) => place(a) - place(b)).map((id) => ({ id, label: SPEEDS[id] ?? id.charAt(0).toUpperCase() + id.slice(1) }));
+}
+
+/** The speed that was picked, when it is not the usual one. */
+export const speedOf = (model: Model | undefined, serviceTier: string): string | null => (serviceTier === "default" ? null : (speedsOf(model).find(({ id }) => id === serviceTier)?.label ?? null));
+
+/** The choice at another speed. Claude has no word for the usual one. */
+export const atSpeed = (choice: Choice, speed: string): Choice => ({ ...choice, serviceTier: speed === "default" && choice.provider === "claude" ? "" : speed });
+
+/** Claude's models with the speeds of the account they run on: its command lists none. */
+export const withFast = (models: Model[], fast: boolean): Model[] => models.map((model) => ({ ...model, tiers: fast ? ["fast"] : [] }));
+
 /** What a chat runs with. */
 export type Choice = { provider: string; model: string; effort: string; serviceTier: string; autonomy: Autonomy };
 
