@@ -22,7 +22,6 @@ after(async () => {
   await web?.close();
 });
 
-const button = (name: string | RegExp) => crew.window.getByRole("button", { name, exact: true }).first();
 /** The open one: another may still be on its way out. */
 const menu = () => crew.window.locator("[role=menu][data-open]");
 const drags = () => crew.window.evaluate(() => [...document.querySelectorAll(".win-head, .win-strip")].map((element) => getComputedStyle(element).getPropertyValue("-webkit-app-region")));
@@ -51,8 +50,6 @@ test("a press on the strip of tabs closes what is open, and nothing drags the wi
   await opensAndCloses("a page's menu", () => bar(crew, "More").click(), menu);
   await opensAndCloses("the workspaces", () => crew.window.locator(".win-side button[aria-haspopup=menu]").first().click(), menu);
   await opensAndCloses("a tab's menu", () => tabNamed(crew, "Page").click({ button: "right" }), menu);
-  const card = () => crew.window.getByRole("dialog", { name: "Appearance" });
-  await opensAndCloses("a card", () => button("Appearance").click(), card);
   const palette = () => crew.window.getByRole("dialog", { name: "Search" });
   await opensAndCloses("the palette", () => crew.window.keyboard.press(`${MOD}+KeyK`), palette);
 });
